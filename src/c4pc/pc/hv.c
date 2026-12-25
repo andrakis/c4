@@ -897,6 +897,7 @@ static u8 *sbuf; static u32 sbuf_len;
 static void *screen_alloc(size_t n) { return calloc(1, n); }
 static void screen_free(void *p) { free(p); }
 static u32 screen_last_us, screen_max_us;
+static u32 sa_slot, sa_id, sa_px, sa_last, sa_diff, sa_n, sa_tiles, sa_flags, sa_text;   /* (for now) the last ask */
 static int guest_pixels(gui *g, int id, int x, int y, int w, int h, const u32 **px, int *pw, int *ph) {
   if (!ctl || g != ctl->gui || id <= 0 || id >= HV_MAX) return -1;
   vm *v = &vms[id];
@@ -1019,6 +1020,8 @@ static i32 info(int id, u32 addr, u32 len) {
       PUT("\nscreenslot "); NUM((u32)k); PUT(" "); NUM((u32)tviews[k].id); PUT(" "); NUM((u32)tviews[k].w); PUT(" "); NUM((u32)tviews[k].h); PUT(" "); NUM(sum);
       PUT(" "); NUM((u32)(size_t)tviews[k].last);
     }
+    PUT("\nscreenask "); NUM(sa_slot); PUT(" "); NUM(sa_id); PUT(" "); NUM(sa_text); PUT(" "); NUM(sa_px); PUT(" "); NUM(sa_last);
+    PUT(" "); NUM(sa_diff); PUT(" "); NUM(sa_n); PUT(" "); NUM(sa_tiles); PUT(" "); NUM(sa_flags);
     if (tpix && tpix_id > 0) {
       u32 sum = 0;
       for (u32 i = 0; i < 640 * 400; i++) sum = sum * 31 + (tpix[i] & 0xffffff);
@@ -1472,7 +1475,12 @@ static i32 command(machine *m, i32 c) {
         sbuf_len = (sbuf = screen_alloc((size_t)a[3])) ? (u32)a[3] : 0;
         if (!sbuf) return -1;
       }
+      sa_slot = (u32)slot; sa_id = (u32)id; sa_px = (u32)(size_t)px; sa_last = (u32)(size_t)tv->last; sa_text = (u32)text;
+      sa_diff = 0;
+      if (tv->last && tv->id == id && tv->w == w && tv->h == h)
+        for (u32 i = 0; i < (u32)w * (u32)h; i++) if ((px[i] & 0xffffff) != tv->last[i]) sa_diff++;
       n = tiles_pack(tv, id, px, w, h, text, frame, sbuf, (u32)a[3], screen_alloc, screen_free);
+      sa_n = n; sa_tiles = n >= T_HEAD ? (u32)(sbuf[12] | sbuf[13] << 8) : 0; sa_flags = n >= T_HEAD ? sbuf[14] : 0;
       screen_last_us = (u32)(plat_now_us() - t0);
       if (screen_last_us > screen_max_us) screen_max_us = screen_last_us;
       if (!n) return -1;

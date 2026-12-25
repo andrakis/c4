@@ -31,7 +31,7 @@ if [ -z "$BIOS" ] && { [ ! -f "$CODE" ] || [ ! -f "$VARS" ]; }; then skip_all "c
 command -v xorriso > /dev/null && ! xorriso -indev c4pc.iso -report_el_torito plain 2> /dev/null | grep -q "UEFI" &&
   { bad "c4pc.iso has no UEFI boot entry (make c4pc-efi where GRUB's x86_64-efi is, then make c4pc.iso)"; echo "test-c4pc-uefi: FAILED"; exit 1; }
 command -v xorriso > /dev/null && xorriso -indev c4pc.iso -report_el_torito plain 2> /dev/null | grep -q "BIOS" &&
-  ok "c4pc.iso's El Torito entries: $(xorriso -indev c4pc.iso -report_el_torito plain 2> /dev/null | grep -c 'boot img') ($(xorriso -indev c4pc.iso -report_el_torito plain 2> /dev/null | grep 'boot img' | awk '{print $5}' | tr '\n' ' '))"
+  ok "c4pc.iso's El Torito entries: $(xorriso -indev c4pc.iso -report_el_torito plain 2> /dev/null | grep -c 'boot img') ($(xorriso -indev c4pc.iso -report_el_torito plain 2> /dev/null | grep 'boot img' | awk '{print $7}' | tr '\n' ' '))"
 if [ -n "$BIOS" ]; then FW="-boot d"; else cp "$VARS" $W/vars.fd; FW="-drive if=pflash,format=raw,readonly=on,file=$CODE -drive if=pflash,format=raw,file=$W/vars.fd"; fi
 HP=${PORT:-$((19500 + $$ % 400))}
 head -c 1048576 /dev/urandom > $W/www/m1.bin
@@ -69,7 +69,7 @@ else
 fi
 if [ -n "$BIOS" ]; then where=" (the BIOS area)"; else where=": multiboot2's RSDP (none in the BIOS area on UEFI)"; fi
 grep -aq "^c4pc: no ACPI" $L && bad "no ACPI found" || ok "ACPI found$where"
-grep -aqE "^c4pc: a display of [0-9]+ x [0-9]+" $L && ok "the display: $(grep -aoE 'a display of [0-9]+ x [0-9]+' $L | head -1) (GOP's framebuffer)" || bad "no display line"
+grep -aqE "^c4pc: a display of [0-9]+ x [0-9]+" $L && ok "the display: $(grep -aoE 'a display of [0-9]+ x [0-9]+' $L | head -1)$([ -n "$BIOS" ] || echo " (GOP)")" || bad "no display line"
 grep -aqE "^c4pc: net: " $L && ok "the card: $(grep -a '^c4pc: net: ' $L | head -1 | cut -c12-80)" || bad "no network card"
 grep -aq "rtt min" $L && ok "a ping of the host through the router" || bad "no ping"
 grep -aq "$want" $L && ok "1 MB from the host over HTTP, whole (crc32 $want)" || bad "the 1 MB file's crc32 ($want) not seen"

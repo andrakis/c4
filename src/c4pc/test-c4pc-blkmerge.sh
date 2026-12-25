@@ -5,16 +5,19 @@
 # In QEMU with KVM, -machine pc, an IDE disk (hd0), a SATA disk (hd1) and a
 # SATA disk with the files (hd2), driven over COM1 (qser.py), 32 and 64 bits:
 #   1. two writers on each disk at once (two 8 MB files each, C4IX's cat under
-#      busybox's hush), then sync, and the power cut as sync says it is done
+#      busybox's hush), writes held 20 ms for more to join (--blk-plug 20: in
+#      QEMU the disk is done before the next comes, and none would merge),
+#      then sync, and the power cut as sync says it is done
 #      (QEMU killed): e2fsck finds both disks clean, and the four files are
 #      their sources, read here
-#   2. --blk-fail-merge 3: the third merged command fails. Every write in it
+#   2. --blk-plug 20 --blk-fail-merge 1: the first merged command fails. Every write in it
 #      is told (/proc/diskstats's "merged C W F": F of them), the cat whose
 #      writes they were says so, the next cat's file is whole, and the disk is
 #      e2fsck clean after its shutdown
 #   3. the measure (32 bits): dbench's 32 MB of 1 MB writes on each disk, with
-#      writes merged and with none (--blk-merge 0): the KB/s for the record,
-#      and the merged commands counted, none where it is off
+#      none merged (--blk-merge 0), merged as they come, and held 20 ms to be
+#      (--blk-plug 20): the KB/s for the record, the merged commands counted,
+#      none where it is off and some where they are held
 # Needs c4pc.elf, c4pcw64.elf, .c4pc/kernel/c4ix32.c4r, .c4pc/disk.tar,
 # .c4pc/disk64/c4ix.c4r and .c4pc/disk64.tar (make c4pc.iso), libc4ix.c4s at
 # both words (dbench), QEMU with KVM (~/opt/pctools), python3 and e2fsprogs.
@@ -40,7 +43,7 @@ C1=$(crc $W/src/f1); C2=$(crc $W/src/f2)
 ./c4sc-host32 -c 400000 compile -O -c -D C4IX_SHARED -I src/c4ix/include src/c4ix/user/dbench.c $W/db32.c4o > /dev/null &&
   ./c4rlink32 $W/db32.c4o -l .c4pc/lib/libc4ix.c4s -o $W/src/db32.c4r > /dev/null || bad "dbench did not build at 32 bits"
 ./c4sc-host compile -O -c -D C4IX_SHARED -I src/c4ix/include src/c4ix/user/dbench.c $W/db64.c4o > /dev/null &&
-  ./c4rlink $W/db64.c4o -l libc4ix.c4s -o $W/src/db64.c4r > /dev/null || bad "dbench did not build at 64 bits"
+  ./c4rlink $W/db64.c4o -l .c4pc/disk64/c4ix-libc4ix.c4s -o $W/src/db64.c4r > /dev/null || bad "dbench did not build at 64 bits"
 chmod 755 $W/src/*.c4r 2> /dev/null
 
 # one boot: NAME BITS EXTRA (c4pc's options, before --), then qser's steps; the log $W/NAME.lf.
@@ -76,12 +79,12 @@ echo "  ---   two writers on each disk, sync, the power cut"
 cut () {   # cut BITS
   local n=cut$1 b="1 ($1-bit)"
   # (the marker made by the shell, so the typed line never matches it)
-  boot $n $1 "" \
+  boot $n $1 "--blk-plug 20" \
     "send:busybox-mmu hush -c '/bin/cat /mnt/p/f1 > /mnt/i/x & /bin/cat /mnt/p/f2 > /mnt/i/y & /bin/cat /mnt/p/f1 > /mnt/s/x & /bin/cat /mnt/p/f2 > /mnt/s/y & wait; sync; cat /proc/diskstats; echo == sy\${z}nced'\\n" \
     "expect:== synced" || return
   steps_ok $n "$b"; nofault $n "$b"
   local m=$(merged $W/$n.lf); set -- $m
-  [ -n "$m" ] && [ "${4:-x}" = 0 ] && ok "$b the merged writes counted, none failed ($m)" || bad "$b /proc/diskstats's merged line: '$m'"
+  [ -n "$m" ] && [ "${2:-0}" -gt 0 ] && [ "${4:-x}" = 0 ] && ok "$b writes merged, none failed ($m)" || bad "$b /proc/diskstats's merged line: '$m' (want some merged, none failed)"
   local x d
   for d in i s; do
     e2fsck -fn $W/$n-$d.img > $W/$n-$d.fsck 2>&1 && ok "$b e2fsck: the $([ $d = i ] && echo IDE || echo SATA) disk clean after the cut" \
@@ -102,7 +105,7 @@ cut 64
 echo "  ---   a merged command that fails: every write in it told"
 failed () {   # failed BITS
   local n=fail$1 b="2 ($1-bit)"
-  boot $n $1 "--blk-fail-merge 3" \
+  boot $n $1 "--blk-plug 20 --blk-fail-merge 1" \
     "send:busybox-mmu hush -c '/bin/cat /mnt/p/f1 > /mnt/i/z; echo cat1 \$?; /bin/cat /mnt/p/f2 > /mnt/i/w; echo cat2 \$?; sync; cat /proc/diskstats; echo == fa\${z}iled'\\n" \
     "expect:== failed" "sleep:1" "send:umount /mnt/i\\n" "sleep:2" "send:shutdown\\n" "sleep:10" || return
   steps_ok $n "$b"; nofault $n "$b"
@@ -130,13 +133,15 @@ measure () {   # measure NAME EXTRA
     "sleep:1" "send:shutdown\\n" "sleep:10" || return
   steps_ok $n "3 ($n)"; nofault $n "3 ($n)"
 }
-measure merged ""
 measure single "--blk-merge 0"
-for n in merged single; do
+measure merged ""
+measure held "--blk-plug 20"
+for n in single merged held; do
   k=$(grep -aE '^DB write:' $W/$n.lf | sed -E 's/.* ([0-9]+) KB\/s.*/\1/' | tr '\n' ' ')
   echo "  ---   $n: IDE, SATA KB/s: $k; $(merged $W/$n.lf)"
 done
-set -- $(merged $W/merged.lf); [ "${2:-0}" -gt 0 ] && ok "3: writes merged by default ($*)" || bad "3: no writes merged: '$*'"
+set -- $(merged $W/held.lf); [ "${2:-0}" -gt 0 ] && ok "3: writes held 20 ms merged ($*)" || bad "3: none merged held 20 ms: '$*'"
+set -- $(merged $W/merged.lf); [ -n "${1:-}" ] && ok "3: merged as they come: $*" || bad "3: no merged line by default"
 set -- $(merged $W/single.lf); [ "${2:-x}" = 0 ] && ok "3: --blk-merge 0 merges none ($*)" || bad "3: --blk-merge 0: '$*'"
 rm -f $W/*.img
 

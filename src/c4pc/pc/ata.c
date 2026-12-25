@@ -44,6 +44,7 @@ static void pci_wr(u32 bus, u32 dev, u32 fn, u32 off, u32 v) {
   outl(0xCFC, v);
 }
 static u8 *a_buf; static u32 *a_prd;
+static u32 a_cap = 256;                 /* a_buf's sectors: 2048 (1 MB) where c4pc had the memory for it */
 /* the controller of the legacy ports (1F0h, 170h), if it has a bus
  * master: what to say on the console, 0 if none (PIO, then) */
 const char *ide_pci_init(void) {
@@ -59,12 +60,17 @@ const char *ide_pci_init(void) {
            * the bus master in I/O space */
           if ((cls & 0x0500) || !(bar & 1) || !(bar & ~3u)) return 0;
           pci_wr(bus, dev, fn, 4, pci_rd(bus, dev, fn, 4) | 5);    /* I/O, bus master */
-          u8 *raw = xmalloc(19 * 65536);
+          /* 1 MB for the disks' commands where c4pc has 128 MB free, else
+           * 128 KB: a 32-bit PC whose drive fills most of what is below 4 GB */
+          extern u32 pc_heap_free_bytes;
+          int big = pc_heap_free_bytes >= (128u << 20);
+          u8 *raw = xmalloc((big ? 19 : 5) * 65536);
           ide_dma_buf = (u8 *)(((uintptr_t)raw + 65535) & ~(uintptr_t)65535);
           ide_prd = (u32 *)(ide_dma_buf + 65536);               /* 8 bytes, aligned, past the buffer */
           a_prd = (u32 *)(ide_dma_buf + 65536 + 64);           /* ... and the queue's table, 16 */
-          a_buf = ide_dma_buf + 2 * 65536;                      /* the disks' 1 MB (a_issue, below) */
-          if ((uintptr_t)ide_dma_buf + 18 * 65536 > 0xFFFFFFFFu) { a_buf = 0; return 0; }
+          a_buf = ide_dma_buf + 2 * 65536;                      /* the disks' 1 MB or 128 KB (a_issue, below) */
+          if ((uintptr_t)ide_dma_buf + (big ? 18 : 4) * 65536 > 0xFFFFFFFFu) { a_buf = 0; return 0; }
+          a_cap = big ? 2048 : 256;
           ide_bm[0] = bar & ~3u; ide_bm[1] = (bar & ~3u) + 8;
           return "the IDE controller's DMA";
         }
@@ -148,7 +154,7 @@ static int rw_dma(ata *d, int write, u32 lba, u32 k, u8 *buf) {
  * the rest. Both rw_ and the queue's start use it; dev.c runs one command
  * on the PC's disks at a time, and rw_ only while none is started (a_d) */
 static ata *a_d;
-static u32 a_most(ata *d) { return d->can48 ? 2048 : 256; }
+static u32 a_most(ata *d) { u32 m = d->can48 ? 2048 : 256; return m < a_cap ? m : a_cap; }
 /* the table made for N sectors, the bus master armed, the command given,
  * the bus master started */
 static void a_issue(ata *d, int write, u32 lba, u32 n) {

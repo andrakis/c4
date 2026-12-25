@@ -882,12 +882,12 @@ enum { BLK_COUNT = 0x540, BLK_SEL = 0x544, BLK_SECTORS = 0x548, BLK_FLAGS = 0x54
  * (blk_take). In the --hv control machine's vm mkdisk the disk's time was
  * a quarter of the writer's processor's, polled with the kernel's lock held */
 enum { BQ_FREE, BQ_QUEUED, BQ_RUN, BQ_DONE, BQ_TAKEN };
-typedef struct bq { struct bq *next, *mnext; blkdev *b; int write, state, r; u32 lba, n, addr, cap; u8 *buf; } bq;
+typedef struct bq { struct bq *next, *mnext; blkdev *b; int write, state, r; u32 lba, n, addr, cap; u8 *buf; i64 t; } bq;
 #define BLK_ASLOTS 8
 /* ---- writes merged (plan-fastdisk D5) ----
  * A write's steps are 128 KB (C4IX's SYS_STEP: a step is served whole under
  * the kernel's lock), eight of a task's in flight. The writes queued one
- * after another on a device, each where the last ends, are one command
+ * after another on a device (bq_chain), each where the last ends, are one command
  * when their turn comes (bq_kick), to the device's most (blkdev's most: 1
  * MB) and blk_merge_most; the rest of the queue keeps its order. Nothing
  * that orders writes is ever among them: a FLUSH, and every command that
@@ -898,6 +898,11 @@ typedef struct bq { struct bq *next, *mnext; blkdev *b; int write, state, r; u32
  * 1 the writes in them, 2 those of them that failed) */
 u32 blk_merge_most = BLK_MAX_RUN;                 /* pc.c --blk-merge (0: none merged) */
 u32 blk_fail_merge;                               /* pc.c --blk-fail-merge: a test's Nth merged command fails */
+/* pc.c --blk-plug MS: a write at the queue's head that more could join
+ * waits up to MS ms for them (0: none waits). Without it writes merge
+ * where the disk is slower than the writer (Hyper-V's IDE: 1.9 ms a 128 KB
+ * command), and not where it is done before the next comes (QEMU) */
+u32 blk_plug_ms;
 unsigned long long blk_merges[3];
 static u8 *bq_mbuf; static u32 bq_mcap;           /* a merged command's sectors, one after another */
 static bq *bq_head, *bq_tail, *bq_run;            /* under blk_lk */
@@ -912,10 +917,49 @@ static void bq_done_all(bq *q, int r) {
   for (bq *x = q; x; ) { bq *nx = x->mnext; x->mnext = 0; bq_done(x, r); x = nx; k++; }
   if (r && k > 1) blk_merges[2] += (unsigned)k;
 }
+/* a write at the head held back (blk_plug_ms): the writes after it that
+ * go on from it short of the device's most, its MS not up */
+/* the writes queued (from the head on) that go on from Q, each where the
+ * last ends on Q's device, to MOST sectors in all, none taken past a
+ * command still queued before it that shares a sector with it (that one
+ * keeps its turn: a read sees what was there, a write is written over):
+ * Q's sectors and theirs. TAKE: they are taken off the queue, onto Q's
+ * mnext, in order. Writes to other sectors have no order among them: a
+ * FLUSH or a command that waits empties the queue first (blk_take) */
+static u32 bq_chain(bq *q, u32 most, int take) {
+  u32 n = q->n;
+  bq *last = q, *prev = 0;
+  for (bq *x = bq_head; x; ) {
+    bq *nx = x->next;
+    int fits = x != q && x->write && x->b == q->b && x->lba == q->lba + n && n + x->n <= most;
+    for (bq *y = bq_head; fits && y != x; y = y->next)
+      if (y != q && y->b == x->b && y->lba < x->lba + x->n && x->lba < y->lba + y->n) fits = 0;
+    if (fits) {
+      n += x->n;
+      if (take) {
+        if (prev) prev->next = nx; else bq_head = nx;
+        if (bq_tail == x) bq_tail = prev;
+        x->next = 0; x->mnext = 0; last->mnext = x; last = x;
+        x = nx; continue;
+      }
+    }
+    prev = x; x = nx;
+  }
+  return n;
+}
+static int bq_plugged(void) {
+  bq *q = bq_head;
+  if (!blk_plug_ms || !q || !q->write || !q->b->start) return 0;
+  u32 most = q->b->most ? q->b->most : BLK_MAX_RUN;
+  if (most > blk_merge_most) most = blk_merge_most;
+  return bq_chain(q, most, 0) < most && plat_now_ms() - q->t < (i64)blk_plug_ms;
+}
 /* the device's next, while it has none: started, or done there and then;
- * a write with the writes queued after it that go on from it, one command */
-static void bq_kick(void) {
+ * a write with the writes queued after it that go on from it, one command.
+ * FORCE: none held back (a drain) */
+static void bq_kick(int force) {
   while (!bq_run && bq_head) {
+    if (!force && bq_plugged()) break;
     bq *q = bq_head;
     if (!(bq_head = q->next)) bq_tail = 0;
     q->mnext = 0;
@@ -923,13 +967,9 @@ static void bq_kick(void) {
     u8 *buf = q->buf;
     if (most > blk_merge_most) most = blk_merge_most;
     if (q->write && q->b->start) {
-      bq *last = q;
-      int k = 1;
-      while (bq_head && bq_head->write && bq_head->b == q->b && bq_head->lba == q->lba + n && n + bq_head->n <= most) {
-        bq *x = bq_head;
-        if (!(bq_head = x->next)) bq_tail = 0;
-        x->mnext = 0; last->mnext = x; last = x; n += x->n; k++;
-      }
+      n = bq_chain(q, most, 1);
+      int k = 0;
+      for (bq *x = q; x; x = x->mnext) k++;
       if (k > 1) {
         if (bq_mcap < n * 512) { if (bq_mbuf) xfree(bq_mbuf); bq_mbuf = xmalloc(n * 512); bq_mcap = n * 512; }
         u32 off = 0;
@@ -955,12 +995,13 @@ static int bq_look(int wait) {
   bq_run = 0;
   return 1;
 }
-static void bq_drain(void) { for (bq_kick(); bq_run; bq_kick()) bq_look(1); }
+static void bq_drain(void) { for (bq_kick(1); bq_run; bq_kick(1)) bq_look(1); }
 /* an engine's boundary while there are any: the device's done one taken
  * and the next started. Another processor with the lock: next time */
 void blk_apump(void) {
   if (__atomic_exchange_n(&blk_lk, 1, __ATOMIC_ACQUIRE)) return;
-  if (bq_look(0)) bq_kick();
+  bq_look(0);
+  bq_kick(0);                                     /* (a held write's MS may be up) */
   blk_drop();
 }
 void dev_blk_hold(int on) { if (on) blk_take(); else blk_drop(); }
@@ -979,14 +1020,14 @@ static void bq_start(machine *m, blkdev *b, int v) {
    * commands are 128 KB keeps 128 KB a slot, not 1 MB */
   if (q->cap < n * 512) { if (q->buf) xfree(q->buf); q->buf = xmalloc(n * 512); q->cap = n * 512; }
   if (op == 2 && dma_read(m, d->blk_addr, n * 512, q->buf) != n * 512) return;
-  q->b = b; q->write = op == 2; q->lba = lba; q->n = n; q->addr = d->blk_addr; q->next = 0; q->r = 0;
+  q->b = b; q->write = op == 2; q->lba = lba; q->n = n; q->addr = d->blk_addr; q->next = 0; q->r = 0; q->t = plat_now_ms();
   blk_counts[q->write]++; blk_counts[q->write ? 3 : 2] += n;
   blk_lock();
   q->state = BQ_QUEUED;
   if (bq_tail) bq_tail->next = q; else bq_head = q;
   bq_tail = q;
   bq_look(0);
-  bq_kick();
+  bq_kick(0);
   blk_drop();
   d->blk_result = 0;
 }
@@ -998,7 +1039,7 @@ static void bq_status(machine *m, int wait, int drop) {
   if (!d->bq) return;
   blk_lock();
   if (wait) bq_drain();
-  else if (bq_look(0)) bq_kick();
+  else { bq_look(0); bq_kick(0); }
   for (int i = 0; i < BLK_ASLOTS; i++) {
     bq *q = &d->bq[i];
     if (q->state == BQ_QUEUED || q->state == BQ_RUN) busy |= 1 << i;

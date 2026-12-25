@@ -55,6 +55,7 @@ typedef struct sata {
   u32 *clist;                                                /* 32 headers of 32 bytes: slot 0's ours */
   u8 *fis, *tab, *buf;                                       /* received FISes, the command table, the buffer */
   u8 *dst; u32 lba, n, polls; i64 t0;                        /* the command started (start, poll) */
+  u32 bufn;                                                  /* buf's sectors: AHCI_BUF's, or 256 where memory is short */
 } sata;
 #define PR(d, o) (*(volatile u32 *)((d)->p + (o)))
 
@@ -165,7 +166,7 @@ static int rw(blkdev *b, int write, u32 lba, u32 n, u8 *buf) {
   sata *d = (sata *)b;
   if (d->busy) return -1;
   while (n) {
-    u32 k = n > AHCI_BUF / 512 ? AHCI_BUF / 512 : n;
+    u32 k = n > d->bufn ? d->bufn : n;
     if (!d->lba48 && k > 255) k = 255;                       /* LBA28's count: 0 is 256, kept clear of */
     int r = -1;
     for (int tries = 0; tries < 2 && r; tries++) {
@@ -184,7 +185,7 @@ static int rw(blkdev *b, int write, u32 lba, u32 n, u8 *buf) {
 static sata *running;
 static int start(blkdev *b, int write, u32 lba, u32 n, u8 *buf) {
   sata *d = (sata *)b;
-  if (running || d->busy || !n || n > AHCI_BUF / 512 || (!d->lba48 && n > 255)) return -1;
+  if (running || d->busy || !n || n > d->bufn || (!d->lba48 && n > 255)) return -1;
   if (write) memcpy(d->buf, buf, n * 512);
   d->busy = 1; d->write = write; d->dst = buf; d->lba = lba; d->n = n; d->t0 = plat_now_ms();
   issue(d, rw_cmd(d, write), write, lba, n, n * 512);
@@ -222,7 +223,10 @@ static sata *port_disk(int port) {
   d->clist = (u32 *)dma_mem(1024, 1024);
   d->fis = dma_mem(256, 256);
   d->tab = dma_mem(256, 128);
-  d->buf = dma_mem(AHCI_BUF, 4096);
+  /* 1 MB where c4pc has 128 MB free, else 128 KB (ata.c's the same) */
+  extern u32 pc_heap_free_bytes;
+  d->bufn = pc_heap_free_bytes >= (128u << 20) ? AHCI_BUF / 512 : 256;
+  d->buf = dma_mem(d->bufn * 512, 4096);
   if (!d->clist || !d->fis || !d->tab || !d->buf || port_start(d)) goto none;
   if (PR(d, PSIG) != 0x00000101u) goto none;                 /* ATAPI (EB140101h), a port multiplier... */
   /* IDENTIFY DEVICE: 512 bytes in, by PIO, into the buffer */
@@ -232,7 +236,7 @@ static sata *port_disk(int port) {
   u32 s28 = (u32)id[60] | (u32)id[61] << 16;
   uint64_t s48 = (uint64_t)id[100] | (uint64_t)id[101] << 16 | (uint64_t)id[102] << 32;
   d->lba48 = (id[83] & (1u << 10)) && s48 >= s28;
-  d->b.most = d->lba48 ? AHCI_BUF / 512 : 255;               /* dev.c's merged writes */
+  d->b.most = d->lba48 ? d->bufn : 255;                      /* dev.c's merged writes */
   uint64_t s = d->lba48 ? s48 : s28;
   d->b.sectors = s > 0xFFFFFFFFull ? 0xFFFFFFFFu : (u32)s;    /* 2 TB at most */
   if (!d->b.sectors) goto none;

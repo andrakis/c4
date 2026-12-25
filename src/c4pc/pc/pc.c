@@ -25,6 +25,7 @@
 #include "../clib.h"
 #include "../snd.h"
 #include "hvor1k.h"
+#include "mb2.h"                        /* multiboot2's information as v1's (UEFI's GRUB, W10.1) */
 const char *sb16_init(snd *s);
 void sb16_poll(void);
 const char *hda_init(snd *s);
@@ -1012,11 +1013,21 @@ static void or1k_solo_run(or1kg_cfg *c, u32 mb) {
 }
 
 void pc_main(u32 magic, struct mb_info *mb) {
+  /* multiboot2 (a UEFI machine's GRUB): its information read into v1's
+   * form at once, into c4pc's own buffers (the heap is made over the
+   * loader's), and ACPI's RSDP kept, which UEFI has in its own tables */
+  static struct mb2_out mb2;
+  int by_mb2 = 0;
+  if (magic == MB2_MAGIC && mb2_read((const u8 *)mb, &mb2) == 0) {
+    mb = (struct mb_info *)&mb2.v1; magic = 0x2BADB002; by_mb2 = 1;
+    if (mb2.rsdp_len) { extern const u8 *acpi_rsdp_given; acpi_rsdp_given = mb2.rsdp; }
+  }
   com1_init();
   vt_clear(&pcv, 0, 2000);
   cpu_init();
   con_puts(WB == 8 ? "c4pc: the 64-bit c4 machine on a PC\n" : "c4pc: the c4 machine on a PC\n");
   if (magic != 0x2BADB002) { con_puts("c4pc: not started by a multiboot loader\n"); power_off(72); }
+  if (by_mb2) con_puts(mb2.efi ? "c4pc: started by multiboot2, on UEFI\n" : "c4pc: started by multiboot2\n");
 
   /* memory: everything above the kernel and its modules, to the top of
    * what the loader says there is */

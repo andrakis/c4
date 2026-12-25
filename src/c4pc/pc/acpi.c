@@ -125,15 +125,18 @@ static int acpi_mode(void) {
 }
 
 /* what the firmware's tables say; LOG gets a line */
+/* the RSDP the loader gave (multiboot2's ACPI tag, pc.c): UEFI's firmware
+ * has it in its own tables, not in the BIOS's places searched below */
+const u8 *acpi_rsdp_given;
 void acpi_init(void (*log)(const char *)) {
-  const u8 *rsdp = 0;
+  const u8 *rsdp = acpi_rsdp_given;
   /* the BIOS data area's word at 0x40E: the EBDA's segment (the address
    * laundered, or GCC takes a constant pointer near 0 for a null one) */
   volatile uint16_t *bda;
   uintptr_t at = 0x40E;
   __asm__("" : "=r"(bda) : "0"(at));
   u32 ebda = (u32)*bda << 4;
-  if (ebda >= 0x80000 && ebda < 0xA0000) rsdp = rsdp_in(ebda, ebda + 1024);
+  if (!rsdp && ebda >= 0x80000 && ebda < 0xA0000) rsdp = rsdp_in(ebda, ebda + 1024);
   if (!rsdp) rsdp = rsdp_in(0xE0000, 0x100000);
   if (!rsdp) { log("c4pc: no ACPI: off and the power button by QEMU's and Bochs's ports alone\n"); return; }
   /* the processors: the MADT's local APICs (type 0) and x2APICs (type 9),

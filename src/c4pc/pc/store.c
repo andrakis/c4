@@ -57,9 +57,18 @@ static void ata_lba(u32 lba, u32 count) {
   outb(io + 2, (u8)count);
   outb(io + 3, (u8)lba); outb(io + 4, (u8)(lba >> 8)); outb(io + 5, (u8)(lba >> 16));
 }
+/* the store's disk selected before a command's first look at the status,
+ * which answers for the drive selected last: identify's look for a slave
+ * that is not there leaves that one, and Hyper-V Gen 1 answers for it
+ * with busy or an error (pc/ata.c, sel) */
+static void ata_sel(void) {
+  outb(io + 6, (u8)(0xE0 | slave << 4));
+  for (int i = 0; i < 15; i++) inb(io + 7);          /* 400 ns */
+}
 static int ata_read(u32 lba, u32 n, u8 *buf) {
   while (n > 0) {
     u32 k = n > 255 ? 255 : n;
+    ata_sel();
     if (ata_wait(0)) return -1;
     ata_lba(lba, k);
     outb(io + 7, 0x20);
@@ -71,6 +80,7 @@ static int ata_read(u32 lba, u32 n, u8 *buf) {
 static int ata_write(u32 lba, u32 n, const u8 *buf) {
   while (n > 0) {
     u32 k = n > 255 ? 255 : n;
+    ata_sel();
     if (ata_wait(0)) return -1;
     ata_lba(lba, k);
     outb(io + 7, 0x30);

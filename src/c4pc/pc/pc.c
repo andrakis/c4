@@ -682,9 +682,14 @@ static int reboot_after;              /* Ctrl+Alt+Del asked: the PC restarts whe
 static volatile u8 scq[256];
 static volatile u32 scq_head, scq_tail;
 void mouse_byte(u8 b);
+static void kbd_sc(u8 sc);
 static void kbd_irq(void) {
   if (inb(0x64) & 0x20) { mouse_byte(inb(0x60)); return; }     /* the mouse's byte, after all */
-  u8 sc = inb(0x60);
+  kbd_sc(inb(0x60));
+}
+/* a scancode of set 1: the 8042's, or Hyper-V's synthetic keyboard's
+ * (pc/hvkbd.c, from the tick), as the 8042 would have given it */
+static void kbd_sc(u8 sc) {
   if (kbd_to_gui) { u32 t = scq_tail; if (t - scq_head < sizeof scq) { scq[t % sizeof scq] = sc; scq_tail = t + 1; } return; }
   if (sc == 0xE0) { k_e0 = 1; return; }
   int up = sc & 0x80; sc &= 0x7f;
@@ -930,7 +935,9 @@ void isr(struct regs *r) {
    * the 8259s being quiet (a UART not there reads 0xff) */
   if (r->vec == 32 && apic_ticks) {
     extern void ap_tick(void), pc_lock_sample(void); extern void lapic_eoi(void);
+    extern int hvkbd_on, hvkbd_poll(void);
     ticks++; pc_lock_sample(); ap_tick();
+    if (hvkbd_on) hvkbd_poll();            /* Hyper-V's synthetic keyboard (W10.5) */
     if (have_com1) com1_rx();
     lapic_eoi();
     return;
@@ -938,7 +945,7 @@ void isr(struct regs *r) {
   /* Hyper-V's SINT2 (VMBus, pc/hyperv.c): auto-EOI, and its messages are polled */
   if (r->vec == 241) return;
   u32 irq = (u32)r->vec - 32;
-  if (irq == 0) { extern void ap_tick(void), pc_lock_sample(void); ticks++; pc_lock_sample(); ap_tick(); }
+  if (irq == 0) { extern void ap_tick(void), pc_lock_sample(void); extern int hvkbd_on, hvkbd_poll(void); ticks++; pc_lock_sample(); ap_tick(); if (hvkbd_on) hvkbd_poll(); }
   else if (irq == 1) kbd_irq();
   else if (irq == 12) { u8 st = inb(0x64); if (st & 1) { u8 b = inb(0x60); if (st & 0x20) mouse_byte(b); } }
   else if (irq == 4) com1_rx();
@@ -1343,6 +1350,14 @@ void pc_main(u32 magic, struct mb_info *mb) {
    * VM's disks and DVD drive, which has no IDE (plan-hvweb W10.4) */
   { extern int storvsc_init(void (*)(const char *)); extern const char *storvsc_why;
     if (storvsc_init(con_puts) > 0) { con_puts("c4pc: "); con_puts(storvsc_why); con_puts("\n"); } }
+  /* ... and its synthetic keyboard (pc/hvkbd.c, W10.5), where there is no
+   * 8042 (its status port reads 0xff): a Generation 1 VM keeps the 8042's */
+  if (inb(0x64) == 0xff) {
+    extern int hvkbd_init(void); extern const char *hvkbd_why; extern void (*hvkbd_sink)(u8);
+    hvkbd_sink = kbd_sc;
+    int r = hvkbd_init();
+    if (r != 0) { con_puts("c4pc: keyboard: "); con_puts(hvkbd_why); con_puts("\n"); }
+  }
   {
     drive *cds[4]; int nc = 0;
     if (cdrom) cdrom_find(cds, &nc, 4, nd < 2 ? 2 : nd, con_puts);

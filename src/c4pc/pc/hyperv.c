@@ -4,7 +4,7 @@
  * cards are polled, HvPostMessage and HvSignalEvent. From the published
  * Hypervisor Top Level Functional Specification. */
 #include "hyperv.h"
-#include <string.h>
+#include "../clib.h"     /* not <string.h>: a fortified one (Ubuntu gcc's _FORTIFY_SOURCE) calls __memcpy_chk, which the bare libc has not */
 
 const char *hyperv_why = "";
 int hyperv_on;

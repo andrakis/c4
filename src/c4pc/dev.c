@@ -107,6 +107,22 @@ static u32 dma_write(machine *m, u32 addr, const u8 *b, u32 len) {
   }
   return len;
 }
+/* whether [ADDR, ADDR + LEN) is there to be written (WRITE) or read, page by
+ * page as dma_write and dma_read reach it: 1, or 0. For a user task's ask
+ * (dma_ctx) a page not there is the task's page fault, now, as a write would
+ * be: pc/hv.c probes a command's answer buffer before the command does
+ * anything, so the store C4IX runs again once the page is mapped runs the
+ * command once, not a second time after it acted */
+int dev_dma_probe(machine *m, u32 addr, u32 len, int write) {
+  if (dma_plain(m, addr)) return addr < m->size && len <= m->size - addr;
+  for (u32 k = 0; k < len;) {
+    u32 va = addr + k, r = len - k < 4096 - (va & 4095) ? len - k : 4096 - (va & 4095);
+    i64 p = dma(m, va, (i32)r, write, 0);
+    if (!(p >= 0 && p + r <= m->size)) { u8 *pg; if (!dma_swapped(m, va, 0, &pg)) return 0; }
+    k += r;
+  }
+  return 1;
+}
 /* LEN bytes into a machine's memory at ADDR, as a device writes them
  * (pc/hv.c: VM 0's answers): how many were */
 u32 dev_dma_write(machine *m, u32 addr, const u8 *b, u32 len) { return dma_write(m, addr, b, len); }

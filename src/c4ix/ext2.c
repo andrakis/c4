@@ -373,6 +373,7 @@ static int ialloc(struct e2fs *fs, int goal, int isdir) {
 static void ifree(struct e2fs *fs, int ino, int isdir) {
     int g, n, b0;
     char *bm;
+    vfs_e2_wrote(fs, ino);     // its number may come back (ext2_create): read-ahead of it dropped
     g = (ino - 1) / fs->ipg;
     n = (ino - 1) % fs->ipg;
     b0 = rd32(gd(fs, g) + 4);
@@ -401,10 +402,22 @@ static int slot(struct e2fs *fs, int blk, int i, int alloc, int goal, char *ib, 
     wr32(ib + 28, rd32(ib + 28) + fs->spb);
     return b;
 }
+// one past the last file block a file's blocks can map: E2_NDIR direct,
+// then one, two and three levels of indirect blocks -- 16843020 at 1 KB
+// blocks (16 GB), 1074791436 at 4 KB (4 TB); an int holds it for blocks up
+// to 4 KB, and past that it is what an int holds
+static int e2_maxblk(struct e2fs *fs) {
+    int p;
+    p = fs->ppb;
+    if (p > 1024) return 0x7FFFFFFF;
+    return E2_NDIR + p + p * p + p * p * p;
+}
 // file block LBN's place on the disk: made where ALLOC and there is none
-// (the inode IB changed then: the caller writes it). 0 for a hole
+// (the inode IB changed then: the caller writes it). 0 for a hole, and for
+// a block no file can have (below 0, or e2_maxblk or past)
 static int bmap(struct e2fs *fs, int ino, char *ib, int lbn, int alloc) {
     int b, ppb, goal, top, idx;
+    if (lbn < 0 || lbn >= e2_maxblk(fs)) return 0;
     ppb = fs->ppb;
     goal = (ino - 1) / fs->ipg;
     if (lbn < E2_NDIR) {
@@ -627,7 +640,9 @@ int ext2_pwrite(struct e2fs *fs, int ino, char *buf, c4off pos, int len) {
     c4off end;
     int done, lbn, off, n, b, run, b0, had, cap, small, lbn0, off0, s;
     vfs_e2_wrote(fs, ino);     // what vfs.c's read-ahead has of it, dropped
-    if (fs->ro || len < 0) return 0 - 1;
+    if (fs->ro || len < 0 || pos < 0) return 0 - 1;
+    // past the longest file its blocks can map: EFBIG, nothing written
+    if (len > 0 && (pos + len - 1) / fs->bsize >= e2_maxblk(fs)) return 0 - 27;
     if (iget(fs, ino, ib) < 0) return 0 - 1;
     cap = E2_RUN_BYTES;
     while (!(blk = vfs_malloc(cap))) {

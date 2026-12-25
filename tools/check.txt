@@ -195,6 +195,7 @@ test-c4ix-priv       in     of=test-c4pc
 test-c4ix-procpid    in     of=test-c4pc
 test-c4ix-tail       in     of=test-c4pc
 test-c4ix-lfs        in     of=test-c4pc
+test-c4ix-e2bound    full   needs=e2fsprogs   a file no longer than its blocks can map: a user's write past it refused (1 KB and 4 KB blocks)
 test-c4ix-ash        in     of=test-c4pc
 test-c4ix-c99        in     of=test-c4pc
 test-c4ix-configure  in     of=test-c4pc
@@ -229,6 +230,12 @@ test-c4pc-bridge     full   needs=kvm,python with=ports
 test-c4pc-outside    full   needs=kvm,python,net with=ports
 test-c4pc-tulip      full   needs=kvm,python,net with=ports
 test-c4pc-tulip-rings full  gcc -m32 only: tulip.c's rings against a card played on Linux
+test-c4pc-tiles      full   gcc only: tiles.h's packing (SCREEN) against an unpacker played on Linux
+test-c4pc-screen     full   needs=kvm,python  SCREEN in QEMU through hvweb screen, against THUMB
+test-hvweb-host      full   needs=python  hvweb built for Linux (gcc, -lcrypt) and driven over HTTP: seconds
+test-hvweb-auth      full   needs=kvm,python  hvweb's login and sessions in VM 0 under QEMU (a port of its own)
+test-hvweb-view      full   needs=kvm,python  the view's WebSocket in QEMU; view.js unpacked under node
+test-hvweb-admin     full   needs=kvm,python  the admin API in QEMU: a machine's whole life through /api/vm
 test-c4pc-ftp        full   needs=kvm,python,net with=ports
 test-c4pc-ssh        full   needs=kvm,python,ssh with=ports
 test-c4pc-ssh6       full   needs=kvm,python,ssh with=ports
@@ -275,6 +282,7 @@ known test-pdcurses /^[a-z]+ on C4IX differs from gcc's/ xmas ends before its sc
 test-ncurses         full   needs=games,here
 test-pcre2           full   needs=games
 test-zlib            full   needs=games
+test-netsurf         full   needs=games
 test-btop            full   needs=games
 test-bsdgames        full   needs=games
 known test-bsdgames /^[a-z]+ on C4IX differs from gcc's/ after sail, C4IX's shell is left in an open quote (">" to the end), so phantasia never runs: the same as test-pdcurses's xmas, a script outliving its program. Found once the root archive's unpack fitted (minimal root archive, 2026-12-18), which had hidden it

@@ -3728,6 +3728,8 @@ static int wb_put(struct vnode *vn, c4off pos, char *buf, int len) {
 static int e2_write_through(struct vnode *vn, struct file *f, char *buf, int len) {
     int n, old, held;
     if (f->flags & C4IX_O_APPEND) f->pos = vn->e2size;
+    // (a run holds places under 2 GB, far inside the longest file: EFBIG
+    // comes only from the write as it was)
     held = wb_put(vn, f->pos, buf, len);
     if (held < 0) return 0 - 1;
     if (held) n = len;
@@ -3735,7 +3737,7 @@ static int e2_write_through(struct vnode *vn, struct file *f, char *buf, int len
         if (wb_flush_vn(vn) < 0) return 0 - 1;
         n = ext2_pwrite(vn->e2, vn->e2ino, buf, f->pos, len);
     }
-    if (n < 0) return 0 - 1;
+    if (n < 0) return n == 0 - 27 ? n : 0 - 1;       // EFBIG: past the longest file the disk maps
     C4OFF_ADD(f->pos, n);
     if (C4OFF_SMALL(f->pos) && C4OFF_SMALL(vn->e2size) ? C4OFF_LO(f->pos) > C4OFF_LO(vn->e2size) : f->pos > vn->e2size) {
         old = vn->size;

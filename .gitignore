@@ -208,3 +208,4 @@ libjs/or1k/sysroot
 /.vim/
 /.zlib/
 /.curl/
+/.netsurf/

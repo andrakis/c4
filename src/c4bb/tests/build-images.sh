@@ -484,6 +484,11 @@ if [ ! -f $OUT/c4ix32.c4r ] || [ ! -f $PB/c4ix.c4r ] || \
     # nettest: BSD sockets over loopback, and the names (N5, docs/c4pc-network.md)
     lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/nettest.c .c4bb_ix_u.c4o > /dev/null
     ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-nettest.c4r > /dev/null
+    # hvweb: the hypervisor on the web (docs/c4pc-hvweb.md), its page's files built in
+    python3 -I tools/hvweb-www.py .c4bb_hvweb-www.h $(ls src/c4ix/user/hvweb/* | sort)
+    mkdir -p .c4bb_hvweb && mv .c4bb_hvweb-www.h .c4bb_hvweb/hvweb-www.h
+    lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include -I .c4bb_hvweb src/c4ix/user/hvweb.c .c4bb_ix_u.c4o > /dev/null
+    ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-hvweb.c4r > /dev/null
     # pthreadtest: pthread.h, errno per thread, FILEs from four threads (docs/c4ix-threads.md)
     lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/pthreadtest.c .c4bb_ix_u.c4o > /dev/null
     ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-pthreadtest.c4r > /dev/null

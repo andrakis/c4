@@ -8,7 +8,7 @@
 #   - c4pc64.elf (64-bit), plain KVM: timed by the ACPI PM timer
 # Each: the clock's line; C4IX's shell; a ping of the host and 1 MB from it
 # over HTTP whole (the network's waits on the tick); a machine started; and
-# C4IX's busybox sleep 10 against the host's clock (9-11 s: the tick and the TSC
+# C4IX's ping -c 11 (1 s apart: 10 s) against the host's clock (9-11 s: the tick and the TSC
 # timed right). Needs c4pc.elf, c4pc64.elf, c4ix32.c4r and disk.tar
 # (make c4pc.iso), QEMU with KVM.
 set -u
@@ -50,7 +50,7 @@ run () {   # NAME KERNEL CPU SOURCE
   QSER_T=180 python3 src/c4pc/qser.py $d/ser.sock $d/s.txt "expect:c4ix-sh" "sleep:2" \
     "send:ping -c 3 10.0.2.2\\n" "expect:rtt min" \
     "send:nettest get 10.0.2.2 $HP /m1.bin > /m1\\n" "sleep:6" "cmd:crc32 /m1" \
-    "cmd:x=ok" "send:echo mark-\$x-a; busybox sleep 10; echo mark-\$x-b\\n" "expect:mark-ok-b" "sleep:1" \
+    "cmd:x=ok" "send:echo mark-\$x-a; ping -c 11 10.0.2.2 > /p11; echo mark-\$x-b\\n" "expect:mark-ok-b" "sleep:1" \
     "send:mount cdrom\\n" "sleep:1" "send:mkfs hd0\\n" "sleep:2" "send:mkdir /vm\\n" "send:mount hd0 /vm\\n" "sleep:1" \
     "send:vm create b 0 0 c4ix-text\\n" "expect:vm up b starts it" \
     "send:vm up b\\n" "expect:vm1 b: c4ix-sh" "sleep:2" "send:shutdown\\n" "sleep:8" > $d/qser.out
@@ -67,7 +67,7 @@ run () {   # NAME KERNEL CPU SOURCE
   grep -aq "$want" $L && ok "($n) 1 MB from the host over HTTP, whole (crc32 $want)" || bad "($n) the 1 MB file's crc32 ($want) not seen"
   if [ -f $d/marks ]; then
     local dt=$(awk '{printf "%.1f", $2 - $1}' $d/marks)
-    awk -v t=$dt 'BEGIN { exit !(t >= 9 && t <= 11.5) }' && ok "($n) C4IX's sleep 10 took $dt s by the host's clock" || bad "($n) C4IX's sleep 10 took $dt s by the host's clock"
+    awk -v t=$dt 'BEGIN { exit !(t >= 9 && t <= 11.5) }' && ok "($n) ping -c 11 (10 s by C4IX's timers) took $dt s by the host's clock" || bad "($n) ping -c 11 (10 s by C4IX's timers) took $dt s by the host's clock"
   else bad "($n) the sleep's marks not both seen"; fi
   grep -aq "vm1 b: c4ix-sh" $L && ok "($n) a machine (b) started, its shell" || bad "($n) machine b never reached its shell"
 }

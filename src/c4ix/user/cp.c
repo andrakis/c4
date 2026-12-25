@@ -9,6 +9,11 @@
 // same): a link to a directory is not gone into, and a link to itself
 // cannot make the copy go round for ever.
 //
+// It copies up to 1 MB a call (plan-fastdisk D1), fewer with less memory
+// free: each read() or write() of a disk's file costs disk commands of its
+// own, and a call past 128 KB is the kernel's steps with one metadata
+// commit for the call.
+//
 // A copy is a RAM file like any other (persist keeps it at the next
 // save), or on a mounted disk's file system written to the disk; copied
 // off a mounted disc (mount.c) it is read from the drive as it is copied,
@@ -17,9 +22,10 @@
 
 #include "c4ix_user.h"
 
-enum { BUF = 32768, NAME_MAX = 64, PATHW = 256 };
+enum { BUF = 1048576, BUF_MID = 131072, BUF_SMALL = 32768, NAME_MAX = 64, PATHW = 256 };
 
-static char buf[BUF];
+static char *buf;
+static int bufn;
 static int rec, nofollow;
 
 static int isdir(char *p) {
@@ -47,7 +53,7 @@ static int copy_file(char *src, char *dst) {
     bad = 0;
     kb = 0;     // KB written, kept apart from the bytes over so 2 GB fits
     rem = 0;
-    while ((n = uread(in, buf, BUF)) > 0) {
+    while ((n = uread(in, buf, bufn)) > 0) {
         w = write(out, buf, n);
         if (w > 0) { rem = rem + w; kb = kb + (rem >> 10); rem = rem & 1023; }
         if (w != n) {
@@ -129,6 +135,10 @@ int main(int argc, char **argv) {
     dst = argv[argc - 1];
     todir = isdir(dst);
     if (argc - a > 2 && !todir) { ufprintf(STDERR, "cp: %s is not a directory\n", dst); return 1; }
+    bufn = BUF;
+    if (!(buf = (char *)ualloc(bufn))) { bufn = BUF_MID; buf = (char *)ualloc(bufn); }
+    if (!buf) { bufn = BUF_SMALL; buf = (char *)ualloc(bufn); }
+    if (!buf) { ufprintf(STDERR, "cp: no memory\n"); return 1; }
     bad = 0;
     k = a;
     while (k < argc - 1) {

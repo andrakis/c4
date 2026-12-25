@@ -1,0 +1,52 @@
+expect:c4ix@
+sleep:2
+cmd:mkdir /mnt/a
+cmd:mount hd0 /mnt/a
+cmd:dmesg
+cmd:cat /proc/diskinfo
+cmd:cat /proc/cpuinfo
+cmd:cat /proc/diskstats
+cmd:/mnt/a/dbench.c4r rw 1 64 256
+cmd:cat /proc/diskstats
+cmd:/mnt/a/dbench.c4r rr 1 64 256
+cmd:/mnt/a/dbench.c4r rw 1 32 128
+cmd:/mnt/a/dbench.c4r rw 1 16 8
+cmd:cat /proc/diskstats
+cmd:/mnt/a/dbench.c4r rr 1 16 8
+cmd:/mnt/a/dbench.c4r rw 1 2 1
+cmd:cat /proc/diskstats
+cmd:/mnt/a/dbench.c4r w /mnt/a/f 256 1048576
+cmd:cat /proc/diskstats
+cmd:/mnt/a/dbench.c4r r /mnt/a/f 131072
+cmd:cat /proc/diskstats
+cmd:/mnt/a/dbench.c4r r /mnt/a/f 4096
+cmd:cat /proc/diskstats
+cmd:rm /mnt/a/f
+cmd:/mnt/a/dbench.c4r w /mnt/a/f 64 131072
+cmd:cat /proc/diskstats
+cmd:rm /mnt/a/f
+cmd:/mnt/a/dbench.c4r w /mnt/a/f 32 32768
+cmd:cat /proc/diskstats
+cmd:rm /mnt/a/f
+cmd:/mnt/a/dbench.c4r w /mnt/a/f 16 4096
+cmd:cat /proc/diskstats
+cmd:rm /mnt/a/f
+cmd:/mnt/a/dbench.c4r w /mnt/a/f 2 256
+cmd:cat /proc/diskstats
+cmd:rm /mnt/a/f
+cmd:/mnt/a/dbench.c4r w /mnt/a/r 4 1048576
+cmd:cat /proc/uptime
+cmd:cat /mnt/a/r /mnt/a/r /mnt/a/r /mnt/a/r > /mnt/a/f
+cmd:cat /proc/uptime
+cmd:cat /proc/diskstats
+cmd:rm /mnt/a/f
+cmd:cat /proc/uptime
+cmd:busybox-mmu cat /mnt/a/r /mnt/a/r /mnt/a/r /mnt/a/r > /mnt/a/f
+cmd:cat /proc/uptime
+cmd:cat /proc/diskstats
+cmd:rm /mnt/a/f
+cmd:cat /proc/uptime
+cmd:cp /mnt/a/r /mnt/a/g
+cmd:cat /proc/uptime
+cmd:cat /proc/diskstats
+cmd:umount /mnt/a

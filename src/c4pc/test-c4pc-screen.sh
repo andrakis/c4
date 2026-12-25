@@ -71,7 +71,7 @@ l=$(grep -aE "^hvweb: screen 1 since: [0-9]+ tiles" $L | sed -n 2p)
 t=$(echo "$l" | awk '{print $5}')
 [ -n "$t" ] && [ "$t" -gt 0 ] && [ "$t" -lt 1000 ] && ! echo "$l" | grep -q ", anew)" && ok "a fresh buffer's ask (-n, its pages not there): $t tiles, not anew (SCREEN ran once)" || bad "a fresh buffer's ask: '$l'"
 p=$(grep -aE "^screenpack [0-9]+ [0-9]+ [0-9]+ [0-9]+ [0-9]+" $L | tail -1)
-l=$(grep -aE "^screenlock [0-9]+ [0-9]+" $L | tail -1)
+l=$(grep -aE "^screenlock [0-9]+ [0-9]+" $L | tail -1)   # LAST MAX, then HELD-MS ASKS-MS PACKED
 [ -n "$p" ] && ok "INFO 0: $(echo $p | awk '{print $2" asks, "$3" tiles, "$4" bytes; the longest ask "$6" us"}'), of it $(echo $l | awk '{print $3}') us under the device lock (the copy; packed after)" || bad "no screenpack line in INFO 0"
 [ -n "$l" ] && ok "INFO 0: screenlock, the time held (the copy)" || bad "no screenlock line in INFO 0"
 [ $fail = 0 ] && echo "test-c4pc-screen: passed" || echo "test-c4pc-screen: FAILED"

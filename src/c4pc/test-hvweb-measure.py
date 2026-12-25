@@ -126,9 +126,11 @@ def screenpack(ck):
     i = info0(ck)
     m = re.search(r"^screenpack (\d+) (\d+) (\d+) (\d+) (\d+)$", i, re.M)
     if not m: return None
-    l = re.search(r"^screenlock (\d+) (\d+)$", i, re.M)
-    # (asks, tiles, bytes, the last's time, the longest; then the time held under the device lock, last and longest)
-    return tuple(int(v) for v in m.groups()) + ((int(l.group(1)), int(l.group(2))) if l else (int(m.group(4)), int(m.group(5))))
+    l = re.search(r"^screenlock (\d+) (\d+)(?: (\d+) (\d+) (\d+))?$", i, re.M)
+    # (asks, tiles, bytes, the last's time, the longest; then the time held under the device lock, last and longest;
+    # then the held time and the asks' time summed, in ms, over this many asks that packed)
+    if not l: return tuple(int(v) for v in m.groups()) + (int(m.group(4)), int(m.group(5)), 0, 0, 0)
+    return tuple(int(v) for v in m.groups()) + tuple(int(v or 0) for v in l.groups())
 
 # up, logged in, a at its shell and in Machines' view
 if not wait_for(lambda: req("GET", "/login", timeout=5)[0] == 200, 600, "the server answered at " + ME): sys.exit(1)
@@ -199,6 +201,7 @@ if ty is not None:
     check(len(g) >= 8, "the drag's frames came: %d in 2.5 s" % len(g))
     sp = screenpack(ck)
     if sp: say("SCREEN after the drag: %d asks, the longest %d us, of it %d us under the device lock" % (sp[0], sp[4], sp[6]))
+    if sp and sp[9]: say("SCREEN on average: an ask %.2f ms, of it %.2f ms under the device lock (%d asks that packed; until 2026-12-26 the whole ask was held)" % (sp[8] / sp[9], sp[7] / sp[9], sp[9]))
 w.close()
 
 # 4. keys in a's own view

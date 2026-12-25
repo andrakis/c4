@@ -1048,6 +1048,8 @@ static void *screen_alloc(size_t n) { return calloc(1, n); }
 static void screen_free(void *p) { free(p); }
 static u32 screen_last_us, screen_max_us;
 static u32 screen_lock_last_us, screen_lock_max_us;   /* ... of it, under the device lock (the copy) */
+static uint64_t screen_lock_sum_us, screen_sum_us;    /* both summed over the asks that packed (ms in INFO) */
+static u32 screen_packed;
 static int guest_pixels(gui *g, int id, int x, int y, int w, int h, const u32 **px, int *pw, int *ph) {
   if (!ctl || g != ctl->gui || id <= 0 || id >= HV_MAX) return -1;
   vm *v = &vms[id];
@@ -1163,7 +1165,8 @@ static i32 info(int id, u32 addr, u32 len) {
     { u32 c = 0, t = 0; u64 by = 0;
       for (int k = 0; k < NVIEW; k++) { c += tviews[k].calls; t += tviews[k].tiles; by += tviews[k].bytes; }
       PUT("\nscreenpack "); NUM(c); PUT(" "); NUM(t); PUT(" "); NUM(by); PUT(" "); NUM(screen_last_us); PUT(" "); NUM(screen_max_us);
-      PUT("\nscreenlock "); NUM(screen_lock_last_us); PUT(" "); NUM(screen_lock_max_us); }
+      PUT("\nscreenlock "); NUM(screen_lock_last_us); PUT(" "); NUM(screen_lock_max_us);
+      PUT(" "); NUM((u32)(screen_lock_sum_us / 1000)); PUT(" "); NUM((u32)(screen_sum_us / 1000)); PUT(" "); NUM(screen_packed); }
   }
   if (id && v->last) { PUT("\nkept "); NUM((u32)v->last_w); PUT(" "); NUM((u32)v->last_h); }
   if (id && v->state == S_RUN) { PUT("\nscreen "); PUT(text_shown(v) ? "text" : "display"); }
@@ -1828,6 +1831,7 @@ static i32 command(machine *m, i32 c) {
       sbusy[slot] = 0;
       screen_last_us = (u32)(plat_now_us() - t0);
       if (screen_last_us > screen_max_us) screen_max_us = screen_last_us;
+      screen_lock_sum_us += screen_lock_last_us; screen_sum_us += screen_last_us; screen_packed++;
       if (!n) return -1;
       /* not written (a page of VM 0's not there yet: C4IX maps it and runs the
        * command's store again): what was packed never reached the viewer, so it

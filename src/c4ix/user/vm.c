@@ -1298,7 +1298,7 @@ static int create(char *name, int mb, int dmb, char *system, int cpus, int autos
     // sparse (plan-2gb A5) unless --full, or this hypervisor cannot hold a
     // sparse disk's writes; a kernel without SYS_FTRUNC64: preallocated
     if (dmb > 0) {
-        k = !create_full && s != SYS_OR1K && sparse_ok() ? mksparse(disk, dmb) : 2;
+        k = !create_full && sparse_ok() ? mksparse(disk, dmb) : 2;   // a Linux guest's /home too (plan or1k-sparse P2)
         if (k == 1 || (k == 2 && mkdisk(disk, dmb))) { create_undo(dir); return 1; }
     }
     upathjoin(path_buf, 256, dir, "vm.cfg");

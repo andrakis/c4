@@ -231,9 +231,12 @@ static struct xmap *xmap_new(u32 table, u32 n, u32 sectors) {
  * S_RUN to S_PAUSE by compare-and-swap, as theirs out of S_RUN are, and not
  * over a stop (C_STOP marks the machine halted before it resumes it).
  * paused_at is set before: no one reads it while it runs */
+/* a guest its sparse disk may pause: a C4 one not halted, a Linux one
+ * (plan or1k-sparse P2) not finished */
+static int sp_live(vm *v) { return v->kind == K_OR1K ? !v->fin : v->m && !v->m->halted; }
 static void sp_pause_now(vm *v) {
   v->sp_req = 1;
-  if (v->par || v->kind != K_C4 || !v->m || v->m->halted || __atomic_load_n(&v->state, __ATOMIC_ACQUIRE) != S_RUN) return;
+  if (v->par || !sp_live(v) || __atomic_load_n(&v->state, __ATOMIC_ACQUIRE) != S_RUN) return;
   v->paused_at = plat_now_ms();
   int run = S_RUN;
   if (__atomic_compare_exchange_n(&v->state, &run, S_PAUSE, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE) && !v->sp_pause) v->sp_pause = 1;
@@ -1351,18 +1354,23 @@ static i32 sp_call(i32 c, i32 *a) {
   return 0;
 }
 
-/* paused guest ID running again: its clock (real time, m->wall) and its
- * nap moved on by the pause, so that the pause is no time to it */
-static void resume(int id) {
+/* paused guest ID running again: its clock (real time, m->wall; a Linux
+ * guest's, hvor1k.c's time 0) and its nap moved on by the pause, so that
+ * the pause is no time to it */
+static void unpause(int id) {
   vm *v = &vms[id];
   i64 d = plat_now_ms() - v->paused_at;
-  v->m->wall_base += d;
+  if (v->kind == K_OR1K) or1kg_paused_ms(d);
+  else v->m->wall_base += d;
   if (v->nap_until) v->nap_until += d;
   v->slept_at = 0;
   if (v->par) par_pause(v->m->smp, 0);
   __atomic_store_n(&v->state, S_RUN, __ATOMIC_RELEASE);   /* (a guest moves it only out of S_RUN) */
   wake(v->cpu);
-  hv_out("c4pc: hv: vm"); outn(id); hv_out(" "); hv_out(v->name); hv_out(" resumed\n");
+}
+static void resume(int id) {
+  unpause(id);
+  hv_out("c4pc: hv: vm"); outn(id); hv_out(" "); hv_out(vms[id].name); hv_out(" resumed\n");
 }
 
 /* the window's arguments and answer, a set for each CPU of each machine:
@@ -1536,7 +1544,13 @@ static i32 command(machine *m, i32 c) {
     }
     case C_STOP: {
       if (a[0] <= 0 || a[0] >= HV_MAX || (vms[a[0]].state != S_RUN && vms[a[0]].state != S_PAUSE)) return -1;
-      if (vms[a[0]].kind == K_OR1K) { vms[a[0]].stop_req = 1; vms[a[0]].nap_until = 0; wake(vms[a[0]].cpu); return 0; }
+      if (vms[a[0]].kind == K_OR1K) {
+        vms[a[0]].stop_req = 1; vms[a[0]].nap_until = 0;
+        vms[a[0]].sp_pause = 0; sp_again(a[0]);
+        { struct xmap *sx = sp_map(a[0]); if (sx) sx->flushing = 0; }
+        if (vms[a[0]].state == S_PAUSE) resume(a[0]);   /* its stop is its next slice's */
+        wake(vms[a[0]].cpu); return 0;
+      }
       /* a sparse disk's pause over: what it held full asked for again */
       vms[a[0]].sp_pause = 0; sp_again(a[0]);
       { struct xmap *sx = sp_map(a[0]); if (sx) sx->flushing = 0; }
@@ -1864,7 +1878,11 @@ static i32 command(machine *m, i32 c) {
     /* a running guest paused: it runs no more, its clock stopped, until
      * resumed; its memory and screen are kept (not yet onto a disk) */
     case C_PAUSE: {
-      if (a[0] <= 0 || a[0] >= HV_MAX || vms[a[0]].kind == K_OR1K || !pause_run(&vms[a[0]])) return -1;
+      /* a Linux guest too (plan or1k-sparse P1): its slices, on processor 0
+       * or its own, are not run until it is resumed; its console's keys and
+       * its keyboard's queue meanwhile, a frame for it waits on the switch
+       * (dropped once its port's queue is full) */
+      if (a[0] <= 0 || a[0] >= HV_MAX || !pause_run(&vms[a[0]])) return -1;
       if (attached == a[0]) hv_attach(0);
       hv_out("c4pc: hv: vm"); outn(a[0]); hv_out(" "); hv_out(vms[a[0]].name); hv_out(" paused\n");
       return 0;
@@ -2175,17 +2193,11 @@ static void sp_tick(void) {
     vm *v = &vms[id];
     struct xmap *x = v->sp_req || v->sp_pause ? sp_map(id) : 0;
     if (!x) { v->sp_req = 0; continue; }
-    if (v->sp_req && v->kind == K_C4 && v->m && !v->m->halted && pause_run(v) && !v->sp_pause) v->sp_pause = 1;
+    if (v->sp_req && sp_live(v) && pause_run(v) && !v->sp_pause) v->sp_pause = 1;
     v->sp_req = 0;
     if (v->sp_pause == 1 && v->state == S_PAUSE && (x->flushing ? !x->held : x->held < SP_SOFT / 2 && sp_all < SP_ALL_SOFT / 2)) {
       x->flushing = 0; v->sp_pause = 0;
-      i64 d = plat_now_ms() - v->paused_at;
-      v->m->wall_base += d;
-      if (v->nap_until) v->nap_until += d;
-      v->slept_at = 0;
-      if (v->par) par_pause(v->m->smp, 0);
-      __atomic_store_n(&v->state, S_RUN, __ATOMIC_RELEASE);
-      wake(v->cpu);
+      unpause(id);
     }
   }
 }

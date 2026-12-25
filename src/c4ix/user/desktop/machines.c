@@ -1035,15 +1035,14 @@ static void form_apply(struct machines *t) {
 // the form's rows, top down: Network is a list of its own (no text in cv);
 // the ISO file's row is shown for "an ISO file" alone. Its rows' y, the
 // Network row two lines high (nat's and lan's words)
-// CF_SPARSE: the disk image sparse (plan-2gb A5), a checkbox, not for
-// Linux on OpenRISC (its /home preallocated)
+// CF_SPARSE: the disk image sparse (plan-2gb A5), a checkbox; Linux on
+// OpenRISC's /home too (plan or1k-sparse P2)
 enum { CF_NET = 8, CF_SPARSE = 9, N_CROWS = 10, CF_W = 120, CF_X = 230 };
 static int cf_order[N_CROWS] = { CF_NAME, CF_SYS, CF_ISO, CF_MB, CF_CPUS, CF_DISK, CF_SPARSE, CF_SWAP, CF_NET, CF_AUTO };
 static int csys_or1k(struct machines *t);
-// row F shown: the ISO file's for an ISO, Sparse's for a C4 system
+// row F shown: the ISO file's for an ISO
 static int cf_shown(struct machines *t, int f) {
     if (f == CF_ISO) return t->csys.sel == sysv_iso;
-    if (f == CF_SPARSE) return !csys_or1k(t);
     return 1;
 }
 static int crow_y(struct machines *t, int y, int f) {
@@ -1106,7 +1105,7 @@ static void create_go(struct machines *t) {
     if (uatoi(cv(t, CF_SWAP)) > 0) { ui_cat(cmd, " swap="); ui_cat(cmd, cv(t, CF_SWAP)); }
     ui_cat(cmd, " net="); ui_cat(cmd, net_items[t->cnet.sel]);
     if (t->cauto) ui_cat(cmd, " autostart");
-    if (!t->csparse && uatoi(cv(t, CF_DISK)) > 0 && !csys_or1k(t)) ui_cat(cmd, " --full");
+    if (!t->csparse && (uatoi(cv(t, CF_DISK)) > 0 || csys_or1k(t))) ui_cat(cmd, " --full");
     run_command(cmd);
     t->create = 0;
     ui_cpy(t->status, cv(t, CF_NAME)); ui_cat(t->status, ": being made in a Terminal; then Start.");

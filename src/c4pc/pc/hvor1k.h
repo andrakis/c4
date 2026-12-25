@@ -34,5 +34,8 @@ int or1kg_on(void);                    /* one is booted */
 uint64_t or1kg_instructions(void);
 int or1kg_net_waiting(void);           /* a frame for it waits on the switch */
 i64 or1kg_idle_ms(void);               /* its naps all told */
+/* it was paused MS ms: its clock goes on from where it stopped (any
+ * processor; its slice takes it in at its start) */
+void or1kg_paused_ms(i64 ms);
 
 #endif

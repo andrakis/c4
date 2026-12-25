@@ -220,10 +220,11 @@ pre: $(C4) $(C4M) $(C4CC) $(C4RDUMP) $(C4RLINK) $(C4RS) $(BIN_D) $(BENCHS)
 	cp $(SRCS)/bench/*.c4r .
 	cp $(SRCS)/tests/*.c4r .
 
-# Two of the copies pre makes are named by tests (test-c4rstrip,
-# test-srcmap): without a rule of their own, a tree that has not run pre
-# has no way to make them.
-hello.c4r factorial.c4r: %.c4r: $(TESTS)/%.c4r
+# Three of the copies pre makes are named by tests (test-c4rstrip,
+# test-srcmap, test-c4lc; test_basic by test-c4fc and test-c4lc, whose
+# C4KE runs it from here): without a rule of their own, a tree that has
+# not run pre has no way to make them.
+hello.c4r factorial.c4r test_basic.c4r: %.c4r: $(TESTS)/%.c4r
 	cp $< $@
 
 # Standard targets
@@ -1942,7 +1943,7 @@ C4FC_GEN_SWEEP := hello puts reverse test_basic test_continue \
                   c4lc_m7fwd c4lc_m9 c4lc_m10 c4lc_linit c4lc_h16 c4lc_u8 \
                   c4lc_u32 c4lc_long c4lc_size c4lc_uint c4lc_wstr
 
-test-c4fc: c4th c4th.c4r $(C4M) c4sp c4mp c4 c4l.c $(C4RDUMP)
+test-c4fc: c4th c4th.c4r $(C4M) c4sp c4mp c4 c4l.c $(C4RDUMP) $(C4RLINK) test_basic.c4r
 	# -D, -U and -I spaced and joined (-DNAME, -UNAME, -IDIR) in c4lc and
 	# c4sc-host, the same image; then c4fc's -U, which must make it too
 	sh src/tests/c4lc-flags.sh
@@ -5513,7 +5514,8 @@ test-c4lc-nsgaps: c4sp $(LC32_BIN) $(LC64_BIN) c4m c4m32
 PHONY += test-c4lc-nsgaps
 
 test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.c4r \
-           $(LC32_BIN) $(LC64_BIN) c4m32 c4rlink32 $(C4RDUMP) c4mp $(FW_C4R)
+           $(LC32_BIN) $(LC64_BIN) c4m32 c4rlink32 $(C4RDUMP) c4mp $(FW_C4R) \
+           c4sp32 hello.c4r test_basic.c4r
 	./c4sp src/c4sp/lisp/c4lc-tokens.lisp src/tests/c4lc_lex_sample.c | cmp - src/c4sp/tests/expected/c4lc-tokens.txt
 	./c4m load-c4r.c -- c4sp.c4r src/c4sp/lisp/c4lc-tokens.lisp src/tests/c4lc_lex_sample.c | cmp - src/c4sp/tests/expected/c4lc-tokens.txt
 	./c4sp src/c4sp/lisp/c4lc-tokens.lisp -count src/c4cc/c4cc.c | grep -q "^tokens [0-9]"

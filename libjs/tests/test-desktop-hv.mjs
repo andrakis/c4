@@ -159,6 +159,11 @@ check(natItem && (click(natItem.x + 5, natItem.y + 5), settle(), true) && clickT
 type('web');
 settle();
 check(one(/^letters, digits, - and _/) && !has(/there is a machine of that name already/), 'web, a new name: not edged, its words as before', screen());
+// a disk of 16 MB, for Status's line of what it takes of VM 0's disk
+const diskF = () => { const h = one(/^0 to 1048575 MB \(1 TB\)/) || one(/^0 to \d+ MB/); return h && frame.filter(t => /^\d+$/.test(t.s.trimEnd()) && Math.abs(t.y - h.y) < 6 && t.x < h.x).pop(); };
+const d0 = diskF();
+check(d0 && (click(d0.x + 2, d0.y + 5), ev({ kind: 'keydown', code: 35, char: 0, mods: 0 }), ev({ kind: 'keydown', code: 8, char: 127, mods: 0 }),
+  type('16'), settle(), diskF() && diskF().s.trimEnd() === '16'), 'the Hard disk field: 16 typed', JSON.stringify(diskF()));
 clickText('Create');
 check(until(() => has(/vm\/web\/vm\.cfg made/), 1500), 'Create runs vm create in a Terminal: /vm/web made', screen());
 
@@ -199,6 +204,9 @@ check(until(() => has('web')) && clickText('web') && settle() && has('Sharp: who
   'Summary: a line of web\'s state, Sharp, the screen; not the Status box', screen());
 check(clickText('Status') && settle() && has('Start at boot') && has('CPU, a second') && !has('Sharp: whole-number scale'),
   'the Status tab: the Status box and the CPU', screen());
+// web's 16 MB disk: here /vm is in VM 0's memory, so no disk of VM 0's holds it
+// (on c4pc's: "16 of 16 MB on VM 0's disk, N MB free", vm info's figures)
+check(has('Its image') && has("16 MB, not on a disk of VM 0's"), "Status: its image, 16 MB, not on a disk of VM 0's", screen());
 
 console.log(fail ? 'test-desktop-hv: FAILURES' : 'test-desktop-hv: all OK');
 process.exit(fail);

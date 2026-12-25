@@ -5014,6 +5014,11 @@ PHONY += test-c4pc-uefi
 test-c4pc-isoboot: c4pc.iso
 	bash $(C4PC_SRC)/test-c4pc-uefi.sh bios
 PHONY += test-c4pc-isoboot
+# no PIT (Hyper-V Generation 2; plan-hvweb W10.3): --no-pit, the local APIC timer
+# the tick, timed by Hyper-V frequency MSRs (32-bit) and the ACPI PM timer (64-bit)
+test-c4pc-nopit: c4pc.iso c4pc64.elf
+	bash $(C4PC_SRC)/test-c4pc-nopit.sh
+PHONY += test-c4pc-nopit
 test-c4pc-screen: test-c4pc-tiles c4pc.elf c4pc.iso
 	bash $(C4PC_SRC)/test-c4pc-screen.sh
 PHONY += test-c4pc-screen

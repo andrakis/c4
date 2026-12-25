@@ -1027,7 +1027,18 @@ void pc_main(u32 magic, struct mb_info *mb) {
   cpu_init();
   con_puts(WB == 8 ? "c4pc: the 64-bit c4 machine on a PC\n" : "c4pc: the c4 machine on a PC\n");
   if (magic != 0x2BADB002) { con_puts("c4pc: not started by a multiboot loader\n"); power_off(72); }
-  if (by_mb2) con_puts(mb2.efi ? "c4pc: started by multiboot2, on UEFI\n" : "c4pc: started by multiboot2\n");
+  if (by_mb2) {
+    con_puts(mb2.efi ? "c4pc: started by multiboot2, on UEFI\n" : "c4pc: started by multiboot2\n");
+    /* what the firmware left: the map's usable runs, where the modules are */
+    con_puts("c4pc: memory map's usable runs:");
+    for (u32 k = 0; k < mb2.v1.mmap_length / sizeof mb2.map[0]; k++)
+      if (mb2.map[k].type == 1 && mb2.map[k].len >= (1u << 20)) {
+        con_puts(" "); con_hex((u32)mb2.map[k].at); con_puts("+"); con_dec((u32)(mb2.map[k].len >> 20)); con_puts("M");
+      }
+    con_puts("; modules:");
+    for (u32 k = 0; k < mb2.v1.mods_count; k++) { con_puts(" "); con_hex(mb2.mods[k].start); con_puts("-"); con_hex(mb2.mods[k].end); }
+    con_puts("\n");
+  }
 
   /* memory: everything above the kernel and its modules, to the top of
    * what the loader says there is */

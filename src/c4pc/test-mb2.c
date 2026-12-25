@@ -68,6 +68,19 @@ int main(void) {
   w32(0); w32(8);
   { unsigned total = at; memcpy(info, &total, 4); }
   ok(mb2_read(info, &o) == 0 && o.rsdp_len == 20 && !o.efi && !o.v1.flags, "only ACPI 1.0's RSDP: its 20 bytes; nothing else said");
+  /* UEFI's GRUB: a memory map and no basic-memory tag: mem_upper from the map's
+   * usable run from 1 MB (two entries that touch, one past a hole not counted) */
+  at = 8;
+  { unsigned char b[8 + 4 * 24]; unsigned es = 24, ev = 0; memcpy(b, &es, 4); memcpy(b + 4, &ev, 4);
+    unsigned long long e[4][2] = { { 0, 0xa0000 }, { 0x100000, 0x700000 }, { 0x800000, 0x3f000000 }, { 0x40000000, 0x10000000 } };
+    unsigned ty[4] = { 1, 1, 1, 1 };
+    e[3][0] = 0x40000000ull; /* past a hole: 0x3f800000-0x40000000 */
+    for (int k = 0; k < 4; k++) { memcpy(b + 8 + 24 * k, &e[k][0], 8); memcpy(b + 16 + 24 * k, &e[k][1], 8); memcpy(b + 24 + 24 * k, &ty[k], 4); memset(b + 28 + 24 * k, 0, 4); }
+    tag(6, b, 8 + 4 * 24); }
+  w32(0); w32(8);
+  { unsigned total = at; memcpy(info, &total, 4); }
+  ok(mb2_read(info, &o) == 0 && (o.v1.flags & 1) && o.v1.mem_upper == (0x3f800000u - 0x100000u) / 1024,
+     "no basic-memory tag (UEFI's GRUB): mem_upper from the map, 1 MB to the first hole (two entries that touch as one)");
   /* not well formed */
   at = 8;
   w32(1); w32(4000);                                      /* a tag past the block's end */

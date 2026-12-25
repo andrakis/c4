@@ -4444,8 +4444,8 @@ c4pc.iso: $(wildcard .c4pc/efi/efiboot.img) c4pc.elf c4pc64.elf .c4pc/diskz.tar 
 	if [ -f .c4pc/iso/boot/efi.img ]; then $(GRUB_MKRESCUE) -o $@ .c4pc/iso -volid C4PC -- -boot_image any next -boot_image any efi_path=/boot/efi.img; \
 	else $(GRUB_MKRESCUE) -o $@ .c4pc/iso -volid C4PC; fi
 # UEFI's boot for c4pc.iso (plan-hvweb W10.1, ~/gate/plans/plan-hvweb-w10.md):
-# GRUB's x86_64-efi build as BOOTX64.EFI (pc/grub-efi-early.cfg finds the CD
-# and its grub-efi.cfg) in a FAT image (tools/efiimg.py, no mtools) that the
+# GRUB's x86_64-efi build as BOOTX64.EFI (pc/grub-efi-early.cfg, which may
+# hold no comments, finds the CD and its grub-efi.cfg) in a FAT image (tools/efiimg.py, no mtools) that the
 # ISO's second El Torito entry names. A step of its own, wherever GRUB's
 # x86_64-efi modules are (grub-efi-amd64-bin: on helios; on penguin when it
 # has them): the BIOS boot stays GRUB_MKRESCUE's i386-pc, each image of one

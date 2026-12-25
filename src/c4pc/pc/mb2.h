@@ -83,6 +83,21 @@ static int mb2_read(const uint8_t *info, struct mb2_out *o) {
     } else if (type == 11 || type == 12) o->efi = 1;    /* an EFI system table: UEFI's */
     at = (at + size + 7) & ~7u;
   }
+  /* no basic-memory tag (GRUB's x86_64-efi gives none): mem_upper the usable
+   * run from 1 MB in the memory map, its entries that touch or overlap one
+   * another taken as one, below 4 GB */
+  if (!(o->v1.flags & 1) && (o->v1.flags & 0x40)) {
+    uint64_t end = 0x100000;
+    int grew = 1;
+    while (grew) {
+      grew = 0;
+      for (uint32_t k = 0; k < o->v1.mmap_length / sizeof o->map[0]; k++)
+        if (o->map[k].type == 1 && o->map[k].at <= end && o->map[k].at + o->map[k].len > end) { end = o->map[k].at + o->map[k].len; grew = 1; }
+    }
+    if (end > 0xffffffffull) end = 0xfffff000ull;
+    o->v1.mem_lower = 640; o->v1.mem_upper = (uint32_t)((end - 0x100000) / 1024);
+    o->v1.flags |= 1;
+  }
   return 0;
 }
 #endif

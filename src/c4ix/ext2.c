@@ -626,6 +626,7 @@ int ext2_pwrite(struct e2fs *fs, int ino, char *buf, c4off pos, int len) {
     char *blk;
     c4off end;
     int done, lbn, off, n, b, run, b0, had, cap, small, lbn0, off0, s;
+    vfs_e2_wrote(fs, ino);     // what vfs.c's read-ahead has of it, dropped
     if (fs->ro || len < 0) return 0 - 1;
     if (iget(fs, ino, ib) < 0) return 0 - 1;
     cap = E2_RUN_BYTES;
@@ -691,6 +692,7 @@ int ext2_write(struct e2fs *fs, int ino, char *buf, int len) {
     char ib[256];
     char *tail;
     int nb, lbn, b, run, b0, rest;
+    vfs_e2_wrote(fs, ino);     // what vfs.c's read-ahead has of it, dropped
     if (fs->ro) return 0 - 1;
     if (iget(fs, ino, ib) < 0) return 0 - 1;
     nb = (len + fs->bsize - 1) / fs->bsize;

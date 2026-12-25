@@ -1642,18 +1642,31 @@ int vfs_fill(struct vnode *vn) {
 // while the file is still the disk's (lazy) and has not changed since it
 // was read (mtime, which every change moves: a write through to the disk,
 // a truncate, a file made the RAM's and written), and is dropped when it
-// has. Files and places under 2 GB (ints); none when memory is short
+// has. It is the inode's too: whenever ext2 writes an inode's bytes
+// (ext2_pwrite, ext2_write: vfs_e2_wrote), every window of that inode
+// goes, whichever name it was read by. Two names of one file (a hard link)
+// listed from the disk are two vnodes (e2_dirlist), and a write by one
+// moves only its own mtime. Files and places under 2 GB (ints); none when memory is short
 // (vfs_short), and vfs_reclaim and vfs_trim_slow let them all go, but the
 // one being read into.
 enum { VFS_RA = 131072, VFS_NRA = 4 };
 static struct vnode *ra_vn[VFS_NRA];
+static struct e2fs *ra_fs[VFS_NRA];     // the inode's disk and number (ra_eino)
+static int ra_eino[VFS_NRA];
 static int ra_ino[VFS_NRA], ra_mt[VFS_NRA], ra_pos[VFS_NRA], ra_len[VFS_NRA], ra_use[VFS_NRA];
 static char *ra_buf[VFS_NRA];
-static int ra_clock, ra_filling = 0 - 1;
+static int ra_clock, ra_filling = 0 - 1, ra_spoilt;   // ra_spoilt: the inode being read into was written meanwhile
 static void ra_drop(int i) {
     if (ra_buf[i]) free(ra_buf[i]);
     ra_buf[i] = 0;
     ra_vn[i] = 0;
+}
+// inode INO of FS written (ext2.c, as it writes it): its windows dropped,
+// whatever name they were read by
+void vfs_e2_wrote(struct e2fs *fs, int ino) {
+    int i;
+    for (i = 0; i < VFS_NRA; i++) if (ra_buf[i] && ra_vn[i] && ra_fs[i] == fs && ra_eino[i] == ino) ra_drop(i);
+    if (ra_filling >= 0 && ra_fs[ra_filling] == fs && ra_eino[ra_filling] == ino) ra_spoilt = 1;
 }
 // every window let go but the one being read into: the bytes freed
 static int vfs_ra_free() {
@@ -1666,7 +1679,7 @@ static int vfs_ra_free() {
 static int ra_take(struct vnode *vn, char *buf, int p, int n) {
     int i, k;
     for (i = 0; i < VFS_NRA; i++) {
-        if (!ra_buf[i] || ra_vn[i] != vn || ra_ino[i] != vn->ino) continue;
+        if (!ra_buf[i] || ra_vn[i] != vn || ra_ino[i] != vn->ino || ra_fs[i] != vn->e2 || ra_eino[i] != vn->e2ino) continue;
         if (ra_mt[i] != vn->mtime) { ra_drop(i); continue; }
         if (p < ra_pos[i] || p >= ra_pos[i] + ra_len[i]) continue;
         k = ra_pos[i] + ra_len[i] - p;
@@ -1692,13 +1705,18 @@ static int ra_fill(struct vnode *vn, int p, int e) {
     if (!ra_buf[w] && !(ra_buf[w] = vfs_malloc(VFS_RA))) return 0;
     p0 = p - p % 4096;
     k = e - p0 < VFS_RA ? e - p0 : VFS_RA;
+    // known by its inode and mtime before the read: a write while the disk
+    // reads (another task's, by either name) spoils it
+    ra_fs[w] = vn->e2;
+    ra_eino[w] = vn->e2ino;
+    ra_mt[w] = vn->mtime;
+    ra_spoilt = 0;
     ra_filling = w;
     r = ext2_read32(vn->e2, vn->e2ino, ra_buf[w], p0, k);
     ra_filling = 0 - 1;
-    if (r <= p - p0) { ra_drop(w); return 0; }
+    if (r <= p - p0 || ra_spoilt) { ra_drop(w); return 0; }
     ra_vn[w] = vn;
     ra_ino[w] = vn->ino;
-    ra_mt[w] = vn->mtime;
     ra_pos[w] = p0;
     ra_len[w] = r;
     ra_clock = ra_clock + 1;

@@ -135,6 +135,18 @@ the VFS's machinery for those carries over:
   file in RAM. `make test-c4ix-dropped` holds both (in test-c4pc too).
 - mkdir, unlink, rmdir, rename and link in a mounted directory are made
   on the disk at once, and in the vnode tree.
+- One vnode an inode (2026-12-25). A file the disk gives two names (a
+  hard link made before the boot, or by another system) was two vnodes,
+  one an entry: a file grown or cut by one name kept its old size by the
+  other, and what a writer of one held in RAM the other read as the
+  disk's old bytes. Now a file with more than one name on the disk goes
+  into an index by its inode when it is listed, and each of its other
+  names, as its directory is listed, is a link to it, as link() makes
+  one: one size, one copy in RAM, one write-back. A name unlinked while
+  its file is open, with its other name in a directory not looked in
+  yet, leaves the file nameless till that name is listed or the file is
+  closed. stat's link count is the inode's. FIFOs and symbolic links with
+  two names are still two vnodes. `test-c4ix-diskspeed` holds it.
 - Times (2026-12-13, docs/c4ix-files.md F2): a disk's file has its
   inode's mtime, atime and ctime (ext2_stat's last three words), and utime
   writes them (ext2_utime). ext2 stamped what it changed with the date

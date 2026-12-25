@@ -35,7 +35,7 @@ echo "  ---   disk commands of cat, cp, wc and mv on a 16 MB file"
 seq -f "line %.0f of a file the disk tools copy" 1 500000 | head -c 16777216 > $W/src/f
 # another, as big, that a copy puts over one already read (the read-ahead's windows)
 seq -f "other %.0f, not the first file" 1 600000 | head -c 16777216 > $W/src/e
-FHEAD=$(head -c 30 $W/src/f); EHEAD=$(head -c 30 $W/src/e)
+FHEAD=$(head -c 20 $W/src/f); EHEAD=$(head -c 20 $W/src/e)   # each inside its first line
 SIZE=$(stat -c %s $W/src/f)
 LINES=$(wc -l < $W/src/f)
 CRC=$(python3 -c 'import zlib,sys; print("%08x" % zlib.crc32(open(sys.argv[1],"rb").read()))' $W/src/f)
@@ -48,7 +48,7 @@ printf '%s\n' "mkdir /mnt/b" "mount hd0 /mnt/a" "mount hd1 /mnt/b" \
   "mv /mnt/a/h /mnt/b/h" "echo == mv" "cat /proc/diskstats" \
   "crc32 /mnt/a/g /mnt/b/h" "echo == crc" "cat /proc/diskstats" \
   "busybox-mmu cat /mnt/a/f > /dev/null" "echo == bbcat" "cat /proc/diskstats" \
-  "busybox-mmu head -c 30 /mnt/a/g" "echo" "cp /mnt/a/e /mnt/a/g" "busybox-mmu head -c 30 /mnt/a/g" "echo" "echo == coh" \
+  "busybox-mmu head -c 20 /mnt/a/g" "echo" "cp /mnt/a/e /mnt/a/g" "busybox-mmu head -c 20 /mnt/a/g" "echo" "echo == coh" \
   "umount /mnt/a" "umount /mnt/b" "echo == end" "exit" > $W/in.txt
 run () {   # run BITS
   local bits=$1 o=$W/run$1.txt b="($1-bit)" prev now d f
@@ -81,7 +81,7 @@ run () {   # run BITS
   step mv 600 "about 12,000"
   prev=$(cmds crc)   # after crc32, which reads too
   step bbcat 300 "4,096"
-  local coh=$(sed -n '/^== crc$/,/^== coh$/p' $o | grep -av '^hd[0-9] ' | grep -aE '^(line|other) ' | tr '\n' '|')
+  local coh=$(sed -n '/^== crc$/,/^== coh$/p' $o | grep -aoF -e "$FHEAD" -e "$EHEAD" | tr '\n' '|')
   [ "$coh" = "$FHEAD|$EHEAD|" ] && ok "$b a file copied over after a read: read anew, not from the read-ahead" ||
     bad "$b after cp over /mnt/a/g, head gave '$coh' (want '$FHEAD|$EHEAD|')"
   for f in /mnt/a/g /mnt/b/h; do

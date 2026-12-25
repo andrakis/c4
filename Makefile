@@ -4644,6 +4644,11 @@ PHONY += test-c4ix-tail
 test-c4ix-lfs: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar .c4pc/kernel/c4ix32.c4r .c4pc/lib/libc4ix.c4s libc4ix.c4s .c4pc/lib/libc.c4s libc-bare-objs
 	bash $(C4PC_SRC)/test-c4ix-lfs.sh
 PHONY += test-c4ix-lfs
+# a disk's file no longer than its blocks can map: an ordinary user's write
+# past it refused, at 1 KB and 4 KB blocks, 32 and 64 bits
+test-c4ix-e2bound: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar .c4pc/kernel/c4ix32.c4r .c4pc/lib/libc4ix.c4s libc4ix.c4s
+	bash $(C4PC_SRC)/test-c4ix-e2bound.sh
+PHONY += test-c4ix-e2bound
 # Busybox's ash and the configure tools of the MMU Busybox (test-c4ix-ash.sh,
 # which test-c4pc runs too; configure-investigation): one script, run by
 # ash on C4IX and the host's sh here, the same lines; ksh; 32 and 64 bits

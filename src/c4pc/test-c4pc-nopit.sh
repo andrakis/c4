@@ -37,7 +37,7 @@ run () {   # NAME KERNEL CPU SOURCE
   timeout 900 "$Q" -accel kvm -cpu $cpu -smp 2 -m 768 -machine pc,vmport=off -display none -no-reboot \
     -nic user,model=e1000 -serial unix:$d/ser.sock,server=on,wait=off \
     -drive file=$d/hd.img,format=raw,if=ide,index=0 -drive file=c4pc.iso,media=cdrom,if=ide,index=2 \
-    -kernel $k -append "--hv --mmu --no-store --no-pit -- --no-top" \
+    -kernel $k -append "--hv --mmu --no-store --gui 1024x768 --no-pit -- --no-top" \
     -initrd ".c4pc/kernel/c4ix32.c4r,.c4pc/disk.tar drive" 2> $d/qemu.err &
   local q=$!
   # the host's clock against C4IX's sleep 10: when each mark is first on the line

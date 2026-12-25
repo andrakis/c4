@@ -253,6 +253,7 @@ int storvsc_init(void (*say)(const char *)) {
       blkdev *b = &disks[ndisk++];
       memset(b, 0, sizeof *b);
       b->sectors = last + 1; b->rw = disk_rw; b->flush = disk_flush;
+      b->most = max_xfer / 512;   /* 64 KB a command: no BLK_F_RUN (dev.c), the kernel's at 128 KB */
       b->ctx = (void *)(uintptr_t)lun;
       char *w = b->what;
       w = str(w, "Hyper-V SCSI LUN "); w = num(w, (u32)lun); w = str(w, ", ");

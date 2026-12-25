@@ -1081,7 +1081,9 @@ i32 blk_read32(machine *m, u32 a) {
     case BLK_COUNT: return d->nblk;
     case BLK_SEL: return d->blk_sel;
     case BLK_SECTORS: return b ? (i32)b->sectors : 0;
-    case BLK_FLAGS: return b ? b->flags | BLK_F_RUN : 0;
+    /* commands past 128 KB only to a disk that takes 1 MB at once (most 0 or
+     * BLK_MAX_RUN); storvsc's 64 KB and a short PC's 128 KB disks keep 256 */
+    case BLK_FLAGS: return b ? b->flags | (!b->most || b->most >= BLK_MAX_RUN ? BLK_F_RUN : 0) : 0;
     case BLK_LBA: return (i32)d->blk_lba;
     case BLK_NSECT: return (i32)d->blk_nsect;
     case BLK_ADDR: return (i32)d->blk_addr;

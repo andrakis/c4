@@ -19,7 +19,9 @@ static inline u8 inb(u32 p) { u8 v; __asm__ volatile("inb %w1,%0" : "=a"(v) : "N
 static inline void insw(u32 p, void *b, u32 n) { __asm__ volatile("rep insw" : "+D"(b), "+c"(n) : "d"(p) : "memory"); }
 static inline void outsw(u32 p, const void *b, u32 n) { __asm__ volatile("rep outsw" : "+S"(b), "+c"(n) : "d"(p) : "memory"); }
 
-typedef struct ata { blkdev b; u32 io, ctl; int slave, lba48, mult, dma; } ata;
+/* lba48: every command an EXT one (a disk past LBA28's 128 GB); can48: the
+ * disk has them, for a DMA command of more than LBA28's 256 sectors */
+typedef struct ata { blkdev b; u32 io, ctl; int slave, lba48, can48, mult, dma; } ata;
 
 /* ---- the IDE controller's bus master (cdrom.c's ide_dma_*) ----
  * DMA: a command moves up to 128 sectors (64 KB) in one request, where
@@ -57,12 +59,12 @@ const char *ide_pci_init(void) {
            * the bus master in I/O space */
           if ((cls & 0x0500) || !(bar & 1) || !(bar & ~3u)) return 0;
           pci_wr(bus, dev, fn, 4, pci_rd(bus, dev, fn, 4) | 5);    /* I/O, bus master */
-          u8 *raw = xmalloc(5 * 65536);
+          u8 *raw = xmalloc(19 * 65536);
           ide_dma_buf = (u8 *)(((uintptr_t)raw + 65535) & ~(uintptr_t)65535);
           ide_prd = (u32 *)(ide_dma_buf + 65536);               /* 8 bytes, aligned, past the buffer */
           a_prd = (u32 *)(ide_dma_buf + 65536 + 64);           /* ... and the queue's table, 16 */
-          a_buf = ide_dma_buf + 2 * 65536;                      /* the queue's 128 KB (start, below) */
-          if ((uintptr_t)ide_dma_buf + 4 * 65536 > 0xFFFFFFFFu) { a_buf = 0; return 0; }
+          a_buf = ide_dma_buf + 2 * 65536;                      /* the disks' 1 MB (a_issue, below) */
+          if ((uintptr_t)ide_dma_buf + 18 * 65536 > 0xFFFFFFFFu) { a_buf = 0; return 0; }
           ide_bm[0] = bar & ~3u; ide_bm[1] = (bar & ~3u) + 8;
           return "the IDE controller's DMA";
         }
@@ -110,9 +112,10 @@ static void cmd(ata *d, u32 lba, u32 n, int write) {
     outb(d->io + 7, d->mult > 1 ? (write ? 0xC5 : 0xC4) : (write ? 0x30 : 0x20));
   }
 }
-/* READ or WRITE DMA (EXT) of K sectors at LBA: K to 256, 0 is 256 in LBA28's count */
+/* READ or WRITE DMA (EXT) of K sectors at LBA: K to 256, 0 is 256 in LBA28's
+ * count; more, to 2048, an EXT command (the disk can48: a_most) */
 static void dma_cmd(ata *d, u32 lba, u32 k, int write) {
-  if (d->lba48) {
+  if (d->lba48 || k > 256) {
     outb(d->io + 6, (u8)(0x40 | d->slave << 4));
     outb(d->io + 2, (u8)(k >> 8)); outb(d->io + 3, (u8)(lba >> 24)); outb(d->io + 4, 0); outb(d->io + 5, 0);
     outb(d->io + 2, (u8)k); outb(d->io + 3, (u8)lba); outb(d->io + 4, (u8)(lba >> 8)); outb(d->io + 5, (u8)(lba >> 16));
@@ -137,6 +140,65 @@ static int rw_dma(ata *d, int write, u32 lba, u32 k, u8 *buf) {
   if (!write) memcpy(buf, ide_dma_buf, k * 512);
   return 0;
 }
+/* ---- a DMA command of up to 1 MB, from the disks' own buffer ----
+ * a_buf (1 MB, below 4 GB, 64 KB-aligned) and its table a_prd, a 64 KB
+ * entry each, as many as N's sectors need (16 at most): a command of
+ * BLK_MAX_RUN's 2048 sectors (plan-fastdisk D5) where it was 128 KB, two
+ * entries, for the queue's alone, and 64 KB through the CD's buffer for
+ * the rest. Both rw_ and the queue's start use it; dev.c runs one command
+ * on the PC's disks at a time, and rw_ only while none is started (a_d) */
+static ata *a_d;
+static u32 a_most(ata *d) { return d->can48 ? 2048 : 256; }
+/* the table made for N sectors, the bus master armed, the command given,
+ * the bus master started */
+static void a_issue(ata *d, int write, u32 lba, u32 n) {
+  u32 bm = ide_bm[d->io == 0x170 ? 1 : 0], len = n * 512, off = 0, i = 0;
+  while (off < len) {
+    u32 c = len - off > 65536 ? 65536 : len - off;
+    a_prd[2 * i] = (u32)(uintptr_t)a_buf + off;
+    a_prd[2 * i + 1] = (c & 0xFFFF) | (off + c >= len ? 0x80000000u : 0);   /* 0: 64 KB; the table's end */
+    off += c; i++;
+  }
+  outb(bm, 0);
+  outl(bm + 4, (u32)(uintptr_t)a_prd);
+  outb(bm + 2, (u8)(inb(bm + 2) | 6));                   /* the interrupt and error bits cleared */
+  outb(bm, write ? 0 : 8);
+  dma_cmd(d, lba, n, write);
+  outb(bm, (u8)((write ? 0 : 8) | 1));                   /* started */
+}
+/* the command a_issue gave looked at (BLOCK: until it ends), *POLLS
+ * counting the looks from T0: 0 while it runs, 1 done, -1 failed (or 10 s
+ * gone); the bus master stopped once it ends */
+static int a_end(ata *d, int write, i64 t0, u32 *polls, int block) {
+  u32 bm = ide_bm[d->io == 0x170 ? 1 : 0];
+  int r = 0;
+  for (;;) {
+    u8 s = inb(bm + 2);
+    if (s & 2) { r = -1; break; }                        /* the bus master's error */
+    if (!(s & 1) || (s & 4)) {                           /* no longer active, or the device's done */
+      u8 st = inb(d->io + 7);
+      if (!(st & 0x80)) { if (st & 0x21) r = -1; break; }
+    }
+    /* the clock every 64th look: the TSC, a trip out of VirtualBox each */
+    if (!(++*polls & 63) && plat_now_ms() - t0 > 10000) { r = -1; break; }
+    if (!block) return 0;
+    io_pause();
+  }
+  outb(bm, write ? 0 : 8);                               /* the bus master stopped */
+  return r < 0 ? -1 : 1;
+}
+/* K sectors (to a_most) at LBA by one DMA command from a_buf, waited for: 0, or -1 */
+static int rw_big(ata *d, int write, u32 lba, u32 k, u8 *buf) {
+  u32 polls = 0;
+  sel(d);
+  if (wait(d, 0)) return -1;
+  if (write && buf != a_buf) memcpy(a_buf, buf, k * 512);  /* (poll's again: from a_buf, its later parts below it) */
+  i64 t0 = plat_now_ms();
+  a_issue(d, write, lba, k);
+  if (a_end(d, write, t0, &polls, 1) < 0) return -1;
+  if (!write) memcpy(buf, a_buf, k * 512);
+  return 0;
+}
 static int rw_(blkdev *b, int write, u32 lba, u32 n, u8 *buf);
 /* every transfer counted: the disk's, and all of them (HOST's io, diskioN) */
 unsigned long long ata_io_rd, ata_io_wr;
@@ -150,10 +212,21 @@ static int rw(blkdev *b, int write, u32 lba, u32 n, u8 *buf) {
 }
 static int rw_(blkdev *b, int write, u32 lba, u32 n, u8 *buf) {
   ata *d = (ata *)b;
-  /* by DMA where it can; once that fails, by PIO from then on */
+  /* by DMA where it can, up to 1 MB a command from the disks' buffer (64
+   * KB from the CD's where there is none); once that fails, by PIO from then on */
   while (n && d->dma) {
-    u32 k = n > 128 ? 128 : n;
-    if (rw_dma(d, write, lba, k, buf)) { d->dma = 0; break; }
+    u32 k;
+    if (a_buf && !a_d) {
+      k = n > a_most(d) ? a_most(d) : n;
+      if (rw_big(d, write, lba, k, buf)) {
+        /* a machine whose disk will not take 1 MB: 128 KB from then on, DMA kept */
+        if (k > 256) { d->can48 = 0; continue; }
+        d->dma = 0; break;
+      }
+    } else {
+      k = n > 128 ? 128 : n;
+      if (rw_dma(d, write, lba, k, buf)) { d->dma = 0; break; }
+    }
     lba += k; n -= k; buf += k * 512;
   }
   while (n) {
@@ -173,55 +246,36 @@ static int rw_(blkdev *b, int write, u32 lba, u32 n, u8 *buf) {
   return 0;
 }
 /* ---- a command that does not wait (dev.c's queue: one at a time) ----
- * Up to 256 sectors, the 128 KB in one DMA command, from a buffer and a
- * table of its own (two 64 KB entries; ide_dma_buf is the CD's and the
- * waiting commands'): started, and left to the controller while the
- * processor goes back to its machines. poll finds the bus master stopped
- * or the device's interrupt, and the drive no longer busy. A failed one
- * is done again by rw, by PIO (DMA given up, as rw_ does) */
-static ata *a_d; static int a_write; static u8 *a_dst; static u32 a_lba, a_n, a_polls; static i64 a_t0;
+ * Up to a_most's sectors (1 MB) in one DMA command from the disks' buffer
+ * (a_issue): started, and left to the controller while the processor goes
+ * back to its machines. poll finds the bus master stopped or the device's
+ * interrupt, and the drive no longer busy. A failed one is done again by
+ * rw, by PIO (DMA given up, as rw_ does) */
+static int a_write; static u8 *a_dst; static u32 a_lba, a_n, a_polls; static i64 a_t0;
 static int start(blkdev *b, int write, u32 lba, u32 n, u8 *buf) {
   ata *d = (ata *)b;
-  u32 bm = ide_bm[d->io == 0x170 ? 1 : 0], len = n * 512;
-  if (!d->dma || !a_buf || !bm || !n || n > 256 || a_d) return -1;
+  u32 bm = ide_bm[d->io == 0x170 ? 1 : 0];
+  if (!d->dma || !a_buf || !bm || !n || n > a_most(d) || a_d) return -1;
   sel(d);
   if (wait(d, 0)) return -1;
-  if (write) memcpy(a_buf, buf, len);
-  a_prd[0] = (u32)(uintptr_t)a_buf;
-  if (len > 65536) {
-    a_prd[1] = 0;                                        /* 64 KB */
-    a_prd[2] = (u32)(uintptr_t)a_buf + 65536;
-    a_prd[3] = ((len - 65536) & 0xFFFF) | 0x80000000u;   /* the table's end */
-  } else a_prd[1] = (len & 0xFFFF) | 0x80000000u;
-  outb(bm, 0);
-  outl(bm + 4, (u32)(uintptr_t)a_prd);
-  outb(bm + 2, (u8)(inb(bm + 2) | 6));                   /* the interrupt and error bits cleared */
-  outb(bm, write ? 0 : 8);
-  dma_cmd(d, lba, n, write);
-  outb(bm, (u8)((write ? 0 : 8) | 1));                   /* started */
-  a_d = d; a_write = write; a_dst = buf; a_lba = lba; a_n = n; a_t0 = plat_now_ms();
+  if (write) memcpy(a_buf, buf, n * 512);
+  a_t0 = plat_now_ms(); a_polls = 0;
+  a_issue(d, write, lba, n);
+  a_d = d; a_write = write; a_dst = buf; a_lba = lba; a_n = n;
   return 0;
 }
 static int poll(blkdev *b, int block) {
   ata *d = a_d;
   if (!d) return -1;
-  u32 bm = ide_bm[d->io == 0x170 ? 1 : 0];
-  int r = 0;
-  for (;;) {
-    u8 s = inb(bm + 2);
-    if (s & 2) { r = -1; break; }                        /* the bus master's error */
-    if (!(s & 1) || (s & 4)) {                           /* no longer active, or the device's done */
-      u8 st = inb(d->io + 7);
-      if (!(st & 0x80)) { if (st & 0x21) r = -1; break; }
-    }
-    /* the clock every 64th look: the TSC, a trip out of VirtualBox each */
-    if (!(++a_polls & 63) && plat_now_ms() - a_t0 > 10000) { r = -1; break; }
-    if (!block) return 0;
-    io_pause();
-  }
-  outb(bm, a_write ? 0 : 8);                             /* the bus master stopped */
+  int r = a_end(d, a_write, a_t0, &a_polls, block);
+  if (!r) return 0;
   a_d = 0;
-  if (r) { d->dma = 0; return rw(b, a_write, a_lba, a_n, a_write ? a_buf : a_dst) ? -1 : 1; }
+  /* failed: done again by rw, in 128 KB commands where it was more (can48
+   * off), else by PIO (DMA given up) */
+  if (r < 0) {
+    if (a_n > 256) d->can48 = 0; else d->dma = 0;
+    return rw(b, a_write, a_lba, a_n, a_write ? a_buf : a_dst) ? -1 : 1;
+  }
   if (!a_write) memcpy(a_dst, a_buf, a_n * 512);
   unsigned long long by = (unsigned long long)a_n * 512;
   if (a_write) { b->io_wr += by; ata_io_wr += by; } else { b->io_rd += by; ata_io_rd += by; }
@@ -254,7 +308,8 @@ static int identify(ata *d) {
   insw(d->io, id, 256);
   u32 s28 = (u32)id[60] | (u32)id[61] << 16;
   uint64_t s48 = (uint64_t)id[100] | (uint64_t)id[101] << 16 | (uint64_t)id[102] << 32;
-  d->lba48 = (id[83] & (1u << 10)) && s48 > s28;
+  d->can48 = (id[83] & (1u << 10)) != 0;
+  d->lba48 = d->can48 && s48 > s28;
   uint64_t s = d->lba48 ? s48 : s28;
   d->b.sectors = s > 0xFFFFFFFFull ? 0xFFFFFFFFu : (u32)s;      /* 2 TB at most */
   /* DMA, where the controller has a bus master and the disk says it can (word 49) */

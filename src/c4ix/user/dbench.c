@@ -2,7 +2,7 @@
 //
 //   dbench w FILE MB BUF     write MB MB to FILE, BUF bytes a write()
 //   dbench r FILE BUF        read FILE to its end, BUF bytes a read()
-//   dbench rw DEV MB SECT    raw: MB MB to device DEV (hd1 = 1) by SYS_BLKIO, SECT sectors a call (to 256), from sector 2048
+//   dbench rw DEV MB SECT    raw: MB MB to device DEV (hd1 = 1) by SYS_BLKIO, SECT sectors a call (to 2048 where the disk takes 1 MB: blk_run), from sector 2048
 //   dbench rr DEV MB SECT    raw reads, the same
 //
 // Each prints the wall ms, KB/s, and where the machine's time went: each
@@ -100,7 +100,7 @@ int main(int argc, char **argv) {
     if (argv[1][0] == 'r' && (argv[1][1] == 'w' || argv[1][1] == 'r') && argc >= 5) {
         wr = argv[1][1] == 'w';
         dev = uatoi(argv[2]); mb = uatoi(argv[3]); sect = uatoi(argv[4]);
-        if (sect < 1 || sect > 256) { uprintf("dbench: SECT 1 to 256\n"); return 2; }
+        if (sect < 1 || sect > 2048) { uprintf("dbench: SECT 1 to 2048\n"); return 2; }
         buf = malloc(sect * 512); fill(buf, sect * 512);
         lba = 2048; end = lba + mb * 2048;
         cpu_sample(&s0); t0 = now_ms();

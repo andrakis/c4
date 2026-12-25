@@ -4,7 +4,9 @@
 // a user task's IOPM has no bit for it. ext2.c keeps its filesystem here.
 //
 // A command moves up to 256 sectors between a disk and memory (the
-// kernel's, physical) and is done when the write that starts it returns.
+// kernel's, physical), or 2048 (1 MB) where the disk's BLK_FLAGS has
+// BLK_F_RUN (c4pc's dev.c, blk.js: plan-fastdisk D5; blk_run), and is done
+// when the write that starts it returns.
 //
 // A device is a disk or a partition of one. Devices 0 to 7 are the disks
 // (hd0 ... hd7), and 8 + 4 * D + P - 1 disk D's primary partition P, 1
@@ -18,7 +20,7 @@
 enum {
     BLK_COUNT = 0x540, BLK_SEL = 0x544, BLK_SECTORS = 0x548, BLK_FLAGS = 0x54c,
     BLK_LBA = 0x550, BLK_NSECT = 0x554, BLK_ADDR = 0x558, BLK_CMD = 0x55c,
-    BLK_RUN = 256, BLK_DISKS = 8
+    BLK_RUN = 256, BLK_RUN_BIG = 2048, BLK_F_RUN = 256, BLK_DISKS = 8
 };
 
 static int blk_lk[2];          // the registers: one command at a time, whichever CPU
@@ -65,13 +67,21 @@ static int disk_sectors(int disk) {
     return v;
 }
 // N sectors at LBA of DISK, into BUF (CMD 1) or from it (CMD 2): 0, or -1
+// the sectors a command may move on DISK: 256, or 2048 where its machine
+// says it takes them (BLK_F_RUN), asked once
+static int d_run[BLK_DISKS];
+static int disk_run(int disk) {
+    if (disk < 0 || disk >= BLK_DISKS) return BLK_RUN;
+    if (!d_run[disk]) d_run[disk] = (disk_reg(disk, BLK_FLAGS) & BLK_F_RUN) ? BLK_RUN_BIG : BLK_RUN;
+    return d_run[disk];
+}
 static int disk_io(int disk, int lba, int n, char *buf, int cmd) {
-    int k, r, n0;
+    int k, r, most;
     r = 0;
-    n0 = n;
+    most = disk_run(disk);
     while (n > 0 && !r) {
         k = n;
-        if (k > BLK_RUN) k = BLK_RUN;
+        if (k > most) k = most;
         klock_take(blk_lk);
         *(int *)BLK_SEL = disk;
         *(int *)BLK_LBA = lba;
@@ -79,15 +89,11 @@ static int disk_io(int disk, int lba, int n, char *buf, int cmd) {
         *(int *)BLK_ADDR = (int)buf;
         *(int *)BLK_CMD = cmd;
         r = *(int *)BLK_CMD;
+        if (!r && (cmd == 1 || cmd == 2)) bs_count(disk, k, cmd == 2);    // each command (/proc/diskstats)
         klock_drop(blk_lk);
         lba = lba + k;
         n = n - k;
         buf = buf + k * 512;
-    }
-    if (!r && (cmd == 1 || cmd == 2)) {
-        klock_take(blk_lk);
-        bs_count(disk, n0, cmd == 2);
-        klock_drop(blk_lk);
     }
     return r ? 0 - 1 : 0;
 }
@@ -145,6 +151,12 @@ static int dev_split(int id, int *disk, int *slot) {
 }
 
 int blk_count() { return disk_count(); }
+// the sectors one command may move on device ID's disk (ext2.c's runs, SYS_BLKIO)
+int blk_run(int id) {
+    int d, s;
+    if (dev_split(id, &d, &s) < 0) return BLK_RUN;
+    return disk_run(d);
+}
 int blk_part(int disk, int p) { return BLK_DISKS + disk * 4 + p - 1; }
 int blk_valid(int id) { int d, s; return dev_split(id, &d, &s) == 0; }
 int blk_disk(int id) { int d, s; return dev_split(id, &d, &s) == 0 ? d : 0 - 1; }
@@ -250,7 +262,7 @@ int blk_async() {
 int blk_astart(int id, int lba, int n, char *buf, int write, int max) {
     int d, s, k, i, mine, me, r;
     if (a_on <= 0 && !blk_async()) return 0 - 1;
-    if (n < 1 || n > BLK_RUN || lba < 0 || dev_split(id, &d, &s) < 0) return 0 - 1;
+    if (n < 1 || lba < 0 || dev_split(id, &d, &s) < 0 || n > disk_run(d)) return 0 - 1;
     if (s >= 0) {
         if (lba + n > p_len[s] || lba + n < lba) return 0 - 1;    // a partition's never leave it
         lba = p_start[s] + lba;
@@ -329,7 +341,7 @@ int blk_aheld(int t, int wait, int *failed) {
 int blk_user(int id, int lba, int count, char *buf, int write) {
     char *k;
     int r, d;
-    if (count < 1 || count > BLK_RUN) return 0 - 1;
+    if (count < 1 || count > blk_run(id)) return 0 - 1;
     if (!(k = malloc(count * 512))) return 0 - 1;
     if (write) {
         memcpy(k, buf, count * 512);

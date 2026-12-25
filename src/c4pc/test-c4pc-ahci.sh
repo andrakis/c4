@@ -11,8 +11,15 @@
 #      the disk on -machine pc's AHCI controller), and q35 boots that disk
 #      alone, by its BIOS and GRUB: the root found by its uuid on the SATA
 #      disk, a file written, synced and read back here after a shutdown
+#   4. 1 MB commands (plan-fastdisk D5), 32 and 64 bits, -machine pc: 4 MB
+#      written raw (SYS_BLKIO) to an IDE disk and a SATA disk in 2048-sector
+#      calls by rawrun (src/c4ix/tests/rawrun.c, built here, on a third disk),
+#      read back 2048 and 8 at a time and each sector checked; /proc/diskstats
+#      counts 4 writes (a command each) on each, and the images, read here,
+#      have every sector
 # Needs c4pc.elf, c4pcw64.elf, .c4pc/kernel/c4ix32.c4r, .c4pc/disk.tar,
-# .c4pc/disk64/c4ix.c4r and .c4pc/disk64.tar (make c4pc.iso), QEMU with KVM
+# .c4pc/disk64/c4ix.c4r and .c4pc/disk64.tar (make c4pc.iso), libc4ix.c4s at
+# both words (rawrun), QEMU with KVM
 # (~/opt/pctools), python3 and e2fsprogs.
 set -u
 cd "$(dirname "$0")/../.."
@@ -121,6 +128,68 @@ debugfs -R "dump /root/sh.copy $W/sh.copy" $W/p1.img 2> /dev/null
 debugfs -R "dump /bin/sh $W/sh.orig" $W/p1.img 2> /dev/null
 [ -s $W/sh.copy ] && cmp -s $W/sh.copy $W/sh.orig && ok "3: the file it wrote is on the disk, whole" || bad "3: /root/sh.copy on the disk: $(ls -l $W/sh.copy 2>&1)"
 rm -f $D $W/p1.img
+
+# 4: 1 MB commands, an IDE disk and a SATA disk
+echo "  ---   1 MB commands on an IDE and a SATA disk (raw, read back)"
+mkdir -p $W/src4
+./c4sc-host32 -c 400000 compile -O -c -I src/c4ix/include src/c4ix/tests/rawrun.c $W/rr32.c4o > /dev/null &&
+  ./c4rlink32 $W/rr32.c4o -l .c4pc/lib/libc4ix.c4s -o $W/src4/rr32.c4r > /dev/null || bad "4: rawrun did not build at 32 bits"
+./c4sc-host -c 400000 compile -O -c -I src/c4ix/include src/c4ix/tests/rawrun.c $W/rr64.c4o > /dev/null &&
+  ./c4rlink $W/rr64.c4o -l libc4ix.c4s -o $W/src4/rr64.c4r > /dev/null || bad "4: rawrun did not build at 64 bits"
+chmod 755 $W/src4/*.c4r 2> /dev/null
+# every sector of the 4 MB from sector 2048 what rawrun wrote: "ok", or the first that is not
+rawcheck () {
+  python3 -c '
+import sys
+d = open(sys.argv[1], "rb").read()
+for s in range(2048, 2048 + 8192):
+    p = d[s * 512:(s + 1) * 512]
+    want = (s & 0xFFFFFFFF).to_bytes(4, "little") + bytes(((s * 31 + i) & 255) for i in range(4, 512))
+    if p != want: print("sector %d" % s); sys.exit(0)
+print("ok")' "$1"
+}
+raw () {   # raw BITS
+  local bits=$1 b="4 ($1-bit)" elf kern tar n=raw$1
+  [ -f $W/src4/rr$bits.c4r ] || return
+  truncate -s 32M $W/$n-i.img $W/$n-s.img; rm -f $W/$n-p.img
+  mke2fs -q -t ext2 -b 4096 -d $W/src4 $W/$n-p.img 8M || { bad "$b mke2fs"; return; }
+  if [ $bits = 32 ]; then elf=c4pc.elf kern=.c4pc/kernel/c4ix32.c4r tar=.c4pc/disk.tar
+  else elf=c4pcw64.elf kern=.c4pc/disk64/c4ix.c4r tar=.c4pc/disk64.tar; fi
+  boot $n -machine pc,vmport=off -device ahci,id=sata \
+    -drive if=none,id=i,file=$W/$n-i.img,format=raw -device ide-hd,drive=i,bus=ide.0,unit=0 \
+    -drive if=none,id=s,file=$W/$n-s.img,format=raw -device ide-hd,drive=s,bus=sata.0 \
+    -drive if=none,id=p,file=$W/$n-p.img,format=raw -device ide-hd,drive=p,bus=sata.2 \
+    -kernel $elf -append "--mmu --no-store -- --no-top" -initrd "$kern,$tar drive" -- \
+    "expect:c4ix-sh" "sleep:2" "send:mkdir /mnt/p\\n" "sleep:1" "send:mount hd2 /mnt/p\\n" "sleep:1" \
+    "send:cat /proc/diskstats\\n" "sleep:1" "send:echo == before\\n" "expect:== before" \
+    "send:/mnt/p/rr$bits.c4r 0 2048 4 2048\\n" "expect:rawrun " "sleep:1" \
+    "send:/mnt/p/rr$bits.c4r 1 2048 4 2048\\n" "expect:rawrun " "sleep:1" \
+    "send:echo == after\\n" "expect:== after" "send:cat /proc/diskstats\\n" "sleep:1" "send:echo == counted\\n" "expect:== counted" \
+    "sleep:1" "send:umount /mnt/p\\n" "sleep:1" "send:shutdown\\n" "sleep:10"
+  local L=$W/$n.lf
+  [ "$(cat $W/$n.st)" = 0 ] && ok "$b every step's answer came" || bad "$b a step's answer never came ($(tail -2 $W/$n-qser.out))"
+  grep -aq "^c4pc: block device 0: primary master, QEMU HARDDISK, 32 MB" $L && grep -aq "^c4pc: block device 1: SATA port 0, QEMU HARDDISK, 32 MB" $L \
+    && ok "$b hd0 the IDE disk, hd1 the SATA one" || bad "$b the block devices: '$(grep -a 'block device' $L | tr '\n' ' ')'"
+  [ "$(grep -ac '^rawrun ok 8192' $L)" = 2 ] && ok "$b both disks: 4 MB in 1 MB commands, read back 1 MB and 4 KB at a time, every sector right" \
+    || bad "$b rawrun: '$(grep -a '^rawrun' $L | tr '\n' ' ')'"
+  # each disk's writes and reads between the two looks: 4 writes (1 MB a command), 4 + 1024 reads
+  local d c0 c1
+  for d in 0 1; do
+    c0=$(sed -n '/^== before/q;p' $L | grep -aE "^hd$d " | tail -1); c1=$(sed -n '/^== after/,/^== counted/p' $L | grep -aE "^hd$d " | tail -1)
+    set -- $c0; local r0=${2:-0} w0=${4:-0}; set -- $c1; local r1=${2:-0} w1=${4:-0}
+    [ -n "$c0" ] && [ -n "$c1" ] && [ $((w1 - w0)) = 4 ] && [ $((r1 - r0)) = 1028 ] \
+      && ok "$b hd$d: 4 writes of 1 MB, 1028 reads (4 of 1 MB, 1024 of 4 KB)" || bad "$b hd$d's counts: '$c0' then '$c1' (want 4 more writes, 1028 more reads)"
+  done
+  grep -aqiE 'page fault|killed by|panic' $L && bad "$b a fault: '$(grep -aiE 'page fault|killed by|panic' $L | head -1)'"
+  local x
+  for x in i s; do
+    [ "$(rawcheck $W/$n-$x.img)" = ok ] && ok "$b the $([ $x = i ] && echo IDE || echo SATA) disk's image has every sector, read here" \
+      || bad "$b the $([ $x = i ] && echo IDE || echo SATA) disk's image: $(rawcheck $W/$n-$x.img) is not what was written"
+  done
+  rm -f $W/$n-i.img $W/$n-s.img $W/$n-p.img
+}
+raw 32
+raw 64
 
 [ $fail = 0 ] && { rm -rf $W; echo "test-c4pc-ahci: passed"; } || echo "test-c4pc-ahci: FAILED (logs in $W)"
 exit $fail

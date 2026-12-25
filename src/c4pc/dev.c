@@ -857,7 +857,12 @@ u32 dev_dma_read(machine *m, u32 addr, u32 len, u8 *out) { return dma_read(m, ad
  * user task never reaches the window (mmu.c low_ok has no bit for it) */
 enum { BLK_COUNT = 0x540, BLK_SEL = 0x544, BLK_SECTORS = 0x548, BLK_FLAGS = 0x54c,
        BLK_LBA = 0x550, BLK_NSECT = 0x554, BLK_ADDR = 0x558, BLK_CMD = 0x55c };
-#define BLK_MAX_RUN 256                 /* sectors a command moves at most: 128 KB */
+/* sectors a command moves at most: 1 MB (plan-fastdisk D5). It was 256,
+ * 128 KB, and a kernel asks for more than that only where BLK_FLAGS has
+ * BLK_F_RUN, so a kernel of before runs here and this one on a machine of
+ * before (blk.js's, an older c4pc) */
+#define BLK_MAX_RUN 2048
+#define BLK_F_RUN 0x100
 
 /* ---- commands that do not wait ----
  * BLK_CMD 0x100 | S << 4 | 1 (read) or 2 (write) puts a command in the
@@ -877,7 +882,7 @@ enum { BLK_COUNT = 0x540, BLK_SEL = 0x544, BLK_SECTORS = 0x548, BLK_FLAGS = 0x54
  * (blk_take). In the --hv control machine's vm mkdisk the disk's time was
  * a quarter of the writer's processor's, polled with the kernel's lock held */
 enum { BQ_FREE, BQ_QUEUED, BQ_RUN, BQ_DONE, BQ_TAKEN };
-typedef struct bq { struct bq *next; blkdev *b; int write, state, r; u32 lba, n, addr; u8 *buf; } bq;
+typedef struct bq { struct bq *next; blkdev *b; int write, state, r; u32 lba, n, addr, cap; u8 *buf; } bq;
 #define BLK_ASLOTS 4
 static bq *bq_head, *bq_tail, *bq_run;            /* under blk_lk */
 volatile int blk_abusy;
@@ -921,12 +926,12 @@ static void bq_start(machine *m, blkdev *b, int v) {
   if (s >= BLK_ASLOTS || (op != 1 && op != 2)) return;
   if (!n || n > BLK_MAX_RUN || lba >= b->sectors || n > b->sectors - lba) return;
   if (op == 2 && (b->flags & 1)) return;
-  if (!d->bq) {
-    d->bq = xmalloc(BLK_ASLOTS * sizeof(bq));
-    for (int i = 0; i < BLK_ASLOTS; i++) d->bq[i].buf = xmalloc(BLK_MAX_RUN * 512);
-  }
+  if (!d->bq) d->bq = xmalloc(BLK_ASLOTS * sizeof(bq));
   bq *q = &d->bq[s];
   if (q->state != BQ_FREE) return;
+  /* the slot's buffer as big as its commands have been: a machine whose
+   * commands are 128 KB keeps 128 KB a slot, not 1 MB */
+  if (q->cap < n * 512) { if (q->buf) xfree(q->buf); q->buf = xmalloc(n * 512); q->cap = n * 512; }
   if (op == 2 && dma_read(m, d->blk_addr, n * 512, q->buf) != n * 512) return;
   q->b = b; q->write = op == 2; q->lba = lba; q->n = n; q->addr = d->blk_addr; q->next = 0; q->r = 0;
   blk_counts[q->write]++; blk_counts[q->write ? 3 : 2] += n;
@@ -989,7 +994,7 @@ i32 blk_read32(machine *m, u32 a) {
     case BLK_COUNT: return d->nblk;
     case BLK_SEL: return d->blk_sel;
     case BLK_SECTORS: return b ? (i32)b->sectors : 0;
-    case BLK_FLAGS: return b ? b->flags : 0;
+    case BLK_FLAGS: return b ? b->flags | BLK_F_RUN : 0;
     case BLK_LBA: return (i32)d->blk_lba;
     case BLK_NSECT: return (i32)d->blk_nsect;
     case BLK_ADDR: return (i32)d->blk_addr;

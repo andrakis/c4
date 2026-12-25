@@ -6,7 +6,9 @@
 //   0x540 BLK_COUNT    r: block devices fitted
 //   0x544 BLK_SEL      r/w: the selected one, from 0
 //   0x548 BLK_SECTORS  r: its 512-byte sectors
-//   0x54c BLK_FLAGS    r: 1 read-only, 2 removable
+//   0x54c BLK_FLAGS    r: 1 read-only, 2 removable, 0x100 commands of up to
+//                      MAX_RUN sectors (1 MB; a kernel asks for more than 256
+//                      only where it is set: c4pc's dev.c, plan-fastdisk D5)
 //   0x550 BLK_LBA      w: the first sector of the next command
 //   0x554 BLK_NSECT    w: how many (256 at most)
 //   0x558 BLK_ADDR     w: where in memory (physical: the kernel's)
@@ -19,7 +21,7 @@
 
 export const BLK_BASE = 0x540, BLK_END = 0x560;
 const COUNT = 0x540, SEL = 0x544, SECTORS = 0x548, FLAGS = 0x54c, LBA = 0x550, NSECT = 0x554, ADDR = 0x558, CMD = 0x55c;
-const MAX_RUN = 256;
+const MAX_RUN = 2048, F_RUN = 0x100;
 
 export class BlockDevices {
   constructor(disks) {
@@ -34,7 +36,7 @@ export class BlockDevices {
       case COUNT: return this.disks.length;
       case SEL: return this.sel;
       case SECTORS: return d ? d.sectors | 0 : 0;
-      case FLAGS: return d ? d.flags | 0 : 0;
+      case FLAGS: return d ? d.flags | F_RUN : 0;
       case LBA: return this.lba | 0;
       case NSECT: return this.nsect | 0;
       case ADDR: return this.addr | 0;

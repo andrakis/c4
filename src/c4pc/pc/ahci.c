@@ -9,7 +9,7 @@
  * As e1000.c: the controller's registers at BAR5 (below 4 GB, which c4pc
  * maps to itself), no interrupt, polled. A port has one command slot in
  * use, its list, received-FIS area and command table in memory of its
- * own, and a buffer of 128 KB (BLK_MAX_RUN) the controller moves sectors
+ * own, and a buffer of 1 MB (BLK_MAX_RUN) the controller moves sectors
  * to and from: a caller's buffer may be anywhere and of any alignment, and
  * a copy is cheap beside a command's trip out to the hypervisor.
  *
@@ -42,7 +42,7 @@ enum { CMD_ST = 1, CMD_SUD = 2, CMD_FRE = 1 << 4, CMD_FR = 1 << 14, CMD_CR = 1 <
 /* a task file error; and the errors that stop a port (host bus fatal and data, interface
  * fatal and non-fatal, overflow, an unknown FIS) */
 enum { IS_TFES = 1u << 30, IS_ERRS = 0x3d000010u };
-#define AHCI_BUF 131072u                                     /* BLK_MAX_RUN's 256 sectors */
+#define AHCI_BUF 1048576u                                    /* BLK_MAX_RUN's 2048 sectors (one PRD entry: to 4 MB) */
 
 static volatile u8 *R;                                       /* the controller's registers */
 static u32 cap;

@@ -4911,7 +4911,7 @@ test-c4pc-sparse: c4pc.elf c4pc.iso
 	bash $(C4PC_SRC)/test-c4pc-sparse.sh
 PHONY += test-c4pc-sparse
 # the PC's SATA disks (pc/ahci.c; plan-fastdisk D2): copies, an install, q35 booting it
-test-c4pc-ahci: c4pc.elf c4pcw64.elf c4pc.iso
+test-c4pc-ahci: c4pc.elf c4pcw64.elf c4pc.iso .c4pc/lib/libc4ix.c4s libc4ix.c4s
 	bash $(C4PC_SRC)/test-c4pc-ahci.sh
 PHONY += test-c4pc-ahci
 # a disk written by many programs at once, on four processors and one, in a

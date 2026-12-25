@@ -917,6 +917,7 @@ int  blk_user(int dev, int lba, int count, char *buf, int write);   // SYS_BLKIO
 // T's: the done ones freed, how many are busy still
 int  blk_async();
 int  blk_astart(int dev, int lba, int n, char *buf, int write, int max);
+int  blk_run(int dev);                // the sectors one command may move there: 256, or 2048 (1 MB)
 int  blk_adone(int slot, int wait);
 int  blk_aheld(int t, int wait, int *failed);
 char *blk_name(int dev, char *out);   // hd0, hd0p1

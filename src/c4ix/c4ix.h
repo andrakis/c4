@@ -658,6 +658,12 @@ struct vnode {
     // is, and written back when its last writer closes it (e2dirty).
     struct e2fs *e2;
     int e2ino, e2unlisted, e2dirty;
+    // A disk's file the disk gave more than one name when it was listed: in
+    // vfs.c's index of them by inode (e2ix set, e2ixnext the next of its
+    // chain), so its other names, listed later, are links to this vnode
+    // (e2_dirlist) -- one vnode an inode, as one made by link() is
+    int e2ix;
+    struct vnode *e2ixnext;
     // Its mode's permission bits, with 4096 set where it has one of its
     // own (a disk's, or chmod's); 0: the default, which stat makes up
     int mode;

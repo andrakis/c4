@@ -875,9 +875,12 @@ static u32 *tpix; static int tpix_id = -1; static u32 tpix_seq;
 static const u32 *text_pixels(int id) {
   extern void screen_text_pixels(const u16 *cells, int cur, u32 *out);
   if (!tpix) tpix = xmalloc((size_t)640 * 400 * 4);
-  if (tpix_id != id || tpix_seq != vms[id].tseq) {
+  /* the count read before the drawing: a character put meanwhile (the guest
+   * on its own processor) leaves the count ahead, so the next ask draws again */
+  u32 seq = vms[id].tseq;
+  if (tpix_id != id || tpix_seq != seq) {
     screen_text_pixels(vms[id].vt.cells, vt_cursor(&vms[id].vt), tpix);
-    tpix_id = id; tpix_seq = vms[id].tseq;
+    tpix_id = id; tpix_seq = seq;
   }
   return tpix;
 }

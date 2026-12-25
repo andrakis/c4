@@ -389,7 +389,7 @@ b9 () {
     [ $st = 0 ] || { bad "$e: qser.py stopped (status $st)"; tail -10 $t.txt | sed 's/^/        /'; continue; }
     grep -a 'vm: /vm/l1/home.img' $t.txt | head -2 | sed 's/^/        /'
     local u1 u2
-    u1=$(home_used $t.txt 1); u2=$(home_used $t.txt 2)
+    u1=$(home_used $t.txt 1); u2=$(home_used $t.txt '$')
     [ -n "$u1" ] && [ "$u1" -lt 16 ] && ok "$e: its 128 MB /home sparse, $u1 MB of it on VM 0's disk after Linux made its ext2" ||
       bad "$e: /home on VM 0's disk after its first start: '$u1' MB ($(grep -a '^disk /vm/l1/home.img' $t.txt | head -1))"
     grep -aq "vm1 l1: paused, VM 0's disk is full (28)" $t.txt && ok "$e: VM 0's disk full: it paused, the line says so" || bad "$e: no pause when VM 0's disk filled"

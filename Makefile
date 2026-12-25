@@ -4914,6 +4914,10 @@ PHONY += test-c4pc-sparse
 test-c4pc-ahci: c4pc.elf c4pcw64.elf c4pc.iso .c4pc/lib/libc4ix.c4s libc4ix.c4s
 	bash $(C4PC_SRC)/test-c4pc-ahci.sh
 PHONY += test-c4pc-ahci
+# the disks' merged writes: two writers and a power cut, a failed merged command, the measure (plan-fastdisk D5)
+test-c4pc-blkmerge: c4pc.elf c4pcw64.elf c4pc.iso .c4pc/lib/libc4ix.c4s libc4ix.c4s
+	bash $(C4PC_SRC)/test-c4pc-blkmerge.sh
+PHONY += test-c4pc-blkmerge
 # a disk written by many programs at once, on four processors and one, in a
 # machine short of memory (test-c4ix-diskload.sh): every file what was written
 test-c4ix-diskload: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar

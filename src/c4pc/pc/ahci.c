@@ -232,6 +232,7 @@ static sata *port_disk(int port) {
   u32 s28 = (u32)id[60] | (u32)id[61] << 16;
   uint64_t s48 = (uint64_t)id[100] | (uint64_t)id[101] << 16 | (uint64_t)id[102] << 32;
   d->lba48 = (id[83] & (1u << 10)) && s48 >= s28;
+  d->b.most = d->lba48 ? AHCI_BUF / 512 : 255;               /* dev.c's merged writes */
   uint64_t s = d->lba48 ? s48 : s28;
   d->b.sectors = s > 0xFFFFFFFFull ? 0xFFFFFFFFu : (u32)s;    /* 2 TB at most */
   if (!d->b.sectors) goto none;

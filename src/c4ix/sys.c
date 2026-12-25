@@ -430,8 +430,9 @@ static int sys_steps(struct task *t, int *args, int *u, int wr) {
         return sys_rsteps(t, f, args, u);
     if (n > SYS_STEP && t && sched_in_trap() && (f = fd_get(t, args[0])) && (wr ? vfs_on_disk(f) : vfs_from_device(f))) {
         if (wr) {
-            if (blk_aheld((int)t, 0, &fail) >= 2) {
-                // the disk has two of this one's still: a ms, and again
+            if (blk_aheld((int)t, 0, &fail) >= 8) {
+                // the disk has eight of this one's still (which c4pc's queue
+                // merges, plan-fastdisk D5): a ms, and again
                 if (fail) t->stepfail = 1;
                 sys_nap(1);
                 return sys_again(t, args, u);

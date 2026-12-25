@@ -632,8 +632,9 @@ int ext2_aread(struct e2fs *fs, int ino, char *buf, c4off pos, int len, int *slo
     return run * fs->bsize;
 }
 
-// ext2_pwrite's runs of whole blocks as commands that do not wait, two of
-// the writer's at a time (blk_astart), their sectors copied as they start:
+// ext2_pwrite's runs of whole blocks as commands that do not wait, eight of
+// the writer's at a time (blk_astart; c4pc merges those that go on from
+// each other: plan-fastdisk D5), their sectors copied as they start:
 // set by a write's steps (sys.c), whose last waits for them
 int ext2_awrite;
 
@@ -684,7 +685,7 @@ int ext2_pwrite(struct e2fs *fs, int ino, char *buf, c4off pos, int len) {
             run = 1;
             while (run < cap / fs->bsize && done + (run + 1) * fs->bsize <= len && bmap(fs, ino, ib, lbn + run, 1) == b0 + run) ++run;
             memcpy(blk, buf + done, run * fs->bsize);
-            if (!(ext2_awrite && !fs->ro && blk_astart(fs->dev, b0 * fs->spb, run * fs->spb, blk, 1, 2) >= 0) &&
+            if (!(ext2_awrite && !fs->ro && blk_astart(fs->dev, b0 * fs->spb, run * fs->spb, blk, 1, 8) >= 0) &&
                 bwrite_from(fs, b0, run, blk) < 0) break;
             done = done + run * fs->bsize;
             continue;

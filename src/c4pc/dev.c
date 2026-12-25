@@ -882,21 +882,67 @@ enum { BLK_COUNT = 0x540, BLK_SEL = 0x544, BLK_SECTORS = 0x548, BLK_FLAGS = 0x54
  * (blk_take). In the --hv control machine's vm mkdisk the disk's time was
  * a quarter of the writer's processor's, polled with the kernel's lock held */
 enum { BQ_FREE, BQ_QUEUED, BQ_RUN, BQ_DONE, BQ_TAKEN };
-typedef struct bq { struct bq *next; blkdev *b; int write, state, r; u32 lba, n, addr, cap; u8 *buf; } bq;
-#define BLK_ASLOTS 4
+typedef struct bq { struct bq *next, *mnext; blkdev *b; int write, state, r; u32 lba, n, addr, cap; u8 *buf; } bq;
+#define BLK_ASLOTS 8
+/* ---- writes merged (plan-fastdisk D5) ----
+ * A write's steps are 128 KB (C4IX's SYS_STEP: a step is served whole under
+ * the kernel's lock), eight of a task's in flight. The writes queued one
+ * after another on a device, each where the last ends, are one command
+ * when their turn comes (bq_kick), to the device's most (blkdev's most: 1
+ * MB) and blk_merge_most; the rest of the queue keeps its order. Nothing
+ * that orders writes is ever among them: a FLUSH, and every command that
+ * waits (ext2_commit's metadata is those), empties the queue first
+ * (blk_take). A merged command that fails fails every write in it, each
+ * slot's own (bq_done_all): the kernel's runs each see it. Reads are not
+ * merged. BLK_CMD 10 says the counts (BLK_NSECT: 0 the merged commands,
+ * 1 the writes in them, 2 those of them that failed) */
+u32 blk_merge_most = BLK_MAX_RUN;                 /* pc.c --blk-merge (0: none merged) */
+u32 blk_fail_merge;                               /* pc.c --blk-fail-merge: a test's Nth merged command fails */
+unsigned long long blk_merges[3];
+static u8 *bq_mbuf; static u32 bq_mcap;           /* a merged command's sectors, one after another */
 static bq *bq_head, *bq_tail, *bq_run;            /* under blk_lk */
 volatile int blk_abusy;
 static void bq_done(bq *q, int r) {
   q->r = r; q->state = BQ_DONE;
   if (!r) { unsigned long long by = (unsigned long long)q->n * 512; if (q->write) q->b->wr += by; else q->b->rd += by; }
 }
-/* the device's next, while it has none: started, or done there and then */
+/* Q and the writes merged after it (mnext) done, R each */
+static void bq_done_all(bq *q, int r) {
+  int k = 0;
+  for (bq *x = q; x; ) { bq *nx = x->mnext; x->mnext = 0; bq_done(x, r); x = nx; k++; }
+  if (r && k > 1) blk_merges[2] += (unsigned)k;
+}
+/* the device's next, while it has none: started, or done there and then;
+ * a write with the writes queued after it that go on from it, one command */
 static void bq_kick(void) {
   while (!bq_run && bq_head) {
     bq *q = bq_head;
     if (!(bq_head = q->next)) bq_tail = 0;
-    if (q->b->start && !q->b->start(q->b, q->write, q->lba, q->n, q->buf)) { q->state = BQ_RUN; bq_run = q; }
-    else bq_done(q, q->b->rw(q->b, q->write, q->lba, q->n, q->buf) ? -1 : 0);
+    q->mnext = 0;
+    u32 n = q->n, most = q->b->most ? q->b->most : BLK_MAX_RUN;
+    u8 *buf = q->buf;
+    if (most > blk_merge_most) most = blk_merge_most;
+    if (q->write && q->b->start) {
+      bq *last = q;
+      int k = 1;
+      while (bq_head && bq_head->write && bq_head->b == q->b && bq_head->lba == q->lba + n && n + bq_head->n <= most) {
+        bq *x = bq_head;
+        if (!(bq_head = x->next)) bq_tail = 0;
+        x->mnext = 0; last->mnext = x; last = x; n += x->n; k++;
+      }
+      if (k > 1) {
+        if (bq_mcap < n * 512) { if (bq_mbuf) xfree(bq_mbuf); bq_mbuf = xmalloc(n * 512); bq_mcap = n * 512; }
+        u32 off = 0;
+        for (bq *x = q; x; x = x->mnext) { memcpy(bq_mbuf + off, x->buf, x->n * 512); off += x->n * 512; }
+        buf = bq_mbuf;
+        blk_merges[0]++; blk_merges[1] += (unsigned)k;
+        if (blk_fail_merge && blk_merges[0] == blk_fail_merge) { bq_done_all(q, -1); continue; }
+      }
+    }
+    if (q->b->start && !q->b->start(q->b, q->write, q->lba, n, buf)) {
+      for (bq *x = q; x; x = x->mnext) x->state = BQ_RUN;
+      bq_run = q;
+    } else bq_done_all(q, q->b->rw(q->b, q->write, q->lba, n, buf) ? -1 : 0);
   }
   blk_abusy = bq_run || bq_head;
 }
@@ -905,7 +951,7 @@ static int bq_look(int wait) {
   if (!bq_run) return 0;
   int r = bq_run->b->poll(bq_run->b, wait);
   if (!r) return 0;
-  bq_done(bq_run, r < 0 ? -1 : 0);
+  bq_done_all(bq_run, r < 0 ? -1 : 0);
   bq_run = 0;
   return 1;
 }
@@ -1013,6 +1059,8 @@ void blk_write32(machine *m, u32 a, i32 v) {
     default: return;
   }
   if (v >= 6 && v <= 8) { bq_status(m, v != 6, v == 8); return; }
+  /* 10: the merged writes' counts (BLK_NSECT 0, 1, 2: above), 31 bits */
+  if (v == 10) { u32 w = d->blk_nsect; d->blk_result = w < 3 ? (i32)(blk_merges[w] & 0x7FFFFFFF) : -1; return; }
   blkdev *b = d->blk_sel >= 0 && d->blk_sel < d->nblk ? d->blk[d->blk_sel] : 0;
   d->blk_result = -1;
   if (!b) return;

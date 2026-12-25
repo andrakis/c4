@@ -225,7 +225,10 @@ int blk_flush(int id) {
 // slots are the kernel's to hand out, a_owner the task each is for. A file,
 // a guest's disk: done as it starts, and the same calls serve. A machine
 // without them (libjs): 8 refused, blk_async 0, and the plain ways.
-enum { BLK_ASLOTS = 4, A_FREE = 0, A_BUSY = 1, A_DONE = 2, A_FAILED = 3 };
+// Eight slots (plan-fastdisk D5): a write's steps keep eight of theirs in
+// flight, which c4pc's queue makes one command where they go on from each
+// other; a machine of before has four, and refuses the rest (the plain way).
+enum { BLK_ASLOTS = 8, A_FREE = 0, A_BUSY = 1, A_DONE = 2, A_FAILED = 3 };
 static int a_on;                // 0 not asked yet, 1 the machine has them, -1 not
 static int a_state[BLK_ASLOTS];
 static int a_owner[BLK_ASLOTS];
@@ -355,6 +358,24 @@ int blk_user(int id, int lba, int count, char *buf, int write) {
     return r;
 }
 
+// the machine's merged writes' count WHICH (0 commands, 1 the writes in
+// them, 2 those that failed: c4pc's BLK_CMD 10), or -1 where it has none
+static int blk_merged(int which) {
+    int v;
+    klock_take(blk_lk);
+    *(int *)BLK_NSECT = which;
+    *(int *)BLK_CMD = 10;
+    v = *(int *)BLK_CMD;
+    klock_drop(blk_lk);
+    return v;
+}
+// S into P, its 0 left off: its length
+static int bs_put(char *p, char *s) {
+    int i;
+    i = 0;
+    while (s[i]) { p[i] = s[i]; ++i; }
+    return i;
+}
 // /proc/diskstats (c4ix.h): a disk a line
 static int bs_dec(char *p, long long v) {
     char d[24];
@@ -392,6 +413,17 @@ int blk_stat_text(char *p) {
         p[n++] = '
 ';
         ++d;
+    }
+    // the machine's merged writes, where it has them (c4pc's BLK_CMD 10):
+    // "merged COMMANDS WRITES FAILED"
+    if (c && (k = blk_merged(0)) >= 0) {
+        n = n + bs_put(p + n, "merged ");
+        n = n + bs_dec(p + n, (long long)k);
+        p[n++] = ' ';
+        n = n + bs_dec(p + n, (long long)blk_merged(1));
+        p[n++] = ' ';
+        n = n + bs_dec(p + n, (long long)blk_merged(2));
+        p[n++] = '\n';
     }
     p[n] = 0;
     return n;

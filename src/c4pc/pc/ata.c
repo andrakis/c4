@@ -220,7 +220,7 @@ static int rw_(blkdev *b, int write, u32 lba, u32 n, u8 *buf) {
       k = n > a_most(d) ? a_most(d) : n;
       if (rw_big(d, write, lba, k, buf)) {
         /* a machine whose disk will not take 1 MB: 128 KB from then on, DMA kept */
-        if (k > 256) { d->can48 = 0; continue; }
+        if (k > 256) { d->can48 = 0; d->b.most = 256; continue; }
         d->dma = 0; break;
       }
     } else {
@@ -273,7 +273,7 @@ static int poll(blkdev *b, int block) {
   /* failed: done again by rw, in 128 KB commands where it was more (can48
    * off), else by PIO (DMA given up) */
   if (r < 0) {
-    if (a_n > 256) d->can48 = 0; else d->dma = 0;
+    if (a_n > 256) { d->can48 = 0; d->b.most = 256; } else d->dma = 0;
     return rw(b, a_write, a_lba, a_n, a_write ? a_buf : a_dst) ? -1 : 1;
   }
   if (!a_write) memcpy(a_dst, a_buf, a_n * 512);
@@ -310,6 +310,7 @@ static int identify(ata *d) {
   uint64_t s48 = (uint64_t)id[100] | (uint64_t)id[101] << 16 | (uint64_t)id[102] << 32;
   d->can48 = (id[83] & (1u << 10)) != 0;
   d->lba48 = d->can48 && s48 > s28;
+  d->b.most = a_most(d);                                 /* dev.c's merged writes */
   uint64_t s = d->lba48 ? s48 : s28;
   d->b.sectors = s > 0xFFFFFFFFull ? 0xFFFFFFFFu : (u32)s;      /* 2 TB at most */
   /* DMA, where the controller has a bus master and the disk says it can (word 49) */

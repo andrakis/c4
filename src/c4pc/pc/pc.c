@@ -1146,6 +1146,14 @@ void pc_main(u32 magic, struct mb_info *mb) {
     }
     else if (!strcmp(args[a], "--store")) store_create = 1;      /* a blank ATA disk may become the store */
     else if (!strcmp(args[a], "--no-store")) store = 0;
+    /* the disks' merged writes (dev.c): SECTORS a command at most, 0 none
+     * merged (plan-fastdisk D5's measure); and a test's failed one, the Nth */
+    else if ((!strcmp(args[a], "--blk-merge") || !strcmp(args[a], "--blk-fail-merge")) && a + 1 < nargs) {
+      extern u32 blk_merge_most, blk_fail_merge;
+      int fail = !strcmp(args[a], "--blk-fail-merge");
+      u32 v = 0; for (char *p = args[++a]; *p >= '0' && *p <= '9'; p++) v = v * 10 + (u32)(*p - '0');
+      if (fail) blk_fail_merge = v; else blk_merge_most = v;
+    }
     else if (!strcmp(args[a], "--no-cdrom")) cdrom = 0;      /* the CD drives left be (cdrom.c): a session libjs can match */
     else if (!strcmp(args[a], "--hv")) hv = 1;                  /* the hypervisor: this machine VM 0 (hv.c) */
     else if (!strcmp(args[a], "--or1k")) or1k_solo = 1;         /* (hidden) Linux on OpenRISC, the modules' or1k-* */

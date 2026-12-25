@@ -922,7 +922,11 @@ static bq *bq_head, *bq_tail;                     /* under blk_lk */
  * done again after them (ahci.c) */
 static bq *bq_runs[32], *bq_mrun;                 /* in flight, by tag; the merged one among them */
 static int bq_nrun; static blkdev *bq_rdev;
-u32 blk_ncq_most = 8;                             /* pc.c --blk-ncq N (1: one at a time) */
+/* pc.c --blk-ncq N: N in flight on a disk at most. 1, one at a time, by
+ * default: in QEMU (KVM) NCQ gained nothing and ran ~4% slower (its disk ends
+ * a command before the next comes; plan-fastdisk "NCQ result"), so it is on
+ * only where asked until VirtualBox's SATA, host I/O cache off, shows a gain */
+u32 blk_ncq_most = 1;
 static int bq_depth(blkdev *b) {
   u32 k = b->qstart && b->qpoll && b->depth > 1 ? b->depth : 1;
   if (k > blk_ncq_most) k = blk_ncq_most ? blk_ncq_most : 1;
@@ -1134,8 +1138,8 @@ int blk_selftest(int ops, u32 seed, u32 out[6]) {
   s->b.rw = st_rw; s->b.qstart = st_qstart; s->b.qpoll = st_qpoll;
   for (int k = 0; k < ST_NQ; k++) { q[k].buf = xmalloc(ST_RUN * 512); q[k].cap = ST_RUN * 512; }
   unsigned long long m0 = blk_merges[0], m1 = blk_merges[1], m3 = blk_merges[3];
-  u32 plug = blk_plug_ms, failm = blk_fail_merge, most4 = (u32)blk_merges[4], last = 0;
-  blk_plug_ms = 0; blk_fail_merge = 0; blk_merges[4] = 0;
+  u32 plug = blk_plug_ms, failm = blk_fail_merge, ncq = blk_ncq_most, most4 = (u32)blk_merges[4], last = 0;
+  blk_plug_ms = 0; blk_fail_merge = 0; blk_merges[4] = 0; blk_ncq_most = ST_DEPTH;
   blk_lock();
   for (int i = 0; i <= ops; i++) {
     /* the slots done looked at, and a free one (none: one waited for) */
@@ -1185,7 +1189,7 @@ int blk_selftest(int ops, u32 seed, u32 out[6]) {
   out[0] = (u32)ops; out[1] = (u32)(blk_merges[0] - m0); out[2] = (u32)(blk_merges[1] - m1);
   out[3] = s->most; out[4] = s->overlaps; out[5] = (u32)(blk_merges[3] - m3);
   if (s->overlaps) bad++;
-  blk_plug_ms = plug; blk_fail_merge = failm; blk_merges[4] = most4;
+  blk_plug_ms = plug; blk_fail_merge = failm; blk_ncq_most = ncq; blk_merges[4] = most4;
   for (int k = 0; k < ST_NQ; k++) xfree(q[k].buf);
   xfree(q); xfree(want); xfree(exp); xfree(s->sect); xfree(s);
   return bad;

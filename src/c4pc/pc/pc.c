@@ -1250,8 +1250,8 @@ void pc_main(u32 magic, struct mb_info *mb) {
     /* the disks' merged writes (dev.c): SECTORS a command at most, 0 none
      * merged (plan-fastdisk D5's measure); and a test's failed one, the Nth */
     /* ... and --blk-plug MS: a write that more could join waits up to MS for them */
-    /* ... --blk-ncq N: N commands in flight on a disk at most (1: one at a
-     * time; NCQ, ahci.c), and --blk-fail-ncq N: a test's queue error, by the
+    /* ... --blk-ncq N: N commands in flight on a disk at most (1, the default:
+     * one at a time; NCQ, ahci.c: 8), and --blk-fail-ncq N: a test's queue error, by the
      * Nth command started beside another */
     else if ((!strcmp(args[a], "--blk-merge") || !strcmp(args[a], "--blk-fail-merge") || !strcmp(args[a], "--blk-plug") ||
               !strcmp(args[a], "--blk-ncq") || !strcmp(args[a], "--blk-fail-ncq")) && a + 1 < nargs) {

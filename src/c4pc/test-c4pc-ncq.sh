@@ -18,7 +18,7 @@
 #      error, what was in flight then done again, the power cut after sync, and both disks
 #      clean and the four files whole all the same
 #   4. the measure (64 bits): dbench's 32 MB of 1 MB writes on a SATA disk, one
-#      command at a time (--blk-ncq 1) and NCQ, NCQ_BOOTS (3) boots each in turn:
+#      command at a time (the default) and NCQ (--blk-ncq 8), NCQ_BOOTS (3) boots each in turn:
 #      the KB/s, their median and spread, for the record
 # NCQ_ONLY=measure: case 4 alone (a quiet host's measure)
 # Needs c4pc-host, c4pc.elf, c4pcw64.elf, .c4pc/kernel/c4ix32.c4r, .c4pc/disk.tar,
@@ -117,7 +117,7 @@ WRITERS="send:busybox-mmu hush -c '/bin/cat /mnt/p/f1 > /mnt/a/x & /bin/cat /mnt
 echo "  ---   two writers on each SATA disk, several commands in flight, sync, the power cut"
 cut () {   # cut BITS
   local n=cut$1 b="2 ($1-bit)"
-  boot $n $1 "" "$WRITERS" "expect:== synced" || return
+  boot $n $1 "--blk-ncq 8" "$WRITERS" "expect:== synced" || return
   steps_ok $n "$b"; nofault $n "$b"
   local m=$(ncqline $W/$n.lf); set -- $m
   [ -n "$m" ] && [ "${2:-0}" -gt 0 ] && [ "${3:-0}" -ge 2 ] && ok "$b commands in flight together ($m)" || bad "$b /proc/diskstats's ncq line: '$m' (want some started beside others, 2 or more at once)"
@@ -131,7 +131,7 @@ cut () {   # cut BITS
 echo "  ---   a queue error mid-queue: every command in flight done again"
 qerr () {   # qerr BITS
   local n=qerr$1 b="3 ($1-bit)"
-  boot $n $1 "--blk-fail-ncq 1" "$WRITERS" "expect:== synced" || return
+  boot $n $1 "--blk-ncq 8 --blk-fail-ncq 1" "$WRITERS" "expect:== synced" || return
   steps_ok $n "$b"; nofault $n "$b"
   local m=$(ncqline $W/$n.lf); set -- $m
   [ -n "$m" ] && [ "${5:-0}" = 1 ] && [ "${6:-0}" -ge 1 ] && ok "$b one queue error, the $6 in flight then done again ($m)" || bad "$b /proc/diskstats's ncq line: '$m' (want 1 error, what was in flight done again)"
@@ -152,7 +152,7 @@ measure () {   # measure NAME EXTRA
   steps_ok $n "4 ($n)"; nofault $n "4 ($n)"
 }
 B=${NCQ_BOOTS:-3}
-for r in $(seq 1 $B); do measure single$r "--blk-ncq 1"; measure ncq$r ""; done
+for r in $(seq 1 $B); do measure single$r ""; measure ncq$r "--blk-ncq 8"; done
 # KB/s of each boot, the median and the spread (for the record: in QEMU the disk
 # ends a command before the next comes, so NCQ has little to overlap; the number
 # that matters is VirtualBox's SATA with its host I/O cache off)
@@ -165,7 +165,7 @@ for m in single ncq; do
   med=$(echo $v | tr ' ' '\n' | sort -n | sed -n "$(( (B + 1) / 2 ))p")
   echo "  ---   $m: median ${med} KB/s, spread $1-${!#} ($B boots)"
 done
-set -- $(ncqline $W/single1.lf); [ "${3:-x}" -le 1 ] 2>/dev/null && ok "4: --blk-ncq 1 has one in flight at a time ($*)" || bad "4: --blk-ncq 1: '$*'"
+set -- $(ncqline $W/single1.lf); [ "${3:-x}" -le 1 ] 2>/dev/null && ok "4: one in flight at a time by default ($*)" || bad "4: the default: '$*'"
 rm -f $W/*.img
 
 [ $fail = 0 ] && { rm -rf $W; echo "test-c4pc-ncq: passed"; } || echo "test-c4pc-ncq: FAILED (logs in $W)"

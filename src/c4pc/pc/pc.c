@@ -1052,6 +1052,22 @@ void pc_main(u32 magic, struct mb_info *mb) {
   }
   if (mb->flags & 4) { u32 s = mb->cmdline, e = s + (u32)strlen((char *)(uintptr_t)s) + 1; if (e > lo && s >= (u32)(uintptr_t)_end) lo = e; }
   u32 hi = 0x100000 + (mb->flags & 1 ? mb->mem_upper : 0) * 1024u;
+  /* multiboot2 (UEFI): the firmware's holes may part the run from 1 MB from
+   * the one GRUB put the modules in (OVMF: 1 MB + 7 MB, its own 1 MB at 8
+   * MB, then the rest): the heap goes to the end of the usable run it starts
+   * in, the map's runs that touch taken as one, below 4 GB */
+  if (by_mb2) {
+    uint64_t e = 0;
+    for (int grew = 1; grew; ) {
+      grew = 0;
+      for (u32 k = 0; k < mb2.v1.mmap_length / sizeof mb2.map[0]; k++) {
+        uint64_t a = mb2.map[k].at, z = a + mb2.map[k].len;
+        if (mb2.map[k].type == 1 && a <= (e ? e : lo) && z > (e ? e : lo)) { e = z; grew = 1; }
+      }
+    }
+    if (e > 0xfffff000ull) e = 0xfffff000ull;
+    if (e > lo) hi = (u32)e;
+  }
   if (hi <= lo + (4u << 20)) { con_puts("c4pc: too little memory\n"); power_off(73); }
   high_find(mb);
   pc_malloc_init((void *)(uintptr_t)lo, (void *)(uintptr_t)hi);

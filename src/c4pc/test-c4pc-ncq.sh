@@ -12,13 +12,14 @@
 #      "ncq BESIDE MOST OVERLAPS ERRORS REDONE": commands started beside others,
 #      more than one in flight at once, none on a sector together (ahci.c's own
 #      look), no error; e2fsck finds both disks clean, the four files whole
-#   3. --blk-fail-ncq 10: the tenth command started beside another brings a bad
+#   3. --blk-fail-ncq 1: the first command started beside another brings a bad
 #      one with it (a read past the disk's end, on a spare slot), the disk fails
 #      it, the port is reset and every command in flight done again: one queue
 #      error, what was in flight then done again, the power cut after sync, and both disks
 #      clean and the four files whole all the same
 #   4. the measure (64 bits): dbench's 32 MB of 1 MB writes on a SATA disk, one
-#      command at a time (--blk-ncq 1) and NCQ: the KB/s for the record
+#      command at a time (--blk-ncq 1) and NCQ, three boots each in turn: the KB/s
+#      for the record
 # Needs c4pc-host, c4pc.elf, c4pcw64.elf, .c4pc/kernel/c4ix32.c4r, .c4pc/disk.tar,
 # .c4pc/disk64/c4ix.c4r and .c4pc/disk64.tar (make c4pc.iso), libc4ix.c4s at both
 # words (dbench), QEMU with KVM (~/opt/pctools), python3 and e2fsprogs.
@@ -66,10 +67,10 @@ boot () {
   # beside the 330 MB root)
   if [ $bits = 32 ]; then elf=c4pc.elf kern=.c4pc/kernel/c4ix32.c4r tar=.c4pc/disk.tar mem=${QEMU_MEM:-768}
   else elf=c4pcw64.elf kern=.c4pc/disk64/c4ix.c4r tar=.c4pc/disk64.tar; fi
-  rm -f $W/$n.sock $W/$n.txt $W/$n-a.img $W/$n-b.img $W/$n-p.img
+  rm -f $W/$n.sock $W/$n.qpid $W/$n.txt $W/$n-a.img $W/$n-b.img $W/$n-p.img
   mke2fs -q -t ext2 -b 4096 $W/$n-a.img 64M && mke2fs -q -t ext2 -b 4096 $W/$n-b.img 64M &&
     mke2fs -q -t ext2 -b 4096 -d $W/src $W/$n-p.img 32M || { bad "$n: mke2fs"; return 1; }
-  timeout ${NCQ_SECS:-900} "$Q" -accel kvm -cpu host -smp 2 -m $mem -display none -no-reboot \
+  timeout ${NCQ_SECS:-900} "$Q" -accel kvm -cpu host -smp 2 -m $mem -display none -no-reboot -pidfile $W/$n.qpid \
     -serial unix:$W/$n.sock,server=on,wait=off -machine pc,vmport=off -device ahci,id=sata \
     -drive if=none,id=a,file=$W/$n-a.img,format=raw -device ide-hd,drive=a,bus=sata.0 \
     -drive if=none,id=b,file=$W/$n-b.img,format=raw -device ide-hd,drive=b,bus=sata.1 \
@@ -80,7 +81,9 @@ boot () {
     "send:mkdir /mnt/a /mnt/b /mnt/p\\n" "sleep:1" "send:mount hd0 /mnt/a\\n" "sleep:1" \
     "send:mount hd1 /mnt/b\\n" "sleep:1" "send:mount hd2 /mnt/p\\n" "sleep:1" "$@" > $W/$n-qser.out
   echo $? > $W/$n.st
-  kill -9 $q 2> /dev/null; wait $q 2> /dev/null
+  # QEMU itself killed (the power cut): killing timeout alone left it running
+  kill -9 $(cat $W/$n.qpid 2> /dev/null) $q 2> /dev/null; wait $q 2> /dev/null
+  sleep 0.5; kill -0 $(cat $W/$n.qpid 2> /dev/null) 2> /dev/null && bad "$n: QEMU still running after the power cut"
   tr -d '\r' < $W/$n.txt > $W/$n.lf
 }
 # the session's last "ncq BESIDE MOST OVERLAPS ERRORS REDONE" (/proc/diskstats)
@@ -125,7 +128,7 @@ cut 64
 echo "  ---   a queue error mid-queue: every command in flight done again"
 qerr () {   # qerr BITS
   local n=qerr$1 b="3 ($1-bit)"
-  boot $n $1 "--blk-fail-ncq 10" "$WRITERS" "expect:== synced" || return
+  boot $n $1 "--blk-fail-ncq 1" "$WRITERS" "expect:== synced" || return
   steps_ok $n "$b"; nofault $n "$b"
   local m=$(ncqline $W/$n.lf); set -- $m
   [ -n "$m" ] && [ "${5:-0}" = 1 ] && [ "${6:-0}" -ge 1 ] && ok "$b one queue error, the $6 in flight then done again ($m)" || bad "$b /proc/diskstats's ncq line: '$m' (want 1 error, what was in flight done again)"
@@ -146,14 +149,13 @@ measure () {   # measure NAME EXTRA
     "sleep:1" "send:shutdown\\n" "sleep:10" || return
   steps_ok $n "4 ($n)"; nofault $n "4 ($n)"
 }
-measure single "--blk-ncq 1"
-measure ncq ""
-for n in single ncq; do
+for r in 1 2 3; do measure single$r "--blk-ncq 1"; measure ncq$r ""; done
+for n in single1 ncq1 single2 ncq2 single3 ncq3; do
   k=$(grep -aE '^DB write:' $W/$n.lf | sed -E 's/.* ([0-9]+) KB\/s.*/\1/' | tr '\n' ' ')
   echo "  ---   $n: SATA KB/s: $k; $(ncqline $W/$n.lf)"
 done
-set -- $(ncqline $W/single.lf); [ "${3:-x}" -le 1 ] 2>/dev/null && ok "4: --blk-ncq 1 has one in flight at a time ($*)" || bad "4: --blk-ncq 1: '$*'"
-set -- $(ncqline $W/ncq.lf); [ "${3:-0}" -ge 2 ] && ok "4: NCQ has several in flight ($*)" || bad "4: NCQ: '$*'"
+set -- $(ncqline $W/single1.lf); [ "${3:-x}" -le 1 ] 2>/dev/null && ok "4: --blk-ncq 1 has one in flight at a time ($*)" || bad "4: --blk-ncq 1: '$*'"
+set -- $(ncqline $W/ncq1.lf); [ "${3:-0}" -ge 2 ] && ok "4: NCQ has several in flight ($*)" || bad "4: NCQ: '$*'"
 rm -f $W/*.img
 
 [ $fail = 0 ] && { rm -rf $W; echo "test-c4pc-ncq: passed"; } || echo "test-c4pc-ncq: FAILED (logs in $W)"

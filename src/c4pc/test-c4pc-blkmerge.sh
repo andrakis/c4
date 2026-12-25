@@ -54,10 +54,10 @@ boot () {
   # beside the 330 MB root; at 384 it keeps 128 KB ones, and nothing merges)
   if [ $bits = 32 ]; then elf=c4pc.elf kern=.c4pc/kernel/c4ix32.c4r tar=.c4pc/disk.tar mem=${QEMU_MEM:-768}
   else elf=c4pcw64.elf kern=.c4pc/disk64/c4ix.c4r tar=.c4pc/disk64.tar; fi
-  rm -f $W/$n.sock $W/$n.txt $W/$n-i.img $W/$n-s.img $W/$n-p.img
+  rm -f $W/$n.sock $W/$n.qpid $W/$n.txt $W/$n-i.img $W/$n-s.img $W/$n-p.img
   mke2fs -q -t ext2 -b 4096 $W/$n-i.img 64M && mke2fs -q -t ext2 -b 4096 $W/$n-s.img 64M &&
     mke2fs -q -t ext2 -b 4096 -d $W/src $W/$n-p.img 32M || { bad "$n: mke2fs"; return 1; }
-  timeout ${BLKMERGE_SECS:-900} "$Q" -accel kvm -cpu host -smp 2 -m $mem -display none -no-reboot \
+  timeout ${BLKMERGE_SECS:-900} "$Q" -accel kvm -cpu host -smp 2 -m $mem -display none -no-reboot -pidfile $W/$n.qpid \
     -serial unix:$W/$n.sock,server=on,wait=off -machine pc,vmport=off -device ahci,id=sata \
     -drive if=none,id=i,file=$W/$n-i.img,format=raw -device ide-hd,drive=i,bus=ide.0,unit=0 \
     -drive if=none,id=s,file=$W/$n-s.img,format=raw -device ide-hd,drive=s,bus=sata.0 \
@@ -68,7 +68,9 @@ boot () {
     "send:mkdir /mnt/i /mnt/s /mnt/p\\n" "sleep:1" "send:mount hd0 /mnt/i\\n" "sleep:1" \
     "send:mount hd1 /mnt/s\\n" "sleep:1" "send:mount hd2 /mnt/p\\n" "sleep:1" "$@" > $W/$n-qser.out
   echo $? > $W/$n.st
-  kill -9 $q 2> /dev/null; wait $q 2> /dev/null
+  # QEMU itself killed (the power cut): killing timeout alone left it running
+  kill -9 $(cat $W/$n.qpid 2> /dev/null) $q 2> /dev/null; wait $q 2> /dev/null
+  sleep 0.5; kill -0 $(cat $W/$n.qpid 2> /dev/null) 2> /dev/null && bad "$n: QEMU still running after the power cut"
   tr -d '\r' < $W/$n.txt > $W/$n.lf
 }
 # the session's last "merged C W F" (/proc/diskstats)

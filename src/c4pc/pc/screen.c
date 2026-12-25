@@ -873,9 +873,12 @@ int mouse_init(void) {
   /* with interrupts off: the controller's replies would raise the
    * keyboard's IRQ 1, whose handler would take them for keys */
   uintptr_t fl;
+  /* no 8042 (Hyper-V Generation 2): its status port reads 0xff, whose
+   * output-full bit never clears; nothing to set up (plan-hvweb W10.3) */
+  if (inb(0x64) == 0xff) return 0;
   __asm__ volatile("pushf; pop %0; cli" : "=r"(fl));
   int r = mouse_setup();
-  while (inb(0x64) & 1) (void)inb(0x60);      /* nothing left over */
+  for (int i = 0; i < 64 && (inb(0x64) & 1); i++) (void)inb(0x60);   /* nothing left over */
   if (fl & 0x200) __asm__ volatile("sti");
   return r;
 }

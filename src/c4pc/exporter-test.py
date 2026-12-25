@@ -360,11 +360,40 @@ def main():
         check(st == 200 and not errs and val(s, 'c4ix_exporter_scrapes_total') == 1, 'serving at boot, from /etc/rc', f'GET /metrics: {st} {errs[:3]}')
         out = m.cmd('c4exporter')
         check(out is not None and 'on at boot (c4exporter -d)' in out and 'running, task' in out, 'c4exporter: on at boot, running', f'c4exporter: {out!r}')
+        # its pid file: /var/run's, root's, 0644; /var/run root's, 0755
+        out = m.cmd('busybox ls -l /var/run/c4exporter.pid; busybox ls -ld /var/run; busybox ls /tmp')
+        check(out is not None and re.search(r'^-rw-r--r--\s+\d+\s+root\s+root\b.*c4exporter\.pid', out, re.M)
+              and re.search(r'^drwxr-xr-x\s+\d+\s+root\s+root\b', out, re.M) and 'c4exporter.pid' not in out.split('/var/run')[-1],
+              'the pid file is /var/run/c4exporter.pid, root\'s 0644, in root\'s 0755 /var/run; none in /tmp', f'ls: {out!r}')
+        # one an older c4exporter started: its pid file in /tmp, root's
+        m.cmd('busybox mv /var/run/c4exporter.pid /tmp/c4exporter.pid')
+        out = m.cmd('c4exporter')
+        check(out is not None and 'running, task' in out, 'the old pid file (/tmp, root\'s): still running', f'c4exporter: {out!r}')
         out = m.cmd('c4exporter off', 300)
         check(out is not None and 'stopped' in out and 'not started at boot' in out, 'c4exporter off: stopped, out of /etc/rc', f'c4exporter off: {out!r}')
         check(nothing_there(), 'nothing answers on 9110', 'something answered on 9110')
         out = m.cmd('cat /etc/rc')
         check(out is not None and 'c4exporter' not in out, '/etc/rc has no c4exporter line', f'/etc/rc: {out!r}')
+        out = m.cmd('busybox ls /tmp')
+        check(out is not None and 'c4exporter.pid' not in out, '... the old pid file gone', f'ls /tmp: {out!r}')
+        # a pid file someone else wrote is not believed: not a task to stop,
+        # nor a server already running
+        m.cmd('adduser -D mallory')
+        m.cmd('su mallory -c "echo 1 > /tmp/c4exporter.pid"')
+        out = m.cmd('su mallory -c "echo 1 > /var/run/c4exporter.pid"; busybox ls /var/run')
+        check(out is not None and 'c4exporter.pid' not in out, 'a user cannot write in /var/run', f'ls /var/run: {out!r}')
+        out = m.cmd('c4exporter')
+        check(out is not None and 'not running' in out, 'a user\'s /tmp/c4exporter.pid saying 1: not running', f'c4exporter: {out!r}')
+        out = m.cmd('c4exporter off', 300)
+        check(out is not None and 'was off' in out and 'stopped' not in out, '... c4exporter off: "was off", nothing killed', f'c4exporter off: {out!r}')
+        out = m.cmd('c4exporter -d')
+        check(out is not None and 'serving /metrics' in out and 'already running' not in out,
+              '... c4exporter -d starts a server, not "already running"', f'c4exporter -d: {out!r}')
+        out = m.cmd('c4exporter off', 300)
+        check(out is not None and 'stopped' in out, '... and c4exporter off stops that one', f'c4exporter off: {out!r}')
+        out = m.cmd('busybox ls -d /proc/1; busybox ls -l /tmp/c4exporter.pid')
+        check(out is not None and re.search(r'^/proc/1$', out, re.M) and re.search(r'\bmallory\b', out),
+              '... task 1 still there, and mallory\'s file left be', f'ls: {out!r}')
     finally:
         m.off()
 

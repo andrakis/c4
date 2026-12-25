@@ -38,7 +38,7 @@ QSER_T=180 python3 src/c4pc/qser.py $W/ser.sock $W/s.txt "expect:c4ix-sh" "sleep
   "send:vm up b\\n" "expect:vm1 b: c4ix-sh" "sleep:4" \
   "cmd:hvweb screen 1" \
   "send:vm keys b echo screen-check-line\\n" "expect:vm1 b: screen-check-line" "sleep:3" \
-  "cmd:hvweb screen 1 -k" "cmd:vm info b" "send:vm keys b echo screen-check-two\\n" "expect:vm1 b: screen-check-two" "sleep:3" "cmd:hvweb screen 1 -k" \
+  "cmd:hvweb screen 1 -k" "cmd:vm info b" "send:vm keys b echo screen-check-two\\n" "expect:vm1 b: screen-check-two" "sleep:3" "cmd:hvweb screen 1 -k -n" \
   "cmd:vm info control" > $W/qser.out
 st=$?
 kill $q 2> /dev/null; wait $q 2> /dev/null
@@ -64,6 +64,12 @@ grep -aqE "^hvweb: screen 1 again: 0 tiles" $L && ok "... asked again at once: n
 l=$(grep -aE "^hvweb: screen 1 since: [0-9]+ tiles" $L | head -1)
 t=$(echo "$l" | awk '{print $5}'); y0=$(echo "$l" | sed -nE 's/.* y ([0-9]+)-([0-9]+),.*/\1/p'); y1=$(echo "$l" | sed -nE 's/.* y ([0-9]+)-([0-9]+),.*/\2/p')
 [ -n "$t" ] && [ "$t" -gt 0 ] && [ "$t" -lt 1000 ] && [ -n "$y0" ] && ok "a line echoed on b's screen: $t of 1000 tiles, rows $y0-$y1" || bad "a line echoed: '$l'"
+# the second, into a buffer never touched (-n): its pages fault as SCREEN
+# writes; hv.c probes them first, so SCREEN runs once and sends what changed
+# (without the probe: run twice, the screen anew, all 1000 tiles)
+l=$(grep -aE "^hvweb: screen 1 since: [0-9]+ tiles" $L | sed -n 2p)
+t=$(echo "$l" | awk '{print $5}')
+[ -n "$t" ] && [ "$t" -gt 0 ] && [ "$t" -lt 1000 ] && ! echo "$l" | grep -q ", anew)" && ok "a fresh buffer's ask (-n, its pages not there): $t tiles, not anew (SCREEN ran once)" || bad "a fresh buffer's ask: '$l'"
 p=$(grep -aE "^screenpack [0-9]+ [0-9]+ [0-9]+ [0-9]+ [0-9]+" $L | tail -1)
 [ -n "$p" ] && ok "INFO 0: $(echo $p | awk '{print $2" asks, "$3" tiles, "$4" bytes; the longest ask "$6" us under the lock"}')" || bad "no screenpack line in INFO 0"
 [ $fail = 0 ] && echo "test-c4pc-screen: passed" || echo "test-c4pc-screen: FAILED"

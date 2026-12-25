@@ -12,9 +12,11 @@
 //   hvweb allow [-|ADDR[/N]...]  who may connect: anyone (-), or only these
 //   hvweb -d                  serve in the background (the boot script's line)
 //   hvweb -f                  serve, in the foreground
-//   hvweb screen ID [-k]      machine ID's screen as SCREEN packs it for the view
+//   hvweb screen ID [-k [-n]] machine ID's screen as SCREEN packs it for the view
 //                             (0: VM 0's own), unpacked and checked against
-//                             THUMB; -k: what changed since the last ask
+//                             THUMB; -k: what changed since the last ask; -n:
+//                             into a buffer not touched first (its pages not
+//                             there yet: hv.c's probe, test-c4pc-screen)
 //
 // Two halves (plan-hvweb section 4.4). hvweb -f starts as root: it takes
 // the port, makes a socketpair, adds `vm forward tcp PORT 0:PORT` (the PC's
@@ -417,7 +419,7 @@ static int unpack(unsigned char *m, int len, int *scr, int w, int h, int *kinds,
 // display), unpacked here: its tiles, kinds and bytes, the screen they make
 // against THUMB's 160 x 120 of it, and a second ask at once (nothing new).
 // -k: what changed since the last ask, where (plan-hvweb W2, test-c4pc-screen)
-static int screen_cmd(int id, int keep) {
+static int screen_cmd(int id, int keep, int touch) {
     unsigned char *m;
     int *scr, *th, n, w, h, asks, tiles, bytes, kinds[4], box[4], k, x, y, good, flags, first;
     long long t0;
@@ -426,8 +428,7 @@ static int screen_cmd(int id, int keep) {
     if (!m || !th) { fprintf(stderr, "%s: no memory\n", me); return 1; }
     // their pages there before SCREEN writes into them (else C4IX maps them and the
     // ask runs twice: hv.c then sends the screen anew)
-    memset(m, 0, 1 << 20);
-    memset(th, 0, 160 * 120 * sizeof(int));
+    if (touch) { memset(m, 0, 1 << 20); memset(th, 0, 160 * 120 * sizeof(int)); }
     __c4ix_sys(K_IOPERM, 2, 0, 0);
     scr = 0; w = h = 0; asks = tiles = bytes = flags = 0;
     for (k = 0; k < 4; k++) kinds[k] = 0;
@@ -469,7 +470,7 @@ static int screen_cmd(int id, int keep) {
     return 0;
 }
 #else
-static int screen_cmd(int id, int keep) { fprintf(stderr, "%s: no hypervisor here\n", me); return 1; }
+static int screen_cmd(int id, int keep, int touch) { fprintf(stderr, "%s: no hypervisor here\n", me); return 1; }
 enum { C_STATE = 9, C_INFO = 10, C_LOG = 17, C_HOST = 21, C_INPUT = 33, C_SCREEN = 38 };
 static int hv(int c, int a0, int a1, int a2, int a3) { return -1; }
 static unsigned g16(unsigned char *p) { return p[0] | p[1] << 8; }
@@ -2026,7 +2027,7 @@ static int usage() {
     fprintf(stderr, "       hvweb password [-]          a new password (-: read from standard input); every session ends\n");
     fprintf(stderr, "       hvweb allow [-|ADDR[/N]...] who may connect: anyone, or only these\n");
     fprintf(stderr, "       hvweb -d | -f               serve, in the background or the foreground\n");
-    fprintf(stderr, "       hvweb screen ID [-k]        machine ID's screen as the view gets it (0 this one's)\n");
+    fprintf(stderr, "       hvweb screen ID [-k [-n]]   machine ID's screen as the view gets it (0 this one's)\n");
     return 2;
 }
 
@@ -2116,9 +2117,9 @@ int main(int argc, char **argv) {
         restart_if_running("every session ended");
         return 0;
     }
-    if (!strcmp(argv[1], "screen") && (argc == 3 || (argc == 4 && !strcmp(argv[3], "-k")))) {
+    if (!strcmp(argv[1], "screen") && (argc == 3 || (argc >= 4 && argc <= 5 && !strcmp(argv[3], "-k") && (argc == 4 || !strcmp(argv[4], "-n"))))) {
         if (!root_only("read a screen")) return 1;
-        return screen_cmd(atoi(argv[2]), argc == 4);
+        return screen_cmd(atoi(argv[2]), argc >= 4, argc != 5);
     }
     if (!strcmp(argv[1], "allow")) {
         if (!root_only("say who may connect")) return 1;

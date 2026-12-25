@@ -1085,12 +1085,40 @@ static void resume(int id) {
 static i32 wins[HV_MAX][32][5];
 static i32 *win(machine *m) { return wins[vm_of(m)][m->cpu_id & 31]; }
 static i32 win_args[4];
+/* the answer buffer command C writes into (its address and the size its
+ * caller says it has, capped as the command caps it): 1, or 0 if it writes
+ * none. command() probes it before anything else, so a page of the asker's
+ * not there yet faults before the command acts: C4IX maps it and runs the
+ * store again, and the command runs once. A command that writes an answer
+ * says so here */
+static int answer_buf(i32 c, const i32 *a, int me, u32 *addr, u32 *len) {
+  u32 n = 0, at = 0;
+  switch (c) {
+    case C_MYNAME: at = (u32)a[0]; n = (u32)a[1]; break;
+    case C_INFO: at = (u32)a[1]; n = (u32)a[2]; break;
+    case C_NETINFO: at = (u32)a[0]; n = (u32)a[1] > 4096 ? 4096 : (u32)a[1]; break;
+    case C_LOG: at = (u32)a[0]; n = (u32)a[1] > 32769 ? 32769 : (u32)a[1]; break;
+    case C_HOST: at = (u32)a[0]; n = (u32)a[1] > 4096 ? 4096 : (u32)a[1]; break;
+    case C_THUMB:
+      if (a[2] <= 0 || a[3] <= 0 || a[2] > 640 || a[3] > 480) return 0;
+      at = (u32)a[1]; n = (u32)a[2] * (u32)a[3] * WB; break;
+    case C_VIEW: if (!a[1]) return 0; at = (u32)a[1]; n = 4 * WB; break;
+    case C_SCREEN: at = (u32)a[2]; n = a[3] < 0 ? 0 : (u32)a[3] > (4u << 20) ? 4u << 20 : (u32)a[3]; break;
+    case C_BOOTDEV: if (me != 0) return 0; at = (u32)a[0]; n = (u32)a[1] > 64 ? 64 : (u32)a[1]; break;
+    case C_VIEWREQ: if (a[1]) return 0; at = (u32)a[0]; n = (u32)a[2] > 64 ? 64 : (u32)a[2]; break;
+    default: return 0;
+  }
+  *addr = at; *len = n;
+  return n > 0;
+}
 static i32 command(machine *m, i32 c) {
   int me = vm_of(m);
   cm = m;
   vm *v = &vms[me]; (void)v;
   i32 *a = win_args;
   memcpy(a, win(m), sizeof win_args);
+  /* its answer's pages first: a fault now, not after it acted (answer_buf) */
+  { u32 at, n; if (answer_buf(c, a, me, &at, &n)) dev_dma_probe(m, at, n, 1); }
   if (c == C_DETACH) { hv_attach(0); return 0; }
   if (c == C_ATTACHED) return attached;
   /* the asker's name (vm create's; VM 0 "control"), NUL and all, at A0 of

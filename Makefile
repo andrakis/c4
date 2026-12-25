@@ -4879,6 +4879,11 @@ PHONY += test-vt
 test-c4pc-flush: c4pc.elf c4pc.iso
 	bash $(C4PC_SRC)/test-c4pc-flush.sh
 PHONY += test-c4pc-flush
+# a sparse guest image (plan-2gb A5): made as written, VM 0's disk filled
+# (the guest paused), room made and vm resume, read back, e2fsck
+test-c4pc-sparse: c4pc.elf c4pc.iso
+	bash $(C4PC_SRC)/test-c4pc-sparse.sh
+PHONY += test-c4pc-sparse
 # the PC's SATA disks (pc/ahci.c; plan-fastdisk D2): copies, an install, q35 booting it
 test-c4pc-ahci: c4pc.elf c4pcw64.elf c4pc.iso
 	bash $(C4PC_SRC)/test-c4pc-ahci.sh
@@ -4977,6 +4982,12 @@ PHONY += test-hvweb-view
 test-hvweb-admin: test-hvweb-host c4pc.elf c4pc.iso
 	bash $(C4PC_SRC)/test-hvweb.sh admin
 PHONY += test-hvweb-admin
+# what the view costs (plan-hvweb W4, test-hvweb-measure.py): VM 0 at its
+# desktop, Machines showing a text guest; the whole desktop, left alone, a
+# window dragged, keys typed: frames, KB, SCREEN's time ("measure:" lines)
+test-hvweb-measure: c4pc.elf c4pc.iso
+	bash $(C4PC_SRC)/test-hvweb.sh measure
+PHONY += test-hvweb-measure
 # TCP over a long round trip (docs/c4pc-network.md, "Long round trips"):
 # two PCs in QEMU joined by rttrelay.py, 376 ms apart, a file of 8 MB by
 # HTTP with no loss and with 1% lost each way: its rate and its crc32

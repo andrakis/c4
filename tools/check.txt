@@ -223,6 +223,7 @@ test-pi              hand   the cross compiler for the Pi (docs/c4ix-pi.md)
 
 # ---- c4pc and its hypervisor in QEMU ----
 test-c4pc-flush      full   needs=kvm,e2fsprogs,python with=ports
+test-c4pc-sparse     full   needs=kvm,e2fsprogs,python with=ports   a sparse guest image: VM 0 makes what it writes, a full disk pauses it (plan-2gb A5)
 test-c4pc-ahci       full   needs=kvm,e2fsprogs,python with=ports
 test-c4pc-net        full   needs=kvm,python with=ports
 test-c4pc-hostnet    full   needs=net with=ports
@@ -236,6 +237,7 @@ test-hvweb-host      full   needs=python  hvweb built for Linux (gcc, -lcrypt) a
 test-hvweb-auth      full   needs=kvm,python  hvweb's login and sessions in VM 0 under QEMU (a port of its own)
 test-hvweb-view      full   needs=kvm,python  the view's WebSocket in QEMU; view.js unpacked under node
 test-hvweb-admin     full   needs=kvm,python  the admin API in QEMU: a machine's whole life through /api/vm
+test-hvweb-measure   full   needs=kvm,python  what the view costs in QEMU: the desktop, a dragged window, typing
 test-c4pc-ftp        full   needs=kvm,python,net with=ports
 test-c4pc-ssh        full   needs=kvm,python,ssh with=ports
 test-c4pc-ssh6       full   needs=kvm,python,ssh with=ports

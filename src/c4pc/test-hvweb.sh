@@ -4,10 +4,15 @@
 #   test-hvweb.sh host   hvweb built for Linux (make test-hvweb-host:
 #                        .c4pc/hvweb-host), its files under .c4pc/hvweb-host-root
 #   test-hvweb.sh view   (make test-hvweb-view) the view (W3) in QEMU: test-hvweb-view.py
-#                        at a text guest b and VM 0's display, then view.js's
-#                        unpacker under node (test-hvweb-view.js) on its frames
+#                        at a text guest b (its pixels, then its cells: W8) and VM 0's
+#                        display, then view.js under node (test-hvweb-view.js) on its
+#                        frames: the unpacker, and the text view's rows in a DOM of
+#                        its own
 #   test-hvweb.sh admin  (make test-hvweb-admin) the admin API (W5) in QEMU:
 #                        test-hvweb-admin.py, with /vm on hd0
+#   test-hvweb.sh measure  (make test-hvweb-measure) what the view costs (W4):
+#                        VM 0 at its desktop, Machines showing a text guest a;
+#                        test-hvweb-measure.py's "measure:" lines
 #   test-hvweb.sh        (make test-hvweb-auth) c4pc.elf --hv in QEMU with KVM:
 #                        VM 0 types hvweb on, which makes its own vm forward tcp
 #                        8080 0:8080; QEMU forwards a host port to the PC's 8080.
@@ -86,6 +91,8 @@ fi
 command -v node > /dev/null || { [ -f ~/.nvm/nvm.sh ] && . ~/.nvm/nvm.sh > /dev/null; }
 VIEW=; [ "${1:-}" = view ] && VIEW=1
 ADMIN=; [ "${1:-}" = admin ] && ADMIN=1
+MEASURE=; [ "${1:-}" = measure ] && MEASURE=1
+TOP="--no-top"; [ -n "$MEASURE" ] && TOP="--desktop --no-top"
 Q=${QEMU:-$(command -v qemu-system-x86_64 || echo ~/opt/pctools/bin/qemu-system-x86_64)}
 W=.c4pc/hvweb; rm -rf $W; mkdir -p $W
 for f in c4pc.elf c4pc.iso .c4pc/kernel/c4ix32.c4r .c4pc/disk.tar; do
@@ -98,6 +105,8 @@ if [ -n "$VIEW" ]; then
   python3 src/c4pc/test-hvweb-view.py qemu http://127.0.0.1:$P/ $W/s.txt $W $W/frames > $W/py.out 2>&1 &
 elif [ -n "$ADMIN" ]; then
   python3 src/c4pc/test-hvweb-admin.py qemu http://127.0.0.1:$P/ $W/s.txt $W > $W/py.out 2>&1 &
+elif [ -n "$MEASURE" ]; then
+  python3 src/c4pc/test-hvweb-measure.py http://127.0.0.1:$P/ $W/s.txt $W > $W/py.out 2>&1 &
 else
   python3 src/c4pc/test-hvweb.py qemu http://127.0.0.1:$P/ $W/s.txt $W > $W/py.out 2>&1 &
 fi
@@ -107,7 +116,7 @@ timeout 2100 "$Q" -accel kvm -cpu host -smp ${SMP:-4} -m ${QEMU_MEM:-768} -machi
   -nic user,model=e1000,hostfwd=tcp:127.0.0.1:$P-:8080 \
   -serial unix:$W/ser.sock,server=on,wait=off \
   -drive file=$W/hd.img,format=raw,if=ide,index=0 -drive file=c4pc.iso,media=cdrom,if=ide,index=2 \
-  -kernel c4pc.elf -append "--hv --mmu --no-store --gui 1024x768 -- --no-top" \
+  -kernel c4pc.elf -append "--hv --mmu --no-store --gui 1024x768 -- $TOP" \
   -initrd ".c4pc/kernel/c4ix32.c4r,.c4pc/disk.tar drive" 2> $W/qemu.err &
 q=$!
 if [ -n "$VIEW" ]; then
@@ -117,6 +126,14 @@ if [ -n "$VIEW" ]; then
     "send:vm create b 0 0 c4ix-text\\n" "expect:vm up b starts it" \
     "send:vm up b\\n" "expect:vm1 b: c4ix-sh" \
     "until:900:$W/v.done" "cmd:cat /var/log/hvweb.log" "cmd:hvweb off" > $W/qser.out
+elif [ -n "$MEASURE" ]; then
+  QSER_T=180 python3 src/c4pc/qser.py $W/ser.sock $W/s.txt "expect:c4ix-sh" "sleep:4" \
+    "send:mount cdrom\\n" "sleep:1" "send:mkfs hd0\\n" "sleep:2" "send:mkdir /vm\\n" "send:mount hd0 /vm\\n" "sleep:1" \
+    "send:vm create a 0 0 c4ix-text\\n" "expect:vm up a starts it" \
+    "send:vm up a\\n" "expect:vm1 a: c4ix-sh" "sleep:2" \
+    "cmd:hvweb on" "cmd:hvweb status" \
+    "send:vm view a\\n" "expect:Machines shows a" \
+    "until:900:$W/m.done" "cmd:vm info 0" "cmd:hvweb off" > $W/qser.out
 elif [ -n "$ADMIN" ]; then
   QSER_T=180 python3 src/c4pc/qser.py $W/ser.sock $W/s.txt "expect:c4ix-sh" "sleep:2" \
     "send:mount cdrom\\n" "sleep:1" "send:mkfs hd0\\n" "sleep:2" "send:mkdir /vm\\n" "send:mount hd0 /vm\\n" "sleep:1" \
@@ -138,9 +155,13 @@ tr -d '\r' < $W/s.txt > $W/s.lf
 L=$W/s.lf
 cat $W/py.out
 [ $st = 0 ] && ok "every step's answer came" || bad "a step's answer never came (qser: $(cat $W/qser.out))"
-[ $pst = 0 ] || bad "test-hvweb${VIEW:+-view}${ADMIN:+-admin}.py failed"
+[ $pst = 0 ] || bad "test-hvweb${VIEW:+-view}${ADMIN:+-admin}${MEASURE:+-measure}.py failed"
 if [ -n "$ADMIN" ]; then
   [ $fail = 0 ] && echo "test-hvweb-admin: passed" || echo "test-hvweb-admin: FAILED"
+  exit $fail
+fi
+if [ -n "$MEASURE" ]; then
+  [ $fail = 0 ] && echo "test-hvweb-measure: passed" || echo "test-hvweb-measure: FAILED"
   exit $fail
 fi
 if [ -n "$VIEW" ]; then

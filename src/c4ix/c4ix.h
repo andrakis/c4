@@ -336,7 +336,29 @@ enum {
     // peer's reads at end of file, 0 or -1 (EBADF; a fd of no pair: ENOTSOCK
     // to libc); SP_IS (op, fd): 1 a pair's end, 2 one shut for writing, 0 not
     SYS_SOCKPAIR = 303,
-    SYS_TOP = 304          // one past the last: sched_trap's range check
+    // a file grown to a size in two words, as SYS_LSEEK64 has one (the
+    // descriptor, the two words' address): a disk's file to there with no
+    // block written, a hole (plan-2gb A5: vm create's sparse images); a
+    // size a word holds otherwise as SYS_FTRUNCATE. 0, or -1 (-27 EFBIG:
+    // past a word in a file in RAM)
+    SYS_FTRUNC64 = 304,
+    // fd, first block, blocks: a disk's file's blocks there made where it
+    // has none, inside its size, and NOT written -- what the disk had is
+    // in them until the caller writes them (the hypervisor, a sparse
+    // guest image's MB at a time: plan-2gb A5), so it is root's. How many
+    // are there now, or -1, -28 (ENOSPC) when the disk is full
+    SYS_FALLOC = 305,
+    // fd, block, MAX: how many of a disk's file's blocks from BLOCK are a
+    // hole, one after another (MAX at most; 0: BLOCK is there) -- a missing
+    // indirect block's range at once, so vm maps a 200 GB sparse image in
+    // a few calls, not one a block (plan-2gb A5). Root's, as SYS_FMAP; -1
+    SYS_FHOLE = 306,
+    // 1: the caller's task holds a shutdown back (sched_halt): it is sent
+    // no SIGTERM, and the rest wait for it, 2 minutes at most -- vm's
+    // helper, which stops its sparse disk's machine and puts what it holds
+    // on the disk (plan-2gb A5). Root's. 0 or 1: is a shutdown under way
+    SYS_HALTHOLD = 307,
+    SYS_TOP = 308          // one past the last: sched_trap's range check
 };
 enum { SP_MAKE = 0, SP_SHUT = 1, SP_IS = 2 };
 enum { MM_MAP = 0, MM_UNMAP = 1, MM_PROTECT = 2, MM_SYNC = 3, MM_ADVISE = 4 };
@@ -683,6 +705,8 @@ void         vn_stat(struct vnode *vn, int *out, int n);   // the same, of an op
 void         vfs_touch(struct vnode *vn);        // it changed: give it the next mtime
 int          vfs_link(char *path, char *newpath);   // a second name for a RAM file
 int          vfs_truncate(struct vnode *vn, int len);  // a RAM file cut, or grown with zeros, to LEN
+int          vfs_grow64(struct vnode *vn, c4off size); // a disk's file grown to SIZE, a hole (SYS_FTRUNC64)
+int          vfs_falloc(struct vnode *vn, int first, int n);   // its blocks made, not written (SYS_FALLOC)
 int          vfs_unlink(char *path);
 // symbolic links: PATH made a link to TARGET; the target of the link PATH
 // names; lstat; the path from "/" of what PATH names. -errno when they fail
@@ -914,6 +938,9 @@ int  ext2_pwrite(struct e2fs *fs, int ino, char *buf, c4off pos, int len);   // 
 int  ext2_write(struct e2fs *fs, int ino, char *buf, int len);      // the whole file
 void vfs_e2_wrote(struct e2fs *fs, int ino);   // ext2 writes INO's bytes: vfs.c's read-ahead windows of it go
 int  ext2_room(struct e2fs *fs, int ino, int bytes);   // 1 if the disk has the blocks for INO to be BYTES long
+int  ext2_grow(struct e2fs *fs, int ino, c4off size);   // its size made SIZE where more, no block written
+int  ext2_falloc(struct e2fs *fs, int ino, int lbn, int n);   // blocks LBN.. made, not written: how many, -28 full
+int  ext2_hole_run(struct e2fs *fs, int ino, int lbn, int max);   // how many from LBN are a hole (SYS_FHOLE)
 int  ext2_dir_next(struct e2fs *fs, int dir, int *pos, char *name, int *ino, int *isdir);
 int  ext2_lookup(struct e2fs *fs, int dir, char *name);
 int  ext2_create(struct e2fs *fs, int dir, char *name, int mode);
@@ -1293,6 +1320,7 @@ enum {
     TF_THREAD = 1024,          // a thread: vfparent is its group's leader, whose memory and descriptors it uses
     TF_NOCLDWAIT = 2048,       // SIGCHLD ignored (SYS_NOCLDWAIT): its children leave no zombies
     TF_LENT = 8192,            // memory of its own is lent to another task (SYS_MAPFROM)
+    TF_HALTHOLD = 16384,       // holds a shutdown back (SYS_HALTHOLD): no SIGTERM, waited for
     TF_NODUMP = 4096           // a setuid or setgid program's, until it execs again: no SYS_MAPFROM into it but root's
 };
 #define TF_SET(t, b) ((t)->tflags = (t)->tflags | (b))

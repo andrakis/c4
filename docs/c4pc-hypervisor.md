@@ -388,6 +388,49 @@ mount, a file written; attach (Ctrl+Shift+Esc opened the guest's System
 Monitor: 126 MB, the guest's), Ctrl+Alt+Home (VM 0's desktop, whole);
 stop, start again, mount: the file read back from the image.
 
+**Sparse images** (plan-2gb A5, 2026-12-25). `vm create`'s disk image is
+sparse: its size set and no block written (SYS_FTRUNC64), so a 200 GB
+machine costs VM 0's disk what its guest has written. It may be as long
+as a file on VM 0's disk can be: 4 TB with 4 KB blocks (mkfs's from 512
+MB), 16 GB with 1 KB blocks (smaller disks); past that `vm create` says
+so. `--full` (Machines: Sparse image unticked) writes it whole as before;
+swap images, and a Linux on OpenRISC's /home, are always whole.
+
+- A guest's write into a 64 KB piece of its image that VM 0's file has no
+  blocks for yet is held by the hypervisor, in a buffer of that piece
+  (zeros around it), and the guest goes on: its disk commands cannot wait
+  for VM 0, which may share its processor. `vm up` starts a helper (`vm
+  sparse`, /vm/NAME/sparse.pid) that asks every 10 ms which pieces are
+  wanted, makes their blocks without writing them (SYS_FALLOC, root's),
+  gives their sectors, and once the hypervisor has written them syncs VM
+  0's disk, so the data is there before the map that shows it.
+- Zeros written into a hole leave it a hole: it reads as zeros already.
+  So a filesystem made on the guest's disk costs VM 0 its bitmaps and
+  directories, not its zeroed inode tables: some 100 MB for 200 GB.
+- With 16 MB held (or 24 MB held by every guest together), the guest is
+  paused until VM 0 has caught up; it is paused too when VM 0's disk is
+  full: the log says `vm1 NAME: paused, VM 0's disk is full`, and `vm
+  resume NAME` once there is room asks again, as does `vm stop`. Another
+  error is said as such. 32 MB held by one guest, 40 by all, or no memory
+  for another piece, refuses the write (the log says so).
+- A guest's flush with pieces held pauses it until they are on the disk.
+  The flush has returned by then: a power cut in those milliseconds loses
+  what it was told was safe -- the one way a sparse disk is weaker.
+- The helper stays while its machine has the disk, halted too, so `vm
+  start` and Machines' Start find it; `vm up` of a halted machine and `vm
+  delete` stop it and put what is still held on the disk first. VM 0's
+  shutdown waits for it (SYS_HALTHOLD, 2 minutes at most): it stops its
+  machine as the power button does and ends once nothing is held.
+- `vm info NAME` gives the image's size, what of it is on VM 0's disk,
+  and VM 0's free space; `vm up` maps the image's holes a run at a time
+  (SYS_FHOLE). An older c4pc refuses writes into a hole, so `vm create`
+  makes a whole image where the hypervisor says nothing to C_SPARSE (and
+  in the browser's).
+- test-c4pc-sparse, on VM 0 disks of 512 and 448 MB: filled, paused,
+  stopped, started, VM 0 shut down with the guest writing, read back and
+  checked by e2fsck. tools/vbox-big's t6.ps1: 200 GB on an 8 GB VM 0 in
+  VirtualBox. Not yet: giving space back (TRIM) or compacting an image.
+
 **Names** (2026-12-07). A C4IX guest takes its machine's name as its
 hostname, so its prompt says which it is: `c4ix@one:/$`, and VM 0's is
 `c4ix@control:/$`. The kernel asks the hypervisor (MYNAME) at boot, so it

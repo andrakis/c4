@@ -195,7 +195,8 @@ into A3 bytes at A2 of VM 0's memory". Only VM 0 may ask.
 
 - A0: the machine; 0 is VM 0's own display.
 - A1: the viewer, 0-3 (each has the last frame it was sent); `| 0x100` starts it
-  anew (everything sent).
+  anew (everything sent); `| 0x200` asks a guest at its text screen for its
+  cells (the text form, below) instead of pixels.
 - RES: the message's length, or -1 (no screen running there, a viewer or a
   size out of range).
 
@@ -213,13 +214,49 @@ tiles: x, y, width and height (16, less at the edges), a kind, and its bytes:
 Each tile is packed the shortest way. When the room runs out the message says
 so and stops at a tile; the next ask starts there, so every part of the screen
 gets its turn. A text screen (a guest at its console) is drawn at 640x400 and
-packed the same way (W8 will send its characters instead).
+packed the same way, unless the viewer asks for its text form.
+
+**The text form** (W8, A1 `| 0x200`): a guest showing its text screen answers
+with its cells, the ones that changed since the viewer's last, in 20 bytes of
+head (`HVT1`, columns, rows, the frame count, the runs, flags: 2 text, 4 anew,
+8 the cursor moved; then the cursor's cell, 2000 when it is hidden) and then
+runs: a row, a column, a count (1-80), and that many cells of 2 bytes, the
+character (CP437, as the text screen keeps it) and its colours (foreground |
+background << 4). A run takes in gaps of 3 cells or fewer between changed
+ones. A whole 80x25 screen is about 4 KB; a character typed is one cell, 26
+bytes. A guest that starts showing pixels (a program takes its display)
+answers tiles again, anew, and goes back to cells when it shows text again.
 
 What it costs: a whole 1024x768 desktop is about 200 KB (test-c4pc-tiles'
 made-up one: 2032 solid tiles, 880 palette or runs, 160 raw); a window
 dragged 40 pixels, about 4 KB. The ask runs under the device lock (every
 machine's devices wait for it): INFO 0's `screenpack` line gives the asks,
 tiles and bytes so far, and the last and longest ask's time in microseconds.
+
+**Measured** (W4, `make test-hvweb-measure`: QEMU with KVM on a busy build
+host, VM 0 at its desktop over its wallpaper, Machines showing a text guest;
+numbers to compare, not a PC's):
+
+| Case | Frames | Bytes | SCREEN under the device lock |
+|---|---|---|---|
+| The whole 1024x768 desktop, anew | 1 (2 asks: 256 KB, the root half's buffer, is reached) | 256 KB, 2031 tiles; 115 ms from the view's open | 4 ms the last ask, 44 ms the longest |
+| The desktop left alone, 3 s | 5 | 142 KB (the clock and the panel) | |
+| Machines' window dragged 2 s, 40 moves of 8 px | 26: 12.5 a second | 5.3 MB: 2.7 MB a second, the largest frame 222 KB, ~1400 tiles a frame | 44 ms at most |
+| 16 keys typed at a text guest's screen as pixels | 17 | 267 KB: 17 KB a key (each line scrolls the screen) | |
+
+What they say (the plan's W4 question, whether to pack better):
+
+- Typing at a text screen as pixels is the one case that costs too much, and
+  the text form (W8, below) answers it: a key is one cell, 26 bytes.
+- A dragged window over a picture is 2.7 MB a second at 12.5 frames: fine on
+  a LAN, heavy over a slow link. Deflate on whole messages (`deflate-raw`) or
+  JPEG for picture tiles would cut it; neither is in, as the plan says, since
+  the case is not too slow on the LAN it is for, and either is a download (a
+  compressor) or a large encoder of our own.
+- The cost worth cutting next is the time SCREEN holds the device lock: up to
+  44 ms an ask, when every machine's devices wait. Packing from a copy of the
+  screen outside the lock would bring that to the copy's time. Not in W4: a
+  change to how hv.c takes the lock, for its own step.
 
 `hvweb screen ID` (root, in VM 0) asks it for machine ID as viewer 3, unpacks
 what comes, and checks the screen against THUMB's 160 x 120; `hvweb screen ID
@@ -245,6 +282,12 @@ canvas the page draws from a WebSocket, `/ws?id=N`:
 - **Paste** (Ctrl+V on the screen) types the clipboard's text as keys, 4 KB at
   most. Copying out of a machine is not there (it needs a channel in the guest).
 - **Three views** at once at most (SCREEN's fourth viewer is `hvweb screen`'s).
+- **A text screen comes as text** (W8): the page asks `/ws?id=N&text=1`, and
+  a guest at its console comes as rows of characters in the VGA's colours,
+  drawn with the browser's own monospace font at whatever size the page is.
+  Select it to copy it (an ordinary selection, Ctrl+C: no secure context
+  needed); Ctrl+C with nothing selected goes to the guest. When the guest
+  shows pixels (a program has its display), the view goes back to the canvas.
 - The WebSocket needs a session and the page's own `Origin`: another site's page
   cannot open one. A view closes within a second of its session ending.
 - The control machine's own display takes keys and the mouse too (INPUT for
@@ -305,6 +348,8 @@ it, or only nginx's.
 - `make test-c4pc-tiles`: tiles.h on Linux (`src/c4pc/test-tiles.c`): screens
   packed, every message unpacked and compared; nothing changed gives no tiles, a
   moved window exactly its tiles, a small message the rest over the next asks.
+- `make test-hvweb-measure` (W4): the table above, in QEMU; it checks only that
+  the frames came and the window was found and moved.
 - `make test-c4pc-screen`: SCREEN in QEMU through `hvweb screen`: VM 0's display
   and a text guest's, each against THUMB, again at once (nothing), a line echoed
   on the guest's screen (`vm keys`: not all 1000 tiles; a full screen
@@ -316,7 +361,13 @@ it, or only nginx's.
   view and printed by the guest, the frames after it (what changed, none
   anew), VM 0's display (all 3072
   tiles), a view closed when its session ends; then view.js's unpacker under
-  node (`test-hvweb-view.js`) on the frames that came, against python's.
+  node (`test-hvweb-view.js`) on the frames that came, against python's. Then
+  the text form (W8): b's screen as cells (all 2000 at first, anew), `echo
+  hvweb-text-ok` typed and found as a row of them, one character typed sent
+  as one cell with the cursor moved; node applies the same messages with
+  `HV.textApply` to the same cells, and gives them to `HV.TextView` in a small
+  DOM of its own (no browser): the row reads as the line, and one cell is the
+  cursor. Selecting and copying in a real browser is checked by hand.
   test-hvweb-host runs the view's checks that need no hypervisor.
 - `make test-hvweb-admin`: the API in QEMU (`src/c4pc/test-hvweb-admin.py`): a
   c4ix-text machine created, started, sent a line (seen on COM1 and in

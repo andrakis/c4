@@ -3766,6 +3766,44 @@ static int e2_spill(struct vnode *vn) {
     return 0;
 }
 
+// VN, a disk's file, made SIZE long where that is more, with no block
+// written: a hole to there (SYS_FTRUNC64; plan-2gb A5, vm create's sparse
+// images). One in RAM is the disk's first (e2_spill). 0, or -1
+int vfs_grow64(struct vnode *vn, c4off size) {
+    int r, old;
+    if (!vn || vn->type != VN_RAMFILE || !vn->e2 || vn->mmaps || size < 0) return 0 - 1;
+    sched_lock();
+    if (!vn->lazy && e2_spill(vn) < 0) { sched_unlock(); return 0 - 1; }
+    r = 0;
+    if (size > vn->e2size && (r = ext2_grow(vn->e2, vn->e2ino, size)) == 0) {
+        old = vn->size;
+        vn->e2size = size;
+        vn->size = C4OFF_WORD(vn->e2size);
+        vfs_lazybytes = vfs_lazybytes + vn->size - old;
+        vfs_clock = vfs_clock + 1;
+        vn->mtime = vfs_clock;
+        vn->wsec = vfs_now();
+        vn->csec = vn->wsec;
+        ext2_commit(vn->e2);
+    }
+    sched_unlock();
+    return r;
+}
+
+// blocks FIRST to FIRST + N - 1 of VN, a disk's file whose bytes are the
+// disk's, made where it has none and not written (SYS_FALLOC, root's:
+// ext2_falloc). How many, or -1, -28 when the disk is full
+int vfs_falloc(struct vnode *vn, int first, int n) {
+    int r;
+    if (!vn || vn->type != VN_RAMFILE || !vn->e2 || !vn->lazy || vn->mmaps) return 0 - 1;
+    sched_lock();
+    // not committed here: vm's helper syncs once the hypervisor has written
+    // the blocks, so the disk has the data before the map that shows it
+    r = ext2_falloc(vn->e2, vn->e2ino, first, n);
+    sched_unlock();
+    return r;
+}
+
 static int vfs_write1(struct file *f, char *buf, int len);
 // ... and what was written put into the file's shared maps too (mmap.c):
 // they read what read() would. F's position is past what it wrote, in a

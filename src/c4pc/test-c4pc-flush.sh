@@ -54,7 +54,7 @@ QSER_T=90 python3 src/c4pc/qser.py $W/ser.sock $W/s.txt "expect:c4ix-sh" "sleep:
   "send:vm send g mkfs hd0\\n" "sleep:3" "send:vm send g mount hd0 /mnt/a\\n" "sleep:1" "send:sync\\n" "sleep:2" \
   "sleep:3" "until:60:$W/go0" "send:vm send g cp /bin/sh /mnt/a/copy\\n" "send:vm send g sync\\n" "send:vm send g echo synced-''it\\n" "expect:vm1 g: synced-it" \
   "until:60:$W/go1" "send:vm send g cp /bin/busybox /mnt/a/late\\n" "sleep:1" "send:shutdown\\n" \
-  "expect:every machine has shut down" "sleep:10" > $W/qser.out &
+  "expect:processors parked" "sleep:3" > $W/qser.out &
 p=$!
 # the commands from the guest's sync on, until it says it is done
 for i in $(seq 1 300); do grep -qa "vm send g mount hd0" $W/s.txt 2> /dev/null && break; kill -0 $p 2> /dev/null || break; sleep 1; done

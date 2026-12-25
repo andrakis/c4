@@ -44,7 +44,9 @@ enum { C_NAME = 1, C_MB = 2, C_ARGS = 3, C_NEW = 4, C_START = 5, C_STOP = 6, C_A
        C_MYNAME = 30,
        C_RENAME = 31, C_SETHOST = 32, C_INPUT = 33, C_VIEW = 34, C_VIEWREQ = 35, C_BOOTDEV = 36,
        C_OR1KMAP = 37,                  /* a Linux on OpenRISC's file on VM 0's disk, by its extents */
-       C_SCREEN = 38 };                 /* a screen's changes as tiles, for hvweb's view (tiles.h) */
+       C_SCREEN = 38,                   /* a screen's changes as tiles, for hvweb's view (tiles.h) */
+       C_SPARSE = 39, C_ALLOC_ASK = 40, C_ALLOC_DONE = 41, C_SPHELD = 42,   /* sparse images (plan-2gb A5) */
+       C_SPRESET = 43, C_SPGEN = 44 };
 enum { S_FREE, S_MADE, S_RUN, S_HALT, S_PAUSE };
 /* what a machine is: c4m's (K_C4), or Linux on OpenRISC 1000 (K_OR1K, plan
  * B: pc/hvor1k.c's c4or1k; it has no machine, m is 0). One K_OR1K runs at a
@@ -69,6 +71,8 @@ typedef struct vm {
   int mmu;                             /* 1 an MMU, 2 none, 0 as c4pc's --mmu says */
   int cpus;                            /* its CPUs, taking turns (smp.c): 1 to 8 */
   int bootdisk;                        /* BOOTDEV: from its next start its disk's (--root BOOTROOT, no archive) */
+  volatile int sp_req;                 /* its sparse disk's MBs held: pause it at its slice's end (sp_tick) */
+  int sp_pause;                        /* paused so: 1 until they are fewer, 2 VM 0's disk full (vm resume) */
   char bootroot[16];                   /* ... the partition c4si put it on: hd0p1 where it said none */
   int cpu;                             /* the PC processor it runs on: one of the pool's, or 0 (hv_run) */
   volatile int on;                     /* the processor running its slice now, or -1: a move (hv_move)
@@ -169,9 +173,38 @@ static u8 *ctl_copy(u32 addr, u32 len) {
  * it). An extent: its first sector in the image, the disk (VM 0's hdN,
  * the PC's block device N), its first sector there, how many; a hole
  * reads zeros ---- */
-struct xmap { u32 n, sectors; u32 *e; };             /* e: 4 words an extent */
+/* A sparse image (plan-2gb A5, vm create's default; C_SPARSE): a write into
+ * a hole -- an MB of the image VM 0's file has no blocks for yet -- goes
+ * into a buffer of that whole MB here, zeros around it, and is done. VM 0
+ * is asked for the MB (C_ALLOC_ASK: vm's helper, polling), makes its
+ * blocks without writing them (SYS_FALLOC) and gives their extents
+ * (C_ALLOC_DONE); the buffer is written there, where the MB had none
+ * before, and the extents merged into the map. The guest's disk commands
+ * cannot wait for VM 0 -- dev.c's queue is one for every disk, and VM 0
+ * may share the guest's processor -- so the guest never waits: with
+ * SP_SOFT pieces held, or VM 0's disk full, it is paused at its slice's end
+ * (sp_tick) until they are written (full: "paused, VM 0's disk is full",
+ * and vm resume asks again); a flush with MBs held pauses it until they
+ * are on the disk. Reads of a held MB come from its buffer */
+/* ("an MB" above and below: a piece of SP_SECT sectors, 64 KB, which VM 0
+ * makes at a time: a 200 GB guest's mkfs writes a group's bitmaps every
+ * 128 MB, 1600 pieces, 100 MB of VM 0's disk, where whole MBs were 1.6 GB.
+ * Zeros written into a hole leave it one -- it reads as zeros -- so mkfs's
+ * zeroed inode tables cost nothing.) Held: 16 MB before a pause, 64 at most */
+/* (and 24 MB held across every guest pauses the one adding to it; 40 MB, or
+ * memory not to be had, refuses the write, which the log says) */
+enum { SP_SECT = 128, SP_SOFT = 256, SP_HARD = 512, SP_ALL_SOFT = 384, SP_ALL_HARD = 640 };
+static volatile int sp_all;             /* pieces held, every guest's */
+static u32 sp_gens;                     /* a disk's generation: each C_DISK's own */
+enum { SP_FREE, SP_WANT, SP_ASKED, SP_FULL };
+struct spend { u32 mb; int st; u8 *buf; };
+struct xmap { u32 n, sectors; u32 *e;                 /* e: 4 words an extent */
+  int id;                                             /* the guest's whose disk it is (C_DISK) */
+  struct spend *pend; volatile int held; int flushing;      /* sparse: its MBs held (SP_HARD) */
+  u32 gen; };                                         /* C_DISK's: a helper of another image's is told no */
+static struct xmap *sp_map(int id);
 static struct xmap *xmap_new(u32 table, u32 n, u32 sectors) {
-  if (!n || n > (1u << 20)) return 0;
+  if (n > (1u << 20) || (!n && !sectors)) return 0;   /* none: a sparse image not yet written */
   struct xmap *x = xmalloc(sizeof *x);
   x->n = n; x->sectors = sectors;
   x->e = xmalloc((size_t)n * 16);
@@ -187,6 +220,38 @@ static struct xmap *xmap_new(u32 table, u32 n, u32 sectors) {
         x->e[4 * k + 2] + x->e[4 * k + 3] > ctl->blk[x->e[4 * k + 1]]->sectors) { xfree(x->e); xfree(x); return 0; }
   return x;
 }
+/* sparse: MB's held slot, or -1 */
+static int sp_find(struct xmap *x, u32 mb) {
+  for (int k = 0; k < SP_HARD; k++) if (x->pend[k].st != SP_FREE && x->pend[k].mb == mb) return k;
+  return -1;
+}
+/* ... one made for it, its buffer zeros: VM 0 to be asked for it. -1 with
+ * SP_HARD held (the guest paused at SP_SOFT, so a slice's writes past it) */
+static int sp_take(struct xmap *x, u32 mb) {
+  int k = 0;
+  while (k < SP_HARD && x->pend[k].st != SP_FREE) k++;
+  if (k == SP_HARD || sp_all >= SP_ALL_HARD) {
+    hv_out("c4pc: hv: a sparse disk's writes: "); outn((k == SP_HARD ? SP_HARD : sp_all) * SP_SECT / 2048);
+    hv_out(k == SP_HARD ? " MB held, VM 0 not answering: refused\n" : " MB held by every guest: refused\n");
+    vms[x->id].sp_req = 1;
+    return -1;
+  }
+  /* zeros; and no memory is no stop of the PC (xmalloc's), but a refusal */
+  u8 *b = calloc(1, (size_t)SP_SECT * 512);
+  if (!b) { hv_out("c4pc: hv: no memory to hold a sparse disk's write: refused\n"); vms[x->id].sp_req = 1; return -1; }
+  x->pend[k].buf = b;
+  x->pend[k].mb = mb; x->pend[k].st = SP_WANT;
+  ++sp_all;
+  if (++x->held >= SP_SOFT || sp_all >= SP_ALL_SOFT) vms[x->id].sp_req = 1;
+  return k;
+}
+/* N bytes at P all zero: 1 */
+static int sp_zeros(const u8 *p, size_t n) {
+  size_t i = 0;
+  while (i + 8 <= n) { u64 w; memcpy(&w, p + i, 8); if (w) return 0; i += 8; }
+  while (i < n) if (p[i++]) return 0;
+  return 1;
+}
 /* N sectors at LBA of the image: 0, or -1 */
 static int xmap_rw(struct xmap *x, int write, u32 lba, u32 n, u8 *buf) {
   if (lba >= x->sectors || n > x->sectors - lba) return -1;
@@ -194,16 +259,24 @@ static int xmap_rw(struct xmap *x, int write, u32 lba, u32 n, u8 *buf) {
     u32 lo = 0, hi = x->n;
     while (hi - lo > 1) { u32 mid = (lo + hi) / 2; if (x->e[4 * mid] <= lba) lo = mid; else hi = mid; }
     u32 *e = x->e + 4 * lo, k;
-    if (lba >= e[0] && lba < e[0] + e[3]) {
+    if (x->n && lba >= e[0] && lba < e[0] + e[3]) {
       k = e[0] + e[3] - lba; if (k > n) k = n;
       blkdev *b = ctl->blk[e[1]];
       if (b->rw(b, write, e[2] + (lba - e[0]), k, buf)) return -1;
     } else {
-      /* a hole: up to the next extent */
-      u32 next = lba < e[0] ? e[0] : (lo + 1 < x->n ? x->e[4 * (lo + 1)] : x->sectors);
+      /* a hole: up to the next extent, and the MB's end; a held MB's buffer (sparse) */
+      u32 next = !x->n ? x->sectors : lba < e[0] ? e[0] : (lo + 1 < x->n ? x->e[4 * (lo + 1)] : x->sectors);
       k = next - lba; if (k > n) k = n;
-      if (write) return -1;
-      memset(buf, 0, (size_t)k * 512);
+      u32 mb = lba / SP_SECT, left = (mb + 1) * SP_SECT - lba;
+      if (k > left) k = left;
+      int s = x->pend ? sp_find(x, mb) : -1;
+      if (write) {
+        /* zeros into a hole: it reads so already (mkfs's inode tables) */
+        if (s < 0 && sp_zeros(buf, (size_t)k * 512)) { lba += k; n -= k; buf += (size_t)k * 512; continue; }
+        if (!x->pend || (s < 0 && (s = sp_take(x, mb)) < 0)) return -1;
+        memcpy(x->pend[s].buf + (size_t)(lba % SP_SECT) * 512, buf, (size_t)k * 512);
+      } else if (s >= 0) memcpy(buf, x->pend[s].buf + (size_t)(lba % SP_SECT) * 512, (size_t)k * 512);
+      else memset(buf, 0, (size_t)k * 512);
     }
     lba += k; n -= k; buf += (size_t)k * 512;
   }
@@ -216,6 +289,7 @@ static int xblk_rw(blkdev *b, int write, u32 lba, u32 n, u8 *buf) { return xmap_
  * 2026-12-18 there was none, and it was told its writes were safe */
 static int xblk_flush(blkdev *b) {
   struct xmap *x = ((xblk *)b)->x;
+  if (x->held) { x->flushing = 1; vms[x->id].sp_req = 1; }   /* sparse: its held MBs first (sp_tick) */
   u32 done = 0; int r = 0;
   for (u32 k = 0; k < x->n; k++) {
     u32 d = x->e[4 * k + 1];
@@ -661,6 +735,8 @@ static void or1k_halted(int id) {
 static int start(int id) {
   vm *v = &vms[id];
   if (v->state != S_MADE && v->state != S_HALT) return -1;
+  v->sp_pause = 0; v->sp_req = 0;      /* (a sparse disk's pause was the run before's) */
+  { struct xmap *sx = sp_map(id); if (sx) sx->flushing = 0; }
   if (v->kind == K_OR1K) return start_or1k(id);
   /* its arena (a power of two: machine_new) above 4 GB, where the PC has
    * memory there (c4pc64), or below with 48 MB left for c4pc */
@@ -893,6 +969,49 @@ static int view_id, view_x, view_y, view_w, view_h; static u32 view_frames;
 enum { NVIEW = 4 };
 static tview tviews[NVIEW];
 static u8 *sbuf; static u32 sbuf_len;
+/* SCREEN's text form (W8, A1 | 0x200): each viewer's last cells sent, whose
+ * machine's, and its cursor; ok 0 sends them all again */
+static u16 tcells[NVIEW][VT_CELLS]; static int tcell_ok[NVIEW], tcell_id[NVIEW], tcell_cur[NVIEW];
+/* a text screen's message for viewer SLOT: the head "HVT1", columns, rows,
+ * frame, runs, flags (1 more: never; 2 text; 4 anew; 8 the cursor moved),
+ * then the cursor (its cell, VT_CELLS hidden) and 0; then each run: row,
+ * column, cells (1-80), and its cells, 2 bytes each (the character, CP437,
+ * then its colours, foreground | background << 4). Its length, 0 no room. The
+ * cells are kept as sent only once it reached the viewer (*commit) */
+enum { TX_HEAD = 20 };
+static u32 text_pack(int slot, int id, const u16 *cells, int cur, u32 frame, u8 *out, u32 max, u16 *keep) {
+  int anew = !tcell_ok[slot] || tcell_id[slot] != id, runs = 0, r, c;
+  u32 pos = TX_HEAD;
+  if (max < TX_HEAD) return 0;
+  for (r = 0; r < VT_ROWS; r++) {
+    const u16 *row = cells + r * VT_COLS, *old = tcells[slot] + r * VT_COLS;
+    for (c = 0; c < VT_COLS; ) {
+      if (!anew && row[c] == old[c]) { c++; continue; }
+      /* a run: the cells that differ, and gaps of 3 or fewer between them */
+      int e = c + 1, same = 0;
+      while (e < VT_COLS) {
+        if (anew || row[e] != old[e]) { same = 0; e++; continue; }
+        if (++same > 3) break;
+        e++;
+      }
+      e -= same > 3 ? 3 : same;
+      int n = e - c;
+      if (pos + 3 + 2 * (u32)n > max) return 0;
+      out[pos++] = (u8)r; out[pos++] = (u8)c; out[pos++] = (u8)n;
+      for (int k = 0; k < n; k++) { out[pos++] = (u8)(row[c + k] & 255); out[pos++] = (u8)(row[c + k] >> 8); }
+      runs++;
+      c = e;
+    }
+  }
+  memcpy(out, "HVT1", 4);
+  out[4] = VT_COLS; out[5] = 0; out[6] = VT_ROWS; out[7] = 0;
+  out[8] = (u8)frame; out[9] = (u8)(frame >> 8); out[10] = (u8)(frame >> 16); out[11] = (u8)(frame >> 24);
+  out[12] = (u8)runs; out[13] = (u8)(runs >> 8);
+  out[14] = (u8)(2 | (anew ? 4 : 0) | (anew || cur != tcell_cur[slot] ? 8 : 0)); out[15] = 0;
+  out[16] = (u8)cur; out[17] = (u8)(cur >> 8); out[18] = out[19] = 0;
+  memcpy(keep, cells, sizeof tcells[0]);
+  return pos;
+}
 /* SCREEN's memory: none is no screen (-1), never c4pc's end (xmalloc's) */
 static void *screen_alloc(size_t n) { return calloc(1, n); }
 static void screen_free(void *p) { free(p); }
@@ -1062,6 +1181,148 @@ static i32 info(int id, u32 addr, u32 len) {
   if (n < 0) return -1;
   dev_dma_write(cm ? cm : ctl, addr, (const u8 *)b, (u32)n + 1);
   return n;
+}
+
+/* ---- sparse images' calls (plan-2gb A5, above xmap_rw) ---- */
+static struct xmap *sp_map(int id) {
+  if (id <= 0 || id >= HV_MAX || !vms[id].disk || vms[id].disk->rw != xblk_rw) return 0;
+  return ((xblk *)vms[id].disk)->x;
+}
+/* VM 0's disk was full: its MBs asked for again */
+static void sp_again(int id) {
+  struct xmap *x = sp_map(id);
+  if (!x || !x->pend) return;
+  for (int k = 0; k < SP_HARD; k++) if (x->pend[k].st == SP_FULL) x->pend[k].st = SP_WANT;
+}
+/* in the old map, is sector S of the image on a disk: 1 or 0, and *RUN how
+ * many from it are so (to MAX) */
+static int sp_mapped(struct xmap *x, u32 s, u32 max, u32 *run) {
+  u32 lo = 0, hi = x->n;
+  if (!x->n) { *run = max; return 0; }
+  while (hi - lo > 1) { u32 mid = (lo + hi) / 2; if (x->e[4 * mid] <= s) lo = mid; else hi = mid; }
+  u32 *e = x->e + 4 * lo, k;
+  if (s >= e[0] && s < e[0] + e[3]) { k = e[0] + e[3] - s; *run = k < max ? k : max; return 1; }
+  u32 next = s < e[0] ? e[0] : (lo + 1 < x->n ? x->e[4 * (lo + 1)] : x->sectors);
+  k = next - s; *run = k < max ? k : max; return 0;
+}
+/* the map with NE extents T (in [LO, HI) of the image, sorted) put in place
+ * of what it had there: extents across LO or HI cut */
+static void sp_merge(struct xmap *x, u32 lo, u32 hi, const u32 *t, u32 ne) {
+  u32 cap = x->n + ne + 2, m = 0, k;
+  u32 *o = xmalloc((size_t)cap * 16);
+  int put = 0;
+  for (k = 0; k <= x->n; k++) {
+    u32 *e = k < x->n ? x->e + 4 * k : 0;
+    if (!put && (!e || e[0] + e[3] > lo)) {
+      /* what is before LO of this one, then the new ones */
+      if (e && e[0] < lo) { o[4 * m] = e[0]; o[4 * m + 1] = e[1]; o[4 * m + 2] = e[2]; o[4 * m + 3] = lo - e[0]; m++; }
+      for (u32 j = 0; j < ne; j++) { memcpy(o + 4 * m, t + 4 * j, 16); m++; }
+      put = 1;
+    }
+    if (!e) break;
+    if (e[0] + e[3] <= lo) { memcpy(o + 4 * m, e, 16); m++; continue; }
+    if (e[0] >= hi) { memcpy(o + 4 * m, e, 16); m++; continue; }
+    if (e[0] + e[3] > hi) {            /* what is past HI of it */
+      u32 cut = hi - e[0];
+      o[4 * m] = hi; o[4 * m + 1] = e[1]; o[4 * m + 2] = e[2] + cut; o[4 * m + 3] = e[3] - cut; m++;
+    }
+  }
+  xfree(x->e); x->e = o; x->n = m;
+}
+static i32 sp_call(i32 c, i32 *a) {
+  struct xmap *x = sp_map(a[0]);
+  if (!x) return -2;
+  vm *v = &vms[a[0]];
+  /* A0's disk is sparse: its holes' writes held (VM 0's vm, at vm up) */
+  /* ... its piece's sectors (vm's helper asks VM 0's file for that many at a time) */
+  if (c == C_SPARSE) { if (!x->pend) x->pend = xmalloc(SP_HARD * sizeof *x->pend); return SP_SECT; }
+  if (c == C_SPHELD) return x->held;
+  if (c == C_SPGEN) return (i32)x->gen;
+  /* its pieces left asked (a helper gone mid-piece) or full (VM 0's disk
+   * was) wanted again, a pause for the disk full ended with them: before
+   * vm serves them itself (sp_drain). How many are held */
+  if (c == C_SPRESET) {
+    if (!x->pend) return 0;
+    dev_blk_hold(1);
+    for (int k = 0; k < SP_HARD; k++) if (x->pend[k].st == SP_ASKED || x->pend[k].st == SP_FULL) x->pend[k].st = SP_WANT;
+    dev_blk_hold(0);
+    if (v->sp_pause == 2) v->sp_pause = 1;
+    return x->held;
+  }
+  if (!x->pend) return -1;
+  /* the next MB it wants made: its number, or -1 */
+  if (c == C_ALLOC_ASK) {
+    if (a[1] && (u32)a[1] != x->gen) return -2;   /* another disk's helper: this is not its image */
+    if (!x->held) return -1;                      /* nothing held: no lock taken */
+    dev_blk_hold(1);
+    int r = -1;
+    for (int k = 0; k < SP_HARD; k++) if (x->pend[k].st == SP_WANT) { x->pend[k].st = SP_ASKED; r = (i32)x->pend[k].mb; break; }
+    dev_blk_hold(0);
+    return r;
+  }
+  /* A1 made, its A3 extents at A2 (VM 0's words, 4 an extent, as C_DISK's):
+   * its buffer written where the MB had no blocks, the map merged. A3 < 0:
+   * not made (-28: VM 0's disk is full: the guest paused) */
+  u32 mb = (u32)a[1], lo = mb * SP_SECT, hi = lo + SP_SECT;
+  if (hi > x->sectors) hi = x->sectors;
+  dev_blk_hold(1);
+  int s = sp_find(x, mb);
+  if (s < 0 || x->pend[s].st != SP_ASKED) { dev_blk_hold(0); return -1; }
+  if (a[3] < 0) {
+    x->pend[s].st = SP_FULL;
+    dev_blk_hold(0);
+    if (v->sp_pause != 2) {
+      v->sp_pause = 2; v->sp_req = 1;
+      hv_out("vm"); outn(a[0]); hv_out(" "); hv_out(v->name);
+      if (a[3] == -28) { hv_out(": paused, VM 0's disk is full (28): vm resume "); hv_out(v->name); hv_out(" once there is room\n"); }
+      else { hv_out(": paused, VM 0 could not make its disk's blocks (error "); outn(-a[3]); hv_out("): vm resume "); hv_out(v->name); hv_out(" to try again\n"); }
+    }
+    return 0;
+  }
+  struct xmap *nx = xmap_new((u32)a[2], (u32)a[3], x->sectors);
+  int bad = !nx || !nx->n;
+  for (u32 k = 0; nx && k < nx->n; k++)
+    if (nx->e[4 * k] < lo || nx->e[4 * k + 3] > hi - nx->e[4 * k] || (k && nx->e[4 * k] < nx->e[4 * k - 4] + nx->e[4 * k - 1])) bad = 1;
+  /* the MB whole, on the disk where it says */
+  for (u32 k = 0, at = lo; !bad && k < nx->n; at = nx->e[4 * k] + nx->e[4 * k + 3], k++) if (nx->e[4 * k] != at) bad = 1;
+  if (!bad && nx->n && nx->e[4 * (nx->n - 1)] + nx->e[4 * (nx->n - 1) + 3] != hi) bad = 1;
+  if (bad) {
+    x->pend[s].st = SP_WANT;           /* asked again */
+    dev_blk_hold(0);
+    if (nx) { xfree(nx->e); xfree(nx); }
+    hv_out("c4pc: hv: vm"); outn(a[0]); hv_out(": VM 0's blocks for a sparse MB were not the MB's: asked again\n");
+    return -1;
+  }
+  /* the buffer where the old map had no blocks: it is the guest's since */
+  u8 *b = x->pend[s].buf;
+  int err = 0;
+  for (u32 at = lo; at < hi && !err; ) {
+    u32 run;
+    if (sp_mapped(x, at, hi - at, &run)) { at += run; continue; }
+    for (u32 q = at; q < at + run && !err; ) {     /* where the new map has it */
+      u32 r2; u32 k = 0;
+      while (k + 1 < nx->n && nx->e[4 * (k + 1)] <= q) k++;
+      u32 *e = nx->e + 4 * k;
+      r2 = e[0] + e[3] - q; if (r2 > at + run - q) r2 = at + run - q;
+      blkdev *d = ctl->blk[e[1]];
+      if (d->rw(d, 1, e[2] + (q - e[0]), r2, b + (size_t)(q - lo) * 512)) err = 1;
+      q += r2;
+    }
+    at += run;
+  }
+  if (err) {
+    x->pend[s].st = SP_WANT;
+    dev_blk_hold(0);
+    xfree(nx->e); xfree(nx);
+    hv_out("c4pc: hv: vm"); outn(a[0]); hv_out(": a sparse MB could not be written: asked again\n");
+    return -1;
+  }
+  sp_merge(x, lo, hi, nx->e, nx->n);
+  xfree(nx->e); xfree(nx);
+  xfree(b); x->pend[s].buf = 0; x->pend[s].st = SP_FREE;
+  x->held--; sp_all--;
+  dev_blk_hold(0);
+  return 0;
 }
 
 /* paused guest ID running again: its clock (real time, m->wall) and its
@@ -1234,9 +1495,11 @@ static i32 command(machine *m, i32 c) {
       if (!g->host[0]) dhcp_rename(a[0], g->name);
       return 0;
     }
-    /* bytes typed at a running guest's console (`vm send`) */
+    /* bytes typed at a running guest's console (`vm send`), or a paused
+     * one's, which has them when it runs again (a sparse disk's guest is
+     * paused a moment while VM 0 catches up: plan-2gb A5) */
     case C_SEND: {
-      if (a[0] <= 0 || a[0] >= HV_MAX || vms[a[0]].state != S_RUN || a[2] < 0 || a[2] > 4096) return -1;
+      if (a[0] <= 0 || a[0] >= HV_MAX || (vms[a[0]].state != S_RUN && vms[a[0]].state != S_PAUSE) || a[2] < 0 || a[2] > 4096) return -1;
       char b[4096];
       if (dev_dma_read(cm ? cm : ctl, (u32)a[1], (u32)a[2], (u8 *)b) != (u32)a[2]) return -1;
       if (vms[a[0]].kind == K_OR1K) for (i32 k = 0; k < a[2]; k++) kq_push(&vms[a[0]], (u8)b[k]);
@@ -1248,6 +1511,9 @@ static i32 command(machine *m, i32 c) {
     case C_STOP: {
       if (a[0] <= 0 || a[0] >= HV_MAX || (vms[a[0]].state != S_RUN && vms[a[0]].state != S_PAUSE)) return -1;
       if (vms[a[0]].kind == K_OR1K) { vms[a[0]].stop_req = 1; vms[a[0]].nap_until = 0; wake(vms[a[0]].cpu); return 0; }
+      /* a sparse disk's pause over: what it held full asked for again */
+      vms[a[0]].sp_pause = 0; sp_again(a[0]);
+      { struct xmap *sx = sp_map(a[0]); if (sx) sx->flushing = 0; }
       if (vms[a[0]].state == S_PAUSE) resume(a[0]);
       machine *g = vms[a[0]].m;
       /* SIGTERM, as the power button: C4IX shuts down; or at once (A1) */
@@ -1466,9 +1732,24 @@ static i32 command(machine *m, i32 c) {
       int slot = a[1] & 0xff, id = a[0], w = 0, h = 0, text = 0;
       const u32 *px = 0;
       u32 frame, n, c0, pr, ev, fl;
-      if (slot >= NVIEW || (a[1] & ~0x1ff) || id < 0 || id >= HV_MAX || a[3] < T_HEAD || a[3] > (4 << 20)) return -1;
+      if (slot >= NVIEW || (a[1] & ~0x3ff) || id < 0 || id >= HV_MAX || a[3] < T_HEAD || a[3] > (4 << 20)) return -1;
       tview *tv = &tviews[slot];
-      if (a[1] & 0x100) { if (tv->last) screen_free(tv->last); tv->last = 0; tv->id = -1; }
+      if (a[1] & 0x100) { if (tv->last) screen_free(tv->last); tv->last = 0; tv->id = -1; tcell_ok[slot] = 0; }
+      /* the text form (W8): a guest at its text screen, as cells */
+      if ((a[1] & 0x200) && id > 0 && (vms[id].state == S_RUN || vms[id].state == S_PAUSE) && vgui(&vms[id]) && text_shown(&vms[id])) {
+        static u16 keep[VT_CELLS];
+        static u8 tb[TX_HEAD + VT_ROWS * (3 + 2 * VT_COLS)];
+        int cur = vt_cursor(&vms[id].vt);
+        /* the pixels' view of this slot sends anew when it is asked for again */
+        if (tv->last) { screen_free(tv->last); tv->last = 0; tv->id = -1; }
+        u32 n = text_pack(slot, id, vms[id].vt.cells, cur, frame_count(&vms[id]), tb, (u32)a[3] < sizeof tb ? (u32)a[3] : sizeof tb, keep);
+        if (!n || dev_dma_write(cm ? cm : ctl, (u32)a[2], tb, n) != n) { tcell_ok[slot] = 0; return -1; }
+        memcpy(tcells[slot], keep, sizeof keep);
+        tcell_ok[slot] = 1; tcell_id[slot] = id; tcell_cur[slot] = cur;
+        tv->calls++; tv->bytes += n;
+        return (i32)n;
+      }
+      tcell_ok[slot] = 0;
       if (id == 0) {
         if (!ctl->gui) return -1;
         px = gui_front(ctl->gui, &w, &h);
@@ -1563,8 +1844,14 @@ static i32 command(machine *m, i32 c) {
     }
     case C_RESUME:
       if (a[0] <= 0 || a[0] >= HV_MAX || vms[a[0]].state != S_PAUSE) return -1;
+      if (vms[a[0]].sp_pause == 2) sp_again(a[0]);    /* VM 0's disk was full: its held MBs asked for again */
+      vms[a[0]].sp_pause = 0;
       resume(a[0]);
       return 0;
+    /* sparse images (plan-2gb A5, above xmap_rw): VM 0's alone */
+    case C_SPARSE: case C_ALLOC_ASK: case C_ALLOC_DONE: case C_SPHELD: case C_SPRESET: case C_SPGEN:
+      if (me) return -1;
+      return sp_call(c, a);
     /* what c4pc found of the PC (pc.c: processor, memory, disks, display,
      * sound) and CPU 0's time up and idle, "key value" lines, at A0 */
     case C_HOST: {
@@ -1582,6 +1869,7 @@ static i32 command(machine *m, i32 c) {
     }
     case C_DELETE: {
       if (a[0] <= 0 || a[0] >= HV_MAX || vms[a[0]].state == S_RUN || vms[a[0]].state == S_PAUSE) return -1;
+      if (sp_map(a[0]) && sp_map(a[0])->held) return -3;   /* sparse: its writes not yet on VM 0's disk */
       vm *g = &vms[a[0]];
       release(g);
       or1k_files_free(g);
@@ -1640,8 +1928,10 @@ static i32 command(machine *m, i32 c) {
           if (ctl->dv->drives[k]->rescan)   /* a CD drive (cdrom.c: the only drives that look again) */ { vms[a[0]].pc_cd = ctl->dv->drives[k]; vms[a[0]].cd = 0; return 0; }
         return -2;
       }
+      if (c == C_DISK && sp_map(a[0]) && sp_map(a[0])->held) return -3;   /* its writes not yet on VM 0's disk */
       struct xmap *x = xmap_new((u32)a[1], (u32)a[2], (u32)a[3]);
       if (!x) return -2;
+      x->id = a[0]; x->gen = ++sp_gens;
       if (c == C_DISK) vms[a[0]].disk = xmap_blk(x, vms[a[0]].name);
       else if (c == C_SWAP) vms[a[0]].swap = xmap_blk(x, vms[a[0]].name);
       else { vms[a[0]].cd = x; vms[a[0]].cd_blocks = (u32)a[3] / 4; }
@@ -1851,10 +2141,36 @@ static void report(void) {
     hv_out("\n");
   }
 }
+/* sparse disks (plan-2gb A5): a guest that asked (sp_req) paused, and one
+ * paused so until its MBs are fewer (or none, after a flush) resumed */
+static void sp_tick(void) {
+  for (int id = 1; id < HV_MAX; id++) {
+    vm *v = &vms[id];
+    struct xmap *x = v->sp_req || v->sp_pause ? sp_map(id) : 0;
+    if (!x) { v->sp_req = 0; continue; }
+    if (v->sp_req && v->state == S_RUN && v->kind == K_C4) {
+      v->state = S_PAUSE; v->paused_at = plat_now_ms();
+      if (v->par) par_pause(v->m->smp, 1);
+      if (!v->sp_pause) v->sp_pause = 1;
+    }
+    v->sp_req = 0;
+    if (v->sp_pause == 1 && v->state == S_PAUSE && (x->flushing ? !x->held : x->held < SP_SOFT / 2 && sp_all < SP_ALL_SOFT / 2)) {
+      x->flushing = 0; v->sp_pause = 0;
+      i64 d = plat_now_ms() - v->paused_at;
+      v->m->wall_base += d;
+      if (v->nap_until) v->nap_until += d;
+      v->slept_at = 0;
+      if (v->par) par_pause(v->m->smp, 0);
+      v->state = S_RUN;
+      wake(v->cpu);
+    }
+  }
+}
 static int hv_run_(void) {
   int busy = 0;
   i64 now = plat_now_ms();
   report();
+  sp_tick();
   keep_frames();
   for (int id = 1; id < HV_MAX; id++) {
     vm *v = &vms[id];

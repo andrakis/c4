@@ -923,8 +923,26 @@ void mouse_byte(u8 b) {
 }
 
 /* what the mouse did since, to the display (screen pixels to its own) */
-int mouse_pending(void) { return mq_head != mq_tail; }
+int mouse_pending(void) { extern int hvmouse_pending(void); return mq_head != mq_tail || hvmouse_pending(); }
 void mouse_poll(gui *g) {
+  /* Hyper-V's synthetic mouse (hvmouse.c, Generation 2: no PS/2): an
+   * absolute pointer onto the display as VirtualBox's is below; while a
+   * program has the pointer locked, the moves between reports */
+  { extern int hvmouse_on, hvmouse_take(int *, int *, int *, int *);
+    static int hx = -1, hy = -1;
+    int ax, ay, b, z, x, y, w, h;
+    if (hvmouse_on) {
+      if (hvmouse_take(&ax, &ay, &b, &z)) {
+        screen_size(&w, &h);
+        if (w > 0 && h > 0) screen_to_display(g, (int)((uint64_t)(u32)ax * (u32)w / 65536), (int)((uint64_t)(u32)ay * (u32)h / 65536), &x, &y);
+        else { gui_size(g, &w, &h); x = (int)((uint64_t)(u32)ax * (u32)w / 65536); y = (int)((uint64_t)(u32)ay * (u32)h / 65536); }
+        if (gui_locked(g)) { if (hx >= 0) gui_mouse(g, (x - hx) * 256, (y - hy) * 256, b, z); }
+        else { gui_mouse_at(g, x, y, b); if (z) gui_mouse(g, 0, 0, b, z); }
+        hx = x; hy = y;
+        if (mouse_debug) { pc_log("hvmouse at "); pc_logn(x); pc_log(" "); pc_logn(y); pc_log(" on the display\n"); }
+      }
+      return;
+    } }
   /* VMware's absolute mouse (vmware.c): the PS/2 packets only say there
    * is something; the positions are the backdoor's */
   if (vmw_mouse()) {

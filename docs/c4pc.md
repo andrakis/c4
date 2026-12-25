@@ -1186,7 +1186,7 @@ its own EOI) and the TSC the clock, both timed by Hyper-V's frequency MSRs
 (else a hypervisor's CPUID 0x40000010, else the ACPI PM timer): `c4pc: the
 clock: the TSC, and the local APIC's timer the tick (no PIT): timed by ...`.
 The 8259s are masked and COM1 read each tick; with no 8042 (its status port
-reads 0xff) there is no mouse, and the keyboard is Hyper-V's synthetic one (`pc/hvkbd.c`, over VMBus: its protocol 1.0, each keystroke made the 8042's set-1 bytes, polled each tick; Hyper-V's typed text comes as Unicode characters, those of printable ASCII made the US layout's keys). The disks and the DVD drive are on
+reads 0xff) the mouse is Hyper-V's synthetic one (`pc/hvmouse.c`, VMBus's synthetic HID: an absolute pointer, its report's layout read from its HID descriptor, onto the display as VirtualBox's is) and so is the keyboard (`pc/hvkbd.c`, over VMBus: its protocol 1.0, each keystroke made the 8042's set-1 bytes, polled each tick; Hyper-V's typed text comes as Unicode characters, those of printable ASCII made the US layout's keys). The disks and the DVD drive are on
 Hyper-V's synthetic SCSI controller (`pc/storvsc.c`, over VMBus as netvsc
 is): vstor's newest version the host takes, each LUN asked what it is, a
 disk (512-byte sectors) a block device, the DVD drive a CD drive (`mount

@@ -128,6 +128,28 @@ static inline void wrmsr(u32 r, uint64_t v) { __asm__ volatile("wrmsr" : : "c"(r
 static int has_pat; static uint64_t bsp_pat;
 
 void lapic_eoi(void) { if (lapic) lw(0xB0, 0); }
+/* the local APIC on, before ap_start if need be (a machine with no PIT, plan-hvweb
+ * W10.3: its timer is the tick): 1, or 0 there is none (or it is off) */
+int lapic_up(void) {
+  u32 a, b, c, d;
+  if (lapic) return 1;
+  cpuid(1, &a, &b, &c, &d);
+  if (!(d & (1u << 9))) return 0;
+  uint64_t base = rdmsr(0x1B);
+  if (!(base & (1u << 11))) return 0;
+  lapic = (volatile u32 *)(uintptr_t)(base & 0xFFFFF000u);
+  { extern void screen_uncached(u32 addr); screen_uncached((u32)(uintptr_t)lapic); }
+  lw(0xF0, 0x100 | SPURIOUS_VEC);
+  return 1;
+}
+/* its timer at divide 16: PERIODIC at VECTOR from COUNT, or (0) one shot,
+ * masked, from COUNT, to be read (lapic_count) as it falls */
+void lapic_timer(u32 count, int vector, int periodic) {
+  lw(0x3E0, 3);                                  /* divide by 16 */
+  lw(0x320, periodic ? (u32)vector | 1u << 17 : 1u << 16 | (u32)vector);
+  lw(0x380, count);
+}
+u32 lapic_count(void) { return lr(0x390); }
 
 /* an IPI: interrupts held while the ICR's two words are written, since
  * the tick sends them too */

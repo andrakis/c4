@@ -53,6 +53,8 @@ void gdt_load(void *ptr);
 static inline void outb(u32 p, u8 v) { __asm__ volatile("outb %0,%w1" : : "a"(v), "Nd"(p)); }
 static inline void outw(u32 p, uint16_t v) { __asm__ volatile("outw %0,%w1" : : "a"(v), "Nd"(p)); }
 static inline u8 inb(u32 p) { u8 v; __asm__ volatile("inb %w1,%0" : "=a"(v) : "Nd"(p)); return v; }
+static inline u32 inl_(u32 p) { u32 v; __asm__ volatile("inl %w1,%0" : "=a"(v) : "Nd"(p)); return v; }
+static inline uint64_t rdmsr_(u32 r) { u32 lo, hi; __asm__ volatile("rdmsr" : "=a"(lo), "=d"(hi) : "c"(r)); return (uint64_t)hi << 32 | lo; }
 
 /* ---- the console: COM1 and the VGA text screen ---- */
 static int have_com1;
@@ -362,6 +364,62 @@ static int pit_counts(void) {
     r[k] = lo | hi << 8;
   }
   return r[0] != r[1] && r[0] != 0xffff;
+}
+/* ---- no PIT (Hyper-V's Generation 2; --no-pit): the local APIC's timer
+ * is the 1 kHz tick, at the PIT's vector (32) with its own EOI (isr), and
+ * the TSC the clock. Both timed by, in order: Hyper-V's frequency MSRs
+ * (0x40000022 the TSC's, 0x40000023 the local APIC timer's: CPUID
+ * 0x40000003's bit 11), the hypervisor's CPUID 0x40000010 (the TSC's and
+ * the bus's kHz: VMware's, KVM's), the ACPI PM timer (3579545 Hz, 30 ms of
+ * it). The 8259s are masked (where there are any); COM1 is read each tick */
+static int apic_ticks;
+static const char *apic_clock(void) {
+  extern int lapic_up(void); extern void lapic_timer(u32, int, int); extern u32 lapic_count(void);
+  extern u32 acpi_pm_port; extern int acpi_pm_32;
+  static char how[120];
+  uint64_t tsc_hz = 0, apic_hz = 0;
+  const char *src = 0;
+  u32 a, b, c, d;
+  if (!lapic_up()) return "the PIT's ticks (no PIT, and no local APIC)";
+  cpuid_(1, &a, &b, &c, &d);
+  if (c >> 31) {
+    cpuid_(0x40000000u, &a, &b, &c, &d);
+    u32 top = a;
+    if (b == 0x7263694d && c == 0x666f736f && d == 0x76482074 && top >= 0x40000003u) {   /* "Microsoft Hv" */
+      cpuid_(0x40000003u, &a, &b, &c, &d);
+      if (a & (1u << 11)) { tsc_hz = rdmsr_(0x40000022u); apic_hz = rdmsr_(0x40000023u); if (tsc_hz && apic_hz) src = "Hyper-V's frequency MSRs"; }
+    }
+    if (!src && top >= 0x40000010u && top < 0x40000100u) {
+      cpuid_(0x40000010u, &a, &b, &c, &d);
+      if (a && b) { tsc_hz = (uint64_t)a * 1000; apic_hz = (uint64_t)b * 1000; src = "the hypervisor's CPUID 0x40000010"; }
+    }
+  }
+  if (!src && acpi_pm_port) {
+    u32 mask = acpi_pm_32 ? 0xffffffffu : 0xffffffu, want = 3579545u * 30 / 1000, p0, p, dp = 0;
+    lapic_timer(0xffffffffu, 32, 0);
+    p0 = inl_(acpi_pm_port) & mask;
+    uint64_t t0 = rdtsc();
+    u32 l0 = lapic_count();
+    for (u32 n = 0; n < 50000000u; n++) { p = inl_(acpi_pm_port) & mask; dp = (p - p0) & mask; if (dp >= want) break; }
+    uint64_t t1 = rdtsc();
+    u32 l1 = lapic_count();
+    if (dp >= want) {
+      tsc_hz = udiv64_32((t1 - t0) * 3579545ull, dp);
+      apic_hz = udiv64_32((uint64_t)(l0 - l1) * 16 * 3579545ull, dp);
+      if (tsc_hz && apic_hz) src = "the ACPI PM timer";
+    }
+  }
+  if (!src) return "the PIT's ticks (no PIT, and nothing to time the local APIC by)";
+  tsc_per_ms = (u32)udiv64_32(tsc_hz, 1000);
+  tsc_at = rdtsc(); tsc_ms = 0;
+  outb(0x21, 0xff); outb(0xA1, 0xff);            /* the 8259s, where there are any, quiet */
+  apic_ticks = 1;
+  lapic_timer((u32)udiv64_32(apic_hz, 16000), 32, 1);
+  char *o = how;
+  for (const char *t = "the TSC, and the local APIC's timer the tick (no PIT): timed by "; *t; ) *o++ = *t++;
+  for (const char *t = src; *t; ) *o++ = *t++;
+  *o = 0;
+  return how;
 }
 /* want: 1 the TSC, 0 the ticks, -1 as the CPU suggests. What it chose, for the console */
 static const char *clock_init(int want) {
@@ -841,6 +899,16 @@ void isr(struct regs *r) {
   /* the other processors' wake-up IPI (ap.c), and the local APIC's spurious one */
   if (r->vec == 240) { extern void lapic_eoi(void); lapic_eoi(); return; }
   if (r->vec == 255) return;
+  /* no PIT (apic_clock): the local APIC's timer is the tick; COM1 read here,
+   * the 8259s being quiet (a UART not there reads 0xff) */
+  if (r->vec == 32 && apic_ticks) {
+    extern void ap_tick(void), pc_lock_sample(void); extern void lapic_eoi(void);
+    ticks++; pc_lock_sample(); ap_tick();
+    u8 l;
+    for (int n = 0; n < 64 && (l = inb(0x3FD)) != 0xff && (l & 1); n++) { int c = inb(0x3F8); inq_push(c == '\r' ? '\n' : c); }
+    lapic_eoi();
+    return;
+  }
   /* Hyper-V's SINT2 (VMBus, pc/hyperv.c): auto-EOI, and its messages are polled */
   if (r->vec == 241) return;
   u32 irq = (u32)r->vec - 32;
@@ -1104,7 +1172,7 @@ void pc_main(u32 magic, struct mb_info *mb) {
   cmd[0] = 0;
   if (mb->flags & 4) { const char *s = (const char *)(uintptr_t)mb->cmdline; size_t n = strlen(s); if (n > 1023) n = 1023; memcpy(cmd, s, n); cmd[n] = 0; }
   char *args[64]; int nargs = split_args(cmd, args, 64);
-  u32 mb_arena = 0 /* all: below */; i64 maxc = -1; double mhz = -1 /* auto */; int stats = 0, nofpu = 0, fast = 0, realtime = 1, wc = 1, sound = 1, store = 1, store_create = 0, cdrom = 1, acpi = 1, clock_want = -1, mmu_on = 0, noaccel = 0, noosaccel = 0, gui_w = 0, gui_h = 0, cpus = 0, quantum = 0, vmware = 1, nosvga = 0;
+  u32 mb_arena = 0 /* all: below */; i64 maxc = -1; double mhz = -1 /* auto */; int stats = 0, nofpu = 0, fast = 0, realtime = 1, wc = 1, sound = 1, store = 1, store_create = 0, cdrom = 1, acpi = 1, clock_want = -1, no_pit = 0, mmu_on = 0, noaccel = 0, noosaccel = 0, gui_w = 0, gui_h = 0, cpus = 0, quantum = 0, vmware = 1, nosvga = 0;
   char *pargv[64]; int pargc = 0;
   int debug_com2 = 0, debug_wait = 0;
   int a = 0;
@@ -1159,6 +1227,7 @@ void pc_main(u32 magic, struct mb_info *mb) {
     else if (!strcmp(args[a], "--vmware-lb")) vmware = 2;    /* ... its messages 4 bytes at a time, no high-bandwidth port */
     else if (!strcmp(args[a], "--no-acpi")) acpi = 0;        /* ACPI left be (acpi.c): off by the fixed ports, no power button */
     else if (!strcmp(args[a], "--debug-sound")) { extern void (*hda_log)(const char *); hda_log = con_puts; }
+    else if (!strcmp(args[a], "--no-pit")) no_pit = 1;     /* as a machine with none: the local APIC's timer (W10.3) */
     else if (!strcmp(args[a], "--clock") && a + 1 < nargs) { a++; clock_want = !strcmp(args[a], "tsc") ? 1 : !strcmp(args[a], "pit") ? 0 : !strcmp(args[a], "vmware") ? 2 : -1; }
     else if (!strcmp(args[a], "--mmu")) mmu_on = 1;
     /* several processors (smp.c, par.c): the PC's own, one each, or taking
@@ -1175,8 +1244,9 @@ void pc_main(u32 magic, struct mb_info *mb) {
   }
 
   if (acpi) acpi_init(con_puts);       /* the power button's and off's registers (acpi.c) */
-  con_puts(pit_counts() ? "c4pc: the PIT: counting\n" : "c4pc: the PIT: not counting (none there?)\n");
-  { const char *how = clock_init(clock_want == 2 ? -1 : clock_want);
+  int pit_ok = !no_pit && pit_counts();
+  con_puts(no_pit ? "c4pc: the PIT: not used (--no-pit)\n" : pit_ok ? "c4pc: the PIT: counting\n" : "c4pc: the PIT: not counting (none there?)\n");
+  { const char *how = pit_ok ? clock_init(clock_want == 2 ? -1 : clock_want) : apic_clock();
     con_puts("c4pc: the clock: "); con_puts(how);
     if (tsc_per_ms) { con_puts(", "); con_dec(tsc_per_ms / 1000); con_puts(" MHz"); }
     con_puts("\n"); }

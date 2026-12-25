@@ -963,6 +963,8 @@ static void answer(int k, char *status, char *head, char *type, char *body, int 
     if (cs[k].out) free(cs[k].out);
     cs[k].out = o; cs[k].on = hl + len; cs[k].oo = 0; cs[k].cap = hl + len;
     cs[k].state = ST_WRITE;
+    // its 10 s to be written from now: a job's answer comes minutes after the request
+    cs[k].t = now_ms();
 }
 static void answer_text(int k, char *status, char *head, char *text) { answer(k, status, head, "text/plain; charset=utf-8", text, strlen(text)); }
 static void answer_json(int k, char *status, char *json) { answer(k, status, "", "application/json", json, strlen(json)); }

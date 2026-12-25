@@ -4971,6 +4971,12 @@ PHONY += test-hvweb-view
 test-hvweb-admin: test-hvweb-host c4pc.elf c4pc.iso
 	bash $(C4PC_SRC)/test-hvweb.sh admin
 PHONY += test-hvweb-admin
+# what the view costs (plan-hvweb W4, test-hvweb-measure.py): VM 0 at its
+# desktop, Machines showing a text guest; the whole desktop, left alone, a
+# window dragged, keys typed: frames, KB, SCREEN's time ("measure:" lines)
+test-hvweb-measure: c4pc.elf c4pc.iso
+	bash $(C4PC_SRC)/test-hvweb.sh measure
+PHONY += test-hvweb-measure
 # TCP over a long round trip (docs/c4pc-network.md, "Long round trips"):
 # two PCs in QEMU joined by rttrelay.py, 376 ms apart, a file of 8 MB by
 # HTTP with no loss and with 1% lost each way: its rate and its crc32

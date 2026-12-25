@@ -237,6 +237,65 @@ check(tiles and max(tiles) < 1000 and not any(anews), "... and its frames brough
 sums.append("frame-1-0.bin+%d 640 400 %s" % (k - 1, screen_sum(scr)))
 w.close()
 
+# b's text screen as its cells (W8): /ws?id=1&text=1
+def text_apply(m, cells):
+    """a text message applied to cells (cols*rows of char | colours << 8): (head, cells changed), or None"""
+    if len(m) < 20 or m[:4] != b"HVT1": return None
+    cols, rows, frame, n, flags = struct.unpack("<HHIHB", m[4:15])
+    cur = m[16] | m[17] << 8
+    pos, nc = 20, 0
+    for _ in range(n):
+        r, c, k = m[pos], m[pos + 1], m[pos + 2]; pos += 3
+        if r >= rows or c + k > cols: return None
+        for i in range(k): cells[r * cols + c + i] = m[pos] | m[pos + 1] << 8; pos += 2
+        nc += k
+    return (dict(cols=cols, rows=rows, frame=frame, runs=n, flags=flags, cur=cur), nc) if pos == len(m) else None
+def row_text(cells, r): return "".join(chr(v & 255) if 32 <= (v & 255) < 127 else " " for v in cells[r * 80:(r + 1) * 80]).rstrip()
+w = WS("/ws?id=1&text=1", ck)
+cells = [0x0720] * 2000
+op, d = w.recv(20) if w.status == 101 else (0, b"")
+t = text_apply(d, cells) if op == 2 else None
+open(os.path.join(OUT, "text-0.bin"), "wb").write(d)
+check(t and t[0]["cols"] == 80 and t[0]["rows"] == 25 and t[0]["flags"] & 4 and t[1] == 2000,
+      "b's view as text: its first message HVT1, 80x25, anew, all 2000 cells (%s, %d bytes)" % (t and t[0], len(d)))
+w.send(TAKEN)
+kt = 1
+def text_frames(secs):
+    global kt
+    got = []
+    end = time.time() + secs
+    while time.time() < end:
+        try: op, d = w.recv(max(0.1, end - time.time()))
+        except (socket.timeout, TimeoutError): break
+        if op != 2: continue
+        r = text_apply(d, cells)
+        open(os.path.join(OUT, "text-%d.bin" % kt), "wb").write(d); kt += 1
+        got.append(r)
+        w.send(TAKEN)
+    return got
+text_frames(1.5)
+for c in "echo hvweb-text-ok\n":
+    code = 13 if c == "\n" else 189 if c == "-" else 32 if c == " " else ord(c.upper())
+    ch = 13 if c == "\n" else ord(c)
+    w.send(key(1, code, 0, ch)); w.send(key(0, code, 0, ch))
+wait_for(lambda: "vm1 b: hvweb-text-ok" in serial(), 30, "b printed what was typed in its text view")
+got = text_frames(4)
+rows = [row_text(cells, r) for r in range(25)]
+check(got and all(got) and "hvweb-text-ok" in rows, "... its cells after echo hvweb-text-ok: the line is a row of them (%d messages, %s)" %
+      (len(got), [r for r in rows if "hvweb-text" in r]))
+# one character, no Enter: one cell (and the cursor)
+text_frames(1)
+w.send(key(1, ord("X"), 0, ord("x"))); w.send(key(0, ord("X"), 0, ord("x")))
+got = text_frames(2)
+n1 = sum(g[1] for g in got if g)
+check(got and all(got) and n1 == 1 and any(g[0]["flags"] & 8 for g in got if g),
+      "... a character typed: %d cell%s sent, the cursor moved (%d messages)" % (n1, "" if n1 == 1 else "s", len(got)))
+w.send(key(1, 8, 0, 8)); w.send(key(0, 8, 0, 8))
+text_frames(1)
+open(os.path.join(OUT, "text-sums.txt"), "w").write("%d %08x\n" % (kt, zlib.crc32(struct.pack("<2000H", *cells)) & 0xffffffff))
+open(os.path.join(OUT, "text-row.txt"), "w").write("hvweb-text-ok\n")
+w.close()
+
 # VM 0's own display
 w = WS("/ws?id=0", ck)
 op, d = w.recv(20) if w.status == 101 else (0, b"")

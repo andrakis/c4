@@ -119,6 +119,11 @@ $LINK $T/t_iconvtest.c4o $T/lib/libiconv.c4l -l $T/lib/libc.c4s -o "$OUT/c4ix-ic
 $LC -c src/c4ix/libc/tests/boundops.c $T/t_boundops.c4o > /dev/null
 $LINK $T/t_boundtest.c4o $T/t_boundops.c4o -l $T/lib/libc.c4s -o "$OUT/c4ix-boundtest.c4r" > /dev/null
 for u in $LIBC_TESTS; do $LINK $T/t_$u.c4o -l $T/lib/libc.c4s -o "$OUT/c4ix-$u.c4r" > /dev/null; done
+# hvweb, the hypervisor on the web (plan-hvweb W1), against libc too
+say "hvweb"
+python3 -I tools/hvweb-www.py $T/hvweb-www.h $(ls src/c4ix/user/hvweb/* | sort)
+$LC -fno-builtin -c -I src/c4ix/libc/include -I $T src/c4ix/user/hvweb.c $T/u_hvweb.c4o > /dev/null
+$LINK $T/u_hvweb.c4o -l $T/lib/libc.c4s -o "$OUT/c4ix-hvweb.c4r" > /dev/null
 # the VFS loader, static (it lays out /lib)
 $LC -c -I src/c4ix/include src/c4ix/user/vfsload.c $T/u_vfsload.c4o > /dev/null
 $LINK $T/u_vfsload.c4o $T/libc4ix.c4l -o "$OUT/c4ix-vfsload.c4r" > /dev/null
@@ -180,7 +185,7 @@ cp c4ke.c4r "$OUT/c4ke.c4r"
 
 # ---- the manifest: the 32-bit disk's, less what this disk has not ----
 say "the manifest (c4ix.vfs.txt)"
-sed -e 's/^BIN_ALL = .*/BIN_ALL = '"$(echo $C4IX_USER $C4IX_ARC_USER vmd cedb ce ceimport c4sp desktop c4m busybox busybox-mmu dropbearmulti sftp-server fetch | tr -s ' ')"'/' \
+sed -e 's/^BIN_ALL = .*/BIN_ALL = '"$(echo $C4IX_USER $C4IX_ARC_USER vmd cedb ce ceimport c4sp desktop c4m busybox busybox-mmu dropbearmulti sftp-server fetch hvweb | tr -s ' ')"'/' \
     -e 's/^TOOLS = .*/TOOLS = c4cc c4rlink c4rdump cpp c4sc/' \
     -e 's|^\t#@ce$|\tvar/:\n\t\tce/:\n\t\t\twww/:\n\t\t\t\tindex.html: c4ix-ce-index.html\n\t\t\t\tce.js: c4ix-ce-ce.js\n\t\t\t\tce-lib.js: c4ix-ce-ce-lib.js\n\t\t\t\tce.css: c4ix-ce-ce.css\n\t\t\tlib/:\n\t\t\t\tapi.lisp: c4ix-ce-api.lisp|' \
     src/c4bb/fs/c4ix.vfs.txt > $T/c4ix.vfs.in

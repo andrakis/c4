@@ -255,7 +255,7 @@ has /home/mine.txt && bad "4: the reinstall kept /home (it erases)" || ok "4: th
 # c4si -u from the CD's plain 64-bit system: the disk's default is the
 # hypervisor's by its version (hv: yes), not by its title's start
 HV64B=$(vers title 64 bridged yes)
-mapfile -t ANSHV < <(answers /tmp/h "mode=reinstall" "disk=hd1" "components=all" "versions=hv64-bridged recovery64" "default=hv64-bridged" "swap=0")
+mapfile -t ANSHV < <(answers /tmp/h "mode=reinstall" "disk=hd1" "components=all" "services=hvweb" "versions=hv64-bridged recovery64" "default=hv64-bridged" "swap=0")
 boot u64hv cd64 "expect:c4ix-sh" "sleep:2" "send:mount cdrom\\n" "sleep:2" \
   "${ANSHV[@]}" "send:c4si -a /tmp/h --progress\\n" "expect:@done" "sleep:2" \
   "send:c4si -u -y -m short hd1\\n" "expect:c4si: upgraded" "sleep:2" \
@@ -265,6 +265,8 @@ grep -aqF "It boots the C4PC hypervisor first" $W/u64hv.lf && ok "4b: the upgrad
 dfs "cat /boot/grub/grub.cfg" > $W/menu4b.cfg
 [ "$(head -1 $W/menu4b.cfg)|$(entries $W/menu4b.cfg | tr '\n' '|')" = "set default=\"$HV64B\"|$HV64B|$REC64|" ] \
   && ok "4b: the 64-bit bridged hypervisor kept first, and recovery" || bad "4b: the menu: '$(head -1 $W/menu4b.cfg)', '$(entries $W/menu4b.cfg | tr '\n' '|')'"
+# the web interface on at boot (plan-hvweb W6): c4si's line, hvweb -d, which makes its password at its first start
+has /bin/hvweb && dfs "cat /etc/rc" | grep -qx "hvweb -d" && ok "4b: services=hvweb: /bin/hvweb, and hvweb -d in /etc/rc" || bad "4b: hvweb on at boot: '$(dfs "cat /etc/rc" | grep hvweb)'"
 
 # ---- 5: setup, the keys typed over COM1 (c4tui's raw keys) ----
 # The keys go ahead of the screens: setup reads them as each one asks

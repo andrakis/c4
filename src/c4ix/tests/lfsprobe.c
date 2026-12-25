@@ -26,7 +26,7 @@ static int seek_mb(int fd, int mb) {
 }
 
 int main(int argc, char **argv) {
-    int fd, mb, n, i, pos[2], st[ST_WORDS];
+    int fd, mb, n, i, k, pos[2], st[ST_WORDS];
     char buf[256];
     if (argc < 3) { uprintf("usage: lfsprobe FILE size|read MB N|write MB TEXT|back MB K\n"); return 2; }
     if (!ustrcmp(argv[2], "size")) {
@@ -49,7 +49,7 @@ int main(int argc, char **argv) {
         uprintf("read %d %s\n", mb, buf);
     } else if (!ustrcmp(argv[2], "write")) {
         n = ustrlen(argv[4]);
-        if (write(fd, argv[4], n) != n) { uprintf("refused write %d\n", mb); uclose(fd); return 1; }
+        if ((k = write(fd, argv[4], n)) != n) { uprintf("refused write %d (%d)\n", mb, k); uclose(fd); return 1; }
         uprintf("wrote %d %d\n", mb, n);
     } else if (!ustrcmp(argv[2], "back")) {
         pos[0] = 0 - uatoi(argv[4]); pos[1] = 0 - 1;

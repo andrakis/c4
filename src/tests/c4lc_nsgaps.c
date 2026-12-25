@@ -4,7 +4,8 @@
 // a parameter of function type (libnsfb's plot/generic.c), an attribute
 // after a function's declarator (libnsfb's NSFB_SURFACE_DEF) and data past
 // the 256 KB c4lc's buffer once held (libutf8proc's tables); and __func__
-// in a static local's initializer (libnslog's NSLOG). gcc wrote the
+// in a static local's initializer (libnslog's NSLOG); and a parameter of a
+// char array typedef's type (libcss's list markers, test-netsurf). gcc wrote the
 // golden (c4lc-nsgaps.txt); the same at any word size: counts are printed,
 // not bytes, since c4's int is the word.
 
@@ -96,6 +97,21 @@ int logged(void) {
   return c.fnlen;
 }
 
+// ---- a parameter of a char array typedef's type ----
+// libcss's format_list_style.c: typedef char symbol_t[8], and copy_symbol's
+// const symbol_t parameter, a pointer to char as C has it; c4lc made it a
+// pointer to the whole row (its element, char, is type 0)
+typedef char nsym_t[8];
+static const nsym_t nsyms[] = { "0", "1", "2", "ab" };
+static int nsym_pick(const nsym_t s) { return s[0] * 100 + s[1]; }
+static int nsym_kr(s) nsym_t s; { return *(s + 1); }
+static int nsym_ptr(const char *s) { return s[1]; }
+static int nsym_local(void) {
+  nsym_t loc;
+  loc[0] = 'x'; loc[1] = 'y'; loc[2] = 0;
+  return nsym_pick(loc) + (int)sizeof(loc);
+}
+
 int main() {
   int i, s = 0, acc = 0;
   printf("data: %d %d %d %d, ", before[0], before[1], before[2], before[3]);
@@ -116,5 +132,7 @@ int main() {
   printf("fixedrows %d\n", fixedrows(5));
   printf("loops %d\n", loops(3000));
   printf("logged %d\n", logged());
+  printf("charrows %d %d %d %d ", nsym_pick(nsyms[1]), nsym_pick(nsyms[3]), nsym_kr("pq"), nsym_ptr(nsyms[3]));
+  printf("%d %d\n", nsym_local(), (int)(sizeof(nsyms) / sizeof(nsyms[0])));
   return 0;
 }

@@ -274,6 +274,7 @@ known test-pdcurses /^[a-z]+ on C4IX differs from gcc's/ xmas ends before its sc
 test-ncurses         full   needs=games,here
 test-pcre2           full   needs=games
 test-zlib            full   needs=games
+test-netsurf         full   needs=games
 test-btop            full   needs=games
 test-bsdgames        full   needs=games
 known test-bsdgames /^[a-z]+ on C4IX differs from gcc's/ after sail, C4IX's shell is left in an open quote (">" to the end), so phantasia never runs: the same as test-pdcurses's xmas, a script outliving its program. Found once the root archive's unpack fitted (minimal root archive, 2026-12-18), which had hidden it

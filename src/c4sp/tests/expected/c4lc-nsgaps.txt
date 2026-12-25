@@ -17,3 +17,4 @@ fixedrows 60
 loops 4353100
 logged: logged 6 3, logged logged
 logged 6
+charrows 4900 9798 113 98 12129 4

@@ -10,5 +10,5 @@ description: NetSurf 3.11 as /bin/netsurf, in a window of its own on the
  images, no JavaScript; its messages, style sheets and pages,
  /usr/share/netsurf. curl, zlib and TLS (BearSSL) are built into it, and
  the certificates it trusts are the system's.
-licence: GPL-2.0-only; in it its libraries, MIT, curl, curl, zlib, Zlib, and BearSSL, MIT
+licence: GPL-2.0-only; its libraries MIT; curl under the curl licence; zlib under Zlib; BearSSL under MIT
 publish: yes

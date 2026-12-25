@@ -11,9 +11,11 @@
 #   close  the writer ends (its last close); cut at once, well inside 5 s:
 #          all of it is on the disk (the close writes it, and its metadata)
 #   link   a file with two names on the disk at the boot (m and n, so two
-#          vnodes): a writer puts 64 KB over it by n and keeps n open, its
-#          bytes all held; a read by m 2 s later gets them, not the disk's
-#          old ones (the runs are the inode's, not the vnode's). No cut.
+#          vnodes): a writer puts 1 MB + 64 KB over it by n and keeps n
+#          open. The first 1 MB is RAM's until the write past it (E2_SPILL)
+#          puts it on the disk; the 64 KB after are held back. A read of
+#          m's end by m, at once, gets the new bytes, not the disk's old
+#          ones (the runs are the inode's, not the vnode's). No cut.
 #
 # For idle and close the copy is read back from the disk image (debugfs)
 # and its crc32 is the original's. Run by test-c4pc.sh, or alone (make test-c4ix-writebehind).
@@ -34,13 +36,14 @@ rm -rf $W && mkdir -p $W/src
 echo "  ---   held-back writes on the disk after a power cut (5 s, a close)"
 seq -f "line %.0f of what busybox writes 4 KB at a time" 1 100000 | head -c 4194304 > $W/src/f
 # the writer that keeps its file open: its stdout, which hush holds and sleep inherits
+# (hush forks: both hosts run with the MMU)
 printf '%s\n' "busybox-mmu cat /mnt/a/f" "busybox-mmu sleep 600" > $W/src/keep.sh
-# m, its second name n made on the disk image, and what the writer puts over it by n
-seq -f "linked %.0f, the file m and n name" 1 3000 | head -c 65536 > $W/src/m
-seq -f "other %.0f, put over it by its name n" 1 3000 | head -c 65536 > $W/o
-MHEAD=$(head -c 20 $W/src/m); OHEAD=$(head -c 20 $W/o)
-mv $W/o $W/src/o
-printf '%s\n' "busybox-mmu cat /mnt/a/o" "busybox-mmu head -c 20 /mnt/a/m > /tmp/h" "busybox-mmu sleep 600" > $W/src/keepn.sh
+# m, its second name n made on the disk image, and what the writer puts over
+# it by n: each 1 MB + 64 KB, its last 32 bytes a line of its own
+MEND=$(printf '%-31.31s' "the end of m, as the disk had it"); OEND=$(printf '%-31.31s' "the end of o, which n wrote")
+{ seq -f "linked %.0f, the file m and n name" 1 40000 | head -c 1114080; printf '%s\n' "$MEND"; } > $W/src/m
+{ seq -f "other %.0f, put over it by its name n" 1 40000 | head -c 1114080; printf '%s\n' "$OEND"; } > $W/src/o
+printf '%s\n' "busybox-mmu cat /mnt/a/o" "busybox-mmu tail -c 32 /mnt/a/m > /tmp/h" "busybox-mmu sleep 600" > $W/src/keepn.sh
 crc () { python3 -c 'import zlib,sys; d=open(sys.argv[1],"rb").read(); print("%08x %d" % (zlib.crc32(d), len(d)))' "$1"; }
 WANT=$(crc $W/src/f)
 
@@ -54,13 +57,14 @@ cut () {   # cut BITS CASE: the session, the power cut, the file read back
   if [ $bits = 32 ]; then
     ./c4pc-host --mmu -m 64 -d $IMAGES/disk --disk $W/disk.img $IMAGES/c4ix32.c4r < $W/in > $o 2>&1 &
   else
-    ./c4pc-host64w -m 64 -d $D64 --disk $W/disk.img $D64/c4ix.c4r < $W/in > $o 2>&1 &
+    ./c4pc-host64w --mmu -m 64 -d $D64 --disk $W/disk.img $D64/c4ix.c4r < $W/in > $o 2>&1 &
   fi
   pid=$!
   exec 3> $W/in
   if [ $c = link ]; then
     name= mark="== linked"
-    printf '%s\n' "mount hd0 /mnt/a" "busybox-mmu hush /mnt/a/keepn.sh > /mnt/a/n &" "busybox-mmu sleep 2" "cat /tmp/h" "echo" "echo == linked" >&3
+    printf '%s\n' "mount hd0 /mnt/a" "busybox-mmu hush /mnt/a/keepn.sh > /mnt/a/n &" \
+      "busybox-mmu hush -c 'until busybox-mmu test -s /tmp/h; do busybox-mmu sleep 1; done'" "cat /tmp/h" "echo == linked" >&3
   elif [ $c = idle ]; then
     name=x mark="== waited"
     printf '%s\n' "mount hd0 /mnt/a" "busybox-mmu hush /mnt/a/keep.sh > /mnt/a/x &" "busybox-mmu sleep 9" "echo == waited" >&3
@@ -74,9 +78,9 @@ cut () {   # cut BITS CASE: the session, the power cut, the file read back
   rm -f $W/in
   if ! grep -aq "^$mark" $o; then bad "$b the session never said '$mark'"; tail -5 $o; return; fi
   if [ $c = link ]; then
-    local lk=$(sed -n "1,/^$mark\$/p" $o | grep -aoF -e "$MHEAD" -e "$OHEAD" | tr '\n' '|')
-    [ "$lk" = "$OHEAD|" ] && ok "$b m read while n's writer holds its bytes back: the new ones" ||
-      bad "$b m read by its other name gave '$lk' (want '$OHEAD|')"
+    local lk=$(sed -n "1,/^$mark\$/p" $o | grep -aoF -e "$MEND" -e "$OEND" | tr '\n' '|')
+    [ "$lk" = "$OEND|" ] && ok "$b m read while n's writer holds its bytes back: the new ones" ||
+      bad "$b m read by its other name gave '$lk' (want '$OEND|')"
     rm -f $W/disk.img; return
   fi
   rm -f $W/$name

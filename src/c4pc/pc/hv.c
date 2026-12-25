@@ -1422,8 +1422,10 @@ static i32 command(machine *m, i32 c) {
   vm *v = &vms[me]; (void)v;
   i32 *a = win_args;
   memcpy(a, win(m), sizeof win_args);
-  /* its answer's pages first: a fault now, not after it acted (answer_buf) */
-  { u32 at, n; if (answer_buf(c, a, me, &at, &n)) dev_dma_probe(m, at, n, 1); }
+  /* its answer's pages first: a fault now, not after it acted (answer_buf);
+   * a buffer that is not memory at all (a plain machine's, past its end:
+   * the probe refuses it) is -1, and the command not done */
+  { u32 at, n; if (answer_buf(c, a, me, &at, &n) && !dev_dma_probe(m, at, n, 1)) return -1; }
   if (c == C_DETACH) { hv_attach(0); return 0; }
   if (c == C_ATTACHED) return attached;
   /* the asker's name (vm create's; VM 0 "control"), NUL and all, at A0 of

@@ -238,6 +238,7 @@ test-vmbus           full   gcc only: c4pc's Hyper-V guest side (W9) against a H
 test-mb2             full   gcc only: multiboot2's tags (UEFI's GRUB, W10) read as multiboot v1's
 test-c4pc-uefi       full   needs=kvm,python  c4pc.iso by UEFI in QEMU with OVMF: the hypervisor, the network, a machine
 test-c4pc-isoboot    full   needs=kvm,python  c4pc.iso (its UEFI entry on it) by the BIOS's GRUB: the same checks
+test-c4pc-answerbuf  full   needs=kvm,e2fsprogs  a hypervisor command whose answer buffer is not memory: -1, not done (INFO, NETINFO, LOG)
 test-c4pc-typeahead  full   needs=kvm,python  keys typed at C4IX's prompt as it appears, a guest printing: no key lost (32, 64)
 test-c4pc-menudef    full   needs=kvm,python  c4pc-menu-1.0.iso (isomenu.sh: the menu's default named) by UEFI, no key sent
 test-c4pc-nopit      full   needs=kvm,python  --no-pit: the local APIC timer the tick (Hyper-V MSRs 32-bit, PM timer 64-bit); ping, 1 MB, sleep 10, a guest

@@ -8,12 +8,20 @@
  * W9.1: Hyper-V found (and not, when CPUID says otherwise), the guest OS ID
  * before the hypercall page, the SynIC's pages and SINT2; a message posted
  * reaches the host whole; the host's messages read from SINT2's slot one at
- * a time, EOM written only when more were waiting. */
+ * a time, EOM written only when more were waiting.
+ *
+ * W9.2: VMBus. InitiateContact with the newest version first, down to the
+ * host's (5.0 and later naming SINT2, posted to connection 4, then to the
+ * connection the host says); the offers; a GPADL that needs bodies and one
+ * that does not; a channel opened over its two rings; packets each way,
+ * round the rings' ends, the host's interrupt mask, a ring full, a packet
+ * too big for the buffer; a channel rescinded. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
 #include "pc/hyperv.h"
+#include "pc/vmbus.h"
 
 static int fail, oks;
 static void ok(int c, const char *m) { printf("  %s %s\n", c ? "ok   " : "FAIL ", m); if (c) oks++; else fail = 1; }
@@ -43,7 +51,7 @@ void hv_wrmsr(uint32_t r, uint64_t v) {
 }
 uint64_t hv_addr(const void *p) { return (uint64_t)(uintptr_t)p; }
 /* what the guest posted and signalled */
-static struct { uint32_t conn, type, len; uint8_t data[240]; } posted[64];
+static struct { uint32_t conn, type, len; uint8_t data[240]; } posted[256];
 static int nposted, signals, busy_once;
 static uint32_t signalled[64];
 uint64_t hv_hcall(uint64_t control, uint64_t in, uint64_t out) {
@@ -53,7 +61,8 @@ uint64_t hv_hcall(uint64_t control, uint64_t in, uint64_t out) {
     const uint32_t *w = (const uint32_t *)(uintptr_t)in;
     if (busy_once) { busy_once--; return HV_STATUS_INSUFFICIENT_BUFFERS; }
     if (w[3] > 240) return 5;
-    if (nposted < 64) { posted[nposted].conn = w[0]; posted[nposted].type = w[2]; posted[nposted].len = w[3]; memcpy(posted[nposted].data, w + 4, w[3]); nposted++; }
+    if (nposted < 256) { posted[nposted].conn = w[0]; posted[nposted].type = w[2]; posted[nposted].len = w[3]; memcpy(posted[nposted].data, w + 4, w[3]); nposted++; }
+    if (w[2] == 1) { extern void host_vmbus(uint32_t conn, const uint8_t *m, uint32_t len); host_vmbus(w[0], (const uint8_t *)(w + 4), w[3]); }
     return 0;
   }
   if ((control & 0xffff) == HVCALL_SIGNAL_EVENT && (control & HVCALL_FAST)) { if (signals < 64) signalled[signals] = (uint32_t)in; signals++; return 0; }
@@ -83,6 +92,235 @@ static void reset(void) {
   hyperv_forget();
   memset(msr, 0, sizeof msr); nmsr_order = 0; nposted = signals = busy_once = 0; qhead = qtail = 0; eoms = 0;
   is_hyperv = 1; old_cpuid = no_hc_msrs = 0;
+}
+
+
+/* ---- the played host's VMBus (W9.2) ---- */
+static uint64_t clock_ms;
+uint64_t hv_ms(void) { return clock_ms += 5; }      /* each look at the clock, 5 ms on */
+static uint32_t g32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
+static uint64_t g64(const uint8_t *p) { return g32(p) | (uint64_t)g32(p + 4) << 32; }
+static void p32(uint8_t *p, uint32_t v) { p[0] = v; p[1] = v >> 8; p[2] = v >> 16; p[3] = v >> 24; }
+static uint32_t host_max = 5 << 16 | 2, host_conn = 7;
+static uint32_t tried[16]; static int ntried;
+static int contact_ok = 1;               /* InitiateContact's fields as the version wants */
+static uint32_t contact_conn[16];
+static const uint8_t NETVSC[16] = { 0x63, 0x51, 0x61, 0xf8, 0x3e, 0xdf, 0xc5, 0x46, 0x91, 0x3f, 0xf2, 0xd2, 0xf9, 0x65, 0xed, 0x0e };
+static const uint8_t STORVSC[16] = { 0xd9, 0x63, 0x61, 0xba, 0xa1, 0x04, 0x29, 0x4d, 0xb6, 0x05, 0x72, 0xe2, 0xff, 0xb1, 0xdc, 0x7f };
+struct hgpadl { uint32_t handle, relid, want, n; uint64_t pfn[600]; int done; };
+static struct hgpadl gp[16]; static int ngp;
+struct hchan { uint32_t relid, conn; uint8_t *out, *in; uint32_t out_size, in_size; uint8_t user[120]; int open; };
+static struct hchan hc[8]; static int nhc;
+static int offers_on = 1;
+static void host_msg(uint32_t type, const uint8_t *body, int len) {
+  uint8_t m[240];
+  memset(m, 0, sizeof m);
+  p32(m, type); memcpy(m + 8, body, len);
+  host_send(1, m, 8 + len);
+}
+static void host_offer(const uint8_t *type, uint32_t relid, uint32_t conn, int dedicated) {
+  uint8_t b[188];
+  memset(b, 0, sizeof b);
+  memcpy(b, type, 16); b[16] = (uint8_t)relid;          /* the instance: its relid */
+  p32(b + 176, relid); b[180] = 0; b[181] = (uint8_t)(1 | dedicated << 1); p32(b + 184, conn);
+  host_msg(CM_OFFER, b, 188);
+}
+void host_vmbus(uint32_t conn, const uint8_t *m, uint32_t len) {
+  uint32_t t = g32(m);
+  if (t == CM_INITIATE) {
+    uint32_t v = g32(m + 8);
+    uint8_t r[8];
+    contact_conn[ntried] = conn;
+    if (ntried < 16) tried[ntried++] = v;
+    if (v >= 5 << 16) { if (conn != 4 || m[16] != HV_MSG_SINT) contact_ok = 0; }
+    else if (conn != 1 || !g64(m + 16)) contact_ok = 0;
+    if (!g64(m + 24) || !g64(m + 32) || g64(m + 24) == g64(m + 32) || (g64(m + 24) & 0xfff)) contact_ok = 0;
+    memset(r, 0, sizeof r);
+    r[0] = v <= host_max;                                /* version_supported */
+    r[1] = 1;
+    p32(r + 4, v <= host_max && v >= 5 << 16 ? host_conn : 0);
+    host_msg(CM_VERSION, r, 8);
+  } else if (t == CM_REQUESTOFFERS) {
+    if (offers_on) {
+      host_offer(NETVSC, 14, 0x100e, 1);
+      host_offer(STORVSC, 15, 0x100f, 1);
+      host_offer(NETVSC, 16, 0x1010, 1);
+    }
+    host_msg(CM_ALLOFFERS, (const uint8_t *)"", 0);
+  } else if (t == CM_GPADL_HEADER) {
+    struct hgpadl *g = &gp[ngp++ % 16];
+    memset(g, 0, sizeof *g);
+    g->relid = g32(m + 8); g->handle = g32(m + 12);
+    uint32_t buflen = m[16] | m[17] << 8;
+    g->want = (buflen - 8) / 8;
+    for (uint32_t k = 28; k + 8 <= len && g->n < g->want; k += 8) g->pfn[g->n++] = g64(m + k);
+    if (g32(m + 20) != g->want * 4096 || g32(m + 24) != 0 || (m[18] | m[19] << 8) != 1) g->want = 0;
+  } else if (t == CM_GPADL_BODY) {
+    struct hgpadl *g = 0;
+    for (int k = 0; k < ngp; k++) if (gp[k].handle == g32(m + 12)) g = &gp[k];
+    if (g) for (uint32_t k = 16; k + 8 <= len && g->n < g->want; k += 8) g->pfn[g->n++] = g64(m + k);
+  } else if (t == CM_OPEN) {
+    struct hchan *c = &hc[nhc++ % 8];
+    memset(c, 0, sizeof *c);
+    c->relid = g32(m + 8);
+    struct hgpadl *g = 0;
+    for (int k = 0; k < ngp; k++) if (gp[k].handle == g32(m + 16) && gp[k].done) g = &gp[k];
+    uint32_t off = g32(m + 24);
+    uint8_t r[12];
+    memset(r, 0, sizeof r);
+    p32(r, c->relid); p32(r + 4, g32(m + 12));
+    if (!g || off < 2 || g->n - off < 2) p32(r + 8, 0xc0000001);
+    else {
+      c->out = (uint8_t *)(uintptr_t)(g->pfn[0] << 12); c->in = (uint8_t *)(uintptr_t)(g->pfn[off] << 12);
+      c->out_size = off * 4096 - 4096; c->in_size = (g->n - off) * 4096 - 4096;
+      memcpy(c->user, m + 28, 120);
+      c->open = 1;
+    }
+    host_msg(CM_OPENRESULT, r, 12);
+  }
+  /* a GPADL whose pages are all in: created, if they are one run */
+  for (int k = 0; k < ngp; k++) {
+    struct hgpadl *g = &gp[k];
+    if (g->done || !g->want || g->n < g->want) continue;
+    int run = 1;
+    for (uint32_t j = 1; j < g->n; j++) if (g->pfn[j] != g->pfn[0] + j) run = 0;
+    uint8_t r[12];
+    p32(r, g->relid); p32(r + 4, g->handle); p32(r + 8, run ? 0 : 0xc0000001);
+    g->done = 1;
+    host_msg(CM_GPADL_CREATED, r, 12);
+  }
+}
+/* the host's side of a ring: the packet the guest wrote (its bytes, the
+ * descriptor on), or 0; one the host writes for the guest */
+static uint32_t RD(uint8_t *r, int k) { return ((volatile uint32_t *)r)[k]; }
+static void WR(uint8_t *r, int k, uint32_t v) { ((volatile uint32_t *)r)[k] = v; }
+static int host_read(struct hchan *c, uint8_t *buf, uint64_t *trailer) {
+  uint32_t w = RD(c->out, 0), r = RD(c->out, 1), avail = w >= r ? w - r : c->out_size - r + w;
+  if (avail < 24) return 0;
+  uint8_t *d = c->out + 4096;
+  for (uint32_t k = 0; k < 16; k++) buf[k] = d[(r + k) % c->out_size];
+  uint32_t len = (buf[4] | buf[5] << 8) * 8;
+  for (uint32_t k = 0; k < len; k++) buf[k] = d[(r + k) % c->out_size];
+  uint8_t t[8];
+  for (uint32_t k = 0; k < 8; k++) t[k] = d[(r + len + k) % c->out_size];
+  *trailer = g64(t);
+  WR(c->out, 1, (r + len + 8) % c->out_size);
+  return (int)len;
+}
+static int host_write(struct hchan *c, uint16_t type, uint64_t trans, const uint8_t *data, uint32_t n) {
+  uint32_t len = (16 + n + 7) & ~7u, w = RD(c->in, 0), r = RD(c->in, 1), room = r > w ? r - w : c->in_size - w + r;
+  if (len + 8 >= room) return 1;
+  uint8_t pk[8192];
+  memset(pk, 0, sizeof pk);
+  pk[0] = type; pk[2] = 2; pk[4] = (uint8_t)(len / 8); pk[5] = (uint8_t)(len / 8 >> 8);
+  for (int k = 0; k < 8; k++) pk[8 + k] = (uint8_t)(trans >> (8 * k));
+  memcpy(pk + 16, data, n);
+  uint64_t tw = (uint64_t)w << 32;
+  memcpy(pk + len, &tw, 8);
+  uint8_t *d = c->in + 4096;
+  for (uint32_t k = 0; k < len + 8; k++) d[(w + k) % c->in_size] = pk[k];
+  WR(c->in, 0, (w + len + 8) % c->in_size);
+  return 0;
+}
+static struct hchan *hchan_of(uint32_t relid) { for (int k = 0; k < nhc; k++) if (hc[k].relid == relid) return &hc[k]; return 0; }
+static void vreset(void) {
+  vmbus_forget();
+  ntried = 0; contact_ok = 1; ngp = 0; nhc = 0; host_max = 5 << 16 | 2; offers_on = 1;
+}
+static uint8_t ring[4][4 * 4096] __attribute__((aligned(4096)));
+static uint8_t big[40 * 4096] __attribute__((aligned(4096)));
+
+static void w92(void) {
+  uint8_t buf[9000], pay[4000];
+  printf("test-vmbus: W9.2, VMBus (vmbus.c)\n");
+  reset(); vreset();
+  ok(vmbus_init() == 1, "VMBus up against a 5.2 host");
+  ok(ntried == 2 && tried[0] == (5u << 16 | 3) && tried[1] == (5u << 16 | 2) && vmbus_version == (5u << 16 | 2), "... 5.3 tried first, refused; 5.2 taken");
+  ok(contact_ok, "... InitiateContact: SINT2 named, on connection 4, two monitor pages, CPU 0");
+  ok(nposted >= 3 && posted[nposted - 1].conn == host_conn, "... after it, messages to the connection the host said (7)");
+  ok(vmbus_nchan == 3 && vmbus_find(NETVSC, 0) >= 0 && vmbus_chans[vmbus_find(NETVSC, 0)].relid == 14 &&
+     vmbus_chans[vmbus_find(NETVSC, 1)].relid == 16 && vmbus_find(NETVSC, 2) < 0 && vmbus_find(STORVSC, 0) >= 0,
+     "... the offers: 2 netvsc (relids 14, 16), 1 storvsc; no third netvsc");
+  int ch = vmbus_find(NETVSC, 0);
+  ok(vmbus_chans[ch].conn == 0x100e && vmbus_chans[ch].dedicated, "... a channel's doorbell connection and its dedicated interrupt, as offered");
+  /* GPADLs */
+  int before = nposted;
+  uint32_t h = vmbus_gpadl(ch, big, sizeof big);
+  ok(h && ngp == 1 && gp[0].n == 40 && gp[0].pfn[0] == hv_addr(big) >> 12 && nposted - before == 2,
+     "a GPADL of 40 pages: a header (26 pages) and a body (14); the host has all 40, in order; created");
+  before = nposted;
+  uint32_t h1 = vmbus_gpadl(ch, ring[3], 4096);
+  ok(h1 && h1 != h && nposted - before == 1, "... one of 1 page: a header alone, another handle");
+  /* open */
+  uint8_t user[120];
+  for (int k = 0; k < 120; k++) user[k] = (uint8_t)(k + 1);
+  ok(vmbus_open(ch, ring[0], 2 * 4096, 2 * 4096, user, 120) == 0 && vmbus_chans[ch].open, "the channel opened over 2 + 2 pages of ring");
+  struct hchan *c = hchan_of(14);
+  ok(c && c->open && c->out == ring[0] && c->in == ring[0] + 8192 && c->out_size == 4096 && c->in_size == 4096 && !memcmp(c->user, user, 120),
+     "... the host has the rings where they are (its own starts 2 pages on), and the 120 bytes for the device");
+  /* send */
+  for (int k = 0; k < 100; k++) pay[k] = (uint8_t)(k * 3);
+  int sig0 = signals;
+  uint64_t tr;
+  ok(vmbus_send(ch, VMPKT_INBAND, VMPKT_COMPLETION_REQUESTED, 0x1234, 0, 0, pay, 100) == 0, "a packet of 100 bytes sent");
+  int n = host_read(c, buf, &tr);
+  ok(n == 120 && buf[0] == VMPKT_INBAND && buf[2] == 2 && buf[4] == 15 && buf[6] == 1 && g64(buf + 8) == 0x1234 && !memcmp(buf + 16, pay, 100) && tr == 0,
+     "... the host reads it: inband, header 2 units, 15 in all, completion asked, its transaction, the bytes, the trailer's start");
+  ok(signals == sig0 + 1 && signalled[sig0] == 0x100e, "... and was told, on the channel's connection");
+  WR(c->out, 2, 1);
+  vmbus_send(ch, VMPKT_INBAND, 0, 1, 0, 0, pay, 8);
+  ok(signals == sig0 + 1, "the host's interrupt mask set: sent, not told");
+  host_read(c, buf, &tr);
+  WR(c->out, 2, 0);
+  /* round the end */
+  int good = 1, sent = 0;
+  for (int k = 0; k < 40; k++) {
+    for (int j = 0; j < 600; j++) pay[j] = (uint8_t)(k + j);
+    if (vmbus_send(ch, VMPKT_INBAND, 0, (uint64_t)k, 0, 0, pay, 600) != 0) { good = 0; break; }
+    if (host_read(c, buf, &tr) != 616 || g64(buf + 8) != (uint64_t)k || memcmp(buf + 16, pay, 600)) good = 0;
+    sent++;
+  }
+  ok(good && sent == 40, "40 packets of 600 bytes through a ring of 4 KB (round its end 6 times): each whole");
+  /* full */
+  int k = 0, r = 0;
+  while (k < 20 && (r = vmbus_send(ch, VMPKT_INBAND, 0, 0, 0, 0, pay, 600)) == 0) k++;
+  ok(r == 1 && k == 6 && vmbus_counts[3] == 1, "the host not reading: 6 packets fit, the 7th waits (1, ring full)");
+  while (host_read(c, buf, &tr)) {}
+  ok(vmbus_send(ch, VMPKT_INBAND, 0, 0, 0, 0, pay, 600) == 0, "... read: room again");
+  host_read(c, buf, &tr);
+  ok(vmbus_send(ch, VMPKT_INBAND, 0, 0, 0, 0, pay, 4100) == -1, "a packet bigger than the ring: refused");
+  /* receive */
+  ok(vmbus_recv(ch, buf, sizeof buf) == 0, "nothing from the host: nothing received");
+  good = 1;
+  for (int j = 0; j < 30; j++) {
+    for (int i = 0; i < 500; i++) pay[i] = (uint8_t)(j * 5 + i);
+    host_write(c, VMPKT_COMP, 100 + j, pay, 500);
+    n = vmbus_recv(ch, buf, sizeof buf);
+    if (n != 520 || buf[0] != VMPKT_COMP || g64(buf + 8) != (uint64_t)(100 + j) || memcmp(buf + 16, pay, 500)) good = 0;
+  }
+  ok(good, "30 packets of 500 bytes from the host, round the end: each received whole");
+  host_write(c, VMPKT_INBAND, 7, pay, 900);
+  host_write(c, VMPKT_INBAND, 8, pay, 20);
+  ok(vmbus_recv(ch, buf, 512) == -1 && vmbus_recv(ch, buf, 512) == 40 && g64(buf + 8) == 8, "one too big for the buffer: skipped (-1), the next whole");
+  WR(c->in, 3, 64);
+  sig0 = signals;
+  host_write(c, VMPKT_INBAND, 9, pay, 20);
+  vmbus_recv(ch, buf, sizeof buf);
+  ok(signals == sig0 + 1, "the host waiting for room (pending send size): told once the guest read");
+  WR(c->in, 3, 0);
+  /* a rescind */
+  uint8_t rb[4]; p32(rb, 16);
+  host_msg(CM_RESCIND, rb, 4);
+  vmbus_poll();
+  ok(vmbus_find(NETVSC, 1) < 0 && vmbus_find(NETVSC, 0) == ch, "a channel rescinded (16): gone; the other stays");
+  /* an older host */
+  reset(); vreset(); host_max = 4 << 16 | 0;
+  ok(vmbus_init() == 1 && vmbus_version == (4u << 16) && ntried == 6 && contact_ok, "a 4.0 host: down to 4.0, its InitiateContact with an interrupt page on connection 1");
+  ok(posted[nposted - 1].conn == 1, "... then messages on connection 1");
+  reset(); vreset(); host_max = 2 << 16;
+  ok(vmbus_init() == -1 && strstr(vmbus_why, "none of our versions"), "a host older than 3.0: refused, said why");
+  reset(); vreset(); is_hyperv = 0;
+  ok(vmbus_init() == 0, "no Hyper-V: no VMBus");
 }
 
 int main(void) {
@@ -127,6 +365,7 @@ int main(void) {
   hyperv_msg_done();
   ok(eoms == 2 && hyperv_msg() == 0, "... taken: no EOM (none waited), and the slot is empty");
   ok(hyperv_counts[0] == 2 && hyperv_counts[1] == 3 && hyperv_counts[2] == 1 && hyperv_counts[3] == 1, "the counts: 2 posted, 3 read, 1 refused, 1 signal");
+  w92();
   printf("test-vmbus: %d ok, %s\n", oks, fail ? "FAILED" : "passed");
   return fail ? 1 : 0;
 }

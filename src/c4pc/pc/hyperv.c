@@ -25,6 +25,8 @@ void hv_cpuid(uint32_t l, uint32_t *a, uint32_t *b, uint32_t *c, uint32_t *d) {
 uint64_t hv_rdmsr(uint32_t r) { uint32_t lo, hi; __asm__ volatile("rdmsr" : "=a"(lo), "=d"(hi) : "c"(r)); return (uint64_t)hi << 32 | lo; }
 void hv_wrmsr(uint32_t r, uint64_t v) { __asm__ volatile("wrmsr" : : "c"(r), "a"((uint32_t)v), "d"((uint32_t)(v >> 32)) : "memory"); }
 uint64_t hv_addr(const void *p) { return (uint64_t)(uintptr_t)p; }
+/* the PC's millisecond clock (pc.c), for VMBus's waits */
+uint64_t hv_ms(void) { extern long long plat_now_ms(void); return (uint64_t)plat_now_ms(); }
 /* a hypercall: a call into the page the hypervisor filled (TLFS 3.6): 64-bit
  * RCX the control, RDX the input (its address, or its value when fast), R8 the
  * output's address, RAX the result; 32-bit EDX:EAX, EBX:ECX and EDI:ESI, the

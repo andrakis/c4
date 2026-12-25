@@ -6,14 +6,17 @@
 #     VM 0's disk (512 MB: the systems vm copies from the CD take 260, and
 #     a ballast file 210, so some 40 MB is free)
 #   - the guest makes a filesystem on it and copies /bin/busybox there: VM 0
-#     makes each MB it writes into as it goes (C_ALLOC_ASK, SYS_FALLOC)
-#   - it writes 40 MB more (some 15 MB free by then: a guest here writes a
-#     few hundred KB a second): VM 0's disk fills, and the guest is paused with
-#     the line that says so, its writes held, no error to it
-#   - the ballast deleted and vm resume: the write ends, the guest's sync
-#   - read back on this machine: the copy whole and the 40 MB there, VM 0's
-#     disk and the guest's image clean by e2fsck, the image's blocks fewer
-#     than its size's
+#     makes each 64 KB piece it writes into as it goes (C_ALLOC_ASK,
+#     SYS_FALLOC); mkfs's zeroed inode tables cost nothing
+#   - it writes 1 MB of random, 8 MB of that, then 40 MB of those (some 20 MB
+#     free by then; a guest here writes a few hundred KB a second): VM 0's
+#     disk fills, and the guest is paused with the line that says so, its
+#     writes held, no error to it
+#   - the ballast deleted and vm resume: the write ends; then 20 MB of zeros,
+#     which VM 0 is not asked for
+#   - read back on this machine: the copy, the 40 MB and the zeros as written,
+#     VM 0's disk and the guest's image clean by e2fsck, the image's blocks
+#     what was written that is not zeros
 # Needs c4pc.elf, c4pc.iso, .c4pc/kernel/c4ix32.c4r and .c4pc/disk.tar
 # (make c4pc.iso), and QEMU with KVM. QEMU=path: the emulator.
 set -u
@@ -47,11 +50,15 @@ QSER_T=400 python3 src/c4pc/qser.py $W/ser.sock $W/s.txt "expect:c4ix-sh" "sleep
   "send:vm send sp cp /bin/busybox /mnt/a/bb\\n" "send:vm send sp sync\\n" \
   "send:vm send sp 'busybox-mmu cmp /bin/busybox /mnt/a/bb && echo cmp-same'\\n" "send:vm send sp echo s1-''ok\\n" "expect:vm1 sp: s1-ok" \
   "send:df\\n" "sleep:2" "send:echo df-''one\\n" "expect:df-one" \
-  "send:vm send sp 'busybox-mmu head -c 41943040 /dev/zero > /mnt/a/fill'\\n" \
+  "send:vm send sp 'busybox-mmu head -c 1048576 /dev/urandom > /mnt/a/r'\\n" "sleep:5" \
+  "send:vm send sp 'busybox-mmu cat /mnt/a/r /mnt/a/r /mnt/a/r /mnt/a/r /mnt/a/r /mnt/a/r /mnt/a/r /mnt/a/r > /mnt/a/r8'\\n" \
+  "send:vm send sp 'busybox-mmu cat /mnt/a/r8 /mnt/a/r8 /mnt/a/r8 /mnt/a/r8 /mnt/a/r8 > /mnt/a/fill'\\n" \
   "expect:paused, VM 0's disk is full" "sleep:3" "send:vm info sp\\n" "sleep:2" \
   "send:rm /vm/ballast\\n" "send:sync\\n" "sleep:2" "send:vm resume sp\\n" \
   "send:vm send sp sync\\n" "send:vm send sp busybox-mmu ls -l /mnt/a\\n" \
   "send:vm send sp echo s2-''ok\\n" "expect:vm1 sp: s2-ok" "send:df\\n" "sleep:2" \
+  "send:vm send sp 'busybox-mmu head -c 20971520 /dev/zero > /mnt/a/z'\\n" "send:vm send sp sync\\n" \
+  "send:vm send sp echo s3-''ok\\n" "expect:vm1 sp: s3-ok" "send:vm info sp\\n" "sleep:2" \
   "send:vm send sp umount /mnt/a\\n" "sleep:2" "send:vm stop sp\\n" "sleep:20" "send:sync\\n" "sleep:3" \
   "send:shutdown\\n" "expect:processors parked" "sleep:3" > $W/qser.out
 st=$?
@@ -68,7 +75,8 @@ grep -qx "vm1 sp: cmp-same" $W/s2.txt && ok "the guest's copy of busybox the sam
 if command -v debugfs > /dev/null; then
   e2fsck -fn $W/hd.img > $W/fsck0.txt 2>&1 && ok "e2fsck finds VM 0's disk clean" || { bad "e2fsck on VM 0's disk"; tail -4 $W/fsck0.txt; }
   blocks=$(debugfs -R "stat /sp/disk0.img" $W/hd.img 2> /dev/null | sed -n 's/.*Blockcount: \([0-9]*\).*/\1/p' | head -1)
-  [ -n "$blocks" ] && [ "$blocks" -lt $((200 * 2048)) ] && ok "the image's blocks: $((blocks / 2048)) MB of its 200" || bad "the image's blocks: '$blocks' sectors"
+  # about 50 MB written that is not zeros (busybox, 49 MB of random); the 20 MB of zeros cost nothing
+  [ -n "$blocks" ] && [ "$blocks" -lt $((70 * 2048)) ] && ok "the image's blocks: $((blocks / 2048)) MB of its 200, its 20 MB of zeros not among them" || bad "the image's blocks: '$blocks' sectors"
   debugfs -R "dump /sp/disk0.img $W/g.img" $W/hd.img 2> /dev/null
   e2fsck -fn $W/g.img > $W/fsck1.txt 2>&1 && ok "e2fsck finds the guest's image clean" || { bad "e2fsck on the guest's image"; tail -4 $W/fsck1.txt; }
   debugfs -R "dump /bb $W/bb" $W/g.img 2> /dev/null
@@ -76,8 +84,12 @@ if command -v debugfs > /dev/null; then
   [ "$n" -gt 100000 ] && ok "the copy read back here from the image: $n bytes" || bad "the copy read back here: $n bytes"
   debugfs -R "dump /fill $W/fill" $W/g.img 2> /dev/null
   n=$(stat -c %s $W/fill 2> /dev/null || echo 0)
-  [ "$n" = 41943040 ] && cmp -s -n $n $W/fill /dev/zero && ok "its 40 MB, zeros, all there" || bad "its 40 MB: $n bytes"
+  debugfs -R "dump /r8 $W/r8" $W/g.img 2> /dev/null
+  [ "$n" = 41943040 ] && cat $W/r8 $W/r8 $W/r8 $W/r8 $W/r8 | cmp -s - $W/fill && ok "its 40 MB all there, five times its 8 MB of random" || bad "its 40 MB: $n bytes"
+  debugfs -R "dump /z $W/z" $W/g.img 2> /dev/null
+  n=$(stat -c %s $W/z 2> /dev/null || echo 0)
+  [ "$n" = 20971520 ] && cmp -s -n $n $W/z /dev/zero && ok "the 20 MB of zeros reads back zeros" || bad "the zeros: $n bytes"
 else bad "no debugfs: nothing read back"; fi
-rm -f $W/hd.img $W/g.img $W/bb $W/fill
+rm -f $W/hd.img $W/g.img $W/bb $W/fill $W/r8 $W/z
 [ $fail = 0 ] || exit 1
 exit 0

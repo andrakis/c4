@@ -179,11 +179,16 @@ static u8 *ctl_copy(u32 addr, u32 len) {
  * before, and the extents merged into the map. The guest's disk commands
  * cannot wait for VM 0 -- dev.c's queue is one for every disk, and VM 0
  * may share the guest's processor -- so the guest never waits: with
- * SP_SOFT MBs held, or VM 0's disk full, it is paused at its slice's end
+ * SP_SOFT pieces held, or VM 0's disk full, it is paused at its slice's end
  * (sp_tick) until they are written (full: "paused, VM 0's disk is full",
  * and vm resume asks again); a flush with MBs held pauses it until they
  * are on the disk. Reads of a held MB come from its buffer */
-enum { SP_SECT = 2048, SP_SOFT = 16, SP_HARD = 64 };  /* an MB's sectors; MBs held before a pause, at most */
+/* ("an MB" above and below: a piece of SP_SECT sectors, 64 KB, which VM 0
+ * makes at a time: a 200 GB guest's mkfs writes a group's bitmaps every
+ * 128 MB, 1600 pieces, 100 MB of VM 0's disk, where whole MBs were 1.6 GB.
+ * Zeros written into a hole leave it one -- it reads as zeros -- so mkfs's
+ * zeroed inode tables cost nothing.) Held: 16 MB before a pause, 64 at most */
+enum { SP_SECT = 128, SP_SOFT = 256, SP_HARD = 1024 };
 enum { SP_FREE, SP_WANT, SP_ASKED, SP_FULL };
 struct spend { u32 mb; int st; u8 *buf; };
 struct xmap { u32 n, sectors; u32 *e;                 /* e: 4 words an extent */
@@ -216,11 +221,18 @@ static int sp_find(struct xmap *x, u32 mb) {
 static int sp_take(struct xmap *x, u32 mb) {
   int k = 0;
   while (k < SP_HARD && x->pend[k].st != SP_FREE) k++;
-  if (k == SP_HARD) { hv_out("c4pc: hv: a sparse disk's writes: "); outn(SP_HARD); hv_out(" MB held, VM 0 not answering: refused\n"); return -1; }
+  if (k == SP_HARD) { hv_out("c4pc: hv: a sparse disk's writes: "); outn(SP_HARD * SP_SECT / 2048); hv_out(" MB held, VM 0 not answering: refused\n"); return -1; }
   x->pend[k].buf = xmalloc((size_t)SP_SECT * 512);   /* zeros (calloc) */
   x->pend[k].mb = mb; x->pend[k].st = SP_WANT;
   if (++x->held >= SP_SOFT) vms[x->id].sp_req = 1;
   return k;
+}
+/* N bytes at P all zero: 1 */
+static int sp_zeros(const u8 *p, size_t n) {
+  size_t i = 0;
+  while (i + 8 <= n) { u64 w; memcpy(&w, p + i, 8); if (w) return 0; i += 8; }
+  while (i < n) if (p[i++]) return 0;
+  return 1;
 }
 /* N sectors at LBA of the image: 0, or -1 */
 static int xmap_rw(struct xmap *x, int write, u32 lba, u32 n, u8 *buf) {
@@ -241,6 +253,8 @@ static int xmap_rw(struct xmap *x, int write, u32 lba, u32 n, u8 *buf) {
       if (k > left) k = left;
       int s = x->pend ? sp_find(x, mb) : -1;
       if (write) {
+        /* zeros into a hole: it reads so already (mkfs's inode tables) */
+        if (s < 0 && sp_zeros(buf, (size_t)k * 512)) { lba += k; n -= k; buf += (size_t)k * 512; continue; }
         if (!x->pend || (s < 0 && (s = sp_take(x, mb)) < 0)) return -1;
         memcpy(x->pend[s].buf + (size_t)(lba % SP_SECT) * 512, buf, (size_t)k * 512);
       } else if (s >= 0) memcpy(buf, x->pend[s].buf + (size_t)(lba % SP_SECT) * 512, (size_t)k * 512);
@@ -1141,7 +1155,8 @@ static i32 sp_call(i32 c, i32 *a) {
   if (!x) return -2;
   vm *v = &vms[a[0]];
   /* A0's disk is sparse: its holes' writes held (VM 0's vm, at vm up) */
-  if (c == C_SPARSE) { if (!x->pend) x->pend = xmalloc(SP_HARD * sizeof *x->pend); return 0; }
+  /* ... its piece's sectors (vm's helper asks VM 0's file for that many at a time) */
+  if (c == C_SPARSE) { if (!x->pend) x->pend = xmalloc(SP_HARD * sizeof *x->pend); return SP_SECT; }
   if (c == C_SPHELD) return x->held;
   if (!x->pend) return -1;
   /* the next MB it wants made: its number, or -1 */

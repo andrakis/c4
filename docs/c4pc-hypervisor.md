@@ -387,26 +387,31 @@ machine costs VM 0's disk what its guest has written, up to 1 TB.
 `--full` (Machines: Sparse image unticked) writes it whole as before;
 swap images, and a Linux on OpenRISC's /home, are always whole.
 
-- A guest's write into an MB of its image that VM 0's file has no blocks
-  for yet is held by the hypervisor, in a buffer of that whole MB (zeros
-  around it), and the guest goes on: its disk commands cannot wait for
-  VM 0, which may share its processor. `vm up` starts a helper (`vm
-  sparse`, /vm/NAME/sparse.pid) that asks every 10 ms which MBs are
+- A guest's write into a 64 KB piece of its image that VM 0's file has no
+  blocks for yet is held by the hypervisor, in a buffer of that piece
+  (zeros around it), and the guest goes on: its disk commands cannot wait
+  for VM 0, which may share its processor. `vm up` starts a helper (`vm
+  sparse`, /vm/NAME/sparse.pid) that asks every 10 ms which pieces are
   wanted, makes their blocks without writing them (SYS_FALLOC, root's),
   and gives their sectors; the hypervisor writes the buffer there and the
-  MB is the guest's as any other from then on.
-- With 16 MBs held, the guest is paused until VM 0 has caught up (half
+  piece is the guest's as any other from then on.
+- Zeros written into a hole leave it a hole: it reads as zeros already.
+  So a filesystem made on the guest's disk costs VM 0 its bitmaps and
+  directories, not its zeroed inode tables: some 100 MB for 200 GB (a
+  group's bitmaps every 128 MB, a piece each).
+- With 16 MB held, the guest is paused until VM 0 has caught up (half
   that), and it is paused too when VM 0's disk is full: the log says
   `vm1 NAME: paused, VM 0's disk is full`, and `vm resume NAME` once
   there is room asks again. The guest sees no error.
-- A guest's flush with MBs held pauses it until they are on the disk.
+- A guest's flush with pieces held pauses it until they are on the disk.
   The flush has returned by then: a power cut in those milliseconds loses
   what it was told was safe -- the one way a sparse disk is weaker.
-- `vm up` of a halted machine, and `vm delete`, stop its helper and put
-  what is still held on the disk first. An older c4pc refuses writes into
-  a hole, so `vm create` makes a whole image where the hypervisor says
-  nothing to C_SPARSE (and in the browser's).
-- test-c4pc-sparse: 200 MB on a 128 MB VM 0 disk, filled, paused,
+- `vm info NAME` gives the image's size, what of it is on VM 0's disk,
+  and VM 0's free space. `vm up` of a halted machine, and `vm delete`,
+  stop its helper and put what is still held on the disk first. An older
+  c4pc refuses writes into a hole, so `vm create` makes a whole image
+  where the hypervisor says nothing to C_SPARSE (and in the browser's).
+- test-c4pc-sparse: 200 MB on a 512 MB VM 0 disk, filled, paused,
   resumed, read back and checked by e2fsck. Not yet: giving space back
   (TRIM) or compacting an image.
 

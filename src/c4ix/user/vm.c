@@ -453,10 +453,11 @@ static int sparse_ok() { return there() && hv(C_SPARSE, 0, 0, 0, 0) == 0 - 2; }
 // image's blocks, SPB sectors each. How many served, or -1: no such disk
 enum { SP_EXT = 1024 };                 // an MB's blocks at most (1 KB blocks), so its extents
 static int sp_t[4 * SP_EXT];
-static int sp_serve(int id, int fd, int nb, int spb) {
+static int sp_serve(int id, int fd, int nb, int spb, int unit) {
     int mb, bpm, lbn, k, b, r, run, ne, n, out[3];
     n = 0;
-    bpm = 2048 / spb;
+    bpm = unit / spb;                      // the hypervisor's piece (C_SPARSE), in VM 0's blocks
+    if (bpm < 1) bpm = 1;
     while ((mb = hv(C_ALLOC_ASK, id, 0, 0, 0)) >= 0) {
         ++n;
         lbn = mb * bpm;
@@ -492,11 +493,12 @@ static int sp_geom(int fd, char *image, int *nb, int *spb) {
 // ID's MBs held, all served here (its helper stopped, or never started):
 // before the machine is taken out. 0, or 1
 static int sp_drain(int id, char *image) {
-    int fd, nb, spb, tries;
+    int fd, nb, spb, tries, unit;
     if (hv(C_SPHELD, id, 0, 0, 0) <= 0) return 0;
     if ((fd = uopen(image, O_RDWR)) < 0 || sp_geom(fd, image, &nb, &spb) < 0) { if (fd >= 0) uclose(fd); return 1; }
     tries = 0;
-    while (hv(C_SPHELD, id, 0, 0, 0) > 0 && tries < 3000) { if (sp_serve(id, fd, nb, spb) <= 0) { umsleep(10); ++tries; } }
+    if ((unit = hv(C_SPARSE, id, 0, 0, 0)) < 1) unit = 2048;
+    while (hv(C_SPHELD, id, 0, 0, 0) > 0 && tries < 3000) { if (sp_serve(id, fd, nb, spb, unit) <= 0) { umsleep(10); ++tries; } }
     uclose(fd);
     ksys(SYS_SYNC, 0, 0, 0);
     return hv(C_SPHELD, id, 0, 0, 0) > 0;
@@ -520,11 +522,12 @@ static int sp_stop(int id, char *name, char *image) {
 // for people): it serves ID's asks every 10 ms while the machine is NAME's
 // and runs, is paused, or holds MBs, and ends 10 s after it does none
 static int sparse_helper(int id, char *name, char *image) {
-    int fd, nb, spb, r, n, idle, st;
+    int fd, nb, spb, r, n, idle, st, unit;
     if ((fd = uopen(image, O_RDWR)) < 0 || sp_geom(fd, image, &nb, &spb) < 0) { ufprintf(STDERR, "vm: sparse: %s cannot be opened\n", image); return 1; }
+    if ((unit = hv(C_SPARSE, id, 0, 0, 0)) < 1) unit = 2048;
     n = 0; idle = 0;
     while (1) {
-        if ((r = sp_serve(id, fd, nb, spb)) < 0) break;
+        if ((r = sp_serve(id, fd, nb, spb, unit)) < 0) break;
         if (r > 0) continue;
         if (++n % 100 == 0) {
             if (find(name) != id) break;

@@ -30,9 +30,9 @@ hd0 (the ext2 image with dbench on it) at /mnt/a and use hd1 (a blank disk) raw.
 |---|---|---|
 | `q.sh WORD NAME STEPS` | QEMU/KVM (helios) | c4pc by -kernel/-initrd, PIIX3 IDE, fs image hd0 + 1 GB raw hd1 |
 | `qalp.sh` | QEMU/KVM | Alpine on ide, ahci, virtio and nvme in turn |
-| `vbfd.py CTRL WORD LOG STEPS` | VirtualBox (Icarus) | a VM of its own ("fastdisk"), CTRL PIIX3/PIIX4/ICH6, COM1 TCP 2325 |
+| `vbfd.py CTRL WORD LOG STEPS` | VirtualBox (Icarus) | a VM of its own ("fastdisk"), CTRL PIIX3/PIIX4/ICH6, or AHCI (the disks on SATA, the CD on IDE), COM1 TCP 2325 |
 | `vbalp.py BUS LOG STEPS` | VirtualBox | Alpine, BUS ide/sata/nvme/virtio/lsi |
-| `vmfd.py WORD LOG STEPS` | VMware Workstation (Icarus) | a VM of its own, IDE, COM1 TCP 2326 |
+| `vmfd.py WORD LOG STEPS` | VMware Workstation (Icarus) | a VM of its own, IDE (FASTDISK_BUS=sata: the disks on SATA), COM1 TCP 2326 |
 | `vmalp.py BUS LOG STEPS` | VMware | Alpine, BUS ide/sata/nvme/pvscsi |
 | `hvfd.py WORD LOG STEPS` | Hyper-V Gen 1 (Cyron) | a throwaway VM of its own ("c4fastdisk"), 1 GB, IDE, COM1 a named pipe; removed afterwards |
 | `summ.py LOG...` | any | a log's tests as a table: KB/s, disk commands, busy cycles |

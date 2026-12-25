@@ -115,18 +115,27 @@ static void issue(sata *d, u8 cmd, int write, u32 lba, u32 n, u32 bytes) {
   d->clist[0] = 5 | (write ? 1u << 6 : 0) | (bytes ? 1u << 16 : 0);   /* 5 words of FIS, a PRD entry */
   d->clist[1] = 0;
   d->clist[2] = (u32)(uintptr_t)d->tab; d->clist[3] = 0;
+  d->fis[0x40] = 0;                                          /* the D2H register FIS's type: 0x34 when it comes */
   __asm__ volatile("" ::: "memory");
   PR(d, PIS) = 0xFFFFFFFFu;
   PR(d, PCI_) = 1;
 }
 /* the command issued looked at (WAIT: until it ends): 0 while it runs, 1
- * done, -1 failed (or 10 s gone) */
+ * done, -1 failed (or 10 s gone). Until the device's D2H register FIS is
+ * in our memory the port's registers are read only every 256th look: on
+ * VirtualBox each read is a VM exit that holds its AHCI up (a 128 KB
+ * command 1 ms with them read in a loop, 0.13 ms on its IDE); IDENTIFY's
+ * answer comes in a PIO setup FIS, found by those reads */
 static int look(sata *d, int wait) {
   for (;;) {
+    if (*(volatile u8 *)&d->fis[0x40] != 0x34 && (++d->polls & 255)) {
+      if (!wait) return 0;
+      io_pause(); continue;
+    }
     u32 is = PR(d, PIS);
     if (is & (IS_TFES | IS_ERRS)) return -1;
     if (!(PR(d, PCI_) & 1)) return (PR(d, PTFD) & 0x21) ? -1 : 1;   /* ERR, DF */
-    if (!(++d->polls & 63) && plat_now_ms() - d->t0 > 10000) return -1;
+    if (plat_now_ms() - d->t0 > 10000) return -1;
     if (!wait) return 0;
     io_pause();
   }

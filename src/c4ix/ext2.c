@@ -1126,6 +1126,106 @@ void ext2_statfs(struct e2fs *fs, int *out) {
 }
 char *ext2_label(struct e2fs *fs) { return fs->sb + 120; }
 int ext2_dev(struct e2fs *fs) { return fs->dev; }
+
+// inode INO's size made SIZE where that is more, and no block made or
+// written: a hole to there (a sparse guest image, vm create's: plan-2gb
+// A5). 0, or -1
+int ext2_grow(struct e2fs *fs, int ino, c4off size) {
+    char ib[256];
+    if (fs->ro || size < 0) return 0 - 1;
+    if (iget(fs, ino, ib) < 0) return 0 - 1;
+    if (size <= i_fsize(ib)) return 0;
+    // no longer than its blocks can map: EFBIG
+    if ((size + fs->bsize - 1) / fs->bsize > e2_maxblk(fs)) return 0 - 27;
+#ifdef C4IX_LFS
+    wr32(ib + 4, (int)(size & 0xFFFFFFFFll));
+    wr32(ib + 108, (int)(size >> 32));
+#else
+    wr32(ib + 4, size);
+    wr32(ib + 108, 0);
+#endif
+    wr32(ib + 16, e2_now(fs));                  // mtime
+    wr32(ib + 12, e2_now(fs));                  // ctime
+    return iput(fs, ino, ib) < 0 ? 0 - 1 : 0;
+}
+
+// how far the hole at file block L goes at least, from what IB's tree
+// has: to the end of the indirect block that is missing, where one is;
+// else 1 (L is a hole in an indirect block that is there, or a direct one)
+static int hole_span(struct e2fs *fs, char *ib, int l) {
+    int ppb, b, i;
+    char *p;
+    ppb = fs->ppb;
+    if (l < E2_NDIR) return 1;
+    l = l - E2_NDIR;
+    if (l < ppb) return rd32(ib + 40 + 12 * 4) ? 1 : ppb - l;
+    l = l - ppb;
+    if (l < ppb * ppb) {
+        if (!(b = rd32(ib + 40 + 13 * 4))) return ppb * ppb - l;
+        if (!(p = bget(fs, b))) return 1;
+        return rd32(p + (l / ppb) * 4) ? 1 : ppb - l % ppb;
+    }
+    l = l - ppb * ppb;
+    if (!(b = rd32(ib + 40 + 14 * 4))) return 1 << 30;   // the rest of the file, as much as an int says
+    if (!(p = bget(fs, b))) return 1;
+    i = l / (ppb * ppb);
+    if (!(b = rd32(p + i * 4))) return ppb * ppb - l % (ppb * ppb);
+    if (!(p = bget(fs, b))) return 1;
+    return rd32(p + ((l / ppb) % ppb) * 4) ? 1 : ppb - l % ppb;
+}
+// how many of inode INO's file blocks from LBN are a hole, one after
+// another, MAX at most (0: LBN is there; SYS_FHOLE), or -1
+int ext2_hole_run(struct e2fs *fs, int ino, int lbn, int max) {
+    char ib[256];
+    int n, s;
+    if (lbn < 0 || max < 1) return 0 - 1;
+    if (iget(fs, ino, ib) < 0) return 0 - 1;
+    n = 0;
+    while (n < max && !bmap(fs, ino, ib, lbn + n, 0)) {
+        s = hole_span(fs, ib, lbn + n);
+        if (s > max - n) s = max - n;
+        n = n + s;
+    }
+    return n;
+}
+
+// file blocks LBN to LBN + N - 1 of inode INO made where it has none, and
+// their bytes NOT written: what the disk had stays in them until the
+// caller writes them (the hypervisor, the MB of a sparse guest image a
+// guest wrote into: plan-2gb A5). A data block is never in the cache
+// here (bmap zeroes only an indirect block), so nothing of the cache's is
+// written over them later. Inside the file's size only. How many are
+// there now (N), or -1, or -28 (ENOSPC) when the disk filled first
+int ext2_falloc(struct e2fs *fs, int ino, int lbn, int n) {
+    char ib[256];
+    char *z;
+    c4off nb;
+    int k, b, nf, i, fresh[64];
+    if (fs->ro || lbn < 0 || n < 1) return 0 - 1;
+    if (iget(fs, ino, ib) < 0) return 0 - 1;
+    nb = (i_fsize(ib) + fs->bsize - 1) / fs->bsize;
+    if ((c4off)lbn + n > nb) return 0 - 1;
+    if (n > 64) return 0 - 1;                   // (the hypervisor's piece: 64 at 1 KB blocks, 16 at 4 KB)
+    k = 0; nf = 0;
+    while (k < n) {
+        if (!(b = bmap(fs, ino, ib, lbn + k, 0))) {
+            if (!(b = bmap(fs, ino, ib, lbn + k, 1))) break;
+            fresh[nf] = b; ++nf;
+        }
+        ++k;
+    }
+    // the disk filled part-way: what this call made is zeroed on the disk
+    // (not in the cache, which never has them), so none of it shows what
+    // the blocks held before if the caller never writes them
+    if (k < n && nf && (z = vfs_malloc(fs->bsize))) {
+        memset(z, 0, fs->bsize);
+        i = 0;
+        while (i < nf) { blk_write(fs->dev, fresh[i] * fs->spb, fs->spb, z); ++i; }
+        free(z);
+    }
+    if (iput(fs, ino, ib) < 0) return 0 - 1;
+    return k < n ? 0 - 28 : n;
+}
 // the filesystem block of INO's LBNth, 0 for a hole or past its end, -1 if
 // INO cannot be read; *SPB its sectors a block (sys.c SYS_FMAP)
 int ext2_fmap(struct e2fs *fs, int ino, int lbn, int *spb) {

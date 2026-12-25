@@ -4873,6 +4873,11 @@ PHONY += test-vt
 test-c4pc-flush: c4pc.elf c4pc.iso
 	bash $(C4PC_SRC)/test-c4pc-flush.sh
 PHONY += test-c4pc-flush
+# a sparse guest image (plan-2gb A5): made as written, VM 0's disk filled
+# (the guest paused), room made and vm resume, read back, e2fsck
+test-c4pc-sparse: c4pc.elf c4pc.iso
+	bash $(C4PC_SRC)/test-c4pc-sparse.sh
+PHONY += test-c4pc-sparse
 # the PC's SATA disks (pc/ahci.c; plan-fastdisk D2): copies, an install, q35 booting it
 test-c4pc-ahci: c4pc.elf c4pcw64.elf c4pc.iso
 	bash $(C4PC_SRC)/test-c4pc-ahci.sh

@@ -21,7 +21,8 @@
 #      partition 1, c4pc started by multiboot2; the same root and hostname
 #   2b. hd1's recovery entry's boot (init --single): a root shell, /etc/rc
 #      and so SSH not run
-#   3. ... the 32-bit CD's c4si -u -y hd1: the upgrade keeps them, the
+#   3. ... the 32-bit CD's c4si -u -y hd1 (partition 4 made someone else's
+#      first: the table and its data come through as they are): the upgrade keeps them, the
 #      menu's entries and default, and adds nothing left out before; /etc/shadow and
 #      /root left open by an older install are closed
 #      From the CD's packages: a disk that was copied gets their records, and
@@ -240,10 +241,26 @@ boot r32 rec "expect:init: recovery (--single)" "expect:c4ix-sh" "sleep:5" \
 grep -aq dropbear $W/r32.lf && bad "2b: /etc/rc ran in recovery (dropbear is running)" || ok "2b: /etc/rc not run: no SSH server"
 
 # ---- 3: the upgrade keeps what is the person's ----
+# ... and leaves partition 4 alone: made someone else's first (FAT32, 0x0c,
+# a pattern in it), as on a disk from before c4si made an EFI system
+# partition there; the table and the pattern must come through as they are
+python3 - $B <<'PYEOF'
+import sys
+b = sys.argv[1]
+with open(b, 'r+b') as f:
+    s0 = bytearray(f.read(512))
+    s0[494 + 4] = 0x0c
+    f.seek(0); f.write(s0)
+    at = int.from_bytes(s0[494 + 8:494 + 12], 'little')
+    f.seek(at * 512); f.write(b'someone-elses-partition-4 ' * 2520)
+PYEOF
+tab0=$(python3 -c 'import sys,hashlib; f=open(sys.argv[1],"rb"); s=f.read(512); at=int.from_bytes(s[502:506],"little"); f.seek(at*512); print(s[446:510].hex(), hashlib.sha1(f.read(65536)).hexdigest())' $B)
 boot u32 cd32 "expect:c4ix-sh" "sleep:2" "send:mount cdrom\\n" "sleep:2" \
   "send:c4si -u -y hd1\\n" "expect:c4si: upgraded" "sleep:2" \
   "send:shutdown\\n" "sleep:15"
 [ "$(cat $W/u32.st)" = 0 ] && ok "3: c4si -u -y hd1 ran to its end" || bad "3: c4si -u stopped ($(tail -2 $W/u32-qser.out))"
+tab1=$(python3 -c 'import sys,hashlib; f=open(sys.argv[1],"rb"); s=f.read(512); at=int.from_bytes(s[502:506],"little"); f.seek(at*512); print(s[446:510].hex(), hashlib.sha1(f.read(65536)).hexdigest())' $B)
+[ "$tab0" = "$tab1" ] && ok "3: the upgrade left the partition table and someone else's partition 4 (FAT32, its first 64 KB) as they were" || bad "3: the upgrade changed the table or partition 4 (before $tab0, after $tab1)"
 dfs "cat /home/mine.txt" | grep -qx mine && ok "3: /home's file kept" || bad "3: /home/mine.txt is gone"
 modes="$(mode /root) $(mode /etc/shadow) $(mode /home/mine.txt)"
 [ "$modes" = "0700 0600 0600" ] && ok "3: /root and /etc/shadow closed again, /home's file's mode kept" || bad "3: /root, /etc/shadow, /home/mine.txt are $modes"

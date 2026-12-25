@@ -96,7 +96,7 @@ copy q35w64 64 q35
 echo "  ---   installed onto a SATA disk; q35 boots it"
 D=$W/inst.img; rm -f $D; truncate -s 1G $D
 ANS=("send:rm -f /tmp/a\\n" "sleep:1")
-for l in mode=install disk=hd0 "components=ssh" "versions=text" default=text hostname=sata1 swap=64 eject=0 source=copy; do
+for l in mode=install disk=hd0 "components=ssh" "versions=text" default=text hostname=sata1 swap=0 eject=0 source=copy; do
   ANS+=("send:echo $l >> /tmp/a\\n" "sleep:1")
 done
 boot inst -machine pc,vmport=off -device ahci,id=sata -drive if=none,id=a,file=$D,format=raw -device ide-hd,drive=a,bus=sata.1 \

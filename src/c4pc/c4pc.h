@@ -264,7 +264,7 @@ struct netcard {
   unsigned long long *counts;           /* CARD_NCOUNTS */
   const char **reason, **why;
 };
-extern const struct netcard e1000_card, tulip_card;
+extern const struct netcard e1000_card, tulip_card, netvsc_card;   /* netvsc: Hyper-V's synthetic one (pc/netvsc.c, W9) */
 extern const struct netcard *netcard;
 /* the counts as C_NETINFO's card line says them: "card NAME rx R tx T ..." */
 static inline int card_info_line(const char *name, const unsigned long long *c, char *s, int max) {

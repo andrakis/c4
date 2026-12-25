@@ -5,7 +5,8 @@
 # vbox-big.py's steps; then everything deleted.
 #
 #   vbfd.py CTRL WORD LOG STEPSFILE      CTRL PIIX3 | PIIX4 | ICH6 | AHCI
-#   (AHCI: the disks on an IntelAhci SATA controller's ports 0 and 1, the CD alone on IDE)
+#   (AHCI: the disks on an IntelAhci SATA controller's ports 0 and 1, the CD alone on IDE;
+#   its host I/O cache off, as VirtualBox makes a SATA controller, FASTDISK_HOSTIOCACHE=on as its IDE)
 import os, subprocess, sys, time
 
 VBM = r"C:\Program Files\Oracle\VirtualBox\VBoxManage.exe"
@@ -51,7 +52,8 @@ def main():
     sata = ctrl == "AHCI"
     vbm("storagectl", NAME, "--name", "IDE", "--add", "ide", "--controller", "PIIX4" if sata else ctrl)
     if sata:
-        vbm("storagectl", NAME, "--name", "SATA", "--add", "sata", "--controller", "IntelAhci", "--portcount", 2)
+        vbm("storagectl", NAME, "--name", "SATA", "--add", "sata", "--controller", "IntelAhci", "--portcount", 2,
+            "--hostiocache", os.environ.get("FASTDISK_HOSTIOCACHE", "off"))
     dc, d0, d1 = ("SATA", (0, 0), (1, 0)) if sata else ("IDE", (0, 0), (0, 1))
     fs = os.path.join(d, "fs.vdi"); raw = os.path.join(d, "raw.vdi")
     vbm("convertfromraw", os.path.join(BASE, "fsv.img"), fs, "--format", "VDI")

@@ -602,14 +602,31 @@ static int others_done(par *p) {
   for (int k = 1; k < p->s->n; k++) { int st = state(p, k); if (st == S_RUN || st == S_WAIT) return 0; }
   return 1;
 }
+/* CPU K, parked, its wait over already, though it has not run since to see
+ * so: woken (CWAK), an IPI for it, or the word it parked on moved on */
+static int wait_over(par *p, int k) {
+  machine *m0 = p->s->cpu[0];
+  if (LD(p->c[k].woke) || LD(p->c[k].ipi)) return 1;
+  word wa = k == 0 ? m0->wait_addr : LD(p->c[k].wait_addr), wv = k == 0 ? m0->wait_val : LD(p->c[k].wait_val);
+  return wa > 0 && LD(m0->w[(uword)wa >> WSH]) != wv;
+}
+/* every CPU parked or halted, some parked, and none of them about to run.
+ * A parked one whose wait is over is about to: CPU 0 sees so only in
+ * park_sync, after par_after's look here, and another CPU's state is S_WAIT
+ * until its own thread runs. Counted parked, VM 0 under --hv was declared
+ * deadlocked with its kernel lock free and CPU 0 woken for it (CPU 1 had
+ * let it go and parked waiting its turn after CPU 0's), and halted: the
+ * 3 s were counted across CPU 0's own parks and wakes, its processor busy
+ * meanwhile (2026-12-25, test-c4pc-sparse, 1 run in 3) */
 static int all_parked(par *p) {
   machine *m0 = p->s->cpu[0];
   if (m0->cpu_state != CPU_WAIT && m0->cpu_state != CPU_HALT) return 0;
   int waiting = m0->cpu_state == CPU_WAIT;
+  if (waiting && wait_over(p, 0)) return 0;
   for (int k = 1; k < p->s->n; k++) {
     int st = state(p, k);
     if (st == S_RUN) return 0;
-    if (st == S_WAIT) waiting = 1;
+    if (st == S_WAIT) { if (wait_over(p, k)) return 0; waiting = 1; }
   }
   for (int k = 1; k < p->s->n; k++) if (LD(p->c[k].req) == R_ASK) return 0;
   return waiting;
@@ -722,6 +739,7 @@ int par_after(smp *s, int r, i32 *status) {
     if (p->stuck && now - p->stuck >= 3000) { deadlock(p); *status = m0->status; return 2; }
     if (par_poll_fn) par_poll_fn();
     park_sync(p, 10);
+    if (m0->cpu_state == CPU_RUN) p->stuck = 0;       /* woken: it goes on, and its 3 s start again */
     return 1;
   }
   p->stuck = 0;

@@ -17,6 +17,24 @@
         .long 0, 0, 0, 0, 0
         .long 0, 1024, 768, 32
 
+/* multiboot2's header (GRUB's x86_64-efi build, on a UEFI machine: plan-hvweb
+ * W10.1): the same machine, 32-bit protected mode on entry, EAX 0x36d76289
+ * and EBX its information, which pc.c reads as v1's (pc/mb2.h). Asks for a
+ * 1024 x 768 x 32 framebuffer (GOP's; optional) and modules page-aligned */
+        .align 8
+mb2_head:
+        .long 0xE85250D6, 0, mb2_end - mb2_head, 0x100000000 - (0xE85250D6 + (mb2_end - mb2_head))
+        .align 8
+        .short 5, 1                 /* the framebuffer, optional */
+        .long 20, 1024, 768, 32
+        .align 8
+        .short 6, 0                 /* modules page-aligned */
+        .long 8
+        .align 8
+        .short 0, 0                 /* the end */
+        .long 8
+mb2_end:
+
         .text
         .code32
         .globl _start
@@ -215,7 +233,7 @@ isr\n:
         .irp n, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19
         STUB \n
         .endr
-        .irp n, 32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,240,255
+        .irp n, 32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,240,241,255
         STUB \n
         .endr
 

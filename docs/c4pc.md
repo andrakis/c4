@@ -1161,6 +1161,24 @@ QEMU, for 160 MB from the CD) can be its own: wait for C4IX's prompt.
 boot_hybrid.img), so it can be written to a USB stick for a PC with a
 BIOS or CSM.
 
+**A UEFI machine** (plan-hvweb W10.1; Hyper-V's Generation 2 is one, and
+QEMU with OVMF): c4pc.iso has a second El Torito entry for UEFI, GRUB's
+x86_64-efi build (`/boot/efi.img`, BOOTX64.EFI in a FAT image), with its own
+menu (`boot/grub/grub-efi.cfg`: grub.cfg with `multiboot2` and `module2`).
+Both kernels carry a multiboot2 header beside v1's; pc.c reads multiboot2's
+information into v1's form (`pc/mb2.h`), takes its memory from the map
+(UEFI's GRUB gives no basic-memory tag, and the firmware's own pages may part
+the RAM: the heap runs to the end of the usable run above the modules), and
+gives acpi.c the RSDP multiboot2 passes (UEFI has none in the BIOS's
+places); the screen is GOP's framebuffer. It says so: `c4pc: started by
+multiboot2, on UEFI`, then the map's usable runs and the modules. The UEFI
+image is made by `make c4pc-efi` where GRUB's x86_64-efi modules are (the
+package grub-efi-amd64-bin) and taken by `make c4pc.iso` when it is there;
+without it the ISO boots by BIOS alone, as before. Each boot image is one
+GRUB's: the BIOS's GRUB_MKRESCUE's i386-pc, the UEFI's its own x86_64-efi.
+`make test-c4pc-uefi`: the ISO by OVMF in QEMU, its menu over COM1 to the
+hypervisor, then the network and a machine. Secure Boot stays off.
+
 **Bochs** boots the same ISO. Its build here has the debugger, so it
 needs `-rc` with a `c` in it, and its display wants `rfb` or `sdl2` (there
 is no `nogui`); BIOS-bochs-latest triple-faults in its rombios32 with this

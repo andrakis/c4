@@ -220,6 +220,32 @@ static struct xmap *xmap_new(u32 table, u32 n, u32 sectors) {
         x->e[4 * k + 2] + x->e[4 * k + 3] > ctl->blk[x->e[4 * k + 1]]->sectors) { xfree(x->e); xfree(x); return 0; }
   return x;
 }
+/* guest V paused now, by what its sparse disk holds (a write's own call, or
+ * VM 0's answer): its next slice (4 ms at most from now) is not run. sp_tick
+ * would come too late -- it runs on processor 0, VM 0's, which may be busy
+ * a second or more, while a guest on its own processor fills its buffers at
+ * the speed of memory. A guest of several CPUs is left to sp_tick (par_pause).
+ * This runs where the write is done -- the guest's processor, or any at an
+ * engine's boundary (dev.c blk_apump) -- without the device lock that orders
+ * processor 0's changes of state (C_PAUSE, C_STOP, sp_tick, a halt): so
+ * S_RUN to S_PAUSE by compare-and-swap, as theirs out of S_RUN are, and not
+ * over a stop (C_STOP marks the machine halted before it resumes it).
+ * paused_at is set before: no one reads it while it runs */
+static void sp_pause_now(vm *v) {
+  v->sp_req = 1;
+  if (v->par || v->kind != K_C4 || !v->m || v->m->halted || __atomic_load_n(&v->state, __ATOMIC_ACQUIRE) != S_RUN) return;
+  v->paused_at = plat_now_ms();
+  int run = S_RUN;
+  if (__atomic_compare_exchange_n(&v->state, &run, S_PAUSE, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE) && !v->sp_pause) v->sp_pause = 1;
+}
+/* processor 0's S_RUN to S_PAUSE (C_PAUSE, sp_tick): 1 if it was running */
+static int pause_run(vm *v) {
+  int run = S_RUN;
+  if (!__atomic_compare_exchange_n(&v->state, &run, S_PAUSE, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return 0;
+  v->paused_at = plat_now_ms();
+  if (v->par) par_pause(v->m->smp, 1);
+  return 1;
+}
 /* sparse: MB's held slot, or -1 */
 static int sp_find(struct xmap *x, u32 mb) {
   for (int k = 0; k < SP_HARD; k++) if (x->pend[k].st != SP_FREE && x->pend[k].mb == mb) return k;
@@ -242,7 +268,7 @@ static int sp_take(struct xmap *x, u32 mb) {
   x->pend[k].buf = b;
   x->pend[k].mb = mb; x->pend[k].st = SP_WANT;
   ++sp_all;
-  if (++x->held >= SP_SOFT || sp_all >= SP_ALL_SOFT) vms[x->id].sp_req = 1;
+  if (++x->held >= SP_SOFT || sp_all >= SP_ALL_SOFT) sp_pause_now(&vms[x->id]);
   return k;
 }
 /* N bytes at P all zero: 1 */
@@ -289,7 +315,7 @@ static int xblk_rw(blkdev *b, int write, u32 lba, u32 n, u8 *buf) { return xmap_
  * 2026-12-18 there was none, and it was told its writes were safe */
 static int xblk_flush(blkdev *b) {
   struct xmap *x = ((xblk *)b)->x;
-  if (x->held) { x->flushing = 1; vms[x->id].sp_req = 1; }   /* sparse: its held MBs first (sp_tick) */
+  if (x->held) { x->flushing = 1; sp_pause_now(&vms[x->id]); }   /* sparse: its held MBs first (sp_tick resumes it) */
   u32 done = 0; int r = 0;
   for (u32 k = 0; k < x->n; k++) {
     u32 d = x->e[4 * k + 1];
@@ -1272,7 +1298,7 @@ static i32 sp_call(i32 c, i32 *a) {
     x->pend[s].st = SP_FULL;
     dev_blk_hold(0);
     if (v->sp_pause != 2) {
-      v->sp_pause = 2; v->sp_req = 1;
+      v->sp_pause = 2; sp_pause_now(v);
       hv_out("vm"); outn(a[0]); hv_out(" "); hv_out(v->name);
       if (a[3] == -28) { hv_out(": paused, VM 0's disk is full (28): vm resume "); hv_out(v->name); hv_out(" once there is room\n"); }
       else { hv_out(": paused, VM 0 could not make its disk's blocks (error "); outn(-a[3]); hv_out("): vm resume "); hv_out(v->name); hv_out(" to try again\n"); }
@@ -1334,7 +1360,7 @@ static void resume(int id) {
   if (v->nap_until) v->nap_until += d;
   v->slept_at = 0;
   if (v->par) par_pause(v->m->smp, 0);
-  v->state = S_RUN;
+  __atomic_store_n(&v->state, S_RUN, __ATOMIC_RELEASE);   /* (a guest moves it only out of S_RUN) */
   wake(v->cpu);
   hv_out("c4pc: hv: vm"); outn(id); hv_out(" "); hv_out(v->name); hv_out(" resumed\n");
 }
@@ -1514,11 +1540,14 @@ static i32 command(machine *m, i32 c) {
       /* a sparse disk's pause over: what it held full asked for again */
       vms[a[0]].sp_pause = 0; sp_again(a[0]);
       { struct xmap *sx = sp_map(a[0]); if (sx) sx->flushing = 0; }
-      if (vms[a[0]].state == S_PAUSE) resume(a[0]);
       machine *g = vms[a[0]].m;
-      /* SIGTERM, as the power button: C4IX shuts down; or at once (A1) */
+      /* SIGTERM, as the power button: C4IX shuts down; or at once (A1).
+       * Before the resume: a write's pause (sp_pause_now) is not one of a
+       * halted machine's, and a C4IX shutting down may pause again (it writes) */
       if (a[1] || !g->sigh[15]) { g->halted = 1; g->status = 0; }
       else g->pending_signal = 15;
+      __atomic_thread_fence(__ATOMIC_SEQ_CST);
+      if (vms[a[0]].state == S_PAUSE) resume(a[0]);
       vms[a[0]].nap_until = 0;
       wake(vms[a[0]].cpu);
       return 0;
@@ -1835,9 +1864,7 @@ static i32 command(machine *m, i32 c) {
     /* a running guest paused: it runs no more, its clock stopped, until
      * resumed; its memory and screen are kept (not yet onto a disk) */
     case C_PAUSE: {
-      if (a[0] <= 0 || a[0] >= HV_MAX || vms[a[0]].state != S_RUN || vms[a[0]].kind == K_OR1K) return -1;
-      vms[a[0]].state = S_PAUSE; vms[a[0]].paused_at = plat_now_ms();
-      if (vms[a[0]].par) par_pause(vms[a[0]].m->smp, 1);
+      if (a[0] <= 0 || a[0] >= HV_MAX || vms[a[0]].kind == K_OR1K || !pause_run(&vms[a[0]])) return -1;
       if (attached == a[0]) hv_attach(0);
       hv_out("c4pc: hv: vm"); outn(a[0]); hv_out(" "); hv_out(vms[a[0]].name); hv_out(" paused\n");
       return 0;
@@ -2148,11 +2175,7 @@ static void sp_tick(void) {
     vm *v = &vms[id];
     struct xmap *x = v->sp_req || v->sp_pause ? sp_map(id) : 0;
     if (!x) { v->sp_req = 0; continue; }
-    if (v->sp_req && v->state == S_RUN && v->kind == K_C4) {
-      v->state = S_PAUSE; v->paused_at = plat_now_ms();
-      if (v->par) par_pause(v->m->smp, 1);
-      if (!v->sp_pause) v->sp_pause = 1;
-    }
+    if (v->sp_req && v->kind == K_C4 && v->m && !v->m->halted && pause_run(v) && !v->sp_pause) v->sp_pause = 1;
     v->sp_req = 0;
     if (v->sp_pause == 1 && v->state == S_PAUSE && (x->flushing ? !x->held : x->held < SP_SOFT / 2 && sp_all < SP_ALL_SOFT / 2)) {
       x->flushing = 0; v->sp_pause = 0;
@@ -2161,7 +2184,7 @@ static void sp_tick(void) {
       if (v->nap_until) v->nap_until += d;
       v->slept_at = 0;
       if (v->par) par_pause(v->m->smp, 0);
-      v->state = S_RUN;
+      __atomic_store_n(&v->state, S_RUN, __ATOMIC_RELEASE);
       wake(v->cpu);
     }
   }

@@ -25,6 +25,7 @@
 #include "../clib.h"
 #include "../snd.h"
 #include "hvor1k.h"
+#include "mb2.h"                        /* multiboot2's information as v1's (UEFI's GRUB, W10.1) */
 const char *sb16_init(snd *s);
 void sb16_poll(void);
 const char *hda_init(snd *s);
@@ -346,6 +347,21 @@ static uint64_t tsc_30ms(void) {
   uint64_t t0 = rdtsc();
   for (u32 n = 0; !(inb(0x61) & 0x20); n++) if (n > 100000000u) return 0;   /* OUT2 at the count's end */
   return rdtsc() - t0;
+}
+/* the PIT there and counting: channel 2 started from 0xffff and read twice
+ * a moment apart (latched): 1, or 0 (a UEFI machine may have none: Hyper-V's
+ * Generation 2, plan-hvweb W10) */
+static int pit_counts(void) {
+  outb(0x61, (u8)((inb(0x61) & ~0x02) | 0x01));
+  outb(0x43, 0xB0); outb(0x42, 0xff); outb(0x42, 0xff);
+  u32 r[2];
+  for (int k = 0; k < 2; k++) {
+    for (volatile int w = 0; w < 20000; w++) {}
+    outb(0x43, 0x80);                               /* channel 2's count latched */
+    u32 lo = inb(0x42), hi = inb(0x42);
+    r[k] = lo | hi << 8;
+  }
+  return r[0] != r[1] && r[0] != 0xffff;
 }
 /* want: 1 the TSC, 0 the ticks, -1 as the CPU suggests. What it chose, for the console */
 static const char *clock_init(int want) {
@@ -825,6 +841,8 @@ void isr(struct regs *r) {
   /* the other processors' wake-up IPI (ap.c), and the local APIC's spurious one */
   if (r->vec == 240) { extern void lapic_eoi(void); lapic_eoi(); return; }
   if (r->vec == 255) return;
+  /* Hyper-V's SINT2 (VMBus, pc/hyperv.c): auto-EOI, and its messages are polled */
+  if (r->vec == 241) return;
   u32 irq = (u32)r->vec - 32;
   if (irq == 0) { extern void ap_tick(void), pc_lock_sample(void); ticks++; pc_lock_sample(); ap_tick(); }
   else if (irq == 1) kbd_irq();
@@ -850,7 +868,7 @@ static void idt_set(int n, void (*f)(void)) {
 }
 
 #define STUBS(X) X(0) X(1) X(2) X(3) X(4) X(5) X(6) X(7) X(8) X(9) X(10) X(11) X(12) X(13) X(14) X(15) X(16) X(17) X(18) X(19) \
-  X(32) X(33) X(34) X(35) X(36) X(37) X(38) X(39) X(40) X(41) X(42) X(43) X(44) X(45) X(46) X(47) X(240) X(255)
+  X(32) X(33) X(34) X(35) X(36) X(37) X(38) X(39) X(40) X(41) X(42) X(43) X(44) X(45) X(46) X(47) X(240) X(241) X(255)
 #define DECL(n) void isr##n(void);
 STUBS(DECL)
 
@@ -1010,11 +1028,32 @@ static void or1k_solo_run(or1kg_cfg *c, u32 mb) {
 }
 
 void pc_main(u32 magic, struct mb_info *mb) {
+  /* multiboot2 (a UEFI machine's GRUB): its information read into v1's
+   * form at once, into c4pc's own buffers (the heap is made over the
+   * loader's), and ACPI's RSDP kept, which UEFI has in its own tables */
+  static struct mb2_out mb2;
+  int by_mb2 = 0;
+  if (magic == MB2_MAGIC && mb2_read((const u8 *)mb, &mb2) == 0) {
+    mb = (struct mb_info *)&mb2.v1; magic = 0x2BADB002; by_mb2 = 1;
+    if (mb2.rsdp_len) { extern const u8 *acpi_rsdp_given; acpi_rsdp_given = mb2.rsdp; }
+  }
   com1_init();
   vt_clear(&pcv, 0, 2000);
   cpu_init();
   con_puts(WB == 8 ? "c4pc: the 64-bit c4 machine on a PC\n" : "c4pc: the c4 machine on a PC\n");
   if (magic != 0x2BADB002) { con_puts("c4pc: not started by a multiboot loader\n"); power_off(72); }
+  if (by_mb2) {
+    con_puts(mb2.efi ? "c4pc: started by multiboot2, on UEFI\n" : "c4pc: started by multiboot2\n");
+    /* what the firmware left: the map's usable runs, where the modules are */
+    con_puts("c4pc: memory map's usable runs:");
+    for (u32 k = 0; k < mb2.v1.mmap_length / sizeof mb2.map[0]; k++)
+      if (mb2.map[k].type == 1 && mb2.map[k].len >= (1u << 20)) {
+        con_puts(" "); con_hex((u32)mb2.map[k].at); con_puts("+"); con_dec((u32)(mb2.map[k].len >> 20)); con_puts("M");
+      }
+    con_puts("; modules:");
+    for (u32 k = 0; k < mb2.v1.mods_count; k++) { con_puts(" "); con_hex(mb2.mods[k].start); con_puts("-"); con_hex(mb2.mods[k].end); }
+    con_puts("\n");
+  }
 
   /* memory: everything above the kernel and its modules, to the top of
    * what the loader says there is */
@@ -1028,6 +1067,22 @@ void pc_main(u32 magic, struct mb_info *mb) {
   }
   if (mb->flags & 4) { u32 s = mb->cmdline, e = s + (u32)strlen((char *)(uintptr_t)s) + 1; if (e > lo && s >= (u32)(uintptr_t)_end) lo = e; }
   u32 hi = 0x100000 + (mb->flags & 1 ? mb->mem_upper : 0) * 1024u;
+  /* multiboot2 (UEFI): the firmware's holes may part the run from 1 MB from
+   * the one GRUB put the modules in (OVMF: 1 MB + 7 MB, its own 1 MB at 8
+   * MB, then the rest): the heap goes to the end of the usable run it starts
+   * in, the map's runs that touch taken as one, below 4 GB */
+  if (by_mb2) {
+    uint64_t e = 0;
+    for (int grew = 1; grew; ) {
+      grew = 0;
+      for (u32 k = 0; k < mb2.v1.mmap_length / sizeof mb2.map[0]; k++) {
+        uint64_t a = mb2.map[k].at, z = a + mb2.map[k].len;
+        if (mb2.map[k].type == 1 && a <= (e ? e : lo) && z > (e ? e : lo)) { e = z; grew = 1; }
+      }
+    }
+    if (e > 0xfffff000ull) e = 0xfffff000ull;
+    if (e > lo) hi = (u32)e;
+  }
   if (hi <= lo + (4u << 20)) { con_puts("c4pc: too little memory\n"); power_off(73); }
   high_find(mb);
   pc_malloc_init((void *)(uintptr_t)lo, (void *)(uintptr_t)hi);
@@ -1120,6 +1175,7 @@ void pc_main(u32 magic, struct mb_info *mb) {
   }
 
   if (acpi) acpi_init(con_puts);       /* the power button's and off's registers (acpi.c) */
+  con_puts(pit_counts() ? "c4pc: the PIT: counting\n" : "c4pc: the PIT: not counting (none there?)\n");
   { const char *how = clock_init(clock_want == 2 ? -1 : clock_want);
     con_puts("c4pc: the clock: "); con_puts(how);
     if (tsc_per_ms) { con_puts(", "); con_dec(tsc_per_ms / 1000); con_puts(" MHz"); }
@@ -1355,12 +1411,13 @@ void pc_main(u32 magic, struct mb_info *mb) {
     }
   }
   /* the PC's own network card (e1000.c; else tulip.c, Hyper-V's legacy
-   * one) behind the router (nat.c): the hypervisor's machines' way out
+   * one; else netvsc.c, Hyper-V's synthetic one over VMBus) behind the
+   * router (nat.c): the hypervisor's machines' way out
    * (docs/c4pc-network.md, N4) */
   if (hv && !no_nic) {
-    static const struct netcard *const cards[] = { &e1000_card, &tulip_card };
+    static const struct netcard *const cards[] = { &e1000_card, &tulip_card, &netvsc_card };
     const char *how = 0;
-    for (int k = 0; k < 2 && !how; k++) if ((how = cards[k]->init())) netcard = cards[k];
+    for (int k = 0; k < 3 && !how; k++) if ((how = cards[k]->init())) netcard = cards[k];
     if (how) {
       con_puts("c4pc: net: "); con_puts(how); con_puts("\n");
       hw_str("nic "); hw_str(how); hw_str("\n");
@@ -1384,7 +1441,7 @@ void pc_main(u32 magic, struct mb_info *mb) {
       par_poll_fn = nic_poll;
     } else {
       con_puts("c4pc: no network card of its own: "); con_puts(*e1000_card.why);
-      con_puts("; "); con_puts(*tulip_card.why); con_puts("\n");
+      con_puts("; "); con_puts(*tulip_card.why); con_puts("; "); con_puts(*netvsc_card.why); con_puts("\n");
     }
   }
   /* the processors: the PC's others started (ap.c), each the machine's

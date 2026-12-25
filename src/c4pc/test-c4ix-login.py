@@ -3,21 +3,15 @@
 # With `login on` in /etc/c4ix.conf, init runs Busybox login on the console
 # at boot in a respawn loop instead of root's shell. Phase 1 boots normally
 # to make alice and capture her passwd/group/shadow; phase 2 boots a login-on
-# overlay (those creds baked in, with c4ix.sizes and index.json updated too,
-# since /etc/passwd is a lazy file read to its recorded size) and logs in at
+# overlay (those creds baked in, with c4ix.sizes updated too, since
+# /etc/passwd is a lazy file read to its recorded size, and the web page's
+# index.json where the disk has one) and logs in at
 # the console prompt; phase 3 checks `login off` boots straight to root. No
-# MMU: login refuses any user but root. A best-effort --desktop phase checks
-# init writes the /tmp/c4ix-desktop marker and that a non-root login (alice)
-# does not start the desktop (sh.c starts it only after a root login).
+# MMU: login refuses any user but root. A --desktop phase (the kernel's
+# argument, after its image) checks init writes the /tmp/c4ix-desktop marker
+# and that a non-root login (alice) does not start the desktop (sh.c starts
+# it only after a root login on the console).
 import json, os, re, subprocess, sys, threading, time
-# Two cases are skipped, by design (both noted at their skip lines below):
-#  - the --desktop marker's positive path: headless there is no display, and
-#    root's password is locked so there is no console root login to start the
-#    desktop; the gating is covered by the negative "a plain login boot starts
-#    no desktop" check here and by sh.c's root-only/console-only conditions.
-#  - the 64-bit login: the .c4pc/disk64 overlay has no c4ix.sizes/index.json to
-#    resize for the bigger passwd, and the login path is word-size-independent,
-#    so the 32-bit run proves it.
 
 what = sys.argv[1]
 IMAGES = os.environ.get('USERS_IMAGES', 'src/c4bb/images')
@@ -35,8 +29,10 @@ def check(ok, name, got=''):
     print(('  ok    %s %s' % (B, name)) if ok else ('  FAIL  %s %s: %r' % (B, name, got)))
     if not ok: fail = 1
 
-def boot(extra):
-    cmd = [HOST, '-i', MMU, '-hz', '200', '-m', '128', '-d'] + extra + [KERN]
+def boot(extra, kargs=()):
+    # extra: the host's options, then the disk folder (-d's); kargs: the
+    # kernel's own arguments (init.c: --desktop), after its image
+    cmd = [HOST, '-i', MMU, '-hz', '200', '-m', '128', '-d'] + extra + [KERN] + list(kargs)
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     st = {'s': '', 'gone': False}
     def rd():
@@ -79,8 +75,11 @@ passwd = run1('cat /etc/passwd'); group = run1('cat /etc/group'); shadow = run1(
 typ(p, 'shutdown\n'); time.sleep(3); p.kill()
 if 'alice' not in passwd or 'alice' not in shadow:
     check(False, 'phase 1 makes alice', passwd); sys.exit(fail)
-if not os.path.exists(D + '/c4ix.sizes') or not os.path.exists(D + '/index.json'):
-    print('  skip  %s login (no c4ix.sizes/index.json in %s)' % (B, D)); sys.exit(fail)
+# c4ix.sizes is what vfsload reads (a lazy file's size); index.json is only
+# the web page's table (lazy.js), which build-images.sh writes for the
+# 32-bit disk and disk64.sh, whose disk the page never serves, does not
+if not os.path.exists(D + '/c4ix.sizes'):
+    check(False, 'the disk has its c4ix.sizes', D); sys.exit(fail)
 
 # ---- build a login on/off overlay (lazy files need the size lists updated) ----
 def overlay(tag, conf):
@@ -89,7 +88,10 @@ def overlay(tag, conf):
     for f in ('c4ix.vfs.txt', 'c4ix-passwd', 'c4ix-group', 'c4ix-shadow', 'c4ix.sizes', 'index.json'):
         try: os.unlink(ld + '/' + f)
         except OSError: pass
-    man = open(D + '/c4ix.vfs.txt').read().replace(
+    man = open(D + '/c4ix.vfs.txt').read()
+    if '\t\tdoas.conf: c4ix-doas.conf mode(0600)\n' not in man:
+        check(False, 'the manifest has /etc/doas.conf to put c4ix.conf after', D + '/c4ix.vfs.txt'); sys.exit(fail)
+    man = man.replace(
         '\t\tdoas.conf: c4ix-doas.conf mode(0600)\n',
         '\t\tdoas.conf: c4ix-doas.conf mode(0600)\n\t\tc4ix.conf: c4ix-c4ix.conf\n', 1)
     open(ld + '/c4ix.vfs.txt', 'w').write(man)
@@ -106,12 +108,13 @@ def overlay(tag, conf):
     for f in nz:
         if f not in seen: outl.append('%d %s' % (nz[f], f))
     open(ld + '/c4ix.sizes', 'w').write('\n'.join(outl) + '\n')
-    idx, seen = json.load(open(D + '/index.json')), set()
-    for e in idx:
-        if e[0] in nz: e[1] = nz[e[0]]; seen.add(e[0])
-    for f in nz:
-        if f not in seen: idx.append([f, nz[f]])
-    json.dump(idx, open(ld + '/index.json', 'w'), separators=(',', ':'))
+    if os.path.exists(D + '/index.json'):
+        idx, seen = json.load(open(D + '/index.json')), set()
+        for e in idx:
+            if e[0] in nz: e[1] = nz[e[0]]; seen.add(e[0])
+        for f in nz:
+            if f not in seen: idx.append([f, nz[f]])
+        json.dump(idx, open(ld + '/index.json', 'w'), separators=(',', ':'))
     return ld
 
 def pw_login(p, st, user, pw):
@@ -180,10 +183,10 @@ if what != 'nommu':
     typ(p3, 'shutdown\n'); time.sleep(2); p3.kill()
     open(W + '/off.txt', 'w').write(o3['s'])
 
-    # ---- best-effort: a --desktop login boot writes the marker; a non-root
-    # login does not start the desktop (only root does, sh.c). Skipped, not
-    # failed, if the desktop boot does not reach the prompt headless.
-    pd, od = boot([ld_on, '--desktop'])
+    # ---- a --desktop login boot writes the marker; a non-root login does
+    # not start the desktop (only root's on the console does, sh.c).
+    # --desktop is the kernel's (init.c), not the host's: after the image.
+    pd, od = boot([ld_on], ['--desktop'])
     if waitfor(od, r'login: $', 150):
         n = len(od['s']); pw_login(pd, od, 'alice', 'Wonder1')
         if waitfor(od, r'alice@', 45):
@@ -194,9 +197,9 @@ if what != 'nommu':
             check('desktop &' not in od['s'][n:] and 'Starting desktop' not in od['s'][n:],
                   "alice's login does not start the desktop (root only)", od['s'][n:][:300])
         else:
-            print('  skip  %s desktop marker (alice did not reach a shell)' % B)
+            check(False, '--desktop login on: alice reaches a shell', od['s'][n:][-300:])
     else:
-        print('  skip  %s desktop marker (--desktop did not reach the prompt headless)' % B)
+        check(False, '--desktop login on: the console asks for a login', od['s'][-300:])
     typ(pd, '\x04'); time.sleep(1); pd.kill()
     open(W + '/desktop.txt', 'w').write(od['s'])
 

@@ -1357,12 +1357,13 @@ void pc_main(u32 magic, struct mb_info *mb) {
     }
   }
   /* the PC's own network card (e1000.c; else tulip.c, Hyper-V's legacy
-   * one) behind the router (nat.c): the hypervisor's machines' way out
+   * one; else netvsc.c, Hyper-V's synthetic one over VMBus) behind the
+   * router (nat.c): the hypervisor's machines' way out
    * (docs/c4pc-network.md, N4) */
   if (hv && !no_nic) {
-    static const struct netcard *const cards[] = { &e1000_card, &tulip_card };
+    static const struct netcard *const cards[] = { &e1000_card, &tulip_card, &netvsc_card };
     const char *how = 0;
-    for (int k = 0; k < 2 && !how; k++) if ((how = cards[k]->init())) netcard = cards[k];
+    for (int k = 0; k < 3 && !how; k++) if ((how = cards[k]->init())) netcard = cards[k];
     if (how) {
       con_puts("c4pc: net: "); con_puts(how); con_puts("\n");
       hw_str("nic "); hw_str(how); hw_str("\n");
@@ -1386,7 +1387,7 @@ void pc_main(u32 magic, struct mb_info *mb) {
       par_poll_fn = nic_poll;
     } else {
       con_puts("c4pc: no network card of its own: "); con_puts(*e1000_card.why);
-      con_puts("; "); con_puts(*tulip_card.why); con_puts("\n");
+      con_puts("; "); con_puts(*tulip_card.why); con_puts("; "); con_puts(*netvsc_card.why); con_puts("\n");
     }
   }
   /* the processors: the PC's others started (ap.c), each the machine's

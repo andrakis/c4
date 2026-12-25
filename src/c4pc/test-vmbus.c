@@ -15,13 +15,21 @@
  * connection the host says); the offers; a GPADL that needs bodies and one
  * that does not; a channel opened over its two rings; packets each way,
  * round the rings' ends, the host's interrupt mask, a ring full, a packet
- * too big for the buffer; a channel rescinded. */
+ * too big for the buffer; a channel rescinded.
+ *
+ * W9.3: netvsc. NVSP's version (the newest the host takes), NDIS's config
+ * and version, the receive buffer; RNDIS initialized, the MAC, the filter;
+ * frames out (an RNDIS packet by its page) and in (a transfer-page packet of
+ * three, each completed); the send slots all out until the host completes
+ * them; promiscuous and back; the link down and up; a range outside the
+ * receive buffer. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
 #include "pc/hyperv.h"
 #include "pc/vmbus.h"
+#include "c4pc.h"
 
 static int fail, oks;
 static void ok(int c, const char *m) { printf("  %s %s\n", c ? "ok   " : "FAIL ", m); if (c) oks++; else fail = 1; }
@@ -65,7 +73,13 @@ uint64_t hv_hcall(uint64_t control, uint64_t in, uint64_t out) {
     if (w[2] == 1) { extern void host_vmbus(uint32_t conn, const uint8_t *m, uint32_t len); host_vmbus(w[0], (const uint8_t *)(w + 4), w[3]); }
     return 0;
   }
-  if ((control & 0xffff) == HVCALL_SIGNAL_EVENT && (control & HVCALL_FAST)) { if (signals < 64) signalled[signals] = (uint32_t)in; signals++; return 0; }
+  if ((control & 0xffff) == HVCALL_SIGNAL_EVENT && (control & HVCALL_FAST)) {
+    if (signals < 64) signalled[signals] = (uint32_t)in;
+    signals++;
+    extern void host_signal(uint32_t conn);
+    host_signal((uint32_t)in);
+    return 0;
+  }
   return 2;
 }
 /* the host's messages: the slot, then a queue behind it (TLFS: one in the
@@ -226,6 +240,7 @@ static struct hchan *hchan_of(uint32_t relid) { for (int k = 0; k < nhc; k++) if
 static void vreset(void) {
   vmbus_forget();
   ntried = 0; contact_ok = 1; ngp = 0; nhc = 0; host_max = 5 << 16 | 2; offers_on = 1;
+  extern int host_auto_off(void); host_auto_off();
 }
 static uint8_t ring[4][4 * 4096] __attribute__((aligned(4096)));
 static uint8_t big[40 * 4096] __attribute__((aligned(4096)));
@@ -323,6 +338,221 @@ static void w92(void) {
   ok(vmbus_init() == 0, "no Hyper-V: no VMBus");
 }
 
+/* ---- the played host's netvsc (W9.3) ---- */
+extern const struct netcard netvsc_card;
+extern u8 netvsc_mac[6];
+extern unsigned long long netvsc_counts[CARD_NCOUNTS];
+extern const char *netvsc_why;
+void netvsc_forget(void);
+u32 netvsc_link(void);
+static uint32_t host_nvsp_max = 0x60001, nvsp_tried[8], n_nvsp, h_mtu, h_ndis, h_filter, h_rndis[8], n_rndis;
+static uint8_t *h_recv; static uint32_t h_recv_bytes, h_recv_at;
+static uint8_t h_frames[40][1600]; static int h_flen[40], n_hframes;
+static int h_hold, n_held; static uint64_t held[64];
+static int comps_seen; static uint64_t comp_trans[64];
+static const uint8_t HMAC[6] = { 0x00, 0x15, 0x5d, 0xc4, 0x01, 0x02 };
+static int host_write2(struct hchan *c, uint16_t type, uint64_t trans, const uint8_t *ex, uint32_t elen, const uint8_t *data, uint32_t n) {
+  uint32_t hl = 16 + elen, len = (hl + n + 7) & ~7u, w = RD(c->in, 0), r = RD(c->in, 1), room = r > w ? r - w : c->in_size - w + r;
+  if (len + 8 >= room) return 1;
+  uint8_t pk[8192];
+  memset(pk, 0, sizeof pk);
+  pk[0] = type; pk[2] = (uint8_t)(hl / 8); pk[4] = (uint8_t)(len / 8); pk[5] = (uint8_t)(len / 8 >> 8);
+  for (int k = 0; k < 8; k++) pk[8 + k] = (uint8_t)(trans >> (8 * k));
+  memcpy(pk + 16, ex, elen); memcpy(pk + hl, data, n);
+  uint64_t tw = (uint64_t)w << 32;
+  memcpy(pk + len, &tw, 8);
+  uint8_t *d = c->in + 4096;
+  for (uint32_t k = 0; k < len + 8; k++) d[(w + k) % c->in_size] = pk[k];
+  WR(c->in, 0, (w + len + 8) % c->in_size);
+  return 0;
+}
+static void host_comp(struct hchan *c, uint64_t trans, const uint8_t *nvsp, uint32_t n) { host_write2(c, VMPKT_COMP, trans, 0, 0, nvsp, n); }
+/* RNDIS messages to the guest: into the receive buffer, then one transfer-page packet naming them */
+static uint64_t xfer_trans = 0x7000;
+static void host_rndis_out(struct hchan *c, uint8_t **msgs, uint32_t *lens, int n, uint32_t kind, int bad) {
+  uint8_t ex[8 + 8 * 8], nv[16];
+  memset(ex, 0, sizeof ex);
+  ex[0] = 0xfe; ex[1] = 0xca;                          /* the receive buffer's ID */
+  p32(ex + 4, (uint32_t)n);
+  for (int k = 0; k < n; k++) {
+    if (h_recv_at + lens[k] > h_recv_bytes) h_recv_at = 0;
+    memcpy(h_recv + h_recv_at, msgs[k], lens[k]);
+    p32(ex + 8 + 8 * k, lens[k]); p32(ex + 12 + 8 * k, bad && k == 0 ? h_recv_bytes + 64 : h_recv_at);
+    h_recv_at += (lens[k] + 2047) & ~2047u;
+  }
+  memset(nv, 0, sizeof nv); p32(nv, 107); p32(nv + 4, kind);
+  host_write2(c, VMPKT_XFER_PAGES, xfer_trans++, ex, 8 + 8 * (uint32_t)n, nv, 16);
+}
+static void host_rndis_one(struct hchan *c, const uint8_t *m, uint32_t len) {
+  uint8_t *ms[1] = { (uint8_t *)m }; uint32_t ls[1] = { len };
+  host_rndis_out(c, ms, ls, 1, 1, 0);
+}
+static void host_rndis_in(struct hchan *c, const uint8_t *m, uint32_t n, uint32_t kind) {
+  uint32_t t = g32(m), id = g32(m + 8);
+  uint8_t r[64];
+  memset(r, 0, sizeof r);
+  if (n_rndis < 8 && t != 1) h_rndis[n_rndis++] = t;
+  if (t == 1 && kind == 0) {                           /* a frame */
+    uint32_t off = 8 + g32(m + 8), dl = g32(m + 12);
+    if (n_hframes < 40 && off + dl <= n) { memcpy(h_frames[n_hframes], m + off, dl); h_flen[n_hframes++] = (int)dl; }
+  } else if (t == 2) {
+    p32(r, 0x80000002); p32(r + 4, 52); p32(r + 8, id); p32(r + 12, 0); p32(r + 16, 1); p32(r + 24, 1); p32(r + 36, 0x4000);
+    host_rndis_one(c, r, 52);
+  } else if (t == 4 && g32(m + 12) == 0x01010101) {
+    p32(r, 0x80000004); p32(r + 4, 30); p32(r + 8, id); p32(r + 12, 0); p32(r + 16, 6); p32(r + 20, 16); memcpy(r + 24, HMAC, 6);
+    host_rndis_one(c, r, 30);
+  } else if (t == 5 && g32(m + 12) == 0x0001010e) {
+    h_filter = g32(m + 8 + g32(m + 20));
+    p32(r, 0x80000005); p32(r + 4, 16); p32(r + 8, id); p32(r + 12, 0);
+    host_rndis_one(c, r, 16);
+  }
+}
+static void host_process(struct hchan *c) {
+  uint8_t buf[9000]; uint64_t tr; int n;
+  while ((n = host_read(c, buf, &tr)) > 0) {
+    uint32_t type = buf[0] | buf[1] << 8, off = (buf[2] | buf[3] << 8) * 8;
+    uint64_t trans = g64(buf + 8);
+    const uint8_t *nv = buf + off;
+    uint32_t t = g32(nv);
+    uint8_t r[16];
+    memset(r, 0, sizeof r);
+    if (type == VMPKT_COMP) { if (comps_seen < 64) comp_trans[comps_seen] = trans; comps_seen++; continue; }
+    if (type == VMPKT_INBAND && t == 1) {
+      uint32_t v = g32(nv + 4);
+      if (n_nvsp < 8) nvsp_tried[n_nvsp++] = v;
+      p32(r, 2); p32(r + 4, v); p32(r + 12, v <= host_nvsp_max ? 1 : 2);
+      host_comp(c, trans, r, 16);
+    } else if (type == VMPKT_INBAND && t == 125) h_mtu = g32(nv + 4);
+    else if (type == VMPKT_INBAND && t == 100) h_ndis = g32(nv + 4) << 16 | g32(nv + 8);
+    else if (type == VMPKT_INBAND && t == 101) {
+      struct hgpadl *g = 0;
+      for (int k = 0; k < ngp; k++) if (gp[k].handle == g32(nv + 4) && gp[k].done) g = &gp[k];
+      uint8_t q[28]; memset(q, 0, sizeof q);
+      p32(q, 102);
+      if (g && (nv[8] | nv[9] << 8) == 0xcafe) {
+        h_recv = (uint8_t *)(uintptr_t)(g->pfn[0] << 12); h_recv_bytes = g->n * 4096; h_recv_at = 0;
+        p32(q + 4, 1); p32(q + 8, 1); p32(q + 16, 2048); p32(q + 20, h_recv_bytes / 2048); p32(q + 24, h_recv_bytes);
+      } else p32(q + 4, 2);
+      host_comp(c, trans, q, 28);
+    } else if (type == VMPKT_GPA_DIRECT && t == 107) {
+      uint32_t ranges = g32(buf + 20);
+      if (ranges == 1) {
+        uint32_t bc = g32(buf + 24), bo = g32(buf + 28);
+        uint8_t *m = (uint8_t *)(uintptr_t)(g64(buf + 32) << 12) + bo;
+        host_rndis_in(c, m, bc, g32(nv + 4));
+      }
+      p32(r, 108); p32(r + 4, 1);
+      if (h_hold) { if (n_held < 64) held[n_held++] = trans; }
+      else host_comp(c, trans, r, 8);
+    }
+  }
+}
+static int host_auto;                    /* W9.3's: the host reads its ring when told */
+void host_signal(uint32_t conn) {
+  struct hchan *c = hchan_of(14);
+  if (host_auto && conn == 0x100e && c && c->open) host_process(c);
+}
+static void host_release(void) {
+  struct hchan *c = hchan_of(14);
+  uint8_t r[8]; p32(r, 108); p32(r + 4, 1);
+  for (int k = 0; k < n_held; k++) host_comp(c, held[k], r, 8);
+  n_held = 0;
+}
+static uint8_t *frame_msg(uint8_t *m, const uint8_t *f, uint32_t n) {
+  memset(m, 0, 44);
+  p32(m, 1); p32(m + 4, 44 + n); p32(m + 8, 36); p32(m + 12, n); memcpy(m + 44, f, n);
+  return m;
+}
+static uint8_t got_f[8][1600]; static uint32_t got_n[8]; static int n_got;
+static void take_frame(const u8 *f, u32 n) { if (n_got < 8 && n <= 1600) { memcpy(got_f[n_got], f, n); got_n[n_got] = n; } n_got++; }
+int host_auto_off(void) { return host_auto = 0; }
+static void nreset(void) {
+  netvsc_forget(); vreset(); host_auto = 1;
+  host_nvsp_max = 0x60001; n_nvsp = 0; h_mtu = h_ndis = h_filter = 0; n_rndis = 0; n_hframes = 0; h_hold = n_held = 0; comps_seen = 0; n_got = 0;
+}
+
+static void w93(void) {
+  printf("test-vmbus: W9.3, netvsc (netvsc.c)\n");
+  reset(); nreset();
+  const char *d = netvsc_card.init();
+  ok(d && strstr(d, "netvsc") && strstr(d, "MAC 00:15:5d:c4:01:02") && strstr(d, "VMBus 5.2") && strstr(d, "NVSP 6.1"),
+     d ? d : netvsc_why);
+  ok(!memcmp(netvsc_mac, HMAC, 6) && netvsc_card.mac == netvsc_mac, "... its MAC, the host's (RNDIS's permanent address)");
+  ok(n_nvsp == 1 && nvsp_tried[0] == 0x60001 && h_mtu == 1514 && h_ndis == (6u << 16 | 30), "... NVSP 6.1 at once; NDIS's config (1514) and version 6.30");
+  ok(h_recv && h_recv_bytes == 512 * 4096, "... the receive buffer: 2 MB, a GPADL of 512 pages");
+  ok(n_rndis == 3 && h_rndis[0] == 2 && h_rndis[1] == 4 && h_rndis[2] == 5 && h_filter == (1 | 4 | 8),
+     "... RNDIS: initialized, the MAC asked, the filter set (directed, all-multicast, broadcast)");
+  /* a frame out */
+  uint8_t f[1514];
+  for (int k = 0; k < 60; k++) f[k] = (uint8_t)(k * 11);
+  ok(netvsc_card.send(f, 60) == 0 && n_hframes == 1 && h_flen[0] == 60 && !memcmp(h_frames[0], f, 60), "a frame of 60 bytes sent: the host has it whole (an RNDIS packet, by its page)");
+  for (int k = 0; k < 1514; k++) f[k] = (uint8_t)(k * 13);
+  ok(netvsc_card.send(f, 1514) == 0 && n_hframes == 2 && h_flen[1] == 1514 && !memcmp(h_frames[1], f, 1514), "... one of 1514: whole");
+  ok(netvsc_card.send(f, 1515) == -1 && netvsc_card.send(f, 13) == -1, "... 1515 and 13 bytes: refused");
+  /* frames in: three in one transfer-page packet */
+  struct hchan *c = hchan_of(14);
+  static uint8_t m0[1600], m1[1600], m2[1600];
+  uint8_t a[100], b[1000], e[1514];
+  for (int k = 0; k < 100; k++) a[k] = (uint8_t)k;
+  for (int k = 0; k < 1000; k++) b[k] = (uint8_t)(k ^ 0x5a);
+  for (int k = 0; k < 1514; k++) e[k] = (uint8_t)(k * 7);
+  uint8_t *ms[3] = { frame_msg(m0, a, 100), frame_msg(m1, b, 1000), frame_msg(m2, e, 1514) };
+  uint32_t ls[3] = { 144, 1044, 1558 };
+  int comps = comps_seen;
+  host_rndis_out(c, ms, ls, 3, 0, 0);
+  ok(netvsc_card.waiting(), "the host's packet waiting: waiting() says so");
+  n_got = 0;
+  int got = netvsc_card.poll(take_frame);
+  ok(got == 3 && n_got == 3 && got_n[0] == 100 && !memcmp(got_f[0], a, 100) && got_n[1] == 1000 && !memcmp(got_f[1], b, 1000) && got_n[2] == 1514 && !memcmp(got_f[2], e, 1514),
+     "... three frames in one transfer-page packet: polled, in order, each whole");
+  host_process(c);
+  ok(comps_seen == comps + 1 && comp_trans[comps] == xfer_trans - 1, "... and the packet completed, its transaction: the host may use the room again");
+  ok(!netvsc_card.waiting(), "... nothing waiting after");
+  /* the slots out */
+  h_hold = 1;
+  int k = 0;
+  while (k < 40 && netvsc_card.send(f, 60) == 0) k++;
+  ok(k == 32 && netvsc_counts[CARD_TXFULL] == 1, "the host completing nothing: 32 frames out, the 33rd refused (txfull)");
+  h_hold = 0; host_release();
+  netvsc_card.poll(take_frame);
+  ok(netvsc_card.send(f, 60) == 0, "... completed: a frame goes again");
+  /* promiscuous */
+  netvsc_card.promisc(1);
+  ok(h_filter == (1 | 4 | 8 | 0x20), "promiscuous (bridged): the filter adds it");
+  netvsc_card.promisc(0);
+  ok(h_filter == (1 | 4 | 8), "... and back");
+  /* the link */
+  uint8_t ind[20]; memset(ind, 0, sizeof ind);
+  p32(ind, 7); p32(ind + 4, 20); p32(ind + 8, 0x4001000c);
+  host_rndis_one(c, ind, 20);
+  netvsc_card.poll(take_frame);
+  ok(!netvsc_link() && netvsc_card.send(f, 60) == -1, "the host says the link went down: frames refused");
+  p32(ind + 8, 0x4001000b);
+  host_rndis_one(c, ind, 20);
+  netvsc_card.poll(take_frame);
+  ok(netvsc_link() && netvsc_card.send(f, 60) == 0, "... up again: they go");
+  /* a range outside the receive buffer */
+  unsigned long long bad = netvsc_counts[CARD_RXBAD];
+  comps = comps_seen;
+  uint8_t *ms1[1] = { frame_msg(m0, a, 100) }; uint32_t ls1[1] = { 144 };
+  host_rndis_out(c, ms1, ls1, 1, 0, 1);
+  n_got = 0;
+  netvsc_card.poll(take_frame);
+  host_process(c);
+  ok(n_got == 0 && netvsc_counts[CARD_RXBAD] == bad + 1 && comps_seen == comps + 1, "a range past the receive buffer: not read (rxbad), still completed");
+  char line[600];
+  ok(netvsc_card.info(line, sizeof line) > 0 && strstr(line, "card netvsc rx 3 tx "), "the card line: card netvsc rx 3 tx ...");
+  /* older hosts */
+  reset(); nreset(); host_nvsp_max = 0x50000;
+  ok(netvsc_card.init() && n_nvsp == 3 && nvsp_tried[2] == 0x50000 && h_ndis == (6u << 16 | 30), "a host of NVSP 5: 6.1 and 6 refused, 5 taken; NDIS 6.30");
+  reset(); nreset(); host_nvsp_max = 0x40000;
+  ok(netvsc_card.init() && nvsp_tried[n_nvsp - 1] == 0x40000 && h_ndis == (6u << 16 | 1), "a host of NVSP 4: NDIS 6.1");
+  reset(); nreset(); offers_on = 0;
+  ok(!netvsc_card.init() && strstr(netvsc_why, "no synthetic network adapter"), "Hyper-V offering no netvsc: no card, said why");
+  reset(); nreset(); is_hyperv = 0;
+  ok(!netvsc_card.init(), "not Hyper-V: no card");
+}
+
 int main(void) {
   char m[100];
   printf("test-vmbus: c4pc's Hyper-V side against a played Hyper-V (W9.1: hyperv.c)\n");
@@ -366,6 +596,7 @@ int main(void) {
   ok(eoms == 2 && hyperv_msg() == 0, "... taken: no EOM (none waited), and the slot is empty");
   ok(hyperv_counts[0] == 2 && hyperv_counts[1] == 3 && hyperv_counts[2] == 1 && hyperv_counts[3] == 1, "the counts: 2 posted, 3 read, 1 refused, 1 signal");
   w92();
+  w93();
   printf("test-vmbus: %d ok, %s\n", oks, fail ? "FAILED" : "passed");
   return fail ? 1 : 0;
 }

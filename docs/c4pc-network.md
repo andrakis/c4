@@ -596,7 +596,7 @@ with one MAC asking DHCP for one address.
               ---------------- the switch (net.c) -----------------
  router       10.4.0.254, 52:54:00:c4:00:fe: ARP, ping, DNS on 53 (nat.c)
               NAT: TCP, UDP, ICMP echo -> the outside address, ports 40000-59999
- the PC       e1000 (pc/e1000.c) or tulip (pc/tulip.c): DHCP's address, e.g. 10.0.2.15 under QEMU
+ the PC       e1000 (pc/e1000.c), tulip (pc/tulip.c) or netvsc (pc/netvsc.c): DHCP's address, e.g. 10.0.2.15 under QEMU
 ```
 
 **The card** (`src/c4pc/pc/e1000.c`). Intel's e1000 family, which QEMU,
@@ -617,8 +617,8 @@ c4pc: net: DHCP: 10.0.2.15/24 via 10.0.2.2, DNS 10.0.2.3, MTU 1500, lease 86400 
 **The other card** (`src/c4pc/pc/tulip.c`, since 2026-12-24): a DEC 21140
 (1011:0009) or 21143 (1011:0019), the "tulip". Hyper-V's "Legacy Network
 Adapter" on a Generation 1 machine is a 21140A, the only card Hyper-V
-offers that is not on VMBus (its "Network Adapter" is VMBus's netvsc, which
-c4pc does not drive yet); QEMU's `-device tulip` is a 21143. c4pc tries
+offers that is not on VMBus (its "Network Adapter" is VMBus's netvsc,
+below); QEMU's `-device tulip` is a 21143. c4pc tries
 the e1000 first, then the tulip. Polled the same way, through BAR0's I/O
 ports: 256 receive slots and 128 to send, each with an OWN bit (the card's
 while set), so a ring may be handed over whole; a setup frame for the
@@ -630,6 +630,28 @@ tested against a card played on Linux (`src/c4pc/test-tulip.c`):
 
 ```
 c4pc: net: tulip 1011:0009, 00:15:5d:01:02:03 (21140)
+```
+
+**Hyper-V's synthetic card** (`src/c4pc/pc/netvsc.c`, on `hyperv.c` and
+`vmbus.c`, plan-hvweb W9): what Hyper-V calls a "Network Adapter", the only
+card a Generation 2 machine has and the fast one on Generation 1 (gigabit
+and more, where the 21140 is 100 Mbit/s). It is not a PCI card but a
+channel of VMBus, Hyper-V's own bus: c4pc finds Hyper-V by CPUID, sets up
+its hypercall page and the synthetic interrupt controller (whose messages
+it polls), makes contact with VMBus (version 5.3 down to 3.0), takes the
+channel offered for netvsc's class (f8615163-df3e-46c5-913f-f2d2f965ed0e),
+opens it over two rings of 64 KB, and speaks NVSP (6.1 down to 2) and RNDIS
+inside it: a 2 MB receive buffer the host writes frames into, frames sent
+from 2 KB slots by their pages, the MAC from RNDIS, the packet filter
+(promiscuous when bridged), the link from RNDIS's status. c4pc tries it
+third, after the e1000 and the tulip; NETINFO's card line is `card netvsc
+...`. Tested against a Hyper-V played on Linux (`src/c4pc/test-vmbus.c`,
+`make test-vmbus`: the hypervisor's MSRs and hypercalls, VMBus's messages
+and rings, NVSP and RNDIS, from the same published documents); on Hyper-V
+itself by hand, on a Generation 1 machine with a "Network Adapter".
+
+```
+c4pc: net: Hyper-V's synthetic network adapter (netvsc), MAC 00:15:5d:c4:01:02, VMBus 5.2, NVSP 6.1
 ```
 
 `--no-nic` leaves the card alone; `--nic-ip A.B.C.D/N,GW,DNS` sets the

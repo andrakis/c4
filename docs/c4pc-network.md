@@ -650,6 +650,17 @@ third, after the e1000 and the tulip; NETINFO's card line is `card netvsc
 and rings, NVSP and RNDIS, from the same published documents); on Hyper-V
 itself by hand, on a Generation 1 machine with a "Network Adapter".
 
+On Hyper-V (2026-12-25, a Generation 1 machine on Windows 11's Hyper-V, 1 GB,
+the hypervisor entries): VMBus 5.3 and NVSP 6.1 agreed, the MAC Hyper-V gave.
+NAT: the PC's address from the LAN's DHCP, a ping across the LAN, a 1 MB file
+whole (its CRC), `vm forward` and hvweb's page from another PC. Bridged (the
+adapter's MAC spoofing on): the control machine's own LAN address by DHCP, a
+ping, hvweb's page at that address; the card's counts `97 frames in, 19 out; 0
+missed`. Two things found there and not by the played host: Hyper-V answers
+RNDIS only when NVSP's message is sent at its whole 40 bytes, and a frame given
+to the router in a poll may be answered at once through send, so send takes
+nothing the poll holds.
+
 ```
 c4pc: net: Hyper-V's synthetic network adapter (netvsc), MAC 00:15:5d:c4:01:02, VMBus 5.2, NVSP 6.1
 ```

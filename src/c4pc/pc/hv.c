@@ -1690,7 +1690,7 @@ static i32 command(machine *m, i32 c) {
       resume(a[0]);
       return 0;
     /* sparse images (plan-2gb A5, above xmap_rw): VM 0's alone */
-    case C_SPARSE: case C_ALLOC_ASK: case C_ALLOC_DONE: case C_SPHELD:
+    case C_SPARSE: case C_ALLOC_ASK: case C_ALLOC_DONE: case C_SPHELD: case C_SPRESET: case C_SPGEN:
       if (me) return -1;
       return sp_call(c, a);
     /* what c4pc found of the PC (pc.c: processor, memory, disks, display,

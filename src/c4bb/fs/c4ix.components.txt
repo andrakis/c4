@@ -167,8 +167,10 @@ name: netsurf
 group: desktop
 summary: NetSurf, the web browser
 description: Web pages over http and https, in a window of its own on the
- desktop: HTML and CSS, GIF, BMP and SVG images, no JavaScript.
+ desktop: HTML and CSS, GIF, BMP and SVG images, no JavaScript. curl and
+ TLS are built in; the certificates it trusts are the system's.
 port: netsurf
+depends: desktop
 
 name: btop
 group: tools

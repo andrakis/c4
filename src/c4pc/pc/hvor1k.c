@@ -64,6 +64,7 @@ static c4_jmp_buf on_exit;
 static int in_guest;                   /* exit() may jump: we are inside a slice or the boot */
 static uint64_t ninstr;
 static double clk0_us;                 /* the guest's time 0 */
+static int paused_ms;                  /* ms paused, not yet taken into clk0_us (hv.c's resume; 32 bits: the bare build's atomics) */
 static uint64_t given;                      /* timer counts given so far */
 static int adv;                        /* ... per batch, till the clock is read again */
 static i64 idle_ms;
@@ -244,6 +245,7 @@ int or1kg_boot(const or1kg_cfg *c) {
   or1k_pc = 0x100 >> 2; or1k_nextpc = or1k_pc + 1;     /* the reset vector */
   in_guest = 0;
   clk0_us = plat_now_us();
+  __atomic_store_n(&paused_ms, 0, __ATOMIC_RELEASE);
   booted = 1;
   return 0;
 }
@@ -273,8 +275,14 @@ static i64 till_tick(void) {
   return d;
 }
 
+/* A pause (hv.c C_PAUSE) is no time to it: its time 0 later by the pause,
+ * the tick timer owed nothing for it -- else, resumed, a burst of the ticks
+ * it missed, and its uptime on by the pause. Taken in by the slice, which
+ * may still be running on its processor as it is resumed */
+void or1kg_paused_ms(i64 ms) { if (ms > 0) __atomic_fetch_add(&paused_ms, (int)(ms > 0x7FFFFFFF ? 0x7FFFFFFF : ms), __ATOMIC_ACQ_REL); }
 int or1kg_slice(int ms, i64 *wake_ms) {
   if (!or1kg_on()) return STOP_HALT;
+  { int p = __atomic_exchange_n(&paused_ms, 0, __ATOMIC_ACQ_REL); if (p) clk0_us += (double)p * 1000.0; }
   in_guest = 1;
   if (c4_setjmp(on_exit)) { in_guest = 0; return STOP_HALT; }
   double end = plat_now_us() + ms * 1000.0;

@@ -1351,12 +1351,14 @@ static i32 sp_call(i32 c, i32 *a) {
   return 0;
 }
 
-/* paused guest ID running again: its clock (real time, m->wall) and its
- * nap moved on by the pause, so that the pause is no time to it */
+/* paused guest ID running again: its clock (real time, m->wall; a Linux
+ * guest's, hvor1k.c's time 0) and its nap moved on by the pause, so that
+ * the pause is no time to it */
 static void resume(int id) {
   vm *v = &vms[id];
   i64 d = plat_now_ms() - v->paused_at;
-  v->m->wall_base += d;
+  if (v->kind == K_OR1K) or1kg_paused_ms(d);
+  else v->m->wall_base += d;
   if (v->nap_until) v->nap_until += d;
   v->slept_at = 0;
   if (v->par) par_pause(v->m->smp, 0);
@@ -1536,7 +1538,11 @@ static i32 command(machine *m, i32 c) {
     }
     case C_STOP: {
       if (a[0] <= 0 || a[0] >= HV_MAX || (vms[a[0]].state != S_RUN && vms[a[0]].state != S_PAUSE)) return -1;
-      if (vms[a[0]].kind == K_OR1K) { vms[a[0]].stop_req = 1; vms[a[0]].nap_until = 0; wake(vms[a[0]].cpu); return 0; }
+      if (vms[a[0]].kind == K_OR1K) {
+        vms[a[0]].stop_req = 1; vms[a[0]].nap_until = 0;
+        if (vms[a[0]].state == S_PAUSE) resume(a[0]);   /* its stop is its next slice's */
+        wake(vms[a[0]].cpu); return 0;
+      }
       /* a sparse disk's pause over: what it held full asked for again */
       vms[a[0]].sp_pause = 0; sp_again(a[0]);
       { struct xmap *sx = sp_map(a[0]); if (sx) sx->flushing = 0; }
@@ -1864,7 +1870,11 @@ static i32 command(machine *m, i32 c) {
     /* a running guest paused: it runs no more, its clock stopped, until
      * resumed; its memory and screen are kept (not yet onto a disk) */
     case C_PAUSE: {
-      if (a[0] <= 0 || a[0] >= HV_MAX || vms[a[0]].kind == K_OR1K || !pause_run(&vms[a[0]])) return -1;
+      /* a Linux guest too (plan or1k-sparse P1): its slices, on processor 0
+       * or its own, are not run until it is resumed; its console's keys and
+       * its keyboard's queue meanwhile, a frame for it waits on the switch
+       * (dropped once its port's queue is full) */
+      if (a[0] <= 0 || a[0] >= HV_MAX || !pause_run(&vms[a[0]])) return -1;
       if (attached == a[0]) hv_attach(0);
       hv_out("c4pc: hv: vm"); outn(a[0]); hv_out(" "); hv_out(vms[a[0]].name); hv_out(" paused\n");
       return 0;

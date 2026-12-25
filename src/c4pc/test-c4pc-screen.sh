@@ -38,7 +38,7 @@ QSER_T=180 python3 src/c4pc/qser.py $W/ser.sock $W/s.txt "expect:c4ix-sh" "sleep
   "send:vm up b\\n" "expect:vm1 b: c4ix-sh" "sleep:4" \
   "cmd:hvweb screen 1" \
   "send:vm keys b echo screen-check-line\\n" "expect:vm1 b: screen-check-line" "sleep:3" \
-  "cmd:hvweb screen 1 -k" \
+  "cmd:hvweb screen 1 -k" "cmd:vm info b" "send:vm keys b echo screen-check-two\\n" "expect:vm1 b: screen-check-two" "sleep:3" "cmd:hvweb screen 1 -k" \
   "cmd:vm info control" > $W/qser.out
 st=$?
 kill $q 2> /dev/null; wait $q 2> /dev/null

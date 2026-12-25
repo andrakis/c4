@@ -177,6 +177,7 @@ time.sleep(0.5)
 a = answer_of(raw(b"GET /login HTTP/1.0\r\n\r\n"))
 check(a.startswith("HTTP/1.0 503"), "a 5th from the same address while 4 heads come: 503 (%s)" % a.split("\r\n")[0])
 for x in slow: x.close()
+time.sleep(2)                       # their closes seen (QEMU's way is slow)
 # a head that never ends: closed when its time is up, however often a byte comes
 HEAD_S = 3 if mode == "host" else 10
 d = raw(b"GET / HTTP/1.0\r\n", wait=1)
@@ -188,7 +189,7 @@ while time.time() - t0 < HEAD_S + 8:
     except socket.timeout: pass
     except OSError: shut = time.time() - t0; break
 d.close()
-check(shut is not None and shut < HEAD_S + 3, "a byte a second, the head never whole: closed after %s s (its limit %d s)" % ("%.1f" % shut if shut else "never", HEAD_S))
+check(shut is not None and HEAD_S - 1 <= shut < HEAD_S + 3, "a byte a second, the head never whole: closed after %s s (its limit %d s)" % ("%.1f" % shut if shut is not None else "never", HEAD_S))
 if mode == "host":
     # from 4 more addresses, 4 heads each: the oldest closed for the newest,
     # and 3 connections kept for whole requests

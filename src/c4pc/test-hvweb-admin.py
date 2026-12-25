@@ -119,10 +119,10 @@ if mode == "host":
 # in QEMU: the machine t1's life, through the API
 s, st, out = vm("create", "t1", "64", "0", "c4ix-text")
 check(s == 200 and st == 0 and "vm up t1" in out, "vm create t1 64 0 c4ix-text: made (%s)" % out.strip().splitlines()[-1:] )
-s, st, out = vm("list")
-check(st == 0 and re.search(r"\bt1\b", out), "vm (the list) names t1")
 s, st, out = vm("up", "t1")
 check(st == 0, "vm up t1 (%s)" % out.strip()[-80:])
+s, st, out = vm("list")
+check(st == 0 and re.search(r"\bt1\b", out), "vm (the list) names t1, once up (%s)" % out.strip().replace("\n", " | ")[-120:])
 ok_run = wait_for(lambda: '"name":"t1","state":"running"' in req("GET", "/api/machines", cookie=ck)[2], 120, "t1 running in /api/machines")
 if ok_run: ok("t1 running, as /api/machines says")
 tid = None

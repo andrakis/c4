@@ -444,8 +444,9 @@ static int screen_cmd(int id, int keep) {
         if (!(m[14] & 1) || asks >= 1000) break;
     }
     if (keep) {
-        if (tiles) printf("%s: screen %d since: %d tiles, x %d-%d, y %d-%d, %d bytes\n", me, id, tiles, box[0], box[2], box[1], box[3], bytes);
-        else printf("%s: screen %d since: 0 tiles, %d bytes\n", me, id, bytes);
+        if (tiles) printf("%s: screen %d since: %d tiles, x %d-%d, y %d-%d, %d bytes", me, id, tiles, box[0], box[2], box[1], box[3], bytes);
+        else printf("%s: screen %d since: 0 tiles, %d bytes", me, id, bytes);
+        printf(" (%dx%d%s, frame %u%s)\n", w, h, flags & 2 ? " text" : "", g32(m + 8), flags & 4 ? ", anew" : "");
         return 0;
     }
     printf("%s: screen %d: %dx%d%s, frame %u: %d tiles (solid %d, palette %d, runs %d, raw %d), %d bytes in %d asks, %d ms%s\n",

@@ -114,7 +114,7 @@ static void test_stat() {
     stat("/tmp/ut", &b);
     stat("/tmp", &d);
     stat(self, &pr);
-    printf("stat: size %d mode %o nlink %d same file %d, /tmp %o dir %d, program %o\n", a.st_size, a.st_mode, a.st_nlink,
+    printf("stat: size %d mode %o nlink %d same file %d, /tmp %o dir %d, program %o\n", (int)a.st_size, a.st_mode, a.st_nlink,
            a.st_ino == b.st_ino && a.st_dev == b.st_dev && a.st_ino != d.st_ino, d.st_mode, S_ISDIR(d.st_mode) != 0, pr.st_mode);
     m1 = a.st_mtime;
     n1 = a.st_mtim.tv_nsec;
@@ -647,7 +647,7 @@ static void test_devnull() {
     fd = open("/dev/null", O_WRONLY | O_CREAT | O_TRUNC, 420);
     w = w * 10 + write(fd, "de", 2);
     close(fd);
-    printf("/dev/null: open %d, read %d, writes %d, size %d\n", fd >= 0, r, w, stat("/dev/null", &st) == 0 ? st.st_size : -1);
+    printf("/dev/null: open %d, read %d, writes %d, size %d\n", fd >= 0, r, w, stat("/dev/null", &st) == 0 ? (int)st.st_size : -1);
 }
 
 // /proc/self/exe: the program's own path, and a vfork child execs it

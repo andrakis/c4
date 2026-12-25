@@ -133,10 +133,11 @@ b2 () {
 # linux-openrisc1000, made and up to its shell; then qser.py's STEPs.
 # The log in T.txt; its status qser.py's. VM 0's shell exits at the end:
 # C4IX shuts down and the PC powers off, so qser.py's line closes
+# HV_T: QEMU's limit, seconds (300; b6's copy of the full set wants more)
 hvrun () {
   local t=$1 e=$2 smp=$3; shift 3
   rm -f $t.*; truncate -s 512M $t.hd
-  timeout 300 "$Q" -accel kvm -cpu host -smp $smp -m 1024 -machine pc,vmport=off -display none -no-reboot \
+  timeout ${HV_T:-300} "$Q" -accel kvm -cpu host -smp $smp -m 1024 -machine pc,vmport=off -display none -no-reboot \
     -serial unix:$t.sock,server=on,wait=off \
     -drive file=$t.hd,format=raw,if=ide,index=0 -drive file=$W/or1k-cd.iso,media=cdrom,if=ide,index=2 \
     -kernel $e -append "--hv --mmu --no-store --gui 1024x768 -- --no-top" -initrd ".c4pc/kernel/c4ix32.c4r,.c4pc/disk.tar drive" 2> $t.err &
@@ -244,6 +245,9 @@ FULLCHK=("send:vm send l1 bash --version\\n" "expect:vm1 l1: GNU bash" \
   "send:vm send l1 \"echo 'end program p' >> /tmp/f.f90\"\\n" "sleep:1" \
   "send:vm send l1 \"gfortran -o /tmp/f /tmp/f.f90 && /tmp/f\"\\n" "expect:6186" \
   "send:vm send l1 nmap --version\\n" "expect:vm1 l1: Nmap version" \
+  "send:vm send l1 \"coremark 0x0 0x0 0x66 1\"\\n" "expect:crcfinal" "sleep:1" \
+  "send:vm send l1 \"dfbinfo 2>&1 | head -3\"\\n" "sleep:8" \
+  "send:vm send l1 \"links -version\"\\n" "expect:vm1 l1: Links 2.8" \
   "send:vm send l1 ls /usr/share/games/frontier\\n" "expect:vm1 l1: ls: /usr/share/games/frontier")
 fullchk () {   # E T WHERE: what FULLCHK found in T.txt
   grep -aq 'vm1 l1: GNU bash' $2.txt && ok "$1, $3: bash --version ($(grep -a -m1 'vm1 l1: GNU bash' $2.txt | sed 's/^vm1 l1: //'))" || bad "$1, $3: bash"
@@ -252,13 +256,21 @@ fullchk () {   # E T WHERE: what FULLCHK found in T.txt
   grep -aq 'vm1 l1: 6167' $2.txt && ok "$1, $3: g++ compiles a C++ program (iostream) there, which runs" || bad "$1, $3: g++"
   grep -aqE 'vm1 l1: +6186' $2.txt && ok "$1, $3: gfortran compiles a Fortran program there, which runs" || bad "$1, $3: gfortran"
   grep -aq 'vm1 l1: Nmap version' $2.txt && ok "$1, $3: nmap, a C++ program of the set, runs on its libstdc++ and libgcc_s" || bad "$1, $3: nmap --version"
+  # one iteration: too short for a score ("Errors detected" says so), but its CRCs
+  # are checked: CoreMark's own known ones for the 2K performance run
+  [ "$(grep -a -c -E 'vm1 l1: (seedcrc +: 0xe9f5|\[0\]crclist +: 0xe714|\[0\]crcmatrix +: 0x1fd7|\[0\]crcstate +: 0x8e3a)$' $2.txt)" = 4 ] &&
+    ok "$1, $3: coremark (ours, 1.01) computes CoreMark's known CRCs (list e714, matrix 1fd7, state 8e3a)" || bad "$1, $3: coremark's CRCs ($(grep -a -E 'vm1 l1: .*crc' $2.txt | tr '\n' ' '))"
+  grep -aq 'vm1 l1: .*DirectFB.*1\.7\.7' $2.txt && ok "$1, $3: dfbinfo is DirectFB 1.7.7 (ours)" || bad "$1, $3: dfbinfo ($(grep -a -m1 'vm1 l1: .*DirectFB' $2.txt))"
+  grep -aq 'vm1 l1: Links 2.8' $2.txt && ok "$1, $3: links (rebuilt against DirectFB 1.7.7) starts" || bad "$1, $3: links -version"
   grep -aq 'vm1 l1: ls: /usr/share/games/frontier: No such file' $2.txt && ok "$1, $3: no Frontier (not ours to give)" || bad "$1, $3: Frontier is there"
 }
 b6 () {
   echo "  ---   b6: the full set, packed, from the CD; then from VM 0's disk with no CD"
   [ -f $W/or1k-cd.iso ] || { bad "b6: no $W/or1k-cd.iso (b2 makes it)"; return; }
   local e=c4pc.elf t=$W/b6
-  QSER_T=900 hvrun $t $e 4 "${FULLCHK[@]}" \
+  # its full set copied to VM 0's disk (111 MB): about 4 minutes idle, far more
+  # at check-full's load of 10-15; a whole run took over 300 s at load 3
+  HV_T=2400 QSER_T=1800 hvrun $t $e 4 "${FULLCHK[@]}" \
     "cmd:mount cdrom" "cmd:mkdir /vm/images" "cmd:mkdir /vm/images/or1k" \
     "cmd:cp /mnt/cdrom/boot/or1k/vmlinux.gz /vm/images/or1k/vmlinux.gz" "cmd:cp /mnt/cdrom/boot/or1k/full.idx /vm/images/or1k/full.idx" \
     "cmd:cp /mnt/cdrom/boot/or1k/full.blob /vm/images/or1k/full.blob" "cmd:sync" \
@@ -270,7 +282,7 @@ b6 () {
   # the same disk, booted again with no CD: its copy in /vm/images/or1k
   local t2=$W/b6-disk
   rm -f $t2.*
-  timeout 600 "$Q" -accel kvm -cpu host -smp 4 -m 1024 -machine pc,vmport=off -display none -no-reboot \
+  timeout 1200 "$Q" -accel kvm -cpu host -smp 4 -m 1024 -machine pc,vmport=off -display none -no-reboot \
     -serial unix:$t2.sock,server=on,wait=off -drive file=$t.hd,format=raw,if=ide,index=0 \
     -kernel $e -append "--hv --mmu --no-store --gui 1024x768 -- --no-top" -initrd ".c4pc/kernel/c4ix32.c4r,.c4pc/disk.tar drive" 2> $t2.err &
   local q=$!

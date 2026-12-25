@@ -56,10 +56,14 @@
 #define ENABLE_FEATURE_COMPRESS_USAGE 0
 #define IF_FEATURE_COMPRESS_USAGE(...)
 #define IF_NOT_FEATURE_COMPRESS_USAGE(...) __VA_ARGS__
-#undef CONFIG_LFS
-#define ENABLE_LFS 0
-#define IF_LFS(...)
-#define IF_NOT_LFS(...) __VA_ARGS__
+#define CONFIG_LFS 1
+#define ENABLE_LFS 1
+#ifdef MAKE_SUID
+# define IF_LFS(...) __VA_ARGS__ "CONFIG_LFS"
+#else
+# define IF_LFS(...) __VA_ARGS__
+#endif
+#define IF_NOT_LFS(...)
 #undef CONFIG_TIME64
 #define ENABLE_TIME64 0
 #define IF_TIME64(...)

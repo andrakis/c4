@@ -55,7 +55,17 @@ Licences
   shareware terms; unmodified copies may be given away. prboom and
   prboom.wad: GPL.
 - "9:05" (usr/share/frotz/905.z5), by Adam Cadre: freeware.
-- toppler and Frodo: GPL. No C64 ROMs are included.
+- toppler: GPL.
+- Three programs differ from jor1k-sysroot's, because no source of the
+  shipped version survives (c4's src/c4pc/or1k/userland):
+  - DirectFB is 1.7.7 (Debian's directfb_1.7.7.orig.tar.gz), built by c4
+    in place of the shipped 1.7.6, with the same plugins; LGPL 2.1 or
+    later. links 2.8 and DirectFB-examples 1.6.0, which use it, are
+    rebuilt by c4 against it, from their own sources.
+  - coremark is 1.01 (github.com/eembc/coremark, tag v1.01), built by c4
+    in place of the shipped 1.0; EEMBC's CoreMark licence.
+  - Frodo (the C64 emulator) is left out.
+  Their sources are in https://github.com/andrakis/c4-or1k-sources.
 
 A written offer for the sources
 -------------------------------

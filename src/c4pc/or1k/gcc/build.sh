@@ -14,8 +14,10 @@
 #
 #   DL   the downloads folder (on helios ~/git/or1k-dl): the archives SHA256SUMS
 #        here names, each checked against it
-#   OUT  where root.tar.gz (what is installed, under usr/), the logs and
-#        files.txt (the installed files, with sizes) go
+#   OUT  where root.tar.gz (what is installed, under usr/), the logs,
+#        files.txt (the installed files, with sizes) and xgcc.tar.gz (the cross
+#        gcc of stage 3, with the 4.9.1 toolchain's binutils and sysroot, for
+#        building more of the guests' programs: src/c4pc/or1k/userland) go
 #
 # It builds in WORK (default a new folder under $HOME, about 4 GB), removed at
 # the end unless KEEP=1; with KEEP=1 and the same WORK a stage that finished is
@@ -157,6 +159,8 @@ step "the result"
 ( cd "$D" && find . -type f -printf '%s %p\n' | sort -k2 ) > "$OUT/files.txt"
 ( cd "$D" && find . -type l -printf 'link %p -> %l\n' | sort -k2 ) >> "$OUT/files.txt"
 tar -czf "$OUT/root.tar.gz" -C "$D" usr || die "cannot write root.tar.gz"
+tar -czf "$OUT/xgcc.tar.gz" -C "$WORK/tc" or1k-linux-musl || die "cannot write xgcc.tar.gz"
+ls -l "$OUT/xgcc.tar.gz" | awk '{ print "xgcc.tar.gz: " $5 " bytes" }' | tee -a "$OUT/steps.txt"
 grep -c . "$OUT/files.txt" | sed 's/$/ files and links/' | tee -a "$OUT/steps.txt"
 du -sh "$D" | tee -a "$OUT/steps.txt"
 step "done"

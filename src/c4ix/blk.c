@@ -425,6 +425,23 @@ int blk_stat_text(char *p) {
         n = n + bs_dec(p + n, (long long)blk_merged(2));
         p[n++] = '\n';
     }
+    // ... and its commands in flight together (NCQ): "ncq BESIDE MOST
+    // OVERLAPS ERRORS REDONE" (started beside others, the most at once,
+    // ones on a sector another in flight had: 0, the disk's queue errors,
+    // the commands done again after them)
+    if (c && (k = blk_merged(3)) >= 0) {
+        n = n + bs_put(p + n, "ncq ");
+        n = n + bs_dec(p + n, (long long)k);
+        p[n++] = ' ';
+        n = n + bs_dec(p + n, (long long)blk_merged(4));
+        p[n++] = ' ';
+        n = n + bs_dec(p + n, (long long)blk_merged(5));
+        p[n++] = ' ';
+        n = n + bs_dec(p + n, (long long)blk_merged(6));
+        p[n++] = ' ';
+        n = n + bs_dec(p + n, (long long)blk_merged(7));
+        p[n++] = '\n';
+    }
     p[n] = 0;
     return n;
 }

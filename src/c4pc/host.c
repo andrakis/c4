@@ -774,6 +774,18 @@ int main(int argc, char **argv) {
     else if (!strcmp(f, "-i")) inter = 1;
     else if (!strcmp(f, "-hz") && i + 1 < argc) mhz = atof(argv[++i]);
     else if (!strcmp(f, "--no-fpu")) nofpu = 1;
+    else if (!strcmp(f, "--blk-selftest")) {             /* dev.c's queue, several in flight, against a disk in memory: and out */
+      extern int blk_selftest(int, u32, u32 *);
+      int bad = 0; u32 o[6], t[6] = { 0 };
+      for (u32 seed = 1; seed <= 40; seed++) {
+        int b = blk_selftest(4000, seed, o);
+        if (b) printf("blk selftest: seed %u: %d problems (%u merged, %u most in flight, %u overlaps)\n", seed, b, o[1], o[3], o[4]);
+        bad += b; t[0] += o[0]; t[1] += o[1]; t[2] += o[2]; if (o[3] > t[3]) t[3] = o[3]; t[4] += o[4]; t[5] += o[5];
+      }
+      printf("blk selftest: %u commands, %u merged (%u writes), %u started beside others, %u most in flight, %u overlaps: %s\n",
+             t[0], t[1], t[2], t[5], t[3], t[4], bad ? "FAILED" : "ok");
+      return bad ? 1 : 0;
+    }
     else if (!strcmp(f, "--no-accel")) noaccel = 1;      /* cli.js's: no accelerators at all */
     else if (!strcmp(f, "--no-osaccel")) noosaccel = 1;  /* ... nor C4IX's own (accel.c) */
     else if (!strcmp(f, "--mmu")) mmu_on = 1;            /* cli.js's: fit an MMU (mmu.c) */

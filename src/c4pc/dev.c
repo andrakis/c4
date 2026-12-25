@@ -882,7 +882,7 @@ enum { BLK_COUNT = 0x540, BLK_SEL = 0x544, BLK_SECTORS = 0x548, BLK_FLAGS = 0x54
  * (blk_take). In the --hv control machine's vm mkdisk the disk's time was
  * a quarter of the writer's processor's, polled with the kernel's lock held */
 enum { BQ_FREE, BQ_QUEUED, BQ_RUN, BQ_DONE, BQ_TAKEN };
-typedef struct bq { struct bq *next, *mnext; blkdev *b; int write, state, r; u32 lba, n, addr, cap; u8 *buf; i64 t; } bq;
+typedef struct bq { struct bq *next, *mnext; blkdev *b; int write, state, r, tag; u32 lba, n, addr, cap; u8 *buf; i64 t; } bq;
 #define BLK_ASLOTS 8
 /* ---- writes merged (plan-fastdisk D5) ----
  * A write's steps are 128 KB (C4IX's SYS_STEP: a step is served whole under
@@ -903,9 +903,38 @@ u32 blk_fail_merge;                               /* pc.c --blk-fail-merge: a te
  * where the disk is slower than the writer (Hyper-V's IDE: 1.9 ms a 128 KB
  * command), and not where it is done before the next comes (QEMU) */
 u32 blk_plug_ms;
-unsigned long long blk_merges[3];
+unsigned long long blk_merges[8];
 static u8 *bq_mbuf; static u32 bq_mcap;           /* a merged command's sectors, one after another */
-static bq *bq_head, *bq_tail, *bq_run;            /* under blk_lk */
+static bq *bq_head, *bq_tail;                     /* under blk_lk */
+/* ---- several in flight (NCQ, ahci.c; plan-fastdisk) ----
+ * A device with a depth (blkdev's) over 1 and qstart has up to that many
+ * commands in flight at once (blk_ncq_most at most), each by its tag. The
+ * queue's head is started beside those running only when it is the same
+ * device's and shares no sector with any of them (bq_inflight), else it
+ * waits for them, and a command for another device waits for them all: so
+ * two commands on a sector are never in flight together, a read sees the
+ * writes queued before it, and a write is not passed by one queued after
+ * it. A FLUSH and every command that waits empty the queue first
+ * (blk_take), as before. At most one merged write is in flight (bq_mbuf's).
+ * blk_merges from 3: 3 commands started beside others, 4 the most in
+ * flight at once, 5 commands the driver found in flight together on a
+ * sector (its own look: 0), 6 the device's queue errors, 7 the commands
+ * done again after them (ahci.c) */
+static bq *bq_runs[32], *bq_mrun;                 /* in flight, by tag; the merged one among them */
+static int bq_nrun; static blkdev *bq_rdev;
+u32 blk_ncq_most = 8;                             /* pc.c --blk-ncq N (1: one at a time) */
+static int bq_depth(blkdev *b) {
+  u32 k = b->qstart && b->qpoll && b->depth > 1 ? b->depth : 1;
+  if (k > blk_ncq_most) k = blk_ncq_most ? blk_ncq_most : 1;
+  return k > 32 ? 32 : (int)k;
+}
+/* X shares a sector with a command in flight */
+static int bq_inflight(bq *x) {
+  for (int t = 0; t < 32; t++)
+    for (bq *y = bq_runs[t]; y; y = y->mnext)
+      if (y->b == x->b && y->lba < x->lba + x->n && x->lba < y->lba + y->n) return 1;
+  return 0;
+}
 volatile int blk_abusy;
 static void bq_done(bq *q, int r) {
   q->r = r; q->state = BQ_DONE;
@@ -931,7 +960,7 @@ static u32 bq_chain(bq *q, u32 most, int take) {
   bq *last = q, *prev = 0;
   for (bq *x = bq_head; x; ) {
     bq *nx = x->next;
-    int fits = x != q && x->write && x->b == q->b && x->lba == q->lba + n && n + x->n <= most;
+    int fits = x != q && x->write && x->b == q->b && x->lba == q->lba + n && n + x->n <= most && !bq_inflight(x);
     for (bq *y = bq_head; fits && y != x; y = y->next)
       if (y != q && y->b == x->b && y->lba < x->lba + x->n && x->lba < y->lba + y->n) fits = 0;
     if (fits) {
@@ -949,24 +978,28 @@ static u32 bq_chain(bq *q, u32 most, int take) {
 }
 static int bq_plugged(void) {
   bq *q = bq_head;
-  if (!blk_plug_ms || !q || !q->write || !q->b->start) return 0;
+  if (!blk_plug_ms || !q || !q->write || (!q->b->start && bq_depth(q->b) < 2)) return 0;
   u32 most = q->b->most ? q->b->most : BLK_MAX_RUN;
   if (most > blk_merge_most) most = blk_merge_most;
   return bq_chain(q, most, 0) < most && plat_now_ms() - q->t < (i64)blk_plug_ms;
 }
-/* the device's next, while it has none: started, or done there and then;
- * a write with the writes queued after it that go on from it, one command.
- * FORCE: none held back (a drain) */
+/* the device's next, while it has room: started (beside the ones in
+ * flight, where it may be), or done there and then; a write with the
+ * writes queued after it that go on from it, one command. FORCE: none held
+ * back (a drain) */
+static int bq_look(int wait);
 static void bq_kick(int force) {
-  while (!bq_run && bq_head) {
-    if (!force && bq_plugged()) break;
+  while (bq_head) {
     bq *q = bq_head;
+    if (bq_nrun && (q->b != bq_rdev || bq_nrun >= bq_depth(q->b) || bq_inflight(q))) break;
+    if (!force && bq_plugged()) break;
     if (!(bq_head = q->next)) bq_tail = 0;
     q->mnext = 0;
+    int deep = bq_depth(q->b) > 1;
     u32 n = q->n, most = q->b->most ? q->b->most : BLK_MAX_RUN;
     u8 *buf = q->buf;
     if (most > blk_merge_most) most = blk_merge_most;
-    if (q->write && q->b->start) {
+    if (q->write && (q->b->start || deep) && !bq_mrun) {
       n = bq_chain(q, most, 1);
       int k = 0;
       for (bq *x = q; x; x = x->mnext) k++;
@@ -979,23 +1012,54 @@ static void bq_kick(int force) {
         if (blk_fail_merge && blk_merges[0] == blk_fail_merge) { bq_done_all(q, -1); continue; }
       }
     }
-    if (q->b->start && !q->b->start(q->b, q->write, q->lba, n, buf)) {
+    int merged = q->mnext != 0;
+    if (deep) {
+      int t = 0;
+      while (t < 31 && bq_runs[t]) t++;
+      if (!q->b->qstart(q->b, t, q->write, q->lba, n, buf)) {
+        for (bq *x = q; x; x = x->mnext) x->state = BQ_RUN;
+        if (bq_nrun) blk_merges[3]++;
+        q->tag = t; bq_runs[t] = q; bq_rdev = q->b; bq_nrun++;
+        if (merged) bq_mrun = q;
+        if ((unsigned long long)bq_nrun > blk_merges[4]) blk_merges[4] = (unsigned)bq_nrun;
+        continue;
+      }
+      while (bq_nrun) bq_look(1);                 /* refused beside others: done alone, after them */
+    } else if (q->b->start && !q->b->start(q->b, q->write, q->lba, n, buf)) {
       for (bq *x = q; x; x = x->mnext) x->state = BQ_RUN;
-      bq_run = q;
-    } else bq_done_all(q, q->b->rw(q->b, q->write, q->lba, n, buf) ? -1 : 0);
+      q->tag = 0; bq_runs[0] = q; bq_rdev = q->b; bq_nrun = 1;
+      if (merged) bq_mrun = q;
+      if (!blk_merges[4]) blk_merges[4] = 1;
+      continue;
+    }
+    bq_done_all(q, q->b->rw(q->b, q->write, q->lba, n, buf) ? -1 : 0);
   }
-  blk_abusy = bq_run || bq_head;
+  blk_abusy = bq_nrun || bq_head;
 }
-/* the running one looked at (WAIT: until it is done): 1 if it is */
+/* the ones in flight looked at (WAIT: until one is done): 1 if any is */
 static int bq_look(int wait) {
-  if (!bq_run) return 0;
-  int r = bq_run->b->poll(bq_run->b, wait);
+  if (!bq_nrun) return 0;
+  blkdev *b = bq_rdev;
+  if (bq_depth(b) > 1) {
+    u32 bad = 0, m = b->qpoll(b, wait, &bad);
+    int got = 0;
+    for (int t = 0; t < 32; t++)
+      if ((m >> t & 1) && bq_runs[t]) {
+        bq *q = bq_runs[t];
+        bq_runs[t] = 0; bq_nrun--; got = 1;
+        if (q == bq_mrun) bq_mrun = 0;
+        bq_done_all(q, (bad >> t & 1) ? -1 : 0);
+      }
+    return got;
+  }
+  int r = b->poll(b, wait);
   if (!r) return 0;
-  bq_done_all(bq_run, r < 0 ? -1 : 0);
-  bq_run = 0;
+  bq *q = bq_runs[0];
+  bq_runs[0] = 0; bq_nrun = 0; bq_mrun = 0;
+  bq_done_all(q, r < 0 ? -1 : 0);
   return 1;
 }
-static void bq_drain(void) { for (bq_kick(1); bq_run; bq_kick(1)) bq_look(1); }
+static void bq_drain(void) { for (bq_kick(1); bq_nrun; bq_kick(1)) bq_look(1); }
 /* an engine's boundary while there are any: the device's done one taken
  * and the next started. Another processor with the lock: next time */
 void blk_apump(void) {
@@ -1005,6 +1069,127 @@ void blk_apump(void) {
   blk_drop();
 }
 void dev_blk_hold(int on) { if (on) blk_take(); else blk_drop(); }
+
+/* ---- the queue's own test (c4pc-host --blk-selftest; test-c4pc-ncq) ----
+ * A disk in memory that keeps up to 8 commands in flight and ends them in
+ * an order of its own (a random one), each one's sectors moved when it
+ * ends, and that counts for itself the commands it is given that share a
+ * sector with one in flight. OPS commands, reads and writes on a few
+ * hundred sectors so that they meet, some going on from the last write so
+ * that they merge, queued as a machine's are, pumped or left queued, and
+ * now and then all waited for (a FLUSH's drain). Each read's sectors are
+ * checked against the disk as the commands queued before it left it, the
+ * disk in the end against them all; the commands on sectors 400-407 fail
+ * (the disk's), and none other comes near them. OUT: commands, merged
+ * commands, the writes in them, the most in flight, overlaps, commands
+ * started beside others. The problems found: 0 */
+typedef struct { blkdev b; int on[32], w[32]; u32 lba[32], n[32]; u8 *buf[32]; u32 seed, overlaps, most; u8 *sect; } st_disk;
+enum { ST_DEPTH = 8, ST_SECTS = 512, ST_BAD = 400, ST_NQ = 24, ST_RUN = 64 };
+static u32 st_rand(st_disk *s) { s->seed = s->seed * 1103515245u + 12345u; return s->seed >> 8; }
+static int st_bad(u32 lba, u32 n) { return lba < ST_BAD + 8 && ST_BAD < lba + n; }
+static void st_move(st_disk *s, int w, u32 lba, u32 n, u8 *buf) {
+  if (w) memcpy(s->sect + lba * 512, buf, n * 512); else memcpy(buf, s->sect + lba * 512, n * 512);
+}
+static int st_qstart(blkdev *b, int tag, int write, u32 lba, u32 n, u8 *buf) {
+  st_disk *s = (st_disk *)b;
+  if (tag < 0 || tag >= ST_DEPTH || s->on[tag] || !n || lba + n > ST_SECTS) return -1;
+  u32 k = 1;
+  for (int t = 0; t < ST_DEPTH; t++)
+    if (s->on[t]) { k++; if (s->lba[t] < lba + n && lba < s->lba[t] + s->n[t]) s->overlaps++; }
+  if (k > s->most) s->most = k;
+  s->on[tag] = 1; s->w[tag] = write; s->lba[tag] = lba; s->n[tag] = n; s->buf[tag] = buf;
+  return 0;
+}
+static u32 st_qpoll(blkdev *b, int wait, u32 *failed) {
+  st_disk *s = (st_disk *)b;
+  u32 m = 0, any = 0;
+  *failed = 0;
+  for (int t = 0; t < ST_DEPTH; t++) any |= (u32)s->on[t];
+  while (any && !m) {
+    for (int t = 0; t < ST_DEPTH; t++)
+      if (s->on[t] && (st_rand(s) & 3) == 0) {
+        s->on[t] = 0; m |= 1u << t;
+        if (st_bad(s->lba[t], s->n[t])) *failed |= 1u << t;
+        else st_move(s, s->w[t], s->lba[t], s->n[t], s->buf[t]);
+      }
+    if (!wait) break;
+  }
+  return m;
+}
+static int st_rw(blkdev *b, int write, u32 lba, u32 n, u8 *buf) {
+  st_disk *s = (st_disk *)b;
+  if (lba + n > ST_SECTS || st_bad(lba, n)) return -1;
+  st_move(s, write, lba, n, buf);
+  return 0;
+}
+int blk_selftest(int ops, u32 seed, u32 out[6]) {
+  st_disk *s = xmalloc(sizeof *s);
+  bq *q = xmalloc(ST_NQ * sizeof(bq));
+  u8 *want = xmalloc(ST_SECTS * 512), *exp = xmalloc(ST_NQ * ST_RUN * 512);
+  int doomed[ST_NQ], bad = 0;
+  memset(s, 0, sizeof *s); memset(q, 0, ST_NQ * sizeof(bq)); memset(want, 0, ST_SECTS * 512);
+  s->sect = xmalloc(ST_SECTS * 512); memset(s->sect, 0, ST_SECTS * 512);
+  s->seed = seed;
+  s->b.sectors = ST_SECTS; s->b.depth = ST_DEPTH; s->b.most = 128;
+  s->b.rw = st_rw; s->b.qstart = st_qstart; s->b.qpoll = st_qpoll;
+  for (int k = 0; k < ST_NQ; k++) { q[k].buf = xmalloc(ST_RUN * 512); q[k].cap = ST_RUN * 512; }
+  unsigned long long m0 = blk_merges[0], m1 = blk_merges[1], m3 = blk_merges[3];
+  u32 plug = blk_plug_ms, failm = blk_fail_merge, most4 = (u32)blk_merges[4], last = 0;
+  blk_plug_ms = 0; blk_fail_merge = 0; blk_merges[4] = 0;
+  blk_lock();
+  for (int i = 0; i <= ops; i++) {
+    /* the slots done looked at, and a free one (none: one waited for) */
+    int f = -1;
+    for (;;) {
+      for (int k = 0; k < ST_NQ; k++)
+        if (q[k].state == BQ_DONE) {
+          if (doomed[k] != (q[k].r != 0)) bad++;
+          else if (!q[k].write && !doomed[k] && memcmp(q[k].buf, exp + k * ST_RUN * 512, q[k].n * 512)) bad++;
+          q[k].state = BQ_FREE;
+        }
+      if (i == ops) break;
+      for (int k = 0; k < ST_NQ && f < 0; k++) if (q[k].state == BQ_FREE) f = k;
+      if (f >= 0) break;
+      bq_kick(1); bq_look(1);
+    }
+    if (i == ops) break;
+    bq *x = &q[f];
+    u32 r = st_rand(s), n, lba;
+    int write = (r & 3) != 0;
+    if ((r >> 2) % 40 == 0) { lba = ST_BAD; n = 8; }
+    else {
+      n = 1 + st_rand(s) % ST_RUN;
+      lba = ((r >> 8) & 1) && write && last + n <= 384 ? last : st_rand(s) % (384 - n);
+    }
+    if (write && lba != ST_BAD) last = lba + n;
+    if (write) for (u32 j = 0; j < n * 512; j += 4) { u32 v = (u32)i * 2654435761u ^ (lba * 512 + j); memcpy(x->buf + j, &v, 4); }
+    doomed[f] = st_bad(lba, n);
+    if (write && !doomed[f]) memcpy(want + lba * 512, x->buf, n * 512);
+    if (!write) memcpy(exp + f * ST_RUN * 512, want + lba * 512, n * 512);
+    x->b = &s->b; x->write = write; x->lba = lba; x->n = n; x->next = 0; x->mnext = 0; x->r = 0; x->t = 0;
+    x->state = BQ_QUEUED;
+    if (bq_tail) bq_tail->next = x; else bq_head = x;
+    bq_tail = x;
+    if (st_rand(s) % 5) { bq_look(0); bq_kick(0); }
+    if (st_rand(s) % 40 == 0) bq_drain();
+  }
+  bq_drain();
+  for (int k = 0; k < ST_NQ; k++)
+    if (q[k].state == BQ_DONE) {
+      if (doomed[k] != (q[k].r != 0)) bad++;
+      else if (!q[k].write && !doomed[k] && memcmp(q[k].buf, exp + k * ST_RUN * 512, q[k].n * 512)) bad++;
+      q[k].state = BQ_FREE;
+    } else if (q[k].state != BQ_FREE) bad++;
+  if (memcmp(s->sect, want, ST_SECTS * 512)) bad++;
+  blk_drop();
+  out[0] = (u32)ops; out[1] = (u32)(blk_merges[0] - m0); out[2] = (u32)(blk_merges[1] - m1);
+  out[3] = s->most; out[4] = s->overlaps; out[5] = (u32)(blk_merges[3] - m3);
+  if (s->overlaps) bad++;
+  blk_plug_ms = plug; blk_fail_merge = failm; blk_merges[4] = most4;
+  for (int k = 0; k < ST_NQ; k++) xfree(q[k].buf);
+  xfree(q); xfree(want); xfree(exp); xfree(s->sect); xfree(s);
+  return bad;
+}
 /* BLK_CMD 0x100 on: the command into its slot, and queued */
 static void bq_start(machine *m, blkdev *b, int v) {
   machine *d = m->dv;
@@ -1102,8 +1287,9 @@ void blk_write32(machine *m, u32 a, i32 v) {
     default: return;
   }
   if (v >= 6 && v <= 8) { bq_status(m, v != 6, v == 8); return; }
-  /* 10: the merged writes' counts (BLK_NSECT 0, 1, 2: above), 31 bits */
-  if (v == 10) { u32 w = d->blk_nsect; d->blk_result = w < 3 ? (i32)(blk_merges[w] & 0x7FFFFFFF) : -1; return; }
+  /* 10: the merged writes' counts (BLK_NSECT 0, 1, 2: above), and those of
+   * commands in flight together (3 to 7: NCQ's, above), 31 bits */
+  if (v == 10) { u32 w = d->blk_nsect; d->blk_result = w < 8 ? (i32)(blk_merges[w] & 0x7FFFFFFF) : -1; return; }
   blkdev *b = d->blk_sel >= 0 && d->blk_sel < d->nblk ? d->blk[d->blk_sel] : 0;
   d->blk_result = -1;
   if (!b) return;

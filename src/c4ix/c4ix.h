@@ -924,7 +924,7 @@ char *blk_name(int dev, char *out);   // hd0, hd0p1
 char *blk_nm(int dev);                // ... in a buffer of its own
 // /proc/diskstats' text into P, BLK_STAT_MAX bytes at most: a disk a line,
 // "hd0 READS SECTORS WRITES SECTORS", the commands each way since boot
-enum { BLK_STAT_MAX = 8 * 100 + 100 };
+enum { BLK_STAT_MAX = 8 * 100 + 200 };
 int  blk_stat_text(char *p);
 int  blk_parse(char *name);           // hd0, hd0p1: the number, or -1
 void blk_banner();

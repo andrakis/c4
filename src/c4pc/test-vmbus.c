@@ -29,7 +29,11 @@
  * properties (the most a transfer); the LUNs asked what they are: a disk, a
  * DVD drive, a disk of 4 KB sectors refused, none; a UNIT ATTENTION asked
  * again; sectors written and read in commands of the host's most; the
- * disk's end; SYNCHRONIZE CACHE; a disc's blocks. */
+ * disk's end; SYNCHRONIZE CACHE; a disc's blocks.
+ *
+ * W10.5: the synthetic keyboard. Its protocol asked (1.0) and answered, or
+ * refused, or not answered; keystrokes made the 8042's bytes: a press and a
+ * release, E0's and E1's; a character (unicode) not a key. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -133,6 +137,8 @@ static struct hgpadl gp[16]; static int ngp;
 struct hchan { uint32_t relid, conn; uint8_t *out, *in; uint32_t out_size, in_size; uint8_t user[120]; int open; };
 static struct hchan hc[8]; static int nhc;
 static int offers_on = 1;
+static int kbd_offer;                    /* W10.5's: the synthetic keyboard offered too */
+static const uint8_t KBDCLASS[16] = { 0x6d, 0xad, 0x12, 0xf9, 0x17, 0x2b, 0xea, 0x48, 0xbd, 0x65, 0xf9, 0x27, 0xa6, 0x1c, 0x76, 0x84 };
 static void host_msg(uint32_t type, const uint8_t *body, int len) {
   uint8_t m[240];
   memset(m, 0, sizeof m);
@@ -166,6 +172,7 @@ void host_vmbus(uint32_t conn, const uint8_t *m, uint32_t len) {
       host_offer(NETVSC, 14, 0x100e, 1);
       host_offer(STORVSC, 15, 0x100f, 1);
       host_offer(NETVSC, 16, 0x1010, 1);
+      if (kbd_offer) host_offer(KBDCLASS, 17, 0x1011, 1);
     }
     host_msg(CM_ALLOFFERS, (const uint8_t *)"", 0);
   } else if (t == CM_GPADL_HEADER) {
@@ -458,12 +465,16 @@ static void host_process(struct hchan *c) {
 }
 static int host_auto;                    /* W9.3's: the host reads its ring when told */
 static int s_auto;                       /* W10.4's: the storvsc host reads its ring when told */
+static int k_auto;                       /* W10.5's: the keyboard's host */
+static void host_kbd(struct hchan *c);
 static void host_vstor(struct hchan *c);
 void host_signal(uint32_t conn) {
   struct hchan *c = hchan_of(14);
   if (host_auto && conn == 0x100e && c && c->open) host_process(c);
   struct hchan *s = hchan_of(15);
   if (s_auto && conn == 0x100f && s && s->open) host_vstor(s);
+  struct hchan *k = hchan_of(17);
+  if (k_auto && conn == 0x1011 && k && k->open) host_kbd(k);
 }
 static void host_release(void) {
   struct hchan *c = hchan_of(14);
@@ -481,7 +492,7 @@ static void take_frame(const u8 *f, u32 n) { if (n_got < 8 && n <= 1600) { memcp
 /* the router's way: a frame answered from inside the poll (ARP, DHCP) */
 static int answered_in_poll;
 static void answer_frame(const u8 *f, u32 n) { take_frame(f, n); if (netvsc_card.send(f, n) == 0) answered_in_poll++; }
-int host_auto_off(void) { s_auto = 0; return host_auto = 0; }
+int host_auto_off(void) { s_auto = k_auto = 0; return host_auto = 0; }
 static void nreset(void) {
   netvsc_forget(); vreset(); host_auto = 1;
   host_nvsp_max = 0x60001; n_nvsp = 0; short_nvsp = 0; h_mtu = h_ndis = h_filter = 0; n_rndis = 0; n_hframes = 0; h_hold = n_held = 0; comps_seen = 0; n_got = 0;
@@ -710,6 +721,70 @@ static void w104(void) {
   ok(storvsc_init(s_say) == 0, "not Hyper-V: nothing");
 }
 
+/* ---- the played host's synthetic keyboard (W10.5) ---- */
+extern int hvkbd_init(void), hvkbd_poll(void), hvkbd_on;
+extern const char *hvkbd_why;
+extern void (*hvkbd_sink)(u8);
+extern unsigned long long hvkbd_keys;
+void hvkbd_forget(void);
+static int k_refuse, k_mute, k_reqs, k_reqflags; static uint32_t k_reqver;
+static uint8_t k_got[64]; static int n_kgot;
+static void k_take(u8 sc) { if (n_kgot < 64) k_got[n_kgot++] = sc; }
+static void host_kbd(struct hchan *c) {
+  uint8_t buf[512]; uint64_t tr; int n;
+  while ((n = host_read(c, buf, &tr)) > 0) {
+    uint32_t off = (buf[2] | buf[3] << 8) * 8;
+    if (g32(buf + off) != 1) continue;
+    k_reqs++; k_reqver = g32(buf + off + 4); k_reqflags = buf[6] | buf[7] << 8;
+    if (k_mute) continue;
+    uint8_t r[8];
+    p32(r, 2); p32(r + 4, k_refuse ? 0 : 1);
+    host_write2(c, VMPKT_INBAND, 0, 0, 0, r, 8);
+  }
+}
+/* a keystroke from the host: CODE, INFO (1 unicode, 2 break, 4 E0, 8 E1) */
+static void k_key(struct hchan *c, uint32_t code, uint32_t info) {
+  uint8_t m[12];
+  memset(m, 0, sizeof m);
+  p32(m, 3); m[4] = (uint8_t)code; m[5] = (uint8_t)(code >> 8); p32(m + 8, info);
+  host_write2(c, VMPKT_INBAND, 0, 0, 0, m, 12);
+}
+static void kreset(void) {
+  hvkbd_forget(); vreset(); k_auto = 1; k_refuse = k_mute = 0; k_reqs = k_reqflags = 0; k_reqver = 0; n_kgot = 0;
+  kbd_offer = 1; hvkbd_sink = k_take;
+}
+static void w105(void) {
+  printf("test-vmbus: W10.5, the synthetic keyboard (hvkbd.c)\n");
+  reset(); kreset();
+  { int r = hvkbd_init();
+    ok(r == 1 && hvkbd_on && strstr(hvkbd_why, "synthetic keyboard (hvkbd), version 1.0"), hvkbd_why); }
+  ok(k_reqs == 1 && k_reqver == 0x00010000 && (k_reqflags & 1), "... its protocol asked once: version 1.0, a completion asked for");
+  struct hchan *c = hchan_of(17);
+  n_kgot = 0;
+  k_key(c, 0x1e, 0); k_key(c, 0x1e, 2);
+  ok(hvkbd_poll() == 2 && n_kgot == 2 && k_got[0] == 0x1e && k_got[1] == 0x9e, "A pressed and let go: 1e, 9e (set 1, 0x80 a release)");
+  n_kgot = 0;
+  k_key(c, 0x4d, 4); k_key(c, 0x4d, 4 | 2);
+  ok(hvkbd_poll() == 2 && n_kgot == 4 && k_got[0] == 0xe0 && k_got[1] == 0x4d && k_got[2] == 0xe0 && k_got[3] == 0xcd, "the right arrow (E0's): e0 4d, e0 cd");
+  n_kgot = 0;
+  k_key(c, 0x1d, 8);
+  ok(hvkbd_poll() == 1 && n_kgot == 2 && k_got[0] == 0xe1 && k_got[1] == 0x1d, "Pause's first (E1's): e1 1d");
+  n_kgot = 0;
+  k_key(c, 'x', 1); k_key(c, 0x1c, 0);
+  ok(hvkbd_poll() == 2 && n_kgot == 1 && k_got[0] == 0x1c, "a character (unicode) not taken for a key; Enter after it: 1c");
+  ok(hvkbd_keys == 6, "... six keystrokes counted");
+  ok(hvkbd_poll() == 0, "nothing waiting: nothing taken");
+  reset(); kreset(); k_refuse = 1;
+  ok(hvkbd_init() == -1 && !hvkbd_on && strstr(hvkbd_why, "refused"), "the host refusing version 1.0: no keyboard, said why");
+  reset(); kreset(); k_mute = 1;
+  ok(hvkbd_init() == -1 && strstr(hvkbd_why, "no answer"), "the host never answering: no keyboard, said why");
+  reset(); kreset(); kbd_offer = 0;
+  ok(hvkbd_init() == 0 && strstr(hvkbd_why, "no synthetic keyboard"), "Hyper-V offering no keyboard: none, said why");
+  reset(); kreset(); is_hyperv = 0;
+  ok(hvkbd_init() == 0, "not Hyper-V: none");
+  kbd_offer = 0;
+}
+
 int main(void) {
   char m[100];
   printf("test-vmbus: c4pc's Hyper-V side against a played Hyper-V (W9.1: hyperv.c)\n");
@@ -755,6 +830,7 @@ int main(void) {
   w92();
   w93();
   w104();
+  w105();
   printf("test-vmbus: %d ok, %s\n", oks, fail ? "FAILED" : "passed");
   return fail ? 1 : 0;
 }

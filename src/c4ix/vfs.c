@@ -1594,10 +1594,10 @@ static int vfs_span_read(struct vnode *vn, char *buf, int pos, int len) {
 // taken as what did come, or as empty, the next write would have put on
 // the disk in place of the rest.
 int vfs_fill(struct vnode *vn) {
-    if (vn->e2) wb_flush_vn(vn);     // what waits to be written (write-behind), on the disk first
     int fd, n, size, got;
     char *nd;
     if (!vn || !vn->lazy) return 1;
+    if (vn->e2) wb_flush_vn(vn);     // what waits to be written (write-behind), on the disk first
     size = vn->size;
     if (vn->e2 && vn->e2size > size) return 0;    // more than a word's worth: never in RAM whole
     if (!(nd = vfs_malloc(size + 1))) return 0;
@@ -3624,8 +3624,14 @@ void vfs_commit_file(struct file *f) {
 // at the close, sync, or the 5 s; a run written for room or for a reader
 // leaves it to them (wb_owed). Writes of VFS_WB or more, and a write's
 // steps (ext2_awrite), go to the disk as they did, this file's run first.
-// A run is not made for a write the disk has no room for (ext2_room: the
-// write says so, not a flush later), nor when memory is short. VFS_NWB
+// A held write's blocks are the run's before the write returns: each run
+// counts the blocks its bytes may need made (wb_need: those the disk does
+// not have, a hole inside the file as much as past its end, ext2_hole_run;
+// with room for indirect blocks, wb_res), and balloc and ext2_room leave
+// what the runs count to them (vfs_wb_held). A write the free blocks less
+// that cannot cover is not held: it goes through as before, and a full
+// disk is its own ENOSPC, not a later write-out's kprintf. Nor is a write
+// held when memory is short. VFS_NWB
 // runs for the machine, the least recently used written out for a new
 // one; each known by its disk and inode, not its vnode: two names of one
 // file listed from the disk are two vnodes (e2_dirlist), and a read by
@@ -3636,8 +3642,51 @@ static struct e2fs *wb_fs[VFS_NWB];      // the run's disk and inode
 static int wb_eino[VFS_NWB];
 static int wb_ino[VFS_NWB], wb_pos[VFS_NWB], wb_len[VFS_NWB], wb_use[VFS_NWB];
 static char *wb_buf[VFS_NWB];
+static int wb_need[VFS_NWB];             // the data blocks the run's bytes may need made
 static int wb_clock, wb_owed, wb_writing = 0 - 1;
 int vfs_wb_due;                 // the ms by which what waits must be on the disk; 0: nothing waits
+// what a run of NEED data blocks keeps back: those, and its indirect
+// blocks, generously (one a block's worth of block numbers, and three)
+static int wb_res(struct e2fs *fs, int need) {
+    int st[6];
+    if (need <= 0) return 0;
+    ext2_statfs(fs, st);
+    return need + need / (st[0] / 4) + 3;
+}
+// the blocks the runs on FS keep back, all but the one being written
+// out (it is making them now): ext2.c's balloc and ext2_room leave them
+int vfs_wb_held(struct e2fs *fs) {
+    int i, n;
+    n = 0;
+    for (i = 0; i < VFS_NWB; i++)
+        if (wb_vn[i] && wb_fs[i] == fs && i != wb_writing) n = n + wb_res(fs, wb_need[i]);
+    return n;
+}
+// the data blocks LEN bytes at P of VN's file may need made: those of
+// its blocks the disk does not have. -1 where the disk cannot say
+static int wb_blocks(struct vnode *vn, int p, int len) {
+    int st[6], bs, l, b1, h, n;
+    ext2_statfs(vn->e2, st);
+    bs = st[0];
+    l = p / bs;
+    b1 = (p + len - 1) / bs;
+    n = 0;
+    while (l <= b1) {
+        h = ext2_hole_run(vn->e2, vn->e2ino, l, b1 - l + 1);
+        if (h < 0) return 0 - 1;
+        if (h > 0) { n = n + h; l = l + h; } else l = l + 1;
+    }
+    return n;
+}
+// could a run on VN's disk keep back NEED data blocks, the run I (-1:
+// none) not counted as it is now: 1 or 0
+static int wb_fits(struct vnode *vn, int i, int need) {
+    int st[6], held;
+    ext2_statfs(vn->e2, st);
+    held = vfs_wb_held(vn->e2);
+    if (i >= 0 && wb_vn[i]) held = held - wb_res(vn->e2, wb_need[i]);
+    return held + wb_res(vn->e2, need) <= st[2];
+}
 static int wb_slot(struct vnode *vn) {
     int i;
     for (i = 0; i < VFS_NWB; i++) if (wb_vn[i] && wb_fs[i] == vn->e2 && wb_eino[i] == vn->e2ino) return i;
@@ -3648,12 +3697,16 @@ static int wb_out(int i) {
     int n, len, had;
     had = wb_vn[i] != 0;
     len = wb_len[i];
-    wb_vn[i] = 0;
-    wb_len[i] = 0;
-    if (!had || len <= 0) return 0;
+    if (i == wb_writing) return 0;                  // (being written: never twice)
+    if (!had || len <= 0) { wb_vn[i] = 0; wb_len[i] = 0; wb_need[i] = 0; return 0; }
+    // the run still counted while it writes, but by nobody else's balloc:
+    // wb_writing leaves it out of vfs_wb_held, so its blocks are its own
     wb_writing = i;
     n = ext2_pwrite(wb_fs[i], wb_eino[i], wb_buf[i], wb_pos[i], len);
     wb_writing = 0 - 1;
+    wb_vn[i] = 0;
+    wb_len[i] = 0;
+    wb_need[i] = 0;
     wb_owed = 1;
     if (n != len) { kprintf("c4ix: a file's delayed write failed (inode %d)\n", wb_eino[i]); return 0 - 1; }
     return 0;
@@ -3695,13 +3748,16 @@ void vfs_wb_tick() {
 // LEN bytes of BUF at POS of VN held in a run: 1 held, 0 not (written as
 // before), -1 where this file's run could not be written out for it
 static int wb_put(struct vnode *vn, c4off pos, char *buf, int len) {
-    int i, w, p, e;
+    int i, w, p, k;
     if (ext2_awrite || len <= 0 || len >= VFS_WB || !C4OFF_SMALL(pos) || C4OFF_LO(pos) > 0x7FFFFFFF - VFS_WB) return 0;
     p = C4OFF_LO(pos);
-    e = C4OFF_SMALL(vn->e2size) ? C4OFF_LO(vn->e2size) : 0x7FFFFFFF;
-    if (p + len > e && !ext2_room(vn->e2, vn->e2ino, p + len)) return 0;
     i = wb_slot(vn);
     if (i >= 0 && p >= wb_pos[i] && p <= wb_pos[i] + wb_len[i] && p + len - wb_pos[i] <= VFS_WB) {
+        // the blocks it may need, from the disk: those under the run's
+        // bytes are counted again (the run's count already has them), more
+        // than it needs, never less
+        if ((k = wb_blocks(vn, p, len)) < 0 || !wb_fits(vn, i, wb_need[i] + k)) return 0;
+        wb_need[i] = wb_need[i] + k;
         memcpy(wb_buf[i] + (p - wb_pos[i]), buf, len);
         if (p + len - wb_pos[i] > wb_len[i]) wb_len[i] = p + len - wb_pos[i];
     } else {
@@ -3713,8 +3769,11 @@ static int wb_put(struct vnode *vn, c4off pos, char *buf, int len) {
             if (wb_use[i] < wb_use[w]) w = i;
         }
         if (wb_vn[w]) wb_out(w);
+        // the file's own run out first (above), so the disk says it all
+        if ((k = wb_blocks(vn, p, len)) < 0 || !wb_fits(vn, 0 - 1, k)) return 0;
         if (!wb_buf[w] && !(wb_buf[w] = vfs_malloc(VFS_WB))) return 0;
         memcpy(wb_buf[w], buf, len);
+        wb_need[w] = k;
         wb_vn[w] = vn;
         wb_ino[w] = vn->ino;
         wb_fs[w] = vn->e2;

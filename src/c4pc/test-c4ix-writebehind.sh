@@ -20,6 +20,11 @@
 #          file still open: SYS_FHOLE says the block is there, not a
 #          hole, and SYS_FALLOC of it and the next finds both (wbhole,
 #          built here at both words; plan-2gb A5's calls). No cut.
+#   full   the disk filled by a file written 64 KB at a time (held back
+#          while there is room), then 4 KB into the hole of /s, inside its
+#          size: the write needs blocks the disk has not got, so write()
+#          says no (-1: libc's ENOSPC), where it was held and its bytes
+#          dropped at the write-out; and no held write fails later. No cut.
 #
 # For idle and close the copy is read back from the disk image (debugfs)
 # and its crc32 is the original's. Run by test-c4pc.sh, or alone (make test-c4ix-writebehind).
@@ -75,7 +80,10 @@ cut () {   # cut BITS CASE: the session, the power cut, the file read back
   fi
   pid=$!
   exec 3> $W/in
-  if [ $c = hole ]; then
+  if [ $c = full ]; then
+    name= mark="== fulled"
+    printf '%s\n' "mount hd0 /mnt/a" "/mnt/a/h$bits.c4r fill /mnt/a/full" "/mnt/a/h$bits.c4r /mnt/a/s 512 w" "sync" "echo == fulled" >&3
+  elif [ $c = hole ]; then
     name= mark="== holed"
     printf '%s\n' "mount hd0 /mnt/a" "/mnt/a/h$bits.c4r /mnt/a/s 512" "echo == holed" >&3
   elif [ $c = link ]; then
@@ -94,6 +102,15 @@ cut () {   # cut BITS CASE: the session, the power cut, the file read back
   exec 3>&-
   rm -f $W/in
   if ! grep -aq "^$mark" $o; then bad "$b the session never said '$mark'"; tail -5 $o; return; fi
+  if [ $c = full ]; then
+    local fb=$(sed -n "1,/^$mark\$/p" $o | tr -d '\r' | grep -aE '^(filled|fill end|write|close) ' | tr '\n' '|')
+    if grep -aq "delayed write failed" $o; then bad "$b a held write was dropped: '$(grep -a "delayed write failed" $o | head -1)'"
+    else case "$fb" in
+      filled\ [1-9]*\|fill\ end\ -1\|close\ 0\|write\ -1\|close\ 0\|) ok "$b a full disk: the write into a hole says no, nothing held is dropped ($fb)" ;;
+      *) bad "$b wbhole on a full disk gave '$fb' (want filled N|fill end -1|close 0|write -1|close 0|)" ;;
+    esac; fi
+    rm -f $W/disk.img; return
+  fi
   if [ $c = hole ]; then
     local hb=$(sed -n "1,/^$mark\$/p" $o | tr -d '\r' | grep -aE '^(before|after|falloc) ' | tr '\n' '|')
     case "$hb" in
@@ -115,7 +132,7 @@ cut () {   # cut BITS CASE: the session, the power cut, the file read back
     bad "$b /$name after the cut: $( [ -f $W/$name ] && crc $W/$name || echo none), want $WANT"
   rm -f $W/disk.img $W/$name
 }
-for c in idle close link hole; do
+for c in idle close link hole full; do
   if [ -f $IMAGES/c4ix32.c4r ]; then cut 32 $c; else echo "  skip  32-bit (no $IMAGES/c4ix32.c4r)"; fi
   if [ -x ./c4pc-host64w ] && [ -f $D64/c4ix.c4r ]; then cut 64 $c; else echo "  skip  64-bit (no c4pc-host64w or $D64)"; fi
 done

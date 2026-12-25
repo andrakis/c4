@@ -35,3 +35,6 @@ ISO 96142b66): the 200 GB image cost VM 0 8 KB; the guest's install 281
 MB of it (64 KB pieces; mkfs's zeroed inode tables nothing); VM 0 full at
 588 MB of image, the guest paused; resumed, its 384 MB file whole (six
 times its 64 MB, cmp), 726 MB in all; e2fsck clean on both.
+T6 again on the reviewed A5 (c4pc-2gb-a5 813d5144, ISO 767e7cd3), the
+same: 281 MB for the install, full at 588, resumed, 726 MB in all, the file
+whole, e2fsck clean on both.

@@ -1135,6 +1135,8 @@ int ext2_grow(struct e2fs *fs, int ino, c4off size) {
     if (fs->ro || size < 0) return 0 - 1;
     if (iget(fs, ino, ib) < 0) return 0 - 1;
     if (size <= i_fsize(ib)) return 0;
+    // no longer than its blocks can map: EFBIG
+    if ((size + fs->bsize - 1) / fs->bsize > e2_maxblk(fs)) return 0 - 27;
 #ifdef C4IX_LFS
     wr32(ib + 4, (int)(size & 0xFFFFFFFFll));
     wr32(ib + 108, (int)(size >> 32));
@@ -1196,14 +1198,31 @@ int ext2_hole_run(struct e2fs *fs, int ino, int lbn, int max) {
 // there now (N), or -1, or -28 (ENOSPC) when the disk filled first
 int ext2_falloc(struct e2fs *fs, int ino, int lbn, int n) {
     char ib[256];
+    char *z;
     c4off nb;
-    int k;
+    int k, b, nf, i, fresh[64];
     if (fs->ro || lbn < 0 || n < 1) return 0 - 1;
     if (iget(fs, ino, ib) < 0) return 0 - 1;
     nb = (i_fsize(ib) + fs->bsize - 1) / fs->bsize;
     if ((c4off)lbn + n > nb) return 0 - 1;
-    k = 0;
-    while (k < n && bmap(fs, ino, ib, lbn + k, 1)) ++k;
+    if (n > 64) return 0 - 1;                   // (the hypervisor's piece: 64 at 1 KB blocks, 16 at 4 KB)
+    k = 0; nf = 0;
+    while (k < n) {
+        if (!(b = bmap(fs, ino, ib, lbn + k, 0))) {
+            if (!(b = bmap(fs, ino, ib, lbn + k, 1))) break;
+            fresh[nf] = b; ++nf;
+        }
+        ++k;
+    }
+    // the disk filled part-way: what this call made is zeroed on the disk
+    // (not in the cache, which never has them), so none of it shows what
+    // the blocks held before if the caller never writes them
+    if (k < n && nf && (z = vfs_malloc(fs->bsize))) {
+        memset(z, 0, fs->bsize);
+        i = 0;
+        while (i < nf) { blk_write(fs->dev, fresh[i] * fs->spb, fs->spb, z); ++i; }
+        free(z);
+    }
     if (iput(fs, ino, ib) < 0) return 0 - 1;
     return k < n ? 0 - 28 : n;
 }

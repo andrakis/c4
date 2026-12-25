@@ -3532,8 +3532,9 @@ int vfs_falloc(struct vnode *vn, int first, int n) {
     int r;
     if (!vn || vn->type != VN_RAMFILE || !vn->e2 || !vn->lazy || vn->mmaps) return 0 - 1;
     sched_lock();
+    // not committed here: vm's helper syncs once the hypervisor has written
+    // the blocks, so the disk has the data before the map that shows it
     r = ext2_falloc(vn->e2, vn->e2ino, first, n);
-    ext2_commit(vn->e2);
     sched_unlock();
     return r;
 }

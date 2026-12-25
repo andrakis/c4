@@ -492,8 +492,15 @@ int sched_alarm(struct task *t, int ms, int every, int *old) {
 int sched_halt_how;
 int sched_halting;
 static int sched_halt_ms;
-enum { SCHED_HALT_GRACE = 3000, SCHED_HALT_SWEEP = 100 };
+enum { SCHED_HALT_GRACE = 3000, SCHED_HALT_SWEEP = 100, SCHED_HALT_HOLD = 120000 };
 static void sched_halt_sweep(struct task *spare, int kill);
+// a task holding the shutdown back (SYS_HALTHOLD) still there: 1
+static int sched_holders() {
+    struct task *t;
+    t = task_head;
+    while (t) { if ((t->tflags & TF_HALTHOLD) && t->state != TS_ZOMBIE) return 1; t = t->next; }
+    return 0;
+}
 
 // ---- the load average (/proc/loadavg, docs/c4ix-metrics.md) ----
 //
@@ -548,7 +555,8 @@ static void sched_tick(int now) {
     SCHED_DUE(now);
     if (sched_alarm_at && now - sched_alarm_at >= 0) sched_alarms(now);
     // a shutdown's stragglers (sched_halt)
-    if (sched_halting && now - sched_halting >= SCHED_HALT_GRACE && now - sched_halt_ms >= SCHED_HALT_SWEEP) {
+    if (sched_halting && now - sched_halting >= SCHED_HALT_GRACE && now - sched_halt_ms >= SCHED_HALT_SWEEP &&
+        (now - sched_halting >= SCHED_HALT_HOLD || !sched_holders())) {
         sched_halt_ms = now;
         sched_halt_sweep(0, 1);
     }
@@ -2029,7 +2037,7 @@ static void sched_halt_sweep(struct task *spare, int kill) {
     struct task *t;
     t = task_head;
     while (t) {
-        if (t != spare && t->privs == PRIV_USER && t->state != TS_ZOMBIE) {
+        if (t != spare && t->privs == PRIV_USER && t->state != TS_ZOMBIE && (kill || !(t->tflags & TF_HALTHOLD))) {
             if (!kill) ck_kill(t->id, CK_SIGTERM);
             else {
                 t->killsig = CK_SIGKILL;

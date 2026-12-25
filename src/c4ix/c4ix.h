@@ -353,7 +353,12 @@ enum {
     // indirect block's range at once, so vm maps a 200 GB sparse image in
     // a few calls, not one a block (plan-2gb A5). Root's, as SYS_FMAP; -1
     SYS_FHOLE = 306,
-    SYS_TOP = 307          // one past the last: sched_trap's range check
+    // 1: the caller's task holds a shutdown back (sched_halt): it is sent
+    // no SIGTERM, and the rest wait for it, 2 minutes at most -- vm's
+    // helper, which stops its sparse disk's machine and puts what it holds
+    // on the disk (plan-2gb A5). Root's. 0 or 1: is a shutdown under way
+    SYS_HALTHOLD = 307,
+    SYS_TOP = 308          // one past the last: sched_trap's range check
 };
 enum { SP_MAKE = 0, SP_SHUT = 1, SP_IS = 2 };
 enum { MM_MAP = 0, MM_UNMAP = 1, MM_PROTECT = 2, MM_SYNC = 3, MM_ADVISE = 4 };
@@ -1311,6 +1316,7 @@ enum {
     TF_THREAD = 1024,          // a thread: vfparent is its group's leader, whose memory and descriptors it uses
     TF_NOCLDWAIT = 2048,       // SIGCHLD ignored (SYS_NOCLDWAIT): its children leave no zombies
     TF_LENT = 8192,            // memory of its own is lent to another task (SYS_MAPFROM)
+    TF_HALTHOLD = 16384,       // holds a shutdown back (SYS_HALTHOLD): no SIGTERM, waited for
     TF_NODUMP = 4096           // a setuid or setgid program's, until it execs again: no SYS_MAPFROM into it but root's
 };
 #define TF_SET(t, b) ((t)->tflags = (t)->tflags | (b))

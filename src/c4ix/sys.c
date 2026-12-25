@@ -1946,7 +1946,7 @@ static int sys_argsin(int num, int *u, int *k) {
     // numbers alone, and descriptors
     case SYS_CLOSE: case SYS_EXIT: case SYS_YIELD: case SYS_WAIT: case SYS_SBRK: case SYS_GETPID: case SYS_DUP:
     case SYS_DUP2: case SYS_CYCLES: case SYS_KILL: case SYS_SLEEP: case SYS_AVAIL: case SYS_INTR: case SYS_CLOEXEC:
-    case SYS_STACK: case SYS_DISCARD: case SYS_VFORK: case SYS_LSEEK: case SYS_FTRUNCATE: case SYS_DISPLAY: case SYS_FALLOC: case SYS_FHOLE:
+    case SYS_STACK: case SYS_DISCARD: case SYS_VFORK: case SYS_LSEEK: case SYS_FTRUNCATE: case SYS_DISPLAY: case SYS_FALLOC: case SYS_FHOLE: case SYS_HALTHOLD:
     case SYS_THREAD: case SYS_AFFINITY: case SYS_NICE: case SYS_IOPERM: case SYS_MAPFROM: case SYS_FDGIVE:
     case SYS_SYNC: case SYS_SHUTDOWN: case SYS_SOCKET: case SYS_BIND: case SYS_CONNECT: case SYS_LISTEN:
     case SYS_SHUTSOCK: case SYS_FORK: case SYS_NOCLDWAIT: case SYS_FCHDIR: case SYS_WINSZ: case SYS_UMASK:
@@ -2040,6 +2040,7 @@ static int sys_refused(struct task *t, int num, int *args) {
     switch (num) {
     case SYS_MOUNT: case SYS_UMOUNT: case SYS_MKFS: case SYS_BLKIO: case SYS_FMAP:     // disks
     case SYS_FALLOC: case SYS_FHOLE:                                                   // ... a file's blocks unwritten, its holes
+    case SYS_HALTHOLD:                                                                 // a shutdown held back
     case SYS_SHUTDOWN: case SYS_IOPERM:                                                // the machine
     case SYS_LAZYFILE: case SYS_RELAZY:                                                // the host's files
         return 0 - 1;
@@ -2442,6 +2443,11 @@ int sys_dispatch(int num, int *u) {
     case SYS_FHOLE:
         if (!t || !(f = fd_get(t, args[0])) || !f->vn->e2) return -1;
         return ext2_hole_run(f->vn->e2, f->vn->e2ino, args[1], args[2]);
+    // a shutdown held back by this task (c4ix.h; root's), and is one under way
+    case SYS_HALTHOLD:
+        if (!t) return -1;
+        if (args[0] == 1) TF_SET(t, TF_HALTHOLD);
+        return sched_halting ? 1 : 0;
     case SYS_LINK:     return vfs_link((char *)args[0], (char *)args[1]);
     // The environment execve gave the caller, NAME=VALUE strings ending
     // in a null pointer, or 0 for none: the kernel's copy, which libc

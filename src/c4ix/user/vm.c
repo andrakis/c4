@@ -149,7 +149,7 @@ enum { C_NAME = 1, C_MB = 2, C_ARGS = 3, C_NEW = 4, C_START = 5, C_STOP = 6, C_A
        C_LOG = 17, C_PAUSE = 18, C_RESUME = 19, C_SWAP = 20, C_HOST = 21, C_PLACE = 22,
        C_FORWARD = 23, C_NETMODE = 24, C_BOOTMAP = 25, C_NETDEF = 26, C_NETDEL = 27, C_NETINFO = 28,
        C_HOSTSYS = 29, C_RENAME = 31, C_INPUT = 33, C_VIEWREQ = 35, C_BOOTDEV = 36, C_OR1KMAP = 37,
-       C_SPARSE = 38, C_ALLOC_ASK = 39, C_ALLOC_DONE = 40, C_SPHELD = 41 };
+       C_SPARSE = 38, C_ALLOC_ASK = 39, C_ALLOC_DONE = 40, C_SPHELD = 41, C_SPRESET = 42, C_SPGEN = 43 };
 enum { NET_NONE = 255 };
 enum { S_RUN = 2, S_PAUSE = 4 };
 enum { DISK_COUNT = 0x188, N_SYS = 5, N_IMG = 11, LOGW = 32768 };
@@ -433,13 +433,17 @@ static char sp_img[128];               // delete's: the machine's disk, for sp_s
 // writes, the hypervisor having VM 0 make each MB it writes into (vm
 // sparse, below). 0, or 1
 static int mksparse(char *path, int mb) {
-    int fd, w[2];
+    int fd, w[2], k;
     if (mb < 1 || mb > 1048575) { ufprintf(STDERR, "vm: a disk image is 1 to 1048575 MB (1 TB)\n"); return 1; }
     if ((fd = uopen(path, O_WR + O_CREATE + O_TRUNCATE)) < 0) { ufprintf(STDERR, "vm: cannot make %s\n", path); return 1; }
     if (mb > 2047 && !lfs_kernel(fd)) { uclose(fd); uunlink(path); ufprintf(STDERR, "vm: a disk image is 2047 MB at most on this kernel (no 64-bit file positions)\n"); return 1; }
     // MB * 2^20 in two words: the low 12 bits of MB go into the high half of the low word
     w[0] = (mb & 4095) << 20; w[1] = mb >> 12;
-    if (ksys(SYS_FTRUNC64, fd, (int)w, 0) < 0) { uclose(fd); uunlink(path); return 2; }
+    if ((k = ksys(SYS_FTRUNC64, fd, (int)w, 0)) < 0) {
+        uclose(fd); uunlink(path);
+        if (k == 0 - 27) { ufprintf(STDERR, "vm: %s: %d MB is longer than a file on VM 0's disk can be (16 GB at 1 KB blocks, 4 TB at 4 KB)\n", path, mb); return 1; }
+        return 2;
+    }
     uclose(fd);
     ksys(SYS_SYNC, 0, 0, 0);
     uprintf("vm: %s: %d MB, sparse (VM 0's disk gives it what its machine writes)\n", path, mb);
@@ -447,6 +451,22 @@ static int mksparse(char *path, int mb) {
 }
 // sparse here: the hypervisor holds a sparse disk's writes (C_SPARSE: an
 // older c4pc's, and libjs's, refuse writes into an image's holes)
+// machine ID's name, where S is its number (the helper's pid file is by
+// name), else S
+static char mname_buf[32];
+static char *mname(int id, char *s) {
+    char *p;
+    int k;
+    if (s[0] < '0' || s[0] > '9') return s;
+    if (hv(C_INFO, id, (int)info_buf, sizeof info_buf, 0) < 0) return s;
+    p = info_buf;
+    while (*p && ustrncmp(p, "name ", 5)) { while (*p && *p != 10) ++p; if (*p) ++p; }
+    if (!*p) return s;
+    p = p + 5; k = 0;
+    while (*p && *p != 10 && k < 31) { mname_buf[k] = *p; ++k; ++p; }
+    mname_buf[k] = 0;
+    return mname_buf;
+}
 static int sparse_ok() { return there() && hv(C_SPARSE, 0, 0, 0, 0) == 0 - 2; }
 
 // ---- a sparse disk's MBs (plan-2gb A5; hv.c, above xmap_rw) ----
@@ -456,12 +476,12 @@ static int sparse_ok() { return there() && hv(C_SPARSE, 0, 0, 0, 0) == 0 - 2; }
 // image's blocks, SPB sectors each. How many served, or -1: no such disk
 enum { SP_EXT = 1024 };                 // an MB's blocks at most (1 KB blocks), so its extents
 static int sp_t[4 * SP_EXT];
-static int sp_serve(int id, int fd, int nb, int spb, int unit) {
+static int sp_serve(int id, int fd, int nb, int spb, int unit, int gen) {
     int mb, bpm, lbn, k, b, r, run, ne, n, out[3];
     n = 0;
     bpm = unit / spb;                      // the hypervisor's piece (C_SPARSE), in VM 0's blocks
     if (bpm < 1) bpm = 1;
-    while ((mb = hv(C_ALLOC_ASK, id, 0, 0, 0)) >= 0) {
+    while ((mb = hv(C_ALLOC_ASK, id, gen, 0, 0)) >= 0) {
         ++n;
         lbn = mb * bpm;
         k = nb - lbn; if (k > bpm) k = bpm;
@@ -482,6 +502,8 @@ static int sp_serve(int id, int fd, int nb, int spb, int unit) {
         }
         hv(C_ALLOC_DONE, id, mb, (int)sp_t, b == k ? ne : 0 - 5);
     }
+    // the blocks' map on the disk once the hypervisor has written them
+    if (n) ksys(SYS_SYNC, 0, 0, 0);
     return mb == 0 - 2 ? 0 - 1 : n;
 }
 // IMAGE's block count and size in sectors (*NB, *SPB) on FD: 0, or -1
@@ -496,12 +518,14 @@ static int sp_geom(int fd, char *image, int *nb, int *spb) {
 // ID's MBs held, all served here (its helper stopped, or never started):
 // before the machine is taken out. 0, or 1
 static int sp_drain(int id, char *image) {
-    int fd, nb, spb, tries, unit;
-    if (hv(C_SPHELD, id, 0, 0, 0) <= 0) return 0;
+    int fd, nb, spb, tries, unit, gen;
+    // pieces left asked (its helper stopped mid-piece) or full: wanted again
+    if (hv(C_SPRESET, id, 0, 0, 0) <= 0) return 0;
     if ((fd = uopen(image, O_RDWR)) < 0 || sp_geom(fd, image, &nb, &spb) < 0) { if (fd >= 0) uclose(fd); return 1; }
-    tries = 0;
     if ((unit = hv(C_SPARSE, id, 0, 0, 0)) < 1) unit = 2048;
-    while (hv(C_SPHELD, id, 0, 0, 0) > 0 && tries < 3000) { if (sp_serve(id, fd, nb, spb, unit) <= 0) { umsleep(10); ++tries; } }
+    gen = hv(C_SPGEN, id, 0, 0, 0);
+    tries = 0;
+    while (hv(C_SPHELD, id, 0, 0, 0) > 0 && tries < 300) { if (sp_serve(id, fd, nb, spb, unit, gen) <= 0) { umsleep(100); ++tries; } }
     uclose(fd);
     ksys(SYS_SYNC, 0, 0, 0);
     return hv(C_SPHELD, id, 0, 0, 0) > 0;
@@ -517,7 +541,7 @@ static int sp_stop(int id, char *name, char *image) {
     char pf[128], b[16];
     int k;
     sp_pidfile(name, pf);
-    if ((k = uslurp(pf, b, 15)) > 0) { b[k] = 0; if (uatoi(b) > 1) ukill(uatoi(b), 9); }
+    if ((k = uslurp(pf, b, 15)) > 0) { b[k] = 0; if (uatoi(b) > 1) { ukill(uatoi(b), 9); umsleep(100); } }
     uunlink(pf);
     return image && image[0] ? sp_drain(id, image) : 0;
 }
@@ -525,22 +549,26 @@ static int sp_stop(int id, char *name, char *image) {
 // for people): it serves ID's asks every 10 ms while the machine is NAME's
 // and runs, is paused, or holds MBs, and ends 10 s after it does none
 static int sparse_helper(int id, char *name, char *image) {
-    int fd, nb, spb, r, n, idle, st, unit;
+    int fd, nb, spb, r, st, unit, gen, down, waited;
     if ((fd = uopen(image, O_RDWR)) < 0 || sp_geom(fd, image, &nb, &spb) < 0) { ufprintf(STDERR, "vm: sparse: %s cannot be opened\n", image); return 1; }
     if ((unit = hv(C_SPARSE, id, 0, 0, 0)) < 1) unit = 2048;
-    n = 0; idle = 0;
+    gen = hv(C_SPGEN, id, 0, 0, 0);       // this disk's: another's later in the slot is told no
+    ksys(SYS_HALTHOLD, 1, 0, 0);          // VM 0's shutdown waits for this (2 minutes at most)
+    down = 0; waited = 0;
+    // while the machine has this disk: halted too, as vm start (or
+    // Machines) may start it again with no vm up
     while (1) {
-        if ((r = sp_serve(id, fd, nb, spb, unit)) < 0) break;
+        if ((r = sp_serve(id, fd, nb, spb, unit, gen)) < 0) break;
         if (r > 0) continue;
-        if (++n % 100 == 0) {
-            if (find(name) != id) break;
-            st = hv(C_STATE, id, 0, 0, 0);
-            if (st != S_RUN && st != S_PAUSE && hv(C_SPHELD, id, 0, 0, 0) <= 0) { if (++idle >= 10) break; }
-            else idle = 0;
-        }
-        umsleep(10);
+        st = hv(C_STATE, id, 0, 0, 0);
+        // VM 0 shutting down: its machine stopped, as by its power button,
+        // and what it holds put on the disk before this ends
+        if (!down && ksys(SYS_HALTHOLD, 0, 0, 0) == 1) { down = 1; if (st == S_RUN || st == S_PAUSE) hv(C_STOP, id, 0, 0, 0); }
+        if (down && ((st != S_RUN && st != S_PAUSE && hv(C_SPHELD, id, 0, 0, 0) <= 0) || ++waited > 9000)) break;
+        umsleep(down || st == S_RUN || st == S_PAUSE ? 10 : 100);
     }
     uclose(fd);
+    ksys(SYS_SYNC, 0, 0, 0);
     return 0;
 }
 // IMAGE, given ID as its disk by T's N extents of SECTORS: sparse to the
@@ -2210,7 +2238,7 @@ int main(int argc, char **argv) {
         if (cmd[0] == 'c' && !ustrcmp(argv[3], "pc")) { k = hv(C_CDROM, id, 0, 0, 0); if (k < 0) { ufprintf(STDERR, "vm: no CD drive here\n"); return 1; } return 0; }
         if (!(t = extents(argv[3], &n, &sectors))) return 1;
         k = hv(cmd[0] == 'd' ? C_DISK : C_CDROM, id, (int)t, n, sectors);
-        if (k >= 0 && cmd[0] == 'd') sp_start(id, argv[2], argv[3], t, n, sectors);
+        if (k >= 0 && cmd[0] == 'd') sp_start(id, mname(id, argv[2]), argv[3], t, n, sectors);
         if (k < 0) { ufprintf(STDERR, "vm: %d: the %s was not given (%d: running, no such machine, or a bad map)\n", id, cmd, k); return 1; }
         uprintf("vm %d: %s %s, %d MB in %d pieces\n", id, cmd[0] == 'd' ? "hd0" : "its CD", argv[3], sectors / 2048, n);
         return 0;

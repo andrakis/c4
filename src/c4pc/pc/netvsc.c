@@ -42,7 +42,11 @@ static volatile int busy[NSLOT];
 static u8 pk[8192];                     /* a packet from the host */
 static int ch = -1;
 static u32 nvsp_ver, ndis_ver, recv_sections, link_up = 1;
-static volatile int lk;
+/* two locks: rx_lk the reading of the host's packets (poll's, tried, never
+ * waited for by send), tx_lk the ring's writes (held only around vmbus_send).
+ * A frame given up in a poll may be answered at once (the router: ARP, DHCP)
+ * by send on the same processor: it must take nothing the poll holds */
+static volatile int rx_lk, tx_lk;
 
 int netvsc_on;
 u8 netvsc_mac[6];
@@ -56,9 +60,17 @@ static void put64(u8 *p, uint64_t v) { put32(p, (u32)v); put32(p + 4, (u32)(v >>
 static u32 get16(const u8 *p) { return p[0] | (u32)p[1] << 8; }
 static u32 get32(const u8 *p) { return get16(p) | get16(p + 2) << 16; }
 static uint64_t get64(const u8 *p) { return get32(p) | (uint64_t)get32(p + 4) << 32; }
-static void lock(void) { while (__atomic_exchange_n(&lk, 1, __ATOMIC_ACQUIRE)) {} }
-static int trylock(void) { return !__atomic_exchange_n(&lk, 1, __ATOMIC_ACQUIRE); }
-static void unlock(void) { __atomic_store_n(&lk, 0, __ATOMIC_RELEASE); }
+static void lock(void) { while (__atomic_exchange_n(&rx_lk, 1, __ATOMIC_ACQUIRE)) {} }
+static int trylock(void) { return !__atomic_exchange_n(&rx_lk, 1, __ATOMIC_ACQUIRE); }
+static void unlock(void) { __atomic_store_n(&rx_lk, 0, __ATOMIC_RELEASE); }
+/* a packet onto the channel's ring, the ring's writers one at a time */
+static int chan_send(uint16_t type, uint16_t flags, uint64_t trans, const void *ex, uint32_t elen, const void *d, uint32_t dlen) {
+  int r;
+  while (__atomic_exchange_n(&tx_lk, 1, __ATOMIC_ACQUIRE)) {}
+  r = vmbus_send(ch, type, flags, trans, ex, elen, d, dlen);
+  __atomic_store_n(&tx_lk, 0, __ATOMIC_RELEASE);
+  return r;
+}
 
 /* ---- what the host sends: completions, and received RNDIS messages ---- */
 static u8 answer[NVSP_RECV_BUF_DONE + 1][64];  /* an NVSP completion, by its type */
@@ -74,7 +86,7 @@ static void pay_debts(void) {
   u8 m[NVSP_LEN];
   memset(m, 0, sizeof m);
   put32(m, NVSP_RNDIS_DONE); put32(m + 4, NVSP_OK);
-  while (nowed && vmbus_send(ch, VMPKT_COMP, 0, owed[nowed - 1], 0, 0, m, NVSP_LEN) == 0) nowed--;
+  while (nowed && chan_send(VMPKT_COMP, 0, owed[nowed - 1], 0, 0, m, NVSP_LEN) == 0) nowed--;
 }
 /* one RNDIS message from the host (N bytes at M): a frame for FN, an answer, the link */
 static int rndis_in(const u8 *m, u32 n, void (*fn)(const u8 *f, u32 len)) {
@@ -157,12 +169,13 @@ static int nvsp_send(const u8 *m, int completion, uint64_t trans) {
   u8 b[NVSP_LEN];
   memset(b, 0, sizeof b);
   memcpy(b, m, 16);
-  return vmbus_send(ch, VMPKT_INBAND, completion ? VMPKT_COMPLETION_REQUESTED : 0, trans, 0, 0, b, NVSP_LEN);
+  return chan_send(VMPKT_INBAND, completion ? VMPKT_COMPLETION_REQUESTED : 0, trans, 0, 0, b, NVSP_LEN);
 }
 
 /* ---- sending: an RNDIS message in a slot, by its page ---- */
 static int slot_free(void) {
-  for (int k = 0; k < (int)NSLOT; k++) if (!busy[k]) { busy[k] = 1; return k; }
+  /* claimed atomically: sends on two processors at once take two slots */
+  for (int k = 0; k < (int)NSLOT; k++) if (!__atomic_exchange_n(&busy[k], 1, __ATOMIC_ACQUIRE)) return k;
   return -1;
 }
 /* slot S's N bytes to the host as RNDIS on channel KIND (0 data, 1 control): 0, -1 */
@@ -173,7 +186,7 @@ static int slot_send(int s, u32 n, u32 kind) {
   put32(ex + 8, n); put32(ex + 12, (u32)(a & 0xfff)); put64(ex + 16, a >> 12);
   memset(m, 0, sizeof m);
   put32(m, NVSP_RNDIS); put32(m + 4, kind); put32(m + 8, 0xffffffffu); put32(m + 12, 0);
-  if (vmbus_send(ch, VMPKT_GPA_DIRECT, VMPKT_COMPLETION_REQUESTED, (uint64_t)s + 1, ex, 24, m, NVSP_LEN)) { busy[s] = 0; return -1; }
+  if (chan_send(VMPKT_GPA_DIRECT, VMPKT_COMPLETION_REQUESTED, (uint64_t)s + 1, ex, 24, m, NVSP_LEN)) { busy[s] = 0; return -1; }
   return 0;
 }
 /* an RNDIS request (TYPE, then BODY of N bytes after its id) and its answer: the answer's status, or -1 */
@@ -296,16 +309,14 @@ static void netvsc_stop(void) { netvsc_on = 0; }
 static int netvsc_send(const u8 *f, u32 len) {
   int s;
   if (!netvsc_on || len < 14 || len > MAXFRAME || !link_up) return -1;
-  lock();
-  take(0, 0);                                           /* (completions are taken in the poll) */
-  if ((s = slot_free()) < 0) { netvsc_counts[CARD_TXFULL]++; unlock(); return -1; }
+  /* (no lock of the poll's: the poll may be what called it; completions are taken in the poll) */
+  if ((s = slot_free()) < 0) { netvsc_counts[CARD_TXFULL]++; return -1; }
   u8 *m = slots[s];
   memset(m, 0, RN_HEAD);
   put32(m, RN_PACKET); put32(m + 4, RN_HEAD + len); put32(m + 8, RN_HEAD - 8); put32(m + 12, len);
   memcpy(m + RN_HEAD, f, len);
-  if (slot_send(s, RN_HEAD + len, 0)) { netvsc_counts[CARD_TXFULL]++; unlock(); return -1; }
+  if (slot_send(s, RN_HEAD + len, 0)) { netvsc_counts[CARD_TXFULL]++; return -1; }
   netvsc_counts[CARD_TX]++; netvsc_counts[CARD_TXB] += len;
-  unlock();
   return 0;
 }
 static int netvsc_poll(void (*fn)(const u8 *f, u32 len)) {

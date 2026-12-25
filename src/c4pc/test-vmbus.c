@@ -467,6 +467,9 @@ static uint8_t *frame_msg(uint8_t *m, const uint8_t *f, uint32_t n) {
 }
 static uint8_t got_f[8][1600]; static uint32_t got_n[8]; static int n_got;
 static void take_frame(const u8 *f, u32 n) { if (n_got < 8 && n <= 1600) { memcpy(got_f[n_got], f, n); got_n[n_got] = n; } n_got++; }
+/* the router's way: a frame answered from inside the poll (ARP, DHCP) */
+static int answered_in_poll;
+static void answer_frame(const u8 *f, u32 n) { take_frame(f, n); if (netvsc_card.send(f, n) == 0) answered_in_poll++; }
 int host_auto_off(void) { return host_auto = 0; }
 static void nreset(void) {
   netvsc_forget(); vreset(); host_auto = 1;
@@ -511,6 +514,13 @@ static void w93(void) {
   host_process(c);
   ok(comps_seen == comps + 1 && comp_trans[comps] == xfer_trans - 1, "... and the packet completed, its transaction: the host may use the room again");
   ok(!netvsc_card.waiting(), "... nothing waiting after");
+  /* answered from inside the poll, as the router answers ARP and DHCP */
+  int hf = n_hframes;
+  uint8_t *ms2[1] = { frame_msg(m0, a, 100) }; uint32_t ls2[1] = { 144 };
+  host_rndis_out(c, ms2, ls2, 1, 0, 0);
+  n_got = 0; answered_in_poll = 0;
+  ok(netvsc_card.poll(answer_frame) == 1 && answered_in_poll == 1 && n_hframes == hf + 1 && !memcmp(h_frames[hf], a, 100),
+     "a frame answered from inside the poll (the router's ARP and DHCP): sent, the poll not waited for (Cyron's hang)");
   /* the slots out */
   h_hold = 1;
   int k = 0;
@@ -544,7 +554,7 @@ static void w93(void) {
   host_process(c);
   ok(n_got == 0 && netvsc_counts[CARD_RXBAD] == bad + 1 && comps_seen == comps + 1, "a range past the receive buffer: not read (rxbad), still completed");
   char line[600];
-  ok(netvsc_card.info(line, sizeof line) > 0 && strstr(line, "card netvsc rx 3 tx "), "the card line: card netvsc rx 3 tx ...");
+  ok(netvsc_card.info(line, sizeof line) > 0 && strstr(line, "card netvsc rx 4 tx "), "the card line: card netvsc rx 4 tx ...");
   /* older hosts */
   reset(); nreset(); host_nvsp_max = 0x50000;
   ok(netvsc_card.init() && n_nvsp == 3 && nvsp_tried[2] == 0x50000 && h_ndis == (6u << 16 | 30), "a host of NVSP 5: 6.1 and 6 refused, 5 taken; NDIS 6.30");

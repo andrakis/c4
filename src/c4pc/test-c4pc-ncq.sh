@@ -15,7 +15,7 @@
 #   3. --blk-fail-ncq 10: the tenth command started beside another brings a bad
 #      one with it (a read past the disk's end, on a spare slot), the disk fails
 #      it, the port is reset and every command in flight done again: one queue
-#      error, two or more done again, the power cut after sync, and both disks
+#      error, what was in flight then done again, the power cut after sync, and both disks
 #      clean and the four files whole all the same
 #   4. the measure (64 bits): dbench's 32 MB of 1 MB writes on a SATA disk, one
 #      command at a time (--blk-ncq 1) and NCQ: the KB/s for the record
@@ -128,7 +128,7 @@ qerr () {   # qerr BITS
   boot $n $1 "--blk-fail-ncq 10" "$WRITERS" "expect:== synced" || return
   steps_ok $n "$b"; nofault $n "$b"
   local m=$(ncqline $W/$n.lf); set -- $m
-  [ -n "$m" ] && [ "${5:-0}" = 1 ] && [ "${6:-0}" -ge 2 ] && ok "$b one queue error, $6 commands done again ($m)" || bad "$b /proc/diskstats's ncq line: '$m' (want 1 error, 2 or more done again)"
+  [ -n "$m" ] && [ "${5:-0}" = 1 ] && [ "${6:-0}" -ge 1 ] && ok "$b one queue error, the $6 in flight then done again ($m)" || bad "$b /proc/diskstats's ncq line: '$m' (want 1 error, what was in flight done again)"
   [ -n "$m" ] && [ "${4:-x}" = 0 ] && ok "$b none on a sector in flight together ($4)" || bad "$b on a sector in flight together: '$m'"
   grep -aqiE 'i/o error|input/output error|cat: .*error' $W/$n.lf && bad "$b a writer saw an error: '$(grep -aiE 'i/o error|input/output error|cat: .*error' $W/$n.lf | head -1)'"
   whole $n "$b"

@@ -459,7 +459,7 @@ static int sys_steps(struct task *t, int *args, int *u, int wr) {
         t->stepdone = 0;
         t->stepfail = 0;
         if (fail) return 0 - 1;                 // the disk refused some of it
-        if (r < 0) return d ? d : 0 - 1;
+        if (r < 0) return d ? d : (r == 0 - 27 ? r : 0 - 1);    // EFBIG (ext2: past the longest file) said so
         return d + r;
     }
     // served whole: the rest of the buffer checked too (sys_argsin checked a step's)

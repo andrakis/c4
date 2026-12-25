@@ -725,7 +725,7 @@ static void w104(void) {
 extern int hvkbd_init(void), hvkbd_poll(void), hvkbd_on;
 extern const char *hvkbd_why;
 extern void (*hvkbd_sink)(u8);
-extern unsigned long long hvkbd_keys;
+extern unsigned long long hvkbd_keys, hvkbd_packets[4], hvkbd_unicode;
 void hvkbd_forget(void);
 static int k_refuse, k_mute, k_reqs, k_reqflags; static uint32_t k_reqver;
 static uint8_t k_got[64]; static int n_kgot;
@@ -770,9 +770,17 @@ static void w105(void) {
   k_key(c, 0x1d, 8);
   ok(hvkbd_poll() == 1 && n_kgot == 2 && k_got[0] == 0xe1 && k_got[1] == 0x1d, "Pause's first (E1's): e1 1d");
   n_kgot = 0;
-  k_key(c, 'x', 1); k_key(c, 0x1c, 0);
-  ok(hvkbd_poll() == 2 && n_kgot == 1 && k_got[0] == 0x1c, "a character (unicode) not taken for a key; Enter after it: 1c");
-  ok(hvkbd_keys == 6, "... six keystrokes counted");
+  k_key(c, 'x', 1); k_key(c, 'x', 1 | 2); k_key(c, 0x1c, 0);
+  ok(hvkbd_poll() == 3 && n_kgot == 3 && k_got[0] == 0x2d && k_got[1] == 0xad && k_got[2] == 0x1c,
+     "a character (Unicode) x: its key pressed and let go, 2d ad; its release let be; Enter after it: 1c");
+  n_kgot = 0;
+  k_key(c, 'A', 1); k_key(c, '?', 1);
+  ok(hvkbd_poll() == 2 && n_kgot == 8 && k_got[0] == 0x2a && k_got[1] == 0x1e && k_got[2] == 0x9e && k_got[3] == 0xaa
+     && k_got[4] == 0x2a && k_got[5] == 0x35 && k_got[6] == 0xb5 && k_got[7] == 0xaa, "... A and ?: Shift around each (2a 1e 9e aa, 2a 35 b5 aa)");
+  n_kgot = 0;
+  k_key(c, 0x263a, 1); k_key(c, ' ', 1); k_key(c, '\n', 1);
+  ok(hvkbd_poll() == 3 && n_kgot == 4 && k_got[0] == 0x39 && k_got[2] == 0x1c, "... one outside ASCII let be; space and Enter as keys");
+  ok(hvkbd_keys == 11 && hvkbd_packets[3] == 13 && hvkbd_unicode == 7 && hvkbd_packets[2] == 1, "... counted: 13 keystrokes, 7 of them characters, 11 given on; the protocol's answer");
   ok(hvkbd_poll() == 0, "nothing waiting: nothing taken");
   reset(); kreset(); k_refuse = 1;
   ok(hvkbd_init() == -1 && !hvkbd_on && strstr(hvkbd_why, "refused"), "the host refusing version 1.0: no keyboard, said why");

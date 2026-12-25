@@ -346,21 +346,32 @@ guests have a kind, and a Linux one has no machine of its own.
   (10.4.0.ID+1) unless `vm net` says otherwise. Its udhcpc's lease comes
   from the switch, which answers DHCP for the NAT networks' ports.
 - **Its /home** is a disk of its own (`/vm/NAME/home.img`, the Hard disk
-  field, "/home disk" in Machines; 128 MB when vm create says 0, every
-  block written, as Plan A's sparse images are not there yet), virtio-blk
-  `/dev/vda` in Linux. Its first start makes it ext2 and copies the set's
+  field, "/home disk" in Machines; 128 MB when vm create says 0), sparse
+  as a C4IX machine's disk is (Sparse images, below; `--full`, or Sparse
+  image unticked, writes it whole): Linux's mke2fs costs VM 0 some 2 MB of
+  it. virtio-blk `/dev/vda` in Linux. Its first start makes it ext2 and copies the set's
   /home/user in; later starts mount it. Everything else (/, /usr, /tmp) is
   fresh at each start.
 - **Its time** is real: its tick timer counts at 20 MHz of the real clock,
   and when Linux dozes its turn ends until the next tick is due, so an idle
   shell costs little.
+- **Paused** (`vm pause`, Machines' Pause; or by its sparse /home, below),
+  its turns are not run and its clock stops: at `vm resume` its tick
+  timer goes on from where it was, so its uptime does not jump and the
+  ticks it missed do not come at once (its date is behind by the pause
+  until something sets it). Lines sent and keys typed meanwhile wait for
+  it; a frame for it waits on the switch until its port's queue is full.
+  `vm stop` of a paused one resumes it to stop it.
 - One runs at a time ("one Linux on OpenRISC at a time for now": c4or1k's
-  state is its files' globals). It has one CPU; pause is refused.
+  state is its files' globals), a paused one too. It has one CPU.
 
 `make test-c4pc-or1k` (`src/c4pc/test-c4pc-or1k.sh`, QEMU with KVM, about 10
 minutes) checks it: b1 alone with `--or1k`, b2 vm create/up/send/stop, b3
 idle and real time, b4 the network, b5 the framebuffer and keys, b6 the
-full set from the CD and from VM 0's disk, b7 /home kept.
+full set from the CD and from VM 0's disk, b7 /home kept, b8 vm pause and
+vm resume (its clock stopped, its console and network waiting), b9 a
+sparse /home filled with VM 0 near full: paused, resumed, its file whole,
+e2fsck clean.
 
 ## Using it
 
@@ -394,7 +405,8 @@ machine costs VM 0's disk what its guest has written. It may be as long
 as a file on VM 0's disk can be: 4 TB with 4 KB blocks (mkfs's from 512
 MB), 16 GB with 1 KB blocks (smaller disks); past that `vm create` says
 so. `--full` (Machines: Sparse image unticked) writes it whole as before;
-swap images, and a Linux on OpenRISC's /home, are always whole.
+swap images are always whole. A Linux on OpenRISC's /home is sparse too
+(plan or1k-sparse, 2026-12-26), and is paused for as a C4IX machine is.
 
 - A guest's write into a 64 KB piece of its image that VM 0's file has no
   blocks for yet is held by the hypervisor, in a buffer of that piece

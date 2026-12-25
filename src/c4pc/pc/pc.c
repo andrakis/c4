@@ -348,6 +348,21 @@ static uint64_t tsc_30ms(void) {
   for (u32 n = 0; !(inb(0x61) & 0x20); n++) if (n > 100000000u) return 0;   /* OUT2 at the count's end */
   return rdtsc() - t0;
 }
+/* the PIT there and counting: channel 2 started from 0xffff and read twice
+ * a moment apart (latched): 1, or 0 (a UEFI machine may have none: Hyper-V's
+ * Generation 2, plan-hvweb W10) */
+static int pit_counts(void) {
+  outb(0x61, (u8)((inb(0x61) & ~0x02) | 0x01));
+  outb(0x43, 0xB0); outb(0x42, 0xff); outb(0x42, 0xff);
+  u32 r[2];
+  for (int k = 0; k < 2; k++) {
+    for (volatile int w = 0; w < 20000; w++) {}
+    outb(0x43, 0x80);                               /* channel 2's count latched */
+    u32 lo = inb(0x42), hi = inb(0x42);
+    r[k] = lo | hi << 8;
+  }
+  return r[0] != r[1] && r[0] != 0xffff;
+}
 /* want: 1 the TSC, 0 the ticks, -1 as the CPU suggests. What it chose, for the console */
 static const char *clock_init(int want) {
   u32 a, b, c, d, inv = 0, hyp;
@@ -1160,6 +1175,7 @@ void pc_main(u32 magic, struct mb_info *mb) {
   }
 
   if (acpi) acpi_init(con_puts);       /* the power button's and off's registers (acpi.c) */
+  con_puts(pit_counts() ? "c4pc: the PIT: counting\n" : "c4pc: the PIT: not counting (none there?)\n");
   { const char *how = clock_init(clock_want == 2 ? -1 : clock_want);
     con_puts("c4pc: the clock: "); con_puts(how);
     if (tsc_per_ms) { con_puts(", "); con_dec(tsc_per_ms / 1000); con_puts(" MHz"); }

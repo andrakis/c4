@@ -153,6 +153,30 @@ void acpi_init(void (*log)(const char *)) {
   const u8 *f = table(rsdp, "FACP");
   if (!f) { log("c4pc: ACPI without a FADT\n"); return; }
   u32 flen = rd32(f + 4);
+  /* the legacy devices, as ACPI says them (a UEFI machine may have none):
+   * the MADT's PC-AT flag (the 8259s there), the FADT's IA-PC boot flags
+   * (ACPI 2+, byte 109: 1 legacy devices, 2 an 8042, 4 no VGA, 0x20 no CMOS
+   * RTC), an HPET */
+  {
+    static char b[200];
+    static const char *hx = "0123456789abcdef";
+    u32 ia = flen >= 111 ? (u32)(f[109] | f[110] << 8) : 0xffff;
+    char *o = b;
+    const char *p1 = "c4pc: ACPI's legacy devices: the 8259s ";
+    for (const char *t = p1; *t; ) *o++ = *t++;
+    for (const char *t = !madt ? "(no MADT)" : (rd32(madt + 40) & 1) ? "there (MADT PC-AT)" : "not there (MADT)"; *t; ) *o++ = *t++;
+    for (const char *t = ", IA-PC boot flags 0x"; *t; ) *o++ = *t++;
+    for (int k = 12; k >= 0; k -= 4) *o++ = hx[(ia >> k) & 15];
+    if (ia != 0xffff) {
+      for (const char *t = (ia & 1) ? " (legacy devices" : " (no legacy devices"; *t; ) *o++ = *t++;
+      for (const char *t = (ia & 2) ? ", an 8042" : ", no 8042"; *t; ) *o++ = *t++;
+      for (const char *t = (ia & 4) ? ", no VGA" : ""; *t; ) *o++ = *t++;
+      for (const char *t = (ia & 0x20) ? ", no CMOS RTC)" : ")"; *t; ) *o++ = *t++;
+    }
+    for (const char *t = table(rsdp, "HPET") ? ", an HPET\n" : ", no HPET\n"; *t; ) *o++ = *t++;
+    *o = 0;
+    log(b);
+  }
   smi_cmd = rd32(f + 48);
   acpi_enable_val = f[52];
   pm1a_evt = rd32(f + 56); pm1b_evt = rd32(f + 60);

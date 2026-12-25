@@ -2139,15 +2139,16 @@
 			(next p:innerdims (p:cons s acc)))
 	(p:reverse acc))))
 (define p:elemty (lambda (ty)
-	(if p:rowelem
+	;; nil, not false: a row of char's element is type 0, which is false
+	(if (= p:rowelem nil)
 		(begin
-			(define e p:rowelem)
-			(set! p:rowelem nil)
-			e)
+			(define ds p:inner)
+			(set! p:inner nil)
+			(p:rowwrap ty (p:reverse ds)))
 	(begin
-		(define ds p:inner)
-		(set! p:inner nil)
-		(p:rowwrap ty (p:reverse ds))))))
+		(define e p:rowelem)
+		(set! p:rowelem nil)
+		e))))
 
 ;; ... and a declarator of an array typedef's type, a row (ports-feasibility
 ;; §8 step 6), with no brackets of its own: `digest_t d;` is the row's

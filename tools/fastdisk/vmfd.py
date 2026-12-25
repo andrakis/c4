@@ -6,6 +6,7 @@
 # kinds); then the VM's files deleted.
 #
 #   vmfd.py WORD LOG STEPSFILE [extra vmx lines...]
+#   FASTDISK_BUS=sata: the disks on sata0 (AHCI) ports 0 and 1, the CD still on ide1:0
 import os, shutil, socket, subprocess, sys, time
 
 VBM = r"C:\Program Files\Oracle\VirtualBox\VBoxManage.exe"
@@ -27,6 +28,12 @@ def run(*a, check=True):
 def running():
     return VMX.lower() in run(VMRUN, "-T", "ws", "list", check=False).lower()
 
+SATA = os.environ.get("FASTDISK_BUS", "ide") == "sata"
+DISKS = (['sata0.present = "TRUE"', 'sata0:0.present = "TRUE"', 'sata0:0.fileName = "fs.vmdk"',
+          'sata0:1.present = "TRUE"', 'sata0:1.fileName = "raw.vmdk"'] if SATA else
+         ['ide0:0.present = "TRUE"', 'ide0:0.fileName = "fs.vmdk"',
+          'ide0:1.present = "TRUE"', 'ide0:1.fileName = "raw.vmdk"'])
+
 def make(word, extra):
     if os.path.isdir(D): shutil.rmtree(D)
     os.makedirs(D)
@@ -41,8 +48,7 @@ def make(word, extra):
         'pciBridge0.present = "TRUE"', 'vmci0.present = "FALSE"', 'hpet0.present = "TRUE"',
         'floppy0.present = "FALSE"', 'sound.present = "FALSE"', 'ethernet0.present = "FALSE"',
         'usb.present = "FALSE"', 'tools.syncTime = "FALSE"',
-        'ide0:0.present = "TRUE"', 'ide0:0.fileName = "fs.vmdk"',
-        'ide0:1.present = "TRUE"', 'ide0:1.fileName = "raw.vmdk"',
+    ] + DISKS + [
         'ide1:0.present = "TRUE"', 'ide1:0.deviceType = "cdrom-image"',
         'ide1:0.fileName = "%s"' % os.path.join(BASE, "c4pc.iso"), 'ide1:0.startConnected = "TRUE"',
         'bios.bootOrder = "cdrom"',

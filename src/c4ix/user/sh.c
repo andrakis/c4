@@ -1384,7 +1384,6 @@ static void mv_one(char *src, char *dst) {
     mv_bad = 1;
     if (r != 0 - MV_XDEV) { uprintf("mv: cannot move %s to %s: %s\n", src, dst, mv_why(r)); return; }
     // another filesystem: a copy, then the original goes
-    // 128 KB a call, one kernel step (plan-fastdisk D1); 8 KB with less free
     mv_bufn = MV_BUF;
     // 1 MB a call, as cp: each write is a commit of its own (about five disk commands)
     if (!(mv_buf = (char *)ualloc(mv_bufn))) { mv_bufn = MV_MID; mv_buf = (char *)ualloc(mv_bufn); }

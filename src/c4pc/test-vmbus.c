@@ -22,7 +22,14 @@
  * frames out (an RNDIS packet by its page) and in (a transfer-page packet of
  * three, each completed); the send slots all out until the host completes
  * them; promiscuous and back; the link down and up; a range outside the
- * receive buffer. */
+ * receive buffer.
+ *
+ * W10.4: storvsc. vstor's version (the newest the host takes; packets at
+ * the pre-Windows 8 size until one of 5.1 or later is agreed), its
+ * properties (the most a transfer); the LUNs asked what they are: a disk, a
+ * DVD drive, a disk of 4 KB sectors refused, none; a UNIT ATTENTION asked
+ * again; sectors written and read in commands of the host's most; the
+ * disk's end; SYNCHRONIZE CACHE; a disc's blocks. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -450,9 +457,13 @@ static void host_process(struct hchan *c) {
   }
 }
 static int host_auto;                    /* W9.3's: the host reads its ring when told */
+static int s_auto;                       /* W10.4's: the storvsc host reads its ring when told */
+static void host_vstor(struct hchan *c);
 void host_signal(uint32_t conn) {
   struct hchan *c = hchan_of(14);
   if (host_auto && conn == 0x100e && c && c->open) host_process(c);
+  struct hchan *s = hchan_of(15);
+  if (s_auto && conn == 0x100f && s && s->open) host_vstor(s);
 }
 static void host_release(void) {
   struct hchan *c = hchan_of(14);
@@ -470,7 +481,7 @@ static void take_frame(const u8 *f, u32 n) { if (n_got < 8 && n <= 1600) { memcp
 /* the router's way: a frame answered from inside the poll (ARP, DHCP) */
 static int answered_in_poll;
 static void answer_frame(const u8 *f, u32 n) { take_frame(f, n); if (netvsc_card.send(f, n) == 0) answered_in_poll++; }
-int host_auto_off(void) { return host_auto = 0; }
+int host_auto_off(void) { s_auto = 0; return host_auto = 0; }
 static void nreset(void) {
   netvsc_forget(); vreset(); host_auto = 1;
   host_nvsp_max = 0x60001; n_nvsp = 0; short_nvsp = 0; h_mtu = h_ndis = h_filter = 0; n_rndis = 0; n_hframes = 0; h_hold = n_held = 0; comps_seen = 0; n_got = 0;
@@ -566,6 +577,139 @@ static void w93(void) {
   ok(!netvsc_card.init(), "not Hyper-V: no card");
 }
 
+/* ---- the played host's storvsc (W10.4) ---- */
+extern int storvsc_init(void (*)(const char *));
+extern void storvsc_disks(blkdev **, int *, int);
+extern int storvsc_ncd(void);
+extern void *storvsc_cd(int, u32 *, const char **);
+extern int storvsc_cd_rd(void *, u32, u32, u8 *);
+extern const char *storvsc_why;
+extern unsigned long long storvsc_counts[4];
+void storvsc_forget(void);
+static uint32_t s_max = 0x0602, s_tried[8], n_stried, s_maxxfer = 0x10000;
+static int s_short, s_long, s_agreed, s_ua, s_syncs, s_cmds, s_badlba, s_badsense;
+static uint32_t s_cmdlen[64];
+static uint8_t s_disk[8 << 20], s_cd[1 << 20];
+static char s_said[2000];
+static void s_say(const char *t) { strncat(s_said, t, sizeof s_said - strlen(s_said) - 1); }
+static uint32_t sbe(const uint8_t *p) { return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
+static void sput_be(uint8_t *p, uint32_t v) { p[0] = v >> 24; p[1] = v >> 16; p[2] = v >> 8; p[3] = v; }
+static void host_vstor(struct hchan *c) {
+  uint8_t buf[9000]; uint64_t tr; int n;
+  while ((n = host_read(c, buf, &tr)) > 0) {
+    uint32_t type = buf[0] | buf[1] << 8, off = (buf[2] | buf[3] << 8) * 8, len = (uint32_t)n - off;
+    uint64_t trans = g64(buf + 8);
+    uint8_t p[64], *s = p + 12;
+    /* the packet's size: 48 before a version of Windows 8 or later is agreed, 64 after */
+    uint32_t want = s_agreed >= 0x0501 ? 64 : 48;
+    if (len < want) s_short++;
+    if (len > want + 7) s_long++;
+    memset(p, 0, sizeof p);
+    memcpy(p, buf + off, len < 64 ? len : 64);
+    uint32_t op = g32(p);
+    uint8_t r[64];
+    memset(r, 0, sizeof r);
+    p32(r, 1);                                             /* COMPLETE_IO */
+    if (op == 9) {
+      uint32_t v = p[12] | p[13] << 8;
+      if (n_stried < 8) s_tried[n_stried++] = v;
+      p32(r + 8, v <= s_max ? 0 : 0xc0000001);
+      if (v <= s_max) s_agreed = (int)v;
+    } else if (op == 10) {
+      p32(r + 12 + 12, s_maxxfer);
+    } else if (op == 7 || op == 8) {
+    } else if (op == 3) {
+      uint8_t *rs = r + 12, *cdb = s + 16;
+      int lun = s[7];
+      uint32_t dlen = g32(s + 12);
+      uint8_t *data = 0;
+      if (type == VMPKT_GPA_DIRECT && g32(buf + 20) == 1) data = (uint8_t *)(uintptr_t)(g64(buf + 32) << 12) + g32(buf + 28);
+      if ((s_agreed >= 0x0501 ? 0x14 : 0x12) != s[9]) s_badsense++;
+      memcpy(rs, s, 16);
+      rs[2] = 1; rs[3] = 0;
+      uint32_t moved = 0;
+      if (s_cmds < 64) s_cmdlen[s_cmds] = dlen;
+      s_cmds++;
+      if (lun == 0 && s_ua && cdb[0] != 0x12) {           /* UNIT ATTENTION, once */
+        s_ua = 0; rs[2] = 0x84; rs[3] = 2; rs[16] = 0x70; rs[16 + 2] = 6;
+      } else if (cdb[0] == 0x12) {                         /* INQUIRY */
+        if (lun > 3) { rs[2] = 0x22; }
+        else {
+          uint8_t q[36];
+          memset(q, ' ', 36);
+          q[0] = lun == 1 ? 5 : lun == 3 ? 0x7f : 0; q[4] = 31;
+          memcpy(q + 8, "Msft    ", 8); memcpy(q + 16, "Virtual Disk", 12);
+          if (data) memcpy(data, q, dlen < 36 ? dlen : 36);
+          moved = dlen < 36 ? dlen : 36;
+        }
+      } else if (cdb[0] == 0x25) {                         /* READ CAPACITY(10) */
+        uint32_t last = lun == 1 ? sizeof s_cd / 2048 - 1 : lun == 2 ? 1000 : sizeof s_disk / 512 - 1;
+        uint32_t bl = lun == 1 ? 2048 : lun == 2 ? 4096 : 512;
+        sput_be(data, last); sput_be(data + 4, bl); moved = 8;
+      } else if (cdb[0] == 0x28 || cdb[0] == 0x2A) {       /* READ(10), WRITE(10) */
+        uint32_t lba = sbe(cdb + 2), cnt = cdb[7] << 8 | cdb[8], bs = lun == 1 ? 2048 : 512;
+        uint8_t *m = lun == 1 ? s_cd : s_disk;
+        uint32_t size = lun == 1 ? sizeof s_cd : sizeof s_disk;
+        if ((uint64_t)(lba + cnt) * bs > size || cnt * bs != dlen || !data || s[10] != (cdb[0] == 0x28 ? 1 : 0)) { s_badlba++; rs[2] = 4; rs[3] = 2; }
+        else {
+          if (cdb[0] == 0x28) memcpy(data, m + (size_t)lba * bs, dlen); else memcpy(m + (size_t)lba * bs, data, dlen);
+          moved = dlen;
+        }
+      } else if (cdb[0] == 0x35) { s_syncs++; }
+      else if (cdb[0] == 0) { }
+      p32(rs + 12, moved);
+    }
+    host_write2(c, VMPKT_COMP, trans, 0, 0, r, s_agreed >= 0x0501 ? 64 : 48);
+  }
+}
+static void sreset(void) {
+  storvsc_forget(); vreset(); s_auto = 1;
+  s_max = 0x0602; n_stried = 0; s_maxxfer = 0x10000; s_short = s_long = s_agreed = 0; s_ua = 1; s_syncs = s_cmds = s_badlba = s_badsense = 0;
+  s_said[0] = 0;
+}
+static void w104(void) {
+  printf("test-vmbus: W10.4, storvsc (storvsc.c)\n");
+  reset(); sreset();
+  for (size_t k = 0; k < sizeof s_cd; k++) s_cd[k] = (uint8_t)(k * 31 + (k >> 11));
+  { int r = storvsc_init(s_say);
+    ok(r == 1 && strstr(storvsc_why, "vstor 6.2, 1 disk, 1 DVD drive"), storvsc_why); }
+  ok(n_stried == 1 && s_tried[0] == 0x0602, "... vstor 6.2 at once (Windows 10's)");
+  ok(s_short == 0 && s_long == 0, "... the packets 48 bytes until the version, 64 after (Windows 8's extension)");
+  ok(strstr(s_said, "LUN 0: a disk, 8 MB") && strstr(s_said, "LUN 1: a DVD drive, 1 MB on it"), "... LUN 0 a disk of 8 MB, LUN 1 a DVD drive with a disc of 1 MB");
+  ok(strstr(s_said, "LUN 2: a disk not used (its sectors not 512 bytes)") && !strstr(s_said, "LUN 3"), "... LUN 2's 4 KB sectors refused, LUN 3 (no device: qualifier 3) and on not listed");
+  ok(s_badsense == 0, "... every SRB's sense length the version's (20 bytes)");
+  blkdev *b[8]; int nb = 0;
+  storvsc_disks(b, &nb, 8);
+  ok(nb == 1 && b[0]->sectors == 16384 && strstr(b[0]->what, "Hyper-V SCSI LUN 0, Virtual Disk"), "the disk: a block device of 16384 sectors, its model");
+  static uint8_t w[300 * 512], rd[300 * 512];
+  for (int k = 0; k < (int)sizeof w; k++) w[k] = (uint8_t)(k * 7 + 3);
+  int c0 = s_cmds;
+  ok(b[0]->rw(b[0], 1, 100, 300, w) == 0 && !memcmp(s_disk + 100 * 512, w, sizeof w), "300 sectors written at 100: the host's disk has them");
+  ok(s_cmds - c0 == 3 && s_cmdlen[c0] == 65536 && s_cmdlen[c0 + 2] == 44 * 512, "... in 3 commands of at most 64 KB (128 + 128 + 44 sectors)");
+  ok(b[0]->rw(b[0], 0, 100, 300, rd) == 0 && !memcmp(rd, w, sizeof w), "... read back: the same");
+  ok(storvsc_counts[2] == 1, "... the first command's UNIT ATTENTION: asked again, once");
+  ok(b[0]->rw(b[0], 0, 16380, 5, rd) == -1 && b[0]->rw(b[0], 0, 16384, 1, rd) == -1 && s_badlba == 0, "past the disk's end: refused, never sent");
+  ok(b[0]->flush(b[0]) == 0 && s_syncs == 1, "flush: SYNCHRONIZE CACHE");
+  u32 blocks; const char *what;
+  ok(storvsc_ncd() == 1, "one DVD drive");
+  void *cd = storvsc_cd(0, &blocks, &what);
+  ok(blocks == 512 && !strcmp(what, "Hyper-V's DVD, LUN 1"), "... 512 blocks of 2048 bytes, its name");
+  static uint8_t cdb[40 * 2048];
+  c0 = s_cmds;
+  ok(storvsc_cd_rd(cd, 10, 40, cdb) == 0 && !memcmp(cdb, s_cd + 10 * 2048, sizeof cdb) && s_cmds - c0 == 2, "40 blocks read from the disc at 10: the same, in 2 commands (32 + 8)");
+  /* an older host */
+  reset(); sreset(); s_max = 0x0402; s_maxxfer = 0x8000;
+  ok(storvsc_init(s_say) == 1 && n_stried == 4 && s_tried[3] == 0x0402 && strstr(storvsc_why, "vstor 4.2"), "a host of vstor 4.2 (Windows 7's): 6.2, 6.0, 5.1 refused, 4.2 taken");
+  ok(s_short == 0 && s_long == 0 && s_badsense == 0, "... every packet 48 bytes, the sense 18 (no Windows 8 extension)");
+  nb = 0; storvsc_disks(b, &nb, 8);
+  c0 = s_cmds;
+  ok(nb == 1 && b[0]->rw(b[0], 0, 0, 100, rd) == 0 && s_cmds - c0 == 2 && s_cmdlen[c0] == 0x8000, "... its 32 KB a transfer kept to (100 sectors: 64 + 36)");
+  reset(); sreset(); offers_on = 0;
+  ok(storvsc_init(s_say) == 0 && strstr(storvsc_why, "no synthetic SCSI controller"), "Hyper-V offering no storvsc: nothing, said why");
+  reset(); sreset(); is_hyperv = 0;
+  ok(storvsc_init(s_say) == 0, "not Hyper-V: nothing");
+}
+
 int main(void) {
   char m[100];
   printf("test-vmbus: c4pc's Hyper-V side against a played Hyper-V (W9.1: hyperv.c)\n");
@@ -610,6 +754,7 @@ int main(void) {
   ok(hyperv_counts[0] == 2 && hyperv_counts[1] == 3 && hyperv_counts[2] == 1 && hyperv_counts[3] == 1, "the counts: 2 posted, 3 read, 1 refused, 1 signal");
   w92();
   w93();
+  w104();
   printf("test-vmbus: %d ok, %s\n", oks, fail ? "FAILED" : "passed");
   return fail ? 1 : 0;
 }

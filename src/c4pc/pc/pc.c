@@ -1312,9 +1312,23 @@ void pc_main(u32 magic, struct mb_info *mb) {
     if (dma) { con_puts("c4pc: disks and CDs by "); con_puts(dma); con_puts("\n"); } }
   /* the CD drives (cdrom.c), from drive 2 on: drive 1 is the store's
    * place (persist's), an empty read-only one where there is no store */
+  /* Hyper-V's synthetic SCSI controller (pc/storvsc.c): a Generation 2
+   * VM's disks and DVD drive, which has no IDE (plan-hvweb W10.4) */
+  { extern int storvsc_init(void (*)(const char *)); extern const char *storvsc_why;
+    if (storvsc_init(con_puts) > 0) { con_puts("c4pc: "); con_puts(storvsc_why); con_puts("\n"); } }
   {
     drive *cds[4]; int nc = 0;
     if (cdrom) cdrom_find(cds, &nc, 4, nd < 2 ? 2 : nd, con_puts);
+    if (cdrom) {
+      extern int storvsc_ncd(void), storvsc_cd_rd(void *, u32, u32, u8 *); extern void *storvsc_cd(int, u32 *, const char **);
+      for (int k = 0; k < storvsc_ncd() && nc < 4; k++) {
+        u32 blocks; const char *what; void *c = storvsc_cd(k, &blocks, &what);
+        if (!blocks) continue;                    /* no disc in it */
+        con_puts("c4pc: drive "); con_dec((u32)((nd < 2 ? 2 : nd) + nc)); con_puts(": "); con_puts(what);
+        con_puts(", "); con_dec(blocks / 512); con_puts(" MB\n");
+        cds[nc++] = cdrom_image(storvsc_cd_rd, c, blocks, what);
+      }
+    }
     if (nc && nd < 2) { drive *e = drive_new(0); e->kind = "none"; drives[nd++] = e; }
     for (int i = 0; i < nc && nd < 16; i++) drives[nd++] = cds[i];
   }
@@ -1350,6 +1364,7 @@ void pc_main(u32 magic, struct mb_info *mb) {
     extern u32 store_io; extern int store_slave;
     ata_find(blks, &nblk, 8, store_io, store_slave);
     ahci_find(blks, &nblk, 8, con_puts);
+    { extern void storvsc_disks(blkdev **, int *, int); storvsc_disks(blks, &nblk, 8); }
     for (int i = 0; i < nblk; i++) {
       con_puts("c4pc: block device "); con_dec(i); con_puts(": "); con_puts(blks[i]->what);
       con_puts(", "); con_dec(blks[i]->sectors / 2048); con_puts(" MB\n");

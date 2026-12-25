@@ -4676,6 +4676,11 @@ PHONY += test-c4ix-times
 test-c4ix-tail: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-c4ix-tail.sh
 PHONY += test-c4ix-tail
+# persist where drive 1 is the empty, read-only store place (no store: a PC,
+# Hyper-V): said once, the daemon ended, no "cannot write" every minute
+test-c4ix-persistro: c4pc-host c4bb-images
+	bash $(C4PC_SRC)/test-c4ix-persistro.sh
+PHONY += test-c4ix-persistro
 # A disk's files past 2 and 4 GB (test-c4ix-lfs.sh, which test-c4pc runs
 # too; plan-2gb A2): c4pc's 32-bit kernel and the 64-bit one, a sparse 5 GB
 # file read, written and checked by the host's e2fsck; libjs's kernel refuses

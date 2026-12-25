@@ -104,7 +104,7 @@
 enum {
     C4I_C4MJS = 8, C4I_MMU = 0x80000,
     DISK_FD = 0x124, DISK_WNAME = 0x178, DISK_WADDR = 0x17c, DISK_WLEN = 0x180,
-    DISK_WCLOSE = 0x184, DISK_COUNT = 0x188,
+    DISK_WCLOSE = 0x184, DISK_COUNT = 0x188, DISK_DRIVE = 0x13c, DISK_RO = 0x18c,
     HEAP_BASE = 0x144, HEAP_END = 0x148,
     PATHMAX = 256, NAMEMAX = 64, CHUNK = 65536, BLOCK = 512,
     NOMEM = 3,             // boot's exit status when memory ran out
@@ -154,6 +154,19 @@ enum { MINWALK = 8 };
 static int have_drive() {
     if (!(__c4_info() & C4I_C4MJS)) return 0;
     return *(int *)DISK_COUNT >= 2;
+}
+
+// ... and it cannot be written: c4pc's place for a store where it has none
+// (an empty, read-only drive 1: a PC, Hyper-V, QEMU booting the ISO), where
+// libjs's page and c4pc with a store have a writable one. DISK_RO of drive
+// 1, the drive selected put back as it was
+static int drive_ro() {
+    int cur, ro;
+    cur = *(int *)DISK_DRIVE;
+    *(int *)DISK_DRIVE = 1;
+    ro = *(int *)DISK_RO;
+    *(int *)DISK_DRIVE = cur;
+    return ro;
 }
 
 static int wfd;
@@ -1504,6 +1517,16 @@ int main(int argc, char **argv) {
         if (argc > 1 && same(argv[1], "-d")) return 0;
         if ((to = arc_readfile(NOSAVE, &i))) { ufprintf(STDERR, "persist: not saving: %s; the last save stays\n", to); free(to); }
         return 1;
+    }
+    // drive 1 read-only (no store on this machine): nothing could be kept.
+    // Said once -- the daemon ends here, where each minute's save said it
+    // could not write (Cyron's Hyper-V, 2026-12-25) -- and sync stays quiet.
+    // A drive 1 that can be written and then fails still says so each time
+    if (have_drive() && drive_ro()) {
+        if (ustarts(me, "sync")) return 0;
+        ufprintf(STDERR, "persist: drive 1 is read-only (no store on this machine): changes are not kept%s\n",
+            argc > 1 && same(argv[1], "-d") ? " this boot" : "");
+        return argc > 1 && same(argv[1], "-d") ? 0 : 1;
     }
     // the daemon is started on every desktop boot: where there is no
     // drive it simply has nothing to do

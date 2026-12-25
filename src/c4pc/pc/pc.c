@@ -1654,8 +1654,18 @@ void pc_main(u32 magic, struct mb_info *mb) {
   for (;;) {
     /* Hyper-V's synthetic keyboard: its first keys said once (where they go,
      * the desktop or a text screen, the serial line does not show) */
-    { extern unsigned long long hvkbd_keys; static int said;
-      if (!said && hvkbd_keys) { said = 1; con_puts("c4pc: keyboard: the first keys came from Hyper-V's synthetic keyboard\n"); } }
+    { extern unsigned long long hvkbd_keys, hvkbd_packets[4], hvkbd_unicode; extern u32 hvkbd_last_code, hvkbd_last_info;
+      extern int hvkbd_on;
+      static int said; static unsigned long long seen; static i64 seen_at;
+      if (!said && hvkbd_keys) { said = 1; con_puts("c4pc: keyboard: the first keys came from Hyper-V's synthetic keyboard\n"); }
+      /* what it sent, by type, when that changes (at most every 5 s) */
+      unsigned long long all = hvkbd_packets[0] + hvkbd_packets[1] + hvkbd_packets[2] + hvkbd_packets[3];
+      if (hvkbd_on && all != seen && plat_now_ms() - seen_at > 5000) {
+        seen = all; seen_at = plat_now_ms();
+        con_puts("c4pc: keyboard: "); con_dec((i64)hvkbd_packets[3]); con_puts(" keystrokes ("); con_dec((i64)hvkbd_unicode);
+        con_puts(" characters), "); con_dec((i64)(hvkbd_packets[0] + hvkbd_packets[1] + hvkbd_packets[2])); con_puts(" other packets; ");
+        con_dec((i64)hvkbd_keys); con_puts(" keys given on; the last: code "); con_hex(hvkbd_last_code); con_puts(", info "); con_hex(hvkbd_last_info); con_puts("\n");
+      } }
     /* COM1's receiver overrun (a byte lost): said once, then at most every 10 s */
     { static u32 said; static i64 said_at;
       u32 o = com1_overruns;

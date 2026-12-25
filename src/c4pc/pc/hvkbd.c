@@ -32,6 +32,29 @@ int hvkbd_on;
 const char *hvkbd_why = "no Hyper-V synthetic keyboard";
 void (*hvkbd_sink)(u8 scancode);
 unsigned long long hvkbd_keys;
+/* every packet from the host, by its message's type (0 none or another,
+ * 1-3 the protocol's), the keystrokes of them that were characters
+ * (Unicode), and the last keystroke's code and info: what Hyper-V sends */
+unsigned long long hvkbd_packets[4], hvkbd_unicode;
+u32 hvkbd_last_code, hvkbd_last_info;
+
+/* a character of printable ASCII (and Enter, Tab, Backspace, Escape) as the
+ * US layout's set-1 key: its make code, 0x100 with Shift; 0 none */
+static u32 ascii_key(u32 c) {
+  static const char lo[] = "\0\0331234567890-=\0\tqwertyuiop[]\0\0asdfghjkl;'`\0\\zxcvbnm,./";
+  static const char hi[] = "\0\0!@#$%^&*()_+\0\0QWERTYUIOP{}\0\0ASDFGHJKL:\"~\0|ZXCVBNM<>?";
+  if (c == '\n' || c == '\r') return 0x1c;
+  if (c == '\t') return 0x0f;
+  if (c == 8 || c == 127) return 0x0e;
+  if (c == 27) return 0x01;
+  if (c == ' ') return 0x39;
+  if (c < 33 || c > 126) return 0;
+  for (u32 k = 1; k < sizeof lo - 1; k++) {
+    if ((u8)lo[k] == c) return k;
+    if ((u8)hi[k] == c) return k | 0x100;
+  }
+  return 0;
+}
 
 static u32 get16(const u8 *p) { return p[0] | (u32)p[1] << 8; }
 static u32 get32(const u8 *p) { return get16(p) | get16(p + 2) << 16; }
@@ -43,10 +66,25 @@ static void packet_in(const u8 *p, int n) {
   if (n < 16 || off + 4 > (u32)n) return;
   const u8 *m = p + off;
   u32 len = (u32)n - off, t = get32(m);
+  hvkbd_packets[t <= 3 ? t : 0]++;
   if (t == MSG_PROTOCOL_RESPONSE && len >= 8) { accepted = get32(m + 4) & ACCEPTED; answered = 1; return; }
   if (t == MSG_EVENT && len >= 12) {
     u32 code = get16(m + 4), info = get32(m + 8);
-    if ((info & K_UNICODE) || code > 0x7f || !hvkbd_sink) return;   /* a character, not a key: none are sent unasked */
+    hvkbd_last_code = code; hvkbd_last_info = info;
+    if (info & K_UNICODE) {
+      /* a character (code its UTF-16): printable ASCII made its key, pressed
+       * and let go, Shift around it where the US layout wants it; its
+       * release, and every other character, let be */
+      hvkbd_unicode++;
+      u32 k = ascii_key(code);
+      if ((info & K_BREAK) || !k || !hvkbd_sink) return;
+      hvkbd_keys++;
+      if (k & 0x100) hvkbd_sink(0x2a);
+      hvkbd_sink((u8)k); hvkbd_sink((u8)(k | 0x80));
+      if (k & 0x100) hvkbd_sink(0xaa);
+      return;
+    }
+    if (code > 0x7f || !hvkbd_sink) return;
     hvkbd_keys++;
     if (info & K_E1) hvkbd_sink(0xE1);
     if (info & K_E0) hvkbd_sink(0xE0);
@@ -85,5 +123,5 @@ int hvkbd_init(void) {
   return result = 1;
 }
 #ifdef HV_PLAYED
-void hvkbd_forget(void) { ch = -1; answered = accepted = hvkbd_on = done = result = 0; hvkbd_keys = 0; hvkbd_why = "no Hyper-V synthetic keyboard"; }
+void hvkbd_forget(void) { ch = -1; answered = accepted = hvkbd_on = done = result = 0; hvkbd_keys = 0; hvkbd_unicode = 0; memset(hvkbd_packets, 0, sizeof hvkbd_packets); hvkbd_why = "no Hyper-V synthetic keyboard"; }
 #endif

@@ -13,9 +13,9 @@
 #   word (the script ends there);
 # - sh -c (and a script) keeps the PATH it is given;
 # - pcre2's own ./configure (autoconf 2.72, "#! /bin/sh"), run by sh with no
-#   ash named: its first lines run in sh and exec a better shell
-#   (CONFIG_SHELL, which autoconf finds: /bin/ksh), and it goes to the end,
-#   config.status making the Makefile. As c4configure would, the package
+#   ash named: it stays in sh (since plan-shell M6, 2026-12-26, sh passes
+#   autoconf's POSIX check; before, it ran itself again in /bin/ksh), and
+#   goes to the end, config.status making the Makefile. As c4configure would, the package
 #   gets C4IX's config.guess and config.sub, PATH has Busybox first and CC
 #   is c99 (SX_CFG=0: not this part; SX_CFG64=1: at 64 bits too).
 #
@@ -99,7 +99,7 @@ echo "configure rc $?"
 grep -c '^config.status: creating Makefile$' /tmp/cfg
 grep "^SHELL='" config.log | head -1
 EOF
-  printf '%s\n' "configure rc 0" "1" "SHELL='/bin/ksh'" > $W/wantcfg.txt
+  printf '%s\n' "configure rc 0" "1" "SHELL='/bin/sh'" > $W/wantcfg.txt
 fi
 mke2fs -q -t ext2 -b 1024 -d $W/src $W/disk.img 64M
 
@@ -131,7 +131,7 @@ run () {   # run BITS CFG: the session, then its lines against what they must be
   sed -n '/^== c$/,/^== cend$/p' $o | sed -e '1d' -e '$d' | grep -v -e '^[a-z0-9]*@[a-z0-9-]*:[^ ]*[$#] *$' \
     -e '^c4ix: task [0-9]* exited via EXIT opcode, status [0-9]*$' -e '^c4ix: loader: ' > $W/gotcfg$bits.txt
   if cmp -s $W/wantcfg.txt $W/gotcfg$bits.txt; then
-    echo "  ok    ($bits-bit) pcre2's ./configure run by sh: re-run in /bin/ksh, to the end"
+    echo "  ok    ($bits-bit) pcre2's ./configure run by sh: in sh, to the end"
   else
     echo "  FAIL  ($bits-bit) pcre2's ./configure run by sh (<: wanted, >: C4IX)"
     diff $W/wantcfg.txt $W/gotcfg$bits.txt | grep '^[<>]' | head -20

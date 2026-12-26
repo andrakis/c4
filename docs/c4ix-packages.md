@@ -613,7 +613,8 @@ its components from there.
 HTTPS source, and allow users to drop it back to HTTP if they need the
 performance"). Every disk asks `https://pkgs.jaithe.dev/` too, so that
 `pkg upgrade` brings what is newer there. `base`'s own `/etc/pkg.conf` has
-the line (the live CD's as well), so a disk installed from the packages
+the line (the images' file, `src/c4bb/tests/vfs-games.py`: the live CD's,
+the page's and cli.js's as well), so a disk installed from the packages
 has it as base wrote it, and `pkg verify` finds the file unchanged; an
 older disk whose pkg.conf nobody changed gets it with its next upgrade of
 `base`. `c4si` puts it in where a disk's file has no internet
@@ -623,7 +624,9 @@ in both, pkg takes the first repository's); a guest of the hypervisor's
 first (base's file put in that order), as since 2026-12-21, with the CD's line kept only where the
 machine has the C4PC CD (vm.cfg `cdrom pc` or the ISO):
 ```
-# a PC's
+# a PC's: base's file (its other comments left out here); /usr/share/pkgs,
+# the boot disk's own, is skipped on a disk that has none
+repo /usr/share/pkgs
 repo /mnt/c4pc/pkgs
 # the public repository, https (pkg repo --http: plain http, faster; --off: none)
 repo https://pkgs.jaithe.dev/

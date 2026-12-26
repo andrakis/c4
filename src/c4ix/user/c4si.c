@@ -2059,7 +2059,7 @@ static void pub_pkgconf(int guest, int cd) {
     has_net = 0; has_off = 0; has_old = 0; chosen = 0; plain = 1;
     p = text;
     while (*p) {
-        if (*p != 10 && *p != 13 && *p != '#' && !pub_line(p) && !line_is(p, "repo /mnt/c4pc/pkgs")) plain = 0;
+        if (*p != 10 && *p != 13 && *p != '#' && !pub_line(p) && !line_is(p, "repo /mnt/c4pc/pkgs") && !line_is(p, "repo /usr/share/pkgs")) plain = 0;
         if (net_line(p)) has_net = 1;
         if (line_is(p, OLDPUB)) has_old = 1;
         if (line_is(p, MARK_HTTP)) chosen = 1;

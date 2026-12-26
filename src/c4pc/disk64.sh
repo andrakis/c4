@@ -224,6 +224,8 @@ cp $T/libarc.c4l $ROOT/usr/lib/libarc.c4l
 cp src/c4ix/include/*.h src/c4ix/include/*.c libjs/guest/gui.h libjs/guest/gui.c libjs/guest/snd.h libjs/guest/snd.c $ROOT/usr/include/
 mkdir -p $ROOT/usr/include/libc
 cp -r src/c4ix/libc/include/. $ROOT/usr/include/libc/
+# ... and the ports' (PORT/c4/headers.txt), as build-images.sh's
+sh tools/port-headers.sh $ROOT/usr/include/libc $PORTS
 # The image's date (image-date.sh): when what this archive holds last
 # changed. Its files carry it (tar's mtimes, which persist's unpack sets),
 # and vfsload gives c4ix-root.tgz.date to the kernel (SYS_CLOCK 3), which

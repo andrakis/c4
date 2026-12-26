@@ -1036,6 +1036,9 @@ cp src/c4ix/include/*.h src/c4ix/include/*.c libjs/guest/gui.h libjs/guest/gui.c
 # -fno-builtin -I /usr/include/libc
 mkdir -p $ROOT/usr/include/libc
 cp -r src/c4ix/libc/include/. $ROOT/usr/include/libc/
+# ... and the ports' beside them (PORT/c4/headers.txt): ncurses's curses.h
+# and the rest, for c99 ... -lncurses (plan-bsdbuild B1)
+sh tools/port-headers.sh $ROOT/usr/include/libc $PORTS
 mkdir -p $ROOT/build/bin
 cp -r $PB/. $ROOT/build/
 # src/c4cc/BUILD.B4K's: built by c4cc above, as they are inside C4IX

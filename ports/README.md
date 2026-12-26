@@ -74,6 +74,11 @@ Its branch `c4` carries, beside the program, what a game's does
 - `c4/needs.txt`, if it links with another port's library: that port's
   name, a name a line (nano's: ncurses). `tools/ports.sh` lists the ports
   with each after what it needs, the order both disks are built in.
+- `c4/headers.txt`, if programs built inside C4IX include its headers:
+  the files, a line each (and a name, if not the file's), which
+  `tools/port-headers.sh` copies into the root archive's
+  `/usr/include/libc`, where c99 looks. ncurses's are `curses.h` and the
+  others its `make install.includes` installs.
 - `c4/tests/`: its test.
 
 Its sources, as the games', are on the disk for the IDE's Code tab:

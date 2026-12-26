@@ -4101,7 +4101,7 @@ CA_ROOTS := third_party/ca-certificates/ca-certificates.crt
 BR_SRCS := third_party/bearssl/FILES $(shell find third_party/bearssl/src third_party/bearssl/inc -name "*.[ch]") \
 	$(wildcard $(SRCS)/c4ix/tls/*.[ch]) $(SRCS)/c4ix/include/c4ix_accel.h tools/br-build.sh
 .c4pc/disk64.tar: c4ix.c4r c4sc.c4r c4cc cpp.c4r c4ke.c4r $(LC64_BIN) $(C4RLINK) $(C4LC_LISP) $(C4PC_SRC)/disk64.sh $(C4PC_D64_SRCS) $(DB_SRCS) tools/db-build.sh \
-                  $(SFTP_SRCS) tools/sftp-build.sh $(BR_SRCS) $(CA_ROOTS) $(wildcard ports/*/c4-images.sh ports/*/*.[ch]) \
+                  $(SFTP_SRCS) tools/sftp-build.sh $(BR_SRCS) $(CA_ROOTS) $(wildcard ports/*/c4-images.sh ports/*/*.[ch] ports/*/c4/headers.txt ports/*/c4/include/*.h) tools/port-headers.sh \
                   third_party/busybox/FILES $(wildcard third_party/busybox/*/*.[ch] third_party/busybox/*/*/*.[ch])
 	bash $(C4PC_SRC)/disk64.sh
 	@# not c4ix-dev.tar, /usr for init --dev, as .c4pc/disk.tar has not
@@ -4730,6 +4730,12 @@ PHONY += test-c4ix-ashtests
 test-c4ix-c99: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-c4ix-c99.sh
 PHONY += test-c4ix-c99
+# BSD games built inside C4IX (test-c4ix-bsdbuild.sh, helios
+# ~/gate/plans/plan-bsdbuild.md): so far c99 -lncurses with ncurses's
+# headers, its program's screen and report gcc's; 32 and 64 bits
+test-c4ix-bsdbuild: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar $(if $(wildcard ports/ncurses/c4.mk),ncurses-host ncurses-terminfo)
+	bash $(C4PC_SRC)/test-c4ix-bsdbuild.sh
+PHONY += test-c4ix-bsdbuild
 # configure step 4 (test-c4ix-configure.sh, which test-c4pc runs too):
 # uname, config.guess and config.sub saying c4m32/c4m64-unknown-c4ix, and
 # c4configure putting them in a package and running its configure under ash

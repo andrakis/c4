@@ -654,6 +654,12 @@ with nothing shown). On one CPU, a spinner at -3 beside one at 0 gets
   looks for a linker; `ar` is Busybox's (docs/busybox-port.md 2.8). The
   flags and what each means are at the top of `cc.c`; `make
   test-c4ix-c99` holds its answers to gcc's.
+  Its headers are libc's, `/usr/include/libc`, and beside them the
+  ports' (`PORT/c4/headers.txt`, `tools/port-headers.sh`): ncurses's
+  `curses.h`, `ncurses.h`, `term.h`, `termcap.h`, `unctrl.h` and
+  `ncurses_dll.h`, for `c99 ... -lncurses`, which links
+  `/lib/libncurses.c4s` (2026-12-26, plan-bsdbuild B1; `make
+  test-c4ix-bsdbuild`).
 
 - **`c4configure`** (2026-12-22, configure step 4): runs a package's
   `./configure` as C4IX runs one. The package's `config.guess` and

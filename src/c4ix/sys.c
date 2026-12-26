@@ -853,7 +853,7 @@ int sys_readdir(char *path, int index, char *name) {
     if (!(dir = vfs_lookup(path))) return vfs_walkerr() == 13 ? -13 : -1;
     // its names are the task's to read (U2): r on the directory
     if (vfs_isdir(dir) && !vfs_may(dir, ACC_R)) return -13;
-    if (!vfs_direntry(dir, index, name, &isdir)) return -1;
+    if (!vfs_direntry(dir, index, name, &isdir, VN_OLDNAME)) return -1;
     if (isdir == 2 && !kinds) isdir = 0;
     return isdir;
 }
@@ -1974,7 +1974,7 @@ static int sys_argsin(int num, int *u, int *k) {
     case SYS_LINK: case SYS_RENAME: case SYS_LAZYFILE: case SYS_RELAZY: case SYS_SYMLINK:
                        return uarg_str2(k);
     // a path, and what is written for it
-    case SYS_READDIR:  return (r = uarg_str(k, 0)) ? r : UOK(uaccess(k[2], VN_NAME_MAX, 1));
+    case SYS_READDIR:  return (r = uarg_str(k, 0)) ? r : UOK(uaccess(k[2], VN_OLDNAME, 1));
     case SYS_STAT: case SYS_LSTAT:
                        return (r = uarg_str(k, 0)) ? r : UOK(uaccess(k[1], stat_words(k[2]) * sizeof(int), 1));
     case SYS_STATFS:   return (r = uarg_str(k, 0)) ? r : UOK(uaccess(k[1], 7 * sizeof(int), 1));

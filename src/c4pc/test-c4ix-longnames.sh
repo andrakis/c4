@@ -1,28 +1,33 @@
 #!/bin/bash
-# test-c4ix-longnames.sh -- names longer than a vnode holds (plan-longnames
-# M0): C4IX keeps 63 bytes of a name (VN_NAME_MAX, its 0 too). Run by
+# test-c4ix-longnames.sh -- file names up to 255 bytes (plan-longnames):
+# ext2's and Linux's limit, which C4IX keeps since M1 (a vnode holds a
+# name of 31 bytes in itself, a longer one in a block of its own). Run by
 # test-c4pc.sh, or alone (make test-c4ix-longnames).
 #
-# In the RAM: a 63-byte name is made and listed; a 64-byte and a 70-byte
-# name are refused (ENAMETOOLONG), twice each, and nothing cut to 63 bytes
-# is made in their place. Before, the walk cut the name to fit, and a
-# second create of the same long name made a second file of the cut name.
-# On a disk mke2fs makes, with Linux's long names: two of 70 bytes that
-# share their first 63, one of 255, and a directory holding only a long
-# name. The listing has neither long name nor anything cut from them
-# (before, both came out as one cut name, which nothing could remove);
-# the 63-byte name lists, opens and is removed; the directory holding
-# only a long name is not empty to rmdir; a long name made in C4IX is
-# refused, with nothing cut made. Then debugfs finds every Linux name as
-# it was, and e2fsck finds nothing wrong.
+# In the RAM: names of 31, 32, 63, 64, 200 and 255 bytes made, read back
+# and renamed (short to long and back, long to long), one removed; a
+# 256-byte name refused (ENAMETOOLONG) twice, with nothing cut to fit made
+# in its place (before M0, a second create made a second cut file).
+# On a disk mke2fs makes with Linux's long names (two of 70 bytes that
+# share their first 63, one of 255, a directory holding only a long
+# name): each read by its whole name; one renamed to another long name,
+# one removed, one made; the directory holding only a long name not empty
+# to rmdir. Both places: the old SYS_READDIR (ls, built for its 64 bytes)
+# lists the names that fit and none of the longer ones, nor anything cut
+# from them. Then debugfs finds every name where it should be, with its
+# bytes, and e2fsck finds nothing wrong.
+#
+# Paths stay under 256 bytes (PATH_MAX until M3): the long names are used
+# from their own directory.
 #
 # The kernel and disk are this tree's (LN_IMAGES, default src/c4bb/images;
-# LN_KERNEL and LN_DISK one at a time), at 32 bits (LN_HOST: c4pc-host).
+# LN_KERNEL and LN_DISK one at a time), with LN_HOST (./c4pc-host).
 set -u
 IMAGES=${LN_IMAGES:-src/c4bb/images}
 KERNEL=${LN_KERNEL:-$IMAGES/c4ix32.c4r}
 DISK=${LN_DISK:-$IMAGES/disk}
 HOST=${LN_HOST:-./c4pc-host}
+HARGS=${LN_HOSTARGS---mmu}
 W=${LN_WORK:-.c4pc/longnames}
 fail=0
 ok () { echo "  ok    $*"; }
@@ -32,48 +37,63 @@ if [ ! -f $KERNEL ] || [ ! -f $DISK/c4ix-mount.c4r ] || [ ! -x $HOST ] || ! comm
   exit 0
 fi
 rep () { head -c $2 /dev/zero | tr '\0' $1; }
-N63=$(rep a 63)                    # fits
-N64=$(rep d 64)                    # one too many
-C70=$(rep c 70); C63=$(rep c 63)   # C70 cut to fit is C63
-B63=$(rep b 63); L1=${B63}1234567; L2=${B63}7654321   # two that cut to one
-L255=$(rep e 255)
-echo "  ---   long names: refused, not cut (M0)"
+# in the RAM
+R31=$(rep f 31); R32=$(rep g 32); R63=$(rep a 63); R64=$(rep d 64)
+R200=$(rep h 200); R255=$(rep i 255); R256=$(rep j 256)
+RNEW=$(rep k 180); RL=$(rep p 230)                       # R200, R31 renamed to these
+# on the disk (Linux's)
+N63=$(rep a 63)
+B63=$(rep b 63); L1=${B63}1234567; L2=${B63}7654321      # two that cut to one
+L255=$(rep e 255); LMV=$(rep m 210); LMK=$(rep n 240)
+echo "  ---   long names: up to 255 bytes, in the RAM and on a disk"
 rm -rf $W && mkdir -p $W/src/only $W/src/keep
 echo n63 > $W/src/$N63; echo one > $W/src/$L1; echo two > $W/src/$L2
 echo max > $W/src/$L255; echo deep > $W/src/only/$L1; echo k > $W/src/keep/short.txt
 mke2fs -q -t ext2 -b 1024 -d $W/src $W/disk.img 4M
 printf '%s\n' \
-  "echo r63 > /tmp/$N63" "echo r64 > /tmp/$N64" "echo again > /tmp/$N64" \
-  "echo r70 > /tmp/$C70" "echo again > /tmp/$C70" \
-  'echo RAM-LIST' 'ls -l /tmp' 'echo RAM-END' "cat /tmp/$N63" \
-  'mount hd0 /mnt/a' \
-  'echo DISK-LIST' 'ls -l /mnt/a' 'echo DISK-END' \
-  "cat /mnt/a/$N63" "rm /mnt/a/$N63" \
-  'rmdir /mnt/a/only' 'echo ONLY-LIST' 'ls -l /mnt/a' 'echo ONLY-END' \
-  "echo m64 > /mnt/a/$N64" "echo m70 > /mnt/a/keep/$C70" "echo again > /mnt/a/keep/$C70" \
-  "echo ok63 > /mnt/a/keep/$N63" \
-  'echo KEEP-LIST' 'ls -l /mnt/a/keep' 'echo KEEP-END' \
-  'dmesg' 'cd /' 'umount /mnt/a' 'exit' > $W/in.txt
-timeout 600 $HOST --mmu -m 64 -d $DISK --disk $W/disk.img $KERNEL < $W/in.txt > $W/out.txt 2>&1
+  'cd /tmp' 'mkdir ln' 'cd ln' \
+  "echo r31 > $R31" "echo r32 > $R32" "echo r63 > $R63" "echo r64 > $R64" \
+  "echo r200 > $R200" "echo r255 > $R255" \
+  "echo r256 > $R256" "echo again > $R256" \
+  "cat $R31" "cat $R32" "cat $R63" "cat $R64" "cat $R200" "cat $R255" \
+  "mv $R31 $RL" "mv $R200 $RNEW" "echo short > s.txt" "mv s.txt $R64" \
+  "cat $RNEW" "cat $RL" "rm $R32" \
+  'echo RAM-LIST' 'ls -l' 'echo RAM-END' \
+  "mv $RNEW back.txt" "cat back.txt" \
+  'mount hd0 /mnt/a' 'cd /mnt/a' \
+  'echo DISK-LIST' 'ls -l' 'echo DISK-END' \
+  "cat $N63" "cat $L1" "cat $L2" "cat $L255" \
+  "mv $L2 $LMV" "rm $L1" "echo made > keep/$LMK" \
+  'rmdir only' \
+  "echo r256 > $R256" \
+  'echo AFTER-LIST' 'ls -l' 'echo AFTER-END' \
+  'cd /' 'umount /mnt/a' 'exit' > $W/in.txt
+timeout 600 $HOST $HARGS -m 64 -d $DISK --disk $W/disk.img $KERNEL < $W/in.txt > $W/out.txt 2>&1
 o=$W/out.txt
 part () { sed -n "/^$1\$/,/^$2\$/p" $o; }
 # ls -l's lines end in the name
 named () { grep -c " $2\$" <<< "$1"; }
-ram=$(part RAM-LIST RAM-END); disk=$(part DISK-LIST DISK-END); only=$(part ONLY-LIST ONLY-END); keep=$(part KEEP-LIST KEEP-END)
+ram=$(part RAM-LIST RAM-END); disk=$(part DISK-LIST DISK-END); after=$(part AFTER-LIST AFTER-END)
 dbg () { debugfs -R "$1" $W/disk.img 2> /dev/null; }
-[ -n "$ram" ] && [ -n "$keep" ] || { bad "C4IX's listings are missing (see $o)"; tail -20 $o; exit 1; }
-[ "$(named "$ram" $N63)" = 1 ] && grep -qxF r63 $o && ok "RAM: a 63-byte name made, listed and read" || bad "RAM: the 63-byte name"
-[ "$(named "$ram" $N64)" = 0 ] && [ "$(named "$ram" ${N64:0:63})" = 0 ] && ok "RAM: a 64-byte name refused, nothing cut made" || bad "RAM: a 64-byte name was made or cut"
-[ "$(named "$ram" $C63)" = 0 ] && ok "RAM: a 70-byte name made twice: refused, no cut file (before: two)" || bad "RAM: the 70-byte name made $(named "$ram" $C63) cut files"
-[ "$(named "$disk" $N63)" = 1 ] && grep -qxF n63 $o && ok "disk: Linux's 63-byte name listed and read" || bad "disk: the 63-byte name"
-[ "$(named "$disk" $B63)" = 0 ] && [ "$(named "$disk" $L1)" = 0 ] && [ "$(named "$disk" ${L255:0:63})" = 0 ] && ok "disk: Linux's 70- and 255-byte names not listed, nothing cut (before: one cut name for two)" || bad "disk: a long name listed or cut"
-grep -q "has a name longer than 63 bytes: not listed" $o && ok "disk: the kernel says a name was not listed" || bad "disk: no klog line for the long names"
-[ "$(named "$only" only)" = 1 ] && ok "disk: a directory holding only a long name: not removed" || bad "disk: rmdir removed a directory that held a long name"
-[ "$(named "$keep" $N63)" = 1 ] && [ "$(named "$keep" $C63)" = 0 ] && [ "$(named "$keep" short.txt)" = 1 ] && ok "disk: a 63-byte name made; a 70-byte one refused, nothing cut" || bad "disk: making names in keep/"
-# the disk afterwards: Linux's long names as they were, C4IX's 63 there, no cut names
-[ "$(dbg "cat /$L1")" = one ] && [ "$(dbg "cat /$L2")" = two ] && [ "$(dbg "cat /$L255")" = max ] && [ "$(dbg "cat /only/$L1")" = deep ] && ok "debugfs: Linux's long names all there, their bytes intact" || bad "debugfs: a long name lost"
-! dbg "stat /$N63" | grep -q "Inode:" && ok "debugfs: the 63-byte name removed" || bad "debugfs: the 63-byte name is still there"
-[ "$(dbg "cat /keep/$N63")" = ok63 ] && ! dbg "stat /keep/$C63" | grep -q "Inode:" && ! dbg "stat /$B63" | grep -q "Inode:" && ! dbg "stat /${N64:0:63}" | grep -q "Inode:" && ok "debugfs: C4IX's 63-byte name there, no cut name anywhere" || bad "debugfs: keep/ or a cut name"
+gone () { ! dbg "stat $1" | grep -q "Inode:"; }
+[ -n "$ram" ] && [ -n "$after" ] || { bad "C4IX's listings are missing (see $o)"; tail -20 $o; exit 1; }
+for w in r31 r32 r63 r64 r200 r255; do grep -qxF $w $o || bad "RAM: the ${w#r}-byte name was not read back"; done
+grep -qxF r255 $o && grep -qxF r200 $o && ok "RAM: names of 31, 32, 63, 64, 200 and 255 bytes made and read back"
+[ "$(grep -cxF r256 $o)" = 0 ] && [ "$(named "$ram" ${R256:0:255})" = 0 ] && [ "$(named "$ram" ${R256:0:63})" = 0 ] && ok "RAM: a 256-byte name refused, nothing cut made" || bad "RAM: a 256-byte name was made, or cut"
+grep -qxF r200 <<< "$(sed -n '/RAM-END/,$p' $o)" && ok "RAM: a long name renamed to a long name, then to a short one, its bytes along" || bad "RAM: the renames"
+# the old readdir: the names that fit, none longer, none cut
+[ "$(named "$ram" $R63)" = 1 ] && [ "$(named "$ram" s.txt)" = 0 ] && [ "$(named "$ram" $R64)" = 0 ] && [ "$(named "$ram" ${R64:0:63})" = 0 ] && \
+  [ "$(named "$ram" ${R255:0:63})" = 0 ] && [ "$(named "$ram" ${RNEW:0:63})" = 0 ] && [ "$(named "$ram" $R32)" = 0 ] && \
+  ok "RAM: ls (the old readdir) lists the 63-byte name and no longer one, nor a cut one" || bad "RAM: ls's listing: $(echo "$ram" | wc -l) lines"
+[ "$(named "$disk" $N63)" = 1 ] && [ "$(named "$disk" only)" = 1 ] && [ "$(named "$disk" $B63)" = 0 ] && [ "$(named "$disk" ${L255:0:63})" = 0 ] && \
+  ok "disk: ls (the old readdir) lists Linux's 63-byte name, none longer, none cut" || bad "disk: ls's listing"
+grep -qxF one $o && grep -qxF two $o && grep -qxF max $o && grep -qxF n63 $o && ok "disk: Linux's 70- and 255-byte names (two alike for 63 bytes) read by their whole names" || bad "disk: reading Linux's long names"
+[ "$(named "$after" only)" = 1 ] && ok "disk: a directory holding only a long name: not removed" || bad "disk: rmdir removed a directory that held a long name"
+# the disk afterwards
+[ "$(dbg "cat /$LMV")" = two ] && gone /$L2 && ok "debugfs: a long name renamed to another long name" || bad "debugfs: the rename on the disk"
+gone /$L1 && [ "$(dbg "cat /only/$L1")" = deep ] && ok "debugfs: a long name removed; its twin in only/ still there" || bad "debugfs: the removal on the disk"
+[ "$(dbg "cat /keep/$LMK")" = made ] && [ "$(dbg "cat /$L255")" = max ] && [ "$(dbg "cat /$N63")" = n63 ] && ok "debugfs: a 240-byte name made by C4IX; the 255- and 63-byte names intact" || bad "debugfs: keep/ or the names left"
+gone /${R256:0:255} && gone /${R256:0:63} && gone /$B63 && ok "debugfs: no 256-byte name, nothing cut" || bad "debugfs: a cut or too-long name"
 if e2fsck -fn $W/disk.img > $W/fsck.txt 2>&1; then ok "e2fsck: nothing wrong"; else bad "e2fsck: $(grep -v '^Pass\|^e2fsck\|blocks$' $W/fsck.txt | head -3 | tr '\n' ' ')"; fi
 [ $fail = 0 ] && rm -rf $W
 exit $fail

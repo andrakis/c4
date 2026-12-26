@@ -4683,9 +4683,9 @@ PHONY += test-c4pc-sftp
 test-c4ix-mv: c4pc-host c4bb-images
 	bash $(C4PC_SRC)/test-c4ix-mv.sh
 PHONY += test-c4ix-mv
-# names longer than a vnode holds (test-c4ix-longnames.sh, which test-c4pc
-# runs too; plan-longnames M0): refused in the RAM and on a disk, not cut;
-# Linux's long names left out of a listing, intact; e2fsck checks the disk
+# file names up to 255 bytes (test-c4ix-longnames.sh, which test-c4pc
+# runs too; plan-longnames): in the RAM and on a disk, 256 refused, never cut;
+# the old readdir lists only those that fit 64 bytes; e2fsck checks the disk
 test-c4ix-longnames: c4pc-host c4bb-images
 	bash $(C4PC_SRC)/test-c4ix-longnames.sh
 PHONY += test-c4ix-longnames

@@ -45,11 +45,43 @@ static void vfs_namecpy(char *dst, char *src) {
     dst[i] = 0;
 }
 
-static void vfs_namecpy2(char *dst, char *src, int len) {
+// A vnode's name (plan-longnames M1): NAME points at the vnode's own SNAME
+// when the name fits there (VN_SNAME, its 0 too: nearly every name, 15
+// bytes or fewer), else at a block of its own, exactly its length, up to
+// VN_NAME_MAX - 1 (255, ext2's and Linux's). Readers read vn->name as
+// they always have; only these set it, and vn_free frees it.
+//
+// LEN bytes of S, or all of S with LEN < 0. PRE, when not 0, is a block of
+// LEN + 1 bytes got for it already: rename gets it before the disk has
+// the new name, so that nothing can fail after. 0, or -1 with no memory,
+// the old name kept.
+static int vn_setname2(struct vnode *vn, char *s, int len, char *pre) {
+    char *p, *old;
     int i;
+    if (len < 0) { len = 0; while (s[len]) ++len; }
+    if (len > VN_NAME_MAX - 1) len = VN_NAME_MAX - 1;
+    if (len < VN_SNAME) { p = vn->sname; if (pre) free(pre); }
+    else if (pre) p = pre;
+    else if (!(p = vfs_malloc(len + 1))) return 0 - 1;
+    old = vn->name;
     i = 0;
-    while (i < len && i < VN_NAME_MAX - 1) { dst[i] = src[i]; ++i; }
-    dst[i] = 0;
+    while (i < len) { p[i] = s[i]; ++i; }
+    p[len] = 0;
+    vn->name = p;
+    if (old && old != vn->sname && old != p) free(old);
+    return 0;
+}
+static int vn_setname(struct vnode *vn, char *s, int len) { return vn_setname2(vn, s, len, 0); }
+// L's name given to VN, L about to go: its block, not a copy
+static void vn_takename(struct vnode *vn, struct vnode *l) {
+    if (vn->name && vn->name != vn->sname) free(vn->name);
+    if (l->name != l->sname) { vn->name = l->name; l->name = l->sname; }
+    else { memcpy(vn->sname, l->sname, VN_SNAME); vn->name = vn->sname; }
+}
+// a vnode gone: its name's block too
+static void vn_free(struct vnode *vn) {
+    if (vn->name && vn->name != vn->sname) free(vn->name);
+    sl4b_free(vn_cache, (char *)vn);
 }
 
 static int vfs_nameeq(char *a, char *b) {
@@ -432,13 +464,15 @@ void vfs_init() {
     console = (struct vnode *)sl4b_alloc(vn_cache);
     console->type = VN_CONSOLE;
     console->refs = 1;
-    vfs_namecpy(console->name, "console");
+    console->name = console->sname;
+    vn_setname(console, "console", -1);
 
     rootdir = (struct vnode *)sl4b_alloc(vn_cache);
     rootdir->type = VN_DIR;
     rootdir->refs = 1;
     rootdir->parent = rootdir;        // ".." at the root is the root
-    vfs_namecpy(rootdir->name, "/");
+    rootdir->name = rootdir->sname;
+    vn_setname(rootdir, "/", -1);
     console->ino = 1;
     rootdir->ino = 2;
     vfs_ino = 2;
@@ -591,7 +625,7 @@ static void proc_maps_text(struct vnode *vn);
 enum { VFS_HINT_MIN = 16 };
 static struct vnode *hint_dir, *hint_vn;                    // vfs_child's
 static struct vnode *list_dir, *list_first, *list_vn;       // vfs_direntry's
-static int list_at;
+static int list_at, list_max;
 static struct vnode *vfs_child(struct vnode *dir, char *name, int len) {
     struct vnode *vn, *from;
     int i, n;
@@ -824,7 +858,7 @@ static struct vnode *vfs_walk3(char *path, int create, int mkdir, int follow, in
             if (!create || path[i]) break;
             if (chk && !cred_may(c, dir, ACC_W)) { e = VE_ACCES; break; }
             if (!(vn = vn_alloc(mkdir ? VN_DIR : VN_RAMFILE))) { e = VE_NOSPC; break; }
-            vfs_namecpy2(vn->name, path + start, len);
+            if (vn_setname(vn, path + start, len) < 0) { vn_free(vn); e = VE_NOSPC; break; }
             // its mode: the one asked for (F3), else 0644 or 0755 on a disk
             // and made up by stat in the RAM; its owner and group, the task's
             // -- in a setgid directory, the directory's group, and a
@@ -839,7 +873,7 @@ static struct vnode *vfs_walk3(char *path, int create, int mkdir, int follow, in
                 // on the disk first: refused there (full, read-only), not made
                 if (mkdir) ino = ext2_mkdir(dir->e2, dir->e2ino, vn->name, md);
                 else ino = ext2_create(dir->e2, dir->e2ino, vn->name, md);
-                if (!ino) { sl4b_free(vn_cache, (char *)vn); e = VE_NOSPC; break; }
+                if (!ino) { vn_free(vn); e = VE_NOSPC; break; }
                 if (vn->uid || vn->gid) ext2_chown(dir->e2, ino, vn->uid, vn->gid);
                 ext2_commit(dir->e2);
                 vn->e2 = dir->e2; vn->e2ino = ino;
@@ -900,6 +934,7 @@ static struct vnode *vn_alloc(int type) {
     if (!(vn = (struct vnode *)sl4b_alloc(vn_cache))) return 0;
     vn->type = type;
     vn->refs = 0;
+    vn->name = vn->sname;             // "" until named (vn_setname); a pipe's stays so
     vfs_ino = vfs_ino + 1;
     vn->ino = vfs_ino;
     vn->ranext = 0 - 1;
@@ -1230,7 +1265,7 @@ static void vn_release(struct vnode *vn) {
     // a FIFO's pipe: the FIFO opens a new one next time (F6)
     if (vn->type == VN_PIPE && vn->target) vn->target->target = 0;
     if (vn->data) free(vn->data);
-    sl4b_free(vn_cache, (char *)vn);
+    vn_free(vn);
 }
 
 struct vnode *vfs_lookup(char *path) {
@@ -1351,7 +1386,7 @@ static int vfs_dirent_make(struct vnode *dir, char *pfx, int pl, char *name, int
     memcpy(h, pfx, pl); memcpy(h + pl, name, len);
     h[pl + len] = isdir ? '/' : 0; h[pl + len + 1] = 0;
     if (!(vn = vn_alloc(isdir ? VN_DIR : VN_RAMFILE))) { free(h); return 0; }
-    vfs_namecpy2(vn->name, name, len);
+    if (vn_setname(vn, name, len) < 0) { vn_free(vn); free(h); return 0; }
     vn->parent = dir;
     vn->next = dir->child;
     dir->child = vn;
@@ -1548,23 +1583,23 @@ static void e2_dirlist(struct vnode *dir) {
         // another name of a file listed already: a link to its vnode, or,
         // one with no name left listed, the vnode itself again
         if (!isdir && (t = e2_ixfind(dir->e2, ino))) {
-            if (!t->parent) vn = t;
+            if (!t->parent) { vn = t; if (vn_setname(vn, name, n) < 0) return; }
             else {
                 if (!(vn = vn_alloc(VN_LINK))) return;
+                if (vn_setname(vn, name, n) < 0) { vn_free(vn); return; }
                 vn->e2 = dir->e2;
                 vn->target = t;
                 vn->lnext = t->links;
                 t->links = vn;
                 ++t->nlinks;
             }
-            vfs_namecpy(vn->name, name);
             vn->parent = dir;
             vn->next = dir->child;
             dir->child = vn;
             continue;
         }
         if (!(vn = vn_alloc(isdir ? VN_DIR : VN_RAMFILE))) return;
-        vfs_namecpy(vn->name, name);
+        if (vn_setname(vn, name, n) < 0) { vn_free(vn); return; }
         vn->parent = dir;
         vn->next = dir->child;
         dir->child = vn;
@@ -2204,7 +2239,7 @@ int vfs_procok(struct task *t) {
 static struct vnode *proc_mk(struct vnode *dir, char *name, int type, int px, int pid) {
     struct vnode *vn;
     if (!(vn = vn_alloc(type))) return 0;
-    vfs_namecpy(vn->name, name);
+    if (vn_setname(vn, name, -1) < 0) { vn_free(vn); return 0; }
     vn->procx = px;
     vn->host = pid;
     vn->parent = dir;
@@ -2242,7 +2277,7 @@ static void proc_free(struct vnode *vn) {
     c = vn->child;
     while (c) { nx = c->next; proc_free(c); c = nx; }
     if (vn->data) free(vn->data);
-    sl4b_free(vn_cache, (char *)vn);
+    vn_free(vn);
 }
 // is anything in VN's subtree open, or a task's working directory
 static int proc_busy(struct vnode *vn) {
@@ -2506,7 +2541,7 @@ int vfs_mkfifo(char *path, int mode) {
     }
     if (e) {
         vn_detach(vn);
-        sl4b_free(vn_cache, (char *)vn);
+        vn_free(vn);
         sched_unlock();
         return 0 - e;
     }
@@ -2530,7 +2565,7 @@ int vfs_fifo_open(struct task *t, struct vnode *fv, int flags) {
     if ((flags & 3) != C4IX_O_RDONLY) {
         if (p->refs - p->writers <= 0) {
             // no reader: a pipe no open holds yet goes, and the writer waits
-            if (!p->refs) { fv->target = 0; sl4b_free(vn_cache, (char *)p); }
+            if (!p->refs) { fv->target = 0; vn_free(p); }
             sched_unlock();
             if (flags & C4IX_O_NONBLOCK) return 0 - 6;
             return sys_nap(20);
@@ -2592,7 +2627,7 @@ int vfs_symlink(char *target, char *path) {
     if (e) {
         vn_detach(vn);
         if (vn->data) free(vn->data);
-        sl4b_free(vn_cache, (char *)vn);
+        vn_free(vn);
         sched_unlock();
         return 0 - e;
     }
@@ -2707,7 +2742,7 @@ int vfs_link(char *path, char *newpath) {
         if (l->parent->e2 != vn->e2 || ext2_link(vn->e2, l->parent->e2ino, l->name, vn->e2ino) < 0) {
             e = l->parent->e2 != vn->e2 ? VE_XDEV : 1;
             vn_detach(l);
-            sl4b_free(vn_cache, (char *)l);
+            vn_free(l);
             sched_unlock();
             return 0 - e;
         }
@@ -2889,7 +2924,7 @@ static void vn_unlink_mem(struct vnode *vn) {
             l->lnext = vn->lnext;
         }
         --vn->target->nlinks;
-        sl4b_free(vn_cache, (char *)vn);
+        vn_free(vn);
         return;
     }
     if (vn->nlinks) {
@@ -2898,21 +2933,21 @@ static void vn_unlink_mem(struct vnode *vn) {
         --vn->nlinks;
         vn_detach(vn);
         vn_detach(l);
-        vfs_namecpy(vn->name, l->name);
+        vn_takename(vn, l);
         vn->parent = l->parent;
         vn->next = vn->parent->child;
         vn->parent->child = vn;
-        sl4b_free(vn_cache, (char *)l);
+        vn_free(l);
         return;
     }
     vn_detach(vn);
     if (vn->type == VN_SYMLINK) {
         if (vn->data) free(vn->data);
-        sl4b_free(vn_cache, (char *)vn);
+        vn_free(vn);
     } else if (vn->type == VN_FIFO) {
         // its pipe, if open, lives on until its last description closes
         if (vn->target) vn->target->target = 0;
-        sl4b_free(vn_cache, (char *)vn);
+        vn_free(vn);
     } else if (vn->type == VN_RAMFILE) {
         // a disk's file with a name the disk has and no directory has
         // listed: kept, nameless, while open, for that name (e2_dirlist)
@@ -2923,7 +2958,7 @@ static void vn_unlink_mem(struct vnode *vn) {
         // is a pointer, with no count (it stays, with no name, until reboot)
         t = task_head;
         while (t && t->cwd != vn) t = t->next;
-        if (!t) { if (vn->hostname) free(vn->hostname); vn->hostname = 0; sl4b_free(vn_cache, (char *)vn); }
+        if (!t) { if (vn->hostname) free(vn->hostname); vn->hostname = 0; vn_free(vn); }
     }
 }
 
@@ -2935,7 +2970,7 @@ static void vn_free_file(struct vnode *vn) {
     vn_unlazy(vn);
     if (vn->data) free(vn->data);
     if (vn->hostname) free(vn->hostname);
-    sl4b_free(vn_cache, (char *)vn);
+    vn_free(vn);
 }
 
 // PATH's entry gone (unlink, rmdir): 0, or -errno -- the walk's (ENOENT,
@@ -2974,7 +3009,7 @@ int vfs_rename(char *path, char *newpath) {
     char dpath[PATH_MAX];
     struct vnode *vn, *d, *t, *p;
     struct e2fs *fs;
-    char *name;
+    char *name, *pre;
     int n, k, nl, slash, bare, r;
     n = 0; bare = 1;
     while (newpath[n]) { if (newpath[n] == '/') bare = 0; ++n; }
@@ -3043,11 +3078,15 @@ int vfs_rename(char *path, char *newpath) {
         if (!r && vn_res(t)->held) r = VE_BUSY;  // its bytes in use where they are
         if (r) { sched_unlock(); return 0 - r; }
     }
+    // the new name's block, when it needs one, got before anything moves
+    pre = 0;
+    if (nl >= VN_SNAME && !(pre = vfs_malloc(nl + 1))) { sched_unlock(); return 0 - VE_NOSPC; }
     if (fs) {
         // the disk's first: it moves a directory's ".." and the link counts
         if (t) wb_flush_vn(vn_res(t));
         if (ext2_rename(fs, vn->parent->e2ino, vn->name, d->e2ino, name) < 0) {
             ext2_commit(fs);
+            if (pre) free(pre);
             sched_unlock();
             return 0 - (ext2_ro(fs) ? VE_ROFS : VE_NOSPC);
         }
@@ -3056,7 +3095,7 @@ int vfs_rename(char *path, char *newpath) {
     }
     if (t) vn_unlink_mem(t);
     vn_detach(vn);
-    vfs_namecpy2(vn->name, name, nl);
+    vn_setname2(vn, name, nl, pre);
     vn->parent = d;
     vn->next = d->child;
     d->child = vn;
@@ -3236,7 +3275,7 @@ static void e2_forget(struct vnode *dir) {
         if (vn->type == VN_RAMFILE) { cache_out(vn); vn_unlazy(vn); if (vn->data) free(vn->data); }
         if (vn->type == VN_SYMLINK && vn->data) free(vn->data);
         if (vn->hostname) free(vn->hostname);
-        sl4b_free(vn_cache, (char *)vn);
+        vn_free(vn);
         vn = nx;
     }
     dir->child = 0;
@@ -3442,9 +3481,22 @@ int vfs_utime(struct vnode *vn, char *path, int *tv, int nofollow) {
     return 0;
 }
 
-// Entry INDEX of DIR. Returns 1 if there was one, 0 past the end. *ISDIR:
-// 1 a directory, 2 a symbolic link (whatever it names), else 0
-int vfs_direntry(struct vnode *dir, int index, char *name, int *isdir) {
+// does VN's name fit MAX bytes, its 0 too
+static int vn_fits(struct vnode *vn, int max) {
+    int n;
+    if (vn->name == vn->sname && max >= VN_SNAME) return 1;
+    n = 0;
+    while (vn->name[n]) ++n;
+    return n < max;
+}
+
+// Entry INDEX of DIR, its name into NAME, which holds MAX bytes: the
+// entries whose names fit are numbered, the others are not there (the
+// old SYS_READDIR's 64 bytes, VN_OLDNAME: a program built for it sees a
+// directory without its long names, never a name cut short; plan-longnames
+// D2). Returns 1 if there was one, 0 past the end. *ISDIR: 1 a directory,
+// 2 a symbolic link (whatever it names), else 0
+int vfs_direntry(struct vnode *dir, int index, char *name, int *isdir, int max) {
     struct vnode *vn;
     int i;
     if (!vfs_isdir(dir)) return 0;
@@ -3452,14 +3504,15 @@ int vfs_direntry(struct vnode *dir, int index, char *name, int *isdir) {
     vfs_dirfill(dir);
     vn = dir->child;
     i = 0;
-    if (dir == list_dir && vn == list_first && index >= list_at) { vn = list_vn; i = list_at; }
+    if (dir == list_dir && vn == list_first && max == list_max && index >= list_at) { vn = list_vn; i = list_at; }
     while (vn) {
         // /proc's: a process gone, an fd closed (F8), not listed
         if (vn->procx && !proc_live(vn)) { vn = vn->next; continue; }
+        if (!vn_fits(vn, max)) { vn = vn->next; continue; }
         if (i == index) {
             vfs_namecpy(name, vn->name);
             *isdir = vn->type == VN_SYMLINK ? 2 : vfs_isdir(vn_res(vn));
-            if (!vn->procx) { list_dir = dir; list_first = dir->child; list_vn = vn; list_at = i; }
+            if (!vn->procx) { list_dir = dir; list_first = dir->child; list_vn = vn; list_at = i; list_max = max; }
             sched_unlock();
             return 1;
         }
@@ -3487,7 +3540,7 @@ struct vnode *vn_hostfile(int host) {
     struct vnode *vn;
     if (!(vn = vn_alloc(VN_HOSTFILE))) return 0;
     vn->host = host;
-    vfs_namecpy(vn->name, "host");
+    vn_setname(vn, "host", -1);
     return vn;
 }
 

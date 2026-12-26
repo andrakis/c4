@@ -532,10 +532,13 @@ enum {
     // target points back
     VN_FIFO = 18
 };
-// 64: the root archive carries the repo's own tree, whose longest file
-// name is 26 characters (24 truncated them). Userland buffers that
-// receive a name from readdir must hold VN_NAME_MAX bytes.
-enum { VN_NAME_MAX = 64, PATH_MAX = 256 };
+// A name: up to VN_NAME_MAX - 1 bytes (255, ext2's and Linux's). A vnode
+// keeps one that fits VN_SNAME bytes (its 0 too) in itself, and a longer
+// one in a block of its own (vfs.c vn_setname; plan-longnames M1): the
+// root archive's names are 15 bytes or fewer, nearly all, and none is
+// past 51. SYS_READDIR's buffer is VN_OLDNAME bytes, as it always was
+// (64): it numbers only the names that fit there.
+enum { VN_NAME_MAX = 256, VN_SNAME = 32, VN_OLDNAME = 64, PATH_MAX = 256 };
 // open() flags. The low two bits match the host's O_RDONLY/WRONLY/
 // RDWR so they can be passed straight through for host files.
 enum {
@@ -629,7 +632,8 @@ struct vnode {
     struct vnode *next;        // sibling in the parent directory
     struct vnode *child;        // VN_DIR: first entry
     struct vnode *parent;       // VN_DIR: enclosing directory
-    char name[VN_NAME_MAX];     // one component, not a path
+    char *name;                 // one component, not a path: SNAME, or a block (vn_setname)
+    char sname[VN_SNAME];
     // A lazy RAM file (SYS_LAZYFILE): its bytes are still on the host,
     // under this name, and size is already right. Where the host reads a
     // span of a file (vfs_spans), a read or a load takes what it asks for
@@ -815,7 +819,7 @@ struct vnode *vfs_troot();                               // the task's "/": its 
 int          vfs_isdir(struct vnode *vn);
 // Directory listing, one entry at a time: index-based so userland
 // gets a stable interface without seeing kernel pointers.
-int          vfs_direntry(struct vnode *dir, int index, char *name, int *isdir);
+int          vfs_direntry(struct vnode *dir, int index, char *name, int *isdir, int max);
 struct vnode *vfs_pipe();
 // A pipe holds PIPE_CAP bytes at most, Linux's 64 KB; a write of PIPE_ATOM
 // (PIPE_BUF) or fewer goes in whole. A writer waiting for room is blocked

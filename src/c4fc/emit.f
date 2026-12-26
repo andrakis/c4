@@ -163,7 +163,12 @@ VARIABLE TP                             \ the token cursor
 \ whatever was compiled next; c4lc gets it right because its labels sit
 \ in the instruction list and break the chain.
 VARIABLE LABMAX   -1 LABMAX !
-: LABEL@ ( addr -- )  LABMAX @ MAX LABMAX ! ;
+\ NLAB counts the places code can be arrived at from somewhere else --
+\ every branch target, and each loop's head and a case's start, which
+\ c4lc labels as it reaches them (gen.f's RU-HOOK, c4lc-gen's g:nemit)
+VARIABLE NLAB   0 NLAB !
+: LABEL-MARK ( -- )  1 NLAB +! ;
+: LABEL@ ( addr -- )  LABMAX @ MAX LABMAX !  LABEL-MARK ;
 : LABEL-RESET ( -- )  -1 LABMAX ! ;
 : LABEL-HERE? ( -- f )  LABMAX @ CHERE >= ;
 

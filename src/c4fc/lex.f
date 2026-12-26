@@ -323,7 +323,8 @@ VARIABLE T-SU   0 T-SU !
    \ why `#define int long` is legal and why `#ifndef int` asks about a
    \ macro rather than about a type. pp.f classifies them at the end.
    PPMODE @ IF
-      a u S" include" BYTES2= IF s 1- AFTER-HASH? WANT-HDR ! THEN   \ arm the <...> scan
+      a u S" include" BYTES2= a u S" include_next" BYTES2= OR
+      IF s 1- AFTER-HASH? WANT-HDR ! THEN            \ arm the <...> scan
       CH 40 = IF 1 T-ADJ ! THEN                      \ '(' TOUCHES the name
       Id a u TOK, EXIT
    THEN

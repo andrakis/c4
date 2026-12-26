@@ -946,9 +946,11 @@
 				;; arm the <...> header scan; cleared at end of line.
 				;; Only after a '#': "include" is a name like any
 				;; other, and `include && count < 2` (vim's
-				;; textobject.c) is no header
+				;; textobject.c) is no header. #include_next's too
+				;; (c4lc-design 14.33)
 				(if lex:pp
-					(if (= name "include") (set! lex:want-header (lex:afterhash? (- i 1))) nil) nil)
+					(if (if (= name "include") true (= name "include_next"))
+						(set! lex:want-header (lex:afterhash? (- i 1))) nil) nil)
 				;; In pp mode an identifier carries a fourth field: 1
 				;; when '(' TOUCHES it. That single bit is what
 				;; separates "#define ADD(a,b) ..." (function-like)

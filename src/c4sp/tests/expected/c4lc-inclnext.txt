@@ -1,0 +1,6 @@
+nx 1 2
+chain 111
+sub 31 30
+skip 6
+here 5
+q 7 8

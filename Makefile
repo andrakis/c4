@@ -1943,6 +1943,11 @@ C4FC_GEN_SWEEP := hello puts reverse test_basic test_continue \
                   c4lc_m7fwd c4lc_m9 c4lc_m10 c4lc_linit c4lc_h16 c4lc_u8 \
                   c4lc_u32 c4lc_long c4lc_size c4lc_uint c4lc_wstr
 
+# #include_next's test headers (src/tests/inclnext, c4lc_inclnext.c): the -I
+# list for c4lc, and for c4fc's preprocessor (PP-PATH) and its driver (-I)
+INCLNEXT_I   := -I src/tests/inclnext/a -I src/tests/inclnext/b -I src/tests/inclnext/c
+INCLNEXT_FC  := S" src/tests/inclnext/a" PP-PATH S" src/tests/inclnext/b" PP-PATH S" src/tests/inclnext/c" PP-PATH
+INCLNEXT_FCI := S" src/tests/inclnext/a" -I S" src/tests/inclnext/b" -I S" src/tests/inclnext/c" -I
 test-c4fc: c4th c4th.c4r $(C4M) c4sp c4mp c4 c4l.c $(C4RDUMP) $(C4RLINK) test_basic.c4r
 	# -D, -U and -I spaced and joined (-DNAME, -UNAME, -IDIR) in c4lc and
 	# c4sc-host, the same image; then c4fc's -U, which must make it too
@@ -2022,6 +2027,13 @@ test-c4fc: c4th c4th.c4r $(C4M) c4sp c4mp c4 c4l.c $(C4RDUMP) $(C4RLINK) test_ba
 	./c4th $(C4FC_LIB) src/c4fc/pp.f -e ': GO 67108864 ARENA-INIT PP-RESET S" $(TESTS)/c4lc_edgaps.c" PP-FILE DUMP-PPTOKENS ; GO' | cmp - .c4fc_ea.txt
 	./c4sp src/c4sp/lisp/c4lc-ppdump.lisp $(TESTS)/c4lc_ppnum.c | head -n -1 > .c4fc_ea.txt
 	./c4th $(C4FC_LIB) src/c4fc/pp.f -e ': GO 67108864 ARENA-INIT PP-RESET S" $(TESTS)/c4lc_ppnum.c" PP-FILE DUMP-PPTOKENS ; GO' | cmp - .c4fc_ea.txt
+	# ... #include_next (c4lc-design 14.33): c4lc's tokens; and c4fc's image
+	# of it, c4lc's, which gives gcc's answers (test-c4lc)
+	./c4sp src/c4sp/lisp/c4lc-ppdump.lisp $(INCLNEXT_I) $(TESTS)/c4lc_inclnext.c | head -n -1 > .c4fc_ea.txt
+	./c4th $(C4FC_LIB) src/c4fc/pp.f -e ': GO 67108864 ARENA-INIT PP-RESET $(INCLNEXT_FC) S" $(TESTS)/c4lc_inclnext.c" PP-FILE DUMP-PPTOKENS ; GO' | cmp - .c4fc_ea.txt
+	./c4sp src/c4sp/lisp/c4lc.lisp -P $(INCLNEXT_I) $(TESTS)/c4lc_inclnext.c .inclnext_lc.c4r > /dev/null
+	./c4th $(C4FC_ALL) -e ': GO C4FC-INIT -P $(INCLNEXT_FCI) S" $(TESTS)/c4lc_inclnext.c" C4FC ; GO' > .inclnext_fc.c4r
+	cmp .inclnext_lc.c4r .inclnext_fc.c4r && echo "  c4fc: #include_next, c4lc's tokens and image" && rm -f .inclnext_lc.c4r .inclnext_fc.c4r
 	rm -f .c4fc_ea.txt
 	# ... and with CR LF line ends, where a backslash before one
 	# continues the line as before a LF (c4lc's test-c4lc does the same)
@@ -5697,7 +5709,7 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	for f in src/tests/*.c; do \
 		case $$f in \
 		*/genfloat.c|*/test_illins.c) continue;; \
-		*/c4lc_pp.c|*/srcmap_probe.c|*/srcmap_link.c|*/c4lc_bfl.c|*/c4lc_typedef_paren.c|*/c4lc_edgaps.c|*/c4lc_where.c|*/c4lc_i32.c|*/c4lc_cnum.c|*/c4lc_vwide_?.c|*/c4lc_ppnum.c) continue;; \
+		*/c4lc_pp.c|*/srcmap_probe.c|*/srcmap_link.c|*/c4lc_bfl.c|*/c4lc_typedef_paren.c|*/c4lc_edgaps.c|*/c4lc_where.c|*/c4lc_i32.c|*/c4lc_cnum.c|*/c4lc_vwide_?.c|*/c4lc_ppnum.c|*/c4lc_inclnext*.c) continue;; \
 		*/oldtest_vararg*.c|*/oldvararg3.c|*/test_vprintf.c|*/vararg*.c) \
 			$(PREPROC) $$f > .c4lc_pp.c 2>/dev/null; \
 			./c4sp src/c4sp/lisp/c4lc-ast.lisp -check .c4lc_pp.c | grep -q "^parse ok" || exit 1;; \
@@ -5914,6 +5926,17 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	$(call lc32,) -P $(TESTS)/c4lc_ppnum.c .c4lc_b.c4r > /dev/null
 	./c4m32 load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-ppnum.txt
 	@echo "  ppnum ok, gcc's answers at 32 and 64 bits"
+	# #include_next (gcc's, c4lc-design 14.33): headers in src/tests/inclnext
+	# that wrap the one of the same name they hide, by the Lisp at 64 bits and
+	# lc32 at 32, gcc's answers; and one nothing answers stops the compile
+	./c4sp src/c4sp/lisp/c4lc.lisp -P $(INCLNEXT_I) $(TESTS)/c4lc_inclnext.c .c4lc_b.c4r > /dev/null
+	./c4m load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-inclnext.txt
+	$(call lc32,) -P $(INCLNEXT_I) $(TESTS)/c4lc_inclnext.c .c4lc_b.c4r > /dev/null
+	./c4m32 load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-inclnext.txt
+	! $(call lc32,) -P $(INCLNEXT_I) $(TESTS)/c4lc_inclnext_miss.c .c4lc_b.c4r > .c4lc_miss.txt 2>&1
+	grep -q "cannot find include_next: miss.h" .c4lc_miss.txt
+	rm -f .c4lc_miss.txt
+	@echo "  include_next ok, gcc's answers at 32 and 64 bits; one not found stops the compile"
 	# L9: c4lc's own preprocessor. First the feature battery against
 	# committed gcc-verified output (includes, object- and
 	# function-like macros, line continuation, nesting, #ifdef/#ifndef

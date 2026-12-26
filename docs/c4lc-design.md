@@ -2548,6 +2548,54 @@ say, to an `int`. A function used before its definition in the same unit
 is still found (`g:prepass`). `test-c4lc-stdc` checks the refusal
 (`src/tests/c4lc_undecl.c`).
 
+### 14.33 `#include_next` (2026-12-27)
+
+gcc's `#include_next <NAME>` is `#include <NAME>` searched for in the `-I`
+directories after the one the file it is in was found in. A header uses it
+to wrap the one of the same name it hides: bsd-games' `include/stdio.h`,
+`stdlib.h`, `string.h`, `signal.h`, `termios.h` and `sys/cdefs.h`,
+`sys/poll.h`, `sys/ttydefaults.h` add BSD's extras to the system's, and
+gnulib's replacement headers, in many GNU packages, do the same. c4lc
+stopped at it ("unknown directive"), so bsd-games' own build could not
+compile a unit (plan-bsdbuild B3).
+
+**c4lc** (`c4lc-pp.lisp`): `pp:resolve` leaves in `pp:lastnext` the `-I`
+directories after the one a file was found in, `(list DIRS)`, or false
+when it was not found through the list (the file compiled, a `"..."`
+beside its includer, an absolute name). `pp:include` carries it in the
+PPDir marker before the file's tokens, and the includer's in the one
+after, as it carries the directory and the name, so `pp:curnext` is the
+current file's while its tokens are read. `#include_next` resolves with
+ANGLE `'Next`: `pp:curnext`'s directories, or, in a file not found
+through the list, the whole list as `<...>` has it, as gcc does (gcc
+warns in the main file). Its name may be `"..."` or `<...>`: the search
+is the same. The lexer reads `<NAME>` after `#include_next` as one header
+name, as after `#include` (`c4lc-lex.lisp`). A name no later directory
+has stops the compile: "cannot find include_next: NAME". The guard
+optimisation (14.29) is keyed by a header's text, so a wrapper and the
+header it wraps are two headers to it.
+
+**c4fc** (`pp.f`) is the same: the index of the `-I` path after a file's
+own, per file serial (`FNEXT`, beside `FDIR` and `FNAME`), -1 when not
+found through the list; `PP-RESOLVE-NEXT`, and the directive
+`include_next`; `lex.f` arms the header-name scan for it.
+
+**The test**: `src/tests/c4lc_inclnext.c` with `-I src/tests/inclnext/a
+-I .../b -I .../c`: a wrapper of a guarded header included twice, a
+chain of three, a name with a directory that skips a directory without
+it, `#include_next` in the file compiled, and the `"..."` form; gcc's
+answers (`c4lc-inclnext.txt`) from the Lisp at 64 bits and lc32 at 32
+(test-c4lc), c4lc's tokens and image from c4fc (test-c4fc), and
+`c4lc_inclnext_miss.c`'s failure.
+
+**What it changed**: nothing compiled before. Every unit of the 32-bit
+images and the 64-bit disk was compiled by the old compiler and the new
+(helios `~/gate/bsdbuild/pjob3.sh` on penguin, the old c4sc-host and
+c4sc-host32 kept from before the change): 6,118 objects, 4,043 at 32 bits
+and 2,075 at 64, all the same
+bytes, none failing with one and not the other (test-c4lc, test-c4fc,
+test-c4ix-c99 and test-c4ix-bsdbuild pass with it).
+
 ## 15. Source maps: `-g` (track S, S0-S2, 2026-10-24)
 
 docs/c4-explorer.md §2 is the design. This section records what c4lc does.

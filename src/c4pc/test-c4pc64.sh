@@ -67,7 +67,8 @@ printf 'c4ix-ps.c4r\nexit\n' > $W/in64.txt
 session64 () {
   local t=$1 acc=$2 st cl cq
   echo "  ---   the session on the 64-bit disk${acc:+, $acc}"
-  timeout -k 10 600 ./c4pc-host64w -s $acc -m 64 -c $CYC -d $D $D/c4ix.c4r < $W/in64.txt > $W/h64$t.out 2> $W/h64$t.err
+  # --as-libjs on both: C4IX's boot would say c4pc-host and c4pc (WHOST)
+  timeout -k 10 600 ./c4pc-host64w --as-libjs -s $acc -m 64 -c $CYC -d $D $D/c4ix.c4r < $W/in64.txt > $W/h64$t.out 2> $W/h64$t.err
   st=$?
   [ $st = 0 ] && ok "c4pc-host64w: the session ends with status 0" || bad "c4pc-host64w: status $st"
   for want in "C4IX booting" "unpacking c4ix-root.tgz" "c4ix-sh" "c4ix-ps.c4r" "tasks," "shutdown complete"; do
@@ -79,7 +80,7 @@ session64 () {
   rm -f $W/q64serial$t.txt
   timeout 1800 "$Q" $KVM -machine vmport=off -m 512 -display none -no-reboot -serial file:$W/q64serial$t.txt \
     -device isa-debug-exit,iobase=0xf4,iosize=4 -kernel c4pcw64.elf \
-    -append "--no-cdrom -s $acc -m 64 -c $CYC" -initrd "$D/c4ix.c4r,$W/disk64.tar drive,$W/in64.txt stdin" > /dev/null 2>&1
+    -append "--no-cdrom --as-libjs -s $acc -m 64 -c $CYC" -initrd "$D/c4ix.c4r,$W/disk64.tar drive,$W/in64.txt stdin" > /dev/null 2>&1
   st=$?
   [ $st = 1 ] && ok "c4pcw64.elf in QEMU${KVM:+ (KVM)}: the session ends with status 0" || bad "c4pcw64.elf in QEMU: QEMU's status $st"
   tr -d '\r' < $W/q64serial$t.txt | grep -v '^c4pc: ' > $W/q64$t.out

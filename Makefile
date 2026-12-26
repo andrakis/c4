@@ -4718,6 +4718,12 @@ PHONY += test-c4ix-ash
 test-c4ix-shcompat: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-c4ix-shcompat.sh
 PHONY += test-c4ix-shcompat
+# C4IX's sh through Busybox's own ash tests (test-c4ix-ashtests.sh, which
+# test-c4pc runs too): the 294 ash passes on C4IX, in
+# src/c4ix/tests/shcompat/ash; those sh does not pass yet in ash-known.txt
+test-c4ix-ashtests: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-c4ix-ashtests.sh
+PHONY += test-c4ix-ashtests
 # c99, cc driven as gcc is, with ar and ld (test-c4ix-c99.sh, which
 # test-c4pc runs too; configure-investigation 3.2): autoconf's compiler
 # probes, run with c99 on C4IX and gcc here, the same lines; 32 and 64 bits

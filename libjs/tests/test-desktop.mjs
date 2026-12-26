@@ -1807,9 +1807,10 @@ check(until(() => gui.w === SW && has(/^Terminal - task/) && has(/gui: done afte
     check(until(() => terms() === t0, 1500) && !has('Net'), 'and q gives it back', screen().slice(-300));
     // What the Terminal sent Net that Net did not read (a key let go, a frame
     // drawn) goes when the prompt is back, and the shell skips an event line
-    // anyway: once it ran one, "sh: cannot find" (term.c, sh.c)
+    // anyway: once it ran one, "sh: ...: not found" (term.c, sh.c; "sh:
+    // cannot find" before plan-shell M6)
     until(() => false, 100);
-    check(!has(/cannot find/), 'and the shell reads nothing Net left unread', screen().slice(-300));
+    check(!has(/not found|cannot find/), 'and the shell reads nothing Net left unread', screen().slice(-300));
     // In the background, net & gets a window of its own: a Terminal's canvas
     // and its input are its foreground job's, and two games there read each
     // other's frame acks and keys (term.c, term_adopt; window.c, win_open)
@@ -1818,7 +1819,7 @@ check(until(() => gui.w === SW && has(/^Terminal - task/) && has(/gui: done afte
     check(until(() => rgbFrames > f0 && has('Net'), 3000) && terms() === t0,
       'net & in a Terminal plays in a window of its own, and the Terminal stays a Terminal', screen().slice(-300));
     key('ESC');
-    check(until(() => !has('Net'), 1500) && terms() === t0 && !has(/cannot find/),
+    check(until(() => !has('Net'), 1500) && terms() === t0 && !has(/not found|cannot find/),
       'Esc in that window ends it, and the window goes', screen().slice(-300));
   } else console.log('test-desktop: the Puzzles are not on the disk (games/README.md): their window checks skipped');
   if (/^\s*thornq: ilink/m.test(vfs)) {

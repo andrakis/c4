@@ -2187,7 +2187,8 @@ quoting at all, and before 2026-12-12 none of the rest.
 | `\x` | outside quotes, `x` as it is (`a\ b` is one word). A `\` that ends a line joins the next line to it |
 | `a"b c"d` | one word: quotes join with whatever touches them |
 | `#` | at a word's start, a comment to the line's end (`x#y` is a word) |
-| `*`, `?`, `[a-z]`, `[!a]` | in a word's last part, the names they match, sorted; when nothing matches, the word as written |
+| `$'...'` | C's escapes, as bash and ash have them: `\n \t \r \a \b \e \f \v \\ \' \" \NNN \xHH \cX`, the rest as written. Inside `"..."` it is a `$` and a quote |
+| `*`, `?`, `[a-z]`, `[!a]`, `[[:alpha:]]` | in any of a path's components (`/usr/*/bin`, `*/*.c`), the names they match, sorted; when nothing matches, the word as written. The classes are POSIX's twelve, in ASCII |
 | `~`, `~/x`, `~USER` | at a word's start (and a `NAME=` value's): `$HOME`; USER's home, from `/etc/passwd` |
 
 **Expansions:**
@@ -2200,16 +2201,19 @@ quoting at all, and before 2026-12-12 none of the rest.
 | `${NAME:-W}` `${NAME:=W}` `${NAME:?W}` `${NAME:+W}` | W if NAME is unset or empty, else NAME; the same, NAME set to it; W said and the command not run (a script ends); W if NAME is set and not empty. Without the `:`, only "unset" counts |
 | `${#NAME}` | NAME's length |
 | `${NAME#P}` `${NAME##P}` `${NAME%P}` `${NAME%%P}` | NAME less the shortest or longest start, or end, the pattern P matches |
+| `${NAME/P/R}` `${NAME//P/R}` `${NAME/#P/R}` `${NAME/%P/R}` | NAME with the first (or every) longest match of P replaced by R (none: removed); `#` only at its start, `%` only at its end (bash's and ash's) |
+| `${NAME:OFF}` `${NAME:OFF:LEN}` | from character OFF on (below 0: from the end, written `${x: -2}`), LEN of them (below 0: to that far from the end) |
 | `$(...)`, `` `...` `` | what the commands print, less its newlines at the end |
-| `$((...))` | C's integer arithmetic: `+ - * / % << >> < <= > >= == != & ^ \| && \|\| ! ~ ?:`, and `=`, `+=` ... to a variable; a name is its variable's value, 0 when unset |
+| `$((...))` | C's integer arithmetic in 64 bits at both word sizes: `++ --` (before and after a name), `**`, `+ - * / % << >> < <= > >= == != & ^ \| && \|\| ! ~ ?:`, `=`, `+=` ... to a variable, and `,`; numbers decimal, `0x` hex, `0` octal, or `BASE#N` (`2#101`); a name is its variable's value, 0 when unset, and a value that is no number is evaluated in turn (`a=b; b=7`: `$((a+1))` is 8). An error ends a script (2) |
 
 **Values:** an unquoted expansion splits at `IFS` (space, tab and newline
 when `IFS` is unset; white space runs together, each other `IFS`
 character ends a word, so `a::b` with `IFS=:` is `a`, an empty word, `b`),
 and one that gives nothing gives no word at all; in `"..."` it is always
-one word. A value is never a wildcard pattern: `G='*.c'; args $G` gives
-`*.c`, where a POSIX shell would match it. It is a pattern in `case` and
-`${NAME#P}`, unquoted, as POSIX has it. `$` with no name after it is a
+one word. An unquoted value's `*`, `?` and `[` are wildcards (since
+2026-12-26, plan-shell D4; before, a value was never one): `G='*.c'; args
+$G` gives the `.c` files, `args "$G"` gives `*.c`. It is a pattern in
+`case` and `${NAME#P}`, unquoted, as POSIX has it. `$` with no name after it is a
 `$`. A `${` with no `}` on its line, or with anything in it but the forms
 above, is a "bad substitution": the command does not run, and `$?` is 1.
 
@@ -2238,8 +2242,10 @@ takes them as written; `<<-END` drops the tabs that begin them.
 **Builtins:** `:` `true` `false` `echo [-neE]` `test` `[` `cd [DIR | -]` `pwd`
 `exit [N]` `jobs` `wait [PID|%JOB...]` `kill [-SIG] %JOB|PID` `rm [-r] [-f]` `mv`
 `break` `continue` `return` `shift [N]` `set [-aCefnuvx] [-o NAME] [--] [ARG...]`
-`unset [-f]` `export [NAME[=V]...]` `read [-r] [NAME...]`
-`local` `.` `eval` `umask` `help`. `test` has POSIX's `-e -f -d -s -r -w -x -n -z`,
+`unset [-f]` `export [NAME[=V]...]` `read [-rs] [-p P] [-n N] [-t S] [-u FD] [-d D] [NAME...]`
+`local` `.` `eval` `umask [-S] [MODE]` `help`, and since 2026-12-26 `trap`
+`printf` `command` `type` `hash` `getopts` `readonly` `alias` `unalias`
+`ulimit` `times` (below). `test` has POSIX's `-e -f -d -s -r -w -x -n -z`,
 `= != < >`, `-eq -ne -lt -le -gt -ge`, `-nt -ot`, `!`, `( )`, `-a -o`.
 `echo` is ash's and bash's: `-n` leaves out the newline, `-e` takes `\n \t
 \\ \0NNN \xHH \c` and the rest, `-E` (the default) none.
@@ -2253,6 +2259,58 @@ errexit, noclobber, noexec, noglob, nounset, pipefail, verbose, xtrace;
 posix, monitor, vi and the like are taken and do nothing), `set -o` lists
 them and `set +o` prints them as commands. **pipefail** makes a pipeline's
 status that of its last stage to fail.
+
+**The builtins scripts call** (2026-12-26, plan-shell M2), as POSIX's and
+ash's:
+
+- `trap [ACTION] CONDITION...`: EXIT (0) as the shell ends (at `exit`,
+  the script's end, set -e's exit), ERR where a failure would end it under
+  set -e, or a signal by name (with or without SIG) or number. `''`
+  ignores a signal, `-` (or a number first) puts it back, `trap` alone or
+  `trap -p` lists them as `trap -- 'ACTION' NAME`. A signal's trap runs
+  between commands, after the one running (or the program waited for) is
+  done, with `$?` as it was. In `( ... )` and `$(...)` the traps start
+  unset (ignored ones stay so), their own EXIT trap runs at their end, and
+  the outer ones come back. KILL and STOP cannot be caught. A program the
+  shell starts has every signal at its default: the kernel keeps no
+  "ignored" across spawn, so `trap '' INT; prog` does not make prog ignore
+  INT.
+- `printf FORMAT [ARG...]`: `%s %b %c %d %i %u %o %x %X %%`, the flags `- +
+  space # 0`, width and precision (or `*`), the format used again while
+  arguments are left, a missing one "" or 0; a number may be decimal, `0x`
+  hex, `0` octal or `'c` (c's code), and one that is not is said, status
+  1. The format's escapes are `\\ \a \b \f \n \r \t \v \NNN`, `%b`'s
+  echo -e's (`\c` ends all output). No floats: `%e %f %g` say so.
+- `command [-p] NAME ARG...` runs NAME skipping functions; `command -v`
+  says what each NAME is (a path, or the name of a builtin, function or
+  keyword, or `alias NAME='...'`), status 127 for none; `command -V` and
+  `type` say it in words (`f is a function`, `cat is /bin/cat`). `hash
+  NAME` looks NAME up and remembers it, `hash` lists them, `hash -r`
+  forgets (the shell looks along PATH each time anyway).
+- `getopts OPTSTRING NAME [ARG...]`: OPTIND, OPTARG, clusters (`-abc`),
+  `-bVAL` and `-b VAL`, `--`, a leading `:` for no messages (`?` with
+  OPTARG the letter, `:` for a missing argument). OPTIND starts at 1, and
+  a function's `local OPTIND` starts it again.
+- `readonly [-p] NAME[=V]...`: setting one, unsetting it, `local` of it,
+  read into it are refused; an assignment or unset ends a script (2).
+- `alias NAME=VALUE`, `alias [NAME]`, `unalias [-a] NAME`: a command word
+  NAME is replaced by VALUE when the command runs (not again within
+  VALUE). An alias defined on a line takes effect on that line already
+  (ash's from the next).
+- `read`: `-p PROMPT` (on stderr, when reading a terminal), `-n N`
+  characters, `-s` no echo on a terminal, `-t SECS` (a fraction allowed;
+  status 1 when it runs out, as ash's), `-u FD`, `-d DELIM`.
+- `cd -L`/`-P` are taken (the working directory has its links resolved
+  already), `CDPATH` is looked along (the directory said when found
+  there), and `PWD` is set. `umask -S` and symbolic modes (`g-x,o=`).
+- `ulimit [-a | -c -d -f -n -s -t -v]`: 64 open files, the rest unlimited;
+  setting one is taken and does nothing. `times`: the shell's own user and
+  system time from the kernel's accounting; the children's line counts
+  those still running (the kernel keeps no total of ended ones).
+- `kill -s NAME`, `kill -NAME`, `kill -l [STATUS]`; `test` has `-p -c -b
+  -S` by the file's type, and `-u -g -k -O`.
+
+A script that ends without `exit` ends with its last command's status.
 
 **The shell's arguments** (2026-12-26), as POSIX's: `sh [-aCefinuvx] [-o
 NAME] [-c CMD [NAME [ARG...]] | -s [ARG...] | SCRIPT [ARG...]]`. The
@@ -2309,23 +2367,45 @@ syntax error. A syntax error is said before anything of the command runs;
 it ends a script (status 2). In `sh -c` and `sh --run`, the text must be
 whole.
 
-**How it runs without fork:** a program is spawned with the shell's own
-descriptors pointed where it needs them, and put back after (as before).
-Everything else runs in the shell itself: a builtin, a function, a
-compound command, `$(...)` and `( ... )`. `$(...)` and `( ... )` copy the
-shell's variables, functions, `$1`... and directory first and put them
-back after, as a forked subshell would have left them; `$(...)`'s output
-goes to a file in `/tmp`, read back once it is done. In a pipeline, a
-stage that runs in the shell and has a stage after it writes into a file
-in `/tmp` too, which the next stage then reads: a pipe would fill with
-nothing reading it yet. So `f | grep x` works, but such a stage must end
-before the next starts (`while :; do echo y; done | head -1` never ends).
-The last stage of a pipeline runs in the shell itself: `echo a | read x`
-sets `x`, as in ksh, not as in bash. Something in the background (`&`)
-that is not a pipeline of simple commands -- `{ a; b; } &`, `a && b &` --
-runs in a shell of its own, `sh -c` with its text, which has the exported
-variables but not the rest, nor the functions. A builtin or function in a
-background pipeline runs in the foreground, as builtins always did.
+**How it runs, with fork and without:** a program is spawned with the
+shell's own descriptors pointed where it needs them, and put back after.
+A builtin, a function, a compound command, `$(...)` and `( ... )` run in
+the shell itself. `$(...)` and `( ... )` copy the shell's variables,
+functions, `$1`..., options, traps and directory first and put them back
+after, as a forked subshell would have left them; `$(...)`'s output goes
+to a file in `/tmp`, read back once it is done. The last stage of a
+pipeline runs in the shell itself too: `echo a | read x` sets `x`, as in
+ksh, not as in bash.
+
+Two things need a process of their own (2026-12-26, plan-shell M3), and
+get one by `fork()` where C4IX has it (the MMU: a PC, the Pi, the page;
+`docs/c4ix-mmu.md`, "fork"), which copies all of the shell:
+
+- **a stage that is shell code with a stage after it** (`f | grep x`, `{
+  a; b; } | sort`, `while :; do echo y; done | head -1`): its child runs at
+  the same time as the stages after it, on a live pipe, and what it
+  changes is its own (`{ x=2; } | cat` leaves x as it was). A builtin in
+  such a child whose write to stdout fails (the reader has gone) ends the
+  child, with 141, as SIGPIPE would: C4IX's SIGPIPE ends nobody. A
+  program in it (cat, say) is not stopped so; it ends when its own write
+  fails, if it checks;
+- **anything in the background but a pipeline of programs** (`{ a; b; }
+  &`, `a && b &`, `f &`, `true &`): the child has the shell's variables,
+  functions and all, and `$!` is its id.
+
+Where there is no fork (no MMU: native c4m, `c4pc-host` and `cli.js`
+without `--mmu`, the page's `?mmu=0`, the GRUB menu's `--no-mmu` entries,
+a `vm` guest made without one), the stage runs in the shell as it did
+before plan-shell, its output into a file in `/tmp` the next stage reads
+once it has ended (so such a stage must end: `while :; do echo y; done |
+head -1` does not, and fills the RAM), and the background runs in a shell
+of its own given this one's state as a script in `/tmp` (variables,
+exported and read-only ones marked, functions, aliases, `$1`..., options,
+directory, umask; `sh_statefile`), which removes itself first. A fork
+costs about 60-80 ms at 20 MHz and 25-30 ms more per MB the shell holds
+(helios `~/gate/plans/plan-shell.md`, 2.1), so the shell keeps its pools
+small between commands and forks nothing else: a plain `( ... )` and
+`$(...)` still run in it.
 
 **`exec`** (2026-12-23), as POSIX has it, for autoconf's configure above all
 (`exec 5>>config.log`, `exec 6>&1`, `exec 7<&0 </dev/null`, and `exec
@@ -2351,23 +2431,39 @@ $CONFIG_SHELL "$as_myself" "$@"` to run itself again in a better shell):
   rest give the kernel's reason). A script ends with that status, as
   POSIX's shell does; at the prompt the shell goes on.
 
-**Not there:** `$'...'`, `trap`, `alias`, `readonly`, `getopts`,
-`printf`, `command`, `type`, `ulimit`, `times`, `fc`, job control
-(`fg`, `bg`, `%`-forms besides `kill`'s and `wait`'s), `[[ ]]`,
-`[:alpha:]` classes, `$((x++))`, arrays, `$LINENO`, `PS1`. (helios
-`~/gate/plans/plan-shell.md` brings most of them, a step at a time.) A
-`case` pattern list inside `$(...)` needs its `(` -- `$(case
-x in (a) ...)` -- since `$(` is ended by the first unmatched `)`.
+Also (plan-shell M5): `function NAME { ...; }` and `function NAME() ...`
+as ksh's and ash's; `source` for `.`; `CMD <<< WORD`, WORD and a newline
+on CMD's stdin; and a `case` inside `$(...)` needs no `(` before its
+patterns (`$(case x in a) ...;; esac)`).
 
-**Sizes:** a command's text up to 65,535 characters, continued lines and
-here-documents included; 1,023 words in the commands being expanded at
-once; what `$(...)` prints and a command's words, 16 KB each; functions 50 deep;
-64 functions; here-documents 32 to a command. The image is about three
-times the old shell's (`c4ix-sh.c4r` 272 KB with 32-bit words, 552 KB
-with 64-bit, from 78 KB and 161 KB), and a program is read and
-relocated whole for every task (loader.c caches only -fpic libraries):
-starting a shell costs its parent about 0.8 s more at 20 MHz, 80 ms at
-the page's 200 MHz (init's, in test-c4pc64's desktop at 1920x1080).
+**Not there:** `fc`, job control (`fg`, `bg`, `%`-forms besides `kill`'s
+and `wait`'s), `[[ ]]`, `(( ))`, arrays, `${!NAME}`, `${NAME^^}`, `;&`, a
+prompt from `PS1`, floats in `printf`.
+
+**Sizes** (2026-12-26, plan-shell M4): what `$(...)` prints and a
+command's words grow as they need (the pool and the names a wildcard
+matches move to a bigger block, the words already made moving with
+them), bounded by memory; a pool grown past 64 KB is given back between
+commands. Functions: as many as there are (the table grows); called as
+deep as the shell's stack holds, about 245 levels on the kernel's default
+(65,536 words), past which a call (or eval in eval) is refused with
+status 2 rather than the shell being killed by its stack guard. A
+command's text up to 4 MB; 16,383 words in the commands being expanded
+at once; 256 jobs, 128 here-documents and 256 redirections to a command,
+8,192 pipeline stages in all. The big tables come from the heap at the
+start, not the image. The image is `c4ix-sh.c4r` 479 KB with 32-bit
+words, 940 KB with 64-bit (272 KB and 552 KB before plan-shell, 78 KB and
+161 KB before the POSIX language), and a program is read and relocated
+whole for every task (loader.c caches only -fpic libraries): starting a
+shell costs its parent about 0.8 s more at 20 MHz than the first shell
+did, 80 ms at the page's 200 MHz.
+
+**Variables the shell sets** (M4): `LINENO`, the line of the script the
+command is on (a function's lines counted where it was defined, `-c`'s
+and `.`'s from 1); `PPID`, looked up when first asked for; `OPTIND` 1;
+`IFS` space, tab and newline; `PS1` (`$ `, `# ` for root), `PS2` (`> `)
+and `PS4` (`+ `) where not given. The prompt shown is still the shell's
+own (`c4ix@NAME:DIR$`), whatever `PS1` says.
 
 **The tests:** `make test-c4ix-sh`, part of `make test-c4ix`, runs
 `src/c4ix/tests/shquote.sh` and `shlang.sh` through C4IX's `sh` on c4m and
@@ -2384,7 +2480,19 @@ bits (c4pc-host with the MMU, three machines at once), and sh's stdout,
 whether it wrote on stderr, and its status must be ash's. `gaps.txt` lists
 what sh does not do yet, each with the step of the shell's plan that
 mends it, and `differ.txt` where sh is meant to answer otherwise (held to
-`pins/`).
+`pins/`). `make test-c4ix-ashtests` (plan-shell M6) runs Busybox's own ash
+tests that ash passes on C4IX (294 of 356, copied into
+`src/c4ix/tests/shcompat/ash`) by sh, each held to its `.right`;
+`ash-known.txt` lists those sh does not pass yet.
+
+**What the shell says** (M6) is as ash says it: at a prompt `sh: MSG`, in
+a script `NAME: line N: MSG` (NAME its `$0`), a builtin's `NAME: BUILTIN:
+line N: MSG`; `CMD: not found`, `CMD: Permission denied`, `syntax error:
+unexpected "fi"`, `syntax error: unexpected end of file (expecting
+"done")`, `syntax error: unterminated quoted string`, `can't create FILE:
+nonexistent directory`, `VAR: parameter not set`, `syntax error: bad
+substitution`. A here-document the end of the text closes is taken as it
+is. A shell that ends does not wait for its background jobs.
 
 ### #! scripts (2026-12-23, kernel 1.1.0)
 

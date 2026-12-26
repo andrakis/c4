@@ -47,7 +47,7 @@ echo '== a quote open across lines'
 args "multi
 line" 'single
 quoted' end
-echo '== wildcards: bare ones only'
+echo '== wildcards: bare ones, and those of an unquoted value (POSIX)'
 mkdir /tmp/gl
 echo x > /tmp/gl/a.c
 echo x > /tmp/gl/b.c

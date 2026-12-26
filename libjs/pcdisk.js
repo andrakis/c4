@@ -3,7 +3,7 @@
 // disc, and every guest's disk and swap images, read and written where
 // they lie in it (hv.c's xmap: C_DISK, C_SWAP, C_BOOTMAP).
 //
-// THE STORE is sparse: the disk (2 GB by default) in chunks of 64 KB, a
+// THE STORE is sparse: the disk (8 GB by default) in chunks of 64 KB, a
 // chunk kept only once something not all zeros is written to it, so mkfs
 // and vm mkdisk's zeros cost the browser nothing and its storage holds
 // what the machines wrote. Two files: MAP, a word a chunk (its slot in
@@ -29,8 +29,9 @@ export const SECTOR = 512, CHUNK = 65536, SPC = CHUNK / SECTOR;
 // CAP_MB: an image at most (HOST's diskcap): 2047, as libjs's kernel, without
 // C4IX_LFS, keeps a file under 2 GB (docs/c4ix-lfs.md); sparse, it costs the
 // browser only what its guest writes. DISK_MB, the PC disk made the first
-// time: 2 GB (a sparse image's holes take none of it)
-export const DISK_MB = 2048, CAP_MB = 2047;
+// time: 8 GB, so that several such guests fit; its ext2 costs 4 MB of the
+// store and its map 512 KB of memory (2 GB: 1 MB, 128 KB)
+export const DISK_MB = 8192, CAP_MB = 2047;
 const MAXRUN = 256;
 
 // ---- the store ----

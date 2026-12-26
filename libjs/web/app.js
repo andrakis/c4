@@ -753,6 +753,7 @@ if (sys.hv) {
   // the PC disk: VM 0's hd0, /vm on it (vm pcdisk: made and mounted, then
   // the machines that start at boot started), in this browser's storage;
   // ?pcdisk=erase starts it afresh, ?pcdisk=MB another size the first time
+  // (8 GB by default; one made before keeps its own)
   let pc = null;
   try {
     if (params.get('pcdisk') === 'erase') {
@@ -760,7 +761,7 @@ if (sys.hv) {
       const p = new URLSearchParams(location.search); p.delete('pcdisk');
       history.replaceState(history.state, '', location.pathname + (p.toString() ? '?' + p : '') + location.hash);
     }
-    pc = await openPcDisk(Number(params.get('pcdisk')) || 2048);
+    pc = await openPcDisk(Number(params.get('pcdisk')) || 8192);
     window.c4pcdisk = { kind: pc.kind, usage: pc.usage, sectors: pc.sectors };
     console.log(`the PC disk: ${pc.kind}, ${(pc.usage.bytes / 1048576).toFixed(1)} MB kept`);
     if (pc.kind !== 'opfs') status.textContent = `The PC disk is in ${pc.kind}: nothing on it is kept after this visit`;

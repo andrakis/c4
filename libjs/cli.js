@@ -63,7 +63,7 @@
 //                systems the host's (--hv-images); paced to the real clock
 //   --hv-mem MB  the machines' memory at most, VM 0's too (3072)
 //   --hv-disk DIR  the PC disk (pcdisk.js), its store in DIR: VM 0's hd0,
-//                where /vm goes (vm pcdisk); --hv-disk-mb its size (2048),
+//                where /vm goes (vm pcdisk); --hv-disk-mb its size (8192),
 //                --hv-cap the most a guest's image may be (2047 MB)
 //   --hv-images DIR  the systems' images: c4ix32.c4r, c4ke32.c4r and the
 //                disk/ C4IX boots from (src/c4bb/images); C4DOS's are
@@ -232,7 +232,7 @@ async function hvControl(o) {
     const { makeDiskSab } = await import('./pcdisk.js');
     const { pcDisk } = await import('./hv.js');
     const sab = makeDiskSab();
-    diskThread = new Worker(new URL('./diskworker.js', import.meta.url), { workerData: { sab, dir: o.hvDisk, mb: o.hvDiskMb || 2048 } });
+    diskThread = new Worker(new URL('./diskworker.js', import.meta.url), { workerData: { sab, dir: o.hvDisk, mb: o.hvDiskMb || 8192 } });
     const r = await new Promise(res => { diskThread.once('message', res); diskThread.once('error', e => res({ type: 'error', message: e.message })); });
     if (r.type !== 'ready') { console.error(`cli.js: --hv-disk ${o.hvDisk}: ${r.message}`); process.exit(1); }
     diskThread.unref();

@@ -88,7 +88,7 @@ false; y=$(true); echo "assignment $?"
 z=$(false); echo "assignment $?"
 echo '== $((...))'
 echo $((1+2*3)) $(( (1+2)*3 )) $((7/2)) $((7%3)) $((1<<4)) $((5>3)) $((x+=2)) $x $((0x10)) $((-3+1)) $((1 ? 7 : 8))
-echo $((1/0))
+sh -c 'echo $((1/0))'
 echo status $?
 echo '== ${...}'
 unset u
@@ -185,10 +185,9 @@ sh -c 'for x in 1 2; echo $x; done'
 echo '== in the background'
 { { echo group > /tmp/bg1; } & wait; } > /dev/null; cat /tmp/bg1
 { (echo subshell > /tmp/bg2) & wait; } > /dev/null; cat /tmp/bg2
-# The job runs as soon as it is there, so what it prints may come before
-# the shell's line about starting it, as in any shell. What holds: that
-# line before the one about its end, and the job's own before that too.
-{ args job & wait; } > /tmp/bg3; j=; while read l; do case "$l" in "[1] started "*" args") echo started;; "[job]") j=$l;; "[1] args done (1)") echo "done after $j";; *) echo "$l";; esac; done < /tmp/bg3
+# A script says nothing of its jobs (only a prompt does, on stderr): wait
+# gives the job's status, its own output before that
+{ args job & p=$!; wait $p; echo "waited $?"; } > /tmp/bg3; cat /tmp/bg3
 echo '== a prompt waits for the command to end'
 echo 'if true
 then

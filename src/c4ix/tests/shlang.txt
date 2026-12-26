@@ -61,7 +61,7 @@ assignment 1
 == $((...))
 7 9 3 1 16 1 5 5 16 -2 7
 sh: $((1/0)): division by zero
-status 1
+status 2
 == ${...}
 dflt dflt2 set []
 assigned assigned
@@ -150,8 +150,8 @@ sh: -c: syntax error: echo where do was wanted
 == in the background
 group
 subshell
-started
-done after [job]
+[job]
+waited 1
 == a prompt waits for the command to end
 c4ix-sh -- 'help' for builtins, 'exit' or end-of-file to leave
 c4ix@c4ix:/$

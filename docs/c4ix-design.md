@@ -2235,15 +2235,49 @@ here-documents: `<<END` takes the lines that follow up to one that is
 `END`, `$` and `` ` `` expanded in them; `<<'END'` (any quote in the word)
 takes them as written; `<<-END` drops the tabs that begin them.
 
-**Builtins:** `:` `true` `false` `echo` `test` `[` `cd [DIR | -]` `pwd`
-`exit [N]` `jobs` `wait [PID]` `kill [-SIG] %JOB|PID` `rm [-r] [-f]` `mv`
-`break` `continue` `return` `shift [N]` `set [-efux] [--] [ARG...]`
+**Builtins:** `:` `true` `false` `echo [-neE]` `test` `[` `cd [DIR | -]` `pwd`
+`exit [N]` `jobs` `wait [PID|%JOB...]` `kill [-SIG] %JOB|PID` `rm [-r] [-f]` `mv`
+`break` `continue` `return` `shift [N]` `set [-aCefnuvx] [-o NAME] [--] [ARG...]`
 `unset [-f]` `export [NAME[=V]...]` `read [-r] [NAME...]`
-`local` `.` `eval` `help`. `test` has POSIX's `-e -f -d -s -r -w -x -n -z`,
+`local` `.` `eval` `umask` `help`. `test` has POSIX's `-e -f -d -s -r -w -x -n -z`,
 `= != < >`, `-eq -ne -lt -le -gt -ge`, `-nt -ot`, `!`, `( )`, `-a -o`.
+`echo` is ash's and bash's: `-n` leaves out the newline, `-e` takes `\n \t
+\\ \0NNN \xHH \c` and the rest, `-E` (the default) none.
 `set -e` ends the shell when a command fails that is no condition, `-u`
-when an unset variable is used, `-x` shows each command (on fd 2), `-f`
-turns wildcards off.
+when an unset variable is used, `-x` shows each command and assignment
+(on fd 2, after `$PS4`, `+ ` when unset), `-f` turns wildcards off, `-C`
+keeps `>` from replacing a file (`>|` still does), `-n` reads a script
+without running it, `-v` shows each line as it is read, `-a` exports every
+variable set. `set -o NAME` and `+o NAME` take the long names (allexport,
+errexit, noclobber, noexec, noglob, nounset, pipefail, verbose, xtrace;
+posix, monitor, vi and the like are taken and do nothing), `set -o` lists
+them and `set +o` prints them as commands. **pipefail** makes a pipeline's
+status that of its last stage to fail.
+
+**The shell's arguments** (2026-12-26), as POSIX's: `sh [-aCefinuvx] [-o
+NAME] [-c CMD [NAME [ARG...]] | -s [ARG...] | SCRIPT [ARG...]]`. The
+letters are set's; `-c` runs CMD, `-s` reads commands from fd 0 with the
+ARGs as `$1`..., `-i` makes the shell interactive whatever fd 0 is. C4IX's
+own: `-p`, the prompt on the input line (the desktop's Terminal), and
+`--run LINE`, as often as wanted, lines run first as if typed at the prompt
+(init's `--desktop`: `persist -d 60 &`, `desktop &`, `top`). That was `-e
+LINE` until 2026-12-26; `-e` is errexit now, and `-e LINE` is still taken
+from an older init when LINE is no file and no `-c` follows. A script that
+cannot be opened is status 127.
+
+**Messages, jobs and statuses** (2026-12-26). The shell's own messages
+(cannot find, syntax errors, bad substitutions, what a builtin refuses) go
+to its standard error, where the command's redirections send it: `nosuch
+2>/dev/null` says nothing. A script says nothing of its background jobs;
+an interactive shell says when one starts and, at the next prompt, when it
+has ended, on stderr. A program's status is its exit code's low 8 bits
+(`exit 300` is 44), or 128 and the signal that ended it (143 for TERM).
+`wait PID` gives a job's status even after it ended, and the shell reaps
+its jobs itself between commands (it waits as POSIX's do, `waitpid`, so
+the kernel leaves its children to it). A bad substitution, a `$((...))`
+error and a syntax error in `eval` end a script with status 2, as ash's
+and dash's do. An executable file that is no program and has no `#!` line
+is run as a script by a shell of its own, as POSIX has it.
 
 **Variables and the environment:** the environment the shell is given
 (execve's: an SSH login's `HOME`, `TERM` ...; `TERM=c4ix` from init) is its
@@ -2272,7 +2306,7 @@ the next line: a prompt asks for it with `>`, and a script reads on. Input
 that ends inside a quote runs nothing ("the input ended inside a quote":
 status 2, a script's too); one that ends inside an `if` and the like is a
 syntax error. A syntax error is said before anything of the command runs;
-it ends a script (status 2). In `sh -c` and `sh -e`, the text must be
+it ends a script (status 2). In `sh -c` and `sh --run`, the text must be
 whole.
 
 **How it runs without fork:** a program is spawned with the shell's own
@@ -2318,11 +2352,11 @@ $CONFIG_SHELL "$as_myself" "$@"` to run itself again in a better shell):
   POSIX's shell does; at the prompt the shell goes on.
 
 **Not there:** `$'...'`, `trap`, `alias`, `readonly`, `getopts`,
-`printf`, `command`, `type`, `ulimit`, `umask`, `times`, `fc`, job control
-(`fg`, `bg`, `%`-forms besides `kill`'s), `set -o`, `[[ ]]`,
-`[:alpha:]` classes, `$((x++))`, arrays, `$LINENO`, `PS1`. The shell's own
-messages go to its standard output, not its standard error (`2>` does not
-silence them). A `case` pattern list inside `$(...)` needs its `(` -- `$(case
+`printf`, `command`, `type`, `ulimit`, `times`, `fc`, job control
+(`fg`, `bg`, `%`-forms besides `kill`'s and `wait`'s), `[[ ]]`,
+`[:alpha:]` classes, `$((x++))`, arrays, `$LINENO`, `PS1`. (helios
+`~/gate/plans/plan-shell.md` brings most of them, a step at a time.) A
+`case` pattern list inside `$(...)` needs its `(` -- `$(case
 x in (a) ...)` -- since `$(` is ended by the first unmatched `)`.
 
 **Sizes:** a command's text up to 65,535 characters, continued lines and

@@ -9,7 +9,9 @@
 #     it: its calls by the registers, a yield between its argument and CMD,
 #     may be answered for the neighbour's arguments (said, not failed: where
 #     they are, the race is shown); its calls in one store (hvcall.h's
-#     records) never are, and the hypervisor took them
+#     records) never are, and the hypervisor took them; and machines made
+#     beside another program making its own: by C_NAME, C_MB, C_ARGS and C_NEW
+#     they may be made of what it staged (said), by C_SETUP's one record never
 #   - the guest's writes all finish (a dead helper leaves it paused for good)
 #   - the sparse helper (`vm sparse`, /vm/sp/sparse.pid) is still alive after
 #   - hv says nothing of a helper that stopped asking
@@ -35,6 +37,7 @@ NF=${HV_FILES:-30}
 HAM=${HV_HAMMER:-0}
 WAITS=$(( ${HV_SECS:-0} + 5 ))
 NP=${HV_PROBES:-2000}
+NM=${HV_MAKES:-200}
 # the guest: NF copies of /bin/busybox (735 KB, no zeros, known here), a sync after each
 gw=()
 for i in $(seq 1 $NF); do gw+=("send:vm send sp 'cp /bin/busybox /mnt/a/f$i; sync'\\n" "sleep:1"); done
@@ -64,6 +67,7 @@ sleep 1
 QSER_T=${HV_WAIT:-$(( WAITS + 420 ))} python3 src/c4pc/qser.py $W/ser.sock $W/s.txt "expect:c4ix-sh" "sleep:2" \
   "send:mkdir /vm\\n" "send:mount hd0 /vm\\n" "sleep:1" \
   "send:/vm/hvprobe.c4r old $NP\\n" "expect:hvprobe old:" "send:/vm/hvprobe.c4r rec $NP\\n" "expect:hvprobe rec:" \
+  "send:/vm/hvprobe.c4r mkold $NM\\n" "expect:hvprobe mkold: " "send:/vm/hvprobe.c4r mkset $NM\\n" "expect:hvprobe mkset: " \
   "send:vm create sp 0 200 c4ix-text\\n" "expect:vm up sp starts it" \
   "send:vm up sp\\n" "expect:vm1 sp: c4ix-sh" "sleep:3" \
   "send:vm send sp mkfs hd0\\n" "sleep:5" "send:vm send sp mount hd0 /mnt/a\\n" "sleep:2" \
@@ -86,6 +90,11 @@ po=$(grep -o "hvprobe old: [0-9]* calls, [0-9]* misdirected" $T | head -1); pr=$
 mo=$(echo "$po" | sed -n 's/.* \([0-9]*\) misdirected.*/\1/p'); mr=$(echo "$pr" | sed -n 's/.* \([0-9]*\) misdirected.*/\1/p')
 if [ -n "$mo" ] && [ "$mo" -gt 0 ]; then ok "$L by the registers, a neighbour calling: $mo of $NP calls answered for its arguments (the race, shown)"
 elif [ -n "$mo" ]; then echo "  info  $L by the registers: none of $NP misdirected here"; else bad "$L hvprobe old said nothing"; fi
+ma=$(grep -o "hvprobe mkold: [0-9]* calls, [0-9]* misdirected" $T | head -1); ms=$(grep -o "hvprobe mkset: [0-9]* calls, [0-9]* misdirected" $T | head -1)
+na=$(echo "$ma" | sed -n 's/.* \([0-9]*\) misdirected.*/\1/p')
+if [ -n "$na" ] && [ "$na" -gt 0 ]; then ok "$L machines staged by four calls beside another's: $na of $NM made of what it staged (the race, shown)"
+elif [ -n "$na" ]; then echo "  info  $L machines staged by four calls: none of $NM mixed here"; else bad "$L hvprobe mkold said nothing"; fi
+[ "$ms" = "hvprobe mkset: $NM calls, 0 misdirected" ] && ok "$L machines made by C_SETUP beside another's staging: all $NM as asked" || bad "$L C_SETUP: '$ms' $(grep -o 'hvprobe mkset: made.*' $T | head -1)"
 [ -n "$pr" ] && [ "$mr" = 0 ] && echo "$pr" | grep -q "records 1\$" && ok "$L in one store (records, the hypervisor took them): none of $NP misdirected" || bad "$L calls in one store: '$pr'"
 [ $st1 = 0 ] && ok "$L the guest's $NF writes into holes, a sync after each, all done" || bad "$L the guest's writes did not finish: $(cat $W/qser1.out)"
 grep -q "helper-alive" $T && ok "$L VM 0's sparse helper still alive after" || bad "$L VM 0's sparse helper: $(grep -oE 'helper-(alive|dead)' $T | head -1) (was $(grep -o 'helper-was [0-9]*' $T | head -1))"

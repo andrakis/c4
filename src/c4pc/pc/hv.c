@@ -47,7 +47,8 @@ enum { C_NAME = 1, C_MB = 2, C_ARGS = 3, C_NEW = 4, C_START = 5, C_STOP = 6, C_A
        C_SCREEN = 38,                   /* a screen's changes as tiles, for hvweb's view (tiles.h) */
        C_SPARSE = 39, C_ALLOC_ASK = 40, C_ALLOC_DONE = 41, C_SPHELD = 42,   /* sparse images (plan-2gb A5) */
        C_SPRESET = 43, C_SPGEN = 44,
-       C_TRIMON = 45, C_PUNCH_ASK = 46, C_PUNCH_DONE = 47 };   /* a sparse image's discards (plan-trim) */
+       C_TRIMON = 45, C_PUNCH_ASK = 46, C_PUNCH_DONE = 47,      /* a sparse image's discards (plan-trim) */
+       C_SETUP = 48 };                  /* a machine made from one record (plan-spflush) */
 enum { S_FREE, S_MADE, S_RUN, S_HALT, S_PAUSE };
 /* what a machine is: c4m's (K_C4), or Linux on OpenRISC 1000 (K_OR1K, plan
  * B: pc/hvor1k.c's c4or1k; it has no machine, m is 0). One K_OR1K runs at a
@@ -1620,6 +1621,31 @@ static int answer_buf(i32 c, const i32 *a, int me, u32 *addr, u32 *len) {
   *addr = at; *len = n;
   return n > 0;
 }
+/* a machine made, in the first free slot: NAME ("guest" if none), its
+ * kernel's ARGS, MB, MMU, CPUS, KIND, its image's ILEN bytes at IMG and its
+ * boot archive's TLEN at TAR in VM 0's memory (C_NEW's, C_SETUP's). The id;
+ * -2 no memory for its files, -3 no free slot */
+static i32 new_machine(const char *name, const char *args, u32 mb, int mmu, int cpus, int kind, u32 img, u32 ilen, u32 tar, u32 tlen) {
+  int id = 1;
+  while (id < HV_MAX && vms[id].state != S_FREE) id++;
+  if (id == HV_MAX) return -3;
+  vm *g = &vms[id];
+  memset(g, 0, sizeof *g);
+  g->kind = kind;
+  if (g->kind != K_OR1K && !(g->img = ctl_copy(img, ilen))) return -2;
+  if (g->kind != K_OR1K) g->e = eng_for(g->img, ilen);   /* its engine: its kernel's word's */
+  if (tlen && !(g->tar = ctl_copy(tar, tlen))) { xfree(g->img); g->img = 0; return -2; }
+  g->img_len = ilen; g->tar_len = tlen;
+  memcpy(g->name, name[0] ? name : "guest", sizeof g->name < sizeof pend_name ? sizeof g->name : sizeof pend_name);
+  g->name[sizeof g->name - 1] = 0;
+  memcpy(g->args, args, sizeof g->args < sizeof pend_args ? sizeof g->args : sizeof pend_args);
+  g->args[sizeof g->args - 1] = 0;
+  g->mb = mb; g->mmu = mmu; g->cpus = cpus;
+  g->state = S_MADE;
+  if (g->kind == K_OR1K) g->cpus = 1;
+  hv_out("c4pc: hv: vm"); outn(id); hv_out(" "); hv_out(g->name); hv_out(" made\n");
+  return id;
+}
 /* command C with ARGS (four words): the window's own (A0-A3), or a call
  * record's (hv_record) */
 static i32 command_a(machine *m, i32 c, const i32 *args);
@@ -1713,25 +1739,37 @@ static i32 command_a(machine *m, i32 c, const i32 *args) {
       return 0;
     }
     case C_NEW: {
-      int id = 1;
-      while (id < HV_MAX && vms[id].state != S_FREE) id++;
-      if (id == HV_MAX) return -1;
-      vm *g = &vms[id];
-      memset(g, 0, sizeof *g);
-      g->kind = pend_kind;
-      if (g->kind != K_OR1K && !(g->img = ctl_copy((u32)a[0], (u32)a[1]))) return -2;
-      if (g->kind != K_OR1K) g->e = eng_for(g->img, (u32)a[1]);   /* its engine: its kernel's word's */
-      if (a[3] && !(g->tar = ctl_copy((u32)a[2], (u32)a[3]))) { xfree(g->img); g->img = 0; return -2; }
-      g->img_len = (u32)a[1]; g->tar_len = (u32)a[3];
-      memcpy(g->name, pend_name[0] ? pend_name : "guest", sizeof g->name);
-      g->name[sizeof g->name - 1] = 0;
-      memcpy(g->args, pend_args, sizeof g->args);
-      g->mb = pend_mb; g->mmu = pend_mmu; g->cpus = pend_cpus;
-      g->state = S_MADE;
-      if (g->kind == K_OR1K) g->cpus = 1;
+      i32 id = new_machine(pend_name, pend_args, pend_mb, pend_mmu, pend_cpus, pend_kind, (u32)a[0], (u32)a[1], (u32)a[2], (u32)a[3]);
       pend_name[0] = 0; pend_args[0] = 0; pend_mb = 64; pend_mmu = 0; pend_cpus = 1; pend_kind = K_C4;
-      hv_out("c4pc: hv: vm"); outn(id); hv_out(" "); hv_out(g->name); hv_out(" made\n");
-      return id;
+      return id == -3 ? -1 : id;
+    }
+    /* A machine made from one record (plan-spflush): C_NAME, C_MB, C_ARGS,
+     * C_HOSTSYS and C_NEW stage it across five calls, and two programs
+     * making machines at once (vm up beside vm autostart, or hvweb's) could
+     * mix them. A0 is the address of 11 of VM 0's words: the name's address,
+     * MB, the MMU (as C_MB's), CPUs, the arguments' address, the host
+     * system's address (0: none), the image's address and bytes, the boot
+     * archive's address and bytes, and 1 if a host system is wanted. All of
+     * it read before anything is made (a page not there is the asker's fault
+     * now). The id; -2 no memory for its files, -3 no free slot, -4 the record
+     * or its host system not to be had. (An older c4pc answers -1: vm then
+     * stages it as before.) The staged C_NAME... of others are left alone */
+    case C_SETUP: {
+      u32 wb = (u32)eng_of(m)->wb;
+      u8 r[11 * 8];
+      u32 w[11];
+      char nm[sizeof pend_name], ag[sizeof pend_args], hs[32];
+      if ((wb != 4 && wb != 8) || dev_dma_read(m, (u32)a[0], 11 * wb, r) != 11 * wb) return -4;
+      for (int k = 0; k < 11; k++) memcpy(&w[k], r + (u32)k * wb, 4);
+      nm[0] = ag[0] = hs[0] = 0;
+      if (w[0]) ctl_string(w[0], nm, sizeof nm);
+      if (w[4]) ctl_string(w[4], ag, sizeof ag);
+      if (w[5]) ctl_string(w[5], hs, sizeof hs);
+      int kind = K_C4;
+      if (w[10]) { if (strcmp(hs, "linux-openrisc1000")) return -4; kind = K_OR1K; }
+      u32 mb = (i32)w[1] < 4 ? 4 : w[1] > 1024 ? 1024 : w[1];
+      int mmu = w[2] == 1 || w[2] == 2 ? (int)w[2] : 0, cpus = (i32)w[3] < 1 ? 1 : w[3] > 8 ? 8 : (int)w[3];
+      return new_machine(nm, ag, mb, mmu, cpus, kind, w[6], w[7], w[8], w[9]);
     }
     case C_START: return a[0] > 0 && a[0] < HV_MAX ? start(a[0]) : -1;
     /* vm rename: guest A0 is called the string at A1 from now on -- its

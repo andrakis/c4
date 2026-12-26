@@ -157,7 +157,7 @@ enum { C_NAME = 1, C_MB = 2, C_ARGS = 3, C_NEW = 4, C_START = 5, C_STOP = 6, C_A
        C_FORWARD = 23, C_NETMODE = 24, C_BOOTMAP = 25, C_NETDEF = 26, C_NETDEL = 27, C_NETINFO = 28,
        C_HOSTSYS = 29, C_RENAME = 31, C_INPUT = 33, C_VIEWREQ = 35, C_BOOTDEV = 36, C_OR1KMAP = 37,
        C_SPARSE = 39, C_ALLOC_ASK = 40, C_ALLOC_DONE = 41, C_SPHELD = 42, C_SPRESET = 43, C_SPGEN = 44,
-       C_TRIMON = 45, C_PUNCH_ASK = 46, C_PUNCH_DONE = 47 };   // (38: C_SCREEN, hvweb's; 45-47 plan-trim)
+       C_TRIMON = 45, C_PUNCH_ASK = 46, C_PUNCH_DONE = 47, C_SETUP = 48 };   // (38: C_SCREEN, hvweb's; 45-47 plan-trim)
 enum { NET_NONE = 255 };
 enum { S_RUN = 2, S_PAUSE = 4 };
 enum { DISK_COUNT = 0x188, N_SYS = 5, N_IMG = 11, LOGW = 32768 };
@@ -220,6 +220,23 @@ static int is_image(char *name);
 
 // in one store (hvcall.h: nothing comes between, plan-spflush)
 static int hv(int c, int a0, int a1, int a2, int a3) { return hv_call(c, a0, a1, a2, a3); }
+// A machine made: NAME, MB, MMU, CPUS, ARGS, the host's system HOSTSYS (0:
+// none; WANT 1 if one is asked for), the image ILEN bytes at IMG, the boot
+// archive TLEN at TAR. One call (C_SETUP: plan-spflush), so two vm's making
+// machines at once cannot mix them; an older c4pc (-1) has it staged by
+// C_NAME, C_MB, C_ARGS, C_HOSTSYS and C_NEW, as before. Its id; -1 no slot,
+// -2 no memory for its files, -4 no such host system
+static int vm_new(char *name, int mb, int mmu, int cpus, char *args, char *hostsys, int want, char *img, int ilen, char *tar, int tlen) {
+    int rec[11], id;
+    rec[0] = (int)name; rec[1] = mb; rec[2] = mmu; rec[3] = cpus; rec[4] = (int)args; rec[5] = (int)hostsys;
+    rec[6] = (int)img; rec[7] = ilen; rec[8] = (int)tar; rec[9] = tlen; rec[10] = want;
+    if ((id = hv(C_SETUP, (int)rec, 0, 0, 0)) != 0 - 1) return id == 0 - 3 ? 0 - 1 : id;
+    hv(C_NAME, (int)name, 0, 0, 0);
+    hv(C_MB, mb, mmu, cpus, 0);
+    hv(C_ARGS, (int)args, 0, 0, 0);
+    if (want && hv(C_HOSTSYS, (int)hostsys, 0, 0, 0) < 0) return 0 - 4;
+    return hv(C_NEW, (int)img, ilen, (int)tar, tlen);
+}
 static int there() { return (__c4_info() & C4I_HV) != 0; }
 // HOST's line KEY (what the hypervisor says of its host): its value, or 0
 static char host_val[64];
@@ -1026,12 +1043,10 @@ static int up(char *name) {
         map_quiet = 0;
         if (!bt && !(tar = read_whole(boot, &tlen))) return 1;
     }
-    hv(C_NAME, (int)name, 0, 0, 0);
-    hv(C_MB, uatoi(mb), mmu, cpus, 0);
-    hv(C_ARGS, (int)args_buf, 0, 0, 0);
     // a host's kernel needs one (its boot archive host: too, or its own file's)
-    if ((hostk || hostb) && hv(C_HOSTSYS, hostk ? (int)(kernel + 5) : 0, hostb ? (int)(boot + 5) : 0, 0, 0) < 0) { ufprintf(STDERR, "vm: %s: the host has no system %s\n", name, hostk ? kernel : boot); return 1; }
-    if ((id = hv(C_NEW, (int)img, ilen, (int)tar, bt ? 0 : tlen)) < 0) { ufprintf(STDERR, "vm: %s was not made (%d: no free slot, or no memory for its files)\n", name, id); return 1; }
+    id = vm_new(name, uatoi(mb), mmu, cpus, args_buf, hostk ? kernel + 5 : 0, hostk || hostb, img, ilen, tar, bt ? 0 : tlen);
+    if (id == 0 - 4) { ufprintf(STDERR, "vm: %s: the host has no system %s\n", name, hostk ? kernel : boot); return 1; }
+    if (id < 0) { ufprintf(STDERR, "vm: %s was not made (%d: no free slot, or no memory for its files)\n", name, id); return 1; }
     // Linux on OpenRISC: its files from /vm/images/or1k, where vm images put them, else the CD's
     if (or1k_kernel(kernel) && !host_images() && or1k_map(id, has_text(args_buf, "fs=base") ? "base" : "full") < 0) { hv(C_DELETE, id, 0, 0, 0); return 1; }
     // the hypervisor refuses what is not a tar: synced and mapped again and
@@ -1042,10 +1057,7 @@ static int up(char *name) {
             uprintf("vm: %s: its boot archive %s did not read whole from the disk: read here instead\n", name, boot);
             hv(C_DELETE, id, 0, 0, 0);
             if (!(tar = read_whole(boot, &tlen))) return 1;
-            hv(C_NAME, (int)name, 0, 0, 0);
-            hv(C_MB, uatoi(mb), mmu, cpus, 0);
-            hv(C_ARGS, (int)args_buf, 0, 0, 0);
-            if ((id = hv(C_NEW, (int)img, ilen, (int)tar, tlen)) < 0) { ufprintf(STDERR, "vm: %s was not made (%d: no free slot, or no memory for its files)\n", name, id); return 1; }
+            if ((id = vm_new(name, uatoi(mb), mmu, cpus, args_buf, hostk ? kernel + 5 : 0, hostk || hostb, img, ilen, tar, tlen)) < 0) { ufprintf(STDERR, "vm: %s was not made (%d: no free slot, or no memory for its files)\n", name, id); return 1; }
         }
     }
     if (cfg_get("disk", disk, 128)) {
@@ -2456,10 +2468,7 @@ int main(int argc, char **argv) {
         k = 6;
         while (k < argc) { if (k > 6) ustrcat(args_buf, " "); if (ustrlen(args_buf) + ustrlen(argv[k]) + 2 < ARGW) ustrcat(args_buf, argv[k]); ++k; }
         if (!args_buf[0]) ustrcpy(args_buf, "--desktop --no-top");
-        hv(C_NAME, (int)argv[2], 0, 0, 0);
-        hv(C_MB, uatoi(argv[5]), 0, 0, 0);
-        hv(C_ARGS, (int)args_buf, 0, 0, 0);
-        id = hv(C_NEW, (int)img, ilen, (int)tar, tlen);
+        id = vm_new(argv[2], uatoi(argv[5]), 0, 1, args_buf, 0, 0, img, ilen, tar, tlen);
         if (id < 0) { ufprintf(STDERR, "vm: the machine was not made (%d: no free slot, or no memory for its files)\n", id); return 1; }
         uprintf("vm %d: %s, %s MB (vm start %d)\n", id, argv[2], argv[5], id);
         return 0;

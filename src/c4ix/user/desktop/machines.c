@@ -217,12 +217,38 @@ static char *sys_items64[N_SYSI64] = { "C4IX 64-bit, its desktop", "C4IX 64-bit,
                                        "C4DOS 64-bit, its BUILD floppy", "C4IX 64-bit, an ISO file as its CD" };
 static char *sys_names64[N_SYSI64] = { "c4ix", "c4ix-text", "c4ke", "c4dos", "iso" };
 static int sys_mb64[N_SYSI64] = { 256, 128, 128, 256, 256 };
-// the list Create VM offers: this word's (sys_pick)
+// ... and on c4pcw64.elf's hypervisor of both words (HOST's "words 32 64";
+// plan-mixedword): the 64-bit systems, then the 32-bit ones, which vm
+// create makes with bits=32 -- grin and the games are those
+enum { N_SYSIMX = 9 };
+static char *sys_itemsmx[N_SYSIMX] = { "C4IX 64-bit, its desktop", "C4IX 64-bit, its text console", "C4KE 64-bit, at its shell",
+                                       "C4DOS 64-bit, its BUILD floppy", "C4IX 64-bit, an ISO file as its CD",
+                                       "C4IX 32-bit, its desktop", "C4IX 32-bit, its text console", "C4KE 32-bit, at its shell",
+                                       "C4DOS 32-bit, grin and the games" };
+static char *sys_namesmx[N_SYSIMX] = { "c4ix", "c4ix-text", "c4ke", "c4dos", "iso", "c4ix", "c4ix-text", "c4ke", "c4dos" };
+static int sys_mbmx[N_SYSIMX] = { 256, 128, 128, 256, 256, 256, 128, 128, 256 };
+static int sys_bitsmx[N_SYSIMX] = { 0, 0, 0, 0, 0, 32, 32, 32, 32 };
+// the list Create VM offers: this word's, or both (sys_pick); each one's
+// bits= for vm create (0: the hypervisor's own), where the list has them
 static char **sysv_items, **sysv_names;
-static int *sysv_mb, sysv_n, sysv_iso = SYS_ISO;
+static int *sysv_mb, sysv_n, sysv_iso = SYS_ISO, *sysv_bits;
+static int line_get(char *text, char *key, char *out, int w);
+// the hypervisor runs 32-bit machines beside its 64-bit ones
+static int hv_mixed() {
+    char w[40];
+    if (sizeof(int) != 8 || !line_get(host_buf, "words", w, 40)) return 0;
+    return w[0] == '3' && w[1] == '2';
+}
 static void sys_pick() {
-    if (sizeof(int) == 8) { sysv_items = sys_items64; sysv_names = sys_names64; sysv_mb = sys_mb64; sysv_n = N_SYSI64; sysv_iso = N_SYSI64 - 1; }
+    sysv_bits = 0;
+    if (hv_mixed()) { sysv_items = sys_itemsmx; sysv_names = sys_namesmx; sysv_mb = sys_mbmx; sysv_n = N_SYSIMX; sysv_iso = 4; sysv_bits = sys_bitsmx; }
+    else if (sizeof(int) == 8) { sysv_items = sys_items64; sysv_names = sys_names64; sysv_mb = sys_mb64; sysv_n = N_SYSI64; sysv_iso = N_SYSI64 - 1; }
     else { sysv_items = sys_items; sysv_names = sys_names; sysv_mb = sys_mb; sysv_n = N_SYSI; sysv_iso = SYS_ISO; }
+}
+// KERNEL (a machine's vm.cfg's) is a 32-bit system's (c4ix32.c4r ...)
+static int kernel32(char *k) {
+    while (*k) { if (!memcmp(k, "32.c4r", 6)) return 1; ++k; }
+    return 0;
 }
 static char *f_label[N_F] = { "Memory (MB)", "CPUs", "MMU (memory protection)", "Hard disk image", "Swap image",
                               "CD/DVD (an ISO, pc, or none)", "Network", "Name", "Boots from", "Kernel", "Boot archive", "Kernel arguments", "Start at boot" };
@@ -976,7 +1002,7 @@ static void bootfrom_args(struct machines *t, int disk) {
         line_get(cfg, "system", sys, 40);
         if (keep[0]) ui_cpy(fv(t, F_ARCH), keep);
         else if (!memcmp(fv(t, F_KERNEL), "host:", 5)) ui_cpy(fv(t, F_ARCH), same(sys, "c4dos") ? "host:c4dos" : "host:c4ix");
-        else if (sizeof(int) == 8)
+        else if (sizeof(int) == 8 && !kernel32(fv(t, F_KERNEL)))
             ui_cpy(fv(t, F_ARCH), same(sys, "c4dos") ? "/vm/images/c4dos64.tar" : same(sys, "c4ke") ? "/vm/images/c4ke64.tar" : "/vm/images/c4ix64.tar");
         else ui_cpy(fv(t, F_ARCH), same(sys, "c4dos") ? "/vm/images/c4dos.tar" : "/vm/images/c4ix.tar");
     }
@@ -1104,6 +1130,7 @@ static void create_go(struct machines *t) {
     ui_cat(cmd, " "); ui_cat(cmd, cv(t, CF_DISK)); ui_cat(cmd, " ");
     ui_cat(cmd, t->csys.sel == sysv_iso ? cv(t, CF_ISO) : sysv_names[t->csys.sel]);
     if (t->ccpus.sel) { ui_cat(cmd, " cpus="); ui_cat(cmd, cpu_items[t->ccpus.sel]); }
+    if (sysv_bits && sysv_bits[t->csys.sel] == 32) ui_cat(cmd, " bits=32");
     if (uatoi(cv(t, CF_SWAP)) > 0) { ui_cat(cmd, " swap="); ui_cat(cmd, cv(t, CF_SWAP)); }
     ui_cat(cmd, " net="); ui_cat(cmd, net_items[t->cnet.sel]);
     if (t->cauto) ui_cat(cmd, " autostart");

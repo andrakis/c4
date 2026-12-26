@@ -5,8 +5,9 @@
 # with KVM on 4 processors, VM 0 the 64-bit C4IX at its text console on
 # COM1, the C4PC disc in its CD drive. Driven over COM1 (qser.py):
 #   - b, 64-bit C4IX at its text console (vm create), and a, the 32-bit
-#     one, its kernel and archive the disc's: both up at once, INFO says
-#     each one's word (bits 32, bits 64), each answers at its console
+#     one (vm create ... bits=32: the 32-bit systems copied from the disc
+#     then, vm.cfg's bits 32): both up at once, INFO says each one's word
+#     (bits 32, bits 64), each answers at its console
 #   - a's disk (vm mkdisk): mkfs, a file written and read back, by a
 #   - the switch: a pings b, b pings a
 #   - both stopped, a started again: it answers, its file still there
@@ -34,18 +35,11 @@ timeout 900 "$Q" $accel -smp 4 -m ${QEMU_MEM:-2048} -machine pc,vmport=off -disp
   -kernel c4pcw64.elf -append "--hv --mmu --no-store --gui 1024x768 -- --no-top" \
   -initrd ".c4pc/disk64/c4ix.c4r,.c4pc/disk64.tar drive" 2> $W/qemu.err &
 q=$!
-# a's vm.cfg, by hand: the disc's 32-bit kernel, its archive copied onto /vm
-# (a file on a disk, which the hypervisor reads by its extents)
-cfg=()
-for l in "system c4ix-text" "kernel /mnt/cdrom/boot/c4ix32.c4r" "boot /vm/a/c4ix.tar" "mb 128" "mmu yes" "disk /vm/a/disk0.img" "args" "autostart no"; do
-  cfg+=("send:echo $l >> /vm/a/vm.cfg\\n")
-done
 QSER_T=120 QSER_MON=$W/mon.sock python3 src/c4pc/qser.py $W/ser.sock $W/s.txt "expect:c4ix-sh" "sleep:2" \
   "send:mount cdrom\\n" "sleep:1" "send:mkfs hd0\\n" "sleep:3" "send:mkdir /vm\\n" "send:mount hd0 /vm\\n" "sleep:1" \
   "send:vm create b 0 0 c4ix-text\\n" "expect:vm up b starts it" \
-  "send:mkdir /vm/a\\n" "sleep:1" "${cfg[@]}" "sleep:1" \
-  "send:cp /mnt/cdrom/boot/disk.tar /vm/a/c4ix.tar; echo copied-\"done\"\\n" "expect:copied-done" \
-  "send:vm mkdisk /vm/a/disk0.img 64\\n" "sleep:5" \
+  "send:vm create a 0 64 c4ix-text bits=32\\n" "expect:vm up a starts it" \
+  "send:cat /vm/a/vm.cfg\\n" "expect:autostart" "sleep:1" \
   "send:vm up b\\n" "expect:b: c4ix-sh" "send:vm up a\\n" "expect:a: c4ix-sh" "sleep:2" \
   "send:vm info a\\n" "expect:bits " "sleep:1" "send:vm info b\\n" "expect:bits " "sleep:1" \
   "send:vm send a echo a-answers\\n" "expect:a: a-answers" \
@@ -71,6 +65,9 @@ has "b, 64-bit, at its console" "b: c4ix-sh"
 has "a, 32-bit, at its console" "a: c4ix-sh"
 [ "$(grep -a -A40 "vm info a" $L | grep -am1 "^bits ")" = "bits 32" ] && ok "INFO: a's word is 32" || bad "INFO: a's word ($(grep -a -A40 "vm info a" $L | grep -am1 "^bits "))"
 [ "$(grep -a -A40 "vm info b" $L | grep -am1 "^bits ")" = "bits 64" ] && ok "INFO: b's word is 64" || bad "INFO: b's word ($(grep -a -A40 "vm info b" $L | grep -am1 "^bits "))"
+sed -n '/cat \/vm\/a\/vm.cfg/,/^autostart/p' $L > $W/acfg.txt
+grep -qax "bits 32" $W/acfg.txt && grep -qax "kernel /vm/images/c4ix32.c4r" $W/acfg.txt && ok "vm create ... bits=32: vm.cfg's bits 32, the 32-bit kernel" || bad "a's vm.cfg ($(tr '\n' ' ' < $W/acfg.txt))"
+grep -qaF "vm: /vm/images/c4ix32.c4r (" $L && ok "the 32-bit systems copied from the disc the first time" || bad "no copy of /vm/images/c4ix32.c4r said"
 has "a answers" "a: a-answers"
 has "b answers" "b: b-answers"
 [ "$(grep -ac "a: kept-by-a" $L)" -ge 2 ] && ok "a's disk: written, and read back after a's restart" || bad "a's file ($(grep -ac "a: kept-by-a" $L) times)"

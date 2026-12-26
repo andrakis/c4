@@ -96,6 +96,33 @@ for (const [modes, want_] of [
   else { fails++; console.log(`test-vt: desktop mouse ${JSON.stringify(modes)} FAILED\n  want ${JSON.stringify(want_)}\n  got  ${JSON.stringify(got)}`); }
 }
 
+// the desktop grid's kitty keyboard protocol, DECRQM and synchronized output
+// (plan-termgame T5): flags pushed, asked, popped; modes asked before and
+// after; and keys as the protocol has them with the flags each run leaves
+for (const [script, want_] of [
+  ['\x1b[?u\x1b[>11u\x1b[?u\x1b[?1016$p\x1b[?1016h\x1b[?1016$p\x1b[?2026$p\x1b[?2026h\x1b[?2026$pAB\x1b[?2026l\x1b[?9999$p',
+   '-- said \\e[?0u\\e[?11u\\e[?1016;2$y\\e[?1016;1$y\\e[?2026;2$y\\e[?2026;1$y\\e[?9999;0$y\n' +
+   '-- keys \\e[119u \\e[119;1:2u \\e[119;1:3u \\e[A \\e[1;1:3A \\e[57441;2u \\e[99;5u \\e[27u \\e[15~ \\e[13u'],
+  ['\x1b[>11u\x1b[>1u\x1b[?u',
+   '-- said \\e[?1u\n-- keys xterm xterm none xterm none none \\e[99;5u \\e[27u xterm xterm'],
+  ['\x1b[>11u\x1b[<u\x1b[?u',
+   '-- said \\e[?0u\n-- keys xterm xterm xterm xterm xterm xterm xterm xterm xterm xterm'],
+  ['\x1b[>3u\x1b[?u',
+   '-- said \\e[?3u\n-- keys xterm xterm none xterm \\e[1;1:3A none \\e[99;5u \\e[27u xterm xterm']]) {
+  writeFileSync(ROOT + '.vt/kitty.txt', script);
+  const got = run('node', ['libjs/cli.js', '-d', '.vt', '.vt/vtgrid.c4r', '--kitty', 'kitty.txt']).trimEnd();
+  if (got === want_) console.log(`test-vt: desktop kitty ${JSON.stringify(script)} OK`);
+  else { fails++; console.log(`test-vt: desktop kitty ${JSON.stringify(script)} FAILED\n  want ${JSON.stringify(want_)}\n  got  ${JSON.stringify(got)}`); }
+}
+// ... and the mouse in pixels (1016, with 1006)
+{
+  writeFileSync(ROOT + '.vt/mouse.txt', '\x1b[?1002h\x1b[?1006h\x1b[?1016h');
+  const got = run('node', ['libjs/cli.js', '-d', '.vt', '.vt/vtgrid.c4r', '--mouse', 'mouse.txt']).trimEnd();
+  const want_ = '-- mouse \\e[<0;18;18M\\e[<32;20;18M\\e[<32;33;21M\\e[<0;33;21m\\e[<65;33;21M\\e[<80;33;21M';
+  if (got === want_) console.log('test-vt: desktop mouse in pixels OK');
+  else { fails++; console.log(`test-vt: desktop mouse in pixels FAILED\n  want ${JSON.stringify(want_)}\n  got  ${JSON.stringify(got)}`); }
+}
+
 // C4IX on the console (c4pc-host, this tree's images when they are built):
 // its programs have TERM=c4ix, and stty size (TIOCGWINSZ) says 25 80
 if (!existsSync(ROOT + 'src/c4bb/images/c4ix32.c4r')) console.log('test-vt: console skipped (no src/c4bb/images/c4ix32.c4r: make c4bb-images)');

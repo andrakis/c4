@@ -14,6 +14,7 @@ static unsigned char held[256][T];      // each key's state at each ms
 static int down[256];
 static char log_[4096];
 static int bad;
+static int n3;                          // presses of code 3 (Ctrl-C) in a run
 
 static void at(int ms, char *b) { sched_ms[ns] = ms; sched_b[ns] = b; ++ns; }
 // BYTES at FROM, then every EVERY ms up to TO
@@ -24,12 +25,13 @@ static void run(void) {
     int t, i, k;
     char s[96];
     memset(down, 0, sizeof down);
+    n3 = 0;
     log_[0] = 0;
     termin_init(60);
     for (t = 0; t < T; t++) {
         for (i = 0; i < ns; i++) if (sched_ms[i] == t) termin_feed((unsigned char *)sched_b[i], strlen(sched_b[i]), t);
         while (termin_next(&e, t) != TI_NONE) {
-            if (e.type == TI_KEY) down[e.code & 255] = e.down;
+            if (e.type == TI_KEY) { down[e.code & 255] = e.down; if (e.code == 3 && e.down) ++n3; }
             else {
                 sprintf(s, "%d:%d,%d,%d,%d,%d,%d,%d ", t, e.type, e.code, e.down, e.x, e.y, e.button, e.wheel);
                 if (strlen(log_) + strlen(s) < sizeof log_) strcat(log_, s);
@@ -79,6 +81,12 @@ int main(void) {
     n = "kitty: Left with event types, CSI 1;1:1D ... 1;1:3D";
     at(0, "\033[1;1:1D"); at(800, "\033[1;1:3D"); run();
     want(n, LEFT, 400, 1); want(n, LEFT, 810, 0);
+
+    n = "kitty: Ctrl-C (CSI 99;5u) is code 3, its release nothing more";
+    at(0, "\033[99;5u"); at(30, "\033[99;5:3u"); run();
+    if (!termin_exact()) { printf("termin-test: FAIL: %s: not taken as exact\n", n); bad = 1; }
+    want(n, 67, 10, 0); want(n, 3, 10, 0);
+    if (n3 != 1) { printf("termin-test: FAIL: %s: code 3 pressed %d times\n", n, n3); bad = 1; }
 
     n = "win32-input-mode: W down, its repeats, up";
     at(0, "\033[87;17;119;1;0;1_"); at(500, "\033[87;17;119;1;0;1_"); at(530, "\033[87;17;119;1;0;1_");

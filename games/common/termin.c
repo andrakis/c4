@@ -266,6 +266,11 @@ static void csi(int pre, unsigned char *p, int n, int inter, int fin, int ms) {
         if (a[0][0] > 0 && a[3][0] >= 0) exact_key(a[0][0] & 255, a[3][0] != 0);
         return;
     }
+    // Ctrl-C as the kitty protocol has it (CSI 99 ; 5 u): code 3, as the byte is
+    if (fin == 'u' && (a[0][0] == 99 || a[0][0] == 67) && a[1][0] > 0 && ((a[1][0] - 1) & 4)) {
+        if (a[1][1] != 3) { exact_key(3, 1); exact_key(3, 0); }
+        return;
+    }
     if (fin == 'u') k = kcode(a[0][0]);
     else if (fin == '~') k = tilde(a[0][0]);
     else k = letter(fin);

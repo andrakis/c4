@@ -69,6 +69,14 @@ struct tgrid {
     // 0 none; reported as ESC [ < ... (1006); the button held (-1 none);
     // the cell it was last over, for the wheel's report
     int mmode, msgr, mbtn, mcol, mrow;
+    // the kitty keyboard protocol (plan-termgame T5): its flags (1 keys told
+    // apart, 2 repeats and releases too, 8 every key as an escape), set by
+    // CSI > F u (pushed), CSI < N u (popped), CSI = F ; M u and asked by
+    // CSI ? u; the window's code sends keys so (tg_kitty_key)
+    int kflags, kstack[8], kdepth;
+    // ESC [ ? 1016 h: mouse reports in pixels (with 1006); ESC [ ? 2026 h:
+    // synchronized output, the window drawn again only at l (or 200 ms on)
+    int mpix, sync, syncat, syncend;
 };
 // A cell's bits for what is drawn rather than written in the font. TG_ACS
 // alone: DEC's line drawing, its character the DEC one (q a line across,
@@ -94,6 +102,11 @@ int  tg_cell_text(int c);
 // ESC [ < form). 1 when the program has the mouse (sent or not), 0 when
 // the grid keeps it (to select, to scroll).
 int  tg_mouse_report(struct tgrid *g, int ev, int x, int y, int b, int mods);
+// A key (CODE, its character CH, MODS) as the kitty protocol has the program
+// asked for it, EV 1 pressed, 2 repeated, 3 let go: its bytes in OUT (24
+// bytes at most) and their count; 0 when it goes as an xterm sends it, -1
+// when it goes not at all (a release, or a modifier alone, not asked for)
+int  tg_kitty_key(struct tgrid *g, int code, int ch, int mods, int ev, char *out);
 
 extern int tg_pal[256];               // xterm's 256 colours
 

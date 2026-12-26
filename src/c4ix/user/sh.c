@@ -93,7 +93,10 @@ enum { U_PROG = 0, U_CMD = 1 };
 // wildcards. XF_STR: kept in the pool, not made a word (x_str). XF_PAT: a
 // pattern, where what an unquoted $ gives is pattern too. XF_TILDE: ~ at
 // the start. XF_INQ: as if in "...". XF_HD: a here-document's body.
-enum { XF_ONE = 1, XF_STR = 2, XF_PAT = 4, XF_TILDE = 8, XF_INQ = 16, XF_HD = 32 };
+// XF_LOCKQ: the word of a ${...} in "...", where a " neither opens nor
+// closes quotes (x_lockq). XF_ASG: an assignment's value, where a ~ after
+// an unquoted : is expanded too (PATH=~/bin:~x/bin), as POSIX has it.
+enum { XF_ONE = 1, XF_STR = 2, XF_PAT = 4, XF_TILDE = 8, XF_INQ = 16, XF_HD = 32, XF_LOCKQ = 64, XF_ASG = 128 };
 
 // ---- what calls what before it is defined ----
 static int p_list(int ex);
@@ -123,6 +126,7 @@ static int opt_byname(char *name, int on);
 static void sh_reap();
 static void hs_clear();
 static void x_rebase(char *o, int n, char *nb);
+static char *x_tildeto(char *w, char *e);
 static int sh_write(int fd, char *b, int n);
 static int um_sym(char *s, int m);
 static void um_show(int m);
@@ -2065,14 +2069,22 @@ static int xflags;
 static char **sh_args;     // ARG_MAX of them, from the heap (sh_tables), not in the image
 static int args_top;  // sh_args' first free slot: a command expanded inside another's words goes above
 
-enum { XS_N = 10 };
+// 1 while the word of a ${...} that is in "..." is expanded: all of it is
+// quoted, and a " in it is a quote's mark that changes nothing ("${x:+"$y"}"
+// is one field, and "${x:+"a*"}" no pattern), as POSIX, ash and bash have
+// it. Until 2026-12-27 such a " ended the quoting.
+static int x_lockq;
+
+enum { XS_N = 11 };
 static void x_save(int *s) {
     s[0] = xused; s[1] = xstart; s[2] = xhave; s[3] = xwild; s[4] = xerr;
     s[5] = (int)xargv; s[6] = xargc; s[7] = xmax; s[8] = xflags; s[9] = x_atnone;
+    s[10] = x_lockq;
 }
 static void x_restore(int *s) {
     xused = s[0]; xstart = s[1]; xhave = s[2]; xwild = s[3]; xerr = s[4];
     xargv = (char **)s[5]; xargc = s[6]; xmax = s[7]; xflags = s[8]; x_atnone = s[9];
+    x_lockq = s[10];
 }
 
 // pointers into the block at O (N bytes) moved to the one at NB: the words
@@ -2285,6 +2297,8 @@ static char *x_str(char *w, char *e, int flags) {
     xstart = xused;
     xhave = 0; xwild = 0; x_atnone = 0;
     xflags = XF_ONE | XF_STR | (flags & XF_PAT);
+    x_lockq = (flags & XF_LOCKQ) ? 1 : 0;
+    if ((flags & XF_TILDE) && w < e && *w == '~') w = x_tildeto(w, e);
     x_word(w, e, (flags & XF_INQ) ? 1 : 0, (flags & XF_HD) ? 1 : 0);
     n = xused - at;
     err = xerr;
@@ -2329,11 +2343,12 @@ static char *x_home(char *user, int n) {
     return homebuf[0] ? homebuf : 0;
 }
 
-static char *x_tilde(char *w) {
+// the ~ at W, in a word that ends at E: as x_tilde
+static char *x_tildeto(char *w, char *e) {
     char *p, *h;
     int n;
     p = w + 1;
-    while (*p && *p != '/' && *p != ':') {
+    while (p < e && *p && *p != '/' && *p != ':') {
         if (*p == C_SQ || *p == C_DQ || *p == C_BS || *p == '$' || *p == C_BQ) return w;
         ++p;
     }
@@ -2344,6 +2359,10 @@ static char *x_tilde(char *w) {
     xhave = 1;
     while (*h) { x_put(*h, 1); ++h; }
     return p;
+}
+
+static char *x_tilde(char *w) {
+    return x_tildeto(w, w + ustrlen(w));
 }
 
 // ---- $((...)) ----
@@ -2979,7 +2998,7 @@ static char *x_replace(char *nm, int n, char *p, char *wend, char *end, int q, c
     if (!(pat = x_str(p, sl, XF_PAT))) return end;
     pm = x_strmask;
     r = 0;
-    if (sl < wend) { if (!(r = x_str(sl + 1, wend, q ? XF_INQ : 0))) { free(pat); return end; } }
+    if (sl < wend) { if (!(r = x_str(sl + 1, wend, q ? XF_INQ | XF_LOCKQ : 0))) { free(pat); return end; } }
     rl = r ? ustrlen(r) : 0;
     vl = ustrlen(v);
     oc = 2 * vl + 64;
@@ -3023,6 +3042,21 @@ static char *x_replace(char *nm, int n, char *p, char *wend, char *end, int q, c
 }
 
 // ${...} at W, in "..." or not (Q): where the word goes on
+// the word W..E of a ${N-W} or ${N+W}, in "..." or not (Q): unquoted, its
+// own blanks split it (POSIX's field splitting); in "...", all of it is
+// quoted (x_lockq)
+static void x_bword(char *w, char *e, int q) {
+    int k, l;
+    k = x_wsplit;
+    l = x_lockq;
+    x_wsplit = !q;
+    if (q) x_lockq = 1;
+    else if (w < e && *w == '~') w = x_tildeto(w, e);
+    x_word(w, e, q, 0);
+    x_wsplit = k;
+    x_lockq = l;
+}
+
 static char *x_brace(char *w, char *e, int q) {
     char *p, *end, *wend, *nm, *v, *r, *name;
     int n, colon, op, set, use, k;
@@ -3075,8 +3109,8 @@ static char *x_brace(char *w, char *e, int q) {
     else { sh_bad = 0; v = sh_param(nm, n); if (sh_bad) { x_badsub(w, end); return end; } }
     set = v != 0;
     use = colon ? (!v || !*v) : !set;
-    if (op == '-') { if (use) { k = x_wsplit; x_wsplit = !q; x_word(p, wend, q, 0); x_wsplit = k; } else x_value(v, q); }
-    else if (op == '+') { if (!use) { k = x_wsplit; x_wsplit = !q; x_word(p, wend, q, 0); x_wsplit = k; } }
+    if (op == '-') { if (use) x_bword(p, wend, q); else x_value(v, q); }
+    else if (op == '+') { if (!use) x_bword(p, wend, q); }
     else if (op == '=') {
         if (!use) { x_value(v, q); return end; }
         if (!sh_namechar(*nm, 1)) {
@@ -3084,14 +3118,14 @@ static char *x_brace(char *w, char *e, int q) {
             xerr = 1;
             return end;
         }
-        if (!(r = x_str(p, wend, q ? XF_INQ : 0))) return end;
+        if (!(r = x_str(p, wend, q ? XF_INQ | XF_LOCKQ : 0))) return end;
         sh_setvar(nm, n, r);
         x_value(r, q);
         free(r);
     }
     else if (op == '?') {
         if (!use) { x_value(v, q); return end; }
-        r = x_str(p, wend, q ? XF_INQ : 0);
+        r = x_str(p, wend, q ? XF_INQ | XF_LOCKQ : 0);
         name = sh_dup(nm, n);
         if (!xerr || r) { sh_ep(); ufprintf(STDERR, "%s: %s\n", name, (r && *r) ? r : colon ? "parameter not set or null" : "parameter not set"); }
         free(name);
@@ -3101,7 +3135,7 @@ static char *x_brace(char *w, char *e, int q) {
     }
     else {
         // in "..." too, P is a pattern: what quotes it is its own quotes
-        if (!(r = x_str(p, wend, XF_PAT))) return end;
+        if (!(r = x_str(p, wend, XF_PAT | (q ? 0 : XF_TILDE)))) return end;
         name = x_strip(v ? v : "", r, x_strmask, op);
         free(r);
         if (name) { x_value(name, q); free(name); }
@@ -3188,7 +3222,7 @@ static void x_word(char *w, char *e, int q, int hd) {
             while (w < e && *w && *w != C_SQ) { x_put(*w, 1); ++w; }
             if (w < e && *w) ++w;
         }
-        else if (c == C_DQ && !hd) { xhave = 1; q = !q; ++w; }
+        else if (c == C_DQ && !hd) { xhave = 1; if (!x_lockq) q = !q; ++w; }
         else if (c == C_BS) {
             c = w + 1 < e ? w[1] : 0;
             if (!c) { if (hd) x_put(C_BS, 1); ++w; }
@@ -3201,6 +3235,10 @@ static void x_word(char *w, char *e, int q, int hd) {
         else if (c == C_BQ) w = x_backq(w, e, q || hd);
         // the word of an unquoted ${N-W} or ${N+W}: its own unquoted blanks
         // split it too, as an expansion's are (POSIX's field splitting)
+        else if (c == ':' && !q && !hd && (xflags & XF_ASG) && w + 1 < e && w[1] == '~') {
+            x_put(c, 0);
+            w = x_tildeto(w + 1, e);
+        }
         else if (x_wsplit && !q && !hd && !(xflags & XF_ONE) && x_in(x_ifs(), c)) {
             if (x_ws(c)) x_brk(); else x_cut();
             ++w;
@@ -3221,6 +3259,7 @@ static int sh_expand(char *w, char **argv, int argc, int max, int flags) {
     xhave = flags & XF_ONE;
     xwild = 0;
     x_atnone = 0;
+    x_lockq = 0;
     if ((flags & XF_TILDE) && *w == '~') w = x_tilde(w);
     x_word(w, w + ustrlen(w), 0, 0);
     x_field();
@@ -3370,11 +3409,15 @@ static int rd_apply(int s, int e) {
 //
 // The exported variables, and the NAME=VALUE words of tokens S to E
 // before the command's name, which are its alone: 0, or 1 (said why).
+// Each is expanded once those before it are made, as POSIX has it (b=$a
+// c=$b cmd: c is a's value): they are the shell's own while the next ones
+// are expanded, and put back after (sv_push; until 2026-12-27 each saw the
+// variables as they were before the command).
 static int env_make(int s, int e) {
     char **env;
     char *one[2];
     char *v;
-    int i, k, n, na, j, dup;
+    int i, k, n, na, j, dup, mark, vi;
     na = 0;
     i = s;
     while (i < e) {
@@ -3387,19 +3430,23 @@ static int env_make(int s, int e) {
     if (!(env = (char **)ualloc((nvars + na + 1) * sizeof(char *)))) { ufprintf(STDERR, "sh: out of memory\n"); return 1; }
     k = 0;
     i = s;
+    mark = sv_top;
     while (i < e && k < na) {
         if (tk_t[i] != TK_WORD) { i = i + (tk_t[i] == TK_IONUM ? 3 : 2); continue; }
         n = sh_assign(tk_w[i]);
-        if (sh_expand(tk_w[i] + n + 1, one, 0, 1, XF_ONE | XF_TILDE) < 0) { while (k) { --k; free(env[k]); } free(env); return 1; }
+        if (sh_expand(tk_w[i] + n + 1, one, 0, 1, XF_ONE | XF_TILDE | XF_ASG) < 0) { sv_pop(mark); while (k) { --k; free(env[k]); } free(env); return 1; }
         if (!(v = (char *)ualloc(n + ustrlen(one[0]) + 2))) break;
         j = 0;
         while (j < n) { v[j] = tk_w[i][j]; ++j; }
         v[n] = '=';
         ustrcpy(v + n + 1, one[0]);
         env[k] = v;
+        // the shell's for a while, where another follows to see it
+        if (k + 1 < na && !((vi = v_find(tk_w[i], n)) >= 0 && (sh_vfl[vi] & V_RO)) && !sv_push(tk_w[i], n)) sh_setvar(tk_w[i], n, v + n + 1);
         ++k;
         ++i;
     }
+    sv_pop(mark);
     na = k;
     i = 0;
     while (i < nvars) {
@@ -5415,7 +5462,7 @@ static int sh_assigns(int s, int e, int temp) {
     while (i < e) {
         if (tk_t[i] != TK_WORD) { i = i + (tk_t[i] == TK_IONUM ? 3 : 2); continue; }
         if (!(n = sh_assign(tk_w[i]))) break;
-        if (sh_expand(tk_w[i] + n + 1, one, 0, 1, XF_ONE | XF_TILDE) < 0) return 1;
+        if (sh_expand(tk_w[i] + n + 1, one, 0, 1, XF_ONE | XF_TILDE | XF_ASG) < 0) return 1;
         if (temp && sv_push(tk_w[i], n)) return 1;
         if (opt_x && !temp) {
             tk_w[i][n] = 0;

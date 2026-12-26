@@ -778,7 +778,11 @@ a cap on each machine's; the switch and the way out.
   `diskcap`, which `vm mkdisk`, `vm create` and `vm mkswap` read first,
   and DISK and SWAP refuse past: libjs's kernel, without C4IX_LFS, keeps
   a file under 2 GB; 512 MB before sparse images); `vm create` with no
-  DISK_MB, and Machines' Create VM, give a C4IX machine that, sparse; the
+  DISK_MB, and Machines' Create VM, give a C4IX machine that, sparse. The
+  cap is one file's (a position), not the PC disk's: its ext2 counts blocks,
+  so the disk is 8 GB and holds several such images, each 2047 MB at most.
+  A PC disk made before keeps its size (2 GB); `?pcdisk=erase` makes it
+  again at 8 GB, its machines gone. The
   machines' memory is 3 GB in all
   (`?hvmem=`). When the browser's storage refuses a write the guest sees a
   disk error and the page says the disk is full; the page asks the browser

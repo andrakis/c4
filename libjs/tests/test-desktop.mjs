@@ -436,7 +436,8 @@ key(' ');
 check(until(() => !has(/^1\s*$/) && frame.some(t => /^\d+$/.test(t.s.trim()) && +t.s.trim() > 30), 400), 'Space, the next screen, with no Enter', screen());
 key('q');
 check(until(() => frame.some(t => /(^|\s)c4ix@c4ix:\/\$/.test(t.s)), 400), 'q quits less, the prompt back', screen());
-type('echo after-less\n');
+// and its file goes: Files lists /tmp later, as it was before this section
+type('rm /tmp/lessin; echo after-less\n');
 check(until(() => has('after-less')), 'and the Terminal edits lines again', screen());
 
 // ---- Ctrl-C drops what was typed at the job and not read --------------------------------------

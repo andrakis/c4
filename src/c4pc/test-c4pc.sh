@@ -297,6 +297,8 @@ bash src/c4pc/test-c4ix-sigign.sh || fail=1
 bash src/c4pc/test-c4ix-zombie.sh || fail=1
 # what $(...) prints, 1.3 MB of it, whole and in linear time (test-c4ix-cmdsub.sh)
 bash src/c4pc/test-c4ix-cmdsub.sh || fail=1
+# memory lent to another task stays until its owner is reaped (test-c4ix-lent.sh)
+bash src/c4pc/test-c4ix-lent.sh || fail=1
 # #! scripts: interpreters, from execve and spawn (test-c4ix-shebang.sh)
 bash src/c4pc/test-c4ix-shebang.sh || fail=1
 # sh's exec, and a ./configure that sh runs (test-c4ix-shexec.sh)

@@ -10,7 +10,9 @@
 //          tui_feed): the terminal is left as it is
 //     -o   where the answers go (/tmp/setup.answers)
 //     -r   the internet repository (https://pkgs.jaithe.dev/), -c the CA
-//          its certificate leads to (a LAN repository's: the tests')
+//          its certificate leads to (a LAN repository's: the tests');
+//          -r http://pkgs.jaithe.dev/ makes the disk's public line plain
+//          http, faster (pkg repo --https puts it back)
 //
 // setup only asks: c4si, the engine, does it. setup reads what there is to install
 // onto and from in c4si --probe's lines, the components' and versions'
@@ -1331,7 +1333,8 @@ static char *guest_done() {
     if (booted_disk == 1) o = ustpcpy(o, "It boots from its disk from its next start (c4si asked the hypervisor): restart it. / is the disk's, every change kept. If the hypervisor restarts before this machine does, set Boots from: disk in Machines.");
     else if (booted_disk == 2) o = ustpcpy(o, "That disk is not this machine's own: the hypervisor boots its hd0. Give it to a machine as its disk (Machines' Hardware) to boot it.");
     else o = ustpcpy(o, "Shut this machine down. In the control's Machines, its Options: Boots from, disk. It starts from the disk then.");
-    if (repo_pub) { o = ustpcpy(o, " Packages: pkg asks "); o = ustpcpy(o, repo_said); o = ustpcpy(o, " first (/etc/pkg.conf)."); }
+    if (repo_pub == 1) { o = ustpcpy(o, " Packages: pkg asks "); o = ustpcpy(o, repo_said); o = ustpcpy(o, " first (/etc/pkg.conf)."); }
+    if (repo_pub == 2) { o = ustpcpy(o, " Packages: the CD first, then "); o = ustpcpy(o, repo_said); o = ustpcpy(o, " (/etc/pkg.conf)."); }
     *o = 0;
     return gdone;
 }
@@ -1443,6 +1446,7 @@ static int run_install() {
         else if (!ustrncmp(line, "@eject ", 7)) ejected = !ustrcmp(line + 7, "ok");
         else if (!ustrncmp(line, "@boots ", 7)) booted_disk = !ustrcmp(line + 7, "disk") ? 1 : !ustrcmp(line + 7, "other") ? 2 : 0;
         else if (!ustrncmp(line, "@repo ", 6)) { repo_pub = 1; cpy(repo_said, line + 6, 200); }
+        else if (!ustrncmp(line, "@repo-after ", 12)) { repo_pub = 2; cpy(repo_said, line + 12, 200); }
         else if (!ustrncmp(line, "@done ", 6)) {
             word_of(line, 1, tmp, 32); done_kb = uatoi(tmp);
             word_of(line, 2, tmp, 32); files = uatoi(tmp);
@@ -1495,7 +1499,7 @@ static int screen_done() {
             o = ustpcpy(o, done_disk); o = ustpcpy(o, " first in the BIOS's (the VM's) boot order.");
             *o = 0;
             wrap(3, 8, 72, 4, msg, A_WIN);
-            if (repo_pub) { o = msg; o = ustpcpy(o, "Packages: pkg asks "); o = ustpcpy(o, repo_said); o = ustpcpy(o, " first (/etc/pkg.conf), so pkg upgrade brings what is newer there."); *o = 0; wrap(3, 13, 72, 2, msg, A_WIN); }
+            if (repo_pub) { o = msg; if (repo_pub == 2) { o = ustpcpy(o, "Packages: the CD first, then "); o = ustpcpy(o, repo_said); o = ustpcpy(o, " for pkg upgrade (pkg repo --http: plain http, faster)."); } else { o = ustpcpy(o, "Packages: pkg asks "); o = ustpcpy(o, repo_said); o = ustpcpy(o, " first (/etc/pkg.conf), so pkg upgrade brings what is newer there."); } *o = 0; wrap(3, 13, 72, 2, msg, A_WIN); }
         } else if (!dry) wrap(3, 6, 72, 6, guest_done(), A_WIN);
         buttons(SH - 4, names, dry || p_guest ? 1 : 2, sel, 0);
         tui_flush();

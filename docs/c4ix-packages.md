@@ -282,6 +282,8 @@ pkg verify [NAME]                   files changed or missing since they were ins
 pkg revert                          the sets the repositories keep (below, "Going back")
 pkg revert SET [-n]                 every installed package to its version in SET
 pkg revert --undo                   the hold lifted, then pkg upgrade
+pkg repo                            /etc/pkg.conf's repositories, in the order pkg asks them
+pkg repo --https | --http | --off   the public repository's line (below, "The public repository")
 ```
 
 **Options:**
@@ -604,20 +606,51 @@ repo /mnt/c4pc/pkgs
 pkg mounts the disc at /mnt/c4pc when it is not there, as `c4si`
 does (the CD whose label is C4PC). On a machine booted from the CD,
 `pkg install doom` therefore needs no network, and the installer installs
-its components from there. A machine of the hypervisor's has no CD
-unless one is given it, so `c4si` installing in one (2026-12-21, the
-user's ask) puts the public repository first in the new disk's
-pkg.conf, and keeps the CD's line only where the machine has the C4PC
-CD (vm.cfg `cdrom pc` or the ISO):
+its components from there.
+
+**The public repository** (since 2026-12-26; the user: "default to the
+HTTPS source, and allow users to drop it back to HTTP if they need the
+performance"). Every disk `c4si` installs or upgrades asks
+`https://pkgs.jaithe.dev/` too, so that `pkg upgrade` brings what is newer
+there: a PC's, a Hyper-V machine's and the hypervisor's own (VM 0) after
+the CD's line, which is faster where the CD is in (for one version in
+both, pkg takes the first repository's); a guest of the hypervisor's
+first, as since 2026-12-21, with the CD's line kept only where the
+machine has the C4PC CD (vm.cfg `cdrom pc` or the ISO):
 ```
-repo https://pkgs.jaithe.dev/
+# a PC's
 repo /mnt/c4pc/pkgs
+# the public repository, https (pkg repo --http: plain http, faster; --off: none)
+repo https://pkgs.jaithe.dev/
 ```
-It changes only a stock pkg.conf (one with the CD's line): an upgrade
-keeps one the person edited, but for the `repo http://pkgs.jaithe.dev/`
-line it wrote until 2026-12-23, which it makes https in place (the user,
-2026-12-23: "move it over to https"). Installs on
-a PC are as before.
+**https is the default.** Plain http is faster (no handshake for each
+file), and still safe from a changed package: the INDEX's signature is
+checked either way, and every package's SHA-256 against it. What https
+adds is privacy and a check of which host answered. To drop back to http:
+- at install, `repo=http://pkgs.jaithe.dev/` in the answers, or
+  `setup -r http://pkgs.jaithe.dev/` (`desktop --install -r` the same);
+- afterwards, as root:
+
+      pkg repo --http
+
+  `pkg repo --https` puts https back, `pkg repo --off` takes the line out
+  (a machine with no network), and `pkg repo` lists the repositories in
+  the order pkg asks them. `pkg -n repo --http` shows the file it would
+  write; `-R ROOT` changes a mounted disk's. By hand, the same is one
+  line of `/etc/pkg.conf`: `repo http://pkgs.jaithe.dev/` in place of the
+  https one.
+
+Lodestar serves both, http with no redirect. A repository that can't be
+reached is skipped (`no INDEX from URL`), so a machine with no network
+still installs from the CD.
+
+An upgrade (`c4si -u`, setup's Upgrade) keeps the disk's pkg.conf. It adds
+the public line only where the file has no internet repository at all,
+and never after `pkg repo --off`. The `repo http://pkgs.jaithe.dev/` line
+c4si wrote in guests until 2026-12-23 is made https (the user, 2026-12-23:
+"move it over to https"), but not one that `pkg repo --http` chose: its
+comment says so. A `repo=` of the public repository's in the upgrade's
+answers puts that line in all the same.
 
 **Signatures.** An `INDEX.sig` beside `INDEX` holds one line:
 ```

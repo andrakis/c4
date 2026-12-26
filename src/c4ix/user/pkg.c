@@ -22,6 +22,11 @@
 //                           whole set: STAMP-COMMIT, or its STAMP or COMMIT),
 //                           the kernel last; they are held there after
 //   pkg revert --undo       the hold lifted, then pkg upgrade: the newest again
+//   pkg repo                /etc/pkg.conf's repositories, in the order pkg asks
+//   pkg repo --https|--http|--off   the public repository's line
+//                           (pkgs.jaithe.dev): https, the default; plain http,
+//                           faster (no TLS; the INDEX's signature still
+//                           checked); or out. -n: the file it would write
 //
 //   -R ROOT       act on the system whose / is ROOT (a mounted disk the
 //                 installer is filling): its records, its /etc/desktop.apps
@@ -3016,11 +3021,99 @@ static int am_root() {
     return 1;
 }
 
+// ---------------------------------------------------------------- pkg repo
+//
+// The public repository's line in /etc/pkg.conf (under ROOT), and the
+// comment above it that says how it was chosen. c4si writes the same lines
+// on every install (since 2026-12-26, the user: "default to the HTTPS
+// source, and allow users to drop it back to HTTP if they need the
+// performance"), and an upgrade keeps what pkg repo chose. --https and
+// --http put the line where the public one was, else after the last repo
+// line (the CD's first: faster, where it is in); --off leaves its comment
+// alone, which c4si reads as "not again". Lodestar serves both, http with
+// no redirect.
+static char *PUB_HTTPS = "repo https://pkgs.jaithe.dev/";
+static char *PUB_HTTP = "repo http://pkgs.jaithe.dev/";
+static char *MARK_PUB = "# the public repository, https (pkg repo --http: plain http, faster; --off: none)";
+static char *MARK_HTTP = "# the public repository, plain http: chosen for speed (pkg repo --https: back to https)";
+static char *MARK_OFF = "# the public repository: off (pkg repo --https puts it back)";
+// a URL of the public repository's, either way
+static int pub_url(char *u) {
+    char *h;
+    if (!ustrncmp(u, "https://pkgs.jaithe.dev", 23)) h = u + 23;
+    else if (!ustrncmp(u, "http://pkgs.jaithe.dev", 22)) h = u + 22;
+    else return 0;
+    return *h == '/' || *h == ':' || *h == 10 || *h == 13 || !*h;
+}
+static int pub_line(char *p) {
+    while (*p == ' ' || *p == 9) ++p;
+    if (ustrncmp(p, "repo", 4) || (p[4] != ' ' && p[4] != 9)) return 0;
+    p = p + 4;
+    while (*p == ' ' || *p == 9) ++p;
+    return pub_url(p);
+}
+static int pub_mark(char *p) { return !ustrncmp(p, "# the public repository", 23); }
+static int is_repo_line(char *p) {
+    while (*p == ' ' || *p == 9) ++p;
+    return !ustrncmp(p, "repo", 4) && (p[4] == ' ' || p[4] == 9);
+}
+
+static int repo_cmd(char *how) {
+    char path[PATHW], *b, *p, *q, *o, *nb, *mark, *line;
+    int n, k, where, last, len, mode;
+    at(path, "/etc/pkg.conf");
+    if (!how) {
+        read_conf();
+        if (!nrepo) { uprintf("%s: no repositories (%s has no repo line)\n", me, path); return 1; }
+        n = 0; k = 0;
+        while (k < nrepo) {
+            uprintf("repo %s%s\n", repos[k], pub_url(repos[k]) ? (is_https(repos[k]) ? "   (the public repository, https)" : "   (the public repository, plain http)") : "");
+            if (pub_url(repos[k])) n = 1;
+            ++k;
+        }
+        if (ca_file) uprintf("ca %s\n", ca_file);
+        if (!n) uprintf("%s: the public repository is not asked (pkg repo --https adds it)\n", me);
+        return 0;
+    }
+    if (!ustrcmp(how, "--https")) mode = 1;
+    else if (!ustrcmp(how, "--http")) mode = 2;
+    else if (!ustrcmp(how, "--off")) mode = 0;
+    else return usage();
+    if (!(b = slurp(path, &n))) { b = dup(""); n = 0; }
+    nb = malloc(n + 512);
+    // the public lines and their comments out, where the first was noted
+    o = nb; where = 0 - 1; last = 0 - 1; p = b;
+    while (*p) {
+        q = next_line(p);
+        if (pub_line(p) || pub_mark(p)) { if (where < 0) where = o - nb; p = q; continue; }
+        line = o;
+        while (p < q) *o++ = *p++;
+        if (o[0 - 1] != 10) *o++ = 10;
+        if (is_repo_line(line)) last = o - nb;
+    }
+    len = o - nb;
+    k = where >= 0 ? where : last >= 0 ? last : len;
+    mark = mode == 1 ? MARK_PUB : mode == 2 ? MARK_HTTP : MARK_OFF;
+    o = malloc(len + 512);
+    memcpy(o, nb, k);
+    p = ustpcpy(o + k, mark); *p++ = 10;
+    if (mode) { p = ustpcpy(p, mode == 1 ? PUB_HTTPS : PUB_HTTP); *p++ = 10; }
+    memcpy(p, nb + k, len - k);
+    p = p + len - k;
+    *p = 0;
+    if (dry) { out(o); return 0; }
+    if (put_file(path, o, p - o) < 0) return fail(path, "cannot be written", 0);
+    if (mode == 1) uprintf("%s: %s: the public repository over https (%s)\n", me, path, PUB_HTTPS + 5);
+    else if (mode == 2) uprintf("%s: %s: the public repository over plain http (%s): faster, the INDEX's signature still checked\n", me, path, PUB_HTTP + 5);
+    else uprintf("%s: %s: the public repository is not asked (pkg repo --https puts it back)\n", me, path);
+    return 0;
+}
+
 static int usage() {
     err("usage: pkg [-R ROOT] [--repo DIR|URL]... [--ca FILE] [--arch ix32|ix64] [-P] [-n] [-y] [-f] [--no-recommends] COMMAND ...\n"
         "  install|add NAME[:ARCH]|FILE.pkg...   remove|del NAME...   upgrade [NAME...]   repair\n"
         "  list [-a]   search WORD   info NAME|FILE.pkg   files NAME   owner PATH   verify [NAME]\n"
-        "  revert [SET [-n] | --undo]\n");
+        "  revert [SET [-n] | --undo]   repo [--https | --http | --off]\n");
     return 2;
 }
 
@@ -3056,7 +3149,7 @@ int main(int argc, char **argv) {
     may_keep = r;
     if (!r && (!ustrcmp(cmd, "install") || !ustrcmp(cmd, "add") || !ustrcmp(cmd, "remove") ||
         !ustrcmp(cmd, "del") || !ustrcmp(cmd, "upgrade") || !ustrcmp(cmd, "update") || !ustrcmp(cmd, "repair") ||
-        (!ustrcmp(cmd, "revert") && i < argc))) {
+        (!ustrcmp(cmd, "revert") && i < argc) || (!ustrcmp(cmd, "repo") && i < argc && !dry))) {
         if (progress) uprintf("@error - only root may change the packages\n");
         else err("pkg: only root may change the packages\n");
         return 1;
@@ -3101,6 +3194,7 @@ int main(int argc, char **argv) {
         if (!progress) uprintf("%s: %d packages in %d repositories\n", me, nidx, nrepo);
         return nrepo && nidx ? 0 : 1;
     }
+    if (!ustrcmp(cmd, "repo")) return repo_cmd(i < argc ? argv[i] : 0);
     if (!ustrcmp(cmd, "list")) return list(i < argc && !ustrcmp(argv[i], "-a"));
     if (!ustrcmp(cmd, "search") && i < argc) return search(argv[i]);
     if (!ustrcmp(cmd, "info") && i < argc) return info(argv[i]) < 0;

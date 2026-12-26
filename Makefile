@@ -2942,7 +2942,7 @@ BSD_HOST_CC := $(subst -m32 , ,$(BSD_HOST_CC))
 PDC_HOST_CC := $(subst -m32 , ,$(PDC_HOST_CC))
 endif
 GAMES_ALL  :=wolf3d doom tyrian rott quake duke3d sw blood frotz advent puzzles ace sbk pdcurses bsdgames
-PORTS_ALL  :=neatvi nano vim glib mc zlib netsurf
+PORTS_ALL  :=neatvi nano vim glib mc zlib netsurf pdpmake
 c4bb-images: libc-bare-objs grin-objs grin-apps grin-netapps dosnet32 $(GAME_OBJS) $(PORT_OBJS)
 $(filter-out $(GAME_TESTS),$(GAMES_ALL:%=test-%)):
 	@echo "$@: skipped, games/$(@:test-%=%) is not here (games/README.md)"
@@ -3792,7 +3792,7 @@ test-c4mp: c4m c4mp c4mp.c4r c4mp-smp0.c4r c4mp-smp1.c4r c4mp-deadlock.c4r $(TES
 C4PC_SRC  := src/c4pc
 C4PC_MODS := engine engops dbg mmu smp par accel cxcrypt cxpub dev cdrom gui font heap fmt fpu drive util inflate snd opl net nat dhcp \
 	games/blood games/doom games/duke3d games/quake games/rott games/sbk games/sw games/tyrian games/wolf3d
-C4PC_HDRS := $(C4PC_SRC)/pc/mb2.h $(C4PC_SRC)/c4pc.h $(C4PC_SRC)/clib.h $(C4PC_SRC)/font.h $(C4PC_SRC)/accel.h $(C4PC_SRC)/snd.h $(C4PC_SRC)/pc/vterm.h $(C4PC_SRC)/pc/tiles.h $(C4PC_SRC)/pc/hyperv.h $(C4PC_SRC)/pc/vmbus.h
+C4PC_HDRS := $(C4PC_SRC)/version.h .c4pc/c4pc-commit $(C4PC_SRC)/pc/mb2.h $(C4PC_SRC)/c4pc.h $(C4PC_SRC)/clib.h $(C4PC_SRC)/font.h $(C4PC_SRC)/accel.h $(C4PC_SRC)/snd.h $(C4PC_SRC)/pc/vterm.h $(C4PC_SRC)/pc/tiles.h $(C4PC_SRC)/pc/hyperv.h $(C4PC_SRC)/pc/vmbus.h
 # The display's faces (font.c), as tables mkfont.py makes from the system's
 # free fonts (fonttools): DejaVu and Liberation, in gui.c's FONTMAP order
 C4PC_FONTDIR ?= /usr/share/fonts/truetype
@@ -3829,6 +3829,19 @@ C4PC_IMAGES_ABS := $(abspath $(C4PC_IMAGES))
 # SSE register for their saves, spilling the rest; the MMU's user loop ran at
 # half the speed for it (126M against 226M instructions a second on helios)
 C4PC_CFLAGS := -O2 -g -Wall -Wno-unused-parameter -fwrapv -fno-strict-aliasing -fno-math-errno -fno-tree-slp-vectorize
+# c4pc's version (src/c4pc/version.h, docs/c4pc.md "Version"): the commit is
+# in c4pc's first line only when a build is given one, as
+#   make C4PC_COMMIT=$(git rev-parse --short=8 HEAD) c4pc.elf
+# By default it is not: the same sources make the same bytes at any commit,
+# so the images, the ISO and the kernel packages do not change with every
+# commit. .c4pc/c4pc-commit holds the value the programs were built with,
+# rewritten only when it changes, so that a new one rebuilds them.
+C4PC_COMMIT ?=
+ifneq ($(C4PC_COMMIT),)
+C4PC_CFLAGS += -DC4PC_COMMIT='"$(C4PC_COMMIT)"'
+endif
+.c4pc/c4pc-commit: FORCE
+	@mkdir -p .c4pc; [ -f $@ ] && [ "$$(cat $@)" = "$(C4PC_COMMIT)" ] || echo "$(C4PC_COMMIT)" > $@
 # i486: what DOSBox's cores and every emulator here run; the x87 for floats
 C4PC_BARE_CFLAGS := -m32 -march=i486 -fcf-protection=none -ffreestanding -U_FORTIFY_SOURCE -fno-pic -fno-pie -fno-stack-protector -DC4PC_BARE $(C4PC_CFLAGS)
 c4pc-host: $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS) host) $(C4PC_HDRS) .c4pc/fontdata.c .c4pc/opltables.c
@@ -4101,7 +4114,7 @@ CA_ROOTS := third_party/ca-certificates/ca-certificates.crt
 BR_SRCS := third_party/bearssl/FILES $(shell find third_party/bearssl/src third_party/bearssl/inc -name "*.[ch]") \
 	$(wildcard $(SRCS)/c4ix/tls/*.[ch]) $(SRCS)/c4ix/include/c4ix_accel.h tools/br-build.sh
 .c4pc/disk64.tar: c4ix.c4r c4sc.c4r c4cc cpp.c4r c4ke.c4r $(LC64_BIN) $(C4RLINK) $(C4LC_LISP) $(C4PC_SRC)/disk64.sh $(C4PC_D64_SRCS) $(DB_SRCS) tools/db-build.sh \
-                  $(SFTP_SRCS) tools/sftp-build.sh $(BR_SRCS) $(CA_ROOTS) $(wildcard ports/*/c4-images.sh ports/*/*.[ch]) \
+                  $(SFTP_SRCS) tools/sftp-build.sh $(BR_SRCS) $(CA_ROOTS) $(wildcard ports/*/c4-images.sh ports/*/*.[ch] ports/*/c4/headers.txt ports/*/c4/include/*.h) tools/port-headers.sh \
                   third_party/busybox/FILES $(wildcard third_party/busybox/*/*.[ch] third_party/busybox/*/*/*.[ch])
 	bash $(C4PC_SRC)/disk64.sh
 	@# not c4ix-dev.tar, /usr for init --dev, as .c4pc/disk.tar has not
@@ -4733,6 +4746,12 @@ PHONY += test-c4ix-ashtests
 test-c4ix-c99: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-c4ix-c99.sh
 PHONY += test-c4ix-c99
+# BSD games built inside C4IX (test-c4ix-bsdbuild.sh, helios
+# ~/gate/plans/plan-bsdbuild.md): so far c99 -lncurses with ncurses's
+# headers, its program's screen and report gcc's; 32 and 64 bits
+test-c4ix-bsdbuild: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar $(if $(wildcard ports/ncurses/c4.mk),ncurses-host ncurses-terminfo)
+	bash $(C4PC_SRC)/test-c4ix-bsdbuild.sh
+PHONY += test-c4ix-bsdbuild
 # configure step 4 (test-c4ix-configure.sh, which test-c4pc runs too):
 # uname, config.guess and config.sub saying c4m32/c4m64-unknown-c4ix, and
 # c4configure putting them in a package and running its configure under ash
@@ -4916,6 +4935,13 @@ PHONY += test-c4ix-locks
 test-c4ix-procpid: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-c4ix-procpid.sh
 PHONY += test-c4ix-procpid
+# c4pc's version (src/c4pc/version.h, docs/c4pc.md "Version"): --version, the
+# ELFs' first line, and the host C4IX's boot, /proc/version and /proc/cpuinfo
+# name -- c4pc-host, c4pc, libjs (test-c4pc-version.sh, which test-c4pc runs
+# too; a few minutes)
+test-c4pc-version: c4pc-host c4pc-host64w c4pc.elf c4pc64.elf c4pcw64.elf $(C4PC_IMAGES_DEP) .c4pc/disk64.tar
+	IMAGES=$(C4PC_IMAGES) bash $(C4PC_SRC)/test-c4pc-version.sh < /dev/null
+PHONY += test-c4pc-version
 
 # test-vt (docs/c4ix-terminal.md): one script of escape sequences
 # (src/tests/vt/script.mjs), every one the c4ix terminfo entry names, fed to

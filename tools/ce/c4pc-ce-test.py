@@ -14,7 +14,8 @@
 #
 #   0. vm create on the 64-bit hypervisor: a machine of its word unless
 #      bits= says (its vm.cfg the 64-bit kernel and disk); bits=32
-#      refused. C4KE and C4DOS of 64-bit words made (c4ke64, c4dos64)
+#      taken (its systems from the disc, which is not in: nothing made;
+#      test-c4pc-mixed runs one). C4KE and C4DOS of 64-bit words made (c4ke64, c4dos64)
 #      and up: C4KE's shell runs hello, C4DOS's prompt RUN mandel.c4r.
 #   1. VM 0 makes two 64-bit guests, db and web (vm create ... bits=64:
 #      256 MB, a 1 GB disk), and up: each boots the 64-bit C4IX;
@@ -235,9 +236,11 @@ def main():
         check(out is not None and 'C4IX 64-bit, its text console' in out and 'kernel /vm/images/c4ix64.c4r' in out and 'boot /vm/images/c4ix64.tar' in out,
               'vm create with no bits=: a 64-bit machine on the 64-bit hypervisor (c4ix64.c4r, c4ix64.tar)', f'vm create x: {out!r}')
         pc.cmd('vm delete x -y', 60)
+        # bits=32: the 64-bit hypervisor runs 32-bit machines too (plan-mixedword),
+        # their systems from the C4PC disc, which this VM 0 has none of: said, nothing made
         out = pc.cmd('vm create y 0 0 c4ix-text bits=32 ; ls /vm', 120)
-        check(out is not None and 'bits=32: this hypervisor (the 64-bit one' in out and not re.search(r'^y/?$', out, re.M),
-              'vm create refuses bits=32 on the 64-bit hypervisor, making nothing', f'vm create y: {out!r}')
+        check(out is not None and 'runs 64-bit machines' not in out and 'the C4PC disc is not in a drive' in out and not re.search(r'^y/?$', out, re.M),
+              'vm create bits=32 on the 64-bit hypervisor: not refused for its word; with no disc, its systems not there, nothing made', f'vm create y: {out!r}')
         # C4KE and C4DOS of 64-bit words: made, up, a program run in each
         for g, system, kern, boot, ready, line, said in (
                 ('k', 'c4ke', 'c4ke64.c4r', 'c4ke64.tar', r'c4sh>', 'hello', r'yello'),

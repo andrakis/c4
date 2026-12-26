@@ -1034,7 +1034,9 @@ program can see the change, MAJOR for one that breaks programs.
 - libc's `uname()` takes the version (`uname -r`: 1.0.0; `-v`: `1.0.0
   (64-bit, 302 calls)`; from a kernel before versions, 1 and C4IX).
 - The kernel packages say it, `kernel-version:`, and their image's SHA-256,
-  `kernel-image:`. pkg names both kernels when it has put a new one in:
+  `kernel-image:`; and c4pc's version, the machine in /boot beside it,
+  `machine-version:` (src/c4pc/version.h; [c4pc.md](c4pc.md), "Version"),
+  which nothing compares. pkg names both kernels when it has put a new one in:
   "The new one is 1.0.1; this machine runs 1.0.0."
 - `mkpkg.py --published DIR` (the publish step gives it the repository
   that is out) refuses a kernel whose image is not the one published under

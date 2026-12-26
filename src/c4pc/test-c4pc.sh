@@ -38,7 +38,9 @@ Q=${QEMU:-$(command -v qemu-system-i386 || echo ~/opt/pctools/bin/qemu-system-i3
 KVM=""; [ -z "${QEMU_TCG:-}" ] && [ -r /dev/kvm ] && [ -w /dev/kvm ] && KVM="-accel kvm -cpu host"
 
 # session TAG FLAG [accel]: the session on libjs, c4pc-host and QEMU, FLAG
-# --mmu or --no-mmu; with accel, C4IX's own accelerators on both (accel.c)
+# --mmu or --no-mmu; with accel, C4IX's own accelerators on both (accel.c).
+# c4pc is --as-libjs: C4IX's boot names the host it runs on (WHOST), and
+# would say c4pc, in more cycles (test-c4pc-version.sh checks that)
 session () {
   local t=$1 f=$2 st la="--no-accel --no-osaccel" ca="--no-accel --no-osaccel"
   [ "${3:-}" = accel ] && { la=""; ca=""; }
@@ -47,7 +49,7 @@ session () {
     < $W/in.txt > $W/libjs$t.out 2> $W/libjs$t.err
   st=$?
   [ $st = 0 ] && ok "libjs: the session ends with status 0" || bad "libjs: status $st"
-  timeout 600 ./c4pc-host -s $f $ca -m 64 -c $CYC -d $IMAGES/disk $W/c4ix32.c4r < $W/in.txt > $W/host$t.out 2> $W/host$t.err
+  timeout 600 ./c4pc-host --as-libjs -s $f $ca -m 64 -c $CYC -d $IMAGES/disk $W/c4ix32.c4r < $W/in.txt > $W/host$t.out 2> $W/host$t.err
   st=$?
   [ $st = 0 ] && ok "c4pc-host: the session ends with status 0" || bad "c4pc-host: status $st"
   for want in "C4IX booting" "c4ix-sh" "c4ix-ps.c4r" "tasks," "shutdown complete"; do
@@ -70,7 +72,7 @@ session () {
   rm -f $W/serial$t.txt
   timeout 1800 "$Q" $KVM -machine vmport=off -m 512 -display none -no-reboot -serial file:$W/serial$t.txt \
     -device isa-debug-exit,iobase=0xf4,iosize=4 -kernel c4pc.elf \
-    -append "--no-cdrom -s $f $ca -m 64 -c $CYC" -initrd "$W/c4ix32.c4r,$W/test-disk.tar drive,$W/in.txt stdin"
+    -append "--no-cdrom --as-libjs -s $f $ca -m 64 -c $CYC" -initrd "$W/c4ix32.c4r,$W/test-disk.tar drive,$W/in.txt stdin"
   st=$?
   # isa-debug-exit: QEMU exits (status << 1) | 1
   [ $st = 1 ] && ok "c4pc.elf in QEMU: the session ends with status 0" || bad "c4pc.elf in QEMU: QEMU's status $st"
@@ -336,6 +338,8 @@ bash src/c4pc/test-c4ix-kdeath.sh || fail=1
 bash src/c4pc/test-c4ix-locks.sh || fail=1
 # /proc/N (test-c4ix-procpid.sh): 32 and 64 bits
 bash src/c4pc/test-c4ix-procpid.sh || fail=1
+# c4pc's version, and the host C4IX names (test-c4pc-version.sh)
+IMAGES=$IMAGES bash src/c4pc/test-c4pc-version.sh || fail=1
 # HTTPS (test-tls.sh, docs/c4ix-tls.md): fetch, what it takes and refuses,
 # 32 and 64 bits
 echo "  ---   https (test-tls.sh)"
@@ -355,7 +359,7 @@ for g in smp0 smp1; do
   else bad "--cpus 4 runs c4mp's $g as c4mp does"; fi
 done
 timeout 900 node libjs/cli.js -s --mmu --cpus 4 -m 64 -c $CYC -d $IMAGES/disk $W/c4ix32.c4r < $W/in.txt > $W/libjs-smp.out 2> $W/libjs-smp.err
-timeout 600 ./c4pc-host -s --mmu --cpus 4 -m 64 -c $CYC -d $IMAGES/disk $W/c4ix32.c4r < $W/in.txt > $W/host-smp.out 2> $W/host-smp.err
+timeout 600 ./c4pc-host --as-libjs -s --mmu --cpus 4 -m 64 -c $CYC -d $IMAGES/disk $W/c4ix32.c4r < $W/in.txt > $W/host-smp.out 2> $W/host-smp.err
 cl=$(grep -o '^libjs: [0-9]* cycles' $W/libjs-smp.err | grep -o '[0-9]*')
 ch=$(sed -n 's/^c4pc: \([0-9]*\) cycles.*/\1/p' $W/host-smp.err)
 if grep -qxF "c4ix: 4 processors" $W/host-smp.out && cmp -s $W/libjs-smp.out $W/host-smp.out && [ -n "$cl" ] && [ "$cl" = "$ch" ]; then

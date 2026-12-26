@@ -13,7 +13,7 @@
 #define printf uprintf
 #include "wkgui.h"
 
-enum { START_W = 200, N_ICONS = 8, K_INSTALL = 0 - 9, T_HV = 9 };
+enum { START_W = 200, N_ICONS = 9, K_INSTALL = 0 - 9, K_GAMES = 0 - 10, T_HV = 9 };
 // the sound card's master volume (libjs/guest/snd.h), written here and
 // not through snd.c: the desktop is linked whole by the host's Makefile
 // too, without the card's functions
@@ -270,10 +270,13 @@ void saver_preview() {
 
 // ---- the desktop: its picture, and its icons ----------------------------------------
 
-static char *icon_labels[N_ICONS] = { "Filesystem", "Terminal", "Text Editor", "IDE", "Calculator", "System Monitor", "Machines", "Install C4IX" };
-static int icon_kinds[N_ICONS] = { 0, K_TERM, K_NOTE, K_EDIT, K_CALC, K_TASKS, K_VMS, K_INSTALL };
+// (the last three: Machines and Games where the hypervisor is, Games only
+// where it runs 32-bit machines; Install C4IX where c4si can run: each
+// left out is taken out of the list, the rest moved up)
+static char *icon_labels[N_ICONS] = { "Filesystem", "Terminal", "Text Editor", "IDE", "Calculator", "System Monitor", "Machines", "Games", "Install C4IX" };
+static int icon_kinds[N_ICONS] = { 0, K_TERM, K_NOTE, K_EDIT, K_CALC, K_TASKS, K_VMS, K_GAMES, K_INSTALL };
 // the icons shown: Install C4IX's only where it can be (installable)
-static int n_icons = N_ICONS - 2;
+static int n_icons = N_ICONS - 3;
 
 // is one of BUF's lines WANT
 static int has_line(char *buf, char *want) {
@@ -417,6 +420,12 @@ static int label_rgb() {
     if (((c >> 16) & 255) + ((c >> 8) & 255) + (c & 255) < 384) return 0xffffff;
     return c;
 }
+// icon K's place: down the left, as many to a column as fit above the
+// taskbar, then the next column (nine with Games and Install C4IX: two
+// columns on an 800x600 screen)
+static int icons_per() { int n; n = (wk.sh - TASK_H - 14) / 72; return n < 1 ? 1 : n; }
+static int icon_x(int k) { return (k / icons_per()) * 88; }
+static int icon_y(int k) { return 14 + (k % icons_per()) * 72; }
 static void icon(int x, int y, char *label, int kind) {
     int lw;
     if (kind == 0) {                               // Filesystem
@@ -428,6 +437,10 @@ static void icon(int x, int y, char *label, int kind) {
         gui_rect(x + 31, y + 23, 4, 2, 0x00a000);
         gui_rect(x + 21, y, 6, 10, 0x2050c0);
         gui_rect(x + 17, y + 10, 14, 2, 0x2050c0); gui_rect(x + 19, y + 12, 10, 2, 0x2050c0); gui_rect(x + 21, y + 14, 6, 2, 0x2050c0);
+    } else if (kind == K_GAMES) {                  // a pad: its cross and two buttons
+        gui_rect(x + 8, y + 8, 32, 16, C_FACE); d_bevel(x + 8, y + 8, 32, 16, B_RAISED);
+        gui_rect(x + 13, y + 15, 9, 3, 0x202020); gui_rect(x + 16, y + 12, 3, 9, 0x202020);
+        gui_rect(x + 28, y + 13, 4, 4, 0xc03030); gui_rect(x + 33, y + 16, 4, 4, 0x3060c0);
     } else if (kind == K_TERM) {
         gui_rect(x + 8, y, 32, 26, C_FACE); d_bevel(x + 8, y, 32, 26, B_RAISED);
         gui_rect(x + 11, y + 3, 26, 18, 0x000000);
@@ -452,7 +465,7 @@ static void desktop(int x, int y, int w, int h) {
     k = 0;
     while (k < n_icons) {
         // an icon's label is centred under it and can be wider than it
-        if (wk_in_damage(0, 14 + k * 72, 80, 52)) icon(18, 14 + k * 72, icon_labels[k], icon_kinds[k]);
+        if (wk_in_damage(icon_x(k), icon_y(k), 80, 52)) icon(icon_x(k) + 18, icon_y(k), icon_labels[k], icon_kinds[k]);
         ++k;
     }
 }
@@ -1202,10 +1215,11 @@ static void mouse_desk(int ev, int x, int y, int b) {
     t = now_ms();
     k = 0 - 1;
     i = 0;
-    while (i < n_icons) { if (ui_hit(x, y, 14, 12 + i * 72, 56, 64)) k = i; ++i; }
+    while (i < n_icons) { if (ui_hit(x, y, icon_x(i) + 14, icon_y(i) - 2, 56, 64)) k = i; ++i; }
     if (k >= 0 && k == icon_k && t - icon_t < 500) {
         if (icon_kinds[k] == 0) files_open("/");
         else if (icon_kinds[k] == K_INSTALL) installer_open(0);       // the graphical installer (installer.c)
+        else if (icon_kinds[k] == K_GAMES) machines_games();        // a 32-bit C4DOS, in Machines' view (vm games)
         else launch(icon_kinds[k]);
         icon_k = 0 - 1;
     } else { icon_k = k; icon_t = t; }
@@ -1350,9 +1364,11 @@ int main(int argc, char **argv) {
     // Machines on the desktop where the hypervisor is; Install C4IX, on the
     // desktop and in Go, only booted from c4pc's disc; Upgrade C4IX, in Go,
     // only where hd0 has a partition 1 to upgrade too
-    n_icons = N_ICONS - 2;
+    n_icons = N_ICONS - 3;
     if (__c4_info() & C4I_HV_BIT) ++n_icons;
-    else { icon_labels[N_ICONS - 2] = icon_labels[N_ICONS - 1]; icon_kinds[N_ICONS - 2] = icon_kinds[N_ICONS - 1]; }
+    else { icon_labels[N_ICONS - 3] = icon_labels[N_ICONS - 2]; icon_kinds[N_ICONS - 3] = icon_kinds[N_ICONS - 2]; }
+    if (machines_games_ok()) ++n_icons;
+    else { icon_labels[n_icons] = icon_labels[N_ICONS - 1]; icon_kinds[n_icons] = icon_kinds[N_ICONS - 1]; }
     if (installable()) ++n_icons;
     else go_drop("setup");
     if (!upgradable()) go_drop("setup -u");

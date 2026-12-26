@@ -426,6 +426,12 @@ int  killpg(int pg, int sig);       // kill(-PG): PG's every task
 long sysconf(int name);
 long pathconf(char *path, int name);
 long fpathconf(int fd, int name);
+// confstr: _CS_PATH alone (glibc's number), the folders the standard
+// tools are in, "/bin:/usr/bin" (paths.h's _PATH_DEFPATH): make finds its
+// sh by it. The string's size with its 0, of which LEN bytes at most go
+// into BUF, cut and ended; 0 and EINVAL for any other name
+#define _CS_PATH              0
+size_t confstr(int name, char *buf, size_t len);
 
 // ---- processes: vfork and exec, as a machine without an MMU has them ----
 // vfork's child shares the parent's memory until it calls execve or

@@ -473,12 +473,21 @@ the round trip later than it says.
   answer, with no network: a check of the arithmetic.
 - The server comes from `/etc/ntp.conf`'s `server NAME[:PORT]` line, or is
   `pool.ntp.org`.
-- **At boot:** init runs `sntp -b` on a machine that has a network but no
-  date. Most hosts give one through the world window (TLS0): libjs's page
-  and node, c4pc-host, a PC's RTC, VMware's host time.
+- **At boot:** init runs `sntp -b` on every machine with a network. It sets
+  the date where the machine has none (most hosts give one through the world
+  window, TLS0: libjs's page and node, c4pc-host, a PC's RTC, VMware's host
+  time), and tries again for 30 s while the network comes up (DHCP's lease).
 - An `always` line in `/etc/ntp.conf` makes `-b` set the date even where
-  there is one: a PC whose RTC keeps local time, or a VM that drifted.
-  `sntp -s &` in `/etc/rc` does the same.
+  there is one: a PC whose RTC keeps local time (Hyper-V's does), or a VM that
+  drifted. (Until 2026-12-26 init ran `sntp -b` only on a machine with no
+  date, so `always` did nothing on a PC.)
+- **Every so often:** `sntp -p SECONDS` sets the date now, then again every
+  SECONDS (10 to 86400), quietly, trying again while there is no answer. It
+  runs in a task of its own (`sntp -P` is the same in the foreground), so it
+  goes on after the shell or SSH session that started it ends; `busybox
+  pkill sntp` stops it. `sntp -p 3600` in `/etc/rc` keeps a clock that
+  drifts right, and one that lost the time its VM was saved (Hyper-V's
+  Save) right within the hour.
 - With no network or no answer, the date stays as it was. Files written on
   a machine without a date have no time of their own (0), so stat gives
   them the image's date. libc's nanoseconds, the order of changes, still
@@ -514,7 +523,9 @@ the round trip later than it says.
     disk, not 1970.
 - **test-c4pc-outside** (QEMU's network) runs `sntp` against an SNTP
   server on the host, which answers with a fixed date: `sntp` says it,
-  `sntp -s` sets it, and `sntp -b` with `always` in `/etc/ntp.conf` does
+  `sntp -s` sets it, `sntp -p 10` sets it at once and again within 10 s
+  of its being set wrong (and nothing more once stopped), and `sntp -b`
+  with `always` in `/etc/ntp.conf` does
   too.
 - **test-c4ix-tail** runs `sntp -t` at 32 and 64 bits: 2024, 2038-01-19
   03:14:08, 2040 and 2100 said, and `sntp -t -s` setting 2040 at 64 bits

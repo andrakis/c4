@@ -381,7 +381,7 @@ int init_main(int argc, int argv) {
     char *vav[4];
     char *cmds[4];
     char *home, *root;
-    int i, desktop, notop, devtree, single, nv, shargc, ncmd, k, vrc, hd, ntpms;
+    int i, desktop, notop, devtree, single, nv, shargc, ncmd, k, vrc, hd;
 
     av = (char **)argv;
     i = 1;
@@ -529,9 +529,12 @@ int init_main(int argc, int argv) {
             else rct->parent = 0 - 1;
         }
         // the date from the network (sntp -b; docs/c4ix-files.md, F2) on a
-        // machine with a network and no date of its own, in the background
-        // and waited for by nobody; sntp asks /etc/ntp.conf's server
-        if (net_up && !single && !k_wall(&ntpms) && !sched_halting && (rcv = vfs_lookup("/bin/sntp")) && rcv->type != VN_DIR) {
+        // machine with a network, in the background and waited for by
+        // nobody. sntp decides: it sets the date where there is none, or
+        // where /etc/ntp.conf says always (a PC whose RTC keeps local time,
+        // Hyper-V's), and asks /etc/ntp.conf's server; it was run only with
+        // no date before 2026-12-26, so always did nothing on a PC
+        if (net_up && !single && !sched_halting && (rcv = vfs_lookup("/bin/sntp")) && rcv->type != VN_DIR) {
             vav[0] = "/bin/sntp";
             vav[1] = "-b";
             vav[2] = 0;

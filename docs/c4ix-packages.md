@@ -358,9 +358,10 @@ repository, which needs no certificate.
    file nobody owns, such as one of a game's files already on the live
    disk, is taken over.
 4. Refuses if the disk has not the room.
-5. Unpacks every file to `PATH.pkgnew`, checking each one's SHA-256 against
-   `+FILES` as it goes. Only when all are there does it rename them over
-   their paths. A damaged package leaves nothing behind.
+5. Unpacks every file under a short name beside it (`DIR/.pkgnew.N`, so
+   that a name as long as C4IX allows, 63 bytes, has room), checking each
+   one's SHA-256 against `+FILES` as it goes. Only when all are there does
+   it rename them over their paths. A damaged package leaves nothing behind.
 6. Makes its links, and appends its menu lines to `/etc/desktop.apps`.
 7. Writes its records in `/usr/lib/pkg/records`: `NAME.pkg`, `.files`, `.links`
    and `.apps`, which are its own four members as they were.
@@ -960,7 +961,7 @@ SHA-256 is checked before it goes in.
 starts again: `/boot` has a whole kernel and a whole menu at every moment,
 each file the old one or the new one. The new files are written out to the
 disk before the first takes its place, and the old ones keep a second name
-(`NAME.pkgwas`) meanwhile. An upgrade cut short can leave the new c4pc with
+(`DIR/.pkgwas.N`) meanwhile. An upgrade cut short can leave the new c4pc with
 the old kernel or the other way round; `pkg upgrade` again finishes it. Where
 the disk has no room for the kernel package and 64 KB more, pkg says that it
 does not fit, and changes nothing. The old kernel is kept beside the new one,

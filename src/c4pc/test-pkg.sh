@@ -199,6 +199,17 @@ runbase () {
   python3 -I $HERE/pkgcheck.py cat $W/tb$b.img /usr/share/nbtest/base.txt | grep -qx "base five" \
     && python3 -I $HERE/pkgcheck.py cat $W/tb$b.img /usr/share/nbtest/nb.txt | grep -qx "nb six" \
     && ok "the target holds base 1-c4.5's file and nb 1-c4.6's" || bad "the target's files"
+  # nb's file and link whose names are 63 bytes, the most C4IX allows: in
+  # place through the install and the upgrade, nothing of pkg's left beside
+  # them (it wrote PATH.pkgnew until 2026-12-26, which had no room)
+  local long=/usr/share/nbtest/$(python3 -I -c "print(('a-file-name-as-long-as-c4ix-allows-' + 'x' * 64)[:59] + '.txt')")
+  local link=/usr/share/nbtest/$(python3 -I -c "print(('a-link-name-as-long-as-c4ix-allows-' + 'y' * 64)[:59] + '.txt')")
+  sec 4 5 | grep -q "cannot put in place\|cannot link" && bad "-y: nb-$b 1-c4.5's 63-byte names: $(sec 4 5 | grep 'cannot' | head -2)" \
+    || ok "nb-$b 1-c4.5 installed with a file and a link whose names are 63 bytes long"
+  python3 -I $HERE/pkgcheck.py cat $W/tb$b.img $long | grep -qx "long six" && python3 -I $HERE/pkgcheck.py cat $W/tb$b.img $link | grep -qx "long six" \
+    && ok "... and upgraded: the long-named file and its link hold 1-c4.6's bytes" || bad "the 63-byte names after the upgrade: '$(python3 -I $HERE/pkgcheck.py cat $W/tb$b.img $long)'"
+  local left=$(debugfs -R "ls -l /usr/share/nbtest" $W/tb$b.img 2> /dev/null | grep -c '\.pkg')
+  [ "$left" = 0 ] && ok "nothing of pkg's left in /usr/share/nbtest" || bad "/usr/share/nbtest has $left of pkg's names: $(debugfs -R 'ls /usr/share/nbtest' $W/tb$b.img 2> /dev/null | tr -s ' \n' ' ')"
   PATH=$PATH:/sbin e2fsck -fn $W/tb$b.img > $W/fsckb$b.txt 2>&1 && ok "e2fsck: the target is clean" || bad "e2fsck: $(tail -3 $W/fsckb$b.txt)"
 }
 

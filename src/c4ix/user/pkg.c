@@ -62,9 +62,10 @@
 // +LINKS and +APPS, then its files at their paths. Installing reads it
 // twice: the first four members, to check that nothing another package
 // owns would be overwritten and that it fits; then every file into
-// PATH.pkgnew, its SHA-256 checked against +FILES as it goes, and only
-// when all are there, each renamed over PATH. A failure leaves the old
-// files and takes the .pkgnew ones away. The records are in
+// a short name beside PATH (DIR/.pkgnew.K, K its place in +FILES: see
+// beside), its SHA-256 checked against +FILES as it goes, and only when
+// all are there, each renamed over PATH. A failure leaves the old files
+// and takes the new ones away. The records are in
 // /usr/lib/pkg/records: NAME.pkg, NAME.files, NAME.links, NAME.apps -- the
 // package's own four members, as it had them. A path there writes a
 // backslash, space, tab or newline as \\, \040, \011, \012.
@@ -177,10 +178,26 @@ static char *slurp(char *path, int *plen) {
     return c;
 }
 
+// a short second name beside PATH, for pkg's work, into O (which may be
+// PATH): DIR/.pkgTAG.K, or DIR/.pkgTAG where K < 0. Never PATH.pkgnew and
+// the like: a name in C4IX is at most VN_NAME_MAX - 1, 63 bytes, so one of
+// 57 or more had no room for it (2026-12-26: Busybox's ash tests in src-64
+// could not be put in place). K is the file's place in +FILES (or the
+// link's in +LINKS), so that one package's files never share a name
+static char *beside(char *o, char *path, char *tag, int k) {
+    char nb[16], *e;
+    if (o != path) ustrcpy(o, path);
+    e = o + ustrlen(o);
+    while (e > o && *(e - 1) != '/') --e;
+    e = ustpcpy(ustpcpy(e, ".pkg"), tag);
+    if (k >= 0) { *e++ = '.'; ustpcpy(e, uitoa(k, nb)); }
+    return o;
+}
+
 static int put_file(char *path, char *data, int len) {
     int fd;
     char tmp[PATHW];
-    ustpcpy(ustpcpy(tmp, path), ".pkgtmp");
+    beside(tmp, path, "tmp", 0 - 1);
     if ((fd = uopen(tmp, O_WR | O_CREATE | O_TRUNCATE)) < 0) return 0 - 1;
     if (len && write(fd, data, len) != len) { uclose(fd); uunlink(tmp); return 0 - 1; }
     uclose(fd);
@@ -1275,13 +1292,13 @@ static int member_start() {
     t_meta_done = 1;
     m_cur = 0;
     if (!x_on) { t_stop = 1; return 0 - 1; }       // pass one ends at the first file
-    // pass two: PATH.pkgnew under ROOT, if +FILES names it
+    // pass two: DIR/.pkgnew.K beside PATH under ROOT, if +FILES names it
     p = x_path;
     *p++ = '/';
     ustrcpy(p, t_name);
     if ((k = f_find(x_path)) < 0 || f_size[k] != t_size) { t_bad = 2; return 0 - 1; }
     f_seen[k] = 1;
-    ustrcat(at(x_path, f_path[k]), ".pkgnew");
+    beside(x_path, at(x_path, f_path[k]), "new", k);
     // its directory, made
     p = x_path + ustrlen(x_path);
     while (p > x_path && *p != '/') --p;
@@ -1655,7 +1672,7 @@ static int make_links(char *name) {
                     i = ustrlen(tmp);
                     while (i > 0 && tmp[i] != '/') --i;
                     tmp[i] = 0; arc_mkdirs(tmp);
-                    ustpcpy(ustpcpy(tmp, path), ".pkgnew");
+                    beside(tmp, path, "ln", k);
                     uunlink(tmp);
                     // renamed over NEW: what was there replaced only once the link is made
                     if (ulink(path2, tmp) == 0 && urename(tmp, path) == 0) { done[k] = 1; --left; made = 1; }
@@ -1681,9 +1698,10 @@ static int make_links(char *name) {
 
 // PATH, U under /etc, is a person's (changed since OLD's record of it, or
 // not in it) and is not what the package has, NEW's bytes, SHA: kept. NEW
-// stays beside it as PATH.pkgnew where the package's has changed too
+// stays beside it as PATH.pkgnew where the package's has changed too (a
+// name /etc's short ones have room for; where it has not, NEW goes)
 static int keep_etc(char *old, char *u, char *path, char *new, char *sha) {
-    char hex[72], was[72];
+    char hex[72], was[72], pn[PATHW];
     int sz, had;
     if (!ustarts(u, "/etc/") || !exists(path)) return 0;
     had = in_record(old, u, &sz, was);
@@ -1696,7 +1714,14 @@ static int keep_etc(char *old, char *u, char *path, char *new, char *sha) {
     if (had && !ustrcmp(was, sha)) {
         uunlink(new);
         if (!progress) uprintf("%s: kept %s: changed since it was installed\n", me, u);
-    } else if (!progress) uprintf("%s: kept %s: changed here; the package's own is %s.pkgnew\n", me, u, u);
+    } else {
+        ustpcpy(ustpcpy(pn, path), ".pkgnew");
+        uunlink(pn);
+        if (urename(new, pn) < 0) {
+            uunlink(new);
+            if (!progress) uprintf("%s: kept %s: changed here; the package's own could not be put beside it as %s.pkgnew\n", me, u, u);
+        } else if (!progress) uprintf("%s: kept %s: changed here; the package's own is %s.pkgnew\n", me, u, u);
+    }
     return 1;
 }
 
@@ -1844,7 +1869,7 @@ static void fix_once() {
 // and a whole menu under their names. The new files are on the disk, the
 // drive's own cache written out (disk_sync), before the first is renamed.
 // And while one is renamed over the old one, the old one has a second name,
-// NAME.pkgwas: the disk gets the directory and the old file's inode one
+// DIR/.pkgwas.K (beside): the disk gets the directory and the old file's inode one
 // after the other, in no order one may count on, and an inode with a name
 // left is never freed. test-pkg-kernel.sh looks at /boot after every write.
 //
@@ -1872,16 +1897,16 @@ static int from_boot() { return !root[0] && (exists("/boot/grub/grub.cfg") || ex
 // everything written so far is on the disk: SYS_SYNC
 static void disk_sync() { __c4_opcode(0, 0, 0, 252); }
 // PATH's second name while a new file takes its place (above). 0, or -1
-static int hold_name(char *path) {
+static int hold_name(char *path, int k) {
     char was[PATHW];
     if (!exists(path)) return 0;
-    ustpcpy(ustpcpy(was, path), ".pkgwas");
+    beside(was, path, "was", k);
     uunlink(was);
     return ulink(path, was);
 }
-static void drop_name(char *path) {
+static void drop_name(char *path, int k) {
     char was[PATHW];
-    ustpcpy(ustpcpy(was, path), ".pkgwas");
+    beside(was, path, "was", k);
     if (exists(was)) uunlink(was);
 }
 
@@ -1993,10 +2018,10 @@ static int menu_old() {
             k = write(n, o, e - o) == e - o;
             uclose(n);
             disk_sync();
-            if (k && (hold_name(cfg) < 0 || urename(f, cfg) < 0)) k = 0;
+            if (k && (hold_name(cfg, 0 - 1) < 0 || urename(f, cfg) < 0)) k = 0;
             if (!k) uunlink(f);
             disk_sync();
-            drop_name(cfg);
+            drop_name(cfg, 0 - 1);
         }
     }
     free(o); free(b);
@@ -2171,7 +2196,7 @@ static int hold_back() {
     return 0;
 }
 
-// a write into PATH.pkgnew gave less than it was given: which, and what
+// a write into a new file (DIR/.pkgnew.K) gave less than it was given: which, and what
 static char *write_why(char *v) {
     char nb[16];
     ustpcpy(ustpcpy(ustpcpy(ustpcpy(v, ": writing "), x_path), " gave "), uitoa(x_wr, nb));
@@ -2203,7 +2228,7 @@ static int install_one(int k) {
     if (!fits(kb)) return fail(name, "does not fit on the disk", 0);
     if (progress) uprintf("@pkg %s %d\n", name, kb);
     else uprintf("%s: installing %s %s (%s, %d KB)%s%s\n", me, name, ver, arch, kb, root[0] ? " into " : "", root);
-    // pass two: every file into PATH.pkgnew
+    // pass two: every file into DIR/.pkgnew.K beside its PATH
     x_on = 1;
     read_reset();
     // the inflater's own failure (out of memory, a short read, a CRC that
@@ -2216,7 +2241,7 @@ static int install_one(int k) {
     if (!r && g < 0) r = 7;
     if (r) {
         i = 0;
-        while (i < f_n) { ustrcat(at(path, f_path[i]), ".pkgnew"); uunlink(path); ++i; }
+        while (i < f_n) { uunlink(beside(path, at(path, f_path[i]), "new", i)); ++i; }
         if (r == 4) return fail(name, "a file's SHA-256 is not what +FILES says: the package is damaged", 0);
         if (g < 0 && arc_error && !t_bad) { ustpcpy(ustpcpy(v, ": "), arc_error); return fail(name, "could not be unpacked", v); }
         return fail(name, "could not be unpacked", r == 3 ? ": cannot write under the root" : (r == 5 ? write_why(v) : 0));
@@ -2233,17 +2258,17 @@ static int install_one(int k) {
         else if (!root[0]) kern_other = 1;
         r = 0;
         i = 0;
-        while (i < f_n) { if (hold_name(at(path, f_path[i])) < 0) r = 1; ++i; }
+        while (i < f_n) { if (hold_name(at(path, f_path[i]), i) < 0) r = 1; ++i; }
         if (r) {
             i = 0;
-            while (i < f_n) { drop_name(at(path, f_path[i])); ustrcat(at(path, f_path[i]), ".pkgnew"); uunlink(path); ++i; }
+            while (i < f_n) { drop_name(at(path, f_path[i]), i); uunlink(beside(path, path, "new", i)); ++i; }
             return fail(name, "the kernel before it could not be kept: nothing was replaced", 0);
         }
     }
     i = 0;
     while (i < f_n) {
         at(path, f_path[i]);
-        ustpcpy(ustpcpy(path2, path), ".pkgnew");
+        beside(path2, path, "new", i);
         if (keep_etc(old, f_path[i], path, path2, f_sha[i])) { ++i; continue; }
         if (!kern) uunlink(path);
         if (urename(path2, path) < 0) return fail(name, "cannot put in place ", f_path[i]);
@@ -2252,11 +2277,11 @@ static int install_one(int k) {
     if (kern) {
         disk_sync();
         i = 0;
-        while (i < f_n) { drop_name(at(path, f_path[i])); ++i; }
+        while (i < f_n) { drop_name(at(path, f_path[i]), i); ++i; }
         if (kern_new) kern_menu = menu_old();
     }
     // links, NEW OLD each: in passes, so that one to another of this
-    // package's links is made after it; each as NEW.pkgnew renamed over NEW,
+    // package's links is made after it; each as DIR/.pkgln.K renamed over NEW,
     // so a link that cannot be made leaves what was there
     if (make_links(name) < 0) return 0 - 1;
     // what an older version had that this one has not

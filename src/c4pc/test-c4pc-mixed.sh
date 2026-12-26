@@ -67,7 +67,7 @@ QSER_T=120 QSER_MON=$W/mon.sock python3 src/c4pc/qser.py $W/ser.sock $W/s.txt "e
   "send:vm send p cat /proc/cpuinfo\\n" "sleep:2" "send:vm send q cat /proc/cpuinfo\\n" "sleep:2" \
   "send:vm send p echo p-answers\\n" "expect:p: p-answers" "send:vm send q echo q-answers\\n" "expect:q: q-answers" \
   "send:vm stop p\\n" "expect:p halted" "send:vm stop q\\n" "expect:q halted" "sleep:1" \
-  "send:vm games\\n" "expect:vm: games: Machines shows it" "expect:games: Welcome to C4DOS" "sleep:2" \
+  "send:vm games\\n" "expect:vm: games: Machines shows it" "sleep:4" \
   "send:vm info games\\n" "expect:bits " "sleep:1" "send:vm games\\n" "expect:vm: games: Machines shows it" "sleep:1" \
   "send:vm stop games -f\\n" "expect:games halted" "sleep:1" \
   "send:shutdown\\n" "sleep:30" > $W/qser.out

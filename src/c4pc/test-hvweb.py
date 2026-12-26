@@ -221,6 +221,19 @@ if p2:
     check(s == 401, "... the old password no longer works (%d)" % s)
     s, h, b = login(p2)
     check(s == 302 and tok(h), "... the new one does (%d)" % s)
+    # /usr/share/hvweb's pages before the built-in ones, /view as view.html (host only)
+    if mode == "host" and tok(h):
+        c3, sh = tok(h), os.path.join(ROOT, "usr/share/hvweb")
+        os.makedirs(sh, exist_ok=True)
+        for n in ("view.html", "view.js"):
+            with open(os.path.join(sh, n), "w") as f: f.write("<!-- shared %s -->\n" % n)
+        s, h, b = req("GET", "/view?id=0", cookie=c3)
+        check(s == 200 and "shared view.html" in b and "text/html" in h.get("content-type", ""), "/view comes from /usr/share/hvweb/view.html when it is there (%d %s)" % (s, h.get("content-type")))
+        s, h, b = req("GET", "/view.js", cookie=c3)
+        check(s == 200 and "shared view.js" in b, "... and /view.js from its view.js (%d)" % s)
+        for n in ("view.html", "view.js"): os.remove(os.path.join(sh, n))
+        s, h, b = req("GET", "/view?id=0", cookie=c3)
+        check(s == 200 and 'id="screen"' in b and "shared" not in b, "... the built-in view again once they are gone (%d)" % s)
 
 # allow: only 10.9.9.9 -- not this address
 step("b")

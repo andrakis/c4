@@ -54,8 +54,14 @@ _Static_assert(sizeof OPNAMES - 1 == INS_SIZE * 5, "is_rom (c4pc.h) counts the n
  * while their instructions run side by side. A fault out of a device (a
  * DMA its task's space refuses) jumps past the unlock: the catch it lands
  * in gives back what was taken since its eng_lock_mark (mmu.c, par.c) */
+#ifndef C4PC_WSECOND
 void (*eng_lock_fn)(int on);
 int (*eng_lock_depth_fn)(void);
+#else
+/* (the 32-bit engine in c4pcw64.elf: the PC's one lock, the first copy's) */
+extern void (*eng_lock_fn)(int on);
+extern int (*eng_lock_depth_fn)(void);
+#endif
 int eng_lock_mark(void) { return eng_lock_depth_fn ? eng_lock_depth_fn() : 0; }
 void eng_lock_back(int d) { if (eng_lock_fn) while (eng_lock_depth_fn() > d) eng_lock_fn(-1); }
 

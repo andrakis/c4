@@ -4027,6 +4027,41 @@ int vfs_hole_run(struct vnode *vn, int lbn, int max) {
     return r;
 }
 
+// blocks FIRST to FIRST + N - 1 of VN, a disk's file whose bytes are the
+// disk's, freed: a hole (SYS_FPUNCH, root's: ext2_punch; vm's helper gives
+// back what a sparse image's guest discarded, plan-trim). What waits for
+// the file (its write-behind run) goes to the disk first: written after,
+// it would make the blocks again; and with the run go the blocks it kept
+// back (wb_out clears its wb_need), so the free count the other runs are
+// measured against is the disk's. Its read-ahead windows go. Committed:
+// the inode, bitmaps and counts on the disk before the call returns. 0, or
+// -1
+int vfs_punch(struct vnode *vn, int first, int n) {
+    int r;
+    if (!vn || vn->type != VN_RAMFILE || !vn->e2 || !vn->lazy || vn->mmaps) return 0 - 1;
+    sched_lock();
+    if (wb_flush_vn(vn) < 0) { sched_unlock(); return 0 - 1; }
+    r = ext2_punch(vn->e2, vn->e2ino, first, n);
+    vfs_e2_wrote(vn->e2, vn->e2ino);
+    if (ext2_commit(vn->e2) < 0) r = 0 - 1;
+    sched_unlock();
+    return r;
+}
+// FS's free blocks given back to its disk, or every disk's (FS 0), MODE as
+// SYS_FSTRIM's (c4ix.h): the blocks sent, or -1 where none takes discards
+int vfs_fstrim(struct e2fs *fs, int mode) {
+    int i, r, n, any;
+    n = 0; any = 0;
+    sched_lock();
+    for (i = 0; i < VFS_MOUNTS; i++) {
+        if (!vfs_mpt[i] || (fs && vfs_mfs[i] != fs)) continue;
+        r = mode ? ext2_trim_online(vfs_mfs[i], mode == 2) : ext2_trim(vfs_mfs[i]);
+        if (r >= 0) { any = 1; n = n + r; }
+    }
+    sched_unlock();
+    return any ? n : 0 - 1;
+}
+
 static int vfs_write1(struct file *f, char *buf, int len);
 // ... and what was written put into the file's shared maps too (mmap.c):
 // they read what read() would. F's position is past what it wrote, in a

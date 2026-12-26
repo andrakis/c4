@@ -95,6 +95,7 @@ struct gui {
   u32 switches;
   /* the platform's modes (pc.c, screen.c), the one it is in, one asked for */
   int nmodes, mode_w[NMODES], mode_h[NMODES], mode_ix, mode_cw, mode_ch, mode_req, req_w, req_h;
+  int wsh;                             /* its machine's word: log2 of its bytes (eng_of), 0 until looked at */
 };
 #define SCR_AT __builtin_offsetof(struct gui, w)
 #define SCR_LEN (__builtin_offsetof(struct gui, scr_end) - SCR_AT)
@@ -110,11 +111,23 @@ struct gui {
  * splash, on the 8-processor desktop in VMware -- had its ring's address
  * checked against CPU 0's task's space, and was refused */
 static inline machine *dm(gui *g) { return g->ask ? g->ask : g->m; }
-static inline i32 rdw(gui *g, u32 idx) { return idx < (g->m->size >> WSH) ? (i32)g->m->w[idx] : 0; }
-static inline void wrw(gui *g, u32 idx, i32 v) { if (idx < (g->m->size >> WSH)) g->m->w[idx] = (word)v; }
-/* n words' low 32 bits, from the bytes of n words as read */
-static __attribute__((unused)) void words32(u32 *out, const u8 *in, u32 n) {
-  for (u32 k = 0; k < n; k++) out[k] = (u32)in[k * WB] | (u32)in[k * WB + 1] << 8 | (u32)in[k * WB + 2] << 16 | (u32)in[k * WB + 3] << 24;
+/* the machine's word, its own: in c4pcw64.elf's hypervisor a 32-bit
+ * guest's display is this one, its words 4 bytes (plan-mixedword) */
+static inline int gwsh(gui *g) { if (!g->wsh) g->wsh = eng_of(g->m)->wsh; return g->wsh; }
+#define GWB(g) (1 << gwsh(g))
+static inline i32 rdw(gui *g, u32 idx) {
+  int s = gwsh(g);
+  if (idx >= (g->m->size >> s)) return 0;
+  return s == 3 ? (i32)((const int64_t *)g->m->u8)[idx] : ((const i32 *)g->m->u8)[idx];
+}
+static inline void wrw(gui *g, u32 idx, i32 v) {
+  int s = gwsh(g);
+  if (idx >= (g->m->size >> s)) return;
+  if (s == 3) ((int64_t *)g->m->u8)[idx] = v; else ((i32 *)g->m->u8)[idx] = v;
+}
+/* n words' low 32 bits, from the bytes of n words of WB bytes as read */
+static void words32(u32 *out, const u8 *in, u32 n, int wb) {
+  for (u32 k = 0; k < n; k++) out[k] = (u32)in[k * wb] | (u32)in[k * wb + 1] << 8 | (u32)in[k * wb + 2] << 16 | (u32)in[k * wb + 3] << 24;
 }
 
 /* ---- the canvas ---- */
@@ -329,7 +342,7 @@ static int guest_read(gui *g, u32 addr, u32 len, u8 *out) {
   if (!m->dma_ctx && g->ring_space) {
     for (u32 k = 0; k < len;) {
       u32 va = addr + k, r = len - k < 4096 - (va & 4095) ? len - k : 4096 - (va & 4095);
-      i64 p = mmu_dma_space(m, g->ring_space, va, (i32)r, 0);
+      i64 p = eng_of(m)->mmu_dma_space(m, g->ring_space, va, (i32)r, 0);
       if (p < 0 || p + r > m->size) return 0;
       memcpy(out + k, m->u8 + p, r);
       k += r;
@@ -343,13 +356,11 @@ static int guest_read(gui *g, u32 addr, u32 len, u8 *out) {
  * palette, scaled to dw x dh by the nearest pixel */
 static void blit8(gui *g, const i32 *p) {
   i32 x = p[0], y = p[1], w = p[2], h = p[3], src = p[4], pitch = p[5], pal = p[6], dw = p[7], dh = p[8];
-  if (w <= 0 || h <= 0 || w > 4096 || h > 4096 || pitch < w || (pal & (WB - 1))) return;
+  int wb = GWB(g);
+  if (w <= 0 || h <= 0 || w > 4096 || h > 4096 || pitch < w || (pal & (wb - 1))) return;
   u32 lut[256];
-#if WB == 4
-  if (!guest_read(g, (u32)pal, 1024, (u8 *)lut)) { g->lost++; return; }
-#else
-  { u8 raw[256 * WB]; if (!guest_read(g, (u32)pal, sizeof raw, raw)) { g->lost++; return; } words32(lut, raw, 256); }
-#endif
+  if (wb == 4) { if (!guest_read(g, (u32)pal, 1024, (u8 *)lut)) { g->lost++; return; } }
+  else { u8 raw[256 * 8]; if (!guest_read(g, (u32)pal, 256u * wb, raw)) { g->lost++; return; } words32(lut, raw, 256, wb); }
   u8 *px = xmalloc((size_t)w * h);
   for (i32 j = 0; j < h; j++)
     if (!guest_read(g, (u32)src + (u32)j * (u32)pitch, (u32)w, px + (size_t)j * w)) { xfree(px); g->lost++; return; }
@@ -387,20 +398,21 @@ static void flip(gui *g, int w, int h) {
   /* no bigger than a display can be, as blit8's: w x h x 4 is a size then */
   if (w <= 0 || h <= 0 || w > 4096 || h > 4096 || !g->fb_base) return;
   int mode = g->fb_mode, lines = mode ? w : h, run = mode ? h : w;
-  i32 pitch = g->fb_pitch ? g->fb_pitch : run * WB;
-  if ((g->fb_base & (WB - 1)) || (pitch & (WB - 1))) return;
+  int wb = GWB(g);
+  i32 pitch = g->fb_pitch ? g->fb_pitch : run * wb;
+  if ((g->fb_base & (wb - 1)) || (pitch & (wb - 1))) return;
   u32 *buf = xmalloc((size_t)w * h * 4);
-#if WB == 4
-  for (int l = 0; l < lines; l++)
-    if (dev_dma_read(dm(g), (u32)g->fb_base + (u32)l * (u32)pitch, (u32)run * 4, (u8 *)(buf + (size_t)l * run)) != (u32)run * 4) { xfree(buf); return; }
-#else
-  u8 *raw = xmalloc((size_t)run * WB);
-  for (int l = 0; l < lines; l++) {
-    if (dev_dma_read(dm(g), (u32)g->fb_base + (u32)l * (u32)pitch, (u32)run * WB, raw) != (u32)run * WB) { xfree(raw); xfree(buf); return; }
-    words32(buf + (size_t)l * run, raw, (u32)run);
+  if (wb == 4) {
+    for (int l = 0; l < lines; l++)
+      if (dev_dma_read(dm(g), (u32)g->fb_base + (u32)l * (u32)pitch, (u32)run * 4, (u8 *)(buf + (size_t)l * run)) != (u32)run * 4) { xfree(buf); return; }
+  } else {
+    u8 *raw = xmalloc((size_t)run * wb);
+    for (int l = 0; l < lines; l++) {
+      if (dev_dma_read(dm(g), (u32)g->fb_base + (u32)l * (u32)pitch, (u32)run * (u32)wb, raw) != (u32)run * (u32)wb) { xfree(raw); xfree(buf); return; }
+      words32(buf + (size_t)l * run, raw, (u32)run, wb);
+    }
+    xfree(raw);
   }
-  xfree(raw);
-#endif
   /* as blit8: each column's source once, a repeated row copied */
   int *xs = xmalloc((size_t)g->cw * sizeof(int));
   for (int xx = 0; xx < g->cw; xx++) xs[xx] = (int)(((i64)xx * 2 + 1) * w / (2 * (i64)g->cw));
@@ -611,7 +623,7 @@ static void screen_to(gui *g, int n) {
      * now, has it dropped -- the kernel's detach (mmu.c) is of the screen
      * shown alone (gui-device.js screenTo; 2026-12-18, the review) */
     if (g->mb && g->ring_space &&
-        mmu_dma_space(g->m, g->ring_space, (u32)g->ring_base, g->ring_len & ~(2 * WB - 1), 1) != (i64)g->tg_at << WSH) { g->ring_base = 0; g->mb = 0; }
+        eng_of(g->m)->mmu_dma_space(g->m, g->ring_space, (u32)g->ring_base, g->ring_len & ~(2 * GWB(g) - 1), 1) != (i64)g->tg_at << gwsh(g)) { g->ring_base = 0; g->mb = 0; }
   }
   else {
     memset((u8 *)g + SCR_AT, 0, SCR_LEN);
@@ -706,16 +718,17 @@ void gui_write32(gui *g, u32 a, i32 v) {
     case RINGLEN: g->ring_len = v; return;
     case RING: {
       if (!v) { g->ring_base = 0; g->mb = 0; return; }
-      i32 len = g->ring_len & ~(2 * WB - 1);
-      if ((v & (WB - 1)) || len < 256) { g->ring_base = 0; g->mb = 0; return; }
+      int wb = GWB(g), wsh = gwsh(g);
+      i32 len = g->ring_len & ~(2 * wb - 1);
+      if ((v & (wb - 1)) || len < 256) { g->ring_base = 0; g->mb = 0; return; }
       /* the task's own memory to write, or its page fault */
       i64 pa = dev_dma(dm(g), (u32)v, len, 1, 1);
       if (pa < 0x1000 || pa + len > g->m->size) { g->ring_base = 0; g->mb = 0; return; }
       g->ring_base = v;
-      g->ring_space = dm(g)->dma_ctx ? (u32)mmu_ptbr(dm(g)->dma_ctx) : 0;
+      g->ring_space = dm(g)->dma_ctx ? (u32)eng_of(dm(g))->mmu_ptbr(dm(g)->dma_ctx) : 0;
       u32 half = (u32)len >> 1;
-      g->tg_at = (u32)pa >> WSH; g->tg_cap = (half >> WSH) - 3;
-      g->th_at = ((u32)pa + half) >> WSH; g->th_cap = (half >> WSH) - 3;
+      g->tg_at = (u32)pa >> wsh; g->tg_cap = (half >> wsh) - 3;
+      g->th_at = ((u32)pa + half) >> wsh; g->th_cap = (half >> wsh) - 3;
       g->seq = 0;
       g->mb = 1;
       mb_layout(g);

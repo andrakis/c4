@@ -384,7 +384,8 @@ e2fsck clean.
 
 ```
 vm create dos 0 0 c4dos   # /vm/dos: C4DOS (the systems copied to /vm/images from the CD, once)
-vm up dos                 # made and started; vm lists the machines
+vm up dos                 # made and started
+vm list                   # the machines (vm ls, or vm alone): below
 vm create one 256 1024    # /vm/one: C4IX's desktop, and disk0.img of 1 GB
                           # (vm create one 256: 2048 MB, sparse; 256 0: no disk)
 vm up one
@@ -396,7 +397,33 @@ vm log                    # c4pc's log: its own lines, and the guests' consoles
 vm send one ls /          # a line typed at its console; its output is the serial line's
 vm ssh one on -s          # its SSH server on, keys only, this machine's keys given it (docs/c4ix-ssh.md, S4)
 vm stop one               # SIGTERM: it shuts down (-f: at once); vm delete one
+vm help                   # the usage
 ```
+
+**`vm list`** (`vm ls`, or `vm` alone) prints a line for each machine,
+VM 0 (the control) first, then each folder in `/vm` with a vm.cfg in
+its name's order, up or not, then any the hypervisor has that `/vm` has
+not (`vm new`'s):
+
+```
+ID  NAME     STATE    WORD  MB     DISK            NET                 AUTOSTART
+0   control  running  64    1024   hd0 49152 MB    lan 192.168.1.23    -
+1   db       running  64    256    2048 MB sparse  nat 10.4.0.2        yes
+-   web      stopped  64    384    2048 MB sparse  nat                 yes
+```
+
+- **ID** is the hypervisor's (`vm info ID`), `-` for a machine not up
+  since VM 0 started. **STATE** is running, paused or stopped.
+- **WORD** is its kernel's (vm.cfg's: c4ix64.c4r 64, c4ix32.c4r 32, the
+  host's systems the hypervisor's). **MB** its memory: INFO's when up,
+  else vm.cfg's.
+- **DISK** is vm.cfg's image: its size, sparse while VM 0's disk has not
+  made all of it, else full (`vm info NAME` says how much is made); VM
+  0's is its hd0.
+- **NET** is the network (nat, lan or a network's name, `vm net`), with
+  the address its card was given where it is up; vm.cfg's when not.
+- It reads INFO and the vm.cfg files, on c4pc's hypervisor and libjs's
+  alike (test-hv).
 
 *Measured* in QEMU with KVM (~/i386probe/hvtest.sh): VM 0 from the boot
 disk with the ISO in its CD drive and a blank 2 GB disk; `mkfs hd0`,
@@ -455,7 +482,21 @@ MB written whole); swap images are always whole. A Linux on OpenRISC's /home is 
   stopped, started, VM 0 shut down with the guest writing, read back and
   checked by e2fsck; vm create with no DISK_MB (2048 MB, sparse) and with
   0 (none). tools/vbox-big's t6.ps1: 200 GB on an 8 GB VM 0 in
-  VirtualBox. Not yet: giving space back (TRIM) or compacting an image.
+  VirtualBox.
+- **Giving space back** (plan-trim, 2026-12-26). What a C4IX guest deletes
+  goes back to VM 0's disk: its disk takes discards (BLK_CMD 4,
+  docs/c4ix-ext2.md 1) once `vm up` turns them on (C_TRIMON), and its ext2
+  sends what it frees as it goes; `fstrim` in the guest sends the rest.
+  The hypervisor cuts the whole blocks of VM 0's file in a discard out of
+  the image's map -- the guest reads zeros there -- and queues them; the
+  helper frees them in the file (SYS_FPUNCH: C_PUNCH_ASK, C_PUNCH_DONE),
+  before it makes any piece that a punch is over. `vm info NAME` shows the
+  image shrink. A `--full` image, an image with no hole at `vm up`, or an
+  older `vm`, takes none. Not yet: compacting an image (zeros found in a
+  stopped one), and Linux guests' disks.
+- test-c4pc-trim: online give-back, fstrim, writing again over what was
+  given back, e2fsck of both disks; dev.c's discard alone by c4pc-host
+  --trim-selftest.
 
 **Names** (2026-12-07). A C4IX guest takes its machine's name as its
 hostname, so its prompt says which it is: `c4ix@one:/$`, and VM 0's is

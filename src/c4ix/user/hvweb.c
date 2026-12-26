@@ -1651,9 +1651,10 @@ static void request(int k) {
     }
     if (starts(path, "/api/")) { answer_json(k, "404 Not Found", "{\"error\":\"no such call\"}\n"); return; }
     if (!get) { answer_text(k, "405 Method Not Allowed", "Allow: GET\r\n", "GET\n"); return; }
+    // /view is view.html's, from /usr/share/hvweb as from the built-in pages
+    if (!strcmp(path, "/view")) strcpy(path, "/view.html");
     if (page_file(k, path)) return;
     if (!strcmp(path, "/")) strcpy(path, "/index.html");
-    if (!strcmp(path, "/view")) strcpy(path, "/view.html");
     if (page_www(k, path)) return;
     if (!strcmp(path, "/index.html")) { page_home(k); return; }
     answer_text(k, "404 Not Found", "", "not found\n");

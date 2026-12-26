@@ -1948,6 +1948,7 @@ static int sys_argsin(int num, int *u, int *k) {
     case SYS_CLOSE: case SYS_EXIT: case SYS_YIELD: case SYS_WAIT: case SYS_SBRK: case SYS_GETPID: case SYS_DUP:
     case SYS_DUP2: case SYS_CYCLES: case SYS_KILL: case SYS_SLEEP: case SYS_AVAIL: case SYS_INTR: case SYS_CLOEXEC:
     case SYS_STACK: case SYS_DISCARD: case SYS_VFORK: case SYS_LSEEK: case SYS_FTRUNCATE: case SYS_DISPLAY: case SYS_FALLOC: case SYS_FHOLE: case SYS_HALTHOLD:
+    case SYS_FSTRIM: case SYS_FPUNCH:
     case SYS_THREAD: case SYS_AFFINITY: case SYS_NICE: case SYS_IOPERM: case SYS_MAPFROM: case SYS_FDGIVE:
     case SYS_SYNC: case SYS_SHUTDOWN: case SYS_SOCKET: case SYS_BIND: case SYS_CONNECT: case SYS_LISTEN:
     case SYS_SHUTSOCK: case SYS_FORK: case SYS_NOCLDWAIT: case SYS_FCHDIR: case SYS_WINSZ: case SYS_UMASK:
@@ -2041,6 +2042,7 @@ static int sys_refused(struct task *t, int num, int *args) {
     switch (num) {
     case SYS_MOUNT: case SYS_UMOUNT: case SYS_MKFS: case SYS_BLKIO: case SYS_FMAP:     // disks
     case SYS_FALLOC: case SYS_FHOLE:                                                   // ... a file's blocks unwritten, its holes
+    case SYS_FSTRIM: case SYS_FPUNCH:                                                  // ... free blocks given back
     case SYS_HALTHOLD:                                                                 // a shutdown held back
     case SYS_SHUTDOWN: case SYS_IOPERM:                                                // the machine
     case SYS_LAZYFILE: case SYS_RELAZY:                                                // the host's files
@@ -2447,6 +2449,15 @@ int sys_dispatch(int num, int *u) {
     case SYS_FHOLE:
         if (!t || !(f = fd_get(t, args[0])) || !f->vn->e2) return -1;
         return vfs_hole_run(f->vn, args[1], args[2]);
+    // a disk's free blocks given back (c4ix.h; root's): fstrim
+    case SYS_FSTRIM:
+        if (args[0] == 0 - 1) return vfs_fstrim(0, args[1]);
+        if (!t || !(f = fd_get(t, args[0])) || !f->vn->e2) return -1;
+        return vfs_fstrim(f->vn->e2, args[1]);
+    // a disk's file's blocks freed, a hole (c4ix.h; root's: sys_refused)
+    case SYS_FPUNCH:
+        if (!t || !(f = fd_get(t, args[0])) || (f->flags & 3) == C4IX_O_RDONLY) return -1;
+        return vfs_punch(f->vn, args[1], args[2]);
     // a shutdown held back by this task (c4ix.h; root's), and is one under way
     case SYS_HALTHOLD:
         if (!t) return -1;

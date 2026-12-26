@@ -234,6 +234,10 @@ int  ustack(int bytes);           // stack size for tasks this one spawns from n
 // never by returning from the function that called vfork; the parent
 // waits until it has.
 int  vfork();
+// fork: the child a copy of all this task's memory, under the MMU only
+// (docs/c4ix-mmu.md, fork); 0 in the child, its id in the parent, or -errno
+// (-38 ENOSYS without the MMU)
+int  ufork();
 int  uexecve(char *path, char **argv, char **envp);   // -1 if it would not load
 int  uwaitpid(int pid, int *st, int opts);  // st[0] exit code, st[1] signal; 0 none yet with UWNOHANG
 int  ulseek(int fd, int off, int whence);  // RAM files only; the new position

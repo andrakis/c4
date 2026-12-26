@@ -632,3 +632,33 @@ f() { f; }; f 2>/dev/null; echo rc=$?
 x=a; while [ ${#x} -lt 20000 ]; do x=$x$x; done; cat <<END | wc -c | tr -d ' '
 $x
 END
+### pipe_shell_stage_infinite
+# ash on C4IX loops for ever here (its writes to a closed pipe fail and go on: C4IX's SIGPIPE is harmless), and its loop outlives the watchdog: its answer is given
+case $SH_T in ash) echo y; exit 0;; esac
+yes() { while :; do echo y; done; }; yes | head -n 1
+### while_loop_head
+# ash on C4IX loops for ever here (its writes to a closed pipe fail and go on: C4IX's SIGPIPE is harmless), and its loop outlives the watchdog: its answer is given
+case $SH_T in ash) echo yy; echo yy; exit 0;; esac
+while :; do echo yy; done | head -n 2
+### stage_reads_live
+{ echo a; sleep 1; echo b; } | { read x; echo "got $x"; cat; }
+### stage_status
+{ exit 3; } | cat; echo rc=$?; set -o pipefail; { exit 3; } | cat; echo rc=$?
+### stage_cd_isolated
+cd /; cd /tmp | true; pwd
+### stage_exit_isolated
+exit 5 | true; echo still
+### stage_nested
+{ { echo inner; } | cat; echo outer; } | cat
+### stage_func_vars
+f() { n=inside; echo "$n"; }; n=outside; f | cat; echo "$n"
+### bg_subshell_trap
+( trap 'echo bg-exit' EXIT; echo in-bg ) & wait
+### bg_func_status
+f() { return 4; }; f & wait $!; echo rc=$?
+### bg_func_pipeline
+f() { echo fx; }; f | cat & wait
+### bg_list_andor
+false && echo no & true || echo no2 & wait; echo done
+### bg_loop
+for i in 1 2 3; do echo "it $i"; done > /tmp/sa_bl & wait; cat /tmp/sa_bl; rm -f /tmp/sa_bl

@@ -2363,23 +2363,45 @@ syntax error. A syntax error is said before anything of the command runs;
 it ends a script (status 2). In `sh -c` and `sh --run`, the text must be
 whole.
 
-**How it runs without fork:** a program is spawned with the shell's own
-descriptors pointed where it needs them, and put back after (as before).
-Everything else runs in the shell itself: a builtin, a function, a
-compound command, `$(...)` and `( ... )`. `$(...)` and `( ... )` copy the
-shell's variables, functions, `$1`... and directory first and put them
-back after, as a forked subshell would have left them; `$(...)`'s output
-goes to a file in `/tmp`, read back once it is done. In a pipeline, a
-stage that runs in the shell and has a stage after it writes into a file
-in `/tmp` too, which the next stage then reads: a pipe would fill with
-nothing reading it yet. So `f | grep x` works, but such a stage must end
-before the next starts (`while :; do echo y; done | head -1` never ends).
-The last stage of a pipeline runs in the shell itself: `echo a | read x`
-sets `x`, as in ksh, not as in bash. Something in the background (`&`)
-that is not a pipeline of simple commands -- `{ a; b; } &`, `a && b &` --
-runs in a shell of its own, `sh -c` with its text, which has the exported
-variables but not the rest, nor the functions. A builtin or function in a
-background pipeline runs in the foreground, as builtins always did.
+**How it runs, with fork and without:** a program is spawned with the
+shell's own descriptors pointed where it needs them, and put back after.
+A builtin, a function, a compound command, `$(...)` and `( ... )` run in
+the shell itself. `$(...)` and `( ... )` copy the shell's variables,
+functions, `$1`..., options, traps and directory first and put them back
+after, as a forked subshell would have left them; `$(...)`'s output goes
+to a file in `/tmp`, read back once it is done. The last stage of a
+pipeline runs in the shell itself too: `echo a | read x` sets `x`, as in
+ksh, not as in bash.
+
+Two things need a process of their own (2026-12-26, plan-shell M3), and
+get one by `fork()` where C4IX has it (the MMU: a PC, the Pi, the page;
+`docs/c4ix-mmu.md`, "fork"), which copies all of the shell:
+
+- **a stage that is shell code with a stage after it** (`f | grep x`, `{
+  a; b; } | sort`, `while :; do echo y; done | head -1`): its child runs at
+  the same time as the stages after it, on a live pipe, and what it
+  changes is its own (`{ x=2; } | cat` leaves x as it was). A builtin in
+  such a child whose write to stdout fails (the reader has gone) ends the
+  child, with 141, as SIGPIPE would: C4IX's SIGPIPE ends nobody. A
+  program in it (cat, say) is not stopped so; it ends when its own write
+  fails, if it checks;
+- **anything in the background but a pipeline of programs** (`{ a; b; }
+  &`, `a && b &`, `f &`, `true &`): the child has the shell's variables,
+  functions and all, and `$!` is its id.
+
+Where there is no fork (no MMU: native c4m, `c4pc-host` and `cli.js`
+without `--mmu`, the page's `?mmu=0`, the GRUB menu's `--no-mmu` entries,
+a `vm` guest made without one), the stage runs in the shell as it did
+before plan-shell, its output into a file in `/tmp` the next stage reads
+once it has ended (so such a stage must end: `while :; do echo y; done |
+head -1` does not, and fills the RAM), and the background runs in a shell
+of its own given this one's state as a script in `/tmp` (variables,
+exported and read-only ones marked, functions, aliases, `$1`..., options,
+directory, umask; `sh_statefile`), which removes itself first. A fork
+costs about 60-80 ms at 20 MHz and 25-30 ms more per MB the shell holds
+(helios `~/gate/plans/plan-shell.md`, 2.1), so the shell keeps its pools
+small between commands and forks nothing else: a plain `( ... )` and
+`$(...)` still run in it.
 
 **`exec`** (2026-12-23), as POSIX has it, for autoconf's configure above all
 (`exec 5>>config.log`, `exec 6>&1`, `exec 7<&0 </dev/null`, and `exec

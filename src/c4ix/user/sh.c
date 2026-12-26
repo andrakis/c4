@@ -109,6 +109,7 @@ static int opt_byname(char *name, int on);
 static void sh_reap();
 static void hs_clear();
 static void x_rebase(char *o, int n, char *nb);
+static int sh_write(int fd, char *b, int n);
 static int um_sym(char *s, int m);
 static void um_show(int m);
 static int sig_num(char *s);
@@ -2861,7 +2862,7 @@ static int bi_echo(char **argv, int argc) {
         ++i;
     }
     if (nl && !stop) { b[k] = C_NL; ++k; }
-    i = k ? write(STDOUT, b, k) : 0;
+    i = k ? sh_write(STDOUT, b, k) : 0;
     if (b != echo_buf) free(b);
     return i == k ? 0 : 1;
 }
@@ -3874,7 +3875,7 @@ static int bi_printf(char **argv, int argc) {
         }
         if (!used || k >= argc) break;
     }
-    i = pf_n ? write(STDOUT, pf_buf, pf_n) : 0;
+    i = pf_n ? sh_write(STDOUT, pf_buf, pf_n) : 0;
     if (pf_cap > 4096) { free(pf_buf); pf_buf = 0; pf_cap = 0; }
     if (i != pf_n) return 1;
     return pf_err;
@@ -4521,6 +4522,59 @@ static int *pid_stg;    // ... the stage of its pipeline each is (set -o pipefai
 static int pid_top;
 static int pl_k;                  // the stage being started
 
+// A stage that is shell code (a builtin, a function, a compound command)
+// with a stage after it runs in a child of its own where C4IX has fork (its
+// MMU): it runs at the same time as the stages after it, on a live pipe,
+// and what it changes is its own, as a forked subshell's (plan-shell M3).
+// Where there is no fork (no MMU: c4m, c4pc-host without --mmu, ?mmu=0)
+// it runs here as before, its output into a file the next stage reads.
+// pl_child's answer: 0 run it here (the child, or with no fork), 2 the
+// child runs it (the parent goes on), -1 it could not be started.
+static int pl_level;       // sh_pipeline's nesting
+static int *pl_snap;       // with no fork: the shell as it was before the stage that runs in it
+static int pl_rd;          // the read end of the pipe the stage writes into, -1 none: the child closes
+                           // it, or it would be a reader of its own output and never told EPIPE
+static int pl_kid;         // in a stage's child: the level it was made at
+static int sh_nofork;      // fork answered ENOSYS: there is no MMU
+enum { E_NOSYS = 38 };
+
+static int pl_totemp();
+
+// the child of a stage or a background list ends, with ST
+static void sh_kidexit(int st) {
+    if (sh_exiting) st = sh_status;
+    tmp_reap();
+    uexit(st & 255);
+}
+
+static int pl_child() {
+    int pid;
+    if (!sh_nofork) {
+        pid = ufork();
+        if (pid == 0) { pl_kid = pl_level; njobs = 0; if (pl_rd >= 0) uclose(pl_rd); return 0; }
+        if (pid > 0) {
+            if (pid_top < STAGE_MAX) { pid_stk[pid_top] = pid; pid_stg[pid_top] = pl_k; ++pid_top; }
+            pl_spawned = pid;
+            return 2;
+        }
+        if (pid == 0 - E_NOSYS) sh_nofork = 1;
+    }
+    // here, then: what it changes put back after, as a subshell's
+    if (pl_totemp()) return 0 - 1;
+    pl_snap = sv_snapshot();
+    return 0;
+}
+
+// what a builtin writes to stdout: in a stage's child, a write that fails
+// (the reader has gone: C4IX's SIGPIPE ends nobody) ends the child, as
+// SIGPIPE would (141), so `f | head -1` ends however long f would go on
+static int sh_write(int fd, char *b, int n) {
+    int r;
+    r = write(fd, b, n);
+    if (r < 0 && pl_kid && fd == STDOUT) { tmp_reap(); uexit(141); }
+    return r;
+}
+
 // an in-shell stage with a stage after it: its output into a file
 static int pl_totemp() {
     int fd;
@@ -4533,11 +4587,21 @@ static int pl_totemp() {
     return 0;
 }
 
+static int sh_pipeline2(int first, int n, int bg);
 static int sh_pipeline(int first, int n, int bg) {
-    char otmpnm[PATHW];
-    int k, st, prev, last, s0, s1, pbase, lastpid, moved, r, otemp, ospawned, pf, pfk, ok;
-    int p[2], q[2];
+    int st;
     if (n == 1 && !bg) { tp = pl_stk[first]; return p_command(1); }
+    ++pl_level;
+    st = sh_pipeline2(first, n, bg);
+    --pl_level;
+    return st;
+}
+
+static int sh_pipeline2(int first, int n, int bg) {
+    char otmpnm[PATHW];
+    int *osnap;
+    int k, st, prev, last, s0, s1, pbase, lastpid, moved, r, otemp, ospawned, pf, pfk, ok, ord;
+    int p[2], q[2];
     // a stage of a pipeline this one is inside (a function's, ...) reads these after
     otemp = pl_temp;
     ospawned = pl_spawned;
@@ -4578,7 +4642,16 @@ static int sh_pipeline(int first, int n, int bg) {
         pl_spawned = 0 - 1;
         tp = pl_stk[first + k];
         pl_k = k;
+        osnap = pl_snap;
+        pl_snap = 0;
+        ord = pl_rd;
+        pl_rd = p[0];
         st = p_command(1);
+        pl_rd = ord;
+        // the stage's own child: its command has run
+        if (pl_kid && pl_kid == pl_level) sh_kidexit(st);
+        if (pl_snap) { if (sh_exiting) st = sh_status; sv_restore(pl_snap); }
+        pl_snap = osnap;
         if (pl_spawned < 0 && st) { pf = st; pfk = k; }
         pl_stage = 0;
         pl_bg = 0;
@@ -4832,7 +4905,7 @@ static int al_expand(int s, int e, int w, int mine) {
     k = ustrcpy(t + k, v) - t - 1;
     while (w2 < e1) { t[k] = usrc[w2]; ++k; ++w2; }
     t[k] = 0;
-    if (mine == 1 && pl_totemp()) { free(t); return 1; }
+    if (mine == 1 && (k = pl_child()) != 0) { free(t); return k < 0 ? 1 : 0; }
     al_busy[a] = 1;
     st = sh_unit(t, k, U_PROG, 1);
     al_busy[a] = 0;
@@ -4890,8 +4963,8 @@ static int sh_simple2(int s, int e, int mine, int bg, int base) {
     if (fi < 0 && !ustrcmp(argv[0], "exec")) return sh_exec(s, e, mine, bg, argv, n);
     bi = fi < 0 ? bi_find(argv[0]) : 0 - 1;
     if (fi < 0 && bi < 0) return sh_external(s, e, mine, bg, argv, n);
-    // in the shell: its output into a file if a stage follows
-    if (mine == 1 && pl_totemp()) return 1;
+    // in the shell, or in a child of its own if a stage follows
+    if (mine == 1 && (i = pl_child()) != 0) return i < 0 ? 1 : 0;
     svm = sv_top;
     if (sh_assigns(s, e, 1)) { sv_pop(svm); return 1; }
     svm2 = sv_top;
@@ -5191,7 +5264,7 @@ static int p_command(int ex) {
         if (perr) return 1;
         re = tp;
         if (!ex) return 0;
-        if (mine == 1 && pl_totemp()) return 1;
+        if (mine == 1 && (st = pl_child()) != 0) { tp = re; return st < 0 ? 1 : 0; }
         mark = rd_top;
         if (rd_apply(rs, re)) st = 1;
         else { tp = s; st = p_compound(1); }
@@ -5238,12 +5311,101 @@ static int p_plainpipe(int s, int e) {
 // tokens S to E, with & after them: a pipeline's programs become jobs;
 // anything else is a shell of its own, sh -c with its text (the
 // exported variables go with it; functions and the rest do not)
+// The first word of each stage of the plain pipeline S to E is a builtin,
+// a function or an alias's: then it runs in the shell, and in the
+// background only as a child of its own
+static int bg_inshell(int s, int e) {
+    int i, start;
+    char *w;
+    start = 1;
+    i = s;
+    while (i < e) {
+        if (tk_t[i] == TK_OP && tk_v[i] == OP_PIPE) { start = 1; ++i; continue; }
+        if (tk_t[i] == TK_IONUM) { i = i + 3; continue; }
+        if (tk_t[i] == TK_OP) { i = i + 2; continue; }
+        if (start && !sh_assign(tk_w[i])) {
+            w = tk_w[i];
+            if (bi_find(w) >= 0 || fn_find(w) >= 0 || al_find(w) >= 0 || !ustrcmp(w, "exec")) return 1;
+            start = 0;
+        }
+        ++i;
+    }
+    return 0;
+}
+
+// V as a word that reads back as itself, onto FD
+static void wq(int fd, char *v) {
+    char *p;
+    write(fd, "'", 1);
+    while (*v) {
+        p = v;
+        while (*p && *p != C_SQ) ++p;
+        if (p > v) write(fd, v, p - v);
+        if (!*p) break;
+        write(fd, "'\\''", 4);
+        v = p + 1;
+    }
+    write(fd, "'", 1);
+}
+
+// Where there is no fork: this shell's state as a script, which a shell
+// of its own runs before TEXT (N characters) -- the variables (exported,
+// read only), the functions, the aliases, $1..., set's options, the
+// directory and the umask. The script removes itself first. 0, or 1.
+static int sh_statefile(char *nm, char *text, int n) {
+    char cwd[PATHW];
+    char *v;
+    int fd, i, k, m;
+    sh_tmpname(nm);
+    if ((fd = uopen(nm, O_WR + O_CREATE + O_TRUNCATE)) < 0) return 1;
+    write(fd, "rm -f ", 6); wq(fd, nm); write(fd, "\n", 1);
+    i = 0;
+    while (i < nvars) {
+        v = sh_vars[i];
+        k = 0;
+        while (v[k] != '=') ++k;
+        if (!(k == 4 && !ustrcmp_n(v, "PPID", 4))) {
+            write(fd, v, k + 1);
+            wq(fd, v + k + 1);
+            write(fd, "\n", 1);
+            if (sh_vfl[i] & V_EXPORT) { write(fd, "export ", 7); write(fd, v, k); write(fd, "\n", 1); }
+            if (sh_vfl[i] & V_RO) { write(fd, "readonly ", 9); write(fd, v, k); write(fd, "\n", 1); }
+        }
+        ++i;
+    }
+    i = 0;
+    while (i < nfns) { write(fd, fn_name[i], ustrlen(fn_name[i])); write(fd, "() ", 3); write(fd, fn_text[i], ustrlen(fn_text[i])); write(fd, "\n", 1); ++i; }
+    i = 0;
+    while (i < al_n) { write(fd, "alias ", 6); write(fd, al_name[i], ustrlen(al_name[i])); write(fd, "=", 1); wq(fd, al_val[i]); write(fd, "\n", 1); ++i; }
+    write(fd, "set --", 6);
+    i = 0;
+    while (i < sh_npos) { write(fd, " ", 1); wq(fd, sh_pos[i]); ++i; }
+    write(fd, "\n", 1);
+    ufprintf(fd, "set %ce %cu %cx %cf %cC %ca\n", opt_e ? '-' : '+', opt_u ? '-' : '+', opt_x ? '-' : '+', opt_f ? '-' : '+', opt_C ? '-' : '+', opt_a ? '-' : '+');
+    if (opt_pf) ufprintf(fd, "set -o pipefail\n");
+    if (ugetcwd(cwd, PATHW) > 0) { write(fd, "cd ", 3); wq(fd, cwd); write(fd, "\n", 1); }
+    m = uumask(0 - 1);
+    uumask(m);
+    ufprintf(fd, "umask %c%c%c%c\n", '0', '0' + ((m >> 6) & 7), '0' + ((m >> 3) & 7), '0' + (m & 7));
+    write(fd, text, n);
+    write(fd, "\n", 1);
+    uclose(fd);
+    return 0;
+}
+
+// Tokens S to E with & after them. A plain pipeline of programs: started
+// with no shell between (sh_pipeline). Anything else -- a list, a compound
+// command, a builtin or function -- runs in a child of its own: a fork,
+// which has all of this shell (plan-shell M3); where there is no fork, a
+// shell started with this one's state (sh_statefile). Either way its input
+// is a pipe with nothing in it, as POSIX's shell gives a background job.
 static int sh_bg(int s, int e) {
+    char nm[PATHW];
     char *av[4];
     char **spawned;
     char *text, *cand;
-    int first, n, pid, form, err, q[2], s0;
-    if (p_plainpipe(s, e)) {
+    int first, n, pid, form, err, q[2], s0, st;
+    if (p_plainpipe(s, e) && !bg_inshell(s, e)) {
         tp = s;
         first = pl_top;
         while (1) {
@@ -5260,22 +5422,45 @@ static int sh_bg(int s, int e) {
         tp = e;
         return 0;
     }
-    if (!(text = sh_dup(usrc + tk_o[s], tk_e[e - 1] - tk_o[s]))) { ufprintf(STDERR, "sh: out of memory\n"); return 1; }
-    av[0] = "sh"; av[1] = "-c"; av[2] = text; av[3] = 0;
-    spawned = sh_dup_argv(av, 3);
-    free(text);
-    if (!spawned || env_make(e, e)) return 1;
+    av[0] = "sh"; av[1] = 0; av[2] = 0; av[3] = 0;
     s0 = sh_savefd(0);
     if (upipe(q) == 0) { uclose(q[1]); udup2(q[0], 0); uclose(q[0]); }
+    if (!sh_nofork) {
+        pid = ufork();
+        if (pid == 0) {
+            njobs = 0;
+            pl_kid = 0;
+            ++fd0_moved;
+            tp = s;
+            st = p_andor(1);
+            sh_kidexit(st);
+        }
+        if (pid > 0) {
+            sh_restorefd(s0, 0);
+            tp = e;
+            if (!(spawned = sh_dup_argv(av, 1))) return 1;
+            sh_addjob(pid, spawned);
+            return 0;
+        }
+        if (pid == 0 - E_NOSYS) sh_nofork = 1;
+    }
+    tp = e;
+    if (!(text = sh_dup(usrc + tk_o[s], tk_e[e - 1] - tk_o[s]))) { sh_restorefd(s0, 0); ufprintf(STDERR, "sh: out of memory\n"); return 1; }
+    st = sh_statefile(nm, text, ustrlen(text));
+    free(text);
+    if (st) { sh_restorefd(s0, 0); ufprintf(STDERR, "sh: cannot create %s for the background\n", nm); return 1; }
+    av[1] = nm;
+    spawned = sh_dup_argv(av, 2);
+    if (!spawned || env_make(e, e)) { sh_restorefd(s0, 0); return 1; }
     pid = SPAWN_NOENT; err = SPAWN_NOENT;
     form = 0;
     while (form < 4 && pid < 0 && err == SPAWN_NOENT) {
         cand = sh_candidate("sh", form);
-        if (cand) { pid = spawn(cand, 3, spawned); if (pid < 0) err = pid; }
+        if (cand) { pid = spawn(cand, 2, spawned); if (pid < 0) err = pid; }
         ++form;
     }
     sh_restorefd(s0, 0);
-    if (pid < 0) { ufprintf(STDERR, "sh: cannot start a shell for the background\n"); free(spawned); return 1; }
+    if (pid < 0) { uunlink(nm); ufprintf(STDERR, "sh: cannot start a shell for the background\n"); free(spawned); return 1; }
     sh_addjob(pid, spawned);
     return 0;
 }
@@ -6385,6 +6570,7 @@ static int sh_tables() {
     pid_stg = (int *)b;
     i = 0;
     while (i < ARG_MAX) { sh_args[i] = 0; ++i; }
+    pl_rd = 0 - 1;
     return 0;
 }
 

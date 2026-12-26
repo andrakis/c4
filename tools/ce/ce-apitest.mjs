@@ -23,13 +23,18 @@
 //       --pings N: N requests of /api/ping instead, each a 200.
 //       --build N: build N's requests (by default the newest's).
 //   --c4sp BIN (./c4sp)  --api FILE (src/c4ix/ce/api.lisp)  --label L
+//
+// Imported (ce-remote-check.mjs), it runs none of these: storeRequests,
+// judge, endpoint and ENDPOINTS are what it gives.
 
 import { spawn } from 'node:child_process';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
-const argv = process.argv.slice(2);
+const main = !!process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
+const argv = main ? process.argv.slice(2) : [];
 const opt = (name, d) => { const i = argv.indexOf(name); if (i < 0) return d; const v = argv[i + 1]; argv.splice(i, 2); return v; };
 const c4sp = opt('--c4sp', './c4sp'), api = opt('--api', 'src/c4ix/ce/api.lisp'), label = opt('--label', '');
 const every = +opt('--every', '1'), pings = +opt('--pings', '0'), build = opt('--build', null);
@@ -75,11 +80,12 @@ export function endpoint(line) {
   return `GET /api/${verb.toLowerCase()}${args.length ? '?' + args.join('&') : ''}`;
 }
 
-// the store's requests: [{req, line}], line the CE1 request ceapi should make
-async function storeRequests(db) {
+// the store's requests: [{req, line}], line the CE1 request ceapi should
+// make; build B's (null: the newest's), of the oracle O if given
+export async function storeRequests(db, build = null, o = null) {
   const { Oracle } = await import('./ce-oracle.mjs');
   const { requests, biggest } = await import('./ce-requests.mjs');
-  const o = new Oracle(db);
+  o = o || new Oracle(db);
   const list = [];
   for (const line of requests(o, { quick: true, build: build === null ? null : +build })) { const req = endpoint(line); if (req) list.push({ req, line }); }
   const bq = build === null ? '' : `&build=${build}`, bl = build === null ? '' : ` build=${build}`;
@@ -88,7 +94,21 @@ async function storeRequests(db) {
   return { o, list, big: biggest(o) };
 }
 
-if (mode === 'cases') {
+// why the answer G ({status, body, type}) to X is not the oracle O's, or
+// null; type: a 200's Content-Type must be JSON too (through httpd)
+export function judge(o, x, g, type = false) {
+  const want = o.answer(x.line);
+  const b = json(g.body);
+  if (g.status !== want.status) return `status ${g.status}, the oracle's ${want.status} ${JSON.stringify(want.body).slice(0, 120)}`;
+  if (b === undefined) return 'not JSON';
+  if (type && !/^application\/json/.test(g.type || '')) return `type ${g.type}`;
+  if (want.status !== 200 ? typeof b.error !== 'string' : !isDeepStrictEqual(b, want.body)) return 'not the oracle\'s';
+  return null;
+}
+
+if (!main) {
+  // imported: nothing run
+} else if (mode === 'cases') {
   const { start } = await import('./fake-cedb.mjs');
   const fake = await start('echo');
   const cases = [];
@@ -127,7 +147,7 @@ if (mode === 'cases') {
   else bad(`cedb not answering: ${JSON.stringify(none.got).slice(0, 200)}`);
 } else if (mode === 'write') {
   const [dir, db] = rest;
-  const { list, big } = await storeRequests(db);
+  const { list, big } = await storeRequests(db, build === null ? null : +build);
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'api-req.txt'), list.map(x => x.req + '\n').join(''), 'latin1');
   writeFileSync(join(dir, 'api-funcs.req'), `GET /api/funcs?image=${big.image}&count=50\n`.repeat(20));
@@ -136,19 +156,14 @@ if (mode === 'cases') {
   console.log(`ce-apitest: ${list.length} requests; image ${big.image} has the most functions, function ${big.func} is the largest`);
 } else if (mode === 'run') {
   const [cedb, db, out] = rest;
-  const { o, list } = await storeRequests(db);
+  const { o, list } = await storeRequests(db, build === null ? null : +build);
   const t0 = Date.now();
   const { code, got, all } = await ceapi(list.map(x => x.req), cedb);
   writeFileSync(out, all);
   let wrong = 0;
   list.forEach((x, i) => {
     const g = got[i] || { status: 0, body: 'no answer' };
-    const want = o.answer(x.line);
-    const b = json(g.body);
-    let why = null;
-    if (g.status !== want.status) why = `status ${g.status}, the oracle's ${want.status} ${JSON.stringify(want.body).slice(0, 120)}`;
-    else if (b === undefined) why = 'not JSON';
-    else if (want.status !== 200 ? typeof b.error !== 'string' : !isDeepStrictEqual(b, want.body)) why = 'not the oracle\'s';
+    const why = judge(o, x, g);
     if (why && wrong++ < 10) bad(`${x.req}: ${why}: ${g.body.slice(0, 160)}`);
   });
   if (got.length !== list.length) bad(`${list.length} requests, ${got.length} answers`);
@@ -180,20 +195,14 @@ if (mode === 'cases') {
     }
     if (!wrong) ok(`${pings} requests of /api/ping through httpd, each a 200 (${((Date.now() - t0) / 1000).toFixed(1)} s, ${conns} connection${conns === 1 ? '' : 's'})`);
   } else {
-    const { o, list } = await storeRequests(db);
+    const { o, list } = await storeRequests(db, build === null ? null : +build);
     const some = list.filter((_, i) => i % every === 0);
     let wrong = 0, bytes = 0;
     for (const x of some) {
       let g;
       try { g = await get(x.req.slice(4)); } catch (e) { g = { status: 0, body: e.message }; }
       bytes += g.body.length;
-      const want = o.answer(x.line);
-      const b = json(g.body);
-      let why = null;
-      if (g.status !== want.status) why = `status ${g.status}, the oracle's ${want.status} ${JSON.stringify(want.body).slice(0, 120)}`;
-      else if (b === undefined) why = 'not JSON';
-      else if (!/^application\/json/.test(g.type || '')) why = `type ${g.type}`;
-      else if (want.status !== 200 ? typeof b.error !== 'string' : !isDeepStrictEqual(b, want.body)) why = 'not the oracle\'s';
+      const why = judge(o, x, g, true);
       if (why && wrong++ < 10) bad(`${x.req}: ${why}: ${g.body.slice(0, 160)}`);
     }
     if (!wrong) ok(`through httpd: ${some.length} requests${every > 1 ? ` (every ${every}th)` : ''}, every answer the oracle's ` +
@@ -204,4 +213,4 @@ if (mode === 'cases') {
   console.error('usage: ce-apitest.mjs cases FILE | write DIR DB | run HOST:PORT DB OUT | http HOST:PORT DB');
   process.exit(2);
 }
-process.exit(fail);
+if (main) process.exit(fail);

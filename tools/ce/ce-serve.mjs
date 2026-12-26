@@ -2,7 +2,7 @@
 // looking at it in a browser (docs/codeengine.md, "The page"): what ce on
 // serves in C4IX, with cedb's answers from ce-oracle.mjs.
 //
-//   node tools/ce/ce-serve.mjs DB [PORT]     (PORT 8080; the page at /ce/)
+//   node tools/ce/ce-serve.mjs DB [PORT]     (PORT 8080, 0 any free one; the page at /ce/)
 //
 // src/c4ix/ce/www at /ce/; /api/ through ceapi, src/c4ix/ce/api.lisp run
 // by the native c4sp (./c4sp) as httpd -A runs it, one request at a time,
@@ -44,7 +44,7 @@ let chain = Promise.resolve();
 const ask = path => (chain = chain.then(() => new Promise(res => { waiting.push(res); api.stdin.write(`GET ${path}\n`); })));
 
 const TYPES = { html: 'text/html', js: 'text/javascript', css: 'text/css' };
-createServer(async (req, res) => {
+const srv = createServer(async (req, res) => {
   const url = req.url;
   if (url === '/api' || url.startsWith('/api/') || url.startsWith('/api?')) {
     const a = await ask(url);
@@ -57,4 +57,4 @@ createServer(async (req, res) => {
   if (!f || !f.startsWith(WWW) || !existsSync(f)) { res.writeHead(404); return res.end('not here\n'); }
   res.writeHead(200, { 'Content-Type': TYPES[f.split('.').pop()] || 'application/octet-stream' });
   res.end(readFileSync(f));
-}).listen(+port, () => console.log(`ce-serve: http://localhost:${port}/ce/ (cedb's answers from ${db}, on ${cedb.port})`));
+}).listen(+port, () => console.log(`ce-serve: http://localhost:${srv.address().port}/ce/ (cedb's answers from ${db}, on ${cedb.port})`));

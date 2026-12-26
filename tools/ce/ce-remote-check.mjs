@@ -123,14 +123,17 @@ let slow = { ms: -1 };
 for (const b of builds) {
   if (!o.live.find(x => x.id === b)) { bad(`build ${b}: not in the store`); continue; }
   const t = Date.now();
-  const { list } = await storeRequests(db, b === newest && only === null ? null : b, o);
+  // an oracle of its own for each build: what one has read and decoded is
+  // let go before the next (four builds of a whole disk filled node's heap)
+  const ob = new Oracle(db);
+  const { list } = await storeRequests(db, b === newest && only === null ? null : b, ob);
   const some = list.filter((_, i) => i % every === 0);
   let wrong = 0, bytes = 0;
   for (const x of some) {
     const g = await get(x.req.slice(4));
     bytes += g.raw.length;
     if (g.ms > slow.ms) slow = { ms: g.ms, req: x.req.slice(4) };
-    const why = g.status === 0 ? g.body : judge(o, x, g, true);
+    const why = g.status === 0 ? g.body : judge(ob, x, g, true);
     if (why && wrong++ < 10) bad(`${x.req.slice(4)}: ${why}: ${g.body.slice(0, 160)}`);
   }
   if (wrong > 10) bad(`build ${b}: ${wrong - 10} more not the oracle's`);

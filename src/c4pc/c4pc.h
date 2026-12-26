@@ -532,9 +532,11 @@ struct machine {
   struct smp *smp;
   int cpu_id, cpu_state;               /* CPU_OFF ... (smp.c) */
   int acc_k;                           /* the accelerators' hold and scratch: the PC processor's it runs on (accel.h) */
+#ifndef C4PC_WSECOND
   word local[64];                      /* the CPU-local window, 64 words from 0x800 */
-#ifdef C4PC_WSECOND
-  word local_pad[64];                  /* (the first copy's 64 words of 8 bytes) */
+#else
+  word local[64] __attribute__((aligned(8)));   /* (where the first copy's 8-byte words have it, */
+  word local_pad[64];                  /* and as long) */
 #endif
   volatile int ipi_pending;
   int ipi_at_trap;                     /* for tests: an IPI only as a trap enters its handler */

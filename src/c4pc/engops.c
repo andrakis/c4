@@ -19,6 +19,22 @@ const struct engops eng_ops = {
   eo_dbg_wacc, eo_dbg_wrange,
 };
 
+/* where this copy lays out what the other copy's code and the devices read
+ * of a machine: c4pcw64.elf's hypervisor holds its two engines' against
+ * each other as it starts (pc/hv.c), and stops if they differ */
+#define OFF(f) (u32)__builtin_offsetof(struct machine, f)
+const u32 eng_layout[] = {
+  (u32)sizeof(struct machine), OFF(u8), OFF(w), OFF(size), OFF(pc), OFF(sp), OFF(bp), OFF(a), OFF(mode),
+  OFF(cycle), OFF(skipped), OFF(trap_handler), OFF(cycle_interval), OFF(sigh), OFF(pending_signal), OFF(tt), OFF(irq_hold),
+  OFF(accel), OFF(tty), OFF(gui), OFF(snd), OFF(heap), OFF(syms), OFF(halted), OFF(status), OFF(img_code), OFF(rx),
+  OFF(sleep_ms), OFF(wall), OFF(cycles_per_ms), OFF(paused_ms), OFF(pit_ms), OFF(drives), OFF(fds), OFF(disk_flags),
+  OFF(tap_on), OFF(swap_pages), OFF(swap_dev), OFF(swap_lk), OFF(blk), OFF(bq), OFF(on_byte), OFF(hv_rd), OFF(hv_id),
+  OFF(net), OFF(mmu), OFF(uwin), OFF(dma_ctx), OFF(dv), OFF(smp), OFF(cpu_id), OFF(acc_k), OFF(local), OFF(ipi_pending),
+  OFF(wait_addr), OFF(cpu_status), OFF(wake_at), OFF(par_ap), OFF(dbgp), OFF(dbg_skip), OFF(dbg_wpw), OFF(dbg_wst),
+  OFF(dbg_howarg), OFF(dbg_ring),
+};
+const u32 eng_layout_n = sizeof eng_layout / sizeof eng_layout[0];
+
 /* a machine's engine where there is one engine: this one (pc/hv.c has the
  * hypervisor's, a guest's by its id) */
 __attribute__((weak)) const struct engops *eng_of(machine *m) { (void)m; return &eng_ops; }

@@ -2788,7 +2788,7 @@ static void x_badsub(char *w, char *end) {
     char *t;
     if (!xerr) {
         t = sh_dup(w, end - w);
-        sh_ep(); ufprintf(STDERR, "syntax error: bad substitution (%s)\n", t ? t : w);
+        sh_ep(); ufprintf(STDERR, "syntax error: bad substitution\n");
         if (t) free(t);
     }
     xerr = 1;
@@ -2838,7 +2838,7 @@ static char *x_substr(char *nm, int n, char *p, char *wend, char *end, int q, ch
         if (ar_err) { x_badsub(w, end); return end; }
     }
     if (off < 0) off = len + off;
-    if (off < 0) off = 0;
+    if (off < 0) return end;
     if (off > len) off = len;
     if (cnt < 0) cnt = len - off + cnt;
     if (cnt < 0) cnt = 0;
@@ -2861,9 +2861,10 @@ static char *x_replace(char *nm, int n, char *p, char *wend, char *end, int q, c
     sh_bad = 0;
     v = x_pval(nm, n);
     if (sh_bad) { x_badsub(w, end); return end; }
-    if (!v) v = "";
-    // the pattern ends at the first / not quoted
+    if (!v || !*v) { return end; }
+    // the pattern ends at the first / not quoted after its first character
     sl = p;
+    if (sl < wend && *sl == '/') ++sl;
     while (sl < wend && *sl != '/') { if (*sl == C_BS && sl + 1 < wend) ++sl; else if (*sl == C_SQ) { ++sl; while (sl < wend && *sl != C_SQ) ++sl; } ++sl; }
     if (!(pat = x_str(p, sl, XF_PAT))) return end;
     pm = x_strmask;
@@ -2982,7 +2983,7 @@ static char *x_brace(char *w, char *e, int q) {
         if (!use) { x_value(v, q); return end; }
         r = x_str(p, wend, q ? XF_INQ : 0);
         name = sh_dup(nm, n);
-        if (!xerr || r) { sh_ep(); ufprintf(STDERR, "%s: %s\n", name, (r && *r) ? r : (set ? "parameter null" : "parameter not set")); }
+        if (!xerr || r) { sh_ep(); ufprintf(STDERR, "%s: %s\n", name, (r && *r) ? r : colon ? "parameter not set or null" : "parameter not set"); }
         free(name);
         if (r) free(r);
         xerr = 1;
@@ -3822,8 +3823,9 @@ static int bi_unset(char **argv, int argc) {
 }
 
 // local NAME[=VALUE]...: NAME as it is now comes back when the function returns
+static int fn_svbase;      // sv_top as the function running began: its locals are above
 static int bi_local(char **argv, int argc) {
-    int k, n, i;
+    int k, n, i, j, again;
     if (!fn_depth) { sh_bep("local"); ufprintf(STDERR, "not in a function\n"); return 1; }
     k = 1;
     while (k < argc) {
@@ -3831,9 +3833,13 @@ static int bi_local(char **argv, int argc) {
         if (!n) n = ustrlen(argv[k]);
         if (!sh_namechar(argv[k][0], 1)) { ufprintf(STDERR, "local: %s: not a name\n", argv[k]); return 1; }
         if ((i = v_find(argv[k], n)) >= 0 && (sh_vfl[i] & V_RO)) { ufprintf(STDERR, "local: %.*s: is read only\n", n, argv[k]); return 1; }
-        if (sv_push(argv[k], n)) return 1;
+        // already this function's local: left as it is (local x; x=1; local x keeps 1)
+        again = 0;
+        j = fn_svbase;
+        while (j < sv_top) { if (ustrlen(sv_name[j]) == n && !ustrcmp_n(sv_name[j], argv[k], n)) again = 1; ++j; }
+        if (!again && sv_push(argv[k], n)) return 1;
         if (argv[k][n] == '=') sh_setvar(argv[k], n, argv[k] + n + 1);
-        else if ((i = v_find(argv[k], n)) >= 0) v_unset(i);
+        else if (!again && (i = v_find(argv[k], n)) >= 0) v_unset(i);
         ++k;
     }
     return 0;
@@ -5297,7 +5303,7 @@ static int sh_assigns(int s, int e, int temp) {
 static int fn_call(int i, char **argv, int n) {
     char **opos, **oblk;
     char *t;
-    int onpos, st, svm;
+    int onpos, st, svm, ofb;
     if (fn_depth >= FN_DEEP || sh_stack_full()) {
         ufprintf(STDERR, "sh: %s: functions called %d deep, more than the shell's stack holds\n", argv[0], fn_depth);
         return 2;
@@ -5308,9 +5314,12 @@ static int fn_call(int i, char **argv, int n) {
     if (pos_set(argv + 1, n - 1)) { pos_blk = oblk; free(t); return 1; }
     ++fn_depth;
     svm = sv_top;
+    ofb = fn_svbase;
+    fn_svbase = sv_top;
     u_nextline = fn_line[i];
     st = sh_unit(t, ustrlen(t), U_CMD, 1);
     fl_ret = 0;
+    fn_svbase = ofb;
     sv_pop(svm);
     --fn_depth;
     if (pos_blk) free(pos_blk);

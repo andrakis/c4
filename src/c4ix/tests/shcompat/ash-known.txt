@@ -41,23 +41,16 @@ ash-redir/redir_expand  < Ok4 < Now with variable refs
 ash-redir/redir_to_bad_fd  < ./redir_to_bad_fd.tests: line 2: 10: Bad file descriptor > ./redir_to_bad_fd.tests: line
 ash-redir/redir_to_bad_fd3  < ./redir_to_bad_fd3.tests: line 2: dup2(3,1): Bad file descriptor > LOST 
 ash-signals/savetrap  < trap -- 'echo Exiting' EXIT < trap -- 'echo WINCH!' WINCH 
-ash-vars/param_expand_alt  < SHELL: line 0: syntax error: bad substitution < SHELL: line 0: syntax error: bad substit
 ash-vars/param_expand_alt2  < Unquoted: H H < Quoted: H 
 ash-vars/param_expand_assign  < SHELL: line 0: syntax error: bad substitution < SHELL: line 0: syntax error: bad substit
 ash-vars/param_expand_bash_substring  < SHELL: line 0: syntax error: bad substitution < SHELL: line 0: syntax error: bad substit
-ash-vars/param_expand_default  < SHELL: line 0: syntax error: bad substitution > SHELL: line 1: syntax error: bad substit
-ash-vars/param_expand_indicate_error  < SHELL: line 0: syntax error: bad substitution > SHELL: line 1: syntax error: bad substit
 ash-vars/readonly0  < Ok:0 > export: -n: not a name 
 ash-vars/readonly1  < Fail:2 
 ash-vars/unset  < ./unset.tests: unset: line 3: -: bad variable name < 2 
 ash-vars/var-expand-tilde-in-parameter-expansion  < :/root > /root:~root 
-ash-vars/var3  < 1 >  
-ash-vars/var6  < SHELL: line 0: syntax error: bad substitution < SHELL: line 0: syntax error: bad substit
-ash-vars/var_bash1b  < -8:    | < -9:    | 
 ash-vars/var_bash3  < 3 a041#c > 3 a\041#c 
 ash-vars/var_bash5  < 4 a\ < 5 a\d 
 ash-vars/var_bash6  < a*z    : a*z < z      : z 
-ash-vars/var_bash_pattern_starting_with_slash  < -dev-ram < /dev-am 
 ash-vars/var_bash_repl_empty_var  <  > w 
 ash-vars/var_serial  < Assignments and a command: c=a > Assignments and a command: c=b 
 ash-vars/var_unbackslash1  < Ok < Ok 

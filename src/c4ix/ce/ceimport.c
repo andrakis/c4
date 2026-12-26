@@ -4,8 +4,8 @@
 // source and tool lines: test-ce-importc imports the 64-bit disk's programs
 // here and on the host and compares the two snapshots file for file.
 //
-//   ceimport --images DIR --db DB --id N [--src TREE] [--skip-games]
-//            [--rev REV] [--made TIME] [--img-g FLAG] [-q]
+//   ceimport --images DIR --db DB --id N [--src TREE] [--skip-games | --games]
+//            [--label TEXT] [--rev REV] [--made TIME] [--img-g FLAG] [-q]
 //   ceimport --gc --db DB      the build directories no manifest line names, removed
 //
 // --images  the images (.c4r .c4s .c4l, searched below DIR)
@@ -13,6 +13,9 @@
 //           root archive holds the repo there)
 // --skip-games  skip, each with a line, images whose maps name games/ or
 //           that are a private game's; without it they are refused
+// --games   import the games too (build.txt: games: yes); a private game's
+//           image is still never stored: skipped, with a line
+// --label   what the build is, for people (build.txt: label: TEXT)
 // --rev, --made, --img-g  what build.txt records ("unknown" if not given;
 //           img_g TREE/.img_g's if there is one)
 //
@@ -58,8 +61,8 @@ static int tnf[12] = { 20, 9, 2, 10, 8, 4, 7, 4, 4, 1, 1, 2 };
 
 static char *me = "ceimport";
 static int NONE, M32;
-static int quiet, skip_games, o_id;
-static char *o_images, *o_db, *o_src, *o_rev, *o_made, *o_imgg;
+static int quiet, skip_games, o_games, o_id;
+static char *o_images, *o_db, *o_src, *o_rev, *o_made, *o_imgg, *o_label;
 static char lockdir[300];
 static int locked;
 
@@ -1075,7 +1078,7 @@ static void remap(int t, int f, int fe, int kind_only) {
 }
 
 static int usage() {
-    ufprintf(STDERR, "usage: ceimport --images DIR --db DB --id N [--src TREE] [--skip-games] [--rev REV] [--made TIME] [--img-g FLAG] [-q]\n");
+    ufprintf(STDERR, "usage: ceimport --images DIR --db DB --id N [--src TREE] [--skip-games | --games] [--label TEXT] [--rev REV] [--made TIME] [--img-g FLAG] [-q]\n");
     ufprintf(STDERR, "       ceimport --gc --db DB\n");
     return 1;
 }
@@ -1093,6 +1096,7 @@ int main(int argc, char **argv) {
     while (k < argc) {
         p = argv[k];
         if (!ustrcmp(p, "--skip-games")) { skip_games = 1; ++k; continue; }
+        if (!ustrcmp(p, "--games")) { o_games = 1; ++k; continue; }
         if (!ustrcmp(p, "-q")) { quiet = 1; ++k; continue; }
         if (!ustrcmp(p, "--gc")) { do_gc = 1; ++k; continue; }
         if (k + 1 >= argc) return usage();
@@ -1103,11 +1107,18 @@ int main(int argc, char **argv) {
         else if (!ustrcmp(p, "--rev")) o_rev = argv[k + 1];
         else if (!ustrcmp(p, "--made")) o_made = argv[k + 1];
         else if (!ustrcmp(p, "--img-g")) o_imgg = argv[k + 1];
+        else if (!ustrcmp(p, "--label")) o_label = argv[k + 1];
         else return usage();
         k = k + 2;
     }
     if (do_gc) { if (!o_db) return usage(); return gc(); }
     if (!o_images || !o_db || o_id < 1) return usage();
+    if (o_games && skip_games) die("--games or --skip-games, not both", 0, 0);
+    if (o_label) {
+        i = 0;
+        while (o_label[i] >= ' ' && o_label[i] <= '~') ++i;
+        if (!i || i > 80 || o_label[i]) die("--label: 1 to 80 printable ASCII characters", 0, 0);
+    }
     if (ustrlen(o_db) > 200 || ustrlen(o_images) > 200 || ustrlen(o_src) > 200) die("a path too long", 0, 0);
     if (!o_imgg) {
         join(path, o_src, ".img_g");
@@ -1149,7 +1160,7 @@ int main(int argc, char **argv) {
         p = ip + ip_at.a[ord[k]];
         ++k;
         if (private_(p)) {
-            if (!skip_games) die(p, ": a private game's image; refused", 0);
+            if (!skip_games && !o_games) die(p, ": a private game's image; refused", 0);
             say("skip ", p, ": a private game"); ++nskip; continue;
         }
         join(path, o_images, p);
@@ -1159,7 +1170,7 @@ int main(int argc, char **argv) {
         if (!sm_ok) { say("skip ", p, ": no source map"); ++nskip; img_free(); smap_free(); free(ib); continue; }
         i = 0;
         while (i < sm_nf) {
-            if (sf_plen[i] >= 6 && !memcmp(ib + sf_poff[i], "games/", 6)) {
+            if (!o_games && sf_plen[i] >= 6 && !memcmp(ib + sf_poff[i], "games/", 6)) {
                 n = sf_plen[i] < 200 ? sf_plen[i] : 200;
                 memcpy(line, ib + sf_poff[i], n); line[n] = 0;
                 if (!skip_games) { ufprintf(STDERR, "%s: %s: its map names %s; games are refused\n", me, p, line); unlock(); exit(1); }
@@ -1315,7 +1326,10 @@ int main(int argc, char **argv) {
     ustrcpy(p, "id: "); p = num(p + 4, o_id); *p++ = '\n';
     *p = 0; ustrcat(p, "rev: "); ustrcat(p, o_rev); ustrcat(p, "\nmade: "); ustrcat(p, o_made);
     ustrcat(p, "\nimg_g: "); ustrcat(p, o_imgg); ustrcat(p, "\nbits: "); ustrcat(p, bits);
-    ustrcat(p, "\nsource: "); ustrcat(p, o_images); ustrcat(p, "\ntool: ceimport 1\nimages: ");
+    ustrcat(p, "\nsource: "); ustrcat(p, o_images); ustrcat(p, "\ntool: ceimport 1\n");
+    if (o_label) { ustrcat(p, "label: "); ustrcat(p, o_label); ustrcat(p, "\n"); }
+    if (o_games) ustrcat(p, "games: yes\n");
+    ustrcat(p, "images: ");
     p = p + ustrlen(p); p = num(p, nimg); *p++ = '\n'; *p = 0;
     join(path, tmp, "build.txt");
     write_file2(path, b, ustrlen(b), 0, 0);

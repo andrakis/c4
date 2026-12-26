@@ -13,8 +13,11 @@
 # In the machine (256 MB, 200 MHz, the MMU): ceimport into /mnt/db as
 # build 1, timed; again (refused: builds are never rewritten); game/
 # (refused: a game); private/ (skipped by name: nothing stored); a stray
-# build directory and --gc. Off, the store is read back with debugfs and
-# compared with W/host file for file.
+# build directory and --gc; with W/hostg (the host's --games import of
+# gamep/: a game and a private game's name), the same with --games into
+# /mnt/gy, the private one skipped, and --games with --skip-games refused.
+# Off, the stores are read back with debugfs and compared with W/host and
+# W/hostg file for file.
 import filecmp, os, re, subprocess, sys, threading, time
 
 RUN, KERNEL, DISK, W, REV, MADE, IMGG = sys.argv[1:8]
@@ -141,6 +144,12 @@ def main():
         out = m.cmd(f'{CI} --images /mnt/private --db /mnt/p --id 1 --skip-games ; ls /mnt/p', 600)
         check(out is not None and 'a private game' in out and 'MANIFEST' not in out, "a private game's image is never stored",
               f'private: {out!r}')
+        if os.path.isdir(os.path.join(W, 'hostg')):
+            out = m.cmd(f'{CI} --images /mnt/gamep --src /mnt/src --db /mnt/gy --id 1 --games --label "bsd games" --rev {REV} --made {MADE} --img-g {IMGG}', 1200)
+            check(out is not None and 'skip c4ix-bloodreg.c4r: a private game' in out and counts(out) == counts(open(os.path.join(W, 'hostg.out'), encoding='latin-1').read()),
+                  f'--games: the game imported, the private one skipped: {counts(out or "")}', f'--games: {(out or "")[-800:]!r}')
+            out = m.cmd(f'{CI} -q --images /mnt/gamep --db /mnt/gb --id 1 --games --skip-games', 300)
+            check(out is not None and 'not both' in out, '--games and --skip-games together: refused', f'both: {out!r}')
         out = m.cmd(f'mkdir /mnt/db/snap/7 ; {CI} --gc --db /mnt/db ; ls /mnt/db/snap ; ls /mnt/db', 300)
         check(out is not None and 'removed /mnt/db/snap/7' in out and re.search(r'^1/?$', out, re.M) and 'LOCK' not in out,
               '--gc: a build directory no manifest line names removed; build 1 kept; no LOCK left', f'gc: {out!r}')
@@ -152,17 +161,26 @@ def main():
     back = os.path.join(W, 'back')
     os.makedirs(back, exist_ok=True)
     subprocess.run(['debugfs', '-R', f'rdump /db {os.path.abspath(back)}', disk], check=True, capture_output=True)
-    a, b = os.path.join(host, 'snap', '1'), os.path.join(back, 'db', 'snap', '1')
+    same(host, os.path.join(back, 'db'), '')
+    if os.path.isdir(os.path.join(W, 'hostg')):
+        subprocess.run(['debugfs', '-R', f'rdump /gy {os.path.abspath(back)}', disk], check=True, capture_output=True)
+        same(os.path.join(W, 'hostg'), os.path.join(back, 'gy'), 'the games build: ')
+
+# the store DB the machine wrote (read back) the host's HOST, file for file
+def same(host, db, what):
+    a, b = os.path.join(host, 'snap', '1'), os.path.join(db, 'snap', '1')
+    if not os.path.isdir(b):
+        check(False, '', f'{what}no {b}'); return
     fa, fb = files(a), files(b)
-    if not check(fa == fb, f'the snapshot: the same {len(fa)} files', f'files: only the host\'s {sorted(set(fa) - set(fb))[:8]}, only the machine\'s {sorted(set(fb) - set(fa))[:8]}'):
+    if not check(fa == fb, f'{what}the snapshot: the same {len(fa)} files', f'{what}files: only the host\'s {sorted(set(fa) - set(fb))[:8]}, only the machine\'s {sorted(set(fb) - set(fa))[:8]}'):
         return
     differ = [f for f in fa if f != 'build.txt' and not filecmp.cmp(os.path.join(a, f), os.path.join(b, f), shallow=False)]
-    check(not differ, f'every file byte for byte the host\'s ({du(a) / 1048576:.0f} MB)', f'{len(differ)} differ: {differ[:12]}')
+    check(not differ, f'{what}every file byte for byte the host\'s ({du(a) / 1048576:.0f} MB)', f'{what}{len(differ)} differ: {differ[:12]}')
     strip = lambda p: [l for l in open(p, encoding='latin-1').read().split('\n') if not re.match(r'^(source|tool): ', l)]
-    check(strip(os.path.join(a, 'build.txt')) == strip(os.path.join(b, 'build.txt')), "build.txt the host's but its source and tool lines",
-          f"build.txt: {open(os.path.join(b, 'build.txt'), encoding='latin-1').read()!r}")
-    check(open(os.path.join(host, 'MANIFEST'), 'rb').read() == open(os.path.join(back, 'db', 'MANIFEST'), 'rb').read(),
-          "MANIFEST the host's", 'MANIFEST differs')
+    check(strip(os.path.join(a, 'build.txt')) == strip(os.path.join(b, 'build.txt')), f"{what}build.txt the host's but its source and tool lines",
+          f"{what}build.txt: {open(os.path.join(b, 'build.txt'), encoding='latin-1').read()!r}")
+    check(open(os.path.join(host, 'MANIFEST'), 'rb').read() == open(os.path.join(db, 'MANIFEST'), 'rb').read(),
+          f"{what}MANIFEST the host's", f'{what}MANIFEST differs')
 
 main()
 sys.exit(fail)

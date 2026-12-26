@@ -4604,14 +4604,16 @@ PHONY += test-c4exporter
 # The code engine (docs/codeengine.md), M1.1: the 64-bit disk's C4IX
 # programs into a CES1 store by the host importer, twice and byte-identical,
 # checked against the format's rules and every image against libjs/c4r.js;
-# games, private games and a rewritten build refused
-test-ce-import: .c4pc/disk64.tar
+# games, private games and a rewritten build refused; --games: a game in
+# (a 32-bit one: c4bb-images), a private game's image still never stored
+test-ce-import: .c4pc/disk64.tar c4bb-images
 	bash tools/ce/test-ce-import.sh
 PHONY += test-ce-import
 # M2.1: ceimport, the importer in C, in 64-bit C4IX on c4pc-host64w: the
 # 64-bit disk's programs imported there and here, the snapshots compared file
-# for file (tools/ce/ce-importc-test.py); its refusals, and --gc
-test-ce-importc: c4pc-host64w .c4pc/disk64.tar
+# for file (tools/ce/ce-importc-test.py); its refusals, and --gc; a game
+# imported with --games there and here, file for file again
+test-ce-importc: c4pc-host64w .c4pc/disk64.tar c4bb-images
 	bash tools/ce/test-ce-importc.sh
 PHONY += test-ce-importc
 # M2.3: the code engine on two machines, 64-bit C4IX on two c4pc-host64w on
@@ -4625,8 +4627,8 @@ PHONY += test-ce-hostnet
 # M2.4: the code engine on c4pc's hypervisor: c4pcw64.elf --hv in QEMU with
 # KVM, two 64-bit guests installed onto disks of their own (c4si -a),
 # db serving web's ceapi, asked through vm forward; both started again
-# (tools/ce/c4pc-ce-test.py)
-test-c4pc-ce: c4pcw64.elf .c4pc/disk64.tar c4ke.c4r c4dos-clock.c4r .c4pc/c4ke64.tar .c4pc/c4dos64.tar
+# (tools/ce/c4pc-ce-test.py). Build 2 of its store is a game (--games)
+test-c4pc-ce: c4pcw64.elf .c4pc/disk64.tar c4ke.c4r c4dos-clock.c4r .c4pc/c4ke64.tar .c4pc/c4dos64.tar c4bb-images
 	bash tools/ce/test-c4pc-ce.sh
 PHONY += test-c4pc-ce
 # M1.2: cedb, the code engine's database server, in 64-bit C4IX on

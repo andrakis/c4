@@ -2,7 +2,8 @@
 // calling beside it (test-c4pc-hvrace.sh; plan-spflush).
 //
 //   hvprobe old N    N calls by the window's registers, a yield between the
-//                    argument's store and CMD (where a preemption can come)
+//                    argument's store and CMD (where a preemption can come),
+//                    it and the neighbour on processor 0
 //   hvprobe rec N    N calls in one store (hvcall.h's record), a yield
 //                    before and after each
 //   hvprobe b        (the neighbour: by the registers, C_STATE of VM 0, for
@@ -35,6 +36,10 @@ int main(int argc, char **argv) {
     n = uatoi(argv[2]);
     av[0] = argv[0]; av[1] = "b"; av[2] = 0;
     if ((pid = spawn(argv[0], 2, av)) < 0) { ufprintf(STDERR, "hvprobe: no neighbour\n"); return 1; }
+    // both on processor 0: the neighbour's calls in the same window as ours
+    // (a VM 0 of one processor has them so anyway)
+    uaffinity(0, 1);
+    uaffinity(pid, 1);
     umsleep(50);
     bad = 0; k = 0;
     while (k < n) {

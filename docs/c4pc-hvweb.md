@@ -93,6 +93,7 @@ port 8080
 password $6$rounds=5000$...
 allow 192.168.1.0/24
 proxy 192.168.1.10
+proxy-only
 origin https://hv.example.home
 ```
 
@@ -100,6 +101,8 @@ origin https://hv.example.home
 - `proxy A.B.C.D`: nginx in front. Its `X-Forwarded-For` (the browser's
   address, for `allow` and the limits) and `X-Forwarded-Proto` (`https`: the
   cookie is `Secure`) are believed; nobody else's are.
+- `proxy-only`, with `proxy`: nobody but the proxy may connect, and `allow`
+  is for the browsers' forwarded addresses alone (see "Behind nginx").
 - `origin URL`: the browser's origin when it comes through the proxy.
 
 `hvweb on` or `hvweb -d` again reads it.
@@ -168,19 +171,29 @@ Each part, and why:
 
 Then, in `/etc/hvweb.conf`:
 
-- `proxy` with nginx's address, as the PC sees it.
-- `origin https://hv.example.home`, the page's own address through nginx.
-  Without it, every POST through nginx is a 403, the login included.
-- `allow` lines that cover nginx **and** the browsers.
+```
+proxy NGINX
+proxy-only
+origin https://hv.example.home
+allow LAN/24
+```
 
-hvweb checks `allow` twice. First, when a connection opens, for the address
-it comes from (nginx's always passes). Then, for each request through the
-proxy, for the browser's address from `X-Forwarded-For`. So `allow` with
-nginx's address alone refuses every browser through it ("not from here").
-The lines that let the browsers in also let those machines reach port 8080
-directly, past nginx: hvweb cannot yet say "only the proxy connects". With no
-`allow` lines at all, anyone may connect.
-nothing else on the LAN reaches the page.
+- `proxy`: nginx's address, as the PC sees it.
+- `proxy-only`: nobody but nginx may connect, so nothing on the LAN reaches
+  port 8080 past it. A machine that connects itself is refused ("not the
+  proxy" in the log), whatever `X-Forwarded-For` it sends.
+- `origin`: the page's own address through nginx. Without it, every POST
+  through nginx is a 403, the login included.
+- `allow`: the browsers that may use the page, by the address nginx forwards.
+  It need not name nginx. With no `allow` lines, any browser nginx lets
+  through may.
+
+Without `proxy-only`, as before it: `allow` is checked twice, when a
+connection opens (nginx's address always passes) and again for the
+browser's forwarded address. Those lines must then cover the browsers, and
+the machines they cover can also reach port 8080 directly, past nginx. A
+machine that connects itself gets nothing from an `X-Forwarded-For` of its
+own: only nginx's are believed.
 
 ## Over SSH instead
 

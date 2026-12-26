@@ -290,7 +290,27 @@ machine's `bits`, and HOST's `words 32 64` says the hypervisor runs both.
 - **The 64-bit engine is unchanged**, to the instruction: every function
   of its modules compiles to the same bytes as before plan-mixedword
   (~/gate/mixedword/objsum.sh, each milestone).
-- **Speed**: see test-c4pc-mixed's measurements (X5, below the test).
+- **Speed** (*measured* 2026-12-26, QEMU with KVM on helios, 4 processors,
+  helios busy with other work, load 4 to 8; each a busy shell loop in a
+  text guest, its k instructions a second from the 30 s reports, two runs
+  each, the old and the new taking turns; ~/gate/mixedword/speed.txt):
+
+  | | before (ae77327b) | c4pcw64.elf with both engines |
+  |---|---|---|
+  | a 64-bit guest, c4pcw64.elf | 133-140M | 128-145M |
+  | a 32-bit guest: c4pc64.elf's (before), c4pcw64.elf's bits=32 | 142-157M | 157-160M |
+  | Doom's demo in a 32-bit C4IX guest, attached, frames a second | 49-50 (load 5); 36-47 (load 7-8) | 47 (load 5); c4pc64.elf's 41-43 (load 7-8) |
+
+  The 64-bit engine is the same code, and its guests run as fast; a
+  32-bit guest of c4pcw64.elf's runs as c4pc64.elf's does. Doom's frames
+  moved with helios's load more than with the build: a closer number wants
+  a quiet machine. The second engine adds 340 KB of code (c4pcw64.elf's
+  text 978 KB -> 1318 KB) and nothing to a machine.
+- **Tested** by `make test-c4pc-mixed` (QEMU/KVM, 3 minutes): b, 64-bit,
+  and a, 32-bit (vm create ... bits=32, the 32-bit systems copied from the
+  disc), up together, INFO's bits 32 and 64; a's disk written and read back
+  after its restart; each pings the other; Doom in a, attached (47 frames
+  a second); and two guests of 2 CPUs at once, one of each word.
 
 ## The systems, and installing the hypervisor
 

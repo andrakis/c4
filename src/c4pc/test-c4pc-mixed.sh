@@ -11,6 +11,10 @@
 #   - a's disk (vm mkdisk): mkfs, a file written and read back, by a
 #   - the switch: a pings b, b pings a
 #   - both stopped, a started again: it answers, its file still there
+#   - a game, 32-bit: Doom's demo in a, attached (the games' accelerators
+#     are the 32-bit engine's): its frames a second from the 30 s reports
+#   - two of 2 CPUs at once, p 32-bit and q 64-bit: both started, both
+#     answer
 # Needs c4pcw64.elf (with the 32-bit engine), c4pc.iso, .c4pc/disk64/c4ix.c4r
 # and .c4pc/disk64.tar (make c4pc.iso), and QEMU with KVM.
 #   QEMU=path    the emulator
@@ -52,7 +56,14 @@ QSER_T=120 QSER_MON=$W/mon.sock python3 src/c4pc/qser.py $W/ser.sock $W/s.txt "e
   "send:vm stop a\\n" "expect:a halted" "send:vm stop b\\n" "expect:b halted" "sleep:2" \
   "send:vm up a\\n" "expect:a: c4ix-sh" "sleep:2" \
   "send:vm send a mount hd0 /mnt\\n" "sleep:2" "send:vm send a cat /mnt/f\\n" "expect:a: kept-by-a" \
-  "send:vm stop a\\n" "expect:a halted" "sleep:1" \
+  "send:vm send a doom\\n" "expect:a: I_InitGraphics: DOOM screen size" "send:vm attach a\\n" "sleep:65" \
+  "mon:sendkey ctrl-alt-home" "sleep:2" "send:vm stop a -f\\n" "expect:a halted" "sleep:1" \
+  "send:vm create p 0 0 c4ix-text cpus=2 bits=32\\n" "expect:vm up p starts it" \
+  "send:vm create q 0 0 c4ix-text cpus=2\\n" "expect:vm up q starts it" \
+  "send:vm up p\\n" "expect:p: c4ix-sh" "send:vm up q\\n" "expect:q: c4ix-sh" "sleep:3" \
+  "send:vm send p cat /proc/cpuinfo\\n" "sleep:2" "send:vm send q cat /proc/cpuinfo\\n" "sleep:2" \
+  "send:vm send p echo p-answers\\n" "expect:p: p-answers" "send:vm send q echo q-answers\\n" "expect:q: q-answers" \
+  "send:vm stop p\\n" "expect:p halted" "send:vm stop q\\n" "expect:q halted" "sleep:1" \
   "send:shutdown\\n" "sleep:30" > $W/qser.out
 st=$?
 kill $q 2> /dev/null; wait $q 2> /dev/null
@@ -73,6 +84,16 @@ has "b answers" "b: b-answers"
 [ "$(grep -ac "a: kept-by-a" $L)" -ge 2 ] && ok "a's disk: written, and read back after a's restart" || bad "a's file ($(grep -ac "a: kept-by-a" $L) times)"
 has "a pinged b" "a: 3 packets transmitted, 3 received, 0% packet loss"
 has "b pinged a" "b: 3 packets transmitted, 3 received, 0% packet loss"
+# Doom in the 32-bit guest, attached: its display's frames a second (hv.c's
+# report: "vmN drew F"), the reports while it was attached
+id=$(sed -n '1,/vm attach a/p' $L | grep -aoE "vm[0-9]+ a: " | tail -1 | grep -oE "[0-9]+")
+f=$(sed -n '/vm attach a/,/attached no\|halted/p' $L | grep -a "frames a second" | grep -oE "vm$id [0-9]+" | grep -oE "[0-9]+$" | sort -n | tail -1)
+[ -n "$f" ] && [ "$f" -ge 10 ] && ok "Doom in the 32-bit guest, attached: $f frames a second" || bad "Doom in the 32-bit guest: frames a second '$f' (10 at least)"
+has "p, 32-bit, of 2 CPUs" "p: c4ix-sh"
+has "q, 64-bit, of 2 CPUs" "q: c4ix-sh"
+has "p answers" "p: p-answers"
+has "q answers" "q: q-answers"
+grep -qaE "vm[0-9]+ p started, [0-9]+ MB" $L && grep -qaE "vm[0-9]+ q started, [0-9]+ MB" $L && ok "p and q started" || bad "p or q did not start"
 grep -aqE "panic|c4ix: task [0-9]+ .*(fault|killing)|did not boot|not 64-bit|not 32-bit" $L && { bad "a panic, a fault or a refusal:"; grep -aE "panic|fault|killing|did not boot|not 64-bit|not 32-bit" $L | head -5; }
 [ $fail = 0 ] && [ -z "${C4_KEEP_SCRATCH:-}" ] && rm -rf "$W"   # passed: its scratch goes (failed, or C4_KEEP_SCRATCH=1: kept, for a look)
 [ $fail = 0 ] && echo "test-c4pc-mixed: passed" || echo "test-c4pc-mixed: FAILED (the serial log: $L)"

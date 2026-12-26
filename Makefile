@@ -4446,14 +4446,17 @@ c4pc.iso: $(wildcard .c4pc/efi/efiboot.img) c4pc.elf c4pc64.elf .c4pc/diskz.tar 
 	else $(GRUB_MKRESCUE) -o $@ .c4pc/iso -volid C4PC; fi
 # UEFI's boot for c4pc.iso (plan-hvweb W10.1, ~/gate/plans/plan-hvweb-w10.md):
 # GRUB's x86_64-efi build as BOOTX64.EFI (pc/grub-efi-early.cfg, which may
-# hold no comments, finds the CD and its grub-efi.cfg) in a FAT image (tools/efiimg.py, no mtools) that the
+# hold no comments, finds the menu: the grub-efi.cfg of the device GRUB was
+# started from, the CD's or, on a disk c4si installed, its partition 1's on the
+# same disk; test-c4pc-efimenu) in a FAT image (tools/efiimg.py, no mtools) that the
 # ISO's second El Torito entry names. A step of its own, wherever GRUB's
 # x86_64-efi modules are (grub-efi-amd64-bin: on helios; on penguin when it
 # has them): the BIOS boot stays GRUB_MKRESCUE's i386-pc, each image of one
-# GRUB. make c4pc-efi, then make c4pc.iso takes it (and builds without it)
+# GRUB. make c4pc-efi, then make c4pc.iso takes it (and builds without it).
+# A change to GRUB_EFI_MODS alone does not remake it: rm -r .c4pc/efi first
 GRUB_EFI_DIR ?= /usr/lib/grub/x86_64-efi
 GRUB_EFI_MKIMAGE ?= grub-mkimage
-GRUB_EFI_MODS := part_gpt part_msdos iso9660 fat ext2 normal configfile multiboot2 serial terminal all_video efi_gop gfxterm echo test search search_fs_file
+GRUB_EFI_MODS := part_gpt part_msdos iso9660 fat ext2 normal configfile multiboot2 serial terminal all_video efi_gop gfxterm echo test search search_fs_file regexp
 .c4pc/efi/efiboot.img: $(C4PC_SRC)/pc/grub-efi-early.cfg tools/efiimg.py
 	@if [ ! -f $(GRUB_EFI_DIR)/kernel.img ]; then echo "c4pc-efi: no GRUB x86_64-efi modules in $(GRUB_EFI_DIR) (the package grub-efi-amd64-bin, or GRUB_EFI_DIR=): make it where they are (helios)"; exit 1; fi
 	mkdir -p .c4pc/efi
@@ -5054,6 +5057,14 @@ PHONY += test-c4pc-isoboot
 c4pc-menu-%.iso: c4pc.iso tools/isomenu.sh
 	bash tools/isomenu.sh c4pc.iso $@ "$(subst .,>,$*)"
 # ... and booted so by UEFI, no key sent: the NAT entry's checks
+# which menu the UEFI GRUB takes with the boot disc and a C4IX disk both
+# there (test-c4pc-efimenu.sh): a small CD and a disk laid out as c4si lays one
+# out, with .c4pc/efi's image, in QEMU with OVMF: the CD first takes the CD's
+# menu (before, the disk's: a machine with C4IX on its disk could not boot the
+# disc to reinstall), the disk first the disk's, each alone its own
+test-c4pc-efimenu:
+	bash $(C4PC_SRC)/test-c4pc-efimenu.sh
+PHONY += test-c4pc-efimenu
 test-c4pc-menudef: c4pc-menu-1.0.iso
 	bash $(C4PC_SRC)/test-c4pc-uefi.sh menu
 PHONY += test-c4pc-menudef

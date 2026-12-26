@@ -1236,7 +1236,14 @@ static int net_check() {
 
 // do the source's packages (the boot disc's, the repository's) have every
 // component? Then bypkg, and each one's size from them. 0, or (from the
-// repository) 1 and net_why where it cannot be used
+// repository) 1 and net_why where it cannot be used. A component that is
+// not required, whose package the source has not (make: pkgs/make.txt
+// publish: no, so neither the CD nor the public repository has make-32),
+// is left out -- not offered, not installed, one line on stderr -- and
+// the rest still goes in from the packages. Before 2026-12-27 it made a
+// CD install copy the whole system instead (records of base alone, at
+// version 0, none of the kernel: pkg upgrade then had no kernel-32 to
+// upgrade) and a repository unusable
 static int use_packages() {
     int c, k;
     bypkg = 0;
@@ -1245,6 +1252,10 @@ static int use_packages() {
     if (!load_index()) { if (a_src != SRC_CD) { ustrcpy(net_why, "the repository's INDEX could not be read"); return 1; } return 0; }
     c = 0;
     while (c < ncomp) {
+        if (!is_yes(c_hidden[c]) && c_package[c][0] && pkg_of(c_package[c]) < 0 && c != cbase && !is_yes(c_required[c])) {
+            ufprintf(STDERR, "c4si: %s: %s is not among the packages here, so it is left out\n", c_name[c], c_package[c]);
+            c_hidden[c] = "yes"; c_sel[c] = 0;
+        }
         if (!is_yes(c_hidden[c]) && (!c_package[c][0] || pkg_of(c_package[c]) < 0)) {
             if (a_src == SRC_CD) return 0;
             ustrcpy(net_why, "the repository has no package for the component ");

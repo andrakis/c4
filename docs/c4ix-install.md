@@ -234,6 +234,17 @@ answers:
 | The internet repository | `net` | every one from the repository, which must then have one for each component chosen |
 | (none); in a guest, This system, copied | `copy` | no packages: every file copied from the running system (`c4si --copy`; a hypervisor guest with no CD, unless it chose the repository) |
 
+A component the packages there have none of is left out: it is not
+offered and not installed, and c4si says so on stderr (`c4si: make:
+make-32 is not among the packages here, so it is left out`), the rest
+coming from the packages as ever. `make` is one: its package is not
+published (`pkgs/make.txt`), so neither the CD nor the public repository
+has it. Only base, and a component the list says is required, stop the
+install where they have no package: from the CD it is then copied, from
+the repository refused. (Until 2026-12-27 any such component made a CD
+install copy the whole system, with records of base alone and none of the
+kernel, and a repository unusable.)
+
 The internet repository is `https://pkgs.jaithe.dev/` unless `repo=`
 (setup's `-r`) says another; `ca=` (`-c`) is a file of CA certificates the
 repository's must lead to, for a LAN repository with a CA of its own.

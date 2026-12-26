@@ -710,19 +710,67 @@ static char *v_get(char *name, int n) {
     return sh_vars[i] + n + 1;
 }
 
+// ---- what ( ... ) and $(...) change, and put back ----
+//
+// A subshell that runs in this shell changes the shell's own variables
+// and functions; at its end they must be as they were. Until 2026-12-26
+// sv_snapshot copied all of them on the way in (some 340 ms at 20 MHz with
+// a configure script's 800 variables: ash's fork is 70), and copied them
+// back. Now it only notes where the journal is: the first change in it to
+// each variable or function (sj_var, sj_fn) puts how it was there, and
+// sv_restore undoes the journal back to its mark. Each open snapshot has a
+// serial (sj_ser); a variable's stamp (sh_vjs) says the serial it was last
+// noted for, so a loop that sets one a thousand times notes it once.
+static int sj_ser, sj_next;
+static int *sh_vjs;
+static char **sj_name;
+static char **sj_old;      // "NAME=VALUE" (a function: its text), 0 if there was none
+static int *sj_flg;        // its flags (a function: its line)
+static int *sj_kind;       // 0 a variable, 1 a function
+static int sj_n, sj_cap;
+
+static int sj_room() {
+    char **a, **b;
+    int *f, *k, c, i;
+    if (sj_n < sj_cap) return 0;
+    c = sj_cap ? sj_cap * 2 : 64;
+    a = (char **)ualloc(c * sizeof(char *));
+    b = (char **)ualloc(c * sizeof(char *));
+    f = (int *)ualloc(c * sizeof(int));
+    k = (int *)ualloc(c * sizeof(int));
+    if (!a || !b || !f || !k) { if (a) free(a); if (b) free(b); if (f) free(f); if (k) free(k); return 0 - 1; }
+    i = 0;
+    while (i < sj_n) { a[i] = sj_name[i]; b[i] = sj_old[i]; f[i] = sj_flg[i]; k[i] = sj_kind[i]; ++i; }
+    if (sj_cap) { free(sj_name); free(sj_old); free(sj_flg); free(sj_kind); }
+    sj_name = a; sj_old = b; sj_flg = f; sj_kind = k; sj_cap = c;
+    return 0;
+}
+
+// variable NAME (N), at I (-1: there is none), about to change in an open snapshot
+static void sj_var(char *name, int n, int i) {
+    if (!sj_ser || (i >= 0 && sh_vjs[i] == sj_ser) || sj_room() < 0) return;
+    sj_kind[sj_n] = 0;
+    sj_name[sj_n] = sh_dup(name, n);
+    sj_old[sj_n] = i >= 0 ? sh_dup(sh_vars[i], ustrlen(sh_vars[i])) : 0;
+    sj_flg[sj_n] = i >= 0 ? sh_vfl[i] : 0;
+    ++sj_n;
+    if (i >= 0) sh_vjs[i] = sj_ser;
+}
+
 static int v_room() {
     char **a;
-    int *f;
+    int *f, *j;
     int c, i;
     if (nvars < vcap) return 0;
     c = vcap ? vcap * 2 : 64;
     a = (char **)ualloc(c * sizeof(char *));
     f = ualloc(c * sizeof(int));
-    if (!a || !f) { if (a) free(a); if (f) free(f); return 0 - 1; }
+    j = ualloc(c * sizeof(int));
+    if (!a || !f || !j) { if (a) free(a); if (f) free(f); if (j) free(j); return 0 - 1; }
     i = 0;
-    while (i < nvars) { a[i] = sh_vars[i]; f[i] = sh_vfl[i]; ++i; }
-    if (sh_vars) { free(sh_vars); free(sh_vfl); }
-    sh_vars = a; sh_vfl = f; vcap = c;
+    while (i < nvars) { a[i] = sh_vars[i]; f[i] = sh_vfl[i]; j[i] = sh_vjs[i]; ++i; }
+    if (sh_vars) { free(sh_vars); free(sh_vfl); free(sh_vjs); }
+    sh_vars = a; sh_vfl = f; sh_vjs = j; vcap = c;
     return 0;
 }
 
@@ -743,6 +791,7 @@ static int sh_setvar(char *name, int n, char *value) {
     s[n] = '=';
     ustrcpy(s + n + 1, value);
     if ((i = v_find(name, n)) >= 0) {
+        sj_var(name, n, i);
         free(sh_vars[i]);
         sh_vars[i] = s;
         if (opt_a) sh_vfl[i] = sh_vfl[i] | V_EXPORT;
@@ -750,19 +799,36 @@ static int sh_setvar(char *name, int n, char *value) {
         return 0;
     }
     if (v_room() < 0) { ufprintf(STDERR, "sh: no memory for a variable\n"); free(s); return 1; }
+    sj_var(name, n, 0 - 1);
     sh_vars[nvars] = s;
     sh_vfl[nvars] = opt_a ? V_EXPORT : 0;
+    sh_vjs[nvars] = sj_ser;
     if (opt_a) env_dirty = 1;
     ++nvars;
     return 0;
 }
 
 static void v_unset(int i) {
+    int n;
+    n = 0;
+    while (sh_vars[i][n] != '=') ++n;
+    sj_var(sh_vars[i], n, i);
     if (sh_vfl[i] & V_EXPORT) env_dirty = 1;
     free(sh_vars[i]);
     --nvars;
     sh_vars[i] = sh_vars[nvars];
     sh_vfl[i] = sh_vfl[nvars];
+    sh_vjs[i] = sh_vjs[nvars];
+}
+
+// variable I's flags F, noted first
+static void v_flags(int i, int f) {
+    int n;
+    n = 0;
+    while (sh_vars[i][n] != '=') ++n;
+    sj_var(sh_vars[i], n, i);
+    sh_vfl[i] = f;
+    env_dirty = 1;
 }
 
 // what execve gave: this shell's exported variables. PATH: a script's
@@ -934,7 +1000,7 @@ static void sv_back(int k) {
         v_force = 1;
         sh_setvar(nm, n, sv_old[k] + n + 1);
         v_force = 0;
-        if ((i = v_find(nm, n)) >= 0) { sh_vfl[i] = sv_flg[k]; env_dirty = 1; }
+        if ((i = v_find(nm, n)) >= 0) v_flags(i, sv_flg[k]);
         free(sv_old[k]);
     }
     else if ((i = v_find(nm, n)) >= 0) v_unset(i);
@@ -970,6 +1036,15 @@ static int sh_curline();
 static int fn_depth;
 static int dot_depth;
 
+static void sj_fn(int i, char *name) {
+    if (!sj_ser || sj_room() < 0) return;
+    sj_kind[sj_n] = 1;
+    sj_name[sj_n] = sh_dup(name, ustrlen(name));
+    sj_old[sj_n] = i >= 0 ? sh_dup(fn_text[i], ustrlen(fn_text[i])) : 0;
+    sj_flg[sj_n] = i >= 0 ? fn_line[i] : 0;
+    ++sj_n;
+}
+
 static int fn_find(char *name) {
     int i;
     i = 0;
@@ -1000,9 +1075,10 @@ static int fn_define(char *name, int o1, int o2) {
     char *t, *nm;
     int i;
     if (!(t = sh_dup(usrc + o1, o2 - o1))) { ufprintf(STDERR, "sh: no memory for function %s\n", name); return 1; }
-    if ((i = fn_find(name)) >= 0) { free(fn_text[i]); fn_text[i] = t; fn_line[i] = sh_lineat(o1); return 0; }
+    if ((i = fn_find(name)) >= 0) { sj_fn(i, name); free(fn_text[i]); fn_text[i] = t; fn_line[i] = sh_lineat(o1); return 0; }
     if (nfns >= fn_cap && fn_grow() < 0) { ufprintf(STDERR, "sh: no memory for function %s\n", name); free(t); return 1; }
     if (!(nm = sh_dup(name, ustrlen(name)))) { free(t); return 1; }
+    sj_fn(0 - 1, name);
     fn_name[nfns] = nm;
     fn_text[nfns] = t;
     fn_line[nfns] = sh_lineat(o1);
@@ -1011,6 +1087,7 @@ static int fn_define(char *name, int o1, int o2) {
 }
 
 static void fn_unset(int i) {
+    sj_fn(i, fn_name[i]);
     free(fn_name[i]);
     free(fn_text[i]);
     --nfns;
@@ -1059,36 +1136,58 @@ static int pos_set(char **argv, int n) {
 // variables, functions, $1 ..., options and directory is put back after,
 // as a forked subshell would have left them alone.
 enum { SN_N = 16 };
+// the journal undone back to MARK: each variable and function as it was
+static void sj_undo(int mark) {
+    char *v;
+    int i, n, k;
+    while (sj_n > mark) {
+        --sj_n;
+        v = sj_old[sj_n];
+        n = ustrlen(sj_name[sj_n]);
+        if (sj_kind[sj_n] == 0) {
+            i = v_find(sj_name[sj_n], n);
+            if (!v) { if (i >= 0) { k = sj_ser; sj_ser = 0; v_unset(i); sj_ser = k; } }
+            else {
+                if (i < 0) {
+                    if (v_room() == 0) { sh_vars[nvars] = v; sh_vfl[nvars] = sj_flg[sj_n]; sh_vjs[nvars] = 0; ++nvars; v = 0; }
+                }
+                else { free(sh_vars[i]); sh_vars[i] = v; sh_vfl[i] = sj_flg[sj_n]; sh_vjs[i] = 0; v = 0; }
+                if (v) free(v);
+            }
+            if (n == 4 && !ustrcmp(sj_name[sj_n], "PATH")) hs_clear();
+        }
+        else {
+            i = fn_find(sj_name[sj_n]);
+            if (!v) {
+                if (i >= 0) { free(fn_name[i]); free(fn_text[i]); --nfns; fn_name[i] = fn_name[nfns]; fn_text[i] = fn_text[nfns]; fn_line[i] = fn_line[nfns]; }
+            }
+            else if (i >= 0) { free(fn_text[i]); fn_text[i] = v; fn_line[i] = sj_flg[sj_n]; }
+            else if (nfns < fn_cap || fn_grow() == 0) { fn_name[nfns] = sj_name[sj_n]; sj_name[sj_n] = 0; fn_text[nfns] = v; fn_line[nfns] = sj_flg[sj_n]; ++nfns; }
+            else free(v);
+        }
+        if (sj_name[sj_n]) free(sj_name[sj_n]);
+    }
+    env_dirty = 1;
+}
+
+// What a subshell run in this shell (( ... ), $(...)) will put back: the
+// journal's mark, $1..., the directory, the options, exit's state, the
+// locals' stack. 0 if there was not the memory.
 static int *sv_snapshot() {
     int *b;
-    char **a, **fn, **ft;
-    int *f, *fl;
     char *cwd;
-    int i;
     if (!(b = ualloc(SN_N * sizeof(int)))) return 0;
-    a = (char **)ualloc((nvars + 1) * sizeof(char *));
-    f = ualloc((nvars + 1) * sizeof(int));
-    fn = (char **)ualloc((nfns + 1) * sizeof(char *));
-    ft = (char **)ualloc((nfns + 1) * sizeof(char *));
-    fl = (int *)ualloc((nfns + 1) * sizeof(int));
-    cwd = (char *)ualloc(PATHW);
-    if (!a || !f || !fn || !ft || !fl || !cwd) {
-        if (a) free(a); if (f) free(f); if (fn) free(fn); if (ft) free(ft); if (fl) free(fl); if (cwd) free(cwd);
-        free(b);
-        return 0;
-    }
-    i = 0;
-    while (i < nvars) { a[i] = sh_dup(sh_vars[i], ustrlen(sh_vars[i])); f[i] = sh_vfl[i]; ++i; }
-    i = 0;
-    while (i < nfns) { fn[i] = sh_dup(fn_name[i], ustrlen(fn_name[i])); ft[i] = sh_dup(fn_text[i], ustrlen(fn_text[i])); fl[i] = fn_line[i]; ++i; }
+    if (!(cwd = (char *)ualloc(PATHW))) { free(b); return 0; }
     if (ugetcwd(cwd, PATHW) <= 0) cwd[0] = 0;
-    b[0] = nvars; b[1] = (int)a; b[2] = (int)f;
-    b[3] = nfns; b[4] = (int)fn; b[5] = (int)ft;
+    b[0] = sj_n; b[3] = sj_ser;
+    ++sj_next;
+    sj_ser = sj_next;
+    b[1] = 0; b[2] = 0; b[4] = 0; b[5] = 0;
     b[6] = (int)sh_pos; b[7] = sh_npos; b[8] = (int)pos_blk;
     b[9] = (int)cwd;
     b[10] = opt_e + 2 * opt_x + 4 * opt_u + 8 * opt_f + 16 * opt_n + 32 * opt_v + 64 * opt_C + 128 * opt_a + 256 * opt_pf;
     b[11] = sh_exiting; b[12] = sh_status;
-    b[13] = sv_top; b[14] = (int)fl; b[15] = 0;
+    b[13] = sv_top; b[14] = 0; b[15] = 0;
     // $1 ... the subshell's own, to change as it likes
     pos_blk = 0;
     if (sh_npos) pos_set(sh_pos, sh_npos);
@@ -1096,28 +1195,10 @@ static int *sv_snapshot() {
 }
 
 static void sv_restore(int *b) {
-    char **a, **fn, **ft;
-    int *f, *fl;
-    int i;
     if (!b) return;
     sv_pop(b[13]);
-    i = 0;
-    while (i < nvars) { free(sh_vars[i]); ++i; }
-    nvars = 0;
-    a = (char **)b[1]; f = (int *)b[2];
-    i = 0;
-    while (i < b[0]) {
-        if (a[i] && v_room() == 0) { sh_vars[nvars] = a[i]; sh_vfl[nvars] = f[i]; ++nvars; }
-        ++i;
-    }
-    free(a); free(f);
-    i = 0;
-    while (i < nfns) { free(fn_name[i]); free(fn_text[i]); ++i; }
-    fn = (char **)b[4]; ft = (char **)b[5]; fl = (int *)b[14];
-    nfns = 0;
-    i = 0;
-    while (i < b[3]) { if (fn[i] && ft[i]) { fn_name[nfns] = fn[i]; fn_text[nfns] = ft[i]; fn_line[nfns] = fl[i]; ++nfns; } ++i; }
-    free(fn); free(ft); free(fl);
+    sj_undo(b[0]);
+    sj_ser = b[3];
     if (pos_blk) free(pos_blk);
     sh_pos = (char **)b[6]; sh_npos = b[7]; pos_blk = (char **)b[8];
     if (((char *)b[9])[0]) uchdir((char *)b[9]);
@@ -1125,7 +1206,6 @@ static void sv_restore(int *b) {
     opt_e = b[10] & 1; opt_x = (b[10] >> 1) & 1; opt_u = (b[10] >> 2) & 1; opt_f = (b[10] >> 3) & 1;
     opt_n = (b[10] >> 4) & 1; opt_v = (b[10] >> 5) & 1; opt_C = (b[10] >> 6) & 1; opt_a = (b[10] >> 7) & 1; opt_pf = (b[10] >> 8) & 1;
     sh_exiting = b[11]; sh_status = b[12];
-    env_dirty = 1;
     free(b);
 }
 
@@ -3710,7 +3790,7 @@ static int bi_export(char **argv, int argc) {
         if (n) sh_setvar(argv[k], n, argv[k] + n + 1);
         else n = ustrlen(argv[k]);
         if (!n || (!sh_assign(argv[k]) && !sh_isname(argv[k]))) { ufprintf(STDERR, "export: %s: not a name\n", argv[k]); bad = 1; }
-        else if ((i = v_find(argv[k], n)) >= 0) { sh_vfl[i] = sh_vfl[i] | V_EXPORT; env_dirty = 1; }
+        else if ((i = v_find(argv[k], n)) >= 0) v_flags(i, sh_vfl[i] | V_EXPORT);
         ++k;
     }
     return bad;
@@ -4598,7 +4678,7 @@ static int bi_readonly(char **argv, int argc) {
         if (!n) n = ustrlen(argv[k]);
         if (argv[k][n] == '=') { if (sh_setvar(argv[k], n, argv[k] + n + 1)) { st = 1; ++k; continue; } }
         else if (v_find(argv[k], n) < 0) sh_setvar(argv[k], n, "");
-        if ((i = v_find(argv[k], n)) >= 0) sh_vfl[i] = sh_vfl[i] | V_RO;
+        if ((i = v_find(argv[k], n)) >= 0) v_flags(i, sh_vfl[i] | V_RO);
         ++k;
     }
     return st;

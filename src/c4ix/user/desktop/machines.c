@@ -53,6 +53,7 @@
 // `vm create` -- runs as `vm`, in the background or in a Terminal.
 
 #include "desktop.h"
+#include "hvcall.h"
 #include "wkgui.h"                 // GUI_CAPS, GUI_EV_*: the view of a machine
 // cpustat.c's code is taskmgr.c's (or the shared library's): its declarations alone here
 #ifdef C4IX_SHARED
@@ -229,11 +230,8 @@ static char *f_label[N_F] = { "Memory (MB)", "CPUs", "MMU (memory protection)", 
 static char *c_label[N_CF] = { "Name", "System", "ISO file", "Memory (MB)", "CPUs", "Hard disk image (MB, 0: none)",
                                "Swap image (MB, 0: none)", "Start at boot" };
 
-static int hv(int c, int a0, int a1, int a2, int a3) {
-    *(int *)R_A0 = a0; *(int *)R_A1 = a1; *(int *)R_A2 = a2; *(int *)R_A3 = a3;
-    *(int *)R_CMD = c;
-    return *(int *)R_RES;
-}
+// in one store (hvcall.h: nothing comes between, plan-spflush)
+static int hv(int c, int a0, int a1, int a2, int a3) { return hv_call(c, a0, a1, a2, a3); }
 
 static int same(char *a, char *b) { while (*a && *a == *b) { ++a; ++b; } return *a == *b; }
 static char *fv(struct machines *t, int k) { return t->fv + k * 128; }

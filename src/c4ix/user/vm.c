@@ -148,6 +148,7 @@
 // starts the guest on them -- nothing is copied out of this machine.
 
 #include "c4ix_user.h"
+#include "hvcall.h"
 
 enum { R_ID = 0x560, R_A0 = 0x564, R_A1 = 0x568, R_A2 = 0x56c, R_A3 = 0x570, R_CMD = 0x574, R_RES = 0x578, R_COUNT = 0x57c };
 enum { C_NAME = 1, C_MB = 2, C_ARGS = 3, C_NEW = 4, C_START = 5, C_STOP = 6, C_ATTACH = 7, C_DETACH = 8,
@@ -217,11 +218,8 @@ static int or1k_map(int id, char *set);
 static int has_text(char *s, char *t) { int n; n = ustrlen(t); while (*s) { if (!ustrncmp(s, t, n)) return 1; ++s; } return 0; }
 static int is_image(char *name);
 
-static int hv(int c, int a0, int a1, int a2, int a3) {
-    *(int *)R_A0 = a0; *(int *)R_A1 = a1; *(int *)R_A2 = a2; *(int *)R_A3 = a3;
-    *(int *)R_CMD = c;
-    return *(int *)R_RES;
-}
+// in one store (hvcall.h: nothing comes between, plan-spflush)
+static int hv(int c, int a0, int a1, int a2, int a3) { return hv_call(c, a0, a1, a2, a3); }
 static int there() { return (__c4_info() & C4I_HV) != 0; }
 // HOST's line KEY (what the hypervisor says of its host): its value, or 0
 static char host_val[64];
@@ -460,6 +458,7 @@ static int sparse_ok() { return there() && hv(C_SPARSE, 0, 0, 0, 0) == 0 - 2; }
 // image's blocks, SPB sectors each. How many served, or -1: no such disk
 enum { SP_EXT = 1024 };                 // an MB's blocks at most (1 KB blocks), so its extents
 static int sp_t[4 * SP_EXT];
+static int sp_why;                      // the call sp_serve was told -2 by ("not your disk")
 static int sp_serve(int id, int fd, int nb, int spb, int unit, int gen) {
     int mb, bpm, lbn, k, b, r, run, ne, n, out[3], pk[2];
     n = 0;
@@ -472,7 +471,7 @@ static int sp_serve(int id, int fd, int nb, int spb, int unit, int gen) {
         r = pk[0] % spb || pk[1] % spb ? 0 - 1 : ksys(SYS_FPUNCH, fd, pk[0] / spb, pk[1] / spb);
         hv(C_PUNCH_DONE, id, pk[0], r, 0);
     }
-    if (r == 0 - 2) return 0 - 1;
+    if (r == 0 - 2) { sp_why = C_PUNCH_ASK; return 0 - 1; }
     bpm = unit / spb;                      // the hypervisor's piece (C_SPARSE), in VM 0's blocks
     if (bpm < 1) bpm = 1;
     while ((mb = hv(C_ALLOC_ASK, id, gen, 0, 0)) >= 0) {
@@ -498,7 +497,8 @@ static int sp_serve(int id, int fd, int nb, int spb, int unit, int gen) {
     }
     // the blocks' map on the disk once the hypervisor has written them
     if (n) ksys(SYS_SYNC, 0, 0, 0);
-    return mb == 0 - 2 ? 0 - 1 : n;
+    if (mb == 0 - 2) { sp_why = C_ALLOC_ASK; return 0 - 1; }
+    return n;
 }
 // IMAGE's block count and size in sectors (*NB, *SPB) on FD: 0, or -1
 static int sp_geom(int fd, char *image, int *nb, int *spb) {
@@ -543,16 +543,32 @@ static int sp_stop(int id, char *name, char *image) {
 // for people): it serves ID's asks every 10 ms while the machine is NAME's
 // and runs, is paused, or holds MBs, and ends 10 s after it does none
 static int sparse_helper(int id, char *name, char *image) {
-    int fd, nb, spb, r, st, unit, gen, down, waited;
+    int fd, nb, spb, r, st, unit, gen, down, waited, k, odd;
     if ((fd = uopen(image, O_RDWR)) < 0 || sp_geom(fd, image, &nb, &spb) < 0) { ufprintf(STDERR, "vm: sparse: %s cannot be opened\n", image); return 1; }
     if ((unit = hv(C_SPARSE, id, 0, 0, 0)) < 1) unit = 2048;
     gen = hv(C_SPGEN, id, 0, 0, 0);       // this disk's: another's later in the slot is told no
     ksys(SYS_HALTHOLD, 1, 0, 0);          // VM 0's shutdown waits for this (2 minutes at most)
-    down = 0; waited = 0;
+    down = 0; waited = 0; odd = 0;
     // while the machine has this disk: halted too, as vm start (or
     // Machines) may start it again with no vm up
     while (1) {
-        if ((r = sp_serve(id, fd, nb, spb, unit, gen)) < 0) break;
+        // told "not your disk" (-2): asked again, ten times over a second,
+        // before this ends -- a call can be told what was another's (an
+        // older hypervisor's registers, plan-spflush), and a helper gone
+        // leaves its machine waiting for good. Gone only if the disk is
+        if ((r = sp_serve(id, fd, nb, spb, unit, gen)) < 0) {
+            k = 0;
+            while (k < 10 && hv(C_SPGEN, id, 0, 0, 0) == gen) { umsleep(100); ++k; }
+            if (k == 10) {
+                if (++odd <= 3) ufprintf(STDERR, "vm sparse %d %s: call %d answered -2 (not this disk), but its disk is still gen %d: going on\n", id, name, sp_why, gen);
+                continue;
+            }
+            ufprintf(STDERR, "vm sparse %d %s: ends: call %d answered -2, and the machine's disk is now gen %d, not this helper's %d\n",
+                     id, name, sp_why, hv(C_SPGEN, id, 0, 0, 0), gen);
+            uclose(fd);
+            ksys(SYS_SYNC, 0, 0, 0);
+            return 3;                     // (not 0: the kernel's log says a helper ended so)
+        }
         if (r > 0) continue;
         st = hv(C_STATE, id, 0, 0, 0);
         // VM 0 shutting down: its machine stopped, as by its power button,

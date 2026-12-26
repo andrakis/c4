@@ -276,7 +276,8 @@ struct xmap { u32 n, sectors; u32 *e;                 /* e: 4 words an extent */
   u32 tspb; struct sppunch *pq; int npq;              /* discards (above): VM 0's sectors a block, the punches */
   unsigned long long trimmed;                         /* sectors cut out of the map by discards */
   u32 ndisc, nfreed, nzeroed;                         /* discards, held pieces they freed, and zeroed part of */
-  volatile i64 asked_at; };                           /* when VM 0's helper last asked (C_ALLOC_ASK, C_PUNCH_ASK): it polls every 10 ms */
+  volatile i64 asked_at;                              /* when VM 0's helper last asked (C_ALLOC_ASK, C_PUNCH_ASK): it polls every 10 ms */
+  int silent; };                                      /* its silence said (sp_silent) */
 static struct xmap *sp_map(int id);
 static struct xmap *xmap_new(u32 table, u32 n, u32 sectors) {
   if (n > (1u << 20) || (!n && !sectors)) return 0;   /* none: a sparse image not yet written */
@@ -1428,7 +1429,7 @@ static i32 sp_call(i32 c, i32 *a) {
   vm *v = &vms[a[0]];
   /* A0's disk is sparse: its holes' writes held (VM 0's vm, at vm up) */
   /* ... its piece's sectors (vm's helper asks VM 0's file for that many at a time) */
-  if (c == C_SPARSE) { if (!x->pend) x->pend = xmalloc(SP_HARD * sizeof *x->pend); return SP_SECT; }
+  if (c == C_SPARSE) { if (!x->pend) x->pend = xmalloc(SP_HARD * sizeof *x->pend); if (!x->asked_at) x->asked_at = plat_now_ms(); return SP_SECT; }
   if (c == C_SPHELD) return x->held + x->npq;     /* (its punches too: vm drains them as well) */
   if (c == C_SPGEN) return (i32)x->gen;
   /* its pieces left asked (a helper gone mid-piece) or full (VM 0's disk
@@ -1619,12 +1620,16 @@ static int answer_buf(i32 c, const i32 *a, int me, u32 *addr, u32 *len) {
   *addr = at; *len = n;
   return n > 0;
 }
-static i32 command(machine *m, i32 c) {
+/* command C with ARGS (four words): the window's own (A0-A3), or a call
+ * record's (hv_record) */
+static i32 command_a(machine *m, i32 c, const i32 *args);
+static i32 command(machine *m, i32 c) { return command_a(m, c, win(m)); }
+static i32 command_a(machine *m, i32 c, const i32 *args) {
   int me = vm_of(m);
   cm = m;
   vm *v = &vms[me]; (void)v;
   i32 *a = win_args;
-  memcpy(a, win(m), sizeof win_args);
+  memcpy(a, args, sizeof win_args);
   /* its answer's pages first: a fault now, not after it acted (answer_buf);
    * a buffer that is not memory at all (a plain machine's, past its end:
    * the probe refuses it) is -1, and the command not done */
@@ -2254,6 +2259,41 @@ static i32 hv_rd(machine *m, u32 a) {
   }
   return 0;
 }
+/* ---- a call in one store (plan-spflush) ----
+ * A command by the window's registers is five stores and a load (A0-A3,
+ * CMD, RES), each a store of its own: a task preempted among them -- every
+ * 0.2 ms on C4IX -- may find another task's call between them on its
+ * processor, or go on on another processor, whose window has another's
+ * arguments, and its command then runs with arguments it never gave (vm's
+ * sparse helper told "not your disk", and gone). So CMD may instead be
+ * given a call record's address, as 0x80000000 | ADDR >> 2: six of the
+ * asker's words { command, A0, A1, A2, A3, result } at ADDR, read here,
+ * the command run with them, its answer put in the record's last word. One
+ * store: nothing comes between. The record is read, and its last word
+ * looked at for writing, before the command acts: a page not there yet is
+ * the task's fault then and the store is run again, and the command once.
+ * The window's A0-A3 and RES are not touched (a task that uses them may be
+ * halfway through). An older c4pc runs no command for such a CMD (-1 in
+ * RES) and writes no answer: callers try a record first (hvcall.h) */
+/* (the asker's words: its engine's, 4 or 8 bytes -- a 32-bit guest beside
+ * 64-bit ones, plan-mixedword -- each the low half the number at 8, as
+ * the extents' tables are) */
+static void hv_record(machine *m, u32 at) {
+  u32 wb = (u32)eng_of(m)->wb;
+  u8 rec[6 * 8];
+  i32 args[4], c;
+  if (wb != 4 && wb != 8) return;
+  if (dev_dma_read(m, at, 6 * wb, rec) != 6 * wb) return;
+  if (!dev_dma_probe(m, at + 5 * wb, wb, 1)) return;
+  memcpy(&c, rec, 4);                   /* (little-endian: a word's low half first) */
+  if (c < 0) return;                    /* (no record of records) */
+  for (int k = 0; k < 4; k++) memcpy(&args[k], rec + (1 + k) * wb, 4);
+  i32 r = command_a(m, c, args);
+  u8 out[8];
+  int64_t r64 = r;                      /* the answer as a word: sign-extended at 8 */
+  memcpy(out, &r64, 8);
+  dev_dma_write(m, at + 5 * wb, out, wb);
+}
 static void hv_wr(machine *m, u32 a, i32 val) {
   i32 *w = win(m);
   switch (a) {
@@ -2261,7 +2301,9 @@ static void hv_wr(machine *m, u32 a, i32 val) {
     case R_A2: w[2] = val; return; case R_A3: w[3] = val; return;
     /* MYNAME and SETHOST are the guest kernel's, which may come between a
      * task's own command and its read of RES: they leave RES as it was */
-    case R_CMD: { i32 r = command(m, val); if (val != C_MYNAME && val != C_SETHOST) w[4] = r; return; }
+    case R_CMD:
+      if (val < 0) { hv_record(m, ((u32)val & 0x7FFFFFFFu) << 2); return; }
+      { i32 r = command(m, val); if (val != C_MYNAME && val != C_SETHOST) w[4] = r; return; }
   }
 }
 
@@ -2475,7 +2517,30 @@ static void sp_tell(int id, vm *v, struct xmap *x) {
       said++;
     }
 }
+/* a helper that stopped asking (plan-spflush): ID's sparse disk holds what
+ * VM 0 has not made (pieces, punches), and its helper -- polling every 10
+ * ms while it lives -- has not asked for 5 s. Said once, with what waits
+ * and how to start one again, and said again when one asks: a helper gone
+ * leaves its machine paused for good, and that was silent */
+enum { SP_SILENT_MS = 5000 };
+static void sp_silent(int id) {
+  struct xmap *x = sp_map(id);
+  if (!x || !x->pend) return;
+  i64 now = plat_now_ms(), at = x->asked_at;
+  int waits = x->held > 0 || x->npq > 0;
+  if (x->silent && now - at < SP_SILENT_MS) {
+    x->silent = 0;
+    hv_out("vm"); outn(id); hv_out(" "); hv_out(vms[id].name); hv_out(": its sparse disk's helper in VM 0 asks again\n");
+    return;
+  }
+  if (x->silent || !waits || !at || now - at < SP_SILENT_MS) return;
+  x->silent = 1;
+  hv_out("vm"); outn(id); hv_out(" "); hv_out(vms[id].name); hv_out(": VM 0's helper for its sparse disk has not asked for ");
+  outn((now - at) / 1000); hv_out(" s: "); outn(x->held); hv_out(" pieces and "); outn(x->npq);
+  hv_out(" punches wait in the hypervisor (vm helper "); hv_out(vms[id].name); hv_out(" starts one)\n");
+}
 static void sp_tick(void) {
+  for (int id = 1; id < HV_MAX; id++) sp_silent(id);
   for (int id = 1; id < HV_MAX; id++) {
     vm *v = &vms[id];
     struct xmap *x = v->sp_req || v->sp_pause ? sp_map(id) : 0;

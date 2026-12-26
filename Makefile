@@ -4939,6 +4939,10 @@ PHONY += test-c4pc-sparse
 test-c4pc-trim: c4pc-host c4pc.elf c4pc.iso
 	bash $(C4PC_SRC)/test-c4pc-trim.sh
 PHONY += test-c4pc-trim
+# VM 0's calls to the hypervisor, another task's beside them (plan-spflush)
+test-c4pc-hvrace: c4pc.elf c4pc.iso c4sc-host32 c4rlink32
+	bash $(C4PC_SRC)/test-c4pc-hvrace.sh
+PHONY += test-c4pc-hvrace
 # the PC's SATA disks (pc/ahci.c; plan-fastdisk D2): copies, an install, q35 booting it
 test-c4pc-ahci: c4pc.elf c4pcw64.elf c4pc.iso .c4pc/lib/libc4ix.c4s libc4ix.c4s
 	bash $(C4PC_SRC)/test-c4pc-ahci.sh

@@ -24,6 +24,7 @@
 // differenced; they are 32 bits and wrap, which a difference survives.
 
 #include "desktop.h"
+#include "hvcall.h"
 
 enum { R_A0 = 0x564, R_A1 = 0x568, R_A2 = 0x56c, R_A3 = 0x570, R_CMD = 0x574, R_RES = 0x578 };
 enum { C_NETINFO = 28 };
@@ -68,11 +69,8 @@ static int nmove;
 // a colour for each machine, by its id
 static int pal[8] = { 0x4e9be0, 0xe0904e, 0x5cc05c, 0xd05c8c, 0xb08ce0, 0xd0c04c, 0x4cc0c0, 0xc06040 };
 
-static int hv(int c, int a0, int a1, int a2, int a3) {
-    *(int *)R_A0 = a0; *(int *)R_A1 = a1; *(int *)R_A2 = a2; *(int *)R_A3 = a3;
-    *(int *)R_CMD = c;
-    return *(int *)R_RES;
-}
+// in one store (hvcall.h: nothing comes between, plan-spflush)
+static int hv(int c, int a0, int a1, int a2, int a3) { return hv_call(c, a0, a1, a2, a3); }
 static int same(char *a, char *b) { while (*a && *a == *b) { ++a; ++b; } return *a == *b; }
 static char *nname(struct netmgr *t, int k) { return t->nname + k * 16; }
 static char *pname(struct netmgr *t, int k) { return t->pname + k * NAMEW; }

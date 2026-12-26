@@ -139,7 +139,16 @@ static int M32;                   // 0xffffffff at either word size
 static void out(char *s) { write(STDOUT, s, ustrlen(s)); }
 static void err(char *s) { write(STDERR, s, ustrlen(s)); }
 
+// a network repository's failure held back (read_index: another answered
+// before it), its first reason kept for one line instead
+static int hush;
+static char hush_why[320];
+
 static int fail(char *name, char *what, char *more) {
+    if (hush) {
+        if (!hush_why[0]) { ustrcpy(hush_why, what); if (more && ustrlen(hush_why) + ustrlen(more) < 318) ustrcat(hush_why, more); }
+        return 0 - 1;
+    }
     if (progress) { uprintf("@error %s %s%s\n", name ? name : "-", what, more ? more : ""); }
     else { ufprintf(STDERR, "%s: %s%s%s%s\n", me, name ? name : "", name ? ": " : "", what, more ? more : ""); }
     return 0 - 1;
@@ -639,6 +648,22 @@ enum { HTTP_WAIT = 30000, DATE_FLOOR = 1795996800 };
 // reason in a file): asked again without it.
 static int nodate_said;
 static int fetch_has_e = 1;
+// /bin/fetch with its stderr to /dev/null: with -e it writes the reason in a
+// file, which pkg says itself (once, in its own words)
+static int spawn_quiet(char *path, int ac, char **av) {
+    int save, nul, pid;
+    save = udup(2);
+    nul = uopen("/dev/null", O_WR);
+    if (save < 0 || nul < 0) {
+        if (save >= 0) uclose(save);
+        if (nul >= 0) uclose(nul);
+        return spawn(path, ac, av);
+    }
+    udup2(nul, 2); uclose(nul);
+    pid = spawn(path, ac, av);
+    udup2(save, 2); uclose(save);
+    return pid;
+}
 static int https_get(char *url, char *out) {
     char tmp[PATHW], why[PATHW], more[320], *av[20], *w, *e;
     int ac, pid, st, t[2], nodate, n;
@@ -660,7 +685,7 @@ static int https_get(char *url, char *out) {
         if (nodate) av[ac++] = "-T";
         av[ac++] = url; av[ac] = 0;
         uunlink(why);
-        if ((pid = spawn("/bin/fetch", ac, av)) < 0) return fail(url, "cannot be fetched: /bin/fetch did not start", 0);
+        if ((pid = fetch_has_e ? spawn_quiet("/bin/fetch", ac, av) : spawn("/bin/fetch", ac, av)) < 0) return fail(url, "cannot be fetched: /bin/fetch did not start", 0);
         st = uwait(pid);
         if (st == 4 && fetch_has_e) { fetch_has_e = 0; continue; }    // an older fetch
         break;
@@ -970,7 +995,7 @@ static int index_from(int r, char *rel, int serials) {
         // the boot disk's own (/usr/share/pkgs: the page's, cli.js's) is
         // empty on a disk made without it, c4pc's and an installed one's:
         // no repository there, and nothing to say
-        if (!progress && ustrcmp(repos[r], "/usr/share/pkgs")) ufprintf(STDERR, "%s: no %s from %s\n", me, rel, repos[r]);
+        if (!progress && !hush && ustrcmp(repos[r], "/usr/share/pkgs")) ufprintf(STDERR, "%s: no %s from %s\n", me, rel, repos[r]);
         return 0 - 1;
     }
     // its signature (INDEX.sig): an HTTP repository's must be there and
@@ -1011,8 +1036,18 @@ static void read_index() {
     int r;
     read_conf();
     if (nidx) return;
+    // a network repository after one that answered (the CD's, a disk's)
+    // that does not answer itself: one line, not three -- a machine with no
+    // network has the CD's packages and is not told off for it every time
     r = 0;
-    while (r < nrepo) { index_from(r, "INDEX", 1); ++r; }
+    while (r < nrepo) {
+        hush = is_http(repos[r]) && nidx > 0;
+        hush_why[0] = 0;
+        if (index_from(r, "INDEX", 1) < 0 && hush && !progress)
+            ufprintf(STDERR, "%s: %s: %s (the other repositories' packages only)\n", me, repos[r], hush_why[0] ? hush_why : "no INDEX");
+        hush = 0;
+        ++r;
+    }
 }
 
 // ---------------------------------------------------------------- holds

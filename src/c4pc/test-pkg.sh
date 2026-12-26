@@ -258,6 +258,11 @@ runqemu () {
   tr -d '\r' < $W/serialq.txt > $o
   sec () { awk -v a="==$1" -v b="==$2" '$0==a{on=1;next} $0==b{on=0} on' $o; }
   grep -qE "^  bsdgames-32:ix32 " $o && ok "pkg list -a: the CD's packages, through the boot disk's /etc/pkg.conf (the disc mounted by pkg)" || bad "list -a on c4pc"
+  # base's pkg.conf asks https://pkgs.jaithe.dev/ after the CD (2026-12-26),
+  # which this machine (no network card) cannot reach: one line, no fetch's
+  grep -qx 'repo https://pkgs.jaithe.dev/' $o && [ "$(sec L M | grep -c 'pkgs.jaithe.dev')" = 1 ] \
+    && sec L M | grep -q "^pkg: https://pkgs.jaithe.dev/: .*(the other repositories' packages only)$" && ! sec L M | grep -q '^fetch:' \
+    && ok "... the public repository, not reached with no network: one line, and the CD's packages" || bad "list -a, the public repository unreached: $(sec L M | grep 'jaithe\|^fetch' | head -3 | tr '\n' '|')"
   grep -qx "@done games-text" $o && grep -qE "^i bsdgames-32:ix32 " $o && ok "games-text from the CD onto the machine's disk" || bad "games-text on c4pc"
   sec T U | grep -q "^i bsdgames-32:ix32" && ! sec T U | grep -q "zork\|games-text" && ok "games-text and zork removed from it" || bad "removing on c4pc"
   sec V W | grep -q "^i doom-32:ix32" && sec V W | grep -q "^i doom-shareware:all" && ! sec X Y | grep -q doom \

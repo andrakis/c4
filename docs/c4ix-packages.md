@@ -611,12 +611,16 @@ its components from there.
 
 **The public repository** (since 2026-12-26; the user: "default to the
 HTTPS source, and allow users to drop it back to HTTP if they need the
-performance"). Every disk `c4si` installs or upgrades asks
-`https://pkgs.jaithe.dev/` too, so that `pkg upgrade` brings what is newer
-there: a PC's, a Hyper-V machine's and the hypervisor's own (VM 0) after
-the CD's line, which is faster where the CD is in (for one version in
-both, pkg takes the first repository's); a guest of the hypervisor's
-first, as since 2026-12-21, with the CD's line kept only where the
+performance"). Every disk asks `https://pkgs.jaithe.dev/` too, so that
+`pkg upgrade` brings what is newer there. `base`'s own `/etc/pkg.conf` has
+the line (the live CD's as well), so a disk installed from the packages
+has it as base wrote it, and `pkg verify` finds the file unchanged; an
+older disk whose pkg.conf nobody changed gets it with its next upgrade of
+`base`. `c4si` puts it in where a disk's file has no internet
+repository: a PC's, a Hyper-V machine's and the hypervisor's own (VM 0)
+after the CD's line, which is faster where the CD is in (for one version
+in both, pkg takes the first repository's); a guest of the hypervisor's
+first (base's file put in that order), as since 2026-12-21, with the CD's line kept only where the
 machine has the C4PC CD (vm.cfg `cdrom pc` or the ISO):
 ```
 # a PC's
@@ -641,9 +645,16 @@ adds is privacy and a check of which host answered. To drop back to http:
   line of `/etc/pkg.conf`: `repo http://pkgs.jaithe.dev/` in place of the
   https one.
 
-Lodestar serves both, http with no redirect. A repository that can't be
-reached is skipped (`no INDEX from URL`), so a machine with no network
-still installs from the CD.
+Lodestar serves both, http with no redirect. **With no network**, the
+public repository is skipped and the CD's packages are used: pkg says one
+line, `pkg: https://pkgs.jaithe.dev/: ...: can't find host pkgs.jaithe.dev
+(the other repositories' packages only)`, and goes on, its exit status
+what the rest of it makes it. Where no network card or no DNS server is
+there, that costs about a fifth of a second; where a DNS server is set but
+does not answer, about 3 s (C4IX's resolver, two tries of 1.5 s); where
+the name is found but the host never answers, about 6 s (TCP's five tries
+at connecting, 0.2 s doubling). Where the network repository is the only
+one, or the first, pkg says why it could not be read, as before.
 
 An upgrade (`c4si -u`, setup's Upgrade) keeps the disk's pkg.conf. It adds
 the public line only where the file has no internet repository at all,

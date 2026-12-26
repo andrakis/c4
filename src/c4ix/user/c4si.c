@@ -2018,8 +2018,12 @@ static int write_records() {
 // already, or whose public line pkg repo --off took out, is left as it is
 // -- but for the http:// line c4si wrote before 2026-12-23, made https://
 // unless pkg repo --http chose it -- and a repo= of the public
-// repository's puts its line in all the same. pkg repo (pkg.c) writes
-// these lines and comments in the same words
+// repository's puts its line in all the same. base's own pkg.conf has the
+// public line after the CD's (since 2026-12-26), so a PC's is left as base
+// wrote it, and pkg verify finds it so; a guest's, nothing in it but the
+// CD's line, the public one and comments (PLAIN: base's, or c4si's), is
+// put in a guest's order all the same. pkg repo (pkg.c) writes these lines
+// and comments in the same words
 static char *PUBREPO = "repo https://pkgs.jaithe.dev/";
 static char *OLDPUB = "repo http://pkgs.jaithe.dev/";
 static char *MARK_PUB = "# the public repository, https (pkg repo --http: plain http, faster; --off: none)";
@@ -2039,16 +2043,17 @@ static int net_line(char *p) { return !ustrncmp(p, "repo http://", 12) || !ustrn
 static char *next_ln(char *p) { while (*p && *p != 10) ++p; return *p ? p + 1 : p; }
 static void pub_pkgconf(int guest, int cd) {
     char *p, *q, *o, *s, *mark, want[PATHW + 8];
-    int n, k, len, has_net, has_off, has_old, chosen, at, first, last;
+    int n, k, len, has_net, has_off, has_old, chosen, at, first, last, plain;
     // the public line: repo='s, where it names the public repository
     ustrcpy(want, PUBREPO);
     if (pub_url(a_repo)) { ustrcpy(want, "repo "); cpy_to(want + 5, a_repo, PATHW); }
     mark = !ustrncmp(want, "repo http://", 12) ? MARK_HTTP : MARK_PUB;
     if ((n = uslurp("/mnt/install/etc/pkg.conf", text, sizeof text - 1)) < 0) n = 0;
     text[n] = 0;
-    has_net = 0; has_off = 0; has_old = 0; chosen = 0;
+    has_net = 0; has_off = 0; has_old = 0; chosen = 0; plain = 1;
     p = text;
     while (*p) {
+        if (*p != 10 && *p != 13 && *p != '#' && !pub_line(p) && !line_is(p, "repo /mnt/c4pc/pkgs")) plain = 0;
         if (net_line(p)) has_net = 1;
         if (line_is(p, OLDPUB)) has_old = 1;
         if (line_is(p, MARK_HTTP)) chosen = 1;
@@ -2057,7 +2062,9 @@ static void pub_pkgconf(int guest, int cd) {
     }
     // the person's choice (or a repository of their own) kept, but where
     // repo= asks for the public one otherwise
-    if (!ustrcmp(want, PUBREPO) && (has_off || (has_net && !(has_old && !chosen)))) return;
+    if (!ustrcmp(want, PUBREPO) && (has_off || (has_net && !(has_old && !chosen) && !(guest && plain)))) return;
+    // (a guest's plain file whose http line pkg repo --http chose: kept http)
+    if (!ustrcmp(want, PUBREPO) && chosen && has_old) { ustrcpy(want, OLDPUB); mark = MARK_HTTP; }
     o = buf; at = 0 - 1; first = 0 - 1; last = 0 - 1; p = text;
     while (*p) {
         q = next_ln(p);
@@ -2070,7 +2077,8 @@ static void pub_pkgconf(int guest, int cd) {
         if (!ustrncmp(s, "repo ", 5)) { if (first < 0) first = s - buf; last = o - buf; }
     }
     len = o - buf;
-    k = at >= 0 ? at : guest && first >= 0 ? first : last >= 0 ? last : len;
+    // (a guest's goes before its first repository, or where it was if earlier)
+    k = guest && first >= 0 ? (at >= 0 && at < first ? at : first) : at >= 0 ? at : last >= 0 ? last : len;
     // the lines after K aside (into text), the public line, then them
     n = 0; while (k + n < len) { text[n] = buf[k + n]; ++n; }
     o = ustpcpy(buf + k, mark); *o = 10; ++o;

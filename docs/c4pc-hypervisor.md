@@ -216,10 +216,11 @@ are the plan.
 - **The 64-bit hypervisor (2026-12-20)**: GRUB's "64-bit hypervisor, NAT"
   and (since 2026-12-22) "64-bit hypervisor, bridged" entries boot c4pcw64.elf `--hv` with the 64-bit kernel and
   disk (`c4ix64.c4r`, `disk64.tar`). VM 0 is then the 64-bit C4IX, with
-  `vm`, `vmd` and `detach` on its disk, and its machines are 64-bit too:
-  one hypervisor runs machines of one word. `vm create ... bits=32|64`
-  says the machine's word; without it, the hypervisor's own, which is the
-  only one it can start (the other is refused, saying which hypervisor
+  `vm`, `vmd` and `detach` on its disk, and its machines are 64-bit by
+  default -- and 32-bit ones too since plan-mixedword ("Two words",
+  below): `vm create ... bits=32|64` says the machine's word; without it,
+  the hypervisor's own. c4pc.elf's and c4pc64.elf's hypervisors run
+  32-bit machines alone (bits=64 is refused there, saying which hypervisor
   runs it). At 64 bits `vm create` makes each system of 64-bit words
   (the table below): C4IX (c4ix, c4ix-text, or an ISO's C4IX) of
   `/vm/images/c4ix64.c4r` and `c4ix64.tar`, which `vm images` copies from
@@ -253,6 +254,71 @@ are the plan.
   swap: from made to the guest's desktop 15.2 s before, 4.3 s after.
   `vm up` on a machine made already and halted makes it again from its
   files; `vm start` starts it as it was made.
+
+## Two words (plan-mixedword, 2026-12-26)
+
+c4pcw64.elf's hypervisor runs 32-bit machines beside its 64-bit ones, so
+the 32-bit systems -- C4DOS with grin and the games, the 32-bit C4IX's
+desktop -- run under the 64-bit control C4IX. `vm create NAME MB [DISK_MB]
+SYSTEM bits=32` makes one (Machines' Create VM lists them after the 64-bit
+systems, "C4DOS 32-bit, grin and the games" and the rest; hvweb's form has
+a Word), from the 32-bit images in /vm/images, which vm copies from the
+C4PC disc the first time a machine of that word wants them (`vm images
+--all-words` copies both words' at once; `c4si -h --all-words` onto an
+installed disk). vm.cfg says `bits 32`; `vm info` and INFO say each
+machine's `bits`, and HOST's `words 32 64` says the hypervisor runs both.
+
+- **How**: the word is the engine's, fixed when it is compiled (c4pc.h's
+  `word`), so c4pcw64.elf carries the engine twice: its own, and the
+  engine's modules (engine, mmu, smp, par, accel, cxcrypt, cxpub, fpu,
+  fmt, dbg and the games' accelerators) built again at the 32-bit word
+  (`C4PC_WSECOND`) with every name they define made `w32_...`
+  (tools/c4pc-w32.sh, `.c4pc/w32.o`) -- the 32-bit machine c4pc64.elf runs,
+  built for x86-64. A guest's engine is its kernel image's word (its
+  header's byte 4), chosen at C_NEW (hv.c eng_for).
+- **One of everything else**: the devices (dev.c, gui.c, snd.c, net.c,
+  cdrom.c), the platform and the hypervisor are one copy, every machine's:
+  the disks' queue, the switch, the screen and the device lock are the
+  PC's. A machine is laid out the same at either word (struct machine's
+  words are `wfield`, 8 bytes in the 32-bit copy too, its CPU-local window
+  padded), and what of it is its word's -- the MMU's walks, its debugger's
+  watch, its clock -- the devices reach through its engine's table
+  (`struct engops`, `eng_of`: the guest's by its id). The rings, palettes
+  and frames gui.c reads are the machine's words, 4 or 8 bytes. The
+  copy's build fails if it defines a name not its own or reaches the
+  64-bit engine's.
+- **The 64-bit engine is unchanged**, to the instruction: every function
+  of its modules compiles to the same bytes as before plan-mixedword
+  (~/gate/mixedword/objsum.sh, each milestone).
+- **Speed** (*measured* 2026-12-26, QEMU with KVM on helios, 4 processors,
+  helios busy with other work, load 4 to 8; each a busy shell loop in a
+  text guest, its k instructions a second from the 30 s reports, two runs
+  each, the old and the new taking turns; ~/gate/mixedword/speed.txt):
+
+  | | before (ae77327b) | c4pcw64.elf with both engines |
+  |---|---|---|
+  | a 64-bit guest, c4pcw64.elf | 133-140M | 128-145M |
+  | a 32-bit guest: c4pc64.elf's (before), c4pcw64.elf's bits=32 | 142-157M | 157-160M |
+  | Doom's demo in a 32-bit C4IX guest, attached, frames a second | 49-50 (load 5); 36-47 (load 7-8) | 47 (load 5); c4pc64.elf's 41-43 (load 7-8) |
+
+  The 64-bit engine is the same code, and its guests run as fast; a
+  32-bit guest of c4pcw64.elf's runs as c4pc64.elf's does. Doom's frames
+  moved with helios's load more than with the build: a closer number wants
+  a quiet machine. The second engine adds 340 KB of code (c4pcw64.elf's
+  text 978 KB -> 1318 KB) and nothing to a machine.
+- **Games** (X6): where the hypervisor runs 32-bit machines, the control
+  C4IX's desktop has a **Games** icon, after Machines: `vm games` makes
+  machine `games` the first time (a 32-bit C4DOS: grin, and the games in
+  \GAMES; `vm create games 0 0 c4dos bits=32`), starts it (or resumes it)
+  if it is not running, and Machines shows it in its view, holding the keys
+  -- play there, or Full Screen. A guest is heard while its view holds the
+  keys, as an attached one is (hv.c hv_snd_fill). The games are not VM 0's
+  own: a 64-bit C4IX runs 64-bit programs alone, and they are 32-bit.
+- **Tested** by `make test-c4pc-mixed` (QEMU/KVM, 3 minutes): b, 64-bit,
+  and a, 32-bit (vm create ... bits=32, the 32-bit systems copied from the
+  disc), up together, INFO's bits 32 and 64; a's disk written and read back
+  after its restart; each pings the other; Doom in a, attached (47 frames
+  a second); and two guests of 2 CPUs at once, one of each word.
 
 ## The systems, and installing the hypervisor
 
@@ -893,7 +959,7 @@ a cap on each machine's; the switch and the way out.
    `make test-c4pc-net`. TCP next, then networking to outside machines.
 5. Guests on their own processors (a second smp per machine in par.c),
    sound for the attached guest, pause/save, raw partitions.
-6. 32-bit and 64-bit machines side by side: the engine built twice into
-   one c4pc (C4PC_W64's sources under other names). Each word's own
-   hypervisor runs today: c4pc.elf and c4pc64.elf 32-bit machines,
-   c4pcw64.elf 64-bit ones (above, "The 64-bit hypervisor").
+6. **Done (plan-mixedword, 2026-12-26)**: 32-bit and 64-bit machines side
+   by side in c4pcw64.elf's hypervisor, the engine built twice into it
+   ("Two words", above). c4pc.elf and c4pc64.elf still run 32-bit
+   machines alone.

@@ -4,6 +4,7 @@
  * provenance port, downloads (download:NAME is refused). */
 #include "c4pc.h"
 #include "clib.h"
+#include "version.h"
 
 enum {
   UART_TX = 0x100, UART_RX = 0x104, UART_RXAVL = 0x108, TIME_MS = 0x10c, CYCLE_LO = 0x110, CYCLE_HI = 0x114,
@@ -661,6 +662,8 @@ i32 machine_info(machine *m);
  * the date and the host's random numbers, as the platform has them. The
  * milliseconds are not latched: the kernel reads WALL_S, WALL_MS, WALL_S
  * and again while the seconds differ (several CPUs read at once) ---- */
+int world_as_libjs;
+
 i32 world_rd(machine *m, u32 r) {
   (void)m;
   u32 ms = 0, s, v = 0;
@@ -672,6 +675,13 @@ i32 world_rd(machine *m, u32 r) {
       int strong = plat_random(&v);
       return (plat_wall(&ms) ? WC_CLOCK : 0) | (strong ? WC_RANDOM : 0) | (strong == 2 ? WC_STRONG : 0);
     }
+    /* the program that is the machine, and its version (version.h): C4IX
+     * names it in its boot's host line, /proc/cpuinfo and /proc/version */
+#ifdef C4PC_BARE
+    case WHOST: return world_as_libjs ? WHOST_LIBJS << 24 : C4PC_WHOST(WHOST_C4PC);
+#else
+    case WHOST: return world_as_libjs ? WHOST_LIBJS << 24 : C4PC_WHOST(WHOST_C4PCHOST);
+#endif
   }
   return 0;
 }

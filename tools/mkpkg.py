@@ -481,6 +481,14 @@ m = re.search(r'^#define C4IX_VERSION "([0-9]+\.[0-9]+\.[0-9]+)"', open(os.path.
 if not m:
     die('src/c4ix/c4ix.h: no C4IX_VERSION')
 KVERSION = m.group(1)
+# ... and c4pc's, the machine in /boot beside it (src/c4pc/version.h, bumped
+# by hand too): the kernel packages say it as machine-version
+# (nothing compares it)
+mv = {k: re.search(r'^#define C4PC_VERSION_' + k + r' ([0-9]+)$', open(os.path.join(args.root, 'src', 'c4pc', 'version.h')).read(), re.M)
+      for k in ('MAJOR', 'MINOR', 'PATCH')}
+if not all(mv.values()):
+    die('src/c4pc/version.h: no C4PC_VERSION_MAJOR, _MINOR and _PATCH')
+MVERSION = '.'.join(mv[k].group(1) for k in ('MAJOR', 'MINOR', 'PATCH'))
 # a published repository's kernels, by name: their INDEX stanzas' fields
 _published = {}
 def published_kernels(d):
@@ -595,6 +603,7 @@ if not args.no_system:
                     die(f'{src} is not there, for kernel-{arch[2:]}')
                 kn.files['/boot/' + (name or os.path.basename(src))] = src
             kn.st['kernel-version'] = KVERSION
+            kn.st['machine-version'] = MVERSION
             for ipath, src in kn.files.items():
                 if re.search(r'/c4ix(32|64)\.c4r$', ipath):
                     kn.st['kernel-image'] = hashlib.sha256(open(src, 'rb').read()).hexdigest()
@@ -664,7 +673,7 @@ def apps_of(p):
 
 # ---- writing them ----
 KEYS = ['name', 'version', 'arch', 'group', 'summary', 'description', 'depends', 'needs-base', 'recommends', 'provides',
-        'restart', 'kernel-version', 'kernel-image', 'calls', 'pkg-has', 'size', 'licence', 'publish']
+        'restart', 'kernel-version', 'kernel-image', 'machine-version', 'calls', 'pkg-has', 'size', 'licence', 'publish']
 
 def manifest(p, size):
     st = dict(p.st)

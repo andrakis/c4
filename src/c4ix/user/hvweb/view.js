@@ -168,66 +168,99 @@ HV.TextView = function (el) {
   return v;
 };
 
-// ---- the scale (the Scale menu): whole steps only, so pixels and text stay sharp ----
-// A step is a whole number K of the display's own (device) pixels to each of
-// the screen's, so no pixel is drawn wider than its neighbour and GUI text
-// never warps. On a display at a DPR of 1.25 (Windows at 125 %) the steps are
-// 1, 2, 3 ... device pixels: 80 %, 160 %, 240 % ... of the screen's CSS size,
-// and the menu says those, what the screen looks like, not 1x/2x. A choice is
-// 'fit' (the largest step that fits) or a percentage, kept as such, which comes
-// back as the step nearest it (on another display, the nearest one there).
-HV.FIT_MAX = 8;          // Fit's largest step, as a multiple of the CSS size
-HV.MENU_MAX = 400;       // the menu lists the steps up to 400 %
-// the percentage step K draws at on a display of DPR
+// ---- the scale (the Scale menu) ----
+// Two kinds of size:
+// - smoothed, drawn by the browser as a web page's pictures are: Fit (the
+//   default), the screen as big as the space allows at any ratio, its shape
+//   kept, and 100 %, a pixel of the screen to a CSS pixel;
+// - sharp: a whole number K of the display's own (device) pixels to each of
+//   the screen's, drawn without smoothing, so no pixel is wider than its
+//   neighbour and GUI text never blurs or warps. On a display at a DPR of 1.25
+//   (Windows at 125 %) those steps are 80 %, 160 %, 240 % ... of the screen's
+//   CSS size, and the menu says those. Fit (sharp) is the largest that fits.
+// A choice, as kept: 'fit', 'fitsharp', 'css100', or 'sP' (the sharp step
+// nearest P %: on another display, the nearest one there).
+HV.FIT_MAX = 8;          // the largest step Fit (sharp) takes, as a multiple of the CSS size
+HV.MENU_MAX = 400;       // the menu lists the sharp steps up to 400 %
+// the percentage sharp step K draws at on a display of DPR
 HV.pct = function (k, dpr) { return Math.round(100 * k / (dpr > 0 ? dpr : 1)); };
-// a choice as kept: 'fit' or a percentage ('160'); 1 .. 8 from before
-// percentages were (1x .. 8x) are those times 100; anything else Fit
+// a choice as kept, from what was kept before too: 'fit' is Fit (it was the
+// sharp one; now the smoothed); a bare percentage ('160', the sharp steps'
+// values until 2026-12-26) or 1 .. 8 (1x .. 8x before that) is that sharp
+// step; anything else Fit
 HV.choiceOf = function (c) {
   c = String(c || '');
-  if (!/^[0-9]+$/.test(c) || +c < 1) return 'fit';
-  return +c <= HV.FIT_MAX ? String(+c * 100) : String(+c);
+  if (c === 'fit' || c === 'fitsharp' || c === 'css100') return c;
+  if (/^s[0-9]+$/.test(c) && +c.slice(1) >= 1) return 's' + +c.slice(1);
+  if (/^[0-9]+$/.test(c) && +c >= 1) return 's' + (+c <= HV.FIT_MAX ? +c * 100 : +c);
+  return 'fit';
 };
-// the step a percentage choice comes to on a display of DPR: the nearest (the
+// whether a choice is of the sharp kind
+HV.sharp = function (c) { return c === 'fitsharp' || /^s[0-9]+$/.test(c); };
+// the sharp step a percentage comes to on a display of DPR: the nearest (the
 // smaller of two as near: 200 % at 1.25 is 160 %, not 240 %), 1 at least
-HV.kOf = function (choice, dpr) {
+HV.kOf = function (p, dpr) {
   dpr = dpr > 0 ? dpr : 1;
-  return Math.max(1, Math.ceil(+choice / 100 * dpr - 0.5));   // a tie goes to the smaller
+  return Math.max(1, Math.ceil(+p / 100 * dpr - 0.5));   // a tie goes to the smaller
 };
 // a screen of W x H pixels in a space of AW x AH CSS pixels on a display of DPR:
-// {k, cw, ch, pct}, K the device pixels a pixel of the screen gets, cw x ch its
-// CSS size. 'fit' is the largest step that fits (up to FIT_MAX times), and 1
-// when not even 1 fits (the page scrolls then)
+// {cw, ch, pct, smooth, k}: cw x ch its CSS size, pct that as a percentage of
+// W x H, smooth whether the browser smooths it; K the device pixels a pixel
+// gets for the sharp kind (0 for the smoothed). Fit (sharp) is the largest
+// sharp step that fits, and the smallest when none does (the page scrolls)
 HV.scaleFor = function (choice, w, h, aw, ah, dpr) {
   dpr = dpr > 0 ? dpr : 1;
-  var k;
-  if (choice === 'fit') {
+  var k, f;
+  if (choice === 'css100') return { cw: w, ch: h, pct: 100, smooth: true, k: 0 };
+  if (!HV.sharp(choice)) {
+    f = Math.min(aw / w, ah / h);
+    if (!(f > 0)) return { cw: w, ch: h, pct: 100, smooth: true, k: 0 };
+    // the side that fills is the space's own, exactly
+    return aw / w <= ah / h ? { cw: aw, ch: h * aw / w, pct: Math.round(100 * f), smooth: true, k: 0 }
+                            : { cw: w * ah / h, ch: ah, pct: Math.round(100 * f), smooth: true, k: 0 };
+  }
+  if (choice === 'fitsharp') {
     for (k = Math.round(HV.FIT_MAX * dpr); k > 1; k--) if (w * k / dpr <= aw && h * k / dpr <= ah) break;
-  } else k = HV.kOf(choice, dpr);
-  return { k: k, cw: w * k / dpr, ch: h * k / dpr, pct: HV.pct(k, dpr) };
+  } else k = HV.kOf(choice.slice(1), dpr);
+  return { cw: w * k / dpr, ch: h * k / dpr, pct: HV.pct(k, dpr), smooth: false, k: k };
 };
-// the menu for that screen: Fit (with the percentage it comes to), then every
-// step up to MENU_MAX %, each "P%", "(scrolls)" after those that do not fit
+// the menu for that screen: Fit and 100 % (smoothed), then Fit (sharp) and
+// every sharp step up to MENU_MAX %, "(scrolls)" after those that do not fit.
+// Each says the percentage it draws at
 HV.scaleMenu = function (w, h, aw, ah, dpr) {
   dpr = dpr > 0 ? dpr : 1;
-  var f = HV.scaleFor('fit', w, h, aw, ah, dpr), m = [{ value: 'fit', label: 'Fit (' + f.pct + '%)', k: f.k }];
+  var f = HV.scaleFor('fit', w, h, aw, ah, dpr), fs = HV.scaleFor('fitsharp', w, h, aw, ah, dpr);
+  var m = [{ value: 'fit', label: 'Fit (' + f.pct + '%)' },
+           { value: 'css100', label: '100%' + (w <= aw && h <= ah ? '' : ' (scrolls)') },
+           { value: 'fitsharp', label: 'Fit, sharp (' + fs.pct + '%)' }];
   for (var k = 1; HV.pct(k, dpr) <= HV.MENU_MAX; k++) {
     var fits = w * k / dpr <= aw && h * k / dpr <= ah;
-    m.push({ value: String(HV.pct(k, dpr)), label: HV.pct(k, dpr) + '%' + (fits ? '' : ' (scrolls)'), k: k });
+    m.push({ value: 's' + HV.pct(k, dpr), label: HV.pct(k, dpr) + '% (sharp)' + (fits ? '' : ' (scrolls)'), k: k });
   }
   return m;
 };
-// a text screen's font in whole steps of 16 px: a percentage is the nearest
-// step (100 % the font, 200 % twice it), 'fit' the largest step (1 .. FIT_MAX)
-// at which the text, BW x BH at step 1, fits
+// the entry of menu M a choice shows as: its own, or for a sharp step the
+// entry of the step it comes to
+HV.entryOf = function (choice, m, dpr) {
+  if (!/^s[0-9]+$/.test(choice)) return choice;
+  var k = HV.kOf(choice.slice(1), dpr), at = 'fit';
+  m.forEach(function (o) { if (o.k === k) at = o.value; });
+  return at;
+};
+// a text screen's font in whole steps of 16 px (text is drawn sharp at any
+// size): a sharp step's percentage is the nearest step (s200 twice the font),
+// 100 % the font, either Fit the largest step (1 .. FIT_MAX) at which the
+// text, BW x BH at step 1, fits
 HV.textStep = function (choice, bw, bh, aw, ah) {
-  if (choice !== 'fit') return Math.max(1, Math.min(HV.FIT_MAX, Math.round(+choice / 100) || 1));
+  if (choice === 'css100') return 1;
+  if (/^s[0-9]+$/.test(choice)) return Math.max(1, Math.min(HV.FIT_MAX, Math.round(+choice.slice(1) / 100) || 1));
   for (var k = HV.FIT_MAX; k > 1; k--) if (bw * k <= aw && bh * k <= ah) break;
   return k;
 };
 HV.textMenu = function (bw, bh, aw, ah) {
-  var f = HV.textStep('fit', bw, bh, aw, ah), m = [{ value: 'fit', label: 'Fit (' + 100 * f + '%)', k: f }];
+  var f = HV.textStep('fit', bw, bh, aw, ah), m = [{ value: 'fit', label: 'Fit (' + 100 * f + '%)', k: 0 }];
   for (var k = 1; k * 100 <= HV.MENU_MAX; k++)
-    m.push({ value: String(k * 100), label: k * 100 + '%' + (bw * k <= aw && bh * k <= ah ? '' : ' (scrolls)'), k: k });
+    m.push({ value: 's' + k * 100, label: k * 100 + '%' + (bw * k <= aw && bh * k <= ah ? '' : ' (scrolls)'), k: k });
   return m;
 };
 // a pointer at CLIENT X, Y over a canvas at RECT (its CSS box) showing W x H
@@ -267,35 +300,41 @@ if (typeof document !== 'undefined' && document.getElementById('screen')) (funct
     (textOn ? tx : cv).focus();
   });
   // the menu's entries for what is shown now, the one the choice comes to selected
-  function menu(m, k) {
+  function menu(m, at) {
     while (sel.firstChild) sel.removeChild(sel.firstChild);
-    var at = 'fit';
     m.forEach(function (o) {
       var e = document.createElement('option');
       e.value = o.value; e.textContent = o.label;
       sel.appendChild(e);
-      if (choice !== 'fit' && o.value !== 'fit' && o.k === k) at = o.value;
     });
     sel.value = at;
   }
-  // the screen's size for the choice and the space there is: full screen always fits
+  // the screen's size for the choice and the space there is: full screen
+  // fills the display, sharp or smoothed as the choice is
   function layout() {
     var full = document.fullscreenElement === stage;
     var aw = full ? window.innerWidth : stage.clientWidth - 24;
     var ah = full ? window.innerHeight : window.innerHeight - stage.getBoundingClientRect().top - (hint ? hint.offsetHeight : 0) - 40;
-    var c = full ? 'fit' : choice;
+    var c = full ? (HV.sharp(choice) ? 'fitsharp' : 'fit') : choice;
     if (textOn) {
       tx.style.fontSize = '16px';
       var bw = tx.offsetWidth, bh = tx.offsetHeight, k = HV.textStep(c, bw, bh, aw, ah);
       tx.style.fontSize = 16 * k + 'px';
-      menu(HV.textMenu(bw, bh, aw, ah), k);
+      var tm = HV.textMenu(bw, bh, aw, ah), tat = 'fit';
+      if (/^s[0-9]+$/.test(choice)) tm.forEach(function (o) { if (o.k === k) tat = o.value; });
+      if (choice === 'css100') tat = 's100';
+      menu(tm, tat);
       return;
     }
     var dpr = window.devicePixelRatio;
     scale = HV.scaleFor(c, cv.width, cv.height, aw, ah, dpr);
     cv.style.width = scale.cw + 'px';
     cv.style.height = scale.ch + 'px';
-    menu(HV.scaleMenu(cv.width, cv.height, aw, ah, dpr), scale.k);
+    // smoothed as a web page's pictures are, or each pixel kept square and sharp
+    cv.style.imageRendering = scale.smooth ? 'auto' : 'pixelated';
+    cx.imageSmoothingEnabled = scale.smooth;
+    var m = HV.scaleMenu(cv.width, cv.height, aw, ah, dpr);
+    menu(m, HV.entryOf(choice, m, dpr));
   }
   window.addEventListener('resize', layout);
   document.addEventListener('fullscreenchange', function () { layout(); (textOn ? tx : cv).focus(); });
@@ -327,7 +366,6 @@ if (typeof document !== 'undefined' && document.getElementById('screen')) (funct
       if (!h) return;
       if (!img || img.width !== h.w || img.height !== h.h) {
         cv.width = h.w; cv.height = h.h;
-        cx.imageSmoothingEnabled = false;
         img = cx.createImageData(h.w, h.h);
         layout();
         if (!h.anew) send(HV.ANEW);

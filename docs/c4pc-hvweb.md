@@ -345,20 +345,26 @@ canvas the page draws from a WebSocket, `/ws?id=N`:
   code, Shift 1, Ctrl 2, Alt 4, and the character), the mouse at a point (in
   the machine's pixels, whatever the canvas is scaled to) with its buttons, the
   wheel, and the locked pointer's motion. Click the screen to type at it.
-- **Scale:** the menu beside Full screen: Fit (the default), then the steps
-  as percentages of the screen's size, up to 400 %. A step is a whole number
-  of the display's own pixels to one of the machine's, drawn without
-  smoothing, so text and pixel art stay sharp and never warp; each entry says
-  the size it really draws at. On a display at 100 % the steps are 100 %,
-  200 %, 300 %, 400 %; at 125 % (Windows) 80 %, 160 %, 240 % ...; at 150 %
-  67 %, 133 %, 200 % ... Fit is the largest step that fits the window, and
-  says which (`Fit (160%)`); steps that do not fit say `(scrolls)`. When even
-  the smallest does not fit, the page scrolls rather than shrink the screen
-  by a fraction. The mouse goes through the scale to the machine's pixel
-  under it. The choice is kept by the browser (localStorage) as a
-  percentage, and comes back as the nearest step there is, the smaller of
-  two as near. A text screen's font grows the same way, in whole steps of
-  16 px (100 %, 200 % ...).
+- **Scale:** the menu beside Full screen, each entry saying the size it
+  draws at as a percentage of the screen's:
+  - **Fit** (the default): the screen as big as the window allows, at any
+    ratio, its shape kept, smoothed by the browser as a web page's pictures
+    are. No space is left unused.
+  - **100%**: a pixel of the screen to a CSS pixel, as a page shows a
+    picture (on a display at 125 %, the browser smooths it).
+  - **Fit, sharp** and the **sharp** steps up to 400 %: a whole number of
+    the display's own pixels to one of the machine's, drawn without
+    smoothing, so every pixel stays square and GUI text crisp. On a display
+    at 100 % they are 100 %, 200 %, 300 %, 400 %; at 125 % (Windows) 80 %,
+    160 %, 240 % ...; at 150 % 67 %, 133 %, 200 % ... Fit, sharp is the
+    largest that fits.
+  Entries that do not fit the window say `(scrolls)`. The mouse goes
+  through any scale to the machine's pixel under it. The choice is kept by
+  the browser (localStorage): `fit`, `css100`, `fitsharp` or `sP` (the
+  sharp step nearest P %); an old `fit` is the new Fit, and an old
+  percentage a sharp step. Full screen fills the display, sharp or smoothed
+  as the choice is. A text screen's font grows in whole steps of 16 px
+  (100 %, 200 % ...), Fit the largest that fits.
 - **Buttons** for the keys the browser keeps: Ctrl+Alt+Del, Alt+Tab, Ctrl+W, Esc.
   **Lock pointer** for programs that hold the pointer; **Full screen**, which
   shows the screen centred at the largest whole step that fits the display

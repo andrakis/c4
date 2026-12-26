@@ -90,18 +90,26 @@
 //                                                   (net=lan: onto the relay)
 //                                      or C4IX's desktop with ISO as its CD.
 //                                      bits: the machine's word, the
-//                                      hypervisor's own if not said (one
-//                                      hypervisor runs one word: c4pc.elf and
-//                                      c4pc64.elf 32, c4pcw64.elf 64, so the
-//                                      other is refused). At 64: each of
-//                                      64-bit words (c4ix64, c4ke64 and
-//                                      c4dos64's .c4r and .tar), c4dos with
-//                                      its BUILD floppy (grin and the games
-//                                      are 32-bit only); not OpenRISC
-//   vm images [DIR]                    the systems of this hypervisor's word
+//                                      hypervisor's own if not said, one of
+//                                      the words it runs (HOST's "words":
+//                                      c4pc.elf and c4pc64.elf 32, c4pcw64.elf
+//                                      64 and 32; another is refused). At 64:
+//                                      each of 64-bit words (c4ix64, c4ke64
+//                                      and c4dos64's .c4r and .tar), c4dos
+//                                      with its BUILD floppy (grin and the
+//                                      games are 32-bit: bits=32 for them);
+//                                      not OpenRISC. vm.cfg's bits line says it
+//   vm images [--all-words] [DIR]      the systems of this hypervisor's word
+//                                      (--all-words: of every word it runs)
 //                                      into /vm/images (DIR) from the C4PC
-//                                      disc (vm create does, the first time;
-//                                      c4si does onto a disk)
+//                                      disc (vm create and vm up do, a word's
+//                                      the first time one is wanted; c4si
+//                                      does onto a disk)
+//   vm games                           machine games, a 32-bit C4DOS (grin and
+//                                      the games), made the first time (vm
+//                                      create games 0 0 c4dos bits=32), started
+//                                      if it is not running, and shown in
+//                                      Machines' view (the desktop's Games icon)
 //   vm up NAME                         make and start the machine /vm/NAME/vm.cfg
 //                                      says; `vmd` (or vm autostart) every one
 //                                      whose vm.cfg says "autostart yes"
@@ -211,6 +219,9 @@ static char *img_disc[N_IMG] = { "boot/c4ix32.c4r", "boot/disk.tar", "boot/image
 // each one's word: vm images copies its hypervisor's own
 static int img_bits[N_IMG] = { 32, 32, 32, 32, 32, 64, 64, 64, 64, 64, 64 };
 static int images();
+static int images_for(char *name);
+static int hv_words();
+static int word_bit(int bits);
 static int or1k_images(char *src, char *dir);
 static int or1k_map(int id, char *set);
 // T somewhere in S
@@ -990,13 +1001,19 @@ static int up(char *name) {
     cpus = cfg_get("cpus", v, 16) ? uatoi(v) : 1;
     if (!cfg_get("args", args_buf, ARGW)) ustrcpy(args_buf, "--desktop --no-top");
     // a system's file in /vm/images not there yet: copied from the disc now
-    if (!ustrncmp(kernel, "/vm/images/", 11) && file_size(kernel) <= 0 && is_image(kernel + 11) && images()) return 1;
+    if (!ustrncmp(kernel, "/vm/images/", 11) && file_size(kernel) <= 0 && is_image(kernel + 11) && images_for(kernel + 11)) return 1;
+    if (!ustrncmp(boot, "/vm/images/", 11) && file_size(boot) <= 0 && is_image(boot + 11) && images_for(boot + 11)) return 1;
     // the host's system (kernel host:SYSTEM, boot host:SYSTEM): nothing read here
     hostk = !ustrncmp(kernel, "host:", 5);
     hostb = !ustrncmp(boot, "host:", 5);
     if ((hostk || hostb) && !host_images() && !(or1k_kernel(kernel) && host_or1k())) { ufprintf(STDERR, "vm: %s: %s is the host's, and this hypervisor has no systems of its own\n", name, hostk ? kernel : boot); return 1; }
     img = 0; ilen = 0;
     if (!hostk && !(img = read_whole(kernel, &ilen))) return 1;
+    // a kernel of a word this hypervisor does not run (its header's byte 4)
+    if (img && ilen > 4 && (img[4] == 32 || img[4] == 64) && !(hv_words() & word_bit(img[4]))) {
+        ufprintf(STDERR, "vm: %s: its kernel %s is of %d-bit words, and this hypervisor runs %d-bit machines (c4pcw64.elf's runs both)\n", name, kernel, img[4], hv_bits());
+        return 1;
+    }
     // its boot archive (C4IX's is 90 MB): where its file lies on a disk, the
     // hypervisor reads it from there itself (C_BOOTMAP, below), synced
     // first; a file on no disk (a CD's) is read here and copied, as every
@@ -1138,22 +1155,47 @@ static int copy_file(char *from, char *to) {
 // engine word a hypervisor: c4pc.elf and c4pc64.elf 32, c4pcw64.elf 64;
 // libjs's, the host's, 32)
 static int hv_bits() { return sizeof(int) == 8 ? 64 : 32; }
+// ... and every word it runs, a bit each: 1 the 32-bit, 2 the 64-bit (HOST's
+// "words" line: c4pcw64.elf's hypervisor runs both, plan-mixedword; a
+// hypervisor before it says none, and runs its control's word alone)
+static int hv_wmask = 0;
+static int hv_words() {
+    char *v;
+    if (hv_wmask) return hv_wmask;
+    if ((v = host_line("words"))) {
+        if (has_text(v, "32")) hv_wmask = hv_wmask | 1;
+        if (has_text(v, "64")) hv_wmask = hv_wmask | 2;
+    }
+    if (!hv_wmask) hv_wmask = hv_bits() == 64 ? 2 : 1;
+    return hv_wmask;
+}
+static int word_bit(int bits) { return bits == 64 ? 2 : 1; }
+// the word of a system's file in /vm/images (its img_bits), or 0
+static int img_word(char *name);
+// the word of a machine whose vm.cfg names KERNEL: its own file's, else by
+// its name (c4ix32.c4r, c4ke64.c4r ...), else this hypervisor's
+static int kernel_bits(char *kernel) {
+    if (has_text(kernel, "64.c4r")) return 64;
+    if (has_text(kernel, "32.c4r")) return 32;
+    return hv_bits();
+}
 
-// SYS's own boot archive in /vm/images at this hypervisor's word, into OUT
-// (C4IX's for a system not known)
-static void sys_archive(char *sys, char *out) {
+// SYS's own boot archive in /vm/images at word BITS, into OUT (C4IX's for
+// a system not known)
+static void sys_archive(char *sys, int bits, char *out) {
     int s;
     s = 0;
     while (s < N_SYS && ustrcmp(sys, sys_name[s])) ++s;
     if (s == N_SYS || s == SYS_OR1K) s = 0;
     ustrcpy(out, "/vm/images/");
-    ustrcat(out, hv_bits() == 64 ? sys_boot64[s] : sys_boot[s]);
+    ustrcat(out, bits == 64 ? sys_boot64[s] : sys_boot[s]);
 }
 
-// the systems' files of this hypervisor's word into DIR (/vm/images) from
-// the C4PC disc, each that is not there with its size already: 0, or 1.
-// Also c4si's, onto a disk
-int vm_images(char *dir) {
+// the systems' files of the words in MASK (word_bit's) into DIR
+// (/vm/images) from the C4PC disc, each that is not there with its size
+// already: 0, or 1. vm images is this hypervisor's word's (c4si's, onto a
+// disk, too), --all-words every word it runs
+static int vm_images_w(char *dir, int mask) {
     char *src, to[160];
     int k, bad;
     if (!(src = disc())) {
@@ -1167,7 +1209,7 @@ int vm_images(char *dir) {
     umkdir(dir);
     bad = 0; k = 0;
     while (k < N_IMG) {
-        if (img_bits[k] != hv_bits()) { ++k; continue; }
+        if (!(mask & word_bit(img_bits[k]))) { ++k; continue; }
         upathjoin(from_buf, 256, src, img_disc[k]);
         upathjoin(to, 160, dir, img_name[k]);
         if (file_size(from_buf) <= 0) { ufprintf(STDERR, "vm: %s is not on the disc (an older C4PC disc?)\n", from_buf); bad = 1; }
@@ -1182,7 +1224,28 @@ int vm_images(char *dir) {
     if (!bad) uprintf("vm: the systems are in %s\n", dir);
     return bad ? 1 : 0;
 }
+int vm_images(char *dir) { return vm_images_w(dir, word_bit(hv_bits())); }
 static int images() { return vm_images("/vm/images"); }
+static int up(char *name);
+static int create(char *name, int mb, int dmb, char *system, int cpus, int autostart, char *net, int bits);
+static int find(char *s);
+// the desktop's Games icon (plan-mixedword X6): machine games, a 32-bit
+// C4DOS -- grin and the games, which are 32-bit -- made the first time,
+// started (or resumed) if it is not running, and shown in Machines' view
+// with the keys (VIEWREQ, which Machines takes at its next second)
+static int games() {
+    int id, st;
+    if (!(hv_words() & 1)) { ufprintf(STDERR, "vm: games: this hypervisor runs no 32-bit machines, and the games are 32-bit\n"); return 1; }
+    if (file_size("/vm/games/vm.cfg") <= 0 && create("games", 0, 0, "c4dos", 1, 0, 0, 32)) return 1;
+    st = (id = find("games")) >= 0 ? hv(C_STATE, id, 0, 0, 0) : 0 - 1;
+    if (st == S_PAUSE) hv(C_RESUME, id, 0, 0, 0);
+    else if (st != S_RUN && up("games")) return 1;
+    hv(C_VIEWREQ, (int)"games", 1, 0, 0);
+    uprintf("vm: games: Machines shows it\n");
+    return 0;
+}
+// /vm/images' systems of the word of its file NAME, which a machine wants
+static int images_for(char *name) { return vm_images_w("/vm/images", word_bit(img_word(name) ? img_word(name) : hv_bits())); }
 // Linux on OpenRISC's files (the disc's /boot/or1k), for c4pc's hypervisor
 static char *or1k_files[6] = { "vmlinux.gz", "base.idx", "base.blob", "full.idx", "full.blob", "NOTICE" };
 // ... into DIR/or1k (vm images, c4si), each not there with its size: 0, or 1
@@ -1232,6 +1295,12 @@ static int is_image(char *name) {
     while (k < N_IMG) { if (!ustrcmp(name, img_name[k])) return 1; ++k; }
     return 0;
 }
+static int img_word(char *name) {
+    int k;
+    k = 0;
+    while (k < N_IMG) { if (!ustrcmp(name, img_name[k])) return img_bits[k]; ++k; }
+    return 0;
+}
 
 // a new machine's name: letters, digits, - and _, 23 at most, not starting
 // with a digit (vm reads that as a machine's number), not images or control
@@ -1263,9 +1332,9 @@ static int create(char *name, int mb, int dmb, char *system, int cpus, int autos
     char disk[128], dir[96], *iso, *kern, *boot, *label;
     s = 0; iso = 0;
     if (!bits) bits = hv_bits();
-    if (bits != hv_bits()) {
+    if (!(hv_words() & word_bit(bits))) {
         if (bits == 64) ufprintf(STDERR, "vm: bits=64: this hypervisor runs 32-bit machines; a 64-bit one needs the 64-bit hypervisor (GRUB's \"64-bit hypervisor\" entries, c4pcw64.elf)\n");
-        else ufprintf(STDERR, "vm: bits=32: this hypervisor (the 64-bit one, c4pcw64.elf) runs 64-bit machines; a 32-bit one needs c4pc.elf's or c4pc64.elf's\n");
+        else ufprintf(STDERR, "vm: bits=32: this hypervisor runs 64-bit machines alone; c4pcw64.elf's newer one runs 32-bit ones too, and c4pc.elf's and c4pc64.elf's do\n");
         return 1;
     }
     if (!new_name_ok(name)) { ufprintf(STDERR, "vm: %s: a name is letters, digits, - and _, 23 at most, not starting with a digit\n", name); return 1; }
@@ -1318,10 +1387,12 @@ static int create(char *name, int mb, int dmb, char *system, int cpus, int autos
     }
     // its system's files, from the disc if they are not here yet (none: the host's)
     if (!host_images() && s != SYS_OR1K) {
+        // (the systems of the machine's word: a 32-bit one's on the 64-bit
+        // hypervisor the first time one is made)
         upathjoin(from_buf, 256, "/vm/images", kern);
-        if (file_size(from_buf) <= 0 && images()) { create_undo(dir); return 1; }
+        if (file_size(from_buf) <= 0 && images_for(kern)) { create_undo(dir); return 1; }
         upathjoin(from_buf, 256, "/vm/images", boot);
-        if (file_size(from_buf) <= 0 && images()) { create_undo(dir); return 1; }
+        if (file_size(from_buf) <= 0 && images_for(boot)) { create_undo(dir); return 1; }
     }
     upathjoin(disk, 128, dir, s == SYS_OR1K ? "home.img" : "disk0.img");
     // sparse (plan-2gb A5) unless --full, or this hypervisor cannot hold a
@@ -1336,7 +1407,7 @@ static int create(char *name, int mb, int dmb, char *system, int cpus, int autos
     if (dmb > 0 && s < 2)
         ufprintf(fd, "# c4si, in it, puts C4IX on hd0; then boot -, args --root hd0p1 --desktop --no-top\n");
     if (host_images() || s == SYS_OR1K) ufprintf(fd, "system %s\nkernel host:%s\nboot host:%s\nmb %d\nmmu yes\n", sys_name[s], sys_hostk[s], sys_hostb[s], mb);
-    else ufprintf(fd, "system %s\nkernel /vm/images/%s\nboot /vm/images/%s\nmb %d\nmmu yes\n", sys_name[s], kern, boot, mb);
+    else ufprintf(fd, "system %s\nkernel /vm/images/%s\nboot /vm/images/%s\nmb %d\nmmu yes\nbits %d\n", sys_name[s], kern, boot, mb, bits);
     if (dmb > 0) ufprintf(fd, "disk %s\n", disk);
     if (iso) ufprintf(fd, "cdrom %s\n", iso);
     ufprintf(fd, "args %s\nautostart %s\n", sys_args[s], autostart ? "yes" : "no");
@@ -1971,7 +2042,7 @@ static int boot_set(char *name, int disk, char *root) {
     }
     if (!keep[0]) {
         if (!ustrncmp(kernel, "host:", 5)) ustrcpy(keep, !ustrcmp(sys, "c4dos") ? "host:c4dos" : "host:c4ix");
-        else sys_archive(sys, keep);
+        else sys_archive(sys, kernel_bits(kernel), keep);
     }
     return cfg_put(name, "boot", keep);
 }
@@ -2396,7 +2467,10 @@ int main(int argc, char **argv) {
         if (create(argv[2], uatoi(argv[3]), dmb, sys, cpus, autos, cnet, bits)) return 1;
         return swapmb > 0 ? mkswap(argv[2], swapmb) : 0;
     }
-    if (argc > 1 && !ustrcmp(argv[1], "images")) return argc == 3 ? vm_images(argv[2]) : images();
+    if (argc > 1 && !ustrcmp(argv[1], "images")) {
+        if (argc > 2 && !ustrcmp(argv[2], "--all-words")) return vm_images_w(argc == 4 ? argv[3] : "/vm/images", hv_words());
+        return argc == 3 ? vm_images(argv[2]) : images();
+    }
     if (argc > 1 && !ustrcmp(argv[1], "mkswap")) return argc == 4 ? mkswap(argv[2], uatoi(argv[3])) : usage();
     // a guest's own: detach (c4pc's C4I_HVG)
     if (argc > 1 && !ustrcmp(argv[1], "detach") && (__c4_info() & 0x800000)) { hv(C_DETACH, 0, 0, 0, 0); return 0; }
@@ -2452,6 +2526,7 @@ int main(int argc, char **argv) {
     if (!ustrcmp(cmd, "net")) return net(argc, argv);
     if (!ustrcmp(cmd, "network") || !ustrcmp(cmd, "networks")) return network(argc, argv);
     if (!ustrcmp(cmd, "ssh")) return ssh_cmd(argc, argv);
+    if (!ustrcmp(cmd, "games") && argc == 2) return games();
     if (argc < 3) return usage();
     if (!ustrcmp(cmd, "place") && argc == 3 && (!ustrcmp(argv[2], "auto") || !ustrcmp(argv[2], "off"))) {
         hv(C_PLACE, 0, argv[2][0] == 'a', 0, 0);

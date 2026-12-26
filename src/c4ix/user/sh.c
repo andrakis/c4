@@ -2311,10 +2311,12 @@ static AR ar_comma(int ev);
 static char *sh_numll(AR v);
 
 // a variable's value as a number: a number, or an expression evaluated
-static AR ar_var(char *name, int n) {
+static AR ar_var(char *name, int n, int ev) {
     char *v, *t, *op, *oe;
     AR r;
     int neg;
+    // a side not taken (&& || ?:): its names not looked at, as ash and bash
+    if (!ev) return 0;
     v = sh_param(name, n);
     if (!v) return 0;
     while (*v == ' ' || *v == C_TAB) ++v;
@@ -2374,7 +2376,7 @@ static AR ar_primary(int ev) {
         n = 0;
         while (sh_namechar(s[n], 0)) ++n;
         ar_p = s + n;
-        v = ar_var(s, n);
+        v = ar_var(s, n, ev);
         // NAME++ NAME--: its value, then one more or less
         ar_ws();
         if ((ar_p[0] == '+' || ar_p[0] == '-') && ar_p[1] == ar_p[0]) {
@@ -2400,7 +2402,7 @@ static AR ar_unary(int ev) {
             s = t;
             n = 0;
             while (sh_namechar(s[n], 0)) ++n;
-            v = ar_var(s, n);
+            v = ar_var(s, n, ev);
             v = ar_p[0] == '+' ? v + 1 : v - 1;
             ar_p = s + n;
             ar_set(s, n, v, ev);
@@ -2573,7 +2575,8 @@ static AR ar_cond(int ev) {
     ar_ws();
     if (*ar_p != '?' || ar_err) return c;
     ++ar_p;
-    a = ar_assign(ev && c);
+    // between ? and : an expression, commas and all, as C's grammar has it
+    a = ar_comma(ev && c);
     ar_ws();
     if (*ar_p != ':') { ar_fail(": expected"); return 0; }
     ++ar_p;
@@ -2604,7 +2607,7 @@ static AR ar_assign(int ev) {
             ar_p = ar_p + l;
             r = ar_assign(ev);
             if (ar_err) return 0;
-            v = op == '=' ? 0 : ar_var(s, n);
+            v = op == '=' ? 0 : ar_var(s, n, ev);
             if (op == '=') v = r;
             else if (op == '*') v = v * r;
             else if (op == '/' || op == '%') {

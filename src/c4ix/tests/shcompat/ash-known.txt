@@ -4,10 +4,6 @@ ash-alias/alias  < quux > bar
 ash-alias/alias_brace  < Ok > ./alias_brace.tests: line 5: syntax error: unexpected end of file 
 ash-alias/alias_case  < Ok > ./alias_case.tests: line 5: syntax error: unexpected end of file 
 ash-arith/arith-bash1  < 1 < 0 
-ash-arith/arith-precedence1  < 4:4 < 4:4 
-ash-arith/arith-ternary-comma  < 42:42 > ./arith-ternary-comma.tests: line 3: arithmetic syntax error: a number or a name
-ash-arith/arith-ternary-preincr  < 42:42 > ./arith-ternary-preincr.tests: line 3: arithmetic syntax error: a number or a na
-ash-arith/arith-ternary2  < 6:6 < a=b=+err+ 
 ash-getopts/getopt_simple  > Illegal option -c 
 ash-glob/glob2  < Z\*    : Z\* > Z\*    : Z\f 
 ash-glob/glob_altvalue1  < 3q: glob_altvalue1.t* > 3q: glob_altvalue1.tests 

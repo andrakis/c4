@@ -2334,7 +2334,12 @@ to its standard error, where the command's redirections send it: `nosuch
 an interactive shell says when one starts and, at the next prompt, when it
 has ended, on stderr. A program's status is its exit code's low 8 bits
 (`exit 300` is 44), or 128 and the signal that ended it (143 for TERM).
-`wait PID` gives a job's status even after it ended, and the shell reaps
+`wait PID` gives a job's status even after it ended. A PID that is no
+child of the shell is waited for as C4IX's sh always did, by the kernel's
+task wait, until that task has gone, and said: `[PID] done (STATUS)`
+(127 for no such task). A boot's scripts and the tests wait so for init's
+root-archive unpacker (`wait 4`); ash refuses a task that is not its
+child. The shell reaps
 its jobs itself between commands (it waits as POSIX's do, `waitpid`, so
 the kernel leaves its children to it). A bad substitution, a `$((...))`
 error and a syntax error in `eval` end a script with status 2, as ash's

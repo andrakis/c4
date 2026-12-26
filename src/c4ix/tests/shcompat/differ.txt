@@ -10,6 +10,7 @@ status_signal        ash on C4IX has no kill
 trap_int_kill        ash on C4IX has no kill
 trap_term            ash on C4IX has no kill
 trap_ignore          ash on C4IX has no kill
+wait_not_child       a task not the shell's child is waited for, and said, as C4IX's sh always did (init's unpacker: wait 4)
 ulimit_builtin       ash's ulimit has no -n here
 set_o_posix          (set -o posix) is taken, as bash; ash has no posix option
 run_lines            --run LINE is C4IX sh's (init's lines); ash has none

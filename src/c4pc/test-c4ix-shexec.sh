@@ -106,6 +106,9 @@ mke2fs -q -t ext2 -b 1024 -d $W/src $W/disk.img 64M
 run () {   # run BITS CFG: the session, then its lines against what they must be
   local bits=$1 cfg=$2 o=$W/out$1.txt n
   cp $W/in.txt $W/in$bits.txt
+  # wait for a task that is no child of the shell: init's root-archive
+  # unpacker, task 4 (vfsload), as a boot's scripts and the tests wait for it
+  printf '%s\n' 'echo "== w"' 'wait 4' 'echo "wait rc $?"' 'echo "== wend"' >> $W/in$bits.txt
   if [ $cfg = 1 ]; then
     { echo 'echo "== c"'; echo 'sh /mnt/a/cfg.sh > /tmp/c 2>&1'; echo 'cat /tmp/c'; echo 'echo "== cend"'; } >> $W/in$bits.txt
   fi
@@ -125,6 +128,14 @@ run () {   # run BITS CFG: the session, then its lines against what they must be
   else
     echo "  FAIL  ($bits-bit) exec: not the lines wanted (<: wanted, >: C4IX)"
     diff $W/want.txt $W/got$bits.txt | grep '^[<>]' | head -20
+    fail=1
+  fi
+  sed -n '/^== w$/,/^== wend$/p' $o | sed -e '1d' -e '$d' | grep -v -e '^[a-z0-9]*@[a-z0-9-]*:[^ ]*[$#] *$' > $W/gotw$bits.txt
+  if printf '%s\n' "[4] done (0)" "wait rc 0" | cmp -s - $W/gotw$bits.txt; then
+    echo "  ok    ($bits-bit) wait 4: init's root-archive unpacker, no child of the shell, waited for and said"
+  else
+    echo "  FAIL  ($bits-bit) wait 4 (init's unpacker): not [4] done (0), wait rc 0"
+    head -5 $W/gotw$bits.txt
     fail=1
   fi
   [ $cfg = 1 ] || return

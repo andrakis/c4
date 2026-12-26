@@ -1769,8 +1769,19 @@ static void sh_waitall() {
 // wait PID: a job's status, recorded when it ended or waited for now; any
 // other task waited for as before
 static int sh_waitone(int pid) {
-    int i, st;
-    if ((i = sh_jobof(pid)) < 0) return sh_waitpid(pid);
+    int i, st, w[2];
+    // not a job: a child waited for as any is, else a task that is not
+    // this shell's child (init's root-archive unpacker, which a boot's
+    // scripts and the tests wait for: wait 4) waited for by C4IX's own
+    // task wait, and said as C4IX's sh always said it, "[ID] done (STATUS)"
+    // (ash refuses one that is not its child)
+    if ((i = sh_jobof(pid)) < 0) {
+        w[0] = 0; w[1] = 0;
+        if (uwaitpid(pid, w, 0) == pid) return sh_wstatus(w);
+        st = uwait(pid);
+        uprintf("[%d] done (%d)\n", pid, st);
+        return st < 0 ? 127 : st & 255;
+    }
     st = job_done[i] ? job_st[i] : sh_waitpid(pid);
     sh_dropjob(i);
     tmp_reap();

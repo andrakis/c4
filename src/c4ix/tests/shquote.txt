@@ -54,12 +54,12 @@ a  b c
 == the arguments of a script
 [/tmp/pos.sh][a b][][2]
 == an open quote in -c is an error
-sh: line 1: syntax error: unterminated quoted string
+sh: line 0: syntax error: unterminated quoted string
 [status][2]
 == a bad substitution runs nothing, and ends a script (2)
-sh: line 1: syntax error: bad substitution (${X)
+sh: line 0: syntax error: bad substitution (${X)
 [status][2]
-sh: line 1: syntax error: bad substitution (${A B})
+sh: line 0: syntax error: bad substitution (${A B})
 [status][2]
 == a prompt waits for the quote to close
 c4ix-sh -- 'help' for builtins, 'exit' or end-of-file to leave

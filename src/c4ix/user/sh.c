@@ -145,6 +145,7 @@ static int u_line = 1;
 static int u_nextline;     // the line the next sh_unit's text begins at, 0: the command's
 static int cur_o;
 static int sh_synerr;      // a syntax error was said
+static int sa_c;           // sh -c (sh_args_parse)
 
 // ---- small things ----
 
@@ -803,7 +804,7 @@ static void v_import(int keep) {
 // now is; `-e LINE` from an older init is still taken so when LINE is not a
 // file and no -c follows. sa_* say what was found.
 enum { SA_RUNS = 16 };
-static int sa_c, sa_s, sa_i, sa_p, sa_k, sa_nrun, sa_bad;
+static int sa_s, sa_i, sa_p, sa_k, sa_nrun, sa_bad;
 static char *sa_run[SA_RUNS];
 
 static void sh_args_parse(int argc, char **argv) {
@@ -2781,7 +2782,7 @@ static char *x_replace(char *nm, int n, char *p, char *wend, char *end, int q, c
     // the pattern ends at the first / not quoted
     sl = p;
     while (sl < wend && *sl != '/') { if (*sl == C_BS && sl + 1 < wend) ++sl; else if (*sl == C_SQ) { ++sl; while (sl < wend && *sl != C_SQ) ++sl; } ++sl; }
-    if (!(pat = x_str(p, sl, XF_PAT | (q ? XF_INQ : 0)))) return end;
+    if (!(pat = x_str(p, sl, XF_PAT))) return end;
     pm = x_strmask;
     r = 0;
     if (sl < wend) { if (!(r = x_str(sl + 1, wend, q ? XF_INQ : 0))) { free(pat); return end; } }
@@ -2905,7 +2906,8 @@ static char *x_brace(char *w, char *e, int q) {
         if (!interactive) { sh_exiting = 1; sh_status = 2; }
     }
     else {
-        if (!(r = x_str(p, wend, XF_PAT | (q ? XF_INQ : 0)))) return end;
+        // in "..." too, P is a pattern: what quotes it is its own quotes
+        if (!(r = x_str(p, wend, XF_PAT))) return end;
         name = x_strip(v ? v : "", r, x_strmask, op);
         free(r);
         if (name) { x_value(name, q); free(name); }
@@ -3118,6 +3120,7 @@ static int rd_apply(int s, int e) {
             if ((nfd = hd_open(tk_v[i + 1])) < 0) return 1;
         }
         else {
+            // no wildcards in a redirection's word, as POSIX's sh and ash (not bash)
             if (sh_expand(tk_w[i + 1], one, 0, 1, XF_ONE | XF_TILDE) < 0) return 1;
             target = one[0];
             // <<< WORD: WORD and a newline, as a here-document's body
@@ -4503,6 +4506,7 @@ static void v_unset_name(char *n) {
 
 // the end of the options: NAME '?', OPTIND past them
 static int go_done(char *name, int ind) {
+    v_unset_name("OPTARG");
     go_pos = 1;
     go_last = ind;
     sh_setvar("OPTIND", 6, sh_num(ind));
@@ -4914,6 +4918,7 @@ static void p_report(char *what) {
     sh_synerr = 1;
     o = cur_o;
     if (!pinc && perr_at < tn) cur_o = tk_o[perr_at];
+    if (pinc) cur_o = ulen > 0 ? ulen - 1 : 0;
     sh_ep();
     cur_o = o;
     if (pinc) {
@@ -5054,7 +5059,7 @@ static int sh_pipeline(int first, int n, int bg) {
 static int sh_pipeline2(int first, int n, int bg) {
     char otmpnm[PATHW];
     int *osnap;
-    int k, st, prev, last, s0, s1, pbase, lastpid, moved, r, otemp, ospawned, pf, pfk, ok, ord;
+    int k, st, prev, last, s0, s1, pbase, lastpid, moved, r, otemp, ospawned, pf, pfk, ok, ord, oexit;
     int p[2], q[2];
     // a stage of a pipeline this one is inside (a function's, ...) reads these after
     otemp = pl_temp;
@@ -5100,7 +5105,9 @@ static int sh_pipeline2(int first, int n, int bg) {
         pl_snap = 0;
         ord = pl_rd;
         pl_rd = p[0];
+        oexit = sh_exiting;
         st = p_command(1);
+        if (last && sh_exiting && !oexit) { st = sh_status; sh_exiting = 0; }
         pl_rd = ord;
         // the stage's own child: its command has run
         if (pl_kid && pl_kid == pl_level) sh_kidexit(st);
@@ -5145,13 +5152,37 @@ static int sh_pipeline2(int first, int n, int bg) {
 // ---- running a simple command ----
 
 // set -x: the command on stderr, after $PS4 ("+ " when unset)
+// W as set -x shows it: as it is, or quoted ('...', a ' as '"'"') where
+// it has a blank, a quote or another character the shell would take
+static void tr_word(char *w) {
+    char *p;
+    int plain;
+    plain = *w != 0;
+    p = w;
+    while (*p) {
+        if (!sh_namechar(*p, 0) && !x_in("/.,:-+=_%@^", *p)) plain = 0;
+        ++p;
+    }
+    // NAME=V as a word (not an assignment): quoted whole, as ash
+    p = w;
+    while (*p && *p != '=') ++p;
+    if (*p == '=' && sh_assign(w)) plain = 0;
+    if (plain) { ufprintf(STDERR, "%s", w); return; }
+    ufprintf(STDERR, "'");
+    while (*w) {
+        if (*w == C_SQ) ufprintf(STDERR, "'\"'\"'"); else write(STDERR, w, 1);
+        ++w;
+    }
+    ufprintf(STDERR, "'");
+}
+
 static void sh_trace(char **argv, int n) {
     char *p4;
     int i;
     p4 = v_get("PS4", 3);
     ufprintf(STDERR, "%s", p4 ? p4 : "+ ");
     i = 0;
-    while (i < n) { ufprintf(STDERR, i ? " %s" : "%s", argv[i]); ++i; }
+    while (i < n) { if (i) ufprintf(STDERR, " "); tr_word(argv[i]); ++i; }
     ufprintf(STDERR, "\n");
 }
 
@@ -5166,7 +5197,13 @@ static int sh_assigns(int s, int e, int temp) {
         if (!(n = sh_assign(tk_w[i]))) break;
         if (sh_expand(tk_w[i] + n + 1, one, 0, 1, XF_ONE | XF_TILDE) < 0) return 1;
         if (temp && sv_push(tk_w[i], n)) return 1;
-        if (opt_x && !temp) { tk_w[i][n] = 0; ufprintf(STDERR, "%s%s=%s\n", v_get("PS4", 3) ? v_get("PS4", 3) : "+ ", tk_w[i], one[0]); tk_w[i][n] = '='; }
+        if (opt_x && !temp) {
+            tk_w[i][n] = 0;
+            ufprintf(STDERR, "%s%s=", v_get("PS4", 3) ? v_get("PS4", 3) : "+ ", tk_w[i]);
+            tk_w[i][n] = '=';
+            if (*one[0]) tr_word(one[0]); else ufprintf(STDERR, "''");
+            ufprintf(STDERR, "\n");
+        }
         if (sh_setvar(tk_w[i], n, one[0])) return 1;
         ++i;
     }
@@ -5272,6 +5309,7 @@ static int sh_external(int s, int e, int mine, int bg, char **argv, int n) {
     if (pid < 0) {
         sh_ep();
         if (err == SPAWN_NOMEM) ufprintf(STDERR, "%s: out of memory to start it\n", argv[0]);
+        else if (err == SPAWN_NOENT && !argv[0][0]) { ufprintf(STDERR, ": Permission denied\n"); err = SPAWN_ACCES; }
         else if (err == SPAWN_NOENT) ufprintf(STDERR, "%s: not found\n", argv[0]);
         else if (err == SPAWN_ACCES) ufprintf(STDERR, "%s: Permission denied\n", argv[0]);
         else { ufprintf(STDERR, "%s: cannot run it\n", argv[0]); sh_why(argv[0]); }
@@ -5415,7 +5453,7 @@ static int sh_simple2(int s, int e, int mine, int bg, int base) {
     // command [-p] NAME ARG...: NAME, a builtin or a program, never a function
     nofn = 0;
     while (n > 1 && !ustrcmp(argv[0], "command") && (argv[1][0] != '-' || !ustrcmp(argv[1], "-p") || !ustrcmp(argv[1], "--"))) {
-        if (argv[1][0] == '-') { if (n < 3) break; ++argv; --n; }
+        if (argv[1][0] == '-') { if (n < 3 || (argv[2][0] == '-' && argv[2][1])) break; ++argv; --n; }
         ++argv; --n;
         nofn = 1;
     }
@@ -6131,7 +6169,7 @@ static int sh_unit(char *text, int n, int kind, int final) {
     }
     oline = u_line;
     oo = cur_o;
-    u_line = u_nextline > 0 ? u_nextline : (u_depth ? sh_curline() : 1);
+    u_line = u_nextline > 0 ? u_nextline : u_nextline < 0 ? 0 : (u_depth ? sh_curline() : 1);
     u_nextline = 0;
     cur_o = 0;
     u_save(us);
@@ -6309,7 +6347,8 @@ static void sh_text(char *text, char *what) {
     if (n >= SRC_MAX) { ufprintf(STDERR, "sh: %s: longer than %d characters: not run\n", what, SRC_MAX - 1); sh_last = 2; sh_synerr = 1; return; }
     u_what = what;
     sh_synerr = 0;
-    u_nextline = 1;
+    // sh -c's lines count from 0, as ash's ($LINENO and what is said)
+    u_nextline = sa_c ? 0 - 1 : 1;
     if (sh_unit(text, n, U_PROG, 1) == 2 && sh_synerr) sh_last = 2;
     u_what = 0;
 }

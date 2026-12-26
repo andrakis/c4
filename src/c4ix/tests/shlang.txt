@@ -60,7 +60,7 @@ assignment 0
 assignment 1
 == $((...))
 7 9 3 1 16 1 5 5 16 -2 7
-sh: line 1: arithmetic syntax error: division by zero ($((1/0)))
+sh: line 0: arithmetic syntax error: division by zero ($((1/0)))
 status 2
 == ${...}
 dflt dflt2 set []
@@ -135,18 +135,18 @@ or
 or-is-no-failure
 one
 status 1
-sh: line 1: UNDEF: parameter not set
+sh: line 0: UNDEF: parameter not set
 status 2
 + echo traced
 traced
-sh: line 1: NO: missing
+sh: line 0: NO: missing
 status 2
 == syntax errors
-sh: line 1: syntax error: unexpected end of file (expecting "fi")
+sh: line 0: syntax error: unexpected end of file (expecting "fi")
 status 2
-sh: line 1: syntax error: unexpected "fi"
-sh: line 1: syntax error: unexpected ")"
-sh: line 1: syntax error: unexpected "echo" (expecting "do")
+sh: line 0: syntax error: unexpected "fi"
+sh: line 0: syntax error: unexpected ")"
+sh: line 0: syntax error: unexpected "echo" (expecting "do")
 == in the background
 group
 subshell

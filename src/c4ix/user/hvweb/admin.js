@@ -78,6 +78,7 @@
     if (+f.cpus.value > 1) a.push('cpus=' + f.cpus.value);
     if (+f.swap.value) a.push('swap=' + f.swap.value);
     if (f.net.value && f.net.value !== 'nat') a.push('net=' + f.net.value);
+    if (f.bits.value) a.push('bits=' + f.bits.value);   // a word the hypervisor runs (vm says if not)
     if (f.auto.checked) a.push('autostart');
     run(a);
   };

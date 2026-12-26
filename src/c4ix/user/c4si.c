@@ -13,6 +13,11 @@
 //                         GRUB menu: short (the default) is the entry it
 //                         starts and the recovery entry, all is every
 //                         entry offered (as the menus before 2026-12-20)
+//   c4si ... --all-words  (with -h, or in the hypervisor) the hypervisor's
+//                         systems of every word it runs onto the disk's
+//                         /vm/images (vm images --all-words: c4pcw64.elf's
+//                         32-bit ones too, grin and the games), not its own
+//                         word's alone: for a disk that will have no CD
 //   c4si -u [-y] [-h] [-m short|all] [hdN]
 //                         upgrade: a disk c4si made before brought up
 //                         to this system, nothing erased (below); its
@@ -573,6 +578,7 @@ static int kept(char *path) {
 
 // ---- the answers ----
 static char a_remove[1024];
+static int a_words;                     // --all-words: vm images --all-words
 static int a_copy, c_rm[MAXC];           // source=copy, --copy; the components an upgrade takes off
 enum { SRC_CD = 0, SRC_NET = 1, SRC_BOTH = 2 };
 static int a_src;                        // source=: the CD's packages, the repository's, or both
@@ -2093,7 +2099,7 @@ static int put_system(char *disk, int d, int p1, char *dev1, int guest) {
     return r;
 }
 static int put_system1(char *disk, int d, int p1, char *dev1, int guest) {
-    char *av[4], t[16];
+    char *av[5], t[16];
     int k, hv, asked, repo;
     ustrcpy(buf, "the system, "); ustrcat(buf, uitoa(kb_all / 1024, t)); ustrcat(buf, " MB ");
     if (bypkg) ustrcat(buf, "in packages");
@@ -2139,7 +2145,8 @@ static int put_system1(char *disk, int d, int p1, char *dev1, int guest) {
         if (hv && ((k = comp_of("hypervisor")) < 0 || c_sel[k])) {
             step("images", "the hypervisor's systems into /vm/images");
             av[0] = "vm"; av[1] = "images"; av[2] = "/mnt/install/vm/images"; av[3] = 0;
-            if (run("/bin/vm", 3, av) != 0)
+            if (a_words) { av[2] = "--all-words"; av[3] = "/mnt/install/vm/images"; av[4] = 0; }
+            if (run("/bin/vm", a_words ? 4 : 3, av) != 0)
                 warn("the hypervisor's systems were not all copied: vm images, once booted from the disk with the CD in, copies them");
         }
     }
@@ -2531,11 +2538,13 @@ int main(int argc, char **argv) {
         else if (!ustrcmp(argv[k], "--repo") && k + 1 < argc) { ++k; cpy_to(a_repo, argv[k], PATHW); }
         else if (!ustrcmp(argv[k], "--ca") && k + 1 < argc) { ++k; cpy_to(a_ca, argv[k], PATHW); }
         else if (!ustrcmp(argv[k], "--copy")) a_copy = 1;
+        else if (!ustrcmp(argv[k], "--all-words")) a_words = 1;
         else if (argv[k][0] == 'h' && argv[k][1] == 'd' && argv[k][2] >= '0' && argv[k][2] <= '7' && !argv[k][3]) disk = argv[k];
         else {
             ufprintf(STDERR, "usage: c4si [-y] [-h] [-n nat|bridged] [-m short|all] [-s 0|256|512] [hdN]   (hd0 by default: cat /proc/diskinfo; -h the hypervisor first;\n"
                              "              -n its network: NAT (behind its router) or bridged (the control on your LAN);\n"
-                             "              -m the boot menu: short, the default and recovery entries, or all; -s the swap partition's MB)\n"
+                             "              -m the boot menu: short, the default and recovery entries, or all; -s the swap partition's MB;\n"
+                             "              --all-words: the hypervisor's systems of every word it runs onto the disk, for no CD later)\n"
                              "       c4si -u [-y] [-h] [-m short|all] [hdN]   (upgrade an installed C4IX: your files kept, nothing erased)\n"
                              "       c4si -a ANSWERS [--progress] [--dry-run]   (as the installers do: src/c4ix/user/c4si.c says how)\n"
                              "       c4si --probe\n"

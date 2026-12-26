@@ -8,11 +8,16 @@ button { font: inherit; padding: 4px 10px; background: #3b4252; color: #eceff4; 
 button:hover { background: #434c5e; }
 #status { color: #8a93a6; font-size: 12px; min-width: 14em; text-align: right; }
 main { padding: 12px; }
-.view main { display: flex; justify-content: center; }
-canvas { max-width: 100%; height: auto; image-rendering: pixelated; outline: 1px solid #3b4252; background: #000; cursor: default; }
+.view main { display: flex; justify-content: center; align-items: flex-start; overflow: auto; }
+/* the view's size is set by view.js in whole steps (the Scale menu); drawn pixel for pixel */
+canvas { image-rendering: pixelated; outline: 1px solid #3b4252; background: #000; cursor: default; flex: none; }
+.view main:fullscreen { background: #000; align-items: center; padding: 0; }
+.view main:fullscreen canvas, .view main:fullscreen .text { outline: none; }
+label.scale { color: #8a93a6; font-size: 12px; }
+label.scale select { font-size: 13px; padding: 2px; }
 canvas:focus { outline: 2px solid #5e81ac; }
 /* a text screen (W8): its cells as text, the VGA's 16 colours */
-.text { background: #000; font: 16px/1.15 ui-monospace, "DejaVu Sans Mono", Consolas, monospace; white-space: pre; outline: 1px solid #3b4252; padding: 4px; cursor: text; user-select: text; }
+.text { background: #000; font: 16px/1.15 ui-monospace, "DejaVu Sans Mono", Consolas, monospace; white-space: pre; flex: none; outline: 1px solid #3b4252; padding: 4px; cursor: text; user-select: text; }
 .text:focus { outline: 2px solid #5e81ac; }
 .text .tr { height: 1.15em; }
 .text .cur { animation: hvblink 1s steps(1) infinite; }

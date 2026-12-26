@@ -43,7 +43,7 @@ names () {
     bad "$t: the boot's host line: $(grep -m1 'host: c4m' $o.n)"
   section $o.n version cpuinfo | grep -qx "host $n" && ok "$t: /proc/version: host $n" ||
     bad "$t: /proc/version: $(section $o.n version cpuinfo | tr '\n' '|')"
-  section $o.n cpuinfo end | grep -qE $'^model name\t: c4m \\('"$nre"'\\), ' && ok "$t: /proc/cpuinfo: model name c4m ($n)" ||
+  section $o.n cpuinfo end | grep -qE $'^model name\t: c4m \\('"$nre"'\), ' && ok "$t: /proc/cpuinfo: model name c4m ($n)" ||
     bad "$t: /proc/cpuinfo: $(section $o.n cpuinfo end | grep 'model name')"
 }
 timeout 600 ./c4pc-host --mmu -m 64 -d $IMAGES/disk $IMAGES/c4ix32.c4r < $W/in.txt > $W/host.out 2>&1

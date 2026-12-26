@@ -12,7 +12,10 @@
 // and says where it is; this task maps it (umapfrom), waits until the
 // child has ended but does not reap it, waits more (the kernel gives a
 // zombie's memory back at its next safe point), and reads the pattern back
-// from it. Then it reaps the child. "lent: ok" if every byte is as it was.
+// from it -- under the MMU the read faulted when the block had gone; without
+// it, the parent first fills memory enough to be given the block, if it was
+// freed -- and checks that the machine's memory in use did not drop by
+// the zombie's (/proc/meminfo's used; the root archive's unpacking done). Then it reaps the child. "lent: ok" if both are so.
 #include "c4ix_user.h"
 
 enum { N = 65536 };
@@ -42,11 +45,30 @@ static int state_of(int pid) {
     return 0 - 1;
 }
 
+// the memory in use, kB (/proc/meminfo's used), -1 if it cannot be read:
+// a zombie that gave its memory back takes its size off it
+static int used_kb() {
+    char b[1024];
+    int fd, n, i;
+    if ((fd = uopen("/proc/meminfo", O_RD)) < 0) return 0 - 1;
+    n = uread(fd, b, 1023);
+    uclose(fd);
+    if (n <= 0) return 0 - 1;
+    b[n] = 0;
+    i = 0;
+    while (i < n) {
+        if ((i == 0 || b[i - 1] == 10) && b[i] == 'u' && b[i + 1] == 's' && b[i + 2] == 'e' && b[i + 3] == 'd' && b[i + 4] == ' ')
+            return uatoi(b + i + 5);
+        ++i;
+    }
+    return 0 - 1;
+}
+
 int main(int argc, char **argv) {
     char buf[32];
     char *av[3];
-    char *p;
-    int fd[2], s0, pid, n, k, i, bad, st[2];
+    char *p, *q;
+    int fd[2], s0, pid, n, k, i, bad, st[2], v1, v2;
     if (argc > 1 && !ustrcmp(argv[1], "child")) return child();
     if (upipe(fd) < 0) { uprintf("lent: no pipe\n"); return 1; }
     s0 = 9;      // stdout kept here while the child is started with the pipe as its
@@ -68,17 +90,28 @@ int main(int argc, char **argv) {
     buf[n] = 0;
     p = (char *)uatoi(buf);
     if (!p || umapfrom((int)p, N) < 0) { uprintf("lent: could not map the child's block (%s)\n", buf); return 1; }
+    v1 = used_kb();
     // ended, not reaped; then its next safe points come and go
     k = 0;
     while (state_of(pid) != TS_ZOMBIE && k < 500) { umsleep(10); ++k; }
     if (state_of(pid) != TS_ZOMBIE) { uprintf("lent: the child did not end\n"); return 1; }
     umsleep(300);
+    v2 = used_kb();
+    // Without the MMU there is no mapping to lose: what was freed is read all
+    // the same, and is another's once it is given out again. Ask for memory
+    // enough to be given the child's, if it was freed, and fill it
+    k = 0;
+    while (k < 16) {
+        if ((q = (char *)ualloc(N + 4096))) { i = 0; while (i < N + 4096) { q[i] = 0x5a; ++i; } }
+        ++k;
+    }
     bad = 0;
     i = 0;
     while (i < N) { if ((p[i] & 255) != ((i * 7 + 3) & 255)) ++bad; ++i; }
     st[0] = 0; st[1] = 0;
     uwaitpid(pid, st, 0);
     if (bad) { uprintf("lent: %d bytes of the zombie's block changed\n", bad); return 1; }
+    if (v1 <= 0 || v2 <= 0 || v1 - v2 >= 120) { uprintf("lent: the zombie gave its memory back before it was reaped (%d kB in use while it ran, %d kB as a zombie)\n", v1, v2); return 1; }
     uprintf("lent: ok\n");
     return 0;
 }

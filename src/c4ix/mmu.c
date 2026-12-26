@@ -718,7 +718,9 @@ int mmu_mapfrom(struct task *t, int va, int n) {
     struct urgn *r;
     int *d, *e;
     int end, k;
-    if (!mmu_on) return 0;
+    // without the MMU there is no mapping to make, but the memory is lent
+    // all the same: its owner keeps it until it is reaped (task_lend)
+    if (!mmu_on) { task_lend(t, va, n); return 0; }
     t = mmu_root(t);
     if (!t || t->privs != PRIV_USER || n <= 0 || !mmu_uoff) return -1;
     d = mmu_dir_of(t);

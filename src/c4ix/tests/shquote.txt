@@ -38,9 +38,9 @@ d][ef]
 [multi
 line][single
 quoted][end]
-== wildcards: bare ones only
+== wildcards: bare ones, and those of an unquoted value (POSIX)
 [a.c][b.c][*.c][*.c][*.c][c.h][?.h]
-[*.c][*.c]
+[a.c][b.c][*.c]
 [/tmp/gl/a.c][/tmp/gl/b.c][/tmp/gl/c.h]
 == redirection to a quoted name
 hi there
@@ -54,12 +54,12 @@ a  b c
 == the arguments of a script
 [/tmp/pos.sh][a b][][2]
 == an open quote in -c is an error
-sh: -c: a quote is not closed: not run
+sh: line 0: syntax error: unterminated quoted string
 [status][2]
 == a bad substitution runs nothing, and ends a script (2)
-sh: bad substitution: ${X
+sh: line 0: syntax error: bad substitution (${X)
 [status][2]
-sh: bad substitution: ${A B}
+sh: line 0: syntax error: bad substitution (${A B})
 [status][2]
 == a prompt waits for the quote to close
 c4ix-sh -- 'help' for builtins, 'exit' or end-of-file to leave
@@ -71,7 +71,7 @@ c4ix@c4ix:/$
 
 == the input ending inside a quote runs nothing
 [before]
-sh: the input ended inside a quote: not run
+/tmp/open.sh: line 2: syntax error: unterminated quoted string
 [status][2]
 == PATH
 [/bin:/usr/bin:/usr/games/bin]

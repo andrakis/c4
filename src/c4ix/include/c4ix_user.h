@@ -29,7 +29,8 @@ enum {
     SYS_HOSTNAME = 277, SYS_GETRANDOM = 278, SYS_CLOCK = 279, SYS_WINSZ = 280, SYS_TTY = 281, SYS_TASKARGS = 282,
     SYS_READLINK = 272, SYS_SYMLINK = 284, SYS_LSTAT = 285, SYS_REALPATH = 286, SYS_UTIME = 287,
     SYS_UMASK = 288, SYS_CHOWN = 289, SYS_FDPATH = 290, SYS_MKNOD = 291,
-    SYS_CRED = 300, SYS_ACCESS = 301, SYS_MMAN = 302, SYS_FTRUNC64 = 304, SYS_FALLOC = 305, SYS_FHOLE = 306, SYS_HALTHOLD = 307
+    SYS_CRED = 300, SYS_ACCESS = 301, SYS_MMAN = 302, SYS_FTRUNC64 = 304, SYS_FALLOC = 305, SYS_FHOLE = 306, SYS_HALTHOLD = 307,
+    SYS_FSTRIM = 308, SYS_FPUNCH = 309
 };
 // SYS_MMAN's operations (c4ix.h; plan-mmap.md)
 enum { MM_MAP = 0, MM_UNMAP = 1, MM_PROTECT = 2, MM_SYNC = 3, MM_ADVISE = 4 };
@@ -234,6 +235,10 @@ int  ustack(int bytes);           // stack size for tasks this one spawns from n
 // never by returning from the function that called vfork; the parent
 // waits until it has.
 int  vfork();
+// fork: the child a copy of all this task's memory, under the MMU only
+// (docs/c4ix-mmu.md, fork); 0 in the child, its id in the parent, or -errno
+// (-38 ENOSYS without the MMU)
+int  ufork();
 int  uexecve(char *path, char **argv, char **envp);   // -1 if it would not load
 int  uwaitpid(int pid, int *st, int opts);  // st[0] exit code, st[1] signal; 0 none yet with UWNOHANG
 int  ulseek(int fd, int off, int whence);  // RAM files only; the new position

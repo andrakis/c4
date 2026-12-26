@@ -1,0 +1,4 @@
+got-term
+after-term
+@@stderr none
+@@rc 0

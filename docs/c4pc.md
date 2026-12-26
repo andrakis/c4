@@ -1180,6 +1180,14 @@ BIOS or CSM.
 QEMU with OVMF): c4pc.iso has a second El Torito entry for UEFI, GRUB's
 x86_64-efi build (`/boot/efi.img`, BOOTX64.EFI in a FAT image), with its own
 menu (`boot/grub/grub-efi.cfg`: grub.cfg with `multiboot2` and `module2`).
+The same GRUB starts a disk c4si installed (its partition 4, the EFI system
+partition, holds the disc's efi.img). Its first lines (`pc/grub-efi-early.cfg`)
+take the menu of the device it was started from: the CD's own, or on a disk
+the grub-efi.cfg of a partition of that same disk. They search everywhere only
+when neither has one. So the disc boots its own menu even with C4IX installed
+on the disk, to reinstall or upgrade it (until 2026-12-26 the first
+grub-efi.cfg found won, the disk's), and a disk boots its own with the disc
+left in (`make test-c4pc-efimenu`).
 Both kernels carry a multiboot2 header beside v1's; pc.c reads multiboot2's
 information into v1's form (`pc/mb2.h`), takes its memory from the map
 (UEFI's GRUB gives no basic-memory tag, and the firmware's own pages may part

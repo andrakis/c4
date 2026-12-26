@@ -3790,7 +3790,7 @@ test-c4mp: c4m c4mp c4mp.c4r c4mp-smp0.c4r c4mp-smp1.c4r c4mp-deadlock.c4r $(TES
 # flags, so that it can be held against libjs; c4pc.elf is a multiboot
 # kernel for QEMU, Bochs, GRUB, or the DOS loader (C4PC.COM, for DOSBox).
 C4PC_SRC  := src/c4pc
-C4PC_MODS := engine dbg mmu smp par accel cxcrypt cxpub dev cdrom gui font heap fmt fpu drive util inflate snd opl net nat dhcp \
+C4PC_MODS := engine engops dbg mmu smp par accel cxcrypt cxpub dev cdrom gui font heap fmt fpu drive util inflate snd opl net nat dhcp \
 	games/blood games/doom games/duke3d games/quake games/rott games/sbk games/sw games/tyrian games/wolf3d
 C4PC_HDRS := $(C4PC_SRC)/pc/mb2.h $(C4PC_SRC)/c4pc.h $(C4PC_SRC)/clib.h $(C4PC_SRC)/font.h $(C4PC_SRC)/accel.h $(C4PC_SRC)/snd.h $(C4PC_SRC)/pc/vterm.h $(C4PC_SRC)/pc/tiles.h $(C4PC_SRC)/pc/hyperv.h $(C4PC_SRC)/pc/vmbus.h
 # The display's faces (font.c), as tables mkfont.py makes from the system's
@@ -4059,10 +4059,20 @@ c4pc64.elf: .c4pc/or1k64.o $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS)) $(C4PC_SRC
 # machine built for x86-64).
 c4pc-host64w: $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS) host) $(C4PC_HDRS) .c4pc/fontdata.c .c4pc/opltables.c
 	$(NATIVE_CC) $(C4PC_CFLAGS) -DC4PC_W64 -I$(C4PC_SRC) $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS) host) .c4pc/fontdata.c .c4pc/opltables.c -o $@ -lm -pthread
-c4pcw64.elf: .c4pc/or1k64.o $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS)) $(C4PC_SRC)/pc/pc.c $(C4PC_SRC)/pc/screen.c $(C4PC_SRC)/pc/sb16.c $(C4PC_SRC)/pc/hda.c $(C4PC_SRC)/pc/es137x.c $(C4PC_SRC)/pc/e1000.c $(C4PC_SRC)/pc/tulip.c $(C4PC_SRC)/pc/hyperv.c $(C4PC_SRC)/pc/vmbus.c $(C4PC_SRC)/pc/netvsc.c $(C4PC_SRC)/pc/storvsc.c $(C4PC_SRC)/pc/hvkbd.c $(C4PC_SRC)/pc/hvmouse.c $(C4PC_SRC)/pc/store.c $(C4PC_SRC)/pc/ata.c $(C4PC_SRC)/pc/ahci.c $(C4PC_SRC)/pc/virtio.c $(C4PC_SRC)/pc/acpi.c $(C4PC_SRC)/pc/ap.c $(C4PC_SRC)/pc/vmware.c $(C4PC_SRC)/pc/vbox.c $(C4PC_SRC)/pc/hv.c $(C4PC_SRC)/pc/hvor1k.c $(C4PC_SRC)/pc/aptramp.S $(C4PC_SRC)/pc/libc.c \
+# ... and in it the 32-bit machine too (plan-mixedword; docs/c4pc-hypervisor.md
+# "Two words"): its hypervisor runs 32-bit guests beside 64-bit ones. The
+# engine's modules again at the 32-bit word (C4PC_WSECOND), their names
+# w32_..., one object (tools/c4pc-w32.sh, which checks it shares only what
+# it should: the devices and the platform are one copy, every machine's)
+C4PC_ENGMODS := engine engops dbg mmu smp par accel cxcrypt cxpub fpu fmt \
+	games/blood games/doom games/duke3d games/quake games/rott games/sbk games/sw games/tyrian games/wolf3d
+C4PC_W32_CFLAGS := $(C4PC_BARE64_CFLAGS) -Werror=incompatible-pointer-types -Werror=int-conversion -I$(C4PC_SRC)
+.c4pc/w32.o: $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_ENGMODS)) $(C4PC_HDRS) $(C4PC_SRC)/engine-loop.h $(C4PC_SRC)/mmu-loop.h tools/c4pc-w32.sh
+	mkdir -p .c4pc && sh tools/c4pc-w32.sh $@ .c4pc/w32 "$(C4PC_W32_CFLAGS)" $(C4PC_SRC) $(C4PC_ENGMODS)
+c4pcw64.elf: .c4pc/w32.o .c4pc/or1k64.o $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS)) $(C4PC_SRC)/pc/pc.c $(C4PC_SRC)/pc/screen.c $(C4PC_SRC)/pc/sb16.c $(C4PC_SRC)/pc/hda.c $(C4PC_SRC)/pc/es137x.c $(C4PC_SRC)/pc/e1000.c $(C4PC_SRC)/pc/tulip.c $(C4PC_SRC)/pc/hyperv.c $(C4PC_SRC)/pc/vmbus.c $(C4PC_SRC)/pc/netvsc.c $(C4PC_SRC)/pc/storvsc.c $(C4PC_SRC)/pc/hvkbd.c $(C4PC_SRC)/pc/hvmouse.c $(C4PC_SRC)/pc/store.c $(C4PC_SRC)/pc/ata.c $(C4PC_SRC)/pc/ahci.c $(C4PC_SRC)/pc/virtio.c $(C4PC_SRC)/pc/acpi.c $(C4PC_SRC)/pc/ap.c $(C4PC_SRC)/pc/vmware.c $(C4PC_SRC)/pc/vbox.c $(C4PC_SRC)/pc/hv.c $(C4PC_SRC)/pc/hvor1k.c $(C4PC_SRC)/pc/aptramp.S $(C4PC_SRC)/pc/libc.c \
 	$(C4PC_SRC)/pc/boot64.S $(C4PC_SRC)/pc/link.ld $(C4PC_HDRS) .c4pc/fontdata.c .c4pc/opltables.c
-	gcc $(C4PC_BARE64_CFLAGS) -DC4PC_W64 -nostdlib -no-pie -Wl,-T,$(C4PC_SRC)/pc/link.ld -Wl,--build-id=none \
-		-Wl,--no-warn-rwx-segments -o .c4pc/c4pcw64.elf64 .c4pc/or1k64.o $(C4PC_SRC)/pc/boot64.S $(C4PC_SRC)/pc/pc.c $(C4PC_SRC)/pc/screen.c \
+	gcc $(C4PC_BARE64_CFLAGS) -DC4PC_W64 -DC4PC_MIXED -nostdlib -no-pie -Wl,-T,$(C4PC_SRC)/pc/link.ld -Wl,--build-id=none \
+		-Wl,--no-warn-rwx-segments -o .c4pc/c4pcw64.elf64 .c4pc/w32.o .c4pc/or1k64.o $(C4PC_SRC)/pc/boot64.S $(C4PC_SRC)/pc/pc.c $(C4PC_SRC)/pc/screen.c \
 		$(C4PC_SRC)/pc/sb16.c $(C4PC_SRC)/pc/hda.c $(C4PC_SRC)/pc/es137x.c $(C4PC_SRC)/pc/e1000.c $(C4PC_SRC)/pc/tulip.c $(C4PC_SRC)/pc/hyperv.c $(C4PC_SRC)/pc/vmbus.c $(C4PC_SRC)/pc/netvsc.c $(C4PC_SRC)/pc/storvsc.c $(C4PC_SRC)/pc/hvkbd.c $(C4PC_SRC)/pc/hvmouse.c $(C4PC_SRC)/pc/store.c $(C4PC_SRC)/pc/ata.c $(C4PC_SRC)/pc/ahci.c $(C4PC_SRC)/pc/virtio.c $(C4PC_SRC)/pc/acpi.c $(C4PC_SRC)/pc/ap.c $(C4PC_SRC)/pc/vmware.c $(C4PC_SRC)/pc/vbox.c $(C4PC_SRC)/pc/hv.c $(C4PC_SRC)/pc/hvor1k.c $(C4PC_SRC)/pc/aptramp.S $(C4PC_SRC)/pc/libc.c $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS)) -I$(C4PC_SRC) .c4pc/fontdata.c .c4pc/opltables.c
 	objcopy -I elf64-x86-64 -O elf32-i386 .c4pc/c4pcw64.elf64 $@
 # ... the ISO's 64-bit system
@@ -4108,7 +4118,7 @@ C4PC.COM: $(C4PC_SRC)/dos/start.S $(C4PC_SRC)/dos/c4pcload.c $(C4PC_SRC)/dos/com
 # C4IX's programs this tree has that a C4PC_IMAGES built from another may
 # not (mount, umount, df, cp: the CD's), built as build-images.sh builds
 # them, and laid on the boot disk over its own, named in its manifest's BIN_ALL
-C4PC_IX_NEW := mount umount df cp mkfs chmod shutdown reboot c4si setup cc nice pin hostcp top vm detach eject ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd c4exporter ln ls touch sntp mkfifo c4configure console
+C4PC_IX_NEW := mount umount df cp mkfs chmod shutdown reboot c4si setup cc nice pin hostcp top vm detach eject ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd c4exporter ln ls touch sntp mkfifo fstrim c4configure console
 # What these are built with, by what it is and not by its date: a compiler or
 # a linker made again and different makes every program of .c4pc/bin and
 # .c4pc/lib again. Until 2026-12-18 none of them named it, and an ISO for
@@ -4446,14 +4456,17 @@ c4pc.iso: $(wildcard .c4pc/efi/efiboot.img) c4pc.elf c4pc64.elf .c4pc/diskz.tar 
 	else $(GRUB_MKRESCUE) -o $@ .c4pc/iso -volid C4PC; fi
 # UEFI's boot for c4pc.iso (plan-hvweb W10.1, ~/gate/plans/plan-hvweb-w10.md):
 # GRUB's x86_64-efi build as BOOTX64.EFI (pc/grub-efi-early.cfg, which may
-# hold no comments, finds the CD and its grub-efi.cfg) in a FAT image (tools/efiimg.py, no mtools) that the
+# hold no comments, finds the menu: the grub-efi.cfg of the device GRUB was
+# started from, the CD's or, on a disk c4si installed, its partition 1's on the
+# same disk; test-c4pc-efimenu) in a FAT image (tools/efiimg.py, no mtools) that the
 # ISO's second El Torito entry names. A step of its own, wherever GRUB's
 # x86_64-efi modules are (grub-efi-amd64-bin: on helios; on penguin when it
 # has them): the BIOS boot stays GRUB_MKRESCUE's i386-pc, each image of one
-# GRUB. make c4pc-efi, then make c4pc.iso takes it (and builds without it)
+# GRUB. make c4pc-efi, then make c4pc.iso takes it (and builds without it).
+# A change to GRUB_EFI_MODS alone does not remake it: rm -r .c4pc/efi first
 GRUB_EFI_DIR ?= /usr/lib/grub/x86_64-efi
 GRUB_EFI_MKIMAGE ?= grub-mkimage
-GRUB_EFI_MODS := part_gpt part_msdos iso9660 fat ext2 normal configfile multiboot2 serial terminal all_video efi_gop gfxterm echo test search search_fs_file
+GRUB_EFI_MODS := part_gpt part_msdos iso9660 fat ext2 normal configfile multiboot2 serial terminal all_video efi_gop gfxterm echo test search search_fs_file regexp
 .c4pc/efi/efiboot.img: $(C4PC_SRC)/pc/grub-efi-early.cfg tools/efiimg.py
 	@if [ ! -f $(GRUB_EFI_DIR)/kernel.img ]; then echo "c4pc-efi: no GRUB x86_64-efi modules in $(GRUB_EFI_DIR) (the package grub-efi-amd64-bin, or GRUB_EFI_DIR=): make it where they are (helios)"; exit 1; fi
 	mkdir -p .c4pc/efi
@@ -4705,6 +4718,12 @@ PHONY += test-c4ix-ash
 test-c4ix-shcompat: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-c4ix-shcompat.sh
 PHONY += test-c4ix-shcompat
+# C4IX's sh through Busybox's own ash tests (test-c4ix-ashtests.sh, which
+# test-c4pc runs too): the 294 ash passes on C4IX, in
+# src/c4ix/tests/shcompat/ash; those sh does not pass yet in ash-known.txt
+test-c4ix-ashtests: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-c4ix-ashtests.sh
+PHONY += test-c4ix-ashtests
 # c99, cc driven as gcc is, with ar and ld (test-c4ix-c99.sh, which
 # test-c4pc runs too; configure-investigation 3.2): autoconf's compiler
 # probes, run with c99 on C4IX and gcc here, the same lines; 32 and 64 bits
@@ -4922,6 +4941,10 @@ PHONY += test-c4pc-flush
 test-c4pc-sparse: c4pc.elf c4pc.iso
 	bash $(C4PC_SRC)/test-c4pc-sparse.sh
 PHONY += test-c4pc-sparse
+# a sparse guest image gives back what its guest frees (plan-trim)
+test-c4pc-trim: c4pc-host c4pc.elf c4pc.iso
+	bash $(C4PC_SRC)/test-c4pc-trim.sh
+PHONY += test-c4pc-trim
 # the PC's SATA disks (pc/ahci.c; plan-fastdisk D2): copies, an install, q35 booting it
 test-c4pc-ahci: c4pc.elf c4pcw64.elf c4pc.iso .c4pc/lib/libc4ix.c4s libc4ix.c4s
 	bash $(C4PC_SRC)/test-c4pc-ahci.sh
@@ -4951,6 +4974,10 @@ PHONY += test-c4ix-diskload
 test-c4pc-place: c4pc.elf c4pc.iso
 	bash $(C4PC_SRC)/test-c4pc-place.sh
 PHONY += test-c4pc-place
+# 32-bit and 64-bit machines in one hypervisor, c4pcw64.elf's (plan-mixedword)
+test-c4pc-mixed: c4pcw64.elf c4pc.iso .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-c4pc-mixed.sh
+PHONY += test-c4pc-mixed
 # C4IX's clock calibration in QEMU/KVM: the boot's rate against a program's run (plan-fastdisk Q5)
 test-c4pc-clock: c4pc.elf c4pc.iso c4pc-host c4sc-host32 c4rlink32
 	bash $(C4PC_SRC)/test-c4pc-clock.sh
@@ -5054,6 +5081,14 @@ PHONY += test-c4pc-isoboot
 c4pc-menu-%.iso: c4pc.iso tools/isomenu.sh
 	bash tools/isomenu.sh c4pc.iso $@ "$(subst .,>,$*)"
 # ... and booted so by UEFI, no key sent: the NAT entry's checks
+# which menu the UEFI GRUB takes with the boot disc and a C4IX disk both
+# there (test-c4pc-efimenu.sh): a small CD and a disk laid out as c4si lays one
+# out, with .c4pc/efi's image, in QEMU with OVMF: the CD first takes the CD's
+# menu (before, the disk's: a machine with C4IX on its disk could not boot the
+# disc to reinstall), the disk first the disk's, each alone its own
+test-c4pc-efimenu:
+	bash $(C4PC_SRC)/test-c4pc-efimenu.sh
+PHONY += test-c4pc-efimenu
 test-c4pc-menudef: c4pc-menu-1.0.iso
 	bash $(C4PC_SRC)/test-c4pc-uefi.sh menu
 PHONY += test-c4pc-menudef
@@ -5278,7 +5313,7 @@ C4IX_PROGS := c4ix-hello.c4r c4ix-uhello.c4r c4ix-echo.c4r c4ix-wc.c4r \
               c4ix-spin.c4r c4ix-pin.c4r c4ix-nice.c4r c4ix-fmt.c4r c4ix-gui.c4r c4ix-desktop.c4r \
               c4ix-b4ke.c4r c4ix-cc.c4r c4ix-dmesg.c4r c4ix-free.c4r c4ix-mount.c4r c4ix-umount.c4r \
               c4ix-df.c4r c4ix-cp.c4r c4ix-mkfs.c4r c4ix-chmod.c4r \
-              c4ix-shutdown.c4r c4ix-reboot.c4r c4ix-c4si.c4r c4ix-hostname.c4r c4ix-stty.c4r c4ix-ln.c4r c4ix-touch.c4r c4ix-sntp.c4r c4ix-mkfifo.c4r c4ix-c4configure.c4r c4ix-console.c4r $(C4IX_ARC_PROGS)
+              c4ix-shutdown.c4r c4ix-reboot.c4r c4ix-c4si.c4r c4ix-hostname.c4r c4ix-stty.c4r c4ix-ln.c4r c4ix-touch.c4r c4ix-sntp.c4r c4ix-mkfifo.c4r c4ix-fstrim.c4r c4ix-c4configure.c4r c4ix-console.c4r $(C4IX_ARC_PROGS)
 # test-c4pc64.sh's (c4pc64-test-deps, above): the programs, and the
 # library ls loads beside them
 c4pc64-progs: $(C4IX_PROGS) libc4ix.c4s
@@ -5298,7 +5333,7 @@ C4IX_ARGS := --demo c4ix-hello.c4r c4ix-uhello.c4r c4ix-echo.c4r c4ix-wc.c4r \
 # The line below it says in words what actually matters.
 # (the boot's version line: c4ix.h's C4IX_VERSION and SYS_TOP masked, so
 # that a bump of either changes no transcript)
-C4IX_MASK := sed -E -e 's/[0-9]+ cycles/N cycles/g' -e 's/info 0x[0-9a-f]+/info 0xHH/' -e 's/^(c4ix: C4IX )[0-9]+\.[0-9]+\.[0-9]+, [0-9]+-bit, [0-9]+ calls/\1V, N-bit, N calls/'
+C4IX_MASK := sed -E -e 's/[0-9]+ cycles/N cycles/g' -e 's/info 0x[0-9a-f]+/info 0xHH/' -e 's/^(c4ix: C4IX )[0-9]+\.[0-9]+\.[0-9]+, [0-9]+-bit, [0-9]+ calls/\1V, N-bit, N calls/' -e 's/after [0-9]+ syscalls/after N syscalls/'
 # C4IX targets c4m. It is not a plain-c4 program and does not try to
 # be: its images use the extended opcodes (C4CY, PUTC) and indirect
 # calls (JSRI/JSRS) that the base VM does not have. c4m is the layer

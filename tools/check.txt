@@ -199,6 +199,7 @@ test-c4ix-lfs        in     of=test-c4pc
 test-c4ix-e2bound    full   needs=e2fsprogs   a file no longer than its blocks can map: a user's write past it refused (1 KB and 4 KB blocks)
 test-c4ix-ash        in     of=test-c4pc
 test-c4ix-shcompat   in     of=test-c4pc
+test-c4ix-ashtests   in     of=test-c4pc
 test-c4ix-c99        in     of=test-c4pc
 test-c4ix-configure  in     of=test-c4pc
 test-c4ix-shebang    in     of=test-c4pc
@@ -226,6 +227,7 @@ test-pi              hand   the cross compiler for the Pi (docs/c4ix-pi.md)
 # ---- c4pc and its hypervisor in QEMU ----
 test-c4pc-flush      full   needs=kvm,e2fsprogs,python with=ports
 test-c4pc-sparse     full   needs=kvm,e2fsprogs,python with=ports   a sparse guest image: VM 0 makes what it writes, a full disk pauses it (plan-2gb A5)
+test-c4pc-trim       full   needs=kvm,e2fsprogs,python with=ports   a sparse guest image gives back what its guest frees: online, fstrim, range checks (plan-trim)
 test-c4pc-ahci       full   needs=kvm,e2fsprogs,python with=ports
 test-c4pc-blkmerge   full   needs=kvm,e2fsprogs,python with=ports
 test-c4pc-ncq        full   needs=kvm,e2fsprogs,python with=ports
@@ -244,6 +246,7 @@ test-c4pc-isoboot    full   needs=kvm,python  c4pc.iso (its UEFI entry on it) by
 test-c4pc-answerbuf  full   needs=kvm,e2fsprogs  a hypervisor command whose answer buffer is not memory: -1, not done (INFO, NETINFO, LOG)
 test-c4pc-typeahead  full   needs=kvm,python  keys typed at C4IX's prompt as it appears, a guest printing: no key lost (32, 64)
 test-c4pc-menudef    full   needs=kvm,python  c4pc-menu-1.0.iso (isomenu.sh: the menu's default named) by UEFI, no key sent
+test-c4pc-efimenu    full   needs=kvm,e2fsprogs,iso  the UEFI GRUB's menu with the disc and a C4IX disk both there: the boot device's (a small CD and disk, .c4pc/efi's image, OVMF)
 test-c4pc-nopit      full   needs=kvm,python  --no-pit: the local APIC timer the tick (Hyper-V MSRs 32-bit, PM timer 64-bit); ping, 1 MB, sleep 10, a guest
 test-c4pc-screen     full   needs=kvm,python  SCREEN in QEMU through hvweb screen, against THUMB
 test-hvweb-host      full   needs=python  hvweb built for Linux (gcc, -lcrypt) and driven over HTTP: seconds
@@ -256,6 +259,7 @@ test-c4pc-ssh        full   needs=kvm,python,ssh with=ports
 test-c4pc-ssh6       full   needs=kvm,python,ssh with=ports
 test-c4pc-sftp       full   needs=kvm,python,ssh with=ports
 test-c4pc-place      full   needs=kvm,python with=ports
+test-c4pc-mixed      full   needs=kvm,python with=ports  32- and 64-bit machines together in c4pcw64.elf's hypervisor (plan-mixedword): a 32-bit and a 64-bit C4IX, their consoles, a disk, the switch; about 4 minutes
 test-c4pc-view       full   needs=kvm,python with=ports
 test-c4pc-clock      full   needs=kvm,python,e2fsprogs  C4IX's clock rate (klog_calibrate, sched_learn): a program flat out 3 s against the boot's rate, the learned one, cpustat's busy time, the host's clock and sleep; c4pc.elf in QEMU/KVM, then c4pc-host at -hz 200, its default and on the real clock; under a minute
 test-c4pc-nicload    full   needs=kvm,python,m32 with=ports

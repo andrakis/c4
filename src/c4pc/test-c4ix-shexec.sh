@@ -82,10 +82,10 @@ printf 'exec /no/such/prog\necho not-reached\n' > $S/t3.sh
   echo 'cat /tmp/o'
   echo 'echo "== end"'
 } > $W/in.txt
-printf '%s\n' "to-five" "more" "via-six" "read to-five" "sh: 8: not an open descriptor" "in-sub" "fd 0 open" \
-  "cmdsub out" "cs" "sh: 5: not an open descriptor" "sub-exec" "rc 0" "y cmdsub-exec" \
-  "sh: cannot find /no/such/prog" "rc 127" "sh: cannot load /tmp/five" "sh: the kernel says: /tmp/five is not a .c4r" "rc 126" "rc 0" "sh -c path /x:/bin" \
-  "t2 /mnt/a/t2.sh 2 one two FOO=bar" "fd six" "rc 0" "sh: exec: /no/such/prog: not found" "rc3 127" > $W/want.txt
+printf '%s\n' "to-five" "more" "via-six" "read to-five" "/mnt/a/t.sh: line 13: dup2(8,1): Bad file descriptor" "in-sub" "fd 0 open" \
+  "cmdsub out" "cs" "/mnt/a/t.sh: line 19: dup2(5,1): Bad file descriptor" "sub-exec" "rc 0" "y cmdsub-exec" \
+  "/mnt/a/t.sh: line 24: /no/such/prog: not found" "rc 127" "/mnt/a/t.sh: line 26: /tmp/five: cannot run it" "sh: the kernel says: /tmp/five is not a .c4r" "rc 126" "rc 0" "sh -c path /x:/bin" \
+  "t2 /mnt/a/t2.sh 2 one two FOO=bar" "fd six" "rc 0" "/mnt/a/t3.sh: exec: line 1: /no/such/prog: not found" "rc3 127" > $W/want.txt
 # pcre2's configure, as it comes (less its tests, documents and other builds)
 if [ $CFG = 1 ]; then
   rsync -a --exclude .git --exclude doc --exclude testdata --exclude deps --exclude maint --exclude c4 \

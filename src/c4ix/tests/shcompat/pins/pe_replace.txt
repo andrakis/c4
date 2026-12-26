@@ -1,0 +1,3 @@
+hello-W-world hello-W-W H-world-world hello-world-E
+@@stderr none
+@@rc 0

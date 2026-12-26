@@ -34,11 +34,11 @@ a user task does not reach it (its IOPM has no bit for it).
 | 0x540 | BLK_COUNT | r: block devices fitted |
 | 0x544 | BLK_SEL | r/w: the selected one, from 0 |
 | 0x548 | BLK_SECTORS | r: its 512-byte sectors |
-| 0x54c | BLK_FLAGS | r: 1 read-only, 2 removable |
+| 0x54c | BLK_FLAGS | r: 1 read-only, 2 removable, 0x100 commands of 1 MB, 0x200 discards (BLK_CMD 4) |
 | 0x550 | BLK_LBA | w: the first sector of the next command |
 | 0x554 | BLK_NSECT | w: how many |
 | 0x558 | BLK_ADDR | w: where in memory (the kernel's: physical) |
-| 0x55c | BLK_CMD | w: 1 read, 2 write, 3 flush; r: 0 done, -1 failed |
+| 0x55c | BLK_CMD | w: 1 read, 2 write, 3 flush, 4 discard; r: 0 done, -1 failed |
 
 INFO says the window is there with C4I_BLK (0x200000). A command is
 synchronous: the write to BLK_CMD returns when the sectors have moved.
@@ -53,6 +53,20 @@ synchronous: the write to BLK_CMD returns when the sectors have moved.
 
 The kernel's side (blk.c): the devices, and a cache of blocks in the
 heap, least recently used first, written through.
+
+**Discard** (plan-trim, 2026-12-26). BLK_CMD 4 says BLK_NSECT sectors at
+BLK_LBA are no longer needed, to a device whose BLK_FLAGS has 0x200: on
+c4pc a sparse image of a hypervisor's guest (docs/c4pc-hypervisor.md),
+whose blocks then go back to VM 0's disk; a device with a `discard` hook
+(c4pc.h's blkdev) in general. It is a command that waits, so it is
+ordered after every command queued before it and before every one after.
+A kernel looks for the flag first (blk_discard), so an older machine is
+never sent one, and an older kernel never sends one. ext2 notes the blocks
+bfree frees (runs, 256 a mount) and sends them at the commit, after the
+bitmaps and inodes are on the disk, each block still free in its bitmap.
+`fstrim [-v] [DIR]` (SYS_FSTRIM) sends every free block of a disk: what
+was freed before, or not noted; `fstrim --off DIR` stops the sending as
+blocks are freed (tests), `--on` starts it again.
 
 ## 2. ext2 in the kernel
 

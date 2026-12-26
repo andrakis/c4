@@ -1,0 +1,82 @@
+#!/bin/bash
+# test-c4pc-mixed.sh -- 32-bit and 64-bit machines in one hypervisor
+# (plan-mixedword; docs/c4pc-hypervisor.md "Two words"; make
+# test-c4pc-mixed), in QEMU as test-c4pc-place.sh runs: c4pcw64.elf --hv
+# with KVM on 4 processors, VM 0 the 64-bit C4IX at its text console on
+# COM1, the C4PC disc in its CD drive. Driven over COM1 (qser.py):
+#   - b, 64-bit C4IX at its text console (vm create), and a, the 32-bit
+#     one, its kernel and archive the disc's: both up at once, INFO says
+#     each one's word (bits 32, bits 64), each answers at its console
+#   - a's disk (vm mkdisk): mkfs, a file written and read back, by a
+#   - the switch: a pings b, b pings a
+#   - both stopped, a started again: it answers, its file still there
+# Needs c4pcw64.elf (with the 32-bit engine), c4pc.iso, .c4pc/disk64/c4ix.c4r
+# and .c4pc/disk64.tar (make c4pc.iso), and QEMU with KVM.
+#   QEMU=path    the emulator
+set -u
+cd "$(dirname "$0")/../.."
+[ -f ~/opt/pctools/env.sh ] && . ~/opt/pctools/env.sh
+Q=${QEMU:-$(command -v qemu-system-x86_64 || echo ~/opt/pctools/bin/qemu-system-x86_64)}
+W=.c4pc/mixed; mkdir -p $W
+fail=0
+ok () { echo "  ok    $*"; }
+bad () { echo "  FAIL  $*"; fail=1; }
+for f in c4pcw64.elf c4pc.iso .c4pc/disk64/c4ix.c4r .c4pc/disk64.tar; do
+  [ -f $f ] || { echo "test-c4pc-mixed: $f is not built (make c4pc.iso)"; exit 1; }
+done
+. src/c4pc/skip.sh
+if [ ! -x "$Q" ] || [ ! -w /dev/kvm ]; then skip_all "32- and 64-bit machines in QEMU (no qemu-system-x86_64 with KVM)"; fi
+accel="-accel kvm -cpu host"
+rm -f $W/hd.img $W/ser.sock $W/mon.sock $W/s.txt; truncate -s 2G $W/hd.img
+timeout 900 "$Q" $accel -smp 4 -m ${QEMU_MEM:-2048} -machine pc,vmport=off -display none -no-reboot \
+  -serial unix:$W/ser.sock,server=on,wait=off -monitor unix:$W/mon.sock,server=on,wait=off \
+  -drive file=$W/hd.img,format=raw,if=ide,index=0 -drive file=c4pc.iso,media=cdrom,if=ide,index=2 \
+  -kernel c4pcw64.elf -append "--hv --mmu --no-store --gui 1024x768 -- --no-top" \
+  -initrd ".c4pc/disk64/c4ix.c4r,.c4pc/disk64.tar drive" 2> $W/qemu.err &
+q=$!
+# a's vm.cfg, by hand: the disc's 32-bit kernel, its archive copied onto /vm
+# (a file on a disk, which the hypervisor reads by its extents)
+cfg=()
+for l in "system c4ix-text" "kernel /mnt/cdrom/boot/c4ix32.c4r" "boot /vm/a/c4ix.tar" "mb 128" "mmu yes" "disk /vm/a/disk0.img" "args" "autostart no"; do
+  cfg+=("send:echo $l >> /vm/a/vm.cfg\\n")
+done
+QSER_T=120 QSER_MON=$W/mon.sock python3 src/c4pc/qser.py $W/ser.sock $W/s.txt "expect:c4ix-sh" "sleep:2" \
+  "send:mount cdrom\\n" "sleep:1" "send:mkfs hd0\\n" "sleep:3" "send:mkdir /vm\\n" "send:mount hd0 /vm\\n" "sleep:1" \
+  "send:vm create b 0 0 c4ix-text\\n" "expect:vm up b starts it" \
+  "send:mkdir /vm/a\\n" "sleep:1" "${cfg[@]}" "sleep:1" \
+  "send:cp /mnt/cdrom/boot/disk.tar /vm/a/c4ix.tar; echo copied-\"done\"\\n" "expect:copied-done" \
+  "send:vm mkdisk /vm/a/disk0.img 64\\n" "sleep:5" \
+  "send:vm up b\\n" "expect:b: c4ix-sh" "send:vm up a\\n" "expect:a: c4ix-sh" "sleep:2" \
+  "send:vm info a\\n" "expect:bits " "sleep:1" "send:vm info b\\n" "expect:bits " "sleep:1" \
+  "send:vm send a echo a-answers\\n" "expect:a: a-answers" \
+  "send:vm send b echo b-answers\\n" "expect:b: b-answers" \
+  "send:vm send a mkfs hd0\\n" "sleep:5" "send:vm send a mount hd0 /mnt\\n" "sleep:2" \
+  "send:vm send a echo kept-by-a \">\" /mnt/f\\n" "sleep:1" "send:vm send a sync\\n" "sleep:1" \
+  "send:vm send a cat /mnt/f\\n" "expect:a: kept-by-a" \
+  "send:vm send a ping -c 3 b\\n" "expect:a: rtt min" \
+  "send:vm send b ping -c 3 a\\n" "expect:b: rtt min" \
+  "send:vm stop a\\n" "expect:a halted" "send:vm stop b\\n" "expect:b halted" "sleep:2" \
+  "send:vm up a\\n" "expect:a: c4ix-sh" "sleep:2" \
+  "send:vm send a mount hd0 /mnt\\n" "sleep:2" "send:vm send a cat /mnt/f\\n" "expect:a: kept-by-a" \
+  "send:vm stop a\\n" "expect:a halted" "sleep:1" \
+  "send:shutdown\\n" "sleep:30" > $W/qser.out
+st=$?
+kill $q 2> /dev/null; wait $q 2> /dev/null
+cat $W/qser.out
+tr -d '\r' < $W/s.txt > $W/s.lf
+L=$W/s.lf
+[ $st = 0 ] && ok "every step's answer came" || bad "a step's answer never came (qser: $(cat $W/qser.out))"
+has () { grep -qaF -- "$2" $L && ok "$1" || bad "$1 ('$2')"; }
+has "b, 64-bit, at its console" "b: c4ix-sh"
+has "a, 32-bit, at its console" "a: c4ix-sh"
+[ "$(grep -a -A40 "vm info a" $L | grep -am1 "^bits ")" = "bits 32" ] && ok "INFO: a's word is 32" || bad "INFO: a's word ($(grep -a -A40 "vm info a" $L | grep -am1 "^bits "))"
+[ "$(grep -a -A40 "vm info b" $L | grep -am1 "^bits ")" = "bits 64" ] && ok "INFO: b's word is 64" || bad "INFO: b's word ($(grep -a -A40 "vm info b" $L | grep -am1 "^bits "))"
+has "a answers" "a: a-answers"
+has "b answers" "b: b-answers"
+[ "$(grep -ac "a: kept-by-a" $L)" -ge 2 ] && ok "a's disk: written, and read back after a's restart" || bad "a's file ($(grep -ac "a: kept-by-a" $L) times)"
+has "a pinged b" "a: 3 packets transmitted, 3 received, 0% packet loss"
+has "b pinged a" "b: 3 packets transmitted, 3 received, 0% packet loss"
+grep -aqE "panic|c4ix: task [0-9]+ .*(fault|killing)|did not boot|not 64-bit|not 32-bit" $L && { bad "a panic, a fault or a refusal:"; grep -aE "panic|fault|killing|did not boot|not 64-bit|not 32-bit" $L | head -5; }
+[ $fail = 0 ] && [ -z "${C4_KEEP_SCRATCH:-}" ] && rm -rf "$W"   # passed: its scratch goes (failed, or C4_KEEP_SCRATCH=1: kept, for a look)
+[ $fail = 0 ] && echo "test-c4pc-mixed: passed" || echo "test-c4pc-mixed: FAILED (the serial log: $L)"
+exit $fail

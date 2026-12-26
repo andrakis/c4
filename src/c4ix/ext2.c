@@ -60,6 +60,9 @@ struct e2fs {
     int hint;                  // the block after the one balloc made last: where it looks first
     char *gd_dirty;            // a flag a block of group descriptors: written at the commit
     int used;
+    // the blocks freed since the commit, to give back (plan-trim): runs of
+    // first block and count, 0 where its disk takes no discards
+    int *trim; int ntrim, trim_lost, trim_off;
 };
 static struct e2fs e2_mounts[E2_MAXFS];
 
@@ -300,6 +303,108 @@ static int fast_link(struct e2fs *fs, char *ib) {
     return (i_mode(ib) & S_IFMT) == S_IFLNK && rd32(ib + 28) == (i_eablk(ib) ? fs->spb : 0);
 }
 
+// ---- giving freed blocks back (plan-trim; blk.c blk_discard) ----
+// A disk that takes discards (a sparse guest image: hv.c gives what the
+// guest frees back to VM 0's disk) is told of each block bfree frees: the
+// blocks are noted here as runs (E2_TRIMS, merged with the last at either
+// end: a file's data and its indirect blocks are mostly one run) and sent
+// at the commit, after e2_flush has written the bitmaps, inodes and group
+// descriptors -- so a stop between the two never leaves an inode naming a
+// block already given back. Each block is looked at in its bitmap again
+// first, and only one still free is sent: a block freed and made again
+// since (by this commit's operation, or the write-behind's) is never
+// discarded. A full list drops the rest (trim_lost): fstrim (ext2_trim)
+// gives back every free block, those too. The machine orders a discard
+// after the writes queued before it, and a write sent after it after it
+// (dev.c BLK_CMD 4), so no write of a block made again is undone.
+enum { E2_TRIMS = 256 };
+static int e2_flush(struct e2fs *fs);
+static void trim_note(struct e2fs *fs, int b) {
+    int *t, k;
+    if (!(t = fs->trim) || fs->trim_off) return;
+    k = fs->ntrim;
+    if (k) {
+        if (t[2 * k - 2] + t[2 * k - 1] == b) { t[2 * k - 1] = t[2 * k - 1] + 1; return; }
+        if (t[2 * k - 2] == b + 1) { t[2 * k - 2] = b; t[2 * k - 1] = t[2 * k - 1] + 1; return; }
+    }
+    if (k == E2_TRIMS) { ++fs->trim_lost; return; }
+    t[2 * k] = b; t[2 * k + 1] = 1;
+    fs->ntrim = k + 1;
+}
+// is block B free in its group's bitmap: 1, 0, or 0 when it cannot be read
+static int b_isfree(struct e2fs *fs, int b) {
+    int n;
+    char *bm;
+    n = (b - fs->first_data) % fs->bpg;
+    if (!(bm = bget(fs, rd32(gd(fs, (b - fs->first_data) / fs->bpg))))) return 0;
+    return !(bm[n >> 3] & (1 << (n & 7)));
+}
+// N blocks from B given back to the disk: the blocks sent
+static int trim_blocks(struct e2fs *fs, int b, int n) {
+    if (n <= 0 || blk_discard(fs->dev, b * fs->spb, n * fs->spb) < 0) return 0;
+    return n;
+}
+// the runs noted, sent: each block still free (above). The blocks sent
+static int trim_send(struct e2fs *fs) {
+    int k, b, end, s, sent, *t;
+    sent = 0;
+    t = fs->trim;
+    k = 0;
+    while (t && k < fs->ntrim) {
+        b = t[2 * k]; end = b + t[2 * k + 1];
+        if (b < fs->first_data) b = fs->first_data;
+        if (end > fs->blocks) end = fs->blocks;
+        while (b < end) {
+            s = b;
+            while (b < end && b_isfree(fs, b)) ++b;
+            sent = sent + trim_blocks(fs, s, b - s);
+            while (b < end && !b_isfree(fs, b)) ++b;
+        }
+        ++k;
+    }
+    fs->ntrim = 0;
+    return sent;
+}
+// every free block of FS given back (SYS_FSTRIM: fstrim), group by group
+// from the bitmaps, the noted runs first: the blocks sent, or -1 (a disk
+// that takes no discards, or a read-only mount)
+int ext2_trim(struct e2fs *fs) {
+    int g, n, nb, s, sent, b0, base;
+    char *bm;
+    if (fs->ro || !fs->trim) return 0 - 1;
+    if (e2_flush(fs) < 0) return 0 - 1;
+    sent = trim_send(fs);
+    fs->trim_lost = 0;
+    g = 0;
+    while (g < fs->ngroups) {
+        b0 = rd32(gd(fs, g));
+        base = fs->first_data + g * fs->bpg;
+        nb = fs->blocks - base;
+        if (nb > fs->bpg) nb = fs->bpg;
+        // (nothing below changes the cache: the bitmap's copy stays)
+        if ((bm = bget(fs, b0))) {
+            n = 0;
+            while (n < nb) {
+                if ((bm[n >> 3] & 255) == 255 && !(n & 7)) { n = n + 8; continue; }
+                if (bm[n >> 3] & (1 << (n & 7))) { ++n; continue; }
+                s = n;
+                while (n < nb && !(bm[n >> 3] & (1 << (n & 7)))) ++n;
+                sent = sent + trim_blocks(fs, base + s, n - s);
+            }
+        }
+        ++g;
+    }
+    return sent;
+}
+// freed blocks given back as they are freed (ON 1, as mounted) or not
+// (0: fstrim alone; tests): 0, or -1 where its disk takes none
+int ext2_trim_online(struct e2fs *fs, int on) {
+    if (!fs->trim) return 0 - 1;
+    if (!on) fs->ntrim = 0;
+    fs->trim_off = !on;
+    return 0;
+}
+
 // ---- allocation ----
 
 // a free block, near group GOAL; marked used. 0 when there is none
@@ -355,6 +460,7 @@ static void bfree(struct e2fs *fs, int b) {
     bput(fs, b0);
     counts(fs, g, 1, 0, 0);
     bforget(fs, b);
+    trim_note(fs, b);
 }
 // a free inode, in group GOAL or after it; marked used. 0 when there is none
 static int ialloc(struct e2fs *fs, int goal, int isdir) {
@@ -457,11 +563,12 @@ static int bmap(struct e2fs *fs, int ino, char *ib, int lbn, int alloc) {
     return slot(fs, b, lbn, alloc, goal, ib, 0);
 }
 // every block below BLK (an indirect block of LEVEL, 1 single) whose file
-// block is FROM or past, freed; BASE: the first file block it maps. 1 when
-// BLK is now empty, and freed too
-static int free_tree(struct e2fs *fs, int blk, int level, int base, int from, char *ib) {
+// block is FROM or past and before TO, freed (a truncation's TO: the end;
+// a punch's, its range's: ext2_punch); BASE: the first file block it maps.
+// 1 when BLK is now empty, and freed too
+static int free_tree(struct e2fs *fs, int blk, int level, int base, int from, int to, char *ib) {
     char *p;
-    int i, b, span, empty, ppb;
+    int i, b, span, empty, ppb, lo;
     ppb = fs->ppb;
     span = 1;
     i = 1;
@@ -471,16 +578,14 @@ static int free_tree(struct e2fs *fs, int blk, int level, int base, int from, ch
     while (i < ppb) {
         if (!(p = bget(fs, blk))) return 0;
         b = rd32(p + i * 4);
+        lo = base + i * span;
         if (b) {
-            if (base + (i + 1) * span <= from) empty = 0;     // wholly before: kept
-            else if (level == 1 || free_tree(fs, b, level - 1, base + i * span, from, ib)) {
-                if (level == 1 && base + i * span < from) empty = 0;
-                else {
-                    if (level == 1) { bfree(fs, b); wr32(ib + 28, rd32(ib + 28) - fs->spb); }
-                    if (!(p = bget(fs, blk))) return 0;
-                    wr32(p + i * 4, 0);
-                    bput(fs, blk);          // now: a later bget may take the cache's copy
-                }
+            if (lo + span <= from || lo >= to) empty = 0;     // wholly before or after: kept
+            else if (level == 1 || free_tree(fs, b, level - 1, lo, from, to, ib)) {
+                if (level == 1) { bfree(fs, b); wr32(ib + 28, rd32(ib + 28) - fs->spb); }
+                if (!(p = bget(fs, blk))) return 0;
+                wr32(p + i * 4, 0);
+                bput(fs, blk);          // now: a later bget may take the cache's copy
             } else empty = 0;
         }
         ++i;
@@ -498,9 +603,38 @@ static void trunc_blocks(struct e2fs *fs, char *ib, int from) {
         if (b) { bfree(fs, b); wr32(ib + 28, rd32(ib + 28) - fs->spb); wr32(ib + 40 + i * 4, 0); }
         ++i;
     }
-    if ((b = rd32(ib + 88)) && free_tree(fs, b, 1, E2_NDIR, from, ib)) wr32(ib + 88, 0);
-    if ((b = rd32(ib + 92)) && free_tree(fs, b, 2, E2_NDIR + ppb, from, ib)) wr32(ib + 92, 0);
-    if ((b = rd32(ib + 96)) && free_tree(fs, b, 3, E2_NDIR + ppb + ppb * ppb, from, ib)) wr32(ib + 96, 0);
+    if ((b = rd32(ib + 88)) && free_tree(fs, b, 1, E2_NDIR, from, 0x7FFFFFFF, ib)) wr32(ib + 88, 0);
+    if ((b = rd32(ib + 92)) && free_tree(fs, b, 2, E2_NDIR + ppb, from, 0x7FFFFFFF, ib)) wr32(ib + 92, 0);
+    if ((b = rd32(ib + 96)) && free_tree(fs, b, 3, E2_NDIR + ppb + ppb * ppb, from, 0x7FFFFFFF, ib)) wr32(ib + 96, 0);
+}
+// file blocks LBN to LBN + N - 1 of inode INO freed, a hole now, and its
+// indirect blocks left with none: its size as it was (SYS_FPUNCH: a
+// sparse guest image's blocks its guest gave back, vm's helper: plan-trim).
+// 0, or -1
+int ext2_punch(struct e2fs *fs, int ino, int lbn, int n) {
+    char ib[256];
+    int i, b, to, ppb, d2, d3;
+    if (fs->ro || lbn < 0 || n < 1 || lbn + n < lbn) return 0 - 1;
+    if (iget(fs, ino, ib) < 0) return 0 - 1;
+    // a fast symlink's blocks are its text, a device's none
+    if ((i_mode(ib) & S_IFMT) != S_IFREG) return 0 - 1;
+    to = lbn + n;
+    if (to > e2_maxblk(fs)) to = e2_maxblk(fs);
+    ppb = fs->ppb;
+    d2 = E2_NDIR + ppb;
+    d3 = d2 + ppb * ppb;
+    i = lbn;
+    while (i < E2_NDIR && i < to) {
+        b = rd32(ib + 40 + i * 4);
+        if (b) { bfree(fs, b); wr32(ib + 28, rd32(ib + 28) - fs->spb); wr32(ib + 40 + i * 4, 0); }
+        ++i;
+    }
+    if (to > E2_NDIR && lbn < d2 && (b = rd32(ib + 88)) && free_tree(fs, b, 1, E2_NDIR, lbn, to, ib)) wr32(ib + 88, 0);
+    if (to > d2 && lbn < d3 && (b = rd32(ib + 92)) && free_tree(fs, b, 2, d2, lbn, to, ib)) wr32(ib + 92, 0);
+    if (to > d3 && (b = rd32(ib + 96)) && free_tree(fs, b, 3, d3, lbn, to, ib)) wr32(ib + 96, 0);
+    wr32(ib + 16, e2_now(fs));                  // mtime
+    wr32(ib + 12, e2_now(fs));                  // ctime
+    return iput(fs, ino, ib) < 0 ? 0 - 1 : 0;
 }
 
 // ---- reading and writing a file's bytes ----
@@ -1621,6 +1755,8 @@ struct e2fs *ext2_mount(int dev, int ro) {
     fs->hint = 0;
     fs->sb_when = __time();
     if ((fs->gd_dirty = vfs_malloc(fs->gdt_blocks + 1))) memset(fs->gd_dirty, 0, fs->gdt_blocks + 1);
+    // a disk that takes discards: the blocks freed noted (plan-trim)
+    if (!fs->ro && blk_can_discard(dev)) fs->trim = (int *)vfs_malloc(E2_TRIMS * 2 * sizeof(int));
     fs->used = 1;
     // not unmounted cleanly: checked, and put right, before it is used
     if (!fs->ro && !(rd16(sb + 58) & 1)) e2_check(fs);
@@ -1675,18 +1811,19 @@ int ext2_commit(struct e2fs *fs) {
     int r;
     if (fs->ro) return 0;
     r = e2_flush(fs);
+    if (!r && fs->ntrim) trim_send(fs);         // the blocks it freed, once the disk has the bitmaps
     if (fs->sb_dirty && (__time() - fs->sb_when >= 1000 || __time() < fs->sb_when) && sb_write(fs) < 0) r = 0 - 1;
     return r;
 }
 int ext2_sync(struct e2fs *fs) {
     if (fs->ro) return 0;
-    e2_flush(fs);
+    if (!e2_flush(fs) && fs->ntrim) trim_send(fs);
     if (fs->sb_dirty) sb_write(fs);
     return blk_flush(fs->dev);
 }
 int ext2_umount(struct e2fs *fs) {
     if (!fs->ro) {
-        e2_flush(fs);
+        if (!e2_flush(fs) && fs->ntrim) trim_send(fs);
         wr16(fs->sb + 58, rd16(fs->sb + 58) | 1);   // clean
         sb_write(fs);
         blk_flush(fs->dev);
@@ -1695,6 +1832,8 @@ int ext2_umount(struct e2fs *fs) {
     free(fs->sb); free(fs->gdt);
     if (fs->gd_dirty) free(fs->gd_dirty);
     fs->gd_dirty = 0;
+    if (fs->trim) free((char *)fs->trim);
+    fs->trim = 0; fs->ntrim = 0;
     fs->used = 0;
     return 0;
 }

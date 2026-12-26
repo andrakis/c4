@@ -56,6 +56,8 @@
 #define XFONT ide_fs
 #define XFACE ide_face
 #define XFOOT (XCH + 4)
+// a path: the file shown, its folder, a source the map names (C4IX's PATH_MAX)
+enum { XPATH = C4IX_PATH_MAX };
 enum { XHDR = 22, XGAP = 3, XHIST = 16, XFILT = 30, XMODS = 9, XSRC = 480,
        XCONT = 24, XLEAD = 12, XHEAD = 80 };
 // the opcodes it treats apart (OPNAMES' order)
@@ -86,7 +88,7 @@ static int bands[8] = { 0x5fd7ff, 0xffaf5f, 0x87ff87, 0xff87d7, 0xd7d75f, 0xaf87
 
 // One object read: the program shown, or a library it loads
 struct xmod {
-    char path[128];
+    char path[XPATH];
     char *buf; int bufn, W;
     int *code; int ncode; char *data; int ndata, memsz;
     int *ptype; int *pval;                // per code word: the patch on it, 0 none
@@ -104,7 +106,7 @@ struct xmod {
 
 struct xp {
     // what is shown: a compile of PATH (a .c file), or the compiled file PATH itself
-    char path[128], dir[128], obj[48];
+    char path[XPATH], dir[XPATH], obj[48];
     int objmode;
     int pid, out_r, busy, opt, ok, failed;
     char err0[96], err1[96]; int errn;    // the compiler's last two lines, when it failed
@@ -123,7 +125,7 @@ struct xp {
     int *dins; int *dfile; int *dline; int *dseg; int nd, laycols, maxw;
     int top, left, wrap, sel, rows, cols, lastline, hmod, hfile, hline;   // the view; the row picked; the line lit
     int hist[XHIST]; int nhist;
-    char gopath[128]; int goline;         // a line asked for in the editor
+    char gopath[XPATH]; int goline;         // a line asked for in the editor
     char msg[96], note[160];
 };
 
@@ -286,7 +288,7 @@ static struct xmod *xm_read(char *path, char *msg) {
     n = st[1];
     m = (struct xmod *)ualloc(sizeof(struct xmod));
     memset((char *)m, 0, sizeof(struct xmod));
-    ui_ncpy(m->path, path, 128);
+    ui_ncpy(m->path, path, XPATH);
     m->buf = b = (char *)ualloc(n + 8);
     fd = uopen(path, O_RD);
     if (fd < 0 || uread(fd, b, n) != n) { if (fd >= 0) uclose(fd); ui_cpy(msg, "Cannot read the object"); xm_free(m); return 0; }
@@ -370,7 +372,7 @@ static struct xmod *xm_read(char *path, char *msg) {
 static int xp_isfile(char *p) { int st[4]; return ustat(p, st) == 0 && st[0] == 2; }
 static void xp_dirof(char *path, char *out) {
     int k;
-    ui_ncpy(out, path, 128);
+    ui_ncpy(out, path, XPATH);
     k = ui_len(out);
     while (k > 0 && out[k - 1] != '/') --k;
     if (k > 1) --k;
@@ -388,13 +390,13 @@ static char *xp_helper(struct xmod *m, int i) {
     return 0;
 }
 
-// A map's path with its ./ and dir/.. folded, into OUT (128 bytes): the
+// A map's path with its ./ and dir/.. folded, into OUT (XPATH bytes): the
 // compiler writes the path it was given, ./games/blood/source/blood/db.h
 // or src/c4ix/include/../lib/archive.c. A .. with nothing to fold stays.
 static void xp_norm(char *in, char *out) {
-    char buf[128], *seg[32], *s, *w;
+    char buf[XPATH], *seg[32], *s, *w;
     int n, k;
-    ui_ncpy(buf, in, 128);
+    ui_ncpy(buf, in, XPATH);
     out[0] = 0;
     s = buf;
     if (*s == '/') { ui_cpy(out, "/"); ++s; }
@@ -409,8 +411,8 @@ static void xp_norm(char *in, char *out) {
     }
     k = 0;
     while (k < n) {
-        if (k) ui_ncat(out, "/", 128);
-        ui_ncat(out, seg[k], 128);
+        if (k) ui_ncat(out, "/", XPATH);
+        ui_ncat(out, seg[k], XPATH);
         ++k;
     }
 }
@@ -419,26 +421,26 @@ static void xp_norm(char *in, char *out) {
 // the map's path as it is (./ and .. folded), or under /usr; or beside the
 // module; the compiler's helpers, in its parser's source. 0 if nowhere.
 static int xp_where(struct xp *x, struct xmod *m, int i, char *out) {
-    char *p, dir[128], np[128];
+    char *p, dir[XPATH], np[XPATH];
     xp_norm(m->fpath[i], np);
     p = np;
     if (xp_helper(m, i)) { ui_cpy(out, "/usr/src/c4sp/lisp/c4lc-parse.lisp"); return xp_isfile(out); }
     if (xm_own(m, i)) return 0;
-    if (m == x->mods[0] && i == x->here) { ui_ncpy(out, x->path, 128); return 1; }
-    if (m == x->mods[0]) ui_ncpy(dir, x->dir, 128); else xp_dirof(m->path, dir);
-    if (p[0] == '/') { if (ui_ncpy(out, p, 128) && xp_isfile(out)) return 1; }
+    if (m == x->mods[0] && i == x->here) { ui_ncpy(out, x->path, XPATH); return 1; }
+    if (m == x->mods[0]) ui_ncpy(dir, x->dir, XPATH); else xp_dirof(m->path, dir);
+    if (p[0] == '/') { if (ui_ncpy(out, p, XPATH) && xp_isfile(out)) return 1; }
     else {
         ui_cpy(out, "/usr/");
-        if (ui_ncat(out, p, 128) && xp_isfile(out)) return 1;
-        if (dir[0] && ui_join(out, dir, p, 128) && xp_isfile(out)) return 1;
+        if (ui_ncat(out, p, XPATH) && xp_isfile(out)) return 1;
+        if (dir[0] && ui_join(out, dir, p, XPATH) && xp_isfile(out)) return 1;
     }
-    if (dir[0] && ui_join(out, dir, ui_base(p), 128) && xp_isfile(out)) return 1;
+    if (dir[0] && ui_join(out, dir, ui_base(p), XPATH) && xp_isfile(out)) return 1;
     return 0;
 }
 
 // module M's map file I's source, read the first time it is asked for
 static void xp_source(struct xp *x, struct xmod *m, int i) {
-    char p[128];
+    char p[XPATH];
     int st[4], fd, n, k, nl, j;
     char *t, *mk;
     int *ls;
@@ -562,8 +564,8 @@ int xp_compile(int *xi, char *path, char *dir) {
     x = X(xi);
     xp_stop(x);
     if (x->objmode) { xp_drop(x); x->objmode = 0; x->byname = 0; x->filt[0] = 0; x->filtc = 0; }
-    ui_ncpy(x->path, path, 128);
-    ui_ncpy(x->dir, dir, 128);
+    ui_ncpy(x->path, path, XPATH);
+    ui_ncpy(x->dir, dir, XPATH);
     if (!ui_ends(path, ".c")) { ui_cpy(x->msg, "Only a C file (.c) has code to show"); return 0; }
     argv = (char **)ualloc(12 * sizeof(int));
     k = 0;
@@ -1005,13 +1007,13 @@ static void xp_back(struct xp *x) {
 // __c4_needed for each, whose value is the data offset of its path
 static void xp_needs(struct xp *x, struct xmod *m) {
     int i, k, j, n;
-    char path[128];
+    char path[XPATH];
     struct xmod *l;
     i = 0;
     while (i < m->nsym && x->nmod < XMODS) {
         if (m->scls[i] == S_GLO && ui_eq(m->sname[i], "__c4_needed") && m->sval[i] >= 0 && m->sval[i] < m->ndata) {
             k = m->sval[i]; n = 0;
-            while (k + n < m->ndata && m->data[k + n] && n < 127) { path[n] = m->data[k + n]; ++n; }
+            while (k + n < m->ndata && m->data[k + n] && n < XPATH - 1) { path[n] = m->data[k + n]; ++n; }
             path[n] = 0;
             j = 0;
             while (j < x->nmod && !ui_eq(x->mods[j]->path, path)) ++j;
@@ -1073,8 +1075,8 @@ int xp_load(int *xi, char *path, char *dir) {
     xp_drop(x);
     x->objmode = 1; x->byname = 1; x->failed = 0; x->msg[0] = 0; x->note[0] = 0;
     x->filt[0] = 0; x->filtc = 0;
-    ui_ncpy(x->path, path, 128);
-    ui_ncpy(x->dir, dir, 128);
+    ui_ncpy(x->path, path, XPATH);
+    ui_ncpy(x->dir, dir, XPATH);
     return xp_open(x, path, 0);
 }
 
@@ -1133,11 +1135,11 @@ void xp_cursor(int *xi, int line) {
 }
 
 // The line asked for in the editor (after xp_mouse or xp_key said 2): its
-// file into PATH (128 bytes), and its number
+// file into PATH (XPATH bytes), and its number
 int xp_goto(int *xi, char *path) {
     struct xp *x;
     x = X(xi);
-    ui_ncpy(path, x->gopath, 128);
+    ui_ncpy(path, x->gopath, XPATH);
     return x->goline;
 }
 
@@ -1546,7 +1548,7 @@ static int xp_follow(struct xp *x, int k) {
     if (x->dline[k] <= 0 || d < 0) return 1;
     xp_source(x, m, d);
     if (m->sst[d] <= 0) { ui_cpy(x->note, "No source on this disk for "); ui_ncat(x->note, m->fpath[d], 150); return 1; }
-    ui_ncpy(x->gopath, m->spath[d], 128);
+    ui_ncpy(x->gopath, m->spath[d], XPATH);
     x->goline = x->dline[k] + m->soff[d];
     if (m == x->mods[0] && d == x->here) x->lastline = x->goline;   // the editor's cursor is going there: nothing to follow
     return 2;

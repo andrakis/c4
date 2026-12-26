@@ -2182,3 +2182,34 @@ only on a pty or the console, never saw a key.
 - [x] While a program runs, the Terminal edits lines for it as before.
 - [x] test-desktop.mjs: Tab completes a file's name and a command's in the
       Terminal, and a second Tab lists the choices.
+
+## Part thirty-four: long file names (plan-longnames M4b, 2026-12-27)
+
+C4IX takes names of up to 255 bytes and paths of up to 1023 (docs/c4ix-files.md);
+the desktop kept 63-byte names and 128-byte paths, and listed through the
+old readdir, which leaves a longer name out.
+
+- [x] **Files** (`files.c`) keeps the list's names and the tree's paths in
+      pools, each string after the last, with where each starts: 400
+      entries in 32 KB of names, 256 folders in 32 KB of paths. Its path and
+      the joins it makes are C4IX's PATH_MAX; a name too long to join to the
+      folder's path is left out of the list, as it could be neither opened
+      nor deleted from there. Delete's walk of a folder keeps one path
+      buffer however deep it goes. Rename's box takes 255 characters (it took
+      120).
+- [x] **The kit's file box** (`dialog.c`, `look95.c`) lists through
+      `wk_readdir` into a 16 KB pool; `WK_FNAME` (256) is a name's buffer
+      and `WK_PATH` is 1024. grin's box is the same box; its own names stay
+      `WK_NAME`.
+- [x] **The IDE**: its file pane reads a folder's names into strings of
+      their own size; the file's path, the build's folder and the Code
+      tab's paths are C4IX's PATH_MAX, where they were 128 bytes and a
+      longer path was cut. The status line shows the start of a long path.
+- [x] **Running** a program from Files or Run: the Terminal's command and
+      `desk_which`'s name hold a path (they held 128 and 60 bytes).
+- [x] Everything that lists uses `udirent` (libc4ix), READDIR2's names.
+- [x] test-desktop-longnames.mjs (test-libjs's desktop part): a 255-byte
+      name and a 150-byte folder in /tmp, a 204-byte file in it (a 361-byte
+      path): Files lists and enters them, renames the file, the Text Editor
+      opens it; the IDE opens it from its file box by the whole path, its
+      pane shows the folders, and the box lists the folder.

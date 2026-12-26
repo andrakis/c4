@@ -1598,6 +1598,7 @@ static int  job_pid[JOB_MAX];
 static char *job_name[JOB_MAX];
 static char **job_argv[JOB_MAX];   // sh_dup_argv's block, freed with the job
 static int  job_done[JOB_MAX];     // it has ended, with job_st[] its status
+static int  job_new[JOB_MAX];      // ... reaped at the prompt (sh_on_chld), not said yet
 static int  job_st[JOB_MAX];
 static int  njobs;
 
@@ -1627,7 +1628,7 @@ static void sh_dropjob(int i) {
     free(job_argv[i]);
     while (i + 1 < njobs) {
         job_pid[i] = job_pid[i + 1]; job_name[i] = job_name[i + 1]; job_argv[i] = job_argv[i + 1];
-        job_done[i] = job_done[i + 1]; job_st[i] = job_st[i + 1];
+        job_done[i] = job_done[i + 1]; job_st[i] = job_st[i + 1]; job_new[i] = job_new[i + 1];
         ++i;
     }
     --njobs;
@@ -1646,6 +1647,29 @@ static void sh_reap() {
         }
         st[0] = 0; st[1] = 0;
     }
+    i = 0;
+    while (i < njobs) {
+        if (job_new[i]) { job_new[i] = 0; if (interactive) ufprintf(STDERR, "[%d] done (%d) %s\n", i + 1, job_st[i], job_name[i]); }
+        ++i;
+    }
+}
+
+// SIGCHLD while an interactive shell waits at its prompt with jobs running
+// (sh_loop): each job that has ended reaped now, its status kept and said
+// before the next prompt. The kernel leaves a waitpid caller's children to
+// it, and a zombie keeps all its memory until it is reaped: six 16 MB jobs
+// that ended at a prompt held a 32 MB machine (test-c4ix-loadctl). Only
+// there, where nothing else touches the jobs; between commands sh_reap does it.
+static void sh_on_chld(int type, int sig, int mode, int a, int *bp, int *sp, int *returnpc) {
+    int st[2], i;
+    i = 0;
+    while (i < njobs) {
+        if (!job_done[i]) {
+            st[0] = 0; st[1] = 0;
+            if (uwaitpid(job_pid[i], st, UWNOHANG) == job_pid[i]) { job_done[i] = 1; job_st[i] = sh_wstatus(st); job_new[i] = 1; }
+        }
+        ++i;
+    }
 }
 
 static void sh_addjob(int pid, char **av) {
@@ -1660,6 +1684,7 @@ static void sh_addjob(int pid, char **av) {
     job_name[njobs] = av[0];
     job_argv[njobs] = av;
     job_done[njobs] = 0;
+    job_new[njobs] = 0;
     job_st[njobs] = 0;
     ++njobs;
     if (interactive) ufprintf(STDERR, "[%d] started %d %s\n", njobs, pid, av[0]);
@@ -7126,7 +7151,7 @@ static int ed_line(int len) {
 // a line, and the lines after it while a quote, an if, a here-document
 // ... is open ("> " at a prompt).
 static void sh_loop() {
-    int n, n0, r, st, eof, lines, first;
+    int n, n0, r, st, eof, lines, first, chld;
     lines = 0;
     while (!sh_exiting) {
         sh_reap();
@@ -7139,7 +7164,13 @@ static void sh_loop() {
         sh_toolong = 0;
         first = lines + 1;
         while (1) {
+            // jobs that end while the prompt waits are reaped then
+            // (sh_on_chld), only while the line is read, unless the
+            // script's own trap has CHLD
+            chld = interactive && njobs && !tr_act[17];
+            if (chld) { __c4_signal(17, (int *)&sh_on_chld); sh_on_chld(0, 17, 0, 0, 0, 0, 0); }
             r = ed_on ? ed_line(n) : sh_getline(n);
+            if (chld) __c4_signal(17, (int *)0);
             // Ctrl-C at the editor: the lines so far dropped, a new prompt
             if (r == 0 - 3) { r = 0 - 2; break; }
             if (r < 0) { eof = 1; break; }

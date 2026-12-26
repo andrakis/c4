@@ -14,7 +14,9 @@
 // gateway answers, ifconfig says host-only, nothing past it), the list, lab
 // kept while used, t unplugged (no link) and both back on nat, lab deleted,
 // iso given its way out, /vm/networks.cfg; an image over the cap is
-// refused; vm delete gives the storage back.
+// refused; vm create with no DISK_MB makes 2047 MB, sparse (t's disk is
+// sparse too: VM 0 makes its pieces as it writes); vm delete gives the
+// storage back.
 //
 //   node libjs/tests/test-hv.mjs [IMAGES]    (under c4-lock: it runs cli.js)
 import { spawn } from 'node:child_process';
@@ -68,7 +70,8 @@ try {
   await step('wait 4', /\[4\] done/, 120000);       // the root archive, unpacked in the background
   ok(await step('hostname', /^control\r?$/m, 20000), "VM 0's hostname is control");
   ok(await step('vm pcdisk', /vm: \/vm is the PC's disk \(hd0\)/, 120000), "vm pcdisk: /vm on hd0, the PC disk (made the first time)");
-  ok(await step('vm create t 64 32 c4ix-text', /made: C4IX, its text console/, 120000), 'vm create t: a text guest, a 32 MB disk');
+  ok(await step('vm create t 64 32 c4ix-text', /made: C4IX, its text console/, 120000) && /\/vm\/t\/disk0\.img: 32 MB, sparse/.test(text),
+    'vm create t: a text guest, a 32 MB disk, sparse (C_SPARSE: VM 0 makes its pieces as it writes)');
   ok(await step('cat /vm/t/vm.cfg', /kernel host:c4ix\s+boot host:c4ix/, 20000), "vm.cfg names the host's systems");
   ok(await step('vm up t', /vm 1: t up, 64 MB, hd0 \/vm\/t\/disk0\.img/, 120000), 'vm up t: made and started');
   ok(await step(null, /vm1 t: .*c4ix-sh/, 180000), `t booted: its console in c4pc's log (${at()})`);
@@ -82,6 +85,12 @@ try {
   await step('vm send t mount hd0 /mnt/d', /vm1 t: /, 30000); await settle(1, 't');
   await step('vm send t mkdir /mnt/d/kept-on-its-disk', /vm1 t: /, 20000); await settle(1, 't');
   await step('vm send t sync', /vm1 t: /, 20000); await settle(1, 't');
+  // its filesystem made on the sparse disk: a few MB of it on VM 0's, no write refused
+  {
+    const m = await step('vm info t', /disk \/vm\/t\/disk0\.img 32 MB, (\d+) MB of it on VM 0's disk \(sparse\)/, 20000);
+    ok(m && +m[1] < 16 && !/a write past the image's blocks|blocks for a sparse piece were not/.test(text),
+      `... mkfs and a directory on it: ${m ? m[1] : '?'} MB of its 32 on VM 0's disk, the rest holes`);
+  }
   ok(await step('vm send t echo hello-from-t', /vm1 t: .*hello-from-t/, 30000), 'vm send: typed at it, its answer in the log');
   // keys typed at its screen as Machines' view types them (INPUT): at a text guest, its console's
   ok(await step('vm keys t echo keys-from-view', /vm1 t: .*keys-from-view/, 30000), 'vm keys: INPUT keys at its text screen, its answer in the log');
@@ -174,7 +183,15 @@ try {
   ok(await step('cat /vm/networks.cfg', /iso nat 10\.6\.0\.0\/24 outside/, 20000), 'kept in /vm/networks.cfg');
   ok(await step('vm stop u -f', /vm2 u halted/, 60000), 'vm stop -f: at once');
   ok(await step('vm stop t -f', /vm1 t halted/, 60000), '... and t');
-  ok(await step('vm create big 64 600 c4ix-text', /an image is 512 MB at most here/, 60000), 'an image over the cap (600 MB) is refused');
+  ok(await step('vm create big 64 2100 c4ix-text', /an image is 2047 MB at most here/, 60000), 'an image over the cap (2100 MB) is refused');
+  // DISK_MB left out: C4IX's default, the cap here (2047 MB, its kernel's files under 2 GB), sparse: made at once
+  ok(await step('vm create d 64 c4ix-text', /made: C4IX, its text console/, 60000) && /\/vm\/d\/disk0\.img: 2047 MB, sparse/.test(text),
+    'vm create d with no DISK_MB: a 2047 MB disk, sparse');
+  ok(await step('ls -l /vm/d', /2146435072 .*disk0\.img/, 20000), '... 2146435072 bytes long');
+  ok(await step('vm delete d -y', /vm: d deleted/, 60000), '... and deleted at once (none of its blocks to zero)');
+  // a word that only starts with a digit is no DISK_MB: SYSTEM|ISO's (an ISO's name), not the usage
+  ok(await step('vm create iso9 64 9front.iso', /vm: 9front\.iso is not a system \(c4ix/, 30000) && !/usage: vm \[new/.test(text.slice(text.lastIndexOf('9front.iso') - 200)),
+    'vm create iso9 64 9front.iso: taken as its ISO (none here, said so), not as DISK_MB');
   ok(await step('vm rename t tee', /vm: t is now tee\r?$/m, 30000), 'vm rename t tee, stopped');
   ok(await step('cat /vm/tee/vm.cfg', /# tee: [^\n]*vm up tee starts it[^]*disk \/vm\/tee\/disk0\.img/, 20000), "... its disk's path with it, and vm create's comment");
   ok(await step('vm up tee', /vm \d: tee up, 64 MB, hd0 \/vm\/tee\/disk0\.img/, 120000), '... vm up tee');

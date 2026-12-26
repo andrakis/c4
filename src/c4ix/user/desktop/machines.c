@@ -2685,15 +2685,20 @@ static int csys_or1k(struct machines *t) { return !ustrcmp(sysv_names[t->csys.se
 // Create VM's disk for its System, as vm create's when not told: C4IX's
 // (its desktop, its text console, an ISO) 2048 MB where the hypervisor
 // holds a sparse disk's writes (C_SPARSE: VM 0, which has no map of its
-// own, gets -2; libjs's and an older c4pc's know no C_SPARSE), so it costs
-// nothing until written; else 0, none. Linux on OpenRISC's is its /home
+// own, gets -2; an older c4pc's, and libjs's before, know no C_SPARSE), so
+// it costs nothing until written, and HOST's diskcap at most (libjs's 2047);
+// else 0, none. Linux on OpenRISC's is its /home
 // (plan B, B7): 128 MB
 static int cdisk_default(struct machines *t) {
     char *s;
+    int cap;
     if (csys_or1k(t)) return 128;
     s = sysv_names[t->csys.sel];
     if (ustrcmp(s, "c4ix") && ustrcmp(s, "c4ix-text") && ustrcmp(s, "iso")) return 0;
-    return hv(C_SPARSE, 0, 0, 0, 0) == 0 - 2 ? 2048 : 0;
+    if (hv(C_SPARSE, 0, 0, 0, 0) != 0 - 2) return 0;
+    // at most HOST's diskcap (the browser's: 2047, its kernel's files under 2 GB)
+    cap = hv(C_HOST, (int)host_buf, sizeof host_buf, 0, 0) >= 0 && line_get(host_buf, "diskcap", buf, 30) ? uatoi(buf) : 0;
+    return cap > 0 && cap < 2048 ? cap : 2048;
 }
 // Create VM's System chosen: its memory and its disk, unless one was typed.
 // Its network stays as chosen (nat at first, Linux on OpenRISC too)

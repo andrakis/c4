@@ -68,8 +68,9 @@
 //                                      for 0), sparse unless --full; not said,
 //                                      C4IX's is 2048 MB, sparse, where the
 //                                      hypervisor holds a sparse disk's writes
-//                                      (c4pc's), else none (libjs's, an older
-//                                      c4pc's, C4KE, C4DOS); and
+//                                      (c4pc's; libjs's, 2047, its HOST
+//                                      diskcap), else none (an older c4pc's,
+//                                      C4KE, C4DOS); and
 //                                      vm.cfg (net: nat, lan, none or one of
 //                                      vm network's; nat by default). A NAME a
 //                                      machine has, or another vm create is
@@ -443,6 +444,7 @@ static char sp_img[128];               // delete's: the machine's disk, for sp_s
 static int mksparse(char *path, int mb) {
     int fd, w[2], k;
     if (mb < 1 || mb > 1048575) { ufprintf(STDERR, "vm: a disk image is 1 to 1048575 MB (1 TB)\n"); return 1; }
+    if ((k = disk_cap()) > 0 && mb > k) { ufprintf(STDERR, "vm: an image is %d MB at most here (the PC's disk is this browser's storage)\n", k); return 1; }
     if ((fd = uopen(path, O_WR + O_CREATE + O_TRUNCATE)) < 0) { ufprintf(STDERR, "vm: cannot make %s\n", path); return 1; }
     if (mb > 2047 && !lfs_kernel(fd)) { uclose(fd); uunlink(path); ufprintf(STDERR, "vm: a disk image is 2047 MB at most on this kernel (no 64-bit file positions)\n"); return 1; }
     // MB * 2^20 in two words: the low 12 bits of MB go into the high half of the low word
@@ -1296,8 +1298,13 @@ static int create(char *name, int mb, int dmb, char *system, int cpus, int autos
     if (mb <= 0) mb = sys_mb[s];
     // DISK_MB not said (-1): C4IX's disk, 2048 MB, sparse where this
     // hypervisor holds a sparse disk's writes (it costs VM 0's disk only
-    // what the guest writes); else none, as before. 0 said: none
-    if (dmb < 0) dmb = s < 2 && sparse_ok() ? DEF_DISK_MB : 0;
+    // what the guest writes), HOST's diskcap at most; else none, as
+    // before. 0 said: none
+    // (the browser's: HOST's diskcap, 2047, as its kernel keeps a file under 2 GB)
+    if (dmb < 0) {
+        dmb = s < 2 && sparse_ok() ? DEF_DISK_MB : 0;
+        if (dmb > 0 && (k = disk_cap()) > 0 && dmb > k) dmb = k;
+    }
     // Linux on OpenRISC 1000: the hypervisor's own (libjs's, or c4pc's from
     // its CD), its files in memory (no disk of its own), one CPU
     if (s == SYS_OR1K) {
@@ -1364,22 +1371,35 @@ static int show_log() {
 
 // PATH's every byte written 0, where it lies (the browser's PC disk keeps
 // no chunk of zeros, so this gives its storage back): 0, or 1
+// (only its blocks: a sparse image's holes are no chunk of the store, and
+// zeros written into them would make every block of it; extents() says
+// where they are)
 static int zero_file(char *path) {
-    int fd, size, done, k, w;
-    // in sectors, and CHUNK's at a time: past 2 GB too
-    if ((size = file_sectors(path)) <= 0) return 0;
+    int fd, n, sectors, done, k, w, e, at, len, pos[2], *t;
+    if (file_sectors(path) <= 0) return 0;
+    map_quiet = 1; t = extents(path, &n, &sectors); map_quiet = 0;
+    if (!t) return 1;
     k = 0;
     while (k < CHUNK) { zeros[k] = 0; ++k; }      // copy_file uses it as its buffer
     if ((fd = uopen(path, O_WR)) < 0) return 1;
-    done = 0;
-    while (done < size) {
-        w = size - done > CHUNK / 512 ? CHUNK / 512 : size - done;
-        if (write(fd, zeros, w * 512) != w * 512) break;
-        done = done + w;
+    e = 0; w = 1;
+    while (e < n && w > 0) {
+        // the extent's sectors, CHUNK's at a time: past 2 GB too
+        at = t[4 * e]; len = t[4 * e + 3];
+        pos[0] = (at & 0x7FFFFF) << 9; pos[1] = at >> 23;
+        if (ulseek64(fd, pos, 0) < 0) break;
+        w = 1;
+        done = 0;
+        while (done < len) {
+            w = len - done > CHUNK / 512 ? CHUNK / 512 : len - done;
+            if (write(fd, zeros, w * 512) != w * 512) { w = 0; break; }
+            done = done + w;
+        }
+        if (w > 0) ++e;
     }
     uclose(fd);
     ksys(SYS_SYNC, 0, 0, 0);
-    return done < size;
+    return e < n;
 }
 
 // NAME gone: out of the hypervisor if it was made (not while it runs or is
@@ -2197,16 +2217,16 @@ int main(int argc, char **argv) {
     if (k >= 7 && !ustrcmp(argv[0] + k - 7, "vmd.c4r")) return there() ? autostart() : 0;
     if (argc > 1 && !ustrcmp(argv[1], "create")) {
         // NAME MB [DISK_MB] [SYSTEM|ISO], then cpus=N, swap=MB, net=NET, bits=32|64, autostart, --full.
-        // DISK_MB is digits; not there, the system's default (create: -1)
+        // DISK_MB is all digits; not there, the system's default (create: -1).
+        // A word that only starts with one (9front.iso) is SYSTEM|ISO's
         char *sys, *cnet;
         int cpus, swapmb, autos, a, bits, dmb;
         if (argc < 4) return usage();
         sys = 0; cpus = 1; swapmb = 0; autos = 0; cnet = 0; bits = 0; dmb = 0 - 1;
         a = 4;
-        if (a < argc && argv[a][0] >= '0' && argv[a][0] <= '9') {
+        if (a < argc) {
             k = 0; while (argv[a][k] >= '0' && argv[a][k] <= '9') ++k;
-            if (argv[a][k]) return usage();
-            dmb = uatoi(argv[a]); ++a;
+            if (k > 0 && !argv[a][k]) { dmb = uatoi(argv[a]); ++a; }
         }
         if (a < argc && ustrncmp(argv[a], "cpus=", 5) && ustrncmp(argv[a], "swap=", 5) && ustrncmp(argv[a], "net=", 4) && ustrncmp(argv[a], "bits=", 5) && ustrcmp(argv[a], "autostart") && ustrcmp(argv[a], "--full")) { sys = argv[a]; ++a; }
         while (a < argc) {

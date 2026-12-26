@@ -64,7 +64,7 @@
 //   --hv-mem MB  the machines' memory at most, VM 0's too (3072)
 //   --hv-disk DIR  the PC disk (pcdisk.js), its store in DIR: VM 0's hd0,
 //                where /vm goes (vm pcdisk); --hv-disk-mb its size (2048),
-//                --hv-cap the most a guest's image may be (512 MB)
+//                --hv-cap the most a guest's image may be (2047 MB)
 //   --hv-images DIR  the systems' images: c4ix32.c4r, c4ke32.c4r and the
 //                disk/ C4IX boots from (src/c4bb/images); C4DOS's are
 //                libjs/images/dos
@@ -239,7 +239,7 @@ async function hvControl(o) {
     disk = { sab, sectors: r.sectors, client: pcDisk({ sab, sectors: r.sectors }) };
   }
   const hvc = new HvControl(host, { mhz: o.mhz, mmu: o.mmu, memMb: o.hvMem || 3072, vm0Mb: o.arenaMb,
-    capMb: o.hvCap || 512, disk, onLog: s => process.stderr.write(s) });
+    capMb: o.hvCap, disk, onLog: s => process.stderr.write(s) });
   hvc.pcdisk = disk ? disk.client : null;
   // the machines' switch and its router (hvnet.js): VM 0 at 10.4.0.1 on it,
   // the router's way out a relay (--hv-relay URL) or none

@@ -127,6 +127,7 @@ mjs libjs/tests/test-unpack.mjs || fail=1   # a file made from its package when 
 mjs libjs/tests/test-kept.mjs   || fail=1   # the Uploads' folders, and Saved Files' lists and tars
 mjs libjs/tests/test-paste.mjs  || fail=1   # a paste typed a line at a time into C4DOS and C4KE; the terminal's cursor
 mjs libjs/tests/test-pcdisk.mjs || fail=1   # the hypervisor's PC disk (pcdisk.js): sparse chunks, zeros given back, the quota, its server
+mjs libjs/tests/test-hvsparse.mjs || fail=1   # a sparse guest image (hv.js spCall, pcdisk.js SP): a guest's write waits for VM 0's piece, full disk, vm resume
 mjs libjs/tests/test-nat.mjs    || fail=1   # the hypervisor's router (nat.js): ARP, pings, NAT out and back, DNS, forwards; the networks (hvnet.js)
 mjs libjs/tests/test-or1k.mjs   || fail=1   # Linux on OpenRISC 1000 (jor1k, libjs/or1k) under node: boots, shell, framebuffer, files, pause; skipped with no sysroot
 }

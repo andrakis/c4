@@ -1,0 +1,10 @@
+in
+x=DATA1
+pat
+y=DATA2
+w=if
+w=fi
+w=do
+z=DATA3
+@@stderr none
+@@rc 0

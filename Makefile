@@ -4769,6 +4769,19 @@ PHONY += test-c4ix-bsdbuild
 test-c4ix-configure: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-c4ix-configure.sh
 PHONY += test-c4ix-configure
+# Busybox's tools on the default PATH (test-c4ix-usrbin.sh, which test-c4pc
+# runs too; plan-shell D11): /usr/bin's links found and run, 32 and 64
+# bits, with the MMU and without
+test-c4ix-usrbin: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-c4ix-usrbin.sh
+PHONY += test-c4ix-usrbin
+# a signal ignored stays so across spawn, exec and fork (SYS_SIGIGN;
+# test-c4ix-sigign.sh, which test-c4pc runs too): trap '' INT; prog, and
+# ash and sh not trapping what was ignored on entry, 32 and 64 bits,
+# with the MMU and without
+test-c4ix-sigign: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-c4ix-sigign.sh
+PHONY += test-c4ix-sigign
 # #! scripts, kernel 1.1.0 (test-c4ix-shebang.sh, which test-c4pc runs too):
 # an interpreter and its argument, from ash's execve and sh's spawn; a missing
 # interpreter, a loop, no x bit and no interpreter refused; 32 and 64 bits

@@ -1,0 +1,6 @@
+body fi done
+if then
+x=DATA1
+y=DATA2
+@@stderr none
+@@rc 0

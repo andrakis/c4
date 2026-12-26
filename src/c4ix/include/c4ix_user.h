@@ -30,7 +30,7 @@ enum {
     SYS_READLINK = 272, SYS_SYMLINK = 284, SYS_LSTAT = 285, SYS_REALPATH = 286, SYS_UTIME = 287,
     SYS_UMASK = 288, SYS_CHOWN = 289, SYS_FDPATH = 290, SYS_MKNOD = 291,
     SYS_CRED = 300, SYS_ACCESS = 301, SYS_MMAN = 302, SYS_FTRUNC64 = 304, SYS_FALLOC = 305, SYS_FHOLE = 306, SYS_HALTHOLD = 307,
-    SYS_FSTRIM = 308, SYS_FPUNCH = 309, SYS_READDIR2 = 312
+    SYS_FSTRIM = 308, SYS_FPUNCH = 309, SYS_SIGIGN = 310, SYS_READDIR2 = 312
 };
 // SYS_MMAN's operations (c4ix.h; plan-mmap.md)
 enum { MM_MAP = 0, MM_UNMAP = 1, MM_PROTECT = 2, MM_SYNC = 3, MM_ADVISE = 4 };
@@ -254,6 +254,7 @@ int  vfork();
 // (docs/c4ix-mmu.md, fork); 0 in the child, its id in the parent, or -errno
 // (-38 ENOSYS without the MMU)
 int  ufork();
+int  usigign(int sig, int how);   // SYS_SIGIGN: 1 ignore, 0 not, -1 ask; the old state, or -errno
 int  uexecve(char *path, char **argv, char **envp);   // -1 if it would not load
 int  uwaitpid(int pid, int *st, int opts);  // st[0] exit code, st[1] signal; 0 none yet with UWNOHANG
 int  ulseek(int fd, int off, int whence);  // RAM files only; the new position

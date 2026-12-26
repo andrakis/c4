@@ -326,6 +326,37 @@ key('', 0, 36); key('', 0, 46);                                // Home, Delete: 
 check(until(() => inputLine() === 'cho xyz'), 'Home and Delete edit at the start of the line', inputLine());
 type('e'); key('', 0, 35); type('!\n');                        // "e", End, "!", Enter
 check(until(() => has('xyz!')), 'End goes back to the end, and Enter sends the whole line', screen());
+// ---- Tab: the shell edits the Terminal's line itself (sh.c's ed_*, as over ssh) ----------------
+// a command's name, a file's, and two files' shared start, which a second Tab lists
+type('ech'); key('TAB');
+check(until(() => inputLine() === 'echo'), 'Tab completes a command in the Terminal: "ech" to "echo "', inputLine());
+type('tabbed\n');
+check(until(() => has('tabbed') && inputLine() === ''), 'and the line goes on and runs', screen());
+type('echo tab-one-text > /tmp/tab-one.txt; echo x > /tmp/tab-alpha1; echo x > /tmp/tab-alpha2\n');
+until(() => inputLine() === '');
+type('cat /tmp/tab-o'); key('TAB');
+check(until(() => inputLine() === 'cat /tmp/tab-one.txt'), 'Tab completes a file\'s name: "/tmp/tab-o" to "/tmp/tab-one.txt"', inputLine());
+key('\n');
+check(until(() => has('tab-one-text') && inputLine() === ''), 'and Enter runs the line it made', screen());
+type('echo /tmp/tab-a'); key('TAB');
+check(until(() => inputLine() === 'echo /tmp/tab-alpha'), 'Tab: "tab-a" to the "tab-alpha" two files share', inputLine());
+key('TAB');
+// (the list's row: the names, as one run or two at the same height)
+const tabList = () => frame.some(a => /^tab-alpha1\b/.test(a.s) && (/tab-alpha2/.test(a.s) || frame.some(b => b.y === a.y && b.x > a.x && /^tab-alpha2\s*$/.test(b.s))));
+check(until(() => tabList() && inputLine() === 'echo /tmp/tab-alpha'), 'Tab again lists them, and draws the line again', screen());
+type('2\n');
+check(until(() => has('/tmp/tab-alpha2') && inputLine() === ''), '... and the line goes on: /tmp/tab-alpha2', screen());
+type('echo never'); key('c', 2, 67);                             // Ctrl-C at the editor
+check(until(() => has(/echo never\^C/) && inputLine() === ''), 'Ctrl-C at the prompt drops the line, and a new prompt', screen());
+type('echo after\n');
+check(until(() => has('after') && inputLine() === '') && !has('never'), 'and the line dropped was not run', screen());
+// a line typed ahead while a job runs, partly edited here and partly by the
+// shell's editor as the prompt comes back, arrives whole
+type('spin 50\n'); type('echo ahead-ok\n');
+check(until(() => has('ahead-ok') && inputLine() === '', 800) && !has(/not found/), 'a line typed ahead while a job runs is run whole after it', screen());
+// (the files go again: Files' /tmp checks below count what is there)
+type('rm /tmp/tab-one.txt /tmp/tab-alpha1 /tmp/tab-alpha2 && echo tab-files-gone\n');
+until(() => has('tab-files-gone') && inputLine() === '');
 // ---- the Terminal's clipboard: a run of text selected with the mouse, a
 // block with Alt held, and Paste typing it in --------------------------------------------------
 // the Terminal's text: 8 pixels a column, monospaced, its own colours

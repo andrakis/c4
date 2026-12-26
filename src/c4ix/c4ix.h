@@ -369,7 +369,14 @@ enum {
     // now, its size as it was (vm's helper: what a sparse image's guest
     // gave back, plan-trim). Root's, as SYS_FALLOC. 0, or -1
     SYS_FPUNCH = 309,
-    // (310 and 311: SYS_SIGIGN, plan-shell, and SYS_HVCALL, plan-trim)
+    // signal args[0] ignored (SIG_IGN, as POSIX has it): args[1] 1 ignores
+    // it, 0 does not, -1 only asks. The old state, 1 or 0, or -22 (EINVAL:
+    // no such signal, or SIGKILL). An ignored signal is dropped as it is
+    // sent (ck_kill), and stays ignored across fork, spawn and execve, as
+    // a handler does not; setting a handler (C4IX_OP_SIGH: libc's
+    // sigaction, sh's trap) ends it. libc's SIG_IGN, sh's trap '' SIG
+    SYS_SIGIGN = 310,
+    // (311: kept for SYS_HVCALL, plan-trim)
     // path, first entry, buffer, its length: PATH's entries from number
     // INDEX, packed into BUF while they fit, each a byte of its kind (0 a
     // file, 1 a directory, 2 a symbolic link), its whole name (up to 255
@@ -1574,6 +1581,8 @@ void ck_exec_reset(struct task *t);  // execve: its handlers were the old image'
 int  ck_kill(int pid, int sig);      // queue a signal, or apply the default
 int  ck_has_handler(struct task *t, int sig);
 int  ck_signal(struct task *t, int sig, int handler);   // the old handler
+int  ck_sigign(struct task *t, int sig, int how);       // SYS_SIGIGN
+void ck_sig_inherit(struct task *t, struct task *p);   // spawn: P's ignored signals T's
 // Deliver one pending signal to the task about to resume, by building
 // it a trap frame by hand. MODE and INTERVAL are the context it would
 // otherwise have resumed with; they go into the frame so the handler's

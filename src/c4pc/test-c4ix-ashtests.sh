@@ -31,7 +31,10 @@ ntest=$(echo $names | wc -w)
 [ $ntest -gt 0 ] || { echo "  FAIL  ash tests: none"; exit 1; }
 
 # the driver, run by ash: each test by sh, its output whole; one watchdog
-# for the machine (the image's sh, which has kill) ends a test after 20 s
+# for the machine (the image's sh, which has kill) ends a test after 20 s.
+# In the foreground, an sh that notes its id and execs it: started with &,
+# it would have SIGINT and SIGQUIT ignored (ash's & without job control),
+# which C4IX keeps across spawn and exec (test-c4ix-shcompat.sh)
 cat > $W/d.sh << 'EOF'
 export PATH=/mnt/a/bin:/bin:/usr/bin:/usr/busybox/mmu/bin:/usr/busybox/bin
 : > /tmp/shc_pid
@@ -42,9 +45,7 @@ for g in *; do
   cd /mnt/a/t/$g
   for t in *.tests; do
     echo "@@T $g/${t%.tests}"
-    THIS_SH=sh sh ./$t < /dev/null > /tmp/o 2>&1 &
-    echo $! > /tmp/shc_pid
-    wait $!
+    THIS_SH=sh /bin/sh -c 'echo $$ > /tmp/shc_pid; exec sh "$0"' ./$t < /dev/null > /tmp/o 2>&1
     cat /tmp/o
     echo "@@E"
     cd /mnt/a/t/$g

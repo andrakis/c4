@@ -228,6 +228,7 @@ test-c4pc-sparse     full   needs=kvm,e2fsprogs,python with=ports   a sparse gue
 test-c4pc-ahci       full   needs=kvm,e2fsprogs,python with=ports
 test-c4pc-blkmerge   full   needs=kvm,e2fsprogs,python with=ports
 test-c4pc-ncq        full   needs=kvm,e2fsprogs,python with=ports
+test-c4pc-virtio     full   needs=kvm,e2fsprogs,python with=ports   QEMU's virtio disks (pc/virtio.c, plan-fastdisk D8): a copy, 1 MB commands, a power cut with commands in flight, a failed command mid-queue, an install booted from a virtio disk; 32 and 64 bits; about 17 minutes
 test-c4pc-net        full   needs=kvm,python with=ports
 test-c4pc-hostnet    full   needs=net with=ports
 test-c4pc-bridge     full   needs=kvm,python with=ports

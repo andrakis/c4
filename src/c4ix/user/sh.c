@@ -7415,6 +7415,15 @@ static int sh_tables() {
     return 0;
 }
 
+// fd 0 a terminal: a pty's slave (an ssh login), the console, or a pipe
+// with a window size (the desktop's Terminal sets one before it starts the
+// shell). A pipe or a file of commands is none: sh < FILE and cmd | sh are
+// not interactive, as POSIX has it (no banner, no prompt, a script's
+// rules), unless -i says so
+static int sh_fd0_tty() {
+    return uptykind(STDIN) == 1 || uwinsize(STDIN) >= 0;
+}
+
 int main(int argc, char **argv) {
     int i, note[4];
     sh_stack_top = (int)&i;
@@ -7447,8 +7456,9 @@ int main(int argc, char **argv) {
     if (sa_p) inline_prompt = 1;
     else inline_prompt = sh_prompt_inline();
     if (sa_s) {
-        // -s ARG...: fd 0's commands, the ARGs $1...
-        interactive = sa_i;
+        // -s ARG...: fd 0's commands, the ARGs $1... (interactive as fd 0's
+        // commands alone are)
+        interactive = sa_i || sa_p || sh_fd0_tty();
         sh_pos = argv + sa_k;
         sh_npos = argc - sa_k;
     }
@@ -7470,6 +7480,9 @@ int main(int argc, char **argv) {
         sh_pos = argv + i + 1;
         sh_npos = argc - i - 1;
     }
+    // fd 0's commands: interactive with -i, the Terminal's -p, or where
+    // fd 0 is a terminal (sh_fd0_tty)
+    else interactive = sa_i || sa_p || sh_fd0_tty();
     if (interactive) {
         ed_init();
         __c4_signal(2, (int *)&sh_on_int);

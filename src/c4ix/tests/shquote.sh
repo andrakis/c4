@@ -81,7 +81,8 @@ sh -c 'args ${A B}'; args status $?
 echo '== a prompt waits for the quote to close'
 echo 'args "one
 two" three' > /tmp/in
-sh < /tmp/in
+# -i: a file of commands is no terminal, and gets no prompt without it
+sh -i < /tmp/in
 echo '== the input ending inside a quote runs nothing'
 echo 'args before
 args "never' > /tmp/open.sh

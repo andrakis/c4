@@ -95,6 +95,10 @@ printf 'f() {\n  echo "f $1"\n  { echo inner; }\n}\nread a\nDATA1\nf "$a"\nwhile
 printf 'if :; then\n  cat <<E\nbody fi done\nE\n  echo "if then"\nfi\nread x\nDATA1\necho "x=$x"\nv=fi; echo $v\nread y\nDATA2\necho "y=$y"\n' > /tmp/rsh.sh; $SH_T < /tmp/rsh.sh 2>&1 | grep -E '^([a-z]=|[a-z] |in$|pat$|sub$|inner$|body |if then$)'
 ### long_if_block
 { echo 'if true; then'; i=0; while [ $i -lt 300 ]; do echo "  n=$i"; i=$((i+1)); done; echo '  echo "n=$n"'; echo 'fi'; echo 'echo after'; } > /tmp/rsl.sh; $SH_T /tmp/rsl.sh
+### stdin_file_not_interactive
+printf 'echo a\ncase $- in *i*) echo interactive;; *) echo not;; esac\nexit 3\n' > /tmp/sni.sh; $SH_T < /tmp/sni.sh; echo "rc $?"
+### stdin_pipe_not_interactive
+printf 'echo piped\nfalse\n' | $SH_T; echo "rc $?"
 ### wait_not_child
 wait 99999; echo "rc $?"
 ### wait_status

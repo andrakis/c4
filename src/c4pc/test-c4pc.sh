@@ -293,6 +293,8 @@ bash src/c4pc/test-c4ix-configure.sh || fail=1
 bash src/c4pc/test-c4ix-usrbin.sh || fail=1
 # a signal ignored, across spawn, exec and fork (test-c4ix-sigign.sh)
 bash src/c4pc/test-c4ix-sigign.sh || fail=1
+# a task's memory back as it ends, unreaped (test-c4ix-zombie.sh)
+bash src/c4pc/test-c4ix-zombie.sh || fail=1
 # #! scripts: interpreters, from execve and spawn (test-c4ix-shebang.sh)
 bash src/c4pc/test-c4ix-shebang.sh || fail=1
 # sh's exec, and a ./configure that sh runs (test-c4ix-shexec.sh)
@@ -308,6 +310,9 @@ bash src/c4pc/test-c4ix-fd.sh || fail=1
 # Accept with no fd free: the connection kept, not reset; httpd out of
 # fds under hload (test-c4ix-acceptfd.sh): 32 and 64 bits
 bash src/c4pc/test-c4ix-acceptfd.sh || fail=1
+# A pty session's output whole at its end, through Dropbear (test-ptytail.sh):
+# 32 and 64 bits
+bash src/c4pc/test-ptytail.sh || fail=1
 # What a program may not hand the kernel (test-c4ix-bound.sh): 32 and 64 bits
 bash src/c4pc/test-c4ix-bound.sh || fail=1
 # mmap (test-c4ix-mmap.sh): 32 and 64 bits, without the MMU and with it

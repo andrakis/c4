@@ -50,10 +50,11 @@
 //
 // A symbolic link is kept as itself, the path it holds (a tar's typeflag
 // '2'), never what it names: walk finds it by readdir's kinds, and its
-// stamp is its own (ulstat2). A link whose target is longer than ustar's
-// 100 bytes of linkname is not kept, and says so. An older persist reads
-// past such entries, so a drive saved by this one still boots there,
-// without its links.
+// stamp is its own (ulstat2). A name longer than ustar's 100 + 155 bytes,
+// or a link's target past its 100, goes in a pax header before its entry
+// (path=, linkpath=; plan-longnames M5), up to PATHMAX. An older persist
+// passes over pax headers, so a drive saved by this one still boots there,
+// with those entries under what of their names ustar holds.
 //
 // The unpacked system, kept. Inflating the root archive is seconds of
 // interpreted work at every boot, and the archive is megabytes to fetch.
@@ -106,7 +107,7 @@ enum {
     DISK_FD = 0x124, DISK_WNAME = 0x178, DISK_WADDR = 0x17c, DISK_WLEN = 0x180,
     DISK_WCLOSE = 0x184, DISK_COUNT = 0x188, DISK_DRIVE = 0x13c, DISK_RO = 0x18c,
     HEAP_BASE = 0x144, HEAP_END = 0x148,
-    PATHMAX = 256, NAMEMAX = 64, CHUNK = 65536, BLOCK = 512,
+    PATHMAX = C4IX_PATH_MAX, NAMEMAX = UNAME_BUF, CHUNK = 65536, BLOCK = 512,
     NOMEM = 3,             // boot's exit status when memory ran out
     DAMAGED = 4            // ... and when the root archive could not be read
 };
@@ -432,7 +433,7 @@ static void walk(char *dir) {
     int i, kind, len, st[ST_WORDS];
     path = (char *)malloc(PATHMAX);
     i = 0;
-    while ((kind = ureaddir(dir[0] ? dir : "/", i | UREADDIR_KINDS, name)) >= 0) {
+    while ((kind = udirent(dir[0] ? dir : "/", i | UREADDIR_KINDS, name)) >= 0) {
         ++i;
         len = ustrlen(dir) + 1 + ustrlen(name);
         if (len >= PATHMAX) continue;
@@ -642,12 +643,42 @@ static int span_read(char *tar, int pos, int len, char *buf) {
 // in its order, and its directories made: the files, or -1 (nomem says
 // whether memory ran out). A tar this does not read (not ustar) is -1
 // before anything is made.
+// a pax header's records (N bytes at P): its path and linkpath into PATH
+// and LINK (PATHMAX each), as persist's header writes them; -1 for one
+// that will not parse or will not fit
+static int pax_take(char *p, int n, char *path, char *link) {
+    int at, l, k, v, e;
+    char *o;
+    at = 0;
+    while (at < n && p[at]) {
+        l = 0; k = at;
+        while (k < n && p[k] >= '0' && p[k] <= '9') { l = l * 10 + (p[k] - '0'); ++k; }
+        if (k >= n || p[k] != ' ' || l <= 0 || at + l > n) return 0 - 1;
+        ++k;
+        e = at + l - 1;
+        v = k; while (v < e && p[v] != '=') ++v;
+        if (v >= e) return 0 - 1;
+        o = 0;
+        if (v - k == 4 && !ustrncmp(p + k, "path", 4)) o = path;
+        else if (v - k == 8 && !ustrncmp(p + k, "linkpath", 8)) o = link;
+        if (o) {
+            ++v;
+            if (e - v >= PATHMAX) return 0 - 1;
+            memcpy(o, p + v, e - v);
+            o[e - v] = 0;
+        }
+        at = at + l;
+    }
+    return 0;
+}
+
 static int lazy_tar(char *tar) {
-    char name[PATHMAX], path[PATHMAX], dir[PATHMAX], host[PATHMAX], target[101];
+    char name[PATHMAX], path[PATHMAX], dir[PATHMAX], host[PATHMAX], target[PATHMAX], xname[PATHMAX], xlink[PATHMAX];
     int st[4], tv[4], mt, md, ow, gr;
-    char *e;
+    char *e, *xb;
     int pos, size, type, files, i, n, o, slash;
     pos = 0; files = 0; dir[0] = 0;
+    xname[0] = 0; xlink[0] = 0;
     while (span_read(tar, pos, BLOCK, hdr) == BLOCK && hdr[0]) {
         if (hdr[257] != 'u' || hdr[258] != 's' || hdr[259] != 't') return 0 - 1;
         // ustar: PREFIX "/" NAME, where there is a prefix
@@ -658,6 +689,17 @@ static int lazy_tar(char *tar) {
         size = oct(hdr + 124, 12);
         type = hdr[156];
         pos = pos + BLOCK;
+        // a pax header (M5): the next entry's whole name, or link target
+        if (type == 'x' || type == 'g') {
+            if (type == 'x') {
+                if (size <= 0 || size > 2 * PATHMAX + 64 || !(xb = malloc(size))) { nomem = 1; return 0 - 1; }
+                if (span_read(tar, pos, size, xb) != size || pax_take(xb, size, xname, xlink) < 0) { free(xb); return 0 - 1; }
+                free(xb);
+            }
+            pos = pos + (size + BLOCK - 1) / BLOCK * BLOCK;
+            continue;
+        }
+        if (xname[0]) { ustrcpy(name, xname); xname[0] = 0; }
         // "/" NAME, without "./" before it or "/" after it
         e = name;
         while (e[0] == '.' && e[1] == '/') e = e + 2;
@@ -708,6 +750,7 @@ static int lazy_tar(char *tar) {
             // a symbolic link, its target in the linkname; what was there goes
             i = 0; while (i < 100 && hdr[157 + i]) { target[i] = hdr[157 + i]; ++i; }
             target[i] = 0;
+            if (xlink[0]) ustrcpy(target, xlink);
             slash = o - 1;
             while (slash > 0 && path[slash] != '/') --slash;
             path[slash] = 0;
@@ -717,7 +760,8 @@ static int lazy_tar(char *tar) {
             if (target[0]) ov_note(path, 0);
             if (target[0] && usymlink(target, path) == 0) ++files;
         }
-        // hard links, devices and pax headers have nothing C4IX can hold
+        // hard links and devices have nothing C4IX can hold
+        xlink[0] = 0;
         pos = pos + (size + BLOCK - 1) / BLOCK * BLOCK;
     }
     return files;
@@ -1089,26 +1133,74 @@ static void octal(char *at, int width, int v) {
     while (i > 0) { --i; at[i] = '0' + (v & 7); v = (v >> 3) & 0x1fffffff; }
 }
 
+static void fix_sum();
+static void pad(int size);
+// a pax record, "LEN KEY=VALUE\n" (LEN counting its own digits), at OUT:
+// its length
+static int pax_rec(char *out, char *key, char *v) {
+    int n, d, t, k;
+    char num[12];
+    n = 1 + ustrlen(key) + 1 + ustrlen(v) + 1;
+    d = 1;
+    while (1) { t = n + d; k = 0; while (t) { ++k; t = t / 10; } if (k == d) break; ++d; }
+    t = n + d;
+    k = d; num[k] = 0;
+    while (k > 0) { --k; num[k] = '0' + t % 10; t = t / 10; }
+    ustrcpy(ustrcpy(ustrcpy(ustrcpy(ustrcpy(out, num) - 1, " ") - 1, key) - 1, "=") - 1, v);
+    out[n + d - 1] = 10;
+    return n + d;
+}
+
 // A ustar header for PATH (absolute; stored without its leading slash).
-// 0 if the name will not fit ustar's 100 + 155.
+// A name past ustar's 100 + 155 bytes, or a link's target (HDR_LINK) past
+// its 100, has a pax header ('x') written first, its path= and linkpath=
+// whole (plan-longnames M5); the ustar header then has what of them fits,
+// for a reader that knows no pax. So a caller writes HDR right after,
+// whatever it does: nothing may come between. 0 if PATH is longer than
+// PATHMAX.
+static char *hdr_link;    // the next header's link target (link_header), 0 none
+static char paxbuf[2 * PATHMAX + 64];
 static int hdr_mtime;     // the next header's mtime (header's caller sets it; 0 none)
 static int hdr_mode = 0 - 1;  // ... its mode's twelve bits (F3), -1 the default; its owner and group
 static int hdr_uid, hdr_gid;
 static int header(char *path, int size, int dir) {
     char *name;
-    int n, cut, i, sum;
+    int n, cut, i, sum, fits, pn;
     name = path + 1;
     n = ustrlen(name);
-    memset(hdr, 0, BLOCK);
-    if (n <= 100) memcpy(hdr, name, n);
-    else {
-        // the prefix ends at a slash, and what follows fits in 100
+    if (n >= PATHMAX) return 0;
+    // the prefix ends at a slash, and what follows fits in 100
+    cut = 0; fits = 1;
+    if (n > 100) {
         cut = n - 101;
         while (cut < n && name[cut] != '/') ++cut;
-        if (cut >= n || cut > 155) return 0;
+        if (cut >= n || cut > 155) fits = 0;
+    }
+    pn = 0;
+    if (!fits) pn = pax_rec(paxbuf, "path", name);
+    if (hdr_link && ustrlen(hdr_link) > 100) pn = pn + pax_rec(paxbuf + pn, "linkpath", hdr_link);
+    if (pn) {
+        memset(hdr, 0, BLOCK);
+        memcpy(hdr, "PaxHeaders/x", 12);
+        octal(hdr + 100, 8, 420);
+        octal(hdr + 108, 8, 0);
+        octal(hdr + 116, 8, 0);
+        octal(hdr + 124, 12, pn);
+        octal(hdr + 136, 12, 0);
+        hdr[156] = 'x';
+        memcpy(hdr + 257, "ustar", 6);
+        hdr[263] = '0'; hdr[264] = '0';
+        fix_sum();
+        w_put(hdr, BLOCK);
+        w_put(paxbuf, pn);
+        pad(pn);
+    }
+    memset(hdr, 0, BLOCK);
+    if (n <= 100) memcpy(hdr, name, n);
+    else if (fits) {
         memcpy(hdr + 345, name, cut);
         memcpy(hdr, name + cut + 1, n - cut - 1);
-    }
+    } else memcpy(hdr, name + n - 100, 100);    // its last 100 bytes: the pax header has it whole
     octal(hdr + 100, 8, hdr_mode >= 0 ? hdr_mode : dir ? 493 : 420);   // its own (F3), or 0755, 0644
     octal(hdr + 108, 8, hdr_uid);
     octal(hdr + 116, 8, hdr_gid);
@@ -1141,12 +1233,16 @@ static void fix_sum() {
     hdr[155] = ' ';
 }
 static int link_header(char *path, char *target) {
-    int n, i, sum;
+    int n, i, sum, ok;
     n = ustrlen(target);
-    if (n < 1 || n > 100 || !header(path, 0, 0)) return 0;
+    if (n < 1 || n >= PATHMAX) return 0;
+    hdr_link = target;
+    ok = header(path, 0, 0);
+    hdr_link = 0;
+    if (!ok) return 0;
     octal(hdr + 100, 8, 511);                   // 0777
     hdr[156] = '2';
-    memcpy(hdr + 157, target, n);
+    memcpy(hdr + 157, target, n < 100 ? n : 100);
     memset(hdr + 148, ' ', 8);
     sum = 0;
     i = 0;
@@ -1174,8 +1270,8 @@ static int put_file(int k) {
     size = st[1];
     hdr_mtime = st[ST_WTIME];
     hdr_mode = st[ST_MODE] & 4095; hdr_uid = st[ST_UID]; hdr_gid = st[ST_GID];
-    if (!header(path, size, 0)) { ufprintf(STDERR, "persist: %s: name too long to keep\n", path); return 0; }
     if ((fd = uopen(path, O_RD)) < 0) return 0;
+    if (!header(path, size, 0)) { uclose(fd); ufprintf(STDERR, "persist: %s: name too long to keep\n", path); return 0; }
     w_put(hdr, BLOCK);
     soff[k] = wtotal;
     ssize[k] = size;
@@ -1385,8 +1481,8 @@ static int dl_open(char *name) {
 // the file ABS into the tar as REL ("/NAME/...", as header wants), SIZE bytes
 static int dl_file(char *abs, char *rel, int size) {
     int fd, n, got;
-    if (!header(rel, size, 0)) { ufprintf(STDERR, "download: %s: name too long for a tar\n", abs); return 0; }
     if ((fd = uopen(abs, O_RD)) < 0) { ufprintf(STDERR, "download: cannot read %s\n", abs); return 0; }
+    if (!header(rel, size, 0)) { uclose(fd); ufprintf(STDERR, "download: %s: name too long for a tar\n", abs); return 0; }
     w_put(hdr, BLOCK);
     n = 0;
     while (n < size) {
@@ -1417,7 +1513,7 @@ static int dl_tree(char *abs, char *rel) {
         if (header(r, 0, 1)) w_put(hdr, BLOCK);
     }
     i = 0;
-    while ((kind = ureaddir(abs, i, name)) >= 0) {
+    while ((kind = udirent(abs, i, name)) >= 0) {
         ++i;
         if (ustrlen(abs) + 2 + ustrlen(name) >= PATHMAX || ustrlen(rel) + 2 + ustrlen(name) >= PATHMAX) continue;
         ustrcpy(ustrcpy(ustrcpy(a, abs[1] ? abs : "") - 1, "/") - 1, name);

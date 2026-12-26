@@ -516,3 +516,11 @@ echo $(( -7 / 2 )) $(( -7 % 2 )) $(( 7 / -2 ))
 x=' 3 '; echo $((x+1))
 ### unset_func_and_var
 x=1; f() { :; }; unset x f; echo "[${x-u}]"; f 2>/dev/null; echo rc=$?
+### run_lines
+$SH_T --run "echo first" --run "echo second" < /dev/null 2>/dev/null; echo rc=$?
+### legacy_e_line
+$SH_T -e "echo old-init" < /dev/null 2>/dev/null; echo rc=$?
+### sh_e_script
+printf "false\necho not-here\n" > /tmp/sa_es.sh; $SH_T -e /tmp/sa_es.sh; echo rc=$?; rm -f /tmp/sa_es.sh
+### sh_c_missing
+$SH_T -c 2>/dev/null; echo rc=$?

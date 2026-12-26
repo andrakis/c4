@@ -1,0 +1,12 @@
+c4ix-sh -- 'help' for builtins, 'exit' or end-of-file to leave
+c4ix@c4ix:/mnt/a/p$
+echo first
+first
+c4ix@c4ix:/mnt/a/p$
+echo second
+second
+c4ix@c4ix:/mnt/a/p$
+
+rc=0
+@@stderr none
+@@rc 0

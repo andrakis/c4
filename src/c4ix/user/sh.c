@@ -21,7 +21,11 @@
 //   *.c a?.txt [a-z]* -- wildcards in a word's last component (sh_glob)
 //   builtins        : true false echo test [ cd pwd exit jobs wait kill rm
 //                   mv break continue return shift set unset export read
-//                   local . eval exec help
+//                   local . eval exec umask help
+//   sh [-aCefinuvx] [-o NAME] [-c CMD [NAME ARG...] | -s [ARG...] | SCRIPT ARG...]
+//                   POSIX's (sh_args_parse); -p and --run LINE are C4IX's
+//   messages        on stderr; a script says nothing of its jobs; a
+//                   program's status 0-255, or 128+SIG (sh_wstatus)
 //   exec [CMD]      CMD in the shell's place (execve); with none, its
 //                   redirections the shell's own from then on (sh_exec)
 //   $PROMPT_COMMAND run before each prompt, as bash does
@@ -95,6 +99,9 @@ static char *v_get(char *name, int n);
 static int ar_assign(int ev);
 static int mv_copy(char *src, char *dst);
 static int sh_bracket(char *p, char *m, int c);
+static int *opt_ref(int c);
+static int opt_byname(char *name, int on);
+static void sh_reap();
 
 static int sh_exiting;     // exit ran: the shell ends
 static int sh_status;      // ... with this status
@@ -104,6 +111,7 @@ static int inline_prompt;  // the prompt stays on the input line (-p, or sh_prom
 static int script_fd;
 static int fd0_moved;      // fd 0 is not the shell's input now (a redirection, a pipe)
 static int sh_sub;         // in a ( ... ) or $(...): run in this shell, not a copy of it
+static int sh_synerr;      // a syntax error was said
 
 // ---- small things ----
 
@@ -158,12 +166,13 @@ static char *sh_dup(char *s, int n) {
 // V's digits, in sh_numbuf
 static char sh_numbuf[24];
 static char *sh_num(int v) {
-    int k, neg;
+    int k, neg, d;
     neg = v < 0;
-    if (neg) v = -v;
     k = 23;
     sh_numbuf[k] = 0;
-    do { --k; sh_numbuf[k] = '0' + v % 10; v = v / 10; } while (v);
+    // the digits taken from V as it is: -V would overflow for the most
+    // negative word (2147483647+1 at 32 bits)
+    do { --k; d = v % 10; if (d < 0) d = -d; sh_numbuf[k] = '0' + d; v = v / 10; } while (v);
     if (neg) { --k; sh_numbuf[k] = '-'; }
     return sh_numbuf + k;
 }
@@ -466,7 +475,7 @@ static char *tk_bodies(char *p, int final) {
             if (q - lt == n && !ustrncmp(lt, d, n)) { hd_n[h] = ls - usrc - hd_o[h]; p = *q ? q + 1 : q; break; }
             if (!*q) {
                 if (!final) return 0;
-                uprintf("sh: a here-document ended by the end of the text (%s wanted)\n", d);
+                ufprintf(STDERR, "sh: a here-document ended by the end of the text (%s wanted)\n", d);
                 hd_n[h] = q - usrc - hd_o[h];
                 p = q;
                 break;
@@ -538,7 +547,7 @@ static int tk_scan(int final) {
             if (tk_add(TK_WORD, 0, p - usrc, e - usrc, w) < 0) return 0 - 1;
             // the word after << : a here-document, its body after the next newline
             if (tn >= 2 && tk_t[tn - 2] == TK_OP && (tk_v[tn - 2] == OP_DLESS || tk_v[tn - 2] == OP_DLESSDASH)) {
-                if (hdn >= HD_MAX) { uprintf("sh: more than %d here-documents in one command\n", HD_MAX); return 0 - 1; }
+                if (hdn >= HD_MAX) { ufprintf(STDERR, "sh: more than %d here-documents in one command\n", HD_MAX); return 0 - 1; }
                 h = hdn; ++hdn;
                 hd_d[h] = wpool + wused;
                 hd_q[h] = hd_unquote(w, hd_d[h]);
@@ -579,6 +588,7 @@ static char **pos_blk;           // sh_pos's block when the shell made it (set, 
 static char *sh_zero;            // $0
 static int last_bg;              // $!
 static int opt_e, opt_x, opt_u, opt_f;   // set -e -x -u -f
+static int opt_n, opt_v, opt_C, opt_a, opt_pf;   // set -n -v -C -a, -o pipefail
 
 // "NAME=VALUE" S's VALUE when its NAME is the N characters at NAME, else 0
 static char *sh_isvar(char *s, char *name, int n) {
@@ -622,7 +632,7 @@ static int v_room() {
 static int sh_setvar(char *name, int n, char *value) {
     char *s;
     int i;
-    if (!(s = (char *)ualloc(n + ustrlen(value) + 2))) { uprintf("sh: no memory for a variable\n"); return 1; }
+    if (!(s = (char *)ualloc(n + ustrlen(value) + 2))) { ufprintf(STDERR, "sh: no memory for a variable\n"); return 1; }
     i = 0;
     while (i < n) { s[i] = name[i]; ++i; }
     s[n] = '=';
@@ -630,12 +640,14 @@ static int sh_setvar(char *name, int n, char *value) {
     if ((i = v_find(name, n)) >= 0) {
         free(sh_vars[i]);
         sh_vars[i] = s;
+        if (opt_a) sh_vfl[i] = sh_vfl[i] | V_EXPORT;
         if (sh_vfl[i] & V_EXPORT) env_dirty = 1;
         return 0;
     }
-    if (v_room() < 0) { uprintf("sh: no memory for a variable\n"); free(s); return 1; }
+    if (v_room() < 0) { ufprintf(STDERR, "sh: no memory for a variable\n"); free(s); return 1; }
     sh_vars[nvars] = s;
-    sh_vfl[nvars] = 0;
+    sh_vfl[nvars] = opt_a ? V_EXPORT : 0;
+    if (opt_a) env_dirty = 1;
     ++nvars;
     return 0;
 }
@@ -675,15 +687,62 @@ static void v_import(int keep) {
     env_dirty = 1;
 }
 
+// The shell's arguments, POSIX's:
+//   sh [-aCefinuvx] [-o NAME]... [+aCefnuvx] [+o NAME]... [-p] [--run LINE]...
+//      [-c CMD [NAME [ARG...]] | -s [ARG...] | [--] SCRIPT [ARG...]]
+// -c: CMD's commands and nothing more, NAME its $0 and the ARGs $1...;
+// -s: commands from fd 0, the ARGs $1...; -i: interactive whatever fd 0 is;
+// the letters and -o names are set's. -p (C4IX's): the prompt on the input
+// line (the desktop's Terminal). --run LINE, as often as wanted: lines run
+// first, as if typed at the prompt (init --desktop: "desktop &", then
+// "top"). Until 2026-12-26 that was -e LINE, which POSIX's -e (errexit)
+// now is; `-e LINE` from an older init is still taken so when LINE is not a
+// file and no -c follows. sa_* say what was found.
+enum { SA_RUNS = 16 };
+static int sa_c, sa_s, sa_i, sa_p, sa_k, sa_nrun, sa_bad;
+static char *sa_run[SA_RUNS];
+
+static void sh_args_parse(int argc, char **argv) {
+    char *a;
+    int k, j, c, on, *o, st[4];
+    k = 1;
+    while (k < argc) {
+        a = argv[k];
+        if (!ustrcmp(a, "--")) { ++k; break; }
+        if (!ustrcmp(a, "--run") && k + 1 < argc) { if (sa_nrun < SA_RUNS) { sa_run[sa_nrun] = argv[k + 1]; ++sa_nrun; } k = k + 2; continue; }
+        if (!ustrcmp(a, "-p")) { sa_p = 1; ++k; continue; }
+        if ((a[0] != '-' && a[0] != '+') || !a[1]) break;
+        on = a[0] == '-';
+        if (a[1] == 'o' && !a[2]) {
+            if (k + 1 >= argc || opt_byname(argv[k + 1], on) < 0) { ufprintf(STDERR, "sh: %s %s: no such option\n", a, k + 1 < argc ? argv[k + 1] : ""); sa_bad = 1; return; }
+            k = k + 2;
+            continue;
+        }
+        // an older init's -e LINE (above)
+        if (!ustrcmp(a, "-e") && k + 1 < argc && argv[k + 1][0] != '-' && ustat(argv[k + 1], st) < 0) {
+            j = k + 2;
+            while (j < argc && ustrcmp(argv[j], "-c")) ++j;
+            if (j >= argc) { if (sa_nrun < SA_RUNS) { sa_run[sa_nrun] = argv[k + 1]; ++sa_nrun; } k = k + 2; continue; }
+        }
+        j = 1;
+        while ((c = a[j])) {
+            if (c == 'c' && on) sa_c = 1;
+            else if (c == 's' && on) sa_s = 1;
+            else if (c == 'i' && on) sa_i = 1;
+            else if ((o = opt_ref(c))) *o = on;
+            else { ufprintf(STDERR, "sh: %c%c: no such option\n", a[0], c); sa_bad = 1; return; }
+            ++j;
+        }
+        ++k;
+    }
+    sa_k = k;
+}
+
 // a script or sh -c, and not a login shell (argv[0] '-'): v_import's KEEP
 static int sh_keeps_path(int argc, char **argv) {
-    int i;
     if (argv[0][0] == '-') return 0;
-    if (argc > 2 && !ustrcmp(argv[1], "-c")) return 1;
-    i = 1;
-    if (i < argc && !ustrcmp(argv[i], "-p")) ++i;
-    while (i + 1 < argc && !ustrcmp(argv[i], "-e")) i = i + 2;
-    return i < argc;
+    if (sa_c) return 1;
+    return !sa_s && sa_k < argc;
 }
 
 // a login shell (its name starts with '-': su -, login, an SSH server):
@@ -728,7 +787,7 @@ static int sv_top;
 
 static int sv_push(char *name, int n) {
     int i;
-    if (sv_top >= SV_MAX) { uprintf("sh: more than %d variables set for a while\n", SV_MAX); return 1; }
+    if (sv_top >= SV_MAX) { ufprintf(STDERR, "sh: more than %d variables set for a while\n", SV_MAX); return 1; }
     if (!(sv_name[sv_top] = sh_dup(name, n))) return 1;
     sv_old[sv_top] = 0;
     sv_flg[sv_top] = 0;
@@ -790,9 +849,9 @@ static int fn_find(char *name) {
 static int fn_define(char *name, int o1, int o2) {
     char *t, *nm;
     int i;
-    if (!(t = sh_dup(usrc + o1, o2 - o1))) { uprintf("sh: no memory for function %s\n", name); return 1; }
+    if (!(t = sh_dup(usrc + o1, o2 - o1))) { ufprintf(STDERR, "sh: no memory for function %s\n", name); return 1; }
     if ((i = fn_find(name)) >= 0) { free(fn_text[i]); fn_text[i] = t; return 0; }
-    if (nfns >= FN_MAX) { uprintf("sh: more than %d functions\n", FN_MAX); free(t); return 1; }
+    if (nfns >= FN_MAX) { ufprintf(STDERR, "sh: more than %d functions\n", FN_MAX); free(t); return 1; }
     if (!(nm = sh_dup(name, ustrlen(name)))) { free(t); return 1; }
     fn_name[nfns] = nm;
     fn_text[nfns] = t;
@@ -834,7 +893,7 @@ static char **sh_dup_argv(char **argv, int argc) {
 // $1 ... from now ARGV's N, in a block of the shell's: 1 for no memory
 static int pos_set(char **argv, int n) {
     char **a;
-    if (!(a = sh_dup_argv(argv, n))) { uprintf("sh: out of memory\n"); return 1; }
+    if (!(a = sh_dup_argv(argv, n))) { ufprintf(STDERR, "sh: out of memory\n"); return 1; }
     if (pos_blk) free(pos_blk);
     pos_blk = a;
     sh_pos = a;
@@ -874,7 +933,7 @@ static int *sv_snapshot() {
     b[3] = nfns; b[4] = (int)fn; b[5] = (int)ft;
     b[6] = (int)sh_pos; b[7] = sh_npos; b[8] = (int)pos_blk;
     b[9] = (int)cwd;
-    b[10] = opt_e + 2 * opt_x + 4 * opt_u + 8 * opt_f;
+    b[10] = opt_e + 2 * opt_x + 4 * opt_u + 8 * opt_f + 16 * opt_n + 32 * opt_v + 64 * opt_C + 128 * opt_a + 256 * opt_pf;
     b[11] = sh_exiting; b[12] = sh_status;
     b[13] = sv_top; b[14] = 0; b[15] = 0;
     // $1 ... the subshell's own, to change as it likes
@@ -911,6 +970,7 @@ static void sv_restore(int *b) {
     if (((char *)b[9])[0]) uchdir((char *)b[9]);
     free((char *)b[9]);
     opt_e = b[10] & 1; opt_x = (b[10] >> 1) & 1; opt_u = (b[10] >> 2) & 1; opt_f = (b[10] >> 3) & 1;
+    opt_n = (b[10] >> 4) & 1; opt_v = (b[10] >> 5) & 1; opt_C = (b[10] >> 6) & 1; opt_a = (b[10] >> 7) & 1; opt_pf = (b[10] >> 8) & 1;
     sh_exiting = b[11]; sh_status = b[12];
     env_dirty = 1;
     free(b);
@@ -1020,7 +1080,7 @@ static int sh_glob(char *word, char *mask, char **argv, int k, int max) {
         if (name[0] == '.' && pat[0] != '.') continue;
         if (!sh_match(pat, pm, name)) continue;
         need = slash + 1 + ustrlen(name) + 1;
-        if (glob_used + need > GLOB_POOL) { uprintf("sh: too many names for %s\n", word); break; }
+        if (glob_used + need > GLOB_POOL) { ufprintf(STDERR, "sh: too many names for %s\n", word); break; }
         s = glob_pool + glob_used;
         j = 0;
         while (j <= slash) { s[j] = word[j]; ++j; }
@@ -1065,13 +1125,13 @@ static int sh_rmtree(char *dir, int quiet) {
         if (r == 1) n = sh_rmtree(sub, quiet);
         else {
             n = uunlink(sub) < 0;
-            if (n && !quiet) uprintf("rm: cannot remove %s\n", sub);
+            if (n && !quiet) ufprintf(STDERR, "rm: cannot remove %s\n", sub);
         }
         // what went no longer takes index i; what stayed does
         if (n) { bad = bad + n; ++i; }
     }
     if (uunlink(dir) < 0) {
-        if (!bad && !quiet) uprintf("rm: cannot remove %s\n", dir);
+        if (!bad && !quiet) ufprintf(STDERR, "rm: cannot remove %s\n", dir);
         ++bad;
     }
     return bad;
@@ -1086,18 +1146,18 @@ static int sh_rm(char **argv, int argc) {
         while (argv[k][j]) {
             if (argv[k][j] == 'r' || argv[k][j] == 'R') rec = 1;
             else if (argv[k][j] == 'f') quiet = 1;
-            else { uprintf("usage: rm [-r] [-f] PATH...\n"); return 1; }
+            else { ufprintf(STDERR, "usage: rm [-r] [-f] PATH...\n"); return 1; }
             ++j;
         }
         ++k;
     }
-    if (k == argc && !quiet) { uprintf("usage: rm [-r] [-f] PATH...\n"); return 1; }
+    if (k == argc && !quiet) { ufprintf(STDERR, "usage: rm [-r] [-f] PATH...\n"); return 1; }
     while (k < argc) {
         if (rec && ulstat2(argv[k], st, 1) == 0 && st[0] == 1) { if (sh_rmtree(argv[k], quiet)) bad = 1; }
         else if (uunlink(argv[k]) < 0) {
             if (!quiet) {
-                if (ustat(argv[k], st) == 0 && st[0] == 1) uprintf("rm: %s is a directory with things in it: rm -r\n", argv[k]);
-                else uprintf("rm: cannot remove %s\n", argv[k]);
+                if (ustat(argv[k], st) == 0 && st[0] == 1) ufprintf(STDERR, "rm: %s is a directory with things in it: rm -r\n", argv[k]);
+                else ufprintf(STDERR, "rm: cannot remove %s\n", argv[k]);
             }
             bad = 1;
         }
@@ -1176,27 +1236,92 @@ static char *sh_candidate(char *name, int form) {
 
 // ---- jobs ----
 
+//
+// A program's status is POSIX's: its exit code's low 8 bits, or 128 and the
+// signal that ended it (waitpid's st[1]). waitpid makes this shell a parent
+// that reaps its own children (task.c, task_parent_is_user), so the jobs
+// are reaped here: sh_reap, between commands, records each one that has
+// ended, and `wait` gives its status after. Only an interactive shell says
+// that a job started or ended, on stderr, as bash does; a script says
+// nothing.
 static int  job_pid[JOB_MAX];
 static char *job_name[JOB_MAX];
 static char **job_argv[JOB_MAX];   // sh_dup_argv's block, freed with the job
+static int  job_done[JOB_MAX];     // it has ended, with job_st[] its status
+static int  job_st[JOB_MAX];
 static int  njobs;
 
+static int sh_wstatus(int *st) {
+    if (st[1]) return 128 + (st[1] & 127);
+    return st[0] & 255;
+}
+
+// PID waited for, its status; a task that is not this shell's child (the
+// root archive's unpacker, which vfsload started) by uwait
+static int sh_waitpid(int pid) {
+    int st[2], r;
+    st[0] = 0; st[1] = 0;
+    if ((r = uwaitpid(pid, st, 0)) == pid) return sh_wstatus(st);
+    r = uwait(pid);
+    return r < 0 ? 127 : r & 255;
+}
+
+static int sh_jobof(int pid) {
+    int i;
+    i = 0;
+    while (i < njobs) { if (job_pid[i] == pid) return i; ++i; }
+    return 0 - 1;
+}
+
+static void sh_dropjob(int i) {
+    free(job_argv[i]);
+    while (i + 1 < njobs) {
+        job_pid[i] = job_pid[i + 1]; job_name[i] = job_name[i + 1]; job_argv[i] = job_argv[i + 1];
+        job_done[i] = job_done[i + 1]; job_st[i] = job_st[i + 1];
+        ++i;
+    }
+    --njobs;
+}
+
+// the jobs that have ended, recorded (and said, at a prompt)
+static void sh_reap() {
+    int st[2], r, i;
+    if (!njobs) return;
+    st[0] = 0; st[1] = 0;
+    while ((r = uwaitpid(0 - 1, st, UWNOHANG)) > 0) {
+        if ((i = sh_jobof(r)) >= 0 && !job_done[i]) {
+            job_done[i] = 1;
+            job_st[i] = sh_wstatus(st);
+            if (interactive) ufprintf(STDERR, "[%d] done (%d) %s\n", i + 1, job_st[i], job_name[i]);
+        }
+        st[0] = 0; st[1] = 0;
+    }
+}
+
 static void sh_addjob(int pid, char **av) {
+    int i;
     last_bg = pid;
-    if (njobs >= JOB_MAX) { uprintf("sh: too many jobs\n"); free(av); return; }
+    sh_reap();
+    // a full table forgets the jobs that have ended first
+    i = 0;
+    while (njobs >= JOB_MAX && i < njobs) { if (job_done[i]) sh_dropjob(i); else ++i; }
+    if (njobs >= JOB_MAX) { ufprintf(STDERR, "sh: too many jobs\n"); free(av); return; }
     job_pid[njobs] = pid;
     job_name[njobs] = av[0];
     job_argv[njobs] = av;
+    job_done[njobs] = 0;
+    job_st[njobs] = 0;
     ++njobs;
-    uprintf("[%d] started %d %s\n", njobs, pid, av[0]);
+    if (interactive) ufprintf(STDERR, "[%d] started %d %s\n", njobs, pid, av[0]);
 }
 
 static void sh_jobs() {
     int i;
-    if (!njobs) { uprintf("sh: no background jobs\n"); return; }
+    sh_reap();
+    if (!njobs) { if (interactive) ufprintf(STDERR, "sh: no background jobs\n"); return; }
     i = 0;
     while (i < njobs) {
-        uprintf("[%d] running %d %s\n", i + 1, job_pid[i], job_name[i]);
+        uprintf(job_done[i] ? "[%d] done (%d) %s\n" : "[%d] running %d %s\n", i + 1, job_done[i] ? job_st[i] : job_pid[i], job_name[i]);
         ++i;
     }
 }
@@ -1238,7 +1363,7 @@ static void sh_why(char *name) {
         }
     }
     uclose(fd);
-    if (keep[0]) uprintf("sh: the kernel says: %s\n", keep);
+    if (keep[0]) ufprintf(STDERR, "sh: the kernel says: %s\n", keep);
     free(buf);
 }
 
@@ -1255,30 +1380,41 @@ static int sh_kill(char **argv, int argc) {
     bad = 0;
     i = 1;
     if (i < argc && argv[i][0] == '-') { sig = sh_atoi(argv[i] + 1); ++i; }
-    if (i >= argc) { uprintf("kill: usage: kill [-SIG] %%JOB | PID\n"); return 1; }
+    if (i >= argc) { ufprintf(STDERR, "kill: usage: kill [-SIG] %%JOB | PID\n"); return 1; }
     while (i < argc) {
         if (argv[i][0] == '%') {
             n = sh_atoi(argv[i] + 1);
-            if (n < 1 || n > njobs) { uprintf("kill: no such job: %s\n", argv[i]); bad = 1; ++i; continue; }
+            if (n < 1 || n > njobs) { ufprintf(STDERR, "kill: no such job: %s\n", argv[i]); bad = 1; ++i; continue; }
             pid = job_pid[n - 1];
         } else pid = sh_atoi(argv[i]);
-        if ((n = ukill(pid, sig)) < 0) { uprintf(n == 0 - 1 ? "kill: not yours to signal: %s\n" : "kill: no such task: %s\n", argv[i]); bad = 1; }
+        if ((n = ukill(pid, sig)) < 0) { ufprintf(STDERR, n == 0 - 1 ? "kill: not yours to signal: %s\n" : "kill: no such task: %s\n", argv[i]); bad = 1; }
         ++i;
     }
     return bad;
 }
 
+// wait: every job, silently; its status 0, as POSIX's
 static void sh_waitall() {
-    int i, st;
+    int i;
     i = 0;
     while (i < njobs) {
-        st = uwait(job_pid[i]);
-        uprintf("[%d] %s done (%d)\n", i + 1, job_name[i], st);
+        if (!job_done[i]) job_st[i] = sh_waitpid(job_pid[i]);
         free(job_argv[i]);
         ++i;
     }
     njobs = 0;
     tmp_reap();
+}
+
+// wait PID: a job's status, recorded when it ended or waited for now; any
+// other task waited for as before
+static int sh_waitone(int pid) {
+    int i, st;
+    if ((i = sh_jobof(pid)) < 0) return sh_waitpid(pid);
+    st = job_done[i] ? job_st[i] : sh_waitpid(pid);
+    sh_dropjob(i);
+    tmp_reap();
+    return st;
 }
 
 // ---- mv ----
@@ -1331,31 +1467,31 @@ static char *mv_why(int r) {
 
 static int mv_copyfile(char *src, char *dst) {
     int in, out, n, bad;
-    if ((in = uopen(src, O_RD)) < 0) { uprintf("mv: cannot read %s\n", src); return 1; }
+    if ((in = uopen(src, O_RD)) < 0) { ufprintf(STDERR, "mv: cannot read %s\n", src); return 1; }
     if ((out = uopen(dst, O_WR + O_CREATE + O_TRUNCATE)) < 0) {
         uclose(in);
-        uprintf("mv: cannot write %s\n", dst);
+        ufprintf(STDERR, "mv: cannot write %s\n", dst);
         return 1;
     }
     bad = 0;
     while ((n = uread(in, mv_buf, mv_bufn)) > 0) {
-        if (write(out, mv_buf, n) != n) { uprintf("mv: %s: no room (the disk is full, or memory)\n", dst); bad = 1; break; }
+        if (write(out, mv_buf, n) != n) { ufprintf(STDERR, "mv: %s: no room (the disk is full, or memory)\n", dst); bad = 1; break; }
     }
-    if (n < 0) { uprintf("mv: %s: a read failed\n", src); bad = 1; }
+    if (n < 0) { ufprintf(STDERR, "mv: %s: a read failed\n", src); bad = 1; }
     uclose(in);
     // a disk's file is written back at the close: that can find it full
-    if (uclose(out) < 0 && !bad) { uprintf("mv: %s: could not be written to its disk\n", dst); bad = 1; }
+    if (uclose(out) < 0 && !bad) { ufprintf(STDERR, "mv: %s: could not be written to its disk\n", dst); bad = 1; }
     if (bad) uunlink(dst);
     return bad;
 }
 static int mv_copydir(char *src, char *dst) {
     char name[NAME_MAX], s[PATHW], d[PATHW];
     int i, bad;
-    if (umkdir(dst) < 0 && !sh_isdir(dst)) { uprintf("mv: cannot make %s\n", dst); return 1; }
+    if (umkdir(dst) < 0 && !sh_isdir(dst)) { ufprintf(STDERR, "mv: cannot make %s\n", dst); return 1; }
     bad = 0;
     i = 0;
     while (ureaddir(src, i, name) >= 0) {
-        if (upathjoin(s, PATHW, src, name) < 0 || upathjoin(d, PATHW, dst, name) < 0) { uprintf("mv: %s/%s: too long\n", src, name); ++bad; }
+        if (upathjoin(s, PATHW, src, name) < 0 || upathjoin(d, PATHW, dst, name) < 0) { ufprintf(STDERR, "mv: %s/%s: too long\n", src, name); ++bad; }
         else bad = bad + mv_copy(s, d);
         ++i;
     }
@@ -1375,23 +1511,23 @@ static void mv_one(char *src, char *dst) {
     // working directory's
     to = dst;
     if (!sh_has(dst, "/")) {
-        if (ustrlen(dst) + 3 > PATHW) { uprintf("mv: %s: too long\n", dst); mv_bad = 1; return; }
+        if (ustrlen(dst) + 3 > PATHW) { ufprintf(STDERR, "mv: %s: too long\n", dst); mv_bad = 1; return; }
         rel[0] = '.'; rel[1] = '/';
         ustrcpy(rel + 2, dst);
         to = rel;
     }
     if (!(r = urename(src, to))) return;
     mv_bad = 1;
-    if (r != 0 - MV_XDEV) { uprintf("mv: cannot move %s to %s: %s\n", src, dst, mv_why(r)); return; }
+    if (r != 0 - MV_XDEV) { ufprintf(STDERR, "mv: cannot move %s to %s: %s\n", src, dst, mv_why(r)); return; }
     // another filesystem: a copy, then the original goes
     mv_bufn = MV_BUF;
     // 1 MB a call, as cp: each write is a commit of its own (about five disk commands)
     if (!(mv_buf = (char *)ualloc(mv_bufn))) { mv_bufn = MV_MID; mv_buf = (char *)ualloc(mv_bufn); }
     if (!mv_buf) { mv_bufn = MV_SMALL; mv_buf = (char *)ualloc(mv_bufn); }
-    if (!mv_buf) { uprintf("mv: no memory to copy %s\n", src); return; }
-    if (mv_copy(src, dst)) uprintf("mv: %s is on another disk and could not all be copied: left where it is\n", src);
-    else if (sh_isdir(src)) { if (sh_rmtree(src, 1)) uprintf("mv: copied to %s, but %s could not all be removed\n", dst, src); else mv_bad = 0; }
-    else if (uunlink(src) < 0) uprintf("mv: copied to %s, but %s could not be removed\n", dst, src);
+    if (!mv_buf) { ufprintf(STDERR, "mv: no memory to copy %s\n", src); return; }
+    if (mv_copy(src, dst)) ufprintf(STDERR, "mv: %s is on another disk and could not all be copied: left where it is\n", src);
+    else if (sh_isdir(src)) { if (sh_rmtree(src, 1)) ufprintf(STDERR, "mv: copied to %s, but %s could not all be removed\n", dst, src); else mv_bad = 0; }
+    else if (uunlink(src) < 0) ufprintf(STDERR, "mv: copied to %s, but %s could not be removed\n", dst, src);
     else mv_bad = 0;
     free(mv_buf);
     mv_buf = 0;
@@ -1401,19 +1537,19 @@ static int sh_mv(char **argv, int argc) {
     char d[PATHW], b[NAME_MAX];
     char *dst;
     int k, n, todir;
-    if (argc < 3) { uprintf("usage: mv SRC DST, or mv SRC... DIR\n"); return 1; }
+    if (argc < 3) { ufprintf(STDERR, "usage: mv SRC DST, or mv SRC... DIR\n"); return 1; }
     dst = argv[argc - 1];
     n = ustrlen(dst);
     todir = sh_isdir(dst);
-    if (!todir && n && dst[n - 1] == '/') { uprintf("mv: no directory %s\n", dst); return 1; }
-    if (argc > 3 && !todir) { uprintf("mv: %s is not a directory\n", dst); return 1; }
+    if (!todir && n && dst[n - 1] == '/') { ufprintf(STDERR, "mv: no directory %s\n", dst); return 1; }
+    if (argc > 3 && !todir) { ufprintf(STDERR, "mv: %s is not a directory\n", dst); return 1; }
     mv_bad = 0;
     k = 1;
     while (k < argc - 1) {
         if (!todir) mv_one(argv[k], dst);
         else {
             mv_base(argv[k], b);
-            if (upathjoin(d, PATHW, dst, b) < 0) { uprintf("mv: %s/%s: too long\n", dst, b); mv_bad = 1; }
+            if (upathjoin(d, PATHW, dst, b) < 0) { ufprintf(STDERR, "mv: %s/%s: too long\n", dst, b); mv_bad = 1; }
             else mv_one(argv[k], d);
         }
         ++k;
@@ -1439,6 +1575,11 @@ static char *sh_param(char *name, int n) {
         if (opt_f) { sh_optbuf[i] = 'f'; ++i; }
         if (opt_u) { sh_optbuf[i] = 'u'; ++i; }
         if (opt_x) { sh_optbuf[i] = 'x'; ++i; }
+        if (opt_a) { sh_optbuf[i] = 'a'; ++i; }
+        if (opt_C) { sh_optbuf[i] = 'C'; ++i; }
+        if (opt_n) { sh_optbuf[i] = 'n'; ++i; }
+        if (opt_v) { sh_optbuf[i] = 'v'; ++i; }
+        if (interactive) { sh_optbuf[i] = 'i'; ++i; }
         sh_optbuf[i] = 0;
         return sh_optbuf;
     }
@@ -1505,7 +1646,7 @@ static void x_restore(int *s) {
 
 static void x_put(int c, int quoted) {
     if (xused >= XPOOL - 1) {
-        if (!xerr) uprintf("sh: a command's words are longer than %d characters\n", XPOOL);
+        if (!xerr) ufprintf(STDERR, "sh: a command's words are longer than %d characters\n", XPOOL);
         xerr = 1;
         return;
     }
@@ -1531,7 +1672,7 @@ static void x_field() {
     if (xwild && !opt_f && !(xflags & XF_ONE)) n = sh_glob(w, xmask + xstart, xargv, xargc, xmax);
     if (n) xargc = xargc + n;
     else if (xargc < xmax) { xargv[xargc] = w; ++xargc; }
-    else { uprintf("sh: more than %d words in a command\n", xmax); xerr = 1; }
+    else { ufprintf(STDERR, "sh: more than %d words in a command\n", xmax); xerr = 1; }
     xstart = xused;
     xhave = 0;
     xwild = 0;
@@ -1617,7 +1758,7 @@ static void x_posall(int c, int q) {
 // what parameter NAME (N) gave, or what set -u says of it unset
 static void x_param(char *v, int q, char *name, int n) {
     if (!v && opt_u && !(n == 1 && (name[0] == '@' || name[0] == '*' || name[0] == '!'))) {
-        if (!xerr) { name = sh_dup(name, n); uprintf("sh: %s: not set\n", name ? name : "?"); if (name) free(name); }
+        if (!xerr) { name = sh_dup(name, n); ufprintf(STDERR, "sh: %s: not set\n", name ? name : "?"); if (name) free(name); }
         xerr = 1;
         if (!interactive) { sh_exiting = 1; sh_status = 2; }
         return;
@@ -1632,7 +1773,7 @@ static int x_init() {
     if (xbuf) return 0;
     xbuf = (char *)ualloc(XPOOL);
     xmask = (char *)ualloc(XPOOL);
-    if (!xbuf || !xmask) { uprintf("sh: out of memory\n"); return 0 - 1; }
+    if (!xbuf || !xmask) { ufprintf(STDERR, "sh: out of memory\n"); return 0 - 1; }
     return 0;
 }
 
@@ -2014,8 +2155,10 @@ static void x_arith(char *w, char *e, int q) {
     if (!(s = x_str(w, e, XF_INQ))) return;
     v = ar_eval(s);
     if (ar_err) {
-        if (!xerr) uprintf("sh: $((%s)): %s\n", s, ar_msg);
+        if (!xerr) ufprintf(STDERR, "sh: $((%s)): %s\n", s, ar_msg);
         xerr = 1;
+        // as ash's and dash's: a script ends there, with 2
+        if (!interactive) { sh_exiting = 1; sh_status = 2; }
     }
     else x_value(sh_num(v), q);
     free(s);
@@ -2033,7 +2176,7 @@ static void x_cmdsub(char *text, int n, int q) {
     int s1, fd, st, got, r, a0, cap, rm;
     sh_tmpname(nm);
     if ((fd = uopen(nm, O_WR + O_CREATE + O_TRUNCATE)) < 0) {
-        if (!xerr) uprintf("sh: cannot create %s for $(...)\n", nm);
+        if (!xerr) ufprintf(STDERR, "sh: cannot create %s for $(...)\n", nm);
         xerr = 1;
         return;
     }
@@ -2056,11 +2199,11 @@ static void x_cmdsub(char *text, int n, int q) {
     sh_restorefd(s1, 1);
     x_cmdst = st;
     cap = XPOOL;
-    if (!(out = (char *)ualloc(cap + 1))) { uprintf("sh: out of memory\n"); xerr = 1; uunlink(nm); return; }
+    if (!(out = (char *)ualloc(cap + 1))) { ufprintf(STDERR, "sh: out of memory\n"); xerr = 1; uunlink(nm); return; }
     got = 0;
     if ((fd = uopen(nm, O_RD)) >= 0) {
         while (got < cap && (r = uread(fd, out + got, cap - got)) > 0) got = got + r;
-        if (got >= cap && uread(fd, one, 1) > 0) { uprintf("sh: $(...) printed more than %d characters\n", cap); xerr = 1; }
+        if (got >= cap && uread(fd, one, 1) > 0) { ufprintf(STDERR, "sh: $(...) printed more than %d characters\n", cap); xerr = 1; }
         uclose(fd);
     }
     if (uunlink(nm) < 0) tmp_add(nm);
@@ -2126,10 +2269,11 @@ static void x_badsub(char *w, char *end) {
     char *t;
     if (!xerr) {
         t = sh_dup(w, end - w);
-        uprintf("sh: bad substitution: %s\n", t ? t : w);
+        ufprintf(STDERR, "sh: bad substitution: %s\n", t ? t : w);
         if (t) free(t);
     }
     xerr = 1;
+    if (!interactive) { sh_exiting = 1; sh_status = 2; }
 }
 
 // ${...} at W, in "..." or not (Q): where the word goes on
@@ -2186,7 +2330,7 @@ static char *x_brace(char *w, char *e, int q) {
     else if (op == '=') {
         if (!use) { x_value(v, q); return end; }
         if (!sh_namechar(*nm, 1)) {
-            if (!xerr) { name = sh_dup(nm, n); uprintf("sh: $%s: cannot be assigned this way\n", name); free(name); }
+            if (!xerr) { name = sh_dup(nm, n); ufprintf(STDERR, "sh: $%s: cannot be assigned this way\n", name); free(name); }
             xerr = 1;
             return end;
         }
@@ -2199,7 +2343,7 @@ static char *x_brace(char *w, char *e, int q) {
         if (!use) { x_value(v, q); return end; }
         r = x_str(p, wend, q ? XF_INQ : 0);
         name = sh_dup(nm, n);
-        if (!xerr || r) uprintf("sh: %s: %s\n", name, (r && *r) ? r : (set ? "empty" : "not set"));
+        if (!xerr || r) ufprintf(STDERR, "sh: %s: %s\n", name, (r && *r) ? r : (set ? "empty" : "not set"));
         free(name);
         if (r) free(r);
         xerr = 1;
@@ -2323,7 +2467,7 @@ static int hd_open(int k) {
     char *b, *t, *x, *ls;
     int fd, n, i, j, ok;
     n = hd_n[k];
-    if (!(t = (char *)ualloc(n + 1))) { uprintf("sh: out of memory\n"); return 0 - 1; }
+    if (!(t = (char *)ualloc(n + 1))) { ufprintf(STDERR, "sh: out of memory\n"); return 0 - 1; }
     // <<-: the tabs that begin its lines go
     b = usrc + hd_o[k];
     i = 0; j = 0;
@@ -2333,7 +2477,7 @@ static int hd_open(int k) {
     }
     t[j] = 0;
     sh_tmpname(nm);
-    if ((fd = uopen(nm, O_WR + O_CREATE + O_TRUNCATE)) < 0) { uprintf("sh: cannot create %s for a here-document\n", nm); free(t); return 0 - 1; }
+    if ((fd = uopen(nm, O_WR + O_CREATE + O_TRUNCATE)) < 0) { ufprintf(STDERR, "sh: cannot create %s for a here-document\n", nm); free(t); return 0 - 1; }
     ok = 1;
     if (hd_q[k]) { if (write(fd, t, j) != j) ok = 0; }
     else {
@@ -2351,7 +2495,7 @@ static int hd_open(int k) {
     uclose(fd);
     free(t);
     tmp_add(nm);
-    if (!ok) { uprintf("sh: a here-document could not be written\n"); return 0 - 1; }
+    if (!ok) { ufprintf(STDERR, "sh: a here-document could not be written\n"); return 0 - 1; }
     return uopen(nm, O_RD);
 }
 
@@ -2360,7 +2504,7 @@ static int hd_open(int k) {
 static int rd_apply(int s, int e) {
     char *one[2];
     char *target;
-    int i, fd, op, nfd, flags, close, src;
+    int i, fd, op, nfd, flags, close, src, cst[4];
     i = s;
     while (i < e) {
         if (tk_t[i] == TK_WORD) { ++i; continue; }
@@ -2369,8 +2513,8 @@ static int rd_apply(int s, int e) {
         if (tk_t[i] == TK_IONUM) { fd = tk_v[i]; ++i; }
         op = tk_v[i];
         if (fd < 0) fd = (op == OP_LESS || op == OP_DLESS || op == OP_DLESSDASH || op == OP_LESSAND || op == OP_LESSGREAT) ? 0 : 1;
-        if (fd > 63) { uprintf("sh: %d: no such descriptor\n", fd); return 1; }
-        if (rd_top >= RD_MAX) { uprintf("sh: more than %d redirections at once\n", RD_MAX); return 1; }
+        if (fd > 63) { ufprintf(STDERR, "sh: %d: no such descriptor\n", fd); return 1; }
+        if (rd_top >= RD_MAX) { ufprintf(STDERR, "sh: more than %d redirections at once\n", RD_MAX); return 1; }
         rd_fd[rd_top] = fd;
         rd_save[rd_top] = sh_savefd(fd);
         ++rd_top;
@@ -2385,22 +2529,27 @@ static int rd_apply(int s, int e) {
             if (op == OP_LESSAND || op == OP_GREATAND) {
                 if (!ustrcmp(target, "-")) close = 1;
                 else if (sh_digits(target)) src = sh_atoi(target);
-                else { uprintf("sh: %s: not a descriptor\n", target); return 1; }
+                else { ufprintf(STDERR, "sh: %s: not a descriptor\n", target); return 1; }
             }
             else {
                 if (op == OP_LESS) flags = O_RD;
                 else if (op == OP_DGREAT) flags = O_WR + O_CREATE + O_APPEND_;
                 else if (op == OP_LESSGREAT) flags = O_RDWR + O_CREATE;
                 else flags = O_WR + O_CREATE + O_TRUNCATE;
+                // set -C: > does not replace a file that is there (>| does)
+                if (op == OP_GREAT && opt_C && ustat(target, cst) == 0 && cst[0] == 2) {
+                    ufprintf(STDERR, "sh: cannot create %s: it is there (set -C)\n", target);
+                    return 1;
+                }
                 if ((nfd = uopen(target, flags)) < 0) {
-                    uprintf(op == OP_LESS ? "sh: cannot open %s\n" : "sh: cannot create %s\n", target);
+                    ufprintf(STDERR, op == OP_LESS ? "sh: cannot open %s\n" : "sh: cannot create %s\n", target);
                     return 1;
                 }
             }
         }
         if (close) uclose(fd);
         else if (src >= 0) {
-            if (src != fd && udup2(src, fd) < 0) { uprintf("sh: %d: not an open descriptor\n", src); return 1; }
+            if (src != fd && udup2(src, fd) < 0) { ufprintf(STDERR, "sh: %d: not an open descriptor\n", src); return 1; }
         }
         else if (nfd != fd) { udup2(nfd, fd); uclose(nfd); }
         i = i + 2;
@@ -2426,7 +2575,7 @@ static int env_make(int s, int e) {
         ++i;
     }
     if (!na && !env_dirty) return 0;
-    if (!(env = (char **)ualloc((nvars + na + 1) * sizeof(char *)))) { uprintf("sh: out of memory\n"); return 1; }
+    if (!(env = (char **)ualloc((nvars + na + 1) * sizeof(char *)))) { ufprintf(STDERR, "sh: out of memory\n"); return 1; }
     k = 0;
     i = s;
     while (i < e && k < na) {
@@ -2457,7 +2606,7 @@ static int env_make(int s, int e) {
         ++i;
     }
     env[k] = 0;
-    if (uenviron_set(env) < 0) uprintf("sh: no memory for the environment\n");
+    if (uenviron_set(env) < 0) ufprintf(STDERR, "sh: no memory for the environment\n");
     j = 0;
     while (j < na) { free(env[j]); ++j; }
     free(env);
@@ -2476,24 +2625,76 @@ static int flow() {
 
 // echo: its words with a space between, and a newline, in one write
 static char echo_buf[512];
+// echo [-neE] [ARG...], as ash's and bash's: -n no newline at the end, -e
+// the escapes below, -E none (the default); the options together (-ne) and
+// only before the first word that is not one. \c ends the output there.
+static int echo_esc(char *a, char *b, int *k, int *stop) {
+    int c, v, n;
+    while ((c = *a)) {
+        ++a;
+        if (c != C_BS || !*a) { b[*k] = c; ++*k; continue; }
+        c = *a;
+        ++a;
+        if (c == 'n') c = C_NL;
+        else if (c == 't') c = C_TAB;
+        else if (c == 'r') c = 13;
+        else if (c == 'a') c = 7;
+        else if (c == 'b') c = 8;
+        else if (c == 'f') c = 12;
+        else if (c == 'v') c = 11;
+        else if (c == 'e') c = 27;
+        else if (c == 'c') { *stop = 1; return 0; }
+        else if (c == '0') {
+            v = 0; n = 0;
+            while (n < 3 && *a >= '0' && *a <= '7') { v = v * 8 + (*a - '0'); ++a; ++n; }
+            c = v & 255;
+        }
+        else if (c == 'x' && ((*a >= '0' && *a <= '9') || (*a >= 'a' && *a <= 'f') || (*a >= 'A' && *a <= 'F'))) {
+            v = 0; n = 0;
+            while (n < 2 && ((*a >= '0' && *a <= '9') || (*a >= 'a' && *a <= 'f') || (*a >= 'A' && *a <= 'F'))) {
+                v = v * 16 + (*a <= '9' ? *a - '0' : (*a | 32) - 'a' + 10);
+                ++a; ++n;
+            }
+            c = v;
+        }
+        else if (c != C_BS) { b[*k] = C_BS; ++*k; }
+        b[*k] = c;
+        ++*k;
+    }
+    return 0;
+}
+
 static int bi_echo(char **argv, int argc) {
-    char *b;
-    int i, n, k;
-    n = 1;
+    char *b, *a;
+    int i, n, k, j, nl, esc, ok, stop;
+    nl = 1;
+    esc = 0;
     i = 1;
-    while (i < argc) { n = n + ustrlen(argv[i]) + 1; ++i; }
-    b = echo_buf;
-    if (n + 1 > 512 && !(b = (char *)ualloc(n + 1))) { uprintf("sh: out of memory\n"); return 1; }
-    k = 0;
-    i = 1;
-    while (i < argc) {
-        k = ustrcpy(b + k, argv[i]) - b - 1;
-        if (i + 1 < argc) { b[k] = ' '; ++k; }
+    while (i < argc && argv[i][0] == '-' && argv[i][1]) {
+        a = argv[i] + 1;
+        ok = 1;
+        j = 0;
+        while (a[j]) { if (a[j] != 'n' && a[j] != 'e' && a[j] != 'E') ok = 0; ++j; }
+        if (!ok) break;
+        j = 0;
+        while (a[j]) { if (a[j] == 'n') nl = 0; else if (a[j] == 'e') esc = 1; else esc = 0; ++j; }
         ++i;
     }
-    b[k] = C_NL;
-    ++k;
-    i = write(STDOUT, b, k);
+    n = 1;
+    j = i;
+    while (j < argc) { n = n + ustrlen(argv[j]) + 1; ++j; }
+    b = echo_buf;
+    if (n + 1 > 512 && !(b = (char *)ualloc(n + 1))) { ufprintf(STDERR, "sh: out of memory\n"); return 1; }
+    k = 0;
+    stop = 0;
+    while (i < argc && !stop) {
+        if (esc) echo_esc(argv[i], b, &k, &stop);
+        else k = ustrcpy(b + k, argv[i]) - b - 1;
+        if (i + 1 < argc && !stop) { b[k] = ' '; ++k; }
+        ++i;
+    }
+    if (nl && !stop) { b[k] = C_NL; ++k; }
+    i = k ? write(STDOUT, b, k) : 0;
     if (b != echo_buf) free(b);
     return i == k ? 0 : 1;
 }
@@ -2547,7 +2748,7 @@ static int t_binary(char *a, char *op, char *b) {
     if (!ustrcmp(op, ">")) return ustrcmp(a, b) > 0;
     if (op[1] == 'n' && op[2] == 't') { if (ustat(a, sa) < 0) return 0; if (ustat(b, sb) < 0) return 1; return sa[3] > sb[3]; }
     if (op[1] == 'o' && op[2] == 't') { if (ustat(b, sb) < 0) return 0; if (ustat(a, sa) < 0) return 1; return sa[3] < sb[3]; }
-    if (!t_isint(a) || !t_isint(b)) { uprintf("test: %s: a number was wanted\n", t_isint(a) ? b : a); t_err = 1; return 0; }
+    if (!t_isint(a) || !t_isint(b)) { ufprintf(STDERR, "test: %s: a number was wanted\n", t_isint(a) ? b : a); t_err = 1; return 0; }
     x = sh_atoi(a + (*a == '+'));
     y = sh_atoi(b + (*b == '+'));
     if (op[1] == 'e') return x == y;
@@ -2620,14 +2821,14 @@ static int t_eval(char **av, int n) {
 static int bi_test(char **argv, int argc) {
     int r;
     if (!ustrcmp(argv[0], "[")) {
-        if (argc < 2 || ustrcmp(argv[argc - 1], "]")) { uprintf("[: no ] at the end\n"); return 2; }
+        if (argc < 2 || ustrcmp(argv[argc - 1], "]")) { ufprintf(STDERR, "[: no ] at the end\n"); return 2; }
         --argc;
     }
     t_err = 0;
     t_av = argv + 1; t_n = argc - 1; t_i = 0;
     r = t_eval(argv + 1, argc - 1);
     if (!t_err && t_n > 4 && t_i < t_n) t_err = 1;
-    if (t_err) { uprintf("%s: a bad expression\n", argv[0]); return 2; }
+    if (t_err) { ufprintf(STDERR, "%s: a bad expression\n", argv[0]); return 2; }
     return r ? 0 : 1;
 }
 
@@ -2643,7 +2844,7 @@ static int bi_read(char **argv, int argc) {
     k = 1;
     if (k < argc && !ustrcmp(argv[k], "-r")) { raw = 1; ++k; }
     cap = 256;
-    if (!(b = (char *)ualloc(2 * cap))) { uprintf("sh: out of memory\n"); return 1; }
+    if (!(b = (char *)ualloc(2 * cap))) { ufprintf(STDERR, "sh: out of memory\n"); return 1; }
     n = 0;
     eof = 0;
     while (1) {
@@ -2675,7 +2876,7 @@ static int bi_read(char **argv, int argc) {
     if (k >= argc) { argv[k] = "REPLY"; ++argc; }
     while (k < argc) {
         last = k == argc - 1;
-        if (!sh_isname(argv[k])) { uprintf("read: %s: not a name\n", argv[k]); free(b); return 2; }
+        if (!sh_isname(argv[k])) { ufprintf(STDERR, "read: %s: not a name\n", argv[k]); free(b); return 2; }
         j = i;
         if (last) {
             j = n;
@@ -2735,20 +2936,82 @@ static void sh_listvars(int exported) {
     }
 }
 
+// set's options: a letter's flag (0 for none), and the -o names
+static int *opt_ref(int c) {
+    if (c == 'e') return &opt_e;
+    if (c == 'x') return &opt_x;
+    if (c == 'u') return &opt_u;
+    if (c == 'f') return &opt_f;
+    if (c == 'n') return &opt_n;
+    if (c == 'v') return &opt_v;
+    if (c == 'C') return &opt_C;
+    if (c == 'a') return &opt_a;
+    return 0;
+}
+
+static char *opt_lname(int k) {
+    if (k == 0) return "allexport";
+    if (k == 1) return "errexit";
+    if (k == 2) return "noclobber";
+    if (k == 3) return "noexec";
+    if (k == 4) return "noglob";
+    if (k == 5) return "nounset";
+    if (k == 6) return "pipefail";
+    if (k == 7) return "verbose";
+    if (k == 8) return "xtrace";
+    return 0;
+}
+
+static int *opt_lref(int k) {
+    if (k == 6) return &opt_pf;
+    return opt_ref(k == 0 ? 'a' : k == 1 ? 'e' : k == 2 ? 'C' : k == 3 ? 'n' : k == 4 ? 'f' : k == 5 ? 'u' : k == 7 ? 'v' : k == 8 ? 'x' : 0);
+}
+
+// set -o NAME / +o NAME: 0, or -1 for a name there is none of. The ones
+// that mean nothing here (no job control, no other editing) are taken
+// and left as they are, as scripts and configure's `set -o posix` ask
+static int opt_byname(char *name, int on) {
+    int k;
+    char *n;
+    k = 0;
+    while ((n = opt_lname(k))) {
+        if (!ustrcmp(n, name)) { *opt_lref(k) = on; return 0; }
+        ++k;
+    }
+    if (!ustrcmp(name, "posix") || !ustrcmp(name, "monitor") || !ustrcmp(name, "notify") || !ustrcmp(name, "ignoreeof")
+        || !ustrcmp(name, "vi") || !ustrcmp(name, "emacs") || !ustrcmp(name, "nolog") || !ustrcmp(name, "hashall")) return 0;
+    return 0 - 1;
+}
+
+// set -o: each option, on or off; set +o: as commands that set them so
+static void opt_list(int on) {
+    int k;
+    char *n;
+    k = 0;
+    while ((n = opt_lname(k))) {
+        if (on) uprintf("%-16s%s\n", n, *opt_lref(k) ? "on" : "off");
+        else uprintf("set %co %s\n", *opt_lref(k) ? '-' : '+', n);
+        ++k;
+    }
+}
+
 static int bi_set(char **argv, int argc) {
-    int k, j, on, c;
+    int k, j, on, c, *o;
     if (argc == 1) { sh_listvars(0); return 0; }
     k = 1;
     while (k < argc && (argv[k][0] == '-' || argv[k][0] == '+') && argv[k][1]) {
         if (!ustrcmp(argv[k], "--")) { ++k; return pos_set(argv + k, argc - k); }
         on = argv[k][0] == '-';
+        if (argv[k][1] == 'o' && !argv[k][2]) {
+            if (k + 1 >= argc) { opt_list(on); return 0; }
+            if (opt_byname(argv[k + 1], on) < 0) { ufprintf(STDERR, "set: -o %s: no such option\n", argv[k + 1]); return 2; }
+            k = k + 2;
+            continue;
+        }
         j = 1;
         while ((c = argv[k][j])) {
-            if (c == 'e') opt_e = on;
-            else if (c == 'x') opt_x = on;
-            else if (c == 'u') opt_u = on;
-            else if (c == 'f') opt_f = on;
-            else { uprintf("set: -%c: not an option here (e f u x are)\n", c); return 2; }
+            if (!(o = opt_ref(c))) { ufprintf(STDERR, "set: -%c: no such option\n", c); return 2; }
+            *o = on;
             ++j;
         }
         ++k;
@@ -2766,7 +3029,7 @@ static int bi_export(char **argv, int argc) {
         n = sh_assign(argv[k]);
         if (n) sh_setvar(argv[k], n, argv[k] + n + 1);
         else n = ustrlen(argv[k]);
-        if (!n || (!sh_assign(argv[k]) && !sh_isname(argv[k]))) { uprintf("export: %s: not a name\n", argv[k]); bad = 1; }
+        if (!n || (!sh_assign(argv[k]) && !sh_isname(argv[k]))) { ufprintf(STDERR, "export: %s: not a name\n", argv[k]); bad = 1; }
         else if ((i = v_find(argv[k], n)) >= 0) { sh_vfl[i] = sh_vfl[i] | V_EXPORT; env_dirty = 1; }
         ++k;
     }
@@ -2790,12 +3053,12 @@ static int bi_unset(char **argv, int argc) {
 // local NAME[=VALUE]...: NAME as it is now comes back when the function returns
 static int bi_local(char **argv, int argc) {
     int k, n;
-    if (!fn_depth) { uprintf("local: only in a function\n"); return 1; }
+    if (!fn_depth) { ufprintf(STDERR, "local: only in a function\n"); return 1; }
     k = 1;
     while (k < argc) {
         n = sh_assign(argv[k]);
         if (!n) n = ustrlen(argv[k]);
-        if (!sh_namechar(argv[k][0], 1)) { uprintf("local: %s: not a name\n", argv[k]); return 1; }
+        if (!sh_namechar(argv[k][0], 1)) { ufprintf(STDERR, "local: %s: not a name\n", argv[k]); return 1; }
         if (sv_push(argv[k], n)) return 1;
         if (argv[k][n] == '=') sh_setvar(argv[k], n, argv[k] + n + 1);
         ++k;
@@ -2806,7 +3069,7 @@ static int bi_local(char **argv, int argc) {
 static int bi_shift(char **argv, int argc) {
     int n;
     n = argc > 1 ? sh_atoi(argv[1]) : 1;
-    if (n < 0 || n > sh_npos) { uprintf("shift: there are %d\n", sh_npos); return 1; }
+    if (n < 0 || n > sh_npos) { ufprintf(STDERR, "shift: there are %d\n", sh_npos); return 1; }
     sh_pos = sh_pos + n;
     sh_npos = sh_npos - n;
     return 0;
@@ -2817,7 +3080,7 @@ static int bi_dot(char **argv, int argc) {
     char path[PATHW];
     char *t, *d, **opos, **oblk;
     int st[4], n, i, r, onpos;
-    if (argc < 2) { uprintf(".: a file to read is wanted\n"); return 2; }
+    if (argc < 2) { ufprintf(STDERR, ".: a file to read is wanted\n"); return 2; }
     ustrcpy(path, argv[1]);
     if (!sh_has(argv[1], "/") && (ustat(path, st) < 0 || st[0] != 2)) {
         if (!(d = v_get("PATH", 4))) d = sh_pathdef;
@@ -2836,12 +3099,12 @@ static int bi_dot(char **argv, int argc) {
         }
         if (!*d) ustrcpy(path, argv[1]);
     }
-    if (ustat(path, st) < 0 || st[0] != 2) { uprintf(".: cannot open %s\n", argv[1]); return 2; }
+    if (ustat(path, st) < 0 || st[0] != 2) { ufprintf(STDERR, ".: cannot open %s\n", argv[1]); return 2; }
     n = st[1];
-    if (n >= SRC_MAX * 16) { uprintf(".: %s is too big\n", argv[1]); return 2; }
-    if (!(t = (char *)ualloc(n + 2))) { uprintf("sh: out of memory\n"); return 2; }
+    if (n >= SRC_MAX * 16) { ufprintf(STDERR, ".: %s is too big\n", argv[1]); return 2; }
+    if (!(t = (char *)ualloc(n + 2))) { ufprintf(STDERR, "sh: out of memory\n"); return 2; }
     n = uslurp(path, t, n + 1);
-    if (n < 0) { free(t); uprintf(".: cannot open %s\n", argv[1]); return 2; }
+    if (n < 0) { free(t); ufprintf(STDERR, ".: cannot open %s\n", argv[1]); return 2; }
     opos = sh_pos; onpos = sh_npos; oblk = pos_blk;
     if (argc > 2) { pos_blk = 0; pos_set(argv + 2, argc - 2); }
     ++dot_depth;
@@ -2860,7 +3123,7 @@ static int bi_eval(char **argv, int argc) {
     i = 1;
     while (i < argc) { n = n + ustrlen(argv[i]) + 1; ++i; }
     if (!n) return 0;
-    if (!(t = (char *)ualloc(n + 1))) { uprintf("sh: out of memory\n"); return 1; }
+    if (!(t = (char *)ualloc(n + 1))) { ufprintf(STDERR, "sh: out of memory\n"); return 1; }
     t[0] = 0;
     i = 1;
     n = 0;
@@ -2869,8 +3132,11 @@ static int bi_eval(char **argv, int argc) {
         if (i + 1 < argc) { t[n] = ' '; ++n; t[n] = 0; }
         ++i;
     }
+    sh_synerr = 0;
     r = sh_unit(t, n, U_PROG, 1);
     free(t);
+    // a syntax error in eval's text ends a script, as POSIX's shell does
+    if (sh_synerr && !interactive) { sh_exiting = 1; sh_status = 2; }
     return r;
 }
 
@@ -2888,7 +3154,7 @@ static int bi_help() {
     uprintf("  wait [PID]                every job, or task PID\n");
     uprintf("  rm [-r] [-f] PATH...      -r: a directory and all in it\n");
     uprintf("  mv SRC DST | SRC... DIR   a new name, or moved (into DIR)\n");
-    uprintf("  set [-efux] [--] [ARG...] options, and $1 ...\n");
+    uprintf("  set [-aCefnuvx] [-o NAME] [--] [ARG...]  options, and $1 ...\n");
     uprintf("  exec [CMD [ARG...]]       CMD in the shell's place; with none, the\n");
     uprintf("                            redirections the shell's own from now on\n");
     uprintf("PATH=%s\n", v_get("PATH", 4) ? v_get("PATH", 4) : "");
@@ -2903,11 +3169,11 @@ static int bi_cd(char **argv, int argc) {
     if (argc > 1) dir = argv[1];
     else if (!(dir = v_get("HOME", 4)) || !*dir) dir = "/";
     if (!ustrcmp(dir, "-")) {
-        if (!(dir = v_get("OLDPWD", 6))) { uprintf("cd: no OLDPWD\n"); return 1; }
+        if (!(dir = v_get("OLDPWD", 6))) { ufprintf(STDERR, "cd: no OLDPWD\n"); return 1; }
         uprintf("%s\n", dir);
     }
     had = ugetcwd(cwd, PATHW) > 0;
-    if (uchdir(dir) < 0) { uprintf("cd: no such directory: %s\n", dir); return 1; }
+    if (uchdir(dir) < 0) { ufprintf(STDERR, "cd: no such directory: %s\n", dir); return 2; }
     if (had) sh_setvar("OLDPWD", 6, cwd);
     return 0;
 }
@@ -2925,7 +3191,7 @@ static int bi_umask(char **argv, int argc) {
     m = 0;
     i = 0;
     while (argv[1][i]) {
-        if (argv[1][i] < '0' || argv[1][i] > '7' || i > 3) { uprintf("umask: %s: an octal mode, as 022\n", argv[1]); return 1; }
+        if (argv[1][i] < '0' || argv[1][i] > '7' || i > 3) { ufprintf(STDERR, "umask: %s: an octal mode, as 022\n", argv[1]); return 1; }
         m = m * 8 + argv[1][i] - '0';
         ++i;
     }
@@ -2969,14 +3235,14 @@ static int bi_find(char *n) {
 
 static int bi_run(int b, char **argv, int argc) {
     char cwd[PATHW];
-    int n;
+    int n, k, j;
     if (b == B_COLON || b == B_TRUE) return 0;
     if (b == B_FALSE) return 1;
     if (b == B_ECHO) return bi_echo(argv, argc);
     if (b == B_TEST) return bi_test(argv, argc);
     if (b == B_EXIT) {
         sh_exiting = 1;
-        sh_status = argc > 1 ? sh_atoi(argv[1]) : sh_last;
+        sh_status = (argc > 1 ? sh_atoi(argv[1]) : sh_last) & 255;
         return sh_status;
     }
     if (b == B_JOBS) { sh_jobs(); return 0; }
@@ -2984,7 +3250,19 @@ static int bi_run(int b, char **argv, int argc) {
     // root archive unpacks in the background at boot, and vfsload
     // names its task so a script can wait for the files.
     if (b == B_WAIT) {
-        if (argc > 1) { n = uwait(sh_atoi(argv[1])); uprintf("[%s] done (%d)\n", argv[1], n); return n; }
+        if (argc > 1) {
+            n = 0;
+            k = 1;
+            while (k < argc) {
+                if (argv[k][0] == '%') {
+                    j = sh_atoi(argv[k] + 1);
+                    n = (j >= 1 && j <= njobs) ? sh_waitone(job_pid[j - 1]) : 127;
+                }
+                else n = sh_waitone(sh_atoi(argv[k]));
+                ++k;
+            }
+            return n;
+        }
         sh_waitall();
         return 0;
     }
@@ -2996,18 +3274,18 @@ static int bi_run(int b, char **argv, int argc) {
     if (b == B_MV) return sh_mv(argv, argc);
     if (b == B_PWD) {
         if (ugetcwd(cwd, PATHW) > 0) { uprintf("%s\n", cwd); return 0; }
-        uprintf("pwd: failed\n");
+        ufprintf(STDERR, "pwd: failed\n");
         return 1;
     }
     if (b == B_BREAK || b == B_CONT) {
         n = argc > 1 ? sh_atoi(argv[1]) : 1;
-        if (n < 1) { uprintf("%s: %s: a count of 1 or more\n", argv[0], argv[1]); return 1; }
+        if (n < 1) { ufprintf(STDERR, "%s: %s: a count of 1 or more\n", argv[0], argv[1]); return 1; }
         if (n > loopdepth) n = loopdepth;
         if (b == B_BREAK) fl_brk = n; else fl_cont = n;
         return 0;
     }
     if (b == B_RETURN) {
-        if (!fn_depth && !dot_depth) { uprintf("return: not in a function\n"); return 1; }
+        if (!fn_depth && !dot_depth) { ufprintf(STDERR, "return: not in a function\n"); return 1; }
         fl_ret = 1;
         return argc > 1 ? sh_atoi(argv[1]) : sh_last;
     }
@@ -3034,7 +3312,6 @@ static char *p_want;       // what was wanted there, if one thing
 static int p_any;          // p_list found a command
 static int cond_depth;     // in an if's or while's condition, or after ! (set -e lets them fail)
 static int p_neg;          // the pipeline just run had a !
-static int sh_synerr;      // a syntax error was said
 
 static int t_op(int i, int op) { return i < tn && tk_t[i] == TK_OP && tk_v[i] == op; }
 static int t_word(int i) { return i < tn && tk_t[i] == TK_WORD; }
@@ -3091,16 +3368,16 @@ static char *op_name(int op) {
 static void p_report(char *what) {
     char *t;
     sh_synerr = 1;
-    if (what) uprintf("sh: %s: ", what); else uprintf("sh: ");
+    if (what) ufprintf(STDERR, "sh: %s: ", what); else ufprintf(STDERR, "sh: ");
     if (pinc) {
-        if (p_want) uprintf("syntax error: the text ended where %s was wanted\n", p_want);
-        else uprintf("syntax error: the text ended early\n");
+        if (p_want) ufprintf(STDERR, "syntax error: the text ended where %s was wanted\n", p_want);
+        else ufprintf(STDERR, "syntax error: the text ended early\n");
         return;
     }
     if (tk_t[perr_at] == TK_OP) t = op_name(tk_v[perr_at]);
     else t = tk_w[perr_at];
-    if (p_want) uprintf("syntax error: %s where %s was wanted\n", t, p_want);
-    else uprintf("syntax error: %s unexpected\n", t);
+    if (p_want) ufprintf(STDERR, "syntax error: %s where %s was wanted\n", t, p_want);
+    else ufprintf(STDERR, "syntax error: %s unexpected\n", t);
 }
 
 // a list ends here: the text's end, ), ;; or then else elif fi do done esac }
@@ -3147,13 +3424,15 @@ static int pl_temp;        // an in-shell stage wrote its output into pl_tmpnm
 static char pl_tmpnm[PATHW];
 static int pl_spawned;     // the program a stage started, -1 none
 static int pid_stk[STAGE_MAX];
+static int pid_stg[STAGE_MAX];    // ... the stage of its pipeline each is (set -o pipefail)
 static int pid_top;
+static int pl_k;                  // the stage being started
 
 // an in-shell stage with a stage after it: its output into a file
 static int pl_totemp() {
     int fd;
     sh_tmpname(pl_tmpnm);
-    if ((fd = uopen(pl_tmpnm, O_WR + O_CREATE + O_TRUNCATE)) < 0) { uprintf("sh: cannot create %s\n", pl_tmpnm); return 1; }
+    if ((fd = uopen(pl_tmpnm, O_WR + O_CREATE + O_TRUNCATE)) < 0) { ufprintf(STDERR, "sh: cannot create %s\n", pl_tmpnm); return 1; }
     udup2(fd, 1);
     uclose(fd);
     pl_temp = 1;
@@ -3163,7 +3442,7 @@ static int pl_totemp() {
 
 static int sh_pipeline(int first, int n, int bg) {
     char otmpnm[PATHW];
-    int k, st, prev, last, s0, s1, pbase, lastpid, moved, r, otemp, ospawned;
+    int k, st, prev, last, s0, s1, pbase, lastpid, moved, r, otemp, ospawned, pf, pfk, ok;
     int p[2], q[2];
     if (n == 1 && !bg) { tp = pl_stk[first]; return p_command(1); }
     // a stage of a pipeline this one is inside (a function's, ...) reads these after
@@ -3174,6 +3453,10 @@ static int sh_pipeline(int first, int n, int bg) {
     prev = 0 - 1;
     st = 0;
     lastpid = 0 - 1;
+    // set -o pipefail: the status of the last stage that failed
+    pf = 0;
+    pfk = 0 - 1;
+    ok = pl_k;
     k = 0;
     while (k < n) {
         last = k == n - 1;
@@ -3191,7 +3474,7 @@ static int sh_pipeline(int first, int n, int bg) {
         fd0_moved = fd0_moved + moved;
         p[0] = 0 - 1;
         if (!last) {
-            if (upipe(p) < 0) { uprintf("sh: pipe failed\n"); sh_restorefd(s0, 0); sh_restorefd(s1, 1); fd0_moved = fd0_moved - moved; st = 1; break; }
+            if (upipe(p) < 0) { ufprintf(STDERR, "sh: pipe failed\n"); sh_restorefd(s0, 0); sh_restorefd(s1, 1); fd0_moved = fd0_moved - moved; st = 1; break; }
             ucloexec(p[0], 1);
             udup2(p[1], 1);
             uclose(p[1]);
@@ -3201,7 +3484,9 @@ static int sh_pipeline(int first, int n, int bg) {
         pl_temp = 0;
         pl_spawned = 0 - 1;
         tp = pl_stk[first + k];
+        pl_k = k;
         st = p_command(1);
+        if (pl_spawned < 0 && st) { pf = st; pfk = k; }
         pl_stage = 0;
         pl_bg = 0;
         sh_restorefd(s0, 0);
@@ -3221,26 +3506,32 @@ static int sh_pipeline(int first, int n, int bg) {
     pl_temp = otemp;
     pl_spawned = ospawned;
     ustrcpy(pl_tmpnm, otmpnm);
+    pl_k = ok;
     if (bg) { pid_top = pbase; return 0; }
     // the stages, all started: wait for each; the last one's status is the pipeline's
     k = pbase;
     while (k < pid_top) {
-        r = uwait(pid_stk[k]);
+        r = sh_waitpid(pid_stk[k]);
         if (pid_stk[k] == lastpid) st = r;
+        if (r && pid_stg[k] > pfk) { pf = r; pfk = pid_stg[k]; }
         ++k;
     }
     pid_top = pbase;
+    if (opt_pf) st = pf;
     if (ntmp) tmp_reap();
     return st;
 }
 
 // ---- running a simple command ----
 
+// set -x: the command on stderr, after $PS4 ("+ " when unset)
 static void sh_trace(char **argv, int n) {
+    char *p4;
     int i;
-    ufprintf(STDERR, "+");
+    p4 = v_get("PS4", 3);
+    ufprintf(STDERR, "%s", p4 ? p4 : "+ ");
     i = 0;
-    while (i < n) { ufprintf(STDERR, " %s", argv[i]); ++i; }
+    while (i < n) { ufprintf(STDERR, i ? " %s" : "%s", argv[i]); ++i; }
     ufprintf(STDERR, "\n");
 }
 
@@ -3255,6 +3546,7 @@ static int sh_assigns(int s, int e, int temp) {
         if (!(n = sh_assign(tk_w[i]))) break;
         if (sh_expand(tk_w[i] + n + 1, one, 0, 1, XF_ONE | XF_TILDE) < 0) return 1;
         if (temp && sv_push(tk_w[i], n)) return 1;
+        if (opt_x && !temp) { tk_w[i][n] = 0; ufprintf(STDERR, "%s%s=%s\n", v_get("PS4", 3) ? v_get("PS4", 3) : "+ ", tk_w[i], one[0]); tk_w[i][n] = '='; }
         if (sh_setvar(tk_w[i], n, one[0])) return 1;
         ++i;
     }
@@ -3266,8 +3558,8 @@ static int fn_call(int i, char **argv, int n) {
     char **opos, **oblk;
     char *t;
     int onpos, st, svm;
-    if (fn_depth >= FN_DEEP) { uprintf("sh: %s: functions called more than %d deep\n", argv[0], FN_DEEP); return 1; }
-    if (!(t = sh_dup(fn_text[i], ustrlen(fn_text[i])))) { uprintf("sh: out of memory\n"); return 1; }
+    if (fn_depth >= FN_DEEP) { ufprintf(STDERR, "sh: %s: functions called more than %d deep\n", argv[0], FN_DEEP); return 1; }
+    if (!(t = sh_dup(fn_text[i], ustrlen(fn_text[i])))) { ufprintf(STDERR, "sh: out of memory\n"); return 1; }
     opos = sh_pos; onpos = sh_npos; oblk = pos_blk;
     pos_blk = 0;
     if (pos_set(argv + 1, n - 1)) { pos_blk = oblk; free(t); return 1; }
@@ -3284,6 +3576,50 @@ static int fn_call(int i, char **argv, int n) {
 }
 
 // a program: started, and waited for unless it is a pipeline's stage or in the background
+// A file that is there and may be run, that the loader refused, and that is
+// no program and has no #! line, is a script of this shell's, as POSIX has
+// it (execve's ENOEXEC): text, no 0 byte in its first 256. An empty one too.
+static int sh_istext(char *path) {
+    char b[256];
+    int fd, r, i;
+    if ((fd = uopen(path, O_RD)) < 0) return 0;
+    r = uread(fd, b, 256);
+    uclose(fd);
+    if (r < 0) return 0;
+    if (r >= 2 && b[0] == '#' && b[1] == '!') return 0;
+    i = 0;
+    while (i < r) { if (!b[i]) return 0; ++i; }
+    return 1;
+}
+
+// such a script run by a shell of its own: sh PATH ARG..., its task's id,
+// or what spawn said. *SPAWNED becomes that shell's words.
+static int sh_runtext(char *path, char ***spawned, int n) {
+    char **av, **nw;
+    char *cand, *p;
+    int i, pid, form;
+    if (!(p = sh_dup(path, ustrlen(path)))) return SPAWN_NOMEM;
+    if (!(av = (char **)ualloc((n + 2) * sizeof(char *)))) { free(p); return SPAWN_NOMEM; }
+    av[0] = "sh";
+    av[1] = p;
+    i = 1;
+    while (i < n) { av[i + 1] = (*spawned)[i]; ++i; }
+    av[n + 1] = 0;
+    nw = sh_dup_argv(av, n + 1);
+    free(av);
+    free(p);
+    if (!nw) return SPAWN_NOMEM;
+    free(*spawned);
+    *spawned = nw;
+    pid = SPAWN_NOENT;
+    form = 0;
+    while (form < 4 && pid == SPAWN_NOENT) {
+        if ((cand = sh_candidate("sh", form))) pid = spawn(cand, n + 1, nw);
+        ++form;
+    }
+    return pid;
+}
+
 static int sh_external(int s, int e, int mine, int bg, char **argv, int n) {
     char **spawned;
     char *cand;
@@ -3302,22 +3638,25 @@ static int sh_external(int s, int e, int mine, int bg, char **argv, int n) {
         if (cand) { pid = spawn(cand, n, spawned); if (pid < 0) err = pid; }
         ++form;
     }
-    rd_undo(mark);
-    if (!spawned) { uprintf("sh: out of memory starting %s\n", argv[0]); return 1; }
+    if (pid < 0 && err == SPAWN_BAD && cand && sh_istext(cand)) { pid = sh_runtext(cand, &spawned, n); if (pid < 0) err = pid; }
+    // what went wrong is said where the command's own stderr goes (2>/dev/null hides it)
+    if (!spawned) { ufprintf(STDERR, "sh: out of memory starting %s\n", argv[0]); rd_undo(mark); return 1; }
     if (pid < 0) {
-        if (err == SPAWN_NOMEM) uprintf("sh: out of memory starting %s\n", argv[0]);
-        else if (err == SPAWN_NOENT) uprintf("sh: cannot find %s\n", argv[0]);
-        else if (err == SPAWN_ACCES) uprintf("sh: %s: permission denied\n", argv[0]);
-        else { uprintf("sh: cannot load %s\n", argv[0]); sh_why(argv[0]); }
+        if (err == SPAWN_NOMEM) ufprintf(STDERR, "sh: out of memory starting %s\n", argv[0]);
+        else if (err == SPAWN_NOENT) ufprintf(STDERR, "sh: cannot find %s\n", argv[0]);
+        else if (err == SPAWN_ACCES) ufprintf(STDERR, "sh: %s: permission denied\n", argv[0]);
+        else { ufprintf(STDERR, "sh: cannot load %s\n", argv[0]); sh_why(argv[0]); }
+        rd_undo(mark);
         free(spawned);
         return err == SPAWN_NOENT ? 127 : 126;
     }
+    rd_undo(mark);
     if (bg) { sh_addjob(pid, spawned); return 0; }
     free(spawned);
     if (mine) {
-        if (pid_top < STAGE_MAX) { pid_stk[pid_top] = pid; ++pid_top; pl_spawned = pid; return 0; }
+        if (pid_top < STAGE_MAX) { pid_stk[pid_top] = pid; pid_stg[pid_top] = pl_k; ++pid_top; pl_spawned = pid; return 0; }
     }
-    return uwait(pid);
+    return sh_waitpid(pid);
 }
 
 // exec [CMD [ARG...]], POSIX's (autoconf's configure: exec 5>>config.log,
@@ -3370,11 +3709,11 @@ static int sh_exec(int s, int e, int mine, int bg, char **argv, int n) {
         if (cand && ustat(cand, sb) == 0) { found = 1; r = uexecve(cand, argv + 1, uenviron()); }
         ++form;
     }
-    // back: it is not there, or it would not run
+    // back: it is not there, or it would not run (said where its stderr goes)
+    if (!found) { ufprintf(STDERR, "sh: exec: %s: not found\n", argv[1]); st = 127; }
+    else if (r == 0 - 13) { ufprintf(STDERR, "sh: exec: %s: permission denied\n", argv[1]); st = 126; }
+    else { ufprintf(STDERR, "sh: exec: cannot run %s\n", argv[1]); sh_why(argv[1]); st = 126; }
     rd_undo(mark);
-    if (!found) { uprintf("sh: exec: %s: not found\n", argv[1]); st = 127; }
-    else if (r == 0 - 13) { uprintf("sh: exec: %s: permission denied\n", argv[1]); st = 126; }
-    else { uprintf("sh: exec: cannot run %s\n", argv[1]); sh_why(argv[1]); st = 126; }
     if (!interactive) { sh_exiting = 1; sh_status = st; }
     return st;
 }
@@ -3382,6 +3721,8 @@ static int sh_exec(int s, int e, int mine, int bg, char **argv, int n) {
 static int sh_simple2(int s, int e, int mine, int bg, int base) {
     char **argv;
     int i, argc, n, prefix, st, mark, svm, svm2, fi, bi;
+    // set -n: nothing more is run (not set +n either, as POSIX lets it be)
+    if (opt_n && !interactive) return 0;
     xerr = 0;
     x_cmdst = 0 - 1;
     argc = base;
@@ -3778,7 +4119,7 @@ static int sh_bg(int s, int e) {
         tp = e;
         return 0;
     }
-    if (!(text = sh_dup(usrc + tk_o[s], tk_e[e - 1] - tk_o[s]))) { uprintf("sh: out of memory\n"); return 1; }
+    if (!(text = sh_dup(usrc + tk_o[s], tk_e[e - 1] - tk_o[s]))) { ufprintf(STDERR, "sh: out of memory\n"); return 1; }
     av[0] = "sh"; av[1] = "-c"; av[2] = text; av[3] = 0;
     spawned = sh_dup_argv(av, 3);
     free(text);
@@ -3793,7 +4134,7 @@ static int sh_bg(int s, int e) {
         ++form;
     }
     sh_restorefd(s0, 0);
-    if (pid < 0) { uprintf("sh: cannot start a shell for the background\n"); free(spawned); return 1; }
+    if (pid < 0) { ufprintf(STDERR, "sh: cannot start a shell for the background\n"); free(spawned); return 1; }
     sh_addjob(pid, spawned);
     return 0;
 }
@@ -3804,7 +4145,7 @@ static int p_pipeline(int ex) {
     if (t_kw(tp, "!")) { neg = 1; ++tp; }
     first = pl_top;
     while (1) {
-        if (pl_top >= STAGE_MAX) { uprintf("sh: more than %d commands in pipelines at once\n", STAGE_MAX); p_fail(); break; }
+        if (pl_top >= STAGE_MAX) { ufprintf(STDERR, "sh: more than %d commands in pipelines at once\n", STAGE_MAX); p_fail(); break; }
         pl_stk[pl_top] = tp;
         ++pl_top;
         p_command(0);
@@ -3970,7 +4311,7 @@ static int sh_unit(char *text, int n, int kind, int final) {
         tk_blk = 0; tcap = 0;
     }
     st = 0;
-    if (!usrc || !wpool || !hd_blk) { uprintf("sh: out of memory\n"); st = 1; }
+    if (!usrc || !wpool || !hd_blk) { ufprintf(STDERR, "sh: out of memory\n"); st = 1; }
     else {
         i = 0;
         while (i < n) { usrc[i] = text[i]; ++i; }
@@ -3979,11 +4320,11 @@ static int sh_unit(char *text, int n, int kind, int final) {
         hd_o = hd_blk; hd_n = hd_blk + HD_MAX; hd_q = hd_blk + 2 * HD_MAX; hd_dash = hd_blk + 3 * HD_MAX;
         hd_d = (char **)(hd_blk + 4 * HD_MAX); hd_pend = hd_blk + 5 * HD_MAX;
         r = tk_scan(final);
-        if (r < 0) { uprintf("sh: out of memory\n"); st = 1; }
+        if (r < 0) { ufprintf(STDERR, "sh: out of memory\n"); st = 1; }
         else if (r == TK_MORE) st = SH_MORE;
         else if (r == TK_OPEN) {
-            if (u_what) uprintf("sh: %s: a quote is not closed: not run\n", u_what);
-            else uprintf("sh: the input ended inside a quote: not run\n");
+            if (u_what) ufprintf(STDERR, "sh: %s: a quote is not closed: not run\n", u_what);
+            else ufprintf(STDERR, "sh: the input ended inside a quote: not run\n");
             sh_synerr = 1;
             st = 2;
         }
@@ -3993,6 +4334,8 @@ static int sh_unit(char *text, int n, int kind, int final) {
             else { p_command(0); p_nl(); if (!perr && tp < tn) p_fail(); }
             if (perr && pinc && !final) st = SH_MORE;
             else if (perr) { p_report(u_what); st = 2; }
+            // set -n: read, checked, and not run (at a prompt it is run, as POSIX lets a shell)
+            else if (opt_n && !interactive) st = 0;
             else {
                 tp = 0;
                 if (kind == U_PROG) st = p_program(1);
@@ -4115,7 +4458,7 @@ static void sh_on_int(int type, int sig, int mode, int a, int *bp, int *sp, int 
 static void sh_text(char *text, char *what) {
     int n;
     n = ustrlen(text);
-    if (n >= SRC_MAX) { uprintf("sh: %s: longer than %d characters: not run\n", what, SRC_MAX - 1); sh_last = 2; sh_synerr = 1; return; }
+    if (n >= SRC_MAX) { ufprintf(STDERR, "sh: %s: longer than %d characters: not run\n", what, SRC_MAX - 1); sh_last = 2; sh_synerr = 1; return; }
     u_what = what;
     sh_synerr = 0;
     if (sh_unit(text, n, U_PROG, 1) == 2 && sh_synerr) sh_last = 2;
@@ -4720,8 +5063,9 @@ static int ed_line(int len) {
 // a line, and the lines after it while a quote, an if, a here-document
 // ... is open ("> " at a prompt).
 static void sh_loop() {
-    int n, r, st, eof;
+    int n, n0, r, st, eof;
     while (!sh_exiting) {
+        sh_reap();
         sh_prompt();
         n = 0;
         eof = 0;
@@ -4735,11 +5079,14 @@ static void sh_loop() {
             // it (window.h) that ended before reading it. Not a command, and
             // whatever it carries is no quote.
             if (!n && r >= 2 && rb[0] == 27 && rb[1] == 'E') { r = 0 - 2; break; }
+            n0 = n;
             n = r;
             if (sh_toolong || rb_room(n + 1) < 0) { sh_toolong = 1; break; }
             rb[n] = C_NL;
             ++n;
             rb[n] = 0;
+            // set -v: each line as it is read, on stderr
+            if (opt_v) write(STDERR, rb + n0, n - n0);
             sh_synerr = 0;
             st = sh_unit(rb, n, U_PROG, 0);
             if (st != SH_MORE) { n = 0; break; }
@@ -4747,7 +5094,7 @@ static void sh_loop() {
         }
         if (r == 0 - 2) continue;
         if (sh_toolong) {
-            uprintf("sh: a command longer than %d characters: not run\n", SRC_MAX - 1);
+            ufprintf(STDERR, "sh: a command longer than %d characters: not run\n", SRC_MAX - 1);
             sh_last = 2;
             if (eof) break;
             continue;
@@ -4830,42 +5177,44 @@ static void sh_desktop_login() {
 }
 
 int main(int argc, char **argv) {
-    int i, first, note[4];
+    int i, note[4];
 
     script_fd = STDIN;
     interactive = 1;
     sh_zero = argv[0];
     ifs_def[0] = ' '; ifs_def[1] = C_TAB; ifs_def[2] = C_NL; ifs_def[3] = 0;
-    if (rb_room(256) < 0) { uprintf("sh: out of memory\n"); return 1; }
+    if (rb_room(256) < 0) { ufprintf(STDERR, "sh: out of memory\n"); return 1; }
+    sh_args_parse(argc, argv);
+    if (sa_bad) return 2;
     v_import(sh_keeps_path(argc, argv));
     if (argv[0][0] == '-') v_login();
-    // -c CMD [NAME [ARG...]]: CMD's commands and nothing more, as sh -c
-    // does, NAME its $0 and the ARGs $1...; the status is the last one's,
-    // or exit's. An SSH server runs `ssh host CMD` so, with argv[0] the
-    // shell's name (Dropbear's execchild).
-    if (argc > 2 && !ustrcmp(argv[1], "-c")) {
-        interactive = 0;
-        if (argc > 3) sh_zero = argv[3];
-        if (argc > 4) { sh_pos = argv + 4; sh_npos = argc - 4; }
-        sh_text(argv[2], "-c");
+    // -c CMD [NAME [ARG...]]: the status is the last command's, or exit's.
+    // An SSH server runs `ssh host CMD` so, with argv[0] the shell's name
+    // (Dropbear's execchild).
+    if (sa_c) {
+        if (sa_k >= argc) { ufprintf(STDERR, "sh: -c: a command is wanted\n"); return 2; }
+        interactive = sa_i;
+        if (sa_k + 1 < argc) sh_zero = argv[sa_k + 1];
+        if (sa_k + 2 < argc) { sh_pos = argv + sa_k + 2; sh_npos = argc - sa_k - 2; }
+        sh_text(argv[sa_k], "-c");
         if (njobs) sh_waitall();
         tmp_reap();
         return sh_exiting ? sh_status : sh_last;
     }
-    // -p first, for a prompt on the input line (above); then -e CMD, as
-    // often as wanted: lines run first, as if typed at the prompt
-    // (init --desktop: "desktop &", then "top"); then a script, and the
-    // ARGs after it its $1...
-    first = 1;
-    if (first < argc && !ustrcmp(argv[first], "-p")) { inline_prompt = 1; ++first; }
+    if (sa_p) inline_prompt = 1;
     else inline_prompt = sh_prompt_inline();
-    i = first;
-    while (i + 1 < argc && !ustrcmp(argv[i], "-e")) i = i + 2;
-    if (i < argc) {
-        interactive = 0;
+    if (sa_s) {
+        // -s ARG...: fd 0's commands, the ARGs $1...
+        interactive = sa_i;
+        sh_pos = argv + sa_k;
+        sh_npos = argc - sa_k;
+    }
+    else if (sa_k < argc) {
+        i = sa_k;
+        interactive = sa_i;
         if ((script_fd = uopen(argv[i], O_RD)) < 0) {
             ufprintf(STDERR, "sh: cannot open %s\n", argv[i]);
-            return 1;
+            return 127;
         }
         // the script is the shell's to read, not what it starts: a server
         // the script started held it open, and an open file cannot be
@@ -4890,12 +5239,12 @@ int main(int argc, char **argv) {
             uprintf("The kernel running is older than this system's programs, which may need a newer one:\n"
                     "restart this machine (reboot) to run the one installed, or pkg upgrade if none is.\n");
     }
-    i = first;
-    while (i + 1 < argc && !ustrcmp(argv[i], "-e") && !sh_exiting) {
+    i = 0;
+    while (i < sa_nrun && !sh_exiting) {
         sh_prompt();
-        if (interactive) uprintf("%s\n", argv[i + 1]);
-        sh_text(argv[i + 1], "-e");
-        i = i + 2;
+        if (interactive) uprintf("%s\n", sa_run[i]);
+        sh_text(sa_run[i], "--run");
+        ++i;
     }
     sh_desktop_login();
     sh_loop();

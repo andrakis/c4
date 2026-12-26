@@ -984,6 +984,7 @@ void vfs_wb_tick();            // ... written now, and committed
 void vfs_umount_all();                 // at shutdown: every disk written and marked clean
 int  vfs_chmod(char *path, int mode);
 char *host_name();
+char *host_program();  // the program that is the machine: "c4pc 1.0.0", "libjs"; 0 under native c4m (host.c)
 
 // ---- console (console.c) ----
 // All kernel output goes through here; the only opcode used is PUTC,

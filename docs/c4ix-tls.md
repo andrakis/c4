@@ -441,6 +441,7 @@ memory.
 | 0x5A4 `WALL_MS` | r | the milliseconds past the current second. Not latched: read `WALL_S`, `WALL_MS`, `WALL_S`, and again while the seconds differ |
 | 0x5A8 `RANDOM` | r | 32 bits of the host's random numbers |
 | 0x5AC `WCAPS` | r | 1 a clock, 2 random numbers, 4 from a cryptographic source |
+| 0x5B0 `WHOST` | r | the program that is the machine: bits 24-31 its kind (1 libjs, 2 c4pc on a PC, 3 c4pc-host), below them its version, MAJOR, MINOR and PATCH a byte each (0 from libjs). 0 from a host before it (2026-12-26). C4IX's boot, /proc/cpuinfo and /proc/version name it ([c4pc.md](c4pc.md), "Version") |
 
 **Kernel only.** The window belongs to the kernel. The MMU's IOPM gives user mode none of it,
 because neither `lowOk` (libjs) nor `low_ok` (c4pc) lists it.

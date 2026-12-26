@@ -960,6 +960,63 @@ root archive to unpack, and every change is kept. It erases the disk,
 says so, and asks for "yes" first. The ISO's menu has an entry for it.
 docs/c4ix-install.md has the layout and how GRUB is set up.
 
+### Version
+
+c4pc has a version of its own, apart from C4IX's (`C4IX_VERSION`, 1.1.0 in
+src/c4ix/c4ix.h): MAJOR.MINOR.PATCH in `src/c4pc/version.h`, kept by hand
+there and nowhere else. It is bumped in the commit that changes a c4pc
+that is published (the kernel packages' /boot, the ISO): PATCH for a fix,
+MINOR when what a machine can see or use grows (a device, a window's
+register, a hypervisor command), MAJOR when something a C4IX or a guest
+relied on goes or changes.
+
+Where it is said:
+
+- **c4pc's first line**, on the screen and COM1, before anything else:
+  `c4pc: version 1.0.0 (32-bit)` from c4pc.elf, `c4pc: version 1.0.0
+  (32-bit, x86-64)` from c4pc64.elf (the 32-bit machine built for long
+  mode), `c4pc: version 1.0.0 (64-bit)` from c4pcw64.elf, with
+  `, hypervisor` after the word when the command line has `--hv`. It
+  starts `c4pc: ` as c4pc's other lines do, which the tests take out of a
+  serial log before they hold it to libjs's console. The line that said
+  what it was before (`c4pc: the c4 machine on a PC`) follows it, as it
+  was.
+- **`c4pc-host --version`**: `c4pc-host 1.0.0 (32-bit)`, or `(64-bit)`
+  from c4pc-host64w.
+- **To the machine**, in the world window's `WHOST` (0x5B0,
+  [c4ix-tls.md](c4ix-tls.md), "The world window"): the program that is
+  the machine, its kind in bits 24-31 (1 libjs, 2 c4pc on a PC, 3
+  c4pc-host) and its version a byte each below. C4IX names it (host.c
+  `host_program`) in its boot's host line, `host: c4m (c4pc 1.0.0), 64-bit
+  words, ...`, where it said `(libjs)` for both before; in
+  /proc/cpuinfo's `model name`; and in /proc/version's last line, `host
+  c4pc 1.0.0`. libjs says `libjs` with no version; under native c4m, and
+  `c4pc-host --c4m`, there is no world window and the line says `host:
+  c4m` alone, as before. A kernel before WHOST on a c4pc says `(libjs)`
+  still, and a c4pc before it reads 0 there, which C4IX takes as libjs.
+  `uname -a` stays C4IX's own: it is the system's, and configure scripts
+  read it.
+- **`--as-libjs`**, on c4pc-host and on c4pc's command line, makes WHOST
+  read libjs's, so C4IX's boot says `(libjs)`. The tests that hold a C4IX
+  session to libjs's byte for byte and in its cycles pass it
+  (test-c4pc.sh, test-c4pc-mmu.sh; test-c4pc64.sh on both sides of
+  c4pc-host64w against c4pcw64.elf), as they pass `--no-cdrom`; a longer
+  name is more cycles. test-c4pc-version.sh checks the names themselves.
+- **The kernel packages** (tools/mkpkg.py) carry it as `machine-version:`
+  beside C4IX's `kernel-version:`; nothing compares it.
+
+**The commit** is added to the first line only when a build is given one:
+
+    make C4PC_COMMIT=$(git rev-parse --short=8 HEAD) c4pc.elf c4pc64.elf c4pcw64.elf
+
+gives `c4pc: version 1.0.0 (64-bit) 1a2b3c4d`. By default there is none, so that
+the same sources make the same bytes at whatever commit they are: with a
+commit in every build, every commit would change c4pc.elf, and with it
+the ISO, the images that carry /boot and the kernel packages, even where
+c4pc's sources had not changed. `.c4pc/c4pc-commit` holds the value the
+programs were built with and is rewritten only when it changes, so a new
+value rebuilds them and the same one does not.
+
 ## Running it
 
 The tools (QEMU, Bochs, DOSBox-X, DOSBox 0.74, mtools, xorriso, GRUB's

@@ -220,6 +220,12 @@ static void vfs_proc(struct vnode *vn) {
         // system's packages to (pkg.c, hold_back)
         n = vfs_puts(vn->data, n, "\ncalls ");
         n = n + vfs_dec(vn->data + n, SYS_TOP);
+        // the program that is the machine, and its version where it says
+        // one (host.c host_program): "host c4pc 1.0.0"; none on native c4m
+        if (host_program()) {
+            n = vfs_puts(vn->data, n, "\nhost ");
+            n = vfs_puts(vn->data, n, host_program());
+        }
         vn->data[n++] = '\n';
         vn->data[n] = 0;
         vn->size = n;
@@ -344,7 +350,11 @@ static void vfs_proc(struct vnode *vn) {
             n = proc_putt(vn->data, n, "processor~: ");
             n = n + vfs_dec(vn->data + n, size);
             n = proc_putt(vn->data, n, "\nmodel name~: c4m");
-            if (k & C4IX_I_C4MJS) n = vfs_puts(vn->data, n, " (libjs)");
+            if (host_program()) {
+                n = vfs_puts(vn->data, n, " (");
+                n = vfs_puts(vn->data, n, host_program());
+                n = vfs_puts(vn->data, n, ")");
+            }
             n = vfs_puts(vn->data, n, ", ");
             n = n + vfs_dec(vn->data + n, (int)sizeof(int) * 8);
             n = proc_putt(vn->data, n, "-bit words\nword size~: ");

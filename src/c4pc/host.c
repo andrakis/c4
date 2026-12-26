@@ -13,6 +13,7 @@
  */
 #define _GNU_SOURCE
 #include "c4pc.h"
+#include "version.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -431,7 +432,7 @@ static int run_events(machine *m) {
  * (text_hook, above) */
 
 static void usage(void) {
-  fprintf(stderr, "usage: c4pc-host [-m MB] [-c cycles] [-s] [-d dir] [-w dir] [-i] [-hz MHz] [--no-fpu] [--mmu [--swap MB]] [--cpus N [-q N] [--parallel]] [--cdrom FILE.iso] [--disk FILE.img] [--tar FILE.tar] [--no-accel] [--no-osaccel] [--debug PORT [--debug-wait]] [--wav FILE] [--gui WxH [--events FILE] [--shot FILE.png] [--texts FILE]] [--c4m] [--net udp:LPORT:[HOST:]PPORT [--net-id N]] [--net lan:IFACE[=A.B.C.D/N[,GW[,DNS]]] [--net-id N] [--net-name NAME]] [--vt FILE | --vt-live FILE] program.c4r [args...]\n");
+  fprintf(stderr, "usage: c4pc-host --version\n       c4pc-host [-m MB] [-c cycles] [-s] [-d dir] [-w dir] [-i] [-hz MHz] [--no-fpu] [--mmu [--swap MB]] [--cpus N [-q N] [--parallel]] [--cdrom FILE.iso] [--disk FILE.img] [--tar FILE.tar] [--no-accel] [--no-osaccel] [--debug PORT [--debug-wait]] [--wav FILE] [--gui WxH [--events FILE] [--shot FILE.png] [--texts FILE]] [--c4m] [--as-libjs] [--net udp:LPORT:[HOST:]PPORT [--net-id N]] [--net lan:IFACE[=A.B.C.D/N[,GW[,DNS]]] [--net-id N] [--net-name NAME]] [--vt FILE | --vt-live FILE] program.c4r [args...]\n");
   exit(1);
 }
 
@@ -760,6 +761,10 @@ int main(int argc, char **argv) {
   int i = 1;
   for (; i < argc && argv[i][0] == '-'; i++) {
     const char *f = argv[i];
+    if (!strcmp(f, "--version")) {                        /* version.h: as c4pc's first line on a PC */
+      printf("c4pc-host " C4PC_VERSION " (%s)%s%s\n", WB == 8 ? "64-bit" : "32-bit", C4PC_COMMIT[0] ? " " : "", C4PC_COMMIT);
+      return 0;
+    }
     if (!strcmp(f, "-m") && i + 1 < argc) mb = (u32)atoi(argv[++i]);
     else if (!strcmp(f, "-c") && i + 1 < argc) maxc = atof(argv[++i]);
     else if (!strcmp(f, "-s")) stats = 1;
@@ -837,6 +842,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(f, "--net") && i + 1 < argc) net = argv[++i];        /* a network card: udp:..., its uplink a UDP socket; lan:..., bridged onto an Ethernet */
     else if (!strcmp(f, "--net-id") && i + 1 < argc) net_id = atoi(argv[++i]);
     else if (!strcmp(f, "--net-name") && i + 1 < argc) net_name = argv[++i];   /* --net lan:'s, the name DHCP is asked under */
+    else if (!strcmp(f, "--as-libjs")) world_as_libjs = 1;   /* WHOST says libjs (dev.c): a C4IX session libjs's byte for byte */
     else if (!strcmp(f, "--c4m")) c4m_info = 1;          /* INFO as native c4m's: no devices (engine.c machine_info) */
     else if (!strcmp(f, "--fast") || !strcmp(f, "--no-accel") || !strcmp(f, "--no-osaccel")) ;
     else if (!strcmp(f, "--")) { i++; break; }

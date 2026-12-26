@@ -99,6 +99,7 @@ static int p_command(int ex);
 static int p_compound(int ex);
 static int sh_unit(char *text, int n, int kind, int final);
 static void x_word(char *w, char *e, int q, int hd);
+static int x_wsplit;
 static char *x_dollar(char *w, char *e, int q);
 static char *x_substr(char *nm, int n, char *p, char *wend, char *end, int q, char *w);
 static int pf_digit(int c, int base);
@@ -2680,7 +2681,7 @@ static void x_cmdsub(char *text, int n, int q) {
     int *snap;
     char **otr;
     char *out, *nout;
-    int s1, fd, st, got, r, a0, cap, rm, i;
+    int s1, fd, st, got, r, a0, cap, rm, i, ows;
     sh_tmpname(nm);
     if ((fd = uopen(nm, O_WR + O_CREATE + O_TRUNCATE)) < 0) {
         if (!xerr) ufprintf(STDERR, "sh: cannot create %s for $(...)\n", nm);
@@ -2696,8 +2697,11 @@ static void x_cmdsub(char *text, int n, int q) {
     snap = sv_snapshot();
     rm = rd_top;
     otr = tr_enter();
+    ows = x_wsplit;
+    x_wsplit = 0;
     ++sh_sub;
     st = sh_unit(text, n, U_PROG, 1);
+    x_wsplit = ows;
     if (sh_exiting) st = sh_status;
     st = tr_leave(otr, st);
     --sh_sub;
@@ -2915,7 +2919,7 @@ static char *x_replace(char *nm, int n, char *p, char *wend, char *end, int q, c
 // ${...} at W, in "..." or not (Q): where the word goes on
 static char *x_brace(char *w, char *e, int q) {
     char *p, *end, *wend, *nm, *v, *r, *name;
-    int n, colon, op, set, use;
+    int n, colon, op, set, use, k;
     sc_more = 0;
     end = sc_nest(w + 2, '{', '}');
     if (sc_more || end <= w + 2 || end[0 - 1] != '}') { x_badsub(w, end); return end; }
@@ -2965,8 +2969,8 @@ static char *x_brace(char *w, char *e, int q) {
     else { sh_bad = 0; v = sh_param(nm, n); if (sh_bad) { x_badsub(w, end); return end; } }
     set = v != 0;
     use = colon ? (!v || !*v) : !set;
-    if (op == '-') { if (use) x_word(p, wend, q, 0); else x_value(v, q); }
-    else if (op == '+') { if (!use) x_word(p, wend, q, 0); }
+    if (op == '-') { if (use) { k = x_wsplit; x_wsplit = !q; x_word(p, wend, q, 0); x_wsplit = k; } else x_value(v, q); }
+    else if (op == '+') { if (!use) { k = x_wsplit; x_wsplit = !q; x_word(p, wend, q, 0); x_wsplit = k; } }
     else if (op == '=') {
         if (!use) { x_value(v, q); return end; }
         if (!sh_namechar(*nm, 1)) {
@@ -3089,6 +3093,12 @@ static void x_word(char *w, char *e, int q, int hd) {
         }
         else if (c == '$') w = x_dollar(w, e, q || hd);
         else if (c == C_BQ) w = x_backq(w, e, q || hd);
+        // the word of an unquoted ${N-W} or ${N+W}: its own unquoted blanks
+        // split it too, as an expansion's are (POSIX's field splitting)
+        else if (x_wsplit && !q && !hd && !(xflags & XF_ONE) && x_in(x_ifs(), c)) {
+            if (x_ws(c)) x_brk(); else x_cut();
+            ++w;
+        }
         else { x_put(c, q || hd); ++w; }
     }
 }

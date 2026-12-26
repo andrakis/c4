@@ -1375,7 +1375,8 @@ enum {
     TF_NOCLDWAIT = 2048,       // SIGCHLD ignored (SYS_NOCLDWAIT): its children leave no zombies
     TF_LENT = 8192,            // memory of its own is lent to another task (SYS_MAPFROM)
     TF_HALTHOLD = 16384,       // holds a shutdown back (SYS_HALTHOLD): no SIGTERM, waited for
-    TF_NODUMP = 4096           // a setuid or setgid program's, until it execs again: no SYS_MAPFROM into it but root's
+    TF_NODUMP = 4096,          // a setuid or setgid program's, until it execs again: no SYS_MAPFROM into it but root's
+    TF_SHED = 32768            // a zombie whose memory is given back already (task_shed): its struct alone waits
 };
 #define TF_SET(t, b) ((t)->tflags = (t)->tflags | (b))
 #define TF_CLR(t, b) ((t)->tflags = (t)->tflags & ~(b))
@@ -1695,6 +1696,8 @@ int klock_drop_slow(int *lk);
 #define sched_current() sched_cur
 #define sched_in_trap() sched_intrap
 extern struct task *task_reaplist;  // released while running, to be freed (task.c)
+extern int task_nshed;              // zombies whose memory is to be given back (task.c, task_shed_later)
+void task_shed_later(struct task *t);
 void         task_exit(int code);
 void         task_zombify(struct task *t, int code);  // every death: wakes its waiter
 int          sched_events(struct task *t);  // SYS_EVWAIT: has what it waits for come?

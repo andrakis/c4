@@ -1,0 +1,58 @@
+C4IX: less keeps each line's number in the sizeof(uint32_t) bytes before
+it, not 4: C4IX's uint32_t is a word, 8 bytes at 64 bits, and LINENO's
+store wrote over the line's first 4 bytes, so every line showed empty.
+plan-shell D11, 2026-12-27.
+
+--- a/miscutils/less.c	2026-12-26 15:36:46.096334259 +0000
++++ b/miscutils/less.c	2026-12-26 15:36:46.096496853 +0000
+@@ -290,8 +290,12 @@
+  * Line numbers are stored as uint32_t prepended to each line.
+  * Pointer is adjusted so that flines[i] points directly past
+  * line number. Accessor: */
+-#define MEMPTR(p) ((char*)(p) - 4)
+-#define LINENO(p) (*(uint32_t*)((p) - 4))
++/* C4IX: a uint32_t is a word, 8 bytes at 64 bits (its int is), so the
++ * number before each line is that big: with 4, LINENO's store wrote over
++ * the line's first 4 bytes, and every line showed empty */
++#define LN_SZ sizeof(uint32_t)
++#define MEMPTR(p) ((char*)(p) - LN_SZ)
++#define LINENO(p) (*(uint32_t*)((p) - LN_SZ))
+ 
+ 
+ /* Reset terminal input to normal */
+@@ -380,7 +384,7 @@
+ 				*d = '\0';
+  next_new:
+ 				sz = (d - linebuf) + 1; /* + 1: NUL */
+-				d = ((char*)xmalloc(sz + 4)) + 4;
++				d = ((char*)xmalloc(sz + LN_SZ)) + LN_SZ;
+ 				LINENO(d) = lineno;
+ 				memcpy(d, linebuf, sz);
+ 				new_flines = xrealloc_vector(new_flines, 8, dst_idx);
+@@ -488,7 +492,7 @@
+ 	if (option_mask32 & FLAG_N)
+ 		w -= 8;
+ 
+-	p = current_line = ((char*)xmalloc(w + 5)) + 4;
++	p = current_line = ((char*)xmalloc(w + 1 + LN_SZ)) + LN_SZ;
+ 	if (!last_terminated) {
+ 		const char *cp = flines[max_fline];
+ 		p = stpcpy(p, cp);
+@@ -600,7 +604,7 @@
+ 		last_terminated = terminated;
+ 		flines = xrealloc_vector(flines, 8, max_fline);
+ 
+-		flines[max_fline] = (char*)xrealloc(MEMPTR(current_line), strlen(current_line) + 1 + 4) + 4;
++		flines[max_fline] = (char*)xrealloc(MEMPTR(current_line), strlen(current_line) + 1 + LN_SZ) + LN_SZ;
+ 		LINENO(flines[max_fline]) = max_lineno;
+ 		if (terminated)
+ 			max_lineno++;
+@@ -625,7 +629,7 @@
+ 			break;
+ 		}
+ 		max_fline++;
+-		current_line = ((char*)xmalloc(w + 5)) + 4;
++		current_line = ((char*)xmalloc(w + 1 + LN_SZ)) + LN_SZ;
+ 		p = current_line;
+ 		last_line_pos = 0;
+ 	} /* end of "read lines until we reach cur_fline" loop */

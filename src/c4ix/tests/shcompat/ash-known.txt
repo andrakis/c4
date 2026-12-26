@@ -17,7 +17,6 @@ ash-misc/command2  < ./command2.tests: ./test1.sh: line 1: ./test2.sh: Permissio
 ash-misc/echo_write_error  < ash: write error: Broken pipe < Ok: 1 
 ash-misc/empty_args  < ./empty_args.tests: line 2: : Permission denied > ./empty_args.tests: line 2: : not foun
 ash-misc/exec  < ./exec.tests: exec: line 2: ./test1.sh: not found > ./exec.tests: line 2: ./test1.sh: no
-ash-misc/piped_input  > c4ix-sh -- 'help' for builtins, 'exit' or end-of-file to leave > c4ix@c4ix:/mnt/a/ash-mi
 ash-misc/shift1  < 0: shift: line 0: Illegal number: -1 > 0: shift: line 1: Illegal number: -1 
 ash-misc/tickquote1  < ./tickquote1.tests: line 0: syntax error: unterminated quoted string > ./tickquote1.test
 ash-parsing/bkslash_eof1  < ok\ > ok 

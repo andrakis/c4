@@ -47,6 +47,7 @@ Dropbear 2026.94, `third_party/dropbear`:
 | `0001-sntrup761-no-vla` | sntrup761's `Encode`, `Decode` and `Hash_prefix` use variable-length arrays, which c4lc does not have: each gets its largest size |
 | `0002-ltc-ulong32-c4` | libtomcrypt picks `ulong32` by platform macros, and c4lc defines none of them, so it became `unsigned long`: 64 bits wide on c4's 64-bit word, where Poly1305's carries and masks went wrong. `unsigned int` is 32 bits at both of c4's word sizes |
 | `0003-c4ix-sshd` | S2's server changes (below): it says it needs the MMU, no non-multiuser kernel check, and `MAX_AUTH_TRIES` tries exactly |
+| `0009-c4ix-pty-dup` | a pty session's channel writes the master through a `dup` of it, as OpenSSH's sshd does: with one descriptor both ways, the close of the write side at the client's EOF, or once the command had ended, closed the read side too, and the pty's last output was lost (S2's "Its end", below) |
 
 ### The configuration (`localoptions.h`)
 
@@ -427,6 +428,14 @@ password: at a terminal, or to run one command and come back with its status.
   `SSH_CONNECTION` and `SSH_CLIENT`. `HOME` is root's home in `/etc/passwd`: `/root` since S3.
   Before, it was empty, and libc's `users.c` gave the server's own `$HOME`, or `/`.
 - **Its end:** the shell's exit status goes back to the client, which ends with it.
+  *Since 2026-12-27* (patch `0009-c4ix-pty-dup`) a pty session's output reaches the client whole.
+  Upstream's channel reads and writes the pty's master through one descriptor, and closes its
+  write side when the client sends EOF or the command has ended: that close took the read side
+  with it, and whatever the pty still held was lost (up to its 64 KB, and the rest of the output
+  once the session was hung up). `ssh -tt host CMD < /dev/null` got nothing at all, and a
+  program's last write, the one that puts the terminal back, could go missing. The write side is
+  a `dup` of the master now, as in OpenSSH's sshd, so the reads go on until it is drained.
+  `make test-ptytail` checks it (`src/c4pc/test-ptytail.sh`).
 
 ### What it took
 

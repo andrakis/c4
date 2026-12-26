@@ -4296,6 +4296,8 @@ C4PC_IX_MODS := boot console va host sl4b task sched vfs sys c4ke loader mmu mma
 	grep -q 'ca-certificates.crt: c4ix-ca-certificates.crt' .c4pc/add/c4ix.vfs.txt || { \
 	  awk '{print} /^\t\tshadow: c4ix-shadow( mode\(0600\))?$$/{print "\t\tssl/:"; print "\t\t\tcerts/:"; print "\t\t\t\tca-certificates.crt: c4ix-ca-certificates.crt"; print "\t\t\t\tlocal/:"}' \
 	    .c4pc/add/c4ix.vfs.txt > .c4pc/add/c4ix.vfs.txt.new && mv .c4pc/add/c4ix.vfs.txt.new .c4pc/add/c4ix.vfs.txt; }
+	@# far enough from vfsload's MAX_ENTRIES, with what was added (tools/vfs-count.py)
+	python3 -I tools/vfs-count.py .c4pc/add/c4ix.vfs.txt $(SRCS)/c4ix/user/vfsload.c
 	@# and the sizes C4IX's VFS believes until it reads a file: the new ones'
 	python3 $(C4PC_SRC)/pc/disksizes.py $(C4PC_IMAGES)/disk/c4ix.sizes .c4pc/add > .c4pc/add/c4ix.sizes.new
 	mv .c4pc/add/c4ix.sizes.new .c4pc/add/c4ix.sizes
@@ -4794,6 +4796,12 @@ PHONY += test-c4ix-usrbin
 test-c4ix-sigign: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-c4ix-sigign.sh
 PHONY += test-c4ix-sigign
+# a task's memory back as it ends, before its parent reaps it (task_shed;
+# test-c4ix-zombie.sh, which test-c4pc runs too): 32 and 64 bits, with the
+# MMU and without
+test-c4ix-zombie: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-c4ix-zombie.sh
+PHONY += test-c4ix-zombie
 # #! scripts, kernel 1.1.0 (test-c4ix-shebang.sh, which test-c4pc runs too):
 # an interpreter and its argument, from ash's execve and sh's spawn; a missing
 # interpreter, a loop, no x bit and no interpreter refused; 32 and 64 bits
@@ -4837,6 +4845,13 @@ PHONY += test-c4ix-fd
 test-c4ix-acceptfd: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-c4ix-acceptfd.sh
 PHONY += test-c4ix-acceptfd
+# a pty session's output whole at its end (test-ptytail.sh, which test-c4pc
+# runs too; Dropbear's patch 0009-c4ix-pty-dup): ssh -tt to Dropbear in C4IX
+# on c4pc-host, the command's end, an EOF at once and one partway through,
+# each with every byte and TAIL-MARK last. 32 and 64 bits
+test-ptytail: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-ptytail.sh
+PHONY += test-ptytail
 # the kernel's boundary (test-c4ix-bound.sh, which test-c4pc runs too;
 # docs/c4ix-users.md): pointers, lengths, formats, programs, frames and
 # tasks that are not the caller's, each given to the kernel and refused;

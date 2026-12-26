@@ -742,6 +742,9 @@ say "C4IX's sources on the disk, and c4m as a C4IX program (c4lc)"
 # ports/NAME/c4ix.vfs.txt)
 python3 -I src/c4bb/tests/vfs-games.py src/c4bb/fs/c4ix.vfs.txt $DISK/c4ix.vfs.txt \
     $(for g in $GAMES $PORTS; do if ls $DISK/c4ix-$(basename $g)*.c4r > /dev/null 2>&1; then echo $g; fi; done)
+# ... and far enough from vfsload's MAX_ENTRIES: past it the boot drops
+# files without a word to the build (tools/vfs-count.py: 80% stops it)
+python3 -I tools/vfs-count.py $DISK/c4ix.vfs.txt src/c4ix/user/vfsload.c
 # the installer's GRUB entries (/usr/share/install/versions.txt: plan-installer.md)
 cp src/c4pc/pc/versions.txt $DISK/c4ix-versions.txt
 # the boot logo, for splash (src/c4ix/art/mkc4p.py made it from Kiln's PNG),
@@ -769,6 +772,8 @@ cp src/c4ix/include/window.h $DISK/c4ix-window.h
 # configure's config.guess and config.sub (/usr/share/misc: c4configure)
 cp src/c4ix/misc/config.guess $DISK/c4ix-config.guess
 cp src/c4ix/misc/config.sub $DISK/c4ix-config.sub
+# /usr/bin/more: Busybox's less (c4ix.vfs.txt)
+cp src/c4ix/misc/more $DISK/c4ix-more
 for f in README.txt hello.c bounce.c mouselock.c; do cp src/c4ix/examples/$f $DISK/c4ix-examples-$f; done
 # c4th, the Forth that compiles images to stdout (the C4IX shell's
 # redirection is its file write), with the sources it reads.

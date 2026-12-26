@@ -25,7 +25,12 @@
 # and stat (-c's formats); F3's modes and owners, chmod, chown and chgrp;
 # F6's FIFOs, mkfifo; F7's locks, flock; F8's /proc/N, ps, pidof, pgrep
 # and pkill. Then plan-users' U4 (docs/c4ix-users.md): id, whoami, groups,
-# login, adduser, deluser, addgroup, delgroup and chpasswd. hush has $(...),
+# login, adduser, deluser, addgroup, delgroup and chpasswd. Then plan-shell
+# D11's (2026-12-27): timeout and seq, which scripts reach for; less, the
+# pager (more is a script that runs it, src/c4bb/fs/c4ix.vfs.txt); uptime;
+# reset and clear, for a terminal a program left in a mess -- reset runs
+# stty sane, so stty is in too (it calls stty_main; /bin/stty stays
+# C4IX's). hush has $(...),
 # if, loops, case, echo, export, set, unset and test; no job control, no
 # history, no functions.
 set -eu
@@ -68,7 +73,8 @@ on SH_IS_NONE BUSYBOX FEATURE_INSTALLER NOMMU NO_DEBUG_LIB FEATURE_BUFFERS_USE_M
    WGET NC TELNET HTTPD PING NSLOOKUP FTPD TCPSVD UDPSVD FTPGET FTPPUT PASSWD CRYPTPW \
    HUSH CAT CP ECHO FALSE HEAD LS MKDIR MV RM TAIL TRUE WC GREP \
    LN READLINK REALPATH TOUCH STAT CHMOD CHOWN CHGRP MKFIFO FLOCK PS PIDOF PGREP PKILL \
-   ID WHOAMI GROUPS LOGIN ADDUSER DELUSER ADDGROUP DELGROUP CHPASSWD UNAME
+   ID WHOAMI GROUPS LOGIN ADDUSER DELUSER ADDGROUP DELGROUP CHPASSWD UNAME \
+   TIMEOUT SEQ LESS UPTIME RESET CLEAR STTY
 settle
 # allnoconfig leaves every feature off: the ones worth having
 on FEATURE_FANCY_PING NC_SERVER NC_EXTRA FEATURE_PS_WIDE \
@@ -80,7 +86,9 @@ on FEATURE_FANCY_PING NC_SERVER NC_EXTRA FEATURE_PS_WIDE \
    FEATURE_FANCY_ECHO FEATURE_FANCY_HEAD FEATURE_FANCY_TAIL \
    FEATURE_LS_FILETYPES FEATURE_LS_FOLLOWLINKS FEATURE_LS_RECURSIVE FEATURE_LS_SORTFILES FEATURE_LS_TIMESTAMPS \
    FEATURE_LS_USERNAME FEATURE_READLINK_FOLLOW FEATURE_TOUCH_SUSV3 FEATURE_STAT_FORMAT \
-   FEATURE_ADDUSER_TO_GROUP FEATURE_DEL_USER_FROM_GROUP FEATURE_CHECK_NAMES FEATURE_NOLOGIN
+   FEATURE_ADDUSER_TO_GROUP FEATURE_DEL_USER_FROM_GROUP FEATURE_CHECK_NAMES FEATURE_NOLOGIN \
+   FEATURE_LESS_FLAGS FEATURE_LESS_WINCH FEATURE_LESS_REGEXP FEATURE_LESS_RAW FEATURE_LESS_TRUNCATE \
+   FEATURE_LESS_LINENUMS FEATURE_LESS_ENV FEATURE_LESS_DASHCMD
 settle
 # what is left out: https, httpd's auth, Busybox's own crypt and its own
 # passwd and group files (libc's are used), CGI, proxy, gzip, IPv6, the big
@@ -114,6 +122,10 @@ sed -i 's/^CONFIG_LAST_ID=.*/CONFIG_LAST_ID=60000/; s/^CONFIG_FIRST_SYSTEM_ID=.*
 # uname: in both builds (/bin/uname; configure step 4), -o saying C4IX, not
 # the default GNU/Linux
 sed -i 's/^CONFIG_UNAME_OSNAME=.*/CONFIG_UNAME_OSNAME="C4IX"/' .config
+settle
+# less's lines kept (its default): allnoconfig leaves 0, and less kept
+# its first line alone, a screen of ~ under it
+sed -i 's/^CONFIG_FEATURE_LESS_MAXLINES=.*/CONFIG_FEATURE_LESS_MAXLINES=9999999/' .config
 settle
 # large files (plan-2gb A4): libc's off_t is 64 bits at either word, and
 # Busybox without LFS takes it for 32 at 32 bits (libbb.h's check)

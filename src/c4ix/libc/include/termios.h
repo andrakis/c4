@@ -95,10 +95,27 @@ struct termios {
 #define ECHOPRT 1024
 #define ECHOKE 2048
 #define IEXTEN 32768
-// c_cc
-enum { VINTR = 0, VQUIT = 1, VERASE = 2, VKILL = 3, VEOF = 4, VTIME = 5, VMIN = 6, VSWTC = 7,
-       VSTART = 8, VSTOP = 9, VSUSP = 10, VEOL = 11, VREPRINT = 12, VDISCARD = 13, VWERASE = 14,
-       VLNEXT = 15, VEOL2 = 16 };
+#define FLUSHO 4096        // Linux's: kept, and nothing done by it (Busybox's stty names it)
+// c_cc, Linux's indexes. #defines, not an enum, so that a program's #if
+// sees them: Busybox's stty asks "#if VSWTCH == VSUSP" and "#if VEOF ==
+// VMIN", which an enum's names, 0 to the preprocessor, answered wrongly
+#define VINTR 0
+#define VQUIT 1
+#define VERASE 2
+#define VKILL 3
+#define VEOF 4
+#define VTIME 5
+#define VMIN 6
+#define VSWTC 7
+#define VSTART 8
+#define VSTOP 9
+#define VSUSP 10
+#define VEOL 11
+#define VREPRINT 12
+#define VDISCARD 13
+#define VWERASE 14
+#define VLNEXT 15
+#define VEOL2 16
 enum { TCSANOW = 0, TCSADRAIN = 1, TCSAFLUSH = 2 };
 enum { TCIFLUSH = 0, TCOFLUSH = 1, TCIOFLUSH = 2 };
 

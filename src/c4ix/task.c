@@ -711,12 +711,61 @@ void task_release(struct task *t) {
     sched_unlock();
 }
 
+// ---- a zombie's memory, given back as it ends ----
+//
+// A zombie whose parent waits the POSIX way (waitpid: the shell since
+// plan-shell M1) is its parent's to reap, and until then it held all its
+// memory: six 16 MB jobs that had ended, at an interactive shell's prompt,
+// held a 32 MB machine (test-c4ix-loadctl). As Unix's do, a zombie gives
+// its memory back as soon as nobody is on its stack -- its image, heap,
+// stack, arguments, environment and address space, in task_destroy's
+// order -- and only its struct waits for the parent: the status, the name,
+// the counts ps and waitpid read. task_zombify notes its id
+// (task_shed_later); task_reap sheds it at the next safe point, and the
+// idle loop's sweep (task_reap_orphans) any the list had no room for.
+// Not a thread (its memory is its leader's), nor a leader whose threads
+// are in it still.
+enum { SHED_MAX = 64 };
+static int shed_ids[SHED_MAX];
+int task_nshed;
+
+void task_shed_later(struct task *t) {
+    sched_lock();
+    if (task_nshed < SHED_MAX) { shed_ids[task_nshed] = t->id; ++task_nshed; }
+    sched_unlock();
+}
+
+// 1 when T is done with (shed, or never to be), 0 to try again later
+static int task_shed(struct task *t) {
+    if (t->state != TS_ZOMBIE || (t->tflags & (TF_THREAD | TF_SHED)) || t->nthreads) return 1;
+    if (task_busy(t)) return 0;
+    ck_task_free(t);
+    task_drop_image(t);
+    if (t->stack) { utfree(t, t->stack); t->stack = 0; }
+    if (t->env_vec) { utfree(t, t->env_vec); t->env_vec = 0; }
+    if (t->env_data) { utfree(t, t->env_data); t->env_data = 0; }
+    umem_free_all(t, 1);
+    mmu_task_done(t);
+    TF_SET(t, TF_SHED);
+    mmu_gone();
+    return 1;
+}
+
 // Called from safe points -- the top of a trap, a cooperative
 // switch, the idle loop -- where the kernel is no longer running on
 // a dead task's stack.
 void task_reap() {
     struct task *t, *keep;
+    int i, k;
     sched_lock();
+    // zombies' memory first (task_shed_later): those still on a CPU wait
+    i = 0; k = 0;
+    while (i < task_nshed) {
+        t = task_get(shed_ids[i]);
+        if (t && !task_shed(t)) { shed_ids[k] = shed_ids[i]; ++k; }
+        ++i;
+    }
+    task_nshed = k;
     keep = 0;
     while (task_reaplist) {
         t = task_reaplist;
@@ -767,6 +816,8 @@ int task_reap_orphans() {
     sched_lock();
     t = task_head;
     while (t) {
+        // a zombie left to its parent: its memory given back at least
+        if (t->state == TS_ZOMBIE && !(t->tflags & TF_SHED)) task_shed(t);
         if (t->state == TS_ZOMBIE && !task_busy(t)
             && task_parent_is_user(t)) {
             w = t->next;

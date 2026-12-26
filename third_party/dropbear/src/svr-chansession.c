@@ -923,13 +923,25 @@ static int ptycommand(struct Channel *channel, struct ChanSess *chansess) {
 		addchildpid(chansess, pid);
 
 		close(chansess->slave);
-		channel->writefd = chansess->master;
+		/* The master read and written through two descriptors, as OpenSSH's
+		   sshd has it (session.c, do_exec_pty): check_close closes the
+		   write side when the client sends EOF or the child has exited, and
+		   with one shared descriptor (bidir_fd 0) that close took the read
+		   side too, so the output still waiting in the pty was lost and the
+		   session hung up. Now the reads go on until the master is drained. */
 		channel->readfd = chansess->master;
+		channel->writefd = dup(chansess->master);
+		if (channel->writefd < 0) {
+			dropbear_log(LOG_WARNING, "pty: no second descriptor, output may be cut short at the end");
+			channel->writefd = chansess->master;
+		}
 		/* don't need to set stderr here */
 		ses.maxfd = MAX(ses.maxfd, chansess->master);
+		ses.maxfd = MAX(ses.maxfd, channel->writefd);
 		channel->bidir_fd = 0;
 
 		setnonblocking(chansess->master);
+		setnonblocking(channel->writefd);
 
 	}
 

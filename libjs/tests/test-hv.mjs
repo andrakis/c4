@@ -5,7 +5,9 @@
 // vm create writes the host's systems (its vm.cfg's comment a text
 // system's); vm up starts a guest on a thread of its own; vm send types at
 // it and its console comes back in the log, and vm log NAME prints that
-// console alone (vm log nosuch: no machine); a
+// console alone (vm log nosuch: no machine); vm info t has its sparse
+// disk's helper, in a session of its own, and once it is killed none, and
+// vm helper t starts another; a
 // file written on its disk is there after a restart; a second guest, and
 // pings between them, to VM 0 and to the router; vm list (VM 0 first,
 // both guests' state, word, MB, disk, network and autostart), and later vm
@@ -77,8 +79,11 @@ try {
   ok(await step('vm create t 64 32 c4ix-text', /made: C4IX, its text console/, 120000) && /\/vm\/t\/disk0\.img: 32 MB, sparse/.test(text),
     'vm create t: a text guest, a 32 MB disk, sparse (C_SPARSE: VM 0 makes its pieces as it writes)');
   ok(await step('cat /vm/t/vm.cfg', /kernel host:c4ix\s+boot host:c4ix/, 20000), "vm.cfg names the host's systems");
-  ok(/# c4si, in it, puts C4IX on hd0; then boot -, args --root hd0p1\r?\n/.test(text.slice(text.lastIndexOf('cat /vm/t/vm.cfg'))),
-    "... its comment a text system's: after c4si, args --root hd0p1 (no --desktop --no-top)");
+  {
+    const c = text.slice(text.lastIndexOf('cat /vm/t/vm.cfg'));
+    ok(/# c4si, in it, puts C4IX on hd0; then boot -, args --root hd0p1\r?\n/.test(c) && /^args \r?$/m.test(c),
+      "... a text system's: no args, and its comment after c4si args --root hd0p1 (no --desktop --no-top)");
+  }
   ok(await step('vm up t', /vm 1: t up, 64 MB, hd0 \/vm\/t\/disk0\.img/, 120000), 'vm up t: made and started');
   ok(await step(null, /vm1 t: .*c4ix-sh/, 180000), `t booted: its console in c4pc's log (${at()})`);
   await settle(1, 't');
@@ -103,6 +108,21 @@ try {
   await settle(1, 't');
   ok(await step('vm log t', /^(?!vm\d+ )[^\n]*hello-from-t/m, 20000), "vm log t: t's console alone, hello-from-t in it with no \"vm1 t: \"");
   ok(await step('vm log nosuch', /vm: no machine nosuch/, 20000), 'vm log nosuch: no machine');
+  // t's sparse disk's helper (vm up's): vm info says it runs, in a session
+  // of its own (setsid: no starter's hang-up reaches it); killed, vm info
+  // says none and vm helper t starts another
+  {
+    const m = await step('vm info t', /^helper task (\d+) \(vm sparse\), its own session\r?$/m, 20000);
+    ok(m, `vm info t: its sparse disk's helper running, in a session of its own${m ? ` (task ${m[1]})` : ''}`);
+    if (m) await step(`kill ${m[1]} ; echo killed`, /^killed\r?$/m, 20000);
+    ok(m && await step('vm info t', /^helper none: its writes into the disk's holes wait \(vm helper t starts one\)\r?$/m, 20000),
+      '... killed: vm info t says it has none');
+    const h = await step('vm helper t', /vm: t's helper started \(task (\d+)\)/, 20000);
+    ok(h && await step('vm info t', new RegExp(`^helper task ${h[1]} \\(vm sparse\\), its own session\\r?$`, 'm'), 20000),
+      `vm helper t: another started${h ? ` (task ${h[1]})` : ''}, in its own session`);
+    ok(await step('vm helper t', /vm: t's helper is running \(task \d+\)/, 20000) && await step('vm helper nosuch', /vm: no machine nosuch/, 20000),
+      '... vm helper t again: it is running; vm helper nosuch: no machine');
+  }
   // keys typed at its screen as Machines' view types them (INPUT): at a text guest, its console's
   ok(await step('vm keys t echo keys-from-view', /vm1 t: .*keys-from-view/, 30000), 'vm keys: INPUT keys at its text screen, its answer in the log');
   ok(await step('vm stop t', /vm1 t halted, status 0/, 120000), 'vm stop: it shut down (SIGTERM)');

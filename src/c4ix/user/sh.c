@@ -6287,6 +6287,8 @@ static int p_program(int ex) {
 static char *u_what;       // what to call the text in what is said of it (-c), or 0
 
 enum { US_N = 26 };
+static char *ln_src;            // sh_lineat's last count: in this text,
+static int ln_o, ln_l, ln_base; // ... to offset ln_o, line ln_l, from line ln_base
 static void u_save(int *s) {
     s[0] = (int)usrc; s[1] = ulen; s[2] = (int)tk_blk; s[3] = (int)tk_t; s[4] = (int)tk_v;
     s[5] = (int)tk_o; s[6] = (int)tk_e; s[7] = (int)tk_w; s[8] = tn; s[9] = tcap; s[10] = tp;
@@ -6301,6 +6303,7 @@ static void u_restore(int *s) {
     perr = s[16]; pinc = s[17]; perr_at = s[18]; p_want = (char *)s[19]; p_any = s[20];
     hd_o = (int *)s[21]; hd_n = (int *)s[22]; hd_q = (int *)s[23]; hd_dash = (int *)s[24]; hd_d = (char **)s[25];
     hd_pend = hd_blk ? hd_blk + 5 * HD_MAX : 0;
+    ln_src = 0;
 }
 
 // TEXT's N characters split and checked, then run: U_PROG commands, or
@@ -6332,12 +6335,16 @@ static int uc_room(char **p, int *cap, int n) {
     return 0;
 }
 
-// the line of the script offset O of the unit's text is on
+// the line of the script offset O of the unit's text is on. Counted on
+// from the last one asked of the same unit (ln_*: a long if's $(...)s ask
+// in order); sh_unit and u_restore forget it when the text changes
 static int sh_lineat(int o) {
     int i, l;
     l = u_line;
     i = 0;
+    if (usrc && usrc == ln_src && ln_base == u_line && o >= ln_o) { i = ln_o; l = ln_l; }
     while (usrc && i < o && i < ulen) { if (usrc[i] == C_NL) ++l; ++i; }
+    ln_src = usrc; ln_o = i; ln_l = l; ln_base = u_line;
     return l;
 }
 static int sh_curline() { return sh_lineat(cur_o); }
@@ -6369,6 +6376,8 @@ static int sh_stack_full() {
 enum { KT_MAX = 128, KM_ARG = 0, KM_CMD = 1, KM_NOKW = 2, KM_FNAME = 3, KM_CASEW = 4, KM_CASEIN = 5, KM_PAT = 6 };
 enum { KS_IF = 1, KS_LOOP = 2, KS_CASE = 3, KS_BRACE = 4, KS_PAREN = 5 };
 static int rs_cont;             // sh_loop: this text is the last one's and a line more
+static char *rs_src;            // ... and where it was copied, rs_n characters of it
+static int rs_n;
 static int rs_ok;               // rs_* and kt_* are for the text sh_unit had last at depth 0
 static char *rs_wpool;          // ... whose words were in this pool
 static int kt_n, kt_sp, kt_mode, kt_redir, kt_unsure, kt_full;
@@ -6469,10 +6478,14 @@ static int sh_unit(char *text, int n, int kind, int final) {
     st = 0;
     if (!usrc || !wpool || !hd_blk) { ufprintf(STDERR, "sh: out of memory\n"); st = 1; }
     else {
+        // going on from the last text: only its new line copied
         i = 0;
+        if (cont && usrc == rs_src && rs_n <= n) i = rs_n;
         while (i < n) { usrc[i] = text[i]; ++i; }
         usrc[n] = 0;
         ulen = n;
+        ln_src = 0;
+        if (!d) { rs_src = usrc; rs_n = n; }
         hd_o = hd_blk; hd_n = hd_blk + HD_MAX; hd_q = hd_blk + 2 * HD_MAX; hd_dash = hd_blk + 3 * HD_MAX;
         hd_d = (char **)(hd_blk + 4 * HD_MAX); hd_pend = hd_blk + 5 * HD_MAX;
         // the words' pool moved (grown): its words scanned again, the whole text

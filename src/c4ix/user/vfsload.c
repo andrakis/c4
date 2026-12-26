@@ -27,7 +27,11 @@ enum {
     MAX_LINES   = 4000,
     MAX_VARS    = 32,
     MAX_WORDS   = 256,  // BIN_ALL: 67 with setup and fetch (64 dropped the last, eject)
-    MAX_ENTRIES = 600,  // c4ix.vfs.txt with every game: 313 (Blood brought 27; 300 dropped others)
+    // c4ix.vfs.txt with every game: 313 (Blood brought 27; 300 dropped others);
+    // 619 with plan-shell D11's /usr/bin (2026-12-27), and 600 dropped the
+    // last games' names in /usr/games/bin, so Go > Games lost them. Three
+    // words an entry, while vfsload runs
+    MAX_ENTRIES = 2000,
     MAX_SUBST   = 8,
     READ_CAP    = 262144,
     SUBST_SLOP  = 512,

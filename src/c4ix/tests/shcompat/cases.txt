@@ -606,3 +606,29 @@ ulimit -c 0 2>/dev/null; echo rc=$?
 printf 'false\n' > /tmp/sa_ls.sh; $SH_T /tmp/sa_ls.sh; echo rc=$?; rm -f /tmp/sa_ls.sh
 ### set_pipefail_off
 set -o pipefail; set +o pipefail; false | true; echo rc=$?
+### lineno_func
+f() {
+  echo "in f $LINENO"
+}
+echo "top $LINENO"
+f
+### lineno_multiline
+if true; then
+  echo "a $LINENO"
+  echo "b $LINENO"
+fi
+for i in 1; do echo "loop $LINENO"; done
+### ppid_number
+case "$PPID" in ''|*[!0-9]*) echo bad;; *) echo num;; esac
+### subst_1mb
+x=a; while [ ${#x} -lt 1048576 ]; do x=$x$x; done; y=$(echo "$x"); echo ${#y}
+### funcs_300
+i=0; while [ $i -lt 300 ]; do eval "g$i() { echo g$i; }"; i=$((i+1)); done; g0; g299
+### glob_many
+mkdir /tmp/sa_gm; i=0; while [ $i -lt 600 ]; do : > /tmp/sa_gm/file_with_a_long_name_$i; i=$((i+1)); done; set -- /tmp/sa_gm/*; echo $#; rm -r /tmp/sa_gm
+### func_too_deep
+f() { f; }; f 2>/dev/null; echo rc=$?
+### heredoc_20k
+x=a; while [ ${#x} -lt 20000 ]; do x=$x$x; done; cat <<END | wc -c | tr -d ' '
+$x
+END

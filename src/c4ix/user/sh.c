@@ -57,13 +57,16 @@
 #include "c4ix_pw.h"
 #include "cpustat.h"
 
-enum { RDBUF = 512, GLOB_POOL = 32768, NAME_MAX = 64, PATHW = 256, JOB_MAX = 8 };
+enum { RDBUF = 512, GLOB_POOL = 32768, NAME_MAX = 64, PATHW = 256, JOB_MAX = 256 };
 // SRC_MAX: one command's text, continued lines and here-documents and all.
 // ARG_MAX: the words of the commands being expanded at once (a command
 // substitution's commands stack above the outer command's). STAGE_MAX:
-// pipeline stages, likewise. XPOOL: the characters they expand to.
-enum { SRC_MAX = 65536, ARG_MAX = 1024, STAGE_MAX = 256, XPOOL = 16384 };
-enum { RD_MAX = 64, HD_MAX = 32, FN_MAX = 64, SV_MAX = 256, TMP_MAX = 32, FN_DEEP = 50 };
+// pipeline stages, likewise. XPOOL: the characters they expand to, at
+// first: the pool grows as they need (x_grow), as does what $(...) prints
+// and the functions' table. (Until plan-shell M4, 2026-12-26: 64 KB,
+// 1,023 words, 16 KB, 64 functions 50 deep, 8 jobs.)
+enum { SRC_MAX = 4194304, ARG_MAX = 16384, STAGE_MAX = 8192, XPOOL = 16384 };
+enum { RD_MAX = 256, HD_MAX = 128, FN_MIN = 64, SV_MAX = 2048, TMP_MAX = 256, FN_DEEP = 1000 };
 // characters written as numbers: c4lc without -conforming reads some
 // escapes its own way (a tab is 9 everywhere here)
 enum { C_TAB = 9, C_NL = 10, C_DQ = 34, C_SQ = 39, C_BS = 92, C_BQ = 96 };
@@ -105,6 +108,7 @@ static int *opt_ref(int c);
 static int opt_byname(char *name, int on);
 static void sh_reap();
 static void hs_clear();
+static void x_rebase(char *o, int n, char *nb);
 static int um_sym(char *s, int m);
 static void um_show(int m);
 static int sig_num(char *s);
@@ -124,6 +128,12 @@ static int inline_prompt;  // the prompt stays on the input line (-p, or sh_prom
 static int script_fd;
 static int fd0_moved;      // fd 0 is not the shell's input now (a redirection, a pipe)
 static int sh_sub;         // in a ( ... ) or $(...): run in this shell, not a copy of it
+// $LINENO: the unit's text begins at the script's line u_line, and the
+// command running at cur_o in it. A function's body begins where it was
+// defined; eval's, $(...)'s and a trap's text where the command was.
+static int u_line = 1;
+static int u_nextline;     // the line the next sh_unit's text begins at, 0: the command's
+static int cur_o;
 static int sh_synerr;      // a syntax error was said
 
 // ---- small things ----
@@ -759,6 +769,27 @@ static void sh_args_parse(int argc, char **argv) {
     sa_k = k;
 }
 
+// The variables a POSIX shell sets itself: IFS, and the prompts' PS1 PS2
+// PS4 where not given (the prompt shown is still the shell's own,
+// c4ix@NAME:DIR$, whatever PS1 says); PPID when first asked for (sh_ppid),
+// which saves every shell's start a walk of the task list.
+static void sh_ppid() {
+    int t[24], i, me;
+    me = getpid();
+    i = 0;
+    while (utaskinfo(i, t) == 1) {
+        if (t[0] == me) { sh_setvar("PPID", 4, sh_num(t[1])); return; }
+        ++i;
+    }
+    sh_setvar("PPID", 4, "0");
+}
+static void sh_defaults() {
+    if (v_find("IFS", 3) < 0) sh_setvar("IFS", 3, ifs_def);
+    if (v_find("PS1", 3) < 0) sh_setvar("PS1", 3, ugeteuid() == 0 ? "# " : "$ ");
+    if (v_find("PS2", 3) < 0) sh_setvar("PS2", 3, "> ");
+    if (v_find("PS4", 3) < 0) sh_setvar("PS4", 3, "+ ");
+}
+
 // a script or sh -c, and not a login shell (argv[0] '-'): v_import's KEEP
 static int sh_keeps_path(int argc, char **argv) {
     if (argv[0][0] == '-') return 0;
@@ -801,9 +832,9 @@ static int sh_assign(char *w) {
 // ---- saved values: NAME=V before a builtin or a function, local ----
 //
 // The value a variable had, put back when what changed it for a while ends.
-static char *sv_name[SV_MAX];    // NAME
-static char *sv_old[SV_MAX];     // "NAME=VALUE" as it was, or 0: it was not set
-static int sv_flg[SV_MAX];
+static char **sv_name;    // SV_MAX each, from the heap (sh_tables): NAME
+static char **sv_old;     // "NAME=VALUE" as it was, or 0: it was not set
+static int *sv_flg;
 static int sv_top;
 
 static int sv_push(char *name, int n) {
@@ -856,9 +887,12 @@ static void sv_drop(int from, int to) {
 //
 // A function is its text, from its compound command to its redirections,
 // split and run anew at each call (fn_call).
-static char *fn_name[FN_MAX];
-static char *fn_text[FN_MAX];
+static char **fn_name;
+static char **fn_text;
+static int *fn_line;       // the line of the script its text begins at ($LINENO)
+static int fn_cap;
 static int nfns;
+static int sh_curline();
 static int fn_depth;
 static int dot_depth;
 
@@ -869,15 +903,35 @@ static int fn_find(char *name) {
     return 0 - 1;
 }
 
+// the table twice as big: 0, or -1
+static int fn_grow() {
+    char **nn, **nt;
+    int *nl, c, i;
+    c = fn_cap ? fn_cap * 2 : FN_MIN;
+    nn = (char **)ualloc(c * sizeof(char *));
+    nt = (char **)ualloc(c * sizeof(char *));
+    nl = (int *)ualloc(c * sizeof(int));
+    if (!nn || !nt || !nl) { if (nn) free(nn); if (nt) free(nt); if (nl) free(nl); return 0 - 1; }
+    i = 0;
+    while (i < nfns) { nn[i] = fn_name[i]; nt[i] = fn_text[i]; nl[i] = fn_line[i]; ++i; }
+    if (fn_cap) { free(fn_name); free(fn_text); free(fn_line); }
+    fn_name = nn; fn_text = nt; fn_line = nl;
+    fn_cap = c;
+    return 0;
+}
+
+static int sh_lineat(int o);
+
 static int fn_define(char *name, int o1, int o2) {
     char *t, *nm;
     int i;
     if (!(t = sh_dup(usrc + o1, o2 - o1))) { ufprintf(STDERR, "sh: no memory for function %s\n", name); return 1; }
-    if ((i = fn_find(name)) >= 0) { free(fn_text[i]); fn_text[i] = t; return 0; }
-    if (nfns >= FN_MAX) { ufprintf(STDERR, "sh: more than %d functions\n", FN_MAX); free(t); return 1; }
+    if ((i = fn_find(name)) >= 0) { free(fn_text[i]); fn_text[i] = t; fn_line[i] = sh_lineat(o1); return 0; }
+    if (nfns >= fn_cap && fn_grow() < 0) { ufprintf(STDERR, "sh: no memory for function %s\n", name); free(t); return 1; }
     if (!(nm = sh_dup(name, ustrlen(name)))) { free(t); return 1; }
     fn_name[nfns] = nm;
     fn_text[nfns] = t;
+    fn_line[nfns] = sh_lineat(o1);
     ++nfns;
     return 0;
 }
@@ -888,6 +942,7 @@ static void fn_unset(int i) {
     --nfns;
     fn_name[i] = fn_name[nfns];
     fn_text[i] = fn_text[nfns];
+    fn_line[i] = fn_line[nfns];
 }
 
 // A copy of one command's argv, out of the pool the next command reuses.
@@ -933,7 +988,7 @@ enum { SN_N = 16 };
 static int *sv_snapshot() {
     int *b;
     char **a, **fn, **ft;
-    int *f;
+    int *f, *fl;
     char *cwd;
     int i;
     if (!(b = ualloc(SN_N * sizeof(int)))) return 0;
@@ -941,16 +996,17 @@ static int *sv_snapshot() {
     f = ualloc((nvars + 1) * sizeof(int));
     fn = (char **)ualloc((nfns + 1) * sizeof(char *));
     ft = (char **)ualloc((nfns + 1) * sizeof(char *));
+    fl = (int *)ualloc((nfns + 1) * sizeof(int));
     cwd = (char *)ualloc(PATHW);
-    if (!a || !f || !fn || !ft || !cwd) {
-        if (a) free(a); if (f) free(f); if (fn) free(fn); if (ft) free(ft); if (cwd) free(cwd);
+    if (!a || !f || !fn || !ft || !fl || !cwd) {
+        if (a) free(a); if (f) free(f); if (fn) free(fn); if (ft) free(ft); if (fl) free(fl); if (cwd) free(cwd);
         free(b);
         return 0;
     }
     i = 0;
     while (i < nvars) { a[i] = sh_dup(sh_vars[i], ustrlen(sh_vars[i])); f[i] = sh_vfl[i]; ++i; }
     i = 0;
-    while (i < nfns) { fn[i] = sh_dup(fn_name[i], ustrlen(fn_name[i])); ft[i] = sh_dup(fn_text[i], ustrlen(fn_text[i])); ++i; }
+    while (i < nfns) { fn[i] = sh_dup(fn_name[i], ustrlen(fn_name[i])); ft[i] = sh_dup(fn_text[i], ustrlen(fn_text[i])); fl[i] = fn_line[i]; ++i; }
     if (ugetcwd(cwd, PATHW) <= 0) cwd[0] = 0;
     b[0] = nvars; b[1] = (int)a; b[2] = (int)f;
     b[3] = nfns; b[4] = (int)fn; b[5] = (int)ft;
@@ -958,7 +1014,7 @@ static int *sv_snapshot() {
     b[9] = (int)cwd;
     b[10] = opt_e + 2 * opt_x + 4 * opt_u + 8 * opt_f + 16 * opt_n + 32 * opt_v + 64 * opt_C + 128 * opt_a + 256 * opt_pf;
     b[11] = sh_exiting; b[12] = sh_status;
-    b[13] = sv_top; b[14] = 0; b[15] = 0;
+    b[13] = sv_top; b[14] = (int)fl; b[15] = 0;
     // $1 ... the subshell's own, to change as it likes
     pos_blk = 0;
     if (sh_npos) pos_set(sh_pos, sh_npos);
@@ -967,7 +1023,7 @@ static int *sv_snapshot() {
 
 static void sv_restore(int *b) {
     char **a, **fn, **ft;
-    int *f;
+    int *f, *fl;
     int i;
     if (!b) return;
     sv_pop(b[13]);
@@ -983,11 +1039,11 @@ static void sv_restore(int *b) {
     free(a); free(f);
     i = 0;
     while (i < nfns) { free(fn_name[i]); free(fn_text[i]); ++i; }
-    fn = (char **)b[4]; ft = (char **)b[5];
+    fn = (char **)b[4]; ft = (char **)b[5]; fl = (int *)b[14];
     nfns = 0;
     i = 0;
-    while (i < b[3]) { if (fn[i] && ft[i]) { fn_name[nfns] = fn[i]; fn_text[nfns] = ft[i]; ++nfns; } ++i; }
-    free(fn); free(ft);
+    while (i < b[3]) { if (fn[i] && ft[i]) { fn_name[nfns] = fn[i]; fn_text[nfns] = ft[i]; fn_line[nfns] = fl[i]; ++nfns; } ++i; }
+    free(fn); free(ft); free(fl);
     if (pos_blk) free(pos_blk);
     sh_pos = (char **)b[6]; sh_npos = b[7]; pos_blk = (char **)b[8];
     if (((char *)b[9])[0]) uchdir((char *)b[9]);
@@ -1079,6 +1135,22 @@ static char *glob_pool;
 static int glob_used;
 
 // Expand WORD (its MASK) into argv from K, up to MAX. Returns how many it added.
+static int glob_cap;
+static int g_grow(int need) {
+    char *nb;
+    int c, i;
+    c = glob_cap * 2;
+    while (glob_used + need > c) c = c * 2;
+    if (!(nb = (char *)ualloc(c))) return 0 - 1;
+    i = 0;
+    while (i < glob_used) { nb[i] = glob_pool[i]; ++i; }
+    x_rebase(glob_pool, glob_cap, nb);
+    free(glob_pool);
+    glob_pool = nb;
+    glob_cap = c;
+    return 0;
+}
+
 static int sh_glob(char *word, char *mask, char **argv, int k, int max) {
     char dir[PATHW], name[NAME_MAX];
     char *pat, *pm, *s, *t;
@@ -1095,7 +1167,7 @@ static int sh_glob(char *word, char *mask, char **argv, int k, int max) {
     else if (slash == 0) { dir[0] = '/'; dir[1] = 0; }
     else { i = 0; while (i < slash) { dir[i] = word[i]; ++i; } dir[i] = 0; }
     if (slash > 0 && sh_wild(word, mask, slash)) return 0;
-    if (!glob_pool && !(glob_pool = (char *)ualloc(GLOB_POOL))) return 0;
+    if (!glob_pool) { if (!(glob_pool = (char *)ualloc(GLOB_POOL))) return 0; glob_cap = GLOB_POOL; }
     start = k;
     i = 0;
     while (k < max && ureaddir(dir, i, name) >= 0) {
@@ -1103,7 +1175,7 @@ static int sh_glob(char *word, char *mask, char **argv, int k, int max) {
         if (name[0] == '.' && pat[0] != '.') continue;
         if (!sh_match(pat, pm, name)) continue;
         need = slash + 1 + ustrlen(name) + 1;
-        if (glob_used + need > GLOB_POOL) { ufprintf(STDERR, "sh: too many names for %s\n", word); break; }
+        if (glob_used + need > glob_cap && g_grow(need) < 0) { ufprintf(STDERR, "sh: no memory for the names %s matches\n", word); break; }
         s = glob_pool + glob_used;
         j = 0;
         while (j <= slash) { s[j] = word[j]; ++j; }
@@ -1596,12 +1668,21 @@ static int sh_mv(char **argv, int argc) {
 // digits or a name. 0 when it has none; sh_bad when NAME is none of those.
 static int sh_bad;
 static char sh_optbuf[8];
+static int ustrcmp_n(char *a, char *b, int n) {
+    int i;
+    i = 0;
+    while (i < n) { if (a[i] != b[i]) return 1; ++i; }
+    return 0;
+}
+
 static char *sh_param(char *name, int n) {
     int i, num;
     if (n == 1 && name[0] == '?') return sh_num(sh_last);
     if (n == 1 && name[0] == '#') return sh_num(sh_npos);
     if (n == 1 && name[0] == '$') return sh_num(getpid());
     if (n == 1 && name[0] == '!') return last_bg ? sh_num(last_bg) : 0;
+    if (n == 6 && name[0] == 'L' && !ustrcmp_n(name, "LINENO", 6) && v_find("LINENO", 6) < 0) return sh_num(sh_curline());
+    if (n == 4 && name[0] == 'P' && !ustrcmp_n(name, "PPID", 4) && v_find("PPID", 4) < 0) sh_ppid();
     if (n == 1 && name[0] == '-') {
         i = 0;
         if (opt_e) { sh_optbuf[i] = 'e'; ++i; }
@@ -1664,7 +1745,7 @@ static char **xargv;
 static int xargc;
 static int xmax;
 static int xflags;
-static char *sh_args[ARG_MAX];
+static char **sh_args;     // ARG_MAX of them, from the heap (sh_tables), not in the image
 static int args_top;  // sh_args' first free slot: a command expanded inside another's words goes above
 
 enum { XS_N = 10 };
@@ -1677,12 +1758,46 @@ static void x_restore(int *s) {
     xargv = (char **)s[5]; xargc = s[6]; xmax = s[7]; xflags = s[8]; x_atnone = s[9];
 }
 
-static void x_put(int c, int quoted) {
-    if (xused >= XPOOL - 1) {
-        if (!xerr) ufprintf(STDERR, "sh: a command's words are longer than %d characters\n", XPOOL);
-        xerr = 1;
-        return;
+// pointers into the block at O (N bytes) moved to the one at NB: the words
+// in sh_args that a pool held
+static void x_rebase(char *o, int n, char *nb) {
+    int i;
+    i = 0;
+    while (i < ARG_MAX) {
+        if (sh_args[i] >= o && sh_args[i] < o + n) sh_args[i] = nb + (sh_args[i] - o);
+        ++i;
     }
+}
+
+// the pool twice as big (or more, for NEED): 0, or -1 (said)
+static int xcap;
+static int x_grow(int need) {
+    char *nb, *nm;
+    int c, i;
+    c = xcap * 2;
+    while (xused + need >= c) c = c * 2;
+    nb = (char *)ualloc(c);
+    nm = (char *)ualloc(c);
+    if (!nb || !nm) {
+        if (nb) free(nb);
+        if (nm) free(nm);
+        if (!xerr) ufprintf(STDERR, "sh: no memory for a command's words (%d characters)\n", c);
+        xerr = 1;
+        return 0 - 1;
+    }
+    i = 0;
+    while (i < xused) { nb[i] = xbuf[i]; nm[i] = xmask[i]; ++i; }
+    x_rebase(xbuf, xcap, nb);
+    free(xbuf);
+    free(xmask);
+    xbuf = nb;
+    xmask = nm;
+    xcap = c;
+    return 0;
+}
+
+static void x_put(int c, int quoted) {
+    if (xused >= xcap - 1 && x_grow(1) < 0) return;
     xbuf[xused] = c;
     xmask[xused] = quoted;
     ++xused;
@@ -1806,8 +1921,14 @@ static int x_init() {
     if (xbuf) return 0;
     xbuf = (char *)ualloc(XPOOL);
     xmask = (char *)ualloc(XPOOL);
+    xcap = XPOOL;
     if (!xbuf || !xmask) { ufprintf(STDERR, "sh: out of memory\n"); return 0 - 1; }
     return 0;
+}
+
+// between commands, a pool grown big given back (a fork would copy it)
+static void x_shrink() {
+    if (xbuf && xused == 0 && xcap > 4 * XPOOL) { free(xbuf); free(xmask); xbuf = 0; xmask = 0; xcap = 0; }
 }
 
 static char *x_strmask;
@@ -2206,8 +2327,8 @@ static void x_cmdsub(char *text, int n, int q) {
     int s[XS_N];
     int *snap;
     char **otr;
-    char *out;
-    int s1, fd, st, got, r, a0, cap, rm;
+    char *out, *nout;
+    int s1, fd, st, got, r, a0, cap, rm, i;
     sh_tmpname(nm);
     if ((fd = uopen(nm, O_WR + O_CREATE + O_TRUNCATE)) < 0) {
         if (!xerr) ufprintf(STDERR, "sh: cannot create %s for $(...)\n", nm);
@@ -2239,8 +2360,17 @@ static void x_cmdsub(char *text, int n, int q) {
     if (!(out = (char *)ualloc(cap + 1))) { ufprintf(STDERR, "sh: out of memory\n"); xerr = 1; uunlink(nm); return; }
     got = 0;
     if ((fd = uopen(nm, O_RD)) >= 0) {
-        while (got < cap && (r = uread(fd, out + got, cap - got)) > 0) got = got + r;
-        if (got >= cap && uread(fd, one, 1) > 0) { ufprintf(STDERR, "sh: $(...) printed more than %d characters\n", cap); xerr = 1; }
+        while ((r = uread(fd, out + got, cap - got)) > 0) {
+            got = got + r;
+            if (got < cap) continue;
+            // all of it, however much: the block twice as big
+            if (!(nout = (char *)ualloc(2 * cap + 1))) { ufprintf(STDERR, "sh: no memory for what $(...) printed (%d characters)\n", got); xerr = 1; break; }
+            i = 0;
+            while (i < got) { nout[i] = out[i]; ++i; }
+            free(out);
+            out = nout;
+            cap = 2 * cap;
+        }
         uclose(fd);
     }
     if (uunlink(nm) < 0) tmp_add(nm);
@@ -3225,6 +3355,7 @@ static int bi_dot(char **argv, int argc) {
     opos = sh_pos; onpos = sh_npos; oblk = pos_blk;
     if (argc > 2) { pos_blk = 0; pos_set(argv + 2, argc - 2); }
     ++dot_depth;
+    u_nextline = 1;
     r = sh_unit(t, n, U_PROG, 1);
     --dot_depth;
     fl_ret = 0;
@@ -4378,15 +4509,15 @@ static void p_redirs() {
 // and not waited for until the last has started; what runs in the shell
 // runs there and then, its output into a file when a stage follows it --
 // a pipe would fill with nothing yet reading it.
-static int pl_stk[STAGE_MAX];   // where each stage of the pipelines being run starts
+static int *pl_stk;   // where each stage of the pipelines being run starts
 static int pl_top;
 static int pl_stage;       // the command about to run is a stage: 1 one with a stage after it, 2 the last
 static int pl_bg;          // ... of a pipeline run in the background (&)
 static int pl_temp;        // an in-shell stage wrote its output into pl_tmpnm
 static char pl_tmpnm[PATHW];
 static int pl_spawned;     // the program a stage started, -1 none
-static int pid_stk[STAGE_MAX];
-static int pid_stg[STAGE_MAX];    // ... the stage of its pipeline each is (set -o pipefail)
+static int *pid_stk;
+static int *pid_stg;    // ... the stage of its pipeline each is (set -o pipefail)
 static int pid_top;
 static int pl_k;                  // the stage being started
 
@@ -4520,13 +4651,17 @@ static int fn_call(int i, char **argv, int n) {
     char **opos, **oblk;
     char *t;
     int onpos, st, svm;
-    if (fn_depth >= FN_DEEP) { ufprintf(STDERR, "sh: %s: functions called more than %d deep\n", argv[0], FN_DEEP); return 1; }
+    if (fn_depth >= FN_DEEP || sh_stack_full()) {
+        ufprintf(STDERR, "sh: %s: functions called %d deep, more than the shell's stack holds\n", argv[0], fn_depth);
+        return 2;
+    }
     if (!(t = sh_dup(fn_text[i], ustrlen(fn_text[i])))) { ufprintf(STDERR, "sh: out of memory\n"); return 1; }
     opos = sh_pos; onpos = sh_npos; oblk = pos_blk;
     pos_blk = 0;
     if (pos_set(argv + 1, n - 1)) { pos_blk = oblk; free(t); return 1; }
     ++fn_depth;
     svm = sv_top;
+    u_nextline = fn_line[i];
     st = sh_unit(t, ustrlen(t), U_CMD, 1);
     fl_ret = 0;
     sv_pop(svm);
@@ -4710,6 +4845,7 @@ static int sh_simple2(int s, int e, int mine, int bg, int base) {
     int i, argc, n, prefix, st, mark, svm, svm2, fi, bi, nofn;
     // set -n: nothing more is run (not set +n either, as POSIX lets it be)
     if (opt_n && !interactive) return 0;
+    cur_o = tk_o[s];
     if (al_n) {
         i = s;
         while (i < e && (tk_t[i] != TK_WORD || sh_assign(tk_w[i]))) i = i + (tk_t[i] == TK_WORD ? 1 : tk_t[i] == TK_IONUM ? 3 : 2);
@@ -5165,7 +5301,10 @@ static int p_pipeline(int ex) {
     st = 0;
     if (ex) {
         if (neg) ++cond_depth;
-        st = sh_pipeline(first, n, 0);
+        // one command: run here, not in sh_pipeline's bigger frame (a
+        // function calling itself goes through this at every level)
+        if (n == 1) { tp = pl_stk[first]; st = p_command(1); }
+        else st = sh_pipeline(first, n, 0);
         if (neg) { --cond_depth; st = !st; }
         tp = end;
         sh_last = st;
@@ -5294,9 +5433,42 @@ static int uc_room(char **p, int *cap, int n) {
     return 0;
 }
 
+// the line of the script offset O of the unit's text is on
+static int sh_lineat(int o) {
+    int i, l;
+    l = u_line;
+    i = 0;
+    while (usrc && i < o && i < ulen) { if (usrc[i] == C_NL) ++l; ++i; }
+    return l;
+}
+static int sh_curline() { return sh_lineat(cur_o); }
+
+// The shell's stack: where main's frame is, and how much of the default a
+// unit may take before it is refused (a function calling itself, eval in
+// eval, ...): an error, where running on would be the kernel's page fault.
+// The kernel gives a task 65536 words unless its parent asked for more
+// (ustack); a quarter is kept for the commands and builtins the deepest
+// level runs.
+static int sh_stack_top;
+enum { SH_STACK_WORDS = 65536 };
+static int sh_stack_full() {
+    int here;
+    if (!sh_stack_top) return 0;
+    return sh_stack_top - (int)&here > SH_STACK_WORDS * sizeof(int) / 4 * 3;
+}
+
 static int sh_unit(char *text, int n, int kind, int final) {
     int us[US_N];
-    int st, r, i, d;
+    int st, r, i, d, oline, oo;
+    if (sh_stack_full()) {
+        ufprintf(STDERR, "sh: commands nested too deep for the shell's stack (functions calling functions, eval in eval)\n");
+        return 2;
+    }
+    oline = u_line;
+    oo = cur_o;
+    u_line = u_nextline > 0 ? u_nextline : (u_depth ? sh_curline() : 1);
+    u_nextline = 0;
+    cur_o = 0;
     u_save(us);
     d = u_depth;
     ++u_depth;
@@ -5361,6 +5533,8 @@ static int sh_unit(char *text, int n, int kind, int final) {
     }
     --u_depth;
     u_restore(us);
+    u_line = oline;
+    cur_o = oo;
     return st;
 }
 
@@ -5470,6 +5644,7 @@ static void sh_text(char *text, char *what) {
     if (n >= SRC_MAX) { ufprintf(STDERR, "sh: %s: longer than %d characters: not run\n", what, SRC_MAX - 1); sh_last = 2; sh_synerr = 1; return; }
     u_what = what;
     sh_synerr = 0;
+    u_nextline = 1;
     if (sh_unit(text, n, U_PROG, 1) == 2 && sh_synerr) sh_last = 2;
     u_what = 0;
 }
@@ -6072,15 +6247,18 @@ static int ed_line(int len) {
 // a line, and the lines after it while a quote, an if, a here-document
 // ... is open ("> " at a prompt).
 static void sh_loop() {
-    int n, n0, r, st, eof;
+    int n, n0, r, st, eof, lines, first;
+    lines = 0;
     while (!sh_exiting) {
         sh_reap();
+        x_shrink();
         if (tr_any) sh_runtraps();
         if (sh_exiting) break;
         sh_prompt();
         n = 0;
         eof = 0;
         sh_toolong = 0;
+        first = lines + 1;
         while (1) {
             r = ed_on ? ed_line(n) : sh_getline(n);
             // Ctrl-C at the editor: the lines so far dropped, a new prompt
@@ -6098,7 +6276,9 @@ static void sh_loop() {
             rb[n] = 0;
             // set -v: each line as it is read, on stderr
             if (opt_v) write(STDERR, rb + n0, n - n0);
+            ++lines;
             sh_synerr = 0;
+            u_nextline = first;
             st = sh_unit(rb, n, U_PROG, 0);
             if (st != SH_MORE) { n = 0; break; }
             if (interactive) { ustrcpy(pr_text, "> "); uprintf(inline_prompt ? "%s" : ">\n", pr_text); }
@@ -6114,6 +6294,7 @@ static void sh_loop() {
             // the end of the input with a command not whole: what it is says so
             if (n) {
                 sh_synerr = 0;
+                u_nextline = first;
                 sh_unit(rb, n, U_PROG, 1);
                 if (sh_synerr) { sh_last = 2; if (!interactive) sh_status = 2; }
             }
@@ -6187,18 +6368,40 @@ static void sh_desktop_login() {
     if (!notop) sh_text("top", "-desktop");
 }
 
+// the big tables, from the heap rather than the image (every shell started
+// reads its image whole): 0, or -1
+static int sh_tables() {
+    char *b;
+    int i, w;
+    w = sizeof(int);
+    // one block for all of them: each block asked for may be a syscall
+    if (!(b = (char *)ualloc((ARG_MAX + 2 * SV_MAX) * sizeof(char *) + (SV_MAX + 3 * STAGE_MAX) * w))) return 0 - 1;
+    sh_args = (char **)b;                    b = b + ARG_MAX * sizeof(char *);
+    sv_name = (char **)b;                    b = b + SV_MAX * sizeof(char *);
+    sv_old = (char **)b;                     b = b + SV_MAX * sizeof(char *);
+    sv_flg = (int *)b;                       b = b + SV_MAX * w;
+    pl_stk = (int *)b;                       b = b + STAGE_MAX * w;
+    pid_stk = (int *)b;                      b = b + STAGE_MAX * w;
+    pid_stg = (int *)b;
+    i = 0;
+    while (i < ARG_MAX) { sh_args[i] = 0; ++i; }
+    return 0;
+}
+
 int main(int argc, char **argv) {
     int i, note[4];
+    sh_stack_top = (int)&i;
 
     script_fd = STDIN;
     interactive = 1;
     sh_zero = argv[0];
     ifs_def[0] = ' '; ifs_def[1] = C_TAB; ifs_def[2] = C_NL; ifs_def[3] = 0;
-    if (rb_room(256) < 0) { ufprintf(STDERR, "sh: out of memory\n"); return 1; }
+    if (rb_room(256) < 0 || sh_tables() < 0) { ufprintf(STDERR, "sh: out of memory\n"); return 1; }
     sh_args_parse(argc, argv);
     if (sa_bad) return 2;
     v_import(sh_keeps_path(argc, argv));
     sh_setvar("OPTIND", 6, "1");
+    sh_defaults();
     if (argv[0][0] == '-') v_login();
     // -c CMD [NAME [ARG...]]: the status is the last command's, or exit's.
     // An SSH server runs `ssh host CMD` so, with argv[0] the shell's name

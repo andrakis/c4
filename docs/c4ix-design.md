@@ -2407,20 +2407,35 @@ $CONFIG_SHELL "$as_myself" "$@"` to run itself again in a better shell):
 
 **Not there:** `$'...'`, `fc`, job control
 (`fg`, `bg`, `%`-forms besides `kill`'s and `wait`'s), `[[ ]]`,
-`[:alpha:]` classes, `$((x++))`, arrays, `$LINENO`, `PS1`. (helios
+`[:alpha:]` classes, `$((x++))`, arrays, a prompt from `PS1`. (helios
 `~/gate/plans/plan-shell.md` brings most of them, a step at a time.) A
 `case` pattern list inside `$(...)` needs its `(` -- `$(case
 x in (a) ...)` -- since `$(` is ended by the first unmatched `)`.
 
-**Sizes:** a command's text up to 65,535 characters, continued lines and
-here-documents included; 1,023 words in the commands being expanded at
-once; what `$(...)` prints and a command's words, 16 KB each; functions 50 deep;
-64 functions; here-documents 32 to a command. The image is about three
-times the old shell's (`c4ix-sh.c4r` 272 KB with 32-bit words, 552 KB
-with 64-bit, from 78 KB and 161 KB), and a program is read and
-relocated whole for every task (loader.c caches only -fpic libraries):
-starting a shell costs its parent about 0.8 s more at 20 MHz, 80 ms at
-the page's 200 MHz (init's, in test-c4pc64's desktop at 1920x1080).
+**Sizes** (2026-12-26, plan-shell M4): what `$(...)` prints and a
+command's words grow as they need (the pool and the names a wildcard
+matches move to a bigger block, the words already made moving with
+them), bounded by memory; a pool grown past 64 KB is given back between
+commands. Functions: as many as there are (the table grows); called as
+deep as the shell's stack holds, about 245 levels on the kernel's default
+(65,536 words), past which a call (or eval in eval) is refused with
+status 2 rather than the shell being killed by its stack guard. A
+command's text up to 4 MB; 16,383 words in the commands being expanded
+at once; 256 jobs, 128 here-documents and 256 redirections to a command,
+8,192 pipeline stages in all. The big tables come from the heap at the
+start, not the image. The image is `c4ix-sh.c4r` 479 KB with 32-bit
+words, 940 KB with 64-bit (272 KB and 552 KB before plan-shell, 78 KB and
+161 KB before the POSIX language), and a program is read and relocated
+whole for every task (loader.c caches only -fpic libraries): starting a
+shell costs its parent about 0.8 s more at 20 MHz than the first shell
+did, 80 ms at the page's 200 MHz.
+
+**Variables the shell sets** (M4): `LINENO`, the line of the script the
+command is on (a function's lines counted where it was defined, `-c`'s
+and `.`'s from 1); `PPID`, looked up when first asked for; `OPTIND` 1;
+`IFS` space, tab and newline; `PS1` (`$ `, `# ` for root), `PS2` (`> `)
+and `PS4` (`+ `) where not given. The prompt shown is still the shell's
+own (`c4ix@NAME:DIR$`), whatever `PS1` says.
 
 **The tests:** `make test-c4ix-sh`, part of `make test-c4ix`, runs
 `src/c4ix/tests/shquote.sh` and `shlang.sh` through C4IX's `sh` on c4m and

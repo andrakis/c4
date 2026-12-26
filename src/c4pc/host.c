@@ -786,6 +786,12 @@ int main(int argc, char **argv) {
              t[0], t[1], t[2], t[5], t[3], t[4], bad ? "FAILED" : "ok");
       return bad ? 1 : 0;
     }
+    else if (!strcmp(f, "--trim-selftest")) {            /* dev.c's discard, BLK_CMD 4: its ranges checked (plan-trim) */
+      extern int blk_trim_selftest(void);
+      int bad = blk_trim_selftest();
+      printf("trim selftest: %d problems: %s\n", bad, bad ? "FAILED" : "ok");
+      return bad ? 1 : 0;
+    }
     else if (!strcmp(f, "--no-accel")) noaccel = 1;      /* cli.js's: no accelerators at all */
     else if (!strcmp(f, "--no-osaccel")) noosaccel = 1;  /* ... nor C4IX's own (accel.c) */
     else if (!strcmp(f, "--mmu")) mmu_on = 1;            /* cli.js's: fit an MMU (mmu.c) */

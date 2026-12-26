@@ -863,6 +863,21 @@ enum { BLK_COUNT = 0x540, BLK_SEL = 0x544, BLK_SECTORS = 0x548, BLK_FLAGS = 0x54
  * before (blk.js's, an older c4pc) */
 #define BLK_MAX_RUN 2048
 #define BLK_F_RUN 0x100
+/* ---- discard (plan-trim) ----
+ * BLK_CMD 4: BLK_NSECT sectors at BLK_LBA no longer needed -- a guest's
+ * ext2 gives back the blocks it freed, and a sparse image (hv.c) gives
+ * them back to VM 0's disk. Only to a device that says it can: BLK_FLAGS'
+ * BLK_F_DISCARD, which a kernel looks for first, so a kernel of before
+ * never sends it and this one never sends it to a machine of before
+ * (libjs's blk.js, an older c4pc). No buffer, so no 1 MB cap: the device's
+ * sectors bound it, lba + n checked without overflow. It is a command that
+ * waits, so ORDER is blk_take's: every command queued before it (the ones
+ * that do not wait, merged writes too) is on the device first, and every
+ * command after it starts once it is done -- a write that follows a
+ * discard of the same sectors is never undone by it. 0, or -1 (no such
+ * device, read-only, out of range, or the device's discard failed) */
+#define BLK_F_DISCARD 0x200
+unsigned long long blk_discards[2];               /* BLK_CMD 4's commands and sectors (BLK_CMD 10's 8, 9) */
 
 /* ---- commands that do not wait ----
  * BLK_CMD 0x100 | S << 4 | 1 (read) or 2 (write) puts a command in the
@@ -1291,7 +1306,8 @@ i32 blk_read32(machine *m, u32 a) {
     case BLK_SECTORS: return b ? (i32)b->sectors : 0;
     /* commands past 128 KB only to a disk that takes 1 MB at once (most 0 or
      * BLK_MAX_RUN); storvsc's 64 KB and a short PC's 128 KB disks keep 256 */
-    case BLK_FLAGS: return b ? b->flags | (!b->most || b->most >= BLK_MAX_RUN ? BLK_F_RUN : 0) : 0;
+    case BLK_FLAGS: return b ? b->flags | (!b->most || b->most >= BLK_MAX_RUN ? BLK_F_RUN : 0) |
+                              (b->discard && !(b->flags & 1) ? BLK_F_DISCARD : 0) : 0;
     case BLK_LBA: return (i32)d->blk_lba;
     case BLK_NSECT: return (i32)d->blk_nsect;
     case BLK_ADDR: return (i32)d->blk_addr;
@@ -1312,11 +1328,26 @@ void blk_write32(machine *m, u32 a, i32 v) {
   if (v >= 6 && v <= 8) { bq_status(m, v != 6, v == 8); return; }
   /* 10: the merged writes' counts (BLK_NSECT 0, 1, 2: above), and those of
    * commands in flight together (3 to 7: NCQ's, above), 31 bits */
-  if (v == 10) { u32 w = d->blk_nsect; d->blk_result = w < 8 ? (i32)(blk_merges[w] & 0x7FFFFFFF) : -1; return; }
+  if (v == 10) {
+    u32 w = d->blk_nsect;
+    d->blk_result = w < 8 ? (i32)(blk_merges[w] & 0x7FFFFFFF) : w < 10 ? (i32)(blk_discards[w - 8] & 0x7FFFFFFF) : -1;
+    return;
+  }
   blkdev *b = d->blk_sel >= 0 && d->blk_sel < d->nblk ? d->blk[d->blk_sel] : 0;
   d->blk_result = -1;
   if (!b) return;
   if (v == 3) { blk_take(); d->blk_result = b->flush ? b->flush(b) : 0; blk_drop(); return; }
+  /* 4: a discard (above BLK_F_DISCARD); its range checked here, before the
+   * device sees it, as no lba + n may wrap */
+  if (v == 4) {
+    u32 n = d->blk_nsect, lba = d->blk_lba;
+    if (!b->discard || (b->flags & 1) || !n || lba >= b->sectors || n > b->sectors - lba) return;
+    blk_take(); int r = b->discard(b, lba, n); blk_drop();
+    if (r) return;
+    blk_discards[0]++; blk_discards[1] += n;
+    d->blk_result = 0;
+    return;
+  }
   /* 9: what the device is (ata.c: "primary master, QEMU HARDDISK"), at
    * BLK_ADDR, with a 0 after it, BLK_NSECT bytes at most (64 if more):
    * its length, "" where it says nothing (/proc/diskinfo, the installer) */
@@ -1353,4 +1384,58 @@ void blk_write32(machine *m, u32 a, i32 v) {
   }
   if (v == 1) b->rd += (unsigned long long)n * 512; else b->wr += (unsigned long long)n * 512;
   d->blk_result = 0;
+}
+
+/* ---- discard's own test (c4pc-host --trim-selftest; test-c4pc-trim) ----
+ * BLK_CMD 4 against a disk in memory that records what its hook is given:
+ * ranges inside it reach the hook as asked; one past its end, one across
+ * it, ones whose lba + n wraps at 32 bits, none at all, and any to a
+ * read-only disk or one with no hook are refused and never reach it, and
+ * BLK_FLAGS says BLK_F_DISCARD only where it has one. The problems found */
+static u32 tt_lba, tt_n; static int tt_calls, tt_fail;
+static int tt_discard(blkdev *b, u32 lba, u32 n) {
+  (void)b;
+  tt_calls++; tt_lba = lba; tt_n = n;
+  return tt_fail ? -1 : 0;
+}
+int blk_trim_selftest(void) {
+  enum { TT_SECTS = 4096 };
+  machine *m = xmalloc(sizeof *m);
+  blkdev *b = xmalloc(sizeof *b);
+  int bad = 0;
+  m->dv = m; m->blk[0] = b; m->nblk = 1; m->blk_sel = 0;
+  b->sectors = TT_SECTS;
+  struct { u32 lba, n; int ok; } c[] = {
+    { 0, 8, 1 }, { 8, TT_SECTS - 8, 1 }, { TT_SECTS - 1, 1, 1 },
+    { TT_SECTS, 1, 0 }, { TT_SECTS - 8, 16, 0 }, { 0, TT_SECTS + 1, 0 },
+    { 0xFFFFFFF0u, 0x20, 0 }, { 8, 0xFFFFFFFFu, 0 }, { 0xFFFFFFFFu, 1, 0 }, { 16, 0, 0 },
+  };
+  /* no hook: refused, and no flag */
+  if (blk_read32(m, BLK_FLAGS) & BLK_F_DISCARD) bad++;
+  m->blk_lba = 0; m->blk_nsect = 8; blk_write32(m, BLK_CMD, 4);
+  if (blk_read32(m, BLK_CMD) != -1) bad++;
+  b->discard = tt_discard;
+  if (!(blk_read32(m, BLK_FLAGS) & BLK_F_DISCARD)) bad++;
+  for (u32 k = 0; k < sizeof c / sizeof c[0]; k++) {
+    tt_calls = 0;
+    blk_write32(m, BLK_LBA, (i32)c[k].lba); blk_write32(m, BLK_NSECT, (i32)c[k].n); blk_write32(m, BLK_CMD, 4);
+    i32 r = blk_read32(m, BLK_CMD);
+    if (c[k].ok ? (r != 0 || tt_calls != 1 || tt_lba != c[k].lba || tt_n != c[k].n) : (r != -1 || tt_calls)) bad++;
+  }
+  /* the hook's failure is the command's */
+  tt_fail = 1; tt_calls = 0;
+  blk_write32(m, BLK_LBA, 0); blk_write32(m, BLK_NSECT, 8); blk_write32(m, BLK_CMD, 4);
+  if (blk_read32(m, BLK_CMD) != -1 || tt_calls != 1) bad++;
+  tt_fail = 0;
+  /* read-only: refused, and no flag */
+  b->flags = 1; tt_calls = 0;
+  if (blk_read32(m, BLK_FLAGS) & BLK_F_DISCARD) bad++;
+  blk_write32(m, BLK_CMD, 4);
+  if (blk_read32(m, BLK_CMD) != -1 || tt_calls) bad++;
+  /* no such device */
+  b->flags = 0; m->blk_sel = 1; tt_calls = 0;
+  blk_write32(m, BLK_CMD, 4);
+  if (blk_read32(m, BLK_CMD) != -1 || tt_calls) bad++;
+  xfree(b); xfree(m);
+  return bad;
 }

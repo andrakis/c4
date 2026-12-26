@@ -327,6 +327,14 @@ typedef struct blkdev {
   u32 depth;
   int (*qstart)(struct blkdev *, int tag, int write, u32 lba, u32 n, u8 *buf);
   u32 (*qpoll)(struct blkdev *, int wait, u32 *failed);
+  /* N sectors at LBA no longer needed (plan-trim: a guest's freed blocks,
+   * dev.c's BLK_CMD 4; a virtio-blk disk's VIRTIO_BLK_T_DISCARD): 0 done,
+   * or nothing done (a discard is advice: what it covers may still read
+   * as before), -1 failed. Called with the disks' lock held, every queued
+   * command finished first (blk_take), and never waiting on another
+   * machine. 0: the device has none (BLK_FLAGS without BLK_F_DISCARD).
+   * Last, so that nothing a driver sets moves */
+  int (*discard)(struct blkdev *, u32 lba, u32 n);
 } blkdev;
 
 /* ---- the MMU's registers, a window at 0x500 (mmu.c, libjs/mmu.js) ---- */

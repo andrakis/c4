@@ -155,7 +155,8 @@ enum { C_NAME = 1, C_MB = 2, C_ARGS = 3, C_NEW = 4, C_START = 5, C_STOP = 6, C_A
        C_LOG = 17, C_PAUSE = 18, C_RESUME = 19, C_SWAP = 20, C_HOST = 21, C_PLACE = 22,
        C_FORWARD = 23, C_NETMODE = 24, C_BOOTMAP = 25, C_NETDEF = 26, C_NETDEL = 27, C_NETINFO = 28,
        C_HOSTSYS = 29, C_RENAME = 31, C_INPUT = 33, C_VIEWREQ = 35, C_BOOTDEV = 36, C_OR1KMAP = 37,
-       C_SPARSE = 39, C_ALLOC_ASK = 40, C_ALLOC_DONE = 41, C_SPHELD = 42, C_SPRESET = 43, C_SPGEN = 44 };   // (38: C_SCREEN, hvweb's)
+       C_SPARSE = 39, C_ALLOC_ASK = 40, C_ALLOC_DONE = 41, C_SPHELD = 42, C_SPRESET = 43, C_SPGEN = 44,
+       C_TRIMON = 45, C_PUNCH_ASK = 46, C_PUNCH_DONE = 47 };   // (38: C_SCREEN, hvweb's; 45-47 plan-trim)
 enum { NET_NONE = 255 };
 enum { S_RUN = 2, S_PAUSE = 4 };
 enum { DISK_COUNT = 0x188, N_SYS = 5, N_IMG = 11, LOGW = 32768 };
@@ -460,8 +461,18 @@ static int sparse_ok() { return there() && hv(C_SPARSE, 0, 0, 0, 0) == 0 - 2; }
 enum { SP_EXT = 1024 };                 // an MB's blocks at most (1 KB blocks), so its extents
 static int sp_t[4 * SP_EXT];
 static int sp_serve(int id, int fd, int nb, int spb, int unit, int gen) {
-    int mb, bpm, lbn, k, b, r, run, ne, n, out[3];
+    int mb, bpm, lbn, k, b, r, run, ne, n, out[3], pk[2];
     n = 0;
+    // what the guest gave back first (plan-trim: its discards, which the
+    // hypervisor cut out of its map): the image's blocks there freed
+    // (SYS_FPUNCH). The hypervisor asks for no piece a punch is over until
+    // the punch is done, so these go before the pieces below
+    while ((r = hv(C_PUNCH_ASK, id, gen, (int)pk, 0)) == 1) {
+        ++n;
+        r = pk[0] % spb || pk[1] % spb ? 0 - 1 : ksys(SYS_FPUNCH, fd, pk[0] / spb, pk[1] / spb);
+        hv(C_PUNCH_DONE, id, pk[0], r, 0);
+    }
+    if (r == 0 - 2) return 0 - 1;
     bpm = unit / spb;                      // the hypervisor's piece (C_SPARSE), in VM 0's blocks
     if (bpm < 1) bpm = 1;
     while ((mb = hv(C_ALLOC_ASK, id, gen, 0, 0)) >= 0) {
@@ -558,12 +569,19 @@ static int sparse_helper(int id, char *name, char *image) {
 // hypervisor, and where it has holes, NAME's helper started
 static void sp_start(int id, char *name, char *image, int *t, int n, int sectors) {
     char pf[128], b[16], *av[6], ids[12];
-    int k, used, fd;
+    int k, used, fd, nb, spb;
     if (hv(C_SPARSE, id, 0, 0, 0) < 0) return;          // an older c4pc: holes refused, as before
     used = 0; k = 0;
     while (k < n) { used = used + t[4 * k + 3]; ++k; }
     if (used >= sectors) return;                          // preallocated: no hole to write into
     sp_stop(id, name, 0);
+    // what the guest frees given back to VM 0's disk (plan-trim): its disk
+    // says it takes discards from now on, before it runs (an older c4pc:
+    // no such call, and nothing changes)
+    if ((fd = uopen(image, O_RDWR)) >= 0) {
+        if (sp_geom(fd, image, &nb, &spb) == 0) hv(C_TRIMON, id, spb, 0, 0);
+        uclose(fd);
+    }
     uitoa(id, ids);
     av[0] = "vm"; av[1] = "sparse"; av[2] = ids; av[3] = name; av[4] = image; av[5] = 0;
     if ((k = spawn("/bin/vm", 5, av)) < 0) { ufprintf(STDERR, "vm: %s: no helper for its sparse disk: its writes into its holes wait\n", name); return; }

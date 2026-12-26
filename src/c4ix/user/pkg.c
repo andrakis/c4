@@ -1164,6 +1164,11 @@ static char th[512];
 static int th_n, t_left, t_pad, t_meta_done, t_stop, t_bad;
 static char t_name[PATHW];
 static int t_size;
+// a member's whole name, past ustar's 100 (and 155) bytes: from a GNU 'L'
+// member or a pax 'x' header's path= before it (plan-longnames M5), for
+// the next member; T_LTYPE the 'L', 'x' or 'g' being read
+static char t_lname[PATHW];
+static int t_ltype;
 // the first four members, kept
 static char *m_pkg, *m_files, *m_links, *m_apps;
 static char *m_cur; static int m_cur_n;
@@ -1242,6 +1247,38 @@ static char x_head[4];                // the file's first bytes: is it a program
 static int x_wr;                      // what the write that failed gave
 static int x_hn;
 
+// a long name's member read (T_LTYPE's, N bytes at P) into t_lname: 0, or
+// -1 where it will not parse or is longer than pkg's paths (PATHW, less
+// room for ROOT and .pkgnew). A pax header's other records, and a global
+// header, are passed over. (Not libarc's: pkg runs on an older libarc)
+static int long_take(char *p, int n) {
+    int at, l, k, v, e;
+    if (t_ltype == 'g') return 0;
+    if (t_ltype == 'L') {
+        k = 0; while (k < n && p[k]) ++k;
+        if (!k || k >= PATHW - 64) return 0 - 1;
+        memcpy(t_lname, p, k); t_lname[k] = 0;
+        return 0;
+    }
+    at = 0;
+    while (at < n && p[at]) {
+        l = 0; k = at;
+        while (k < n && p[k] >= '0' && p[k] <= '9') { l = l * 10 + (p[k] - '0'); ++k; }
+        if (k >= n || p[k] != ' ' || l <= 0 || at + l > n) return 0 - 1;
+        ++k;
+        e = at + l - 1;
+        v = k; while (v < e && p[v] != '=') ++v;
+        if (v >= e) return 0 - 1;
+        if (v - k == 4 && p[k] == 'p' && p[k + 1] == 'a' && p[k + 2] == 't' && p[k + 3] == 'h') {
+            ++v;
+            if (e - v <= 0 || e - v >= PATHW - 64) return 0 - 1;
+            memcpy(t_lname, p + v, e - v); t_lname[e - v] = 0;
+        }
+        at = at + l;
+    }
+    return 0;
+}
+
 static int member_start() {
     char *p;
     int k;
@@ -1255,6 +1292,15 @@ static int member_start() {
     t_size = octal(th + 124, 12);
     t_left = t_size;
     t_pad = (512 - (t_size & 511)) & 511;
+    if (th[156] == 'L' || th[156] == 'x' || th[156] == 'g') {
+        if (t_size > 65536) { t_bad = 8; return 0 - 1; }
+        t_ltype = th[156];
+        m_cur = malloc(t_size + 1);
+        m_cur_n = 0;
+        m_cur[t_size] = 0;
+        return 0;
+    }
+    if (t_lname[0]) { ustrcpy(t_name, t_lname); t_lname[0] = 0; }
     if (t_name[0] == '+') {
         if (t_meta_done) { t_bad = 1; return 0 - 1; }
         m_cur = malloc(t_size + 1);
@@ -1291,6 +1337,14 @@ static int member_start() {
 
 static int member_end() {
     char hex[72];
+    int k_ok;
+    if (m_cur && t_ltype) {
+        k_ok = long_take(m_cur, m_cur_n);
+        free(m_cur);
+        m_cur = 0; t_ltype = 0;
+        if (k_ok < 0) { t_bad = 8; return 0 - 1; }
+        return 0;
+    }
     if (m_cur) { m_cur = 0; return 0; }
     if (x_fd < 0) return 0;
     uclose(x_fd);
@@ -1347,6 +1401,7 @@ static int tar_put(char *buf, int len) {
 
 static void read_reset() {
     th_n = t_left = t_pad = t_meta_done = t_stop = t_bad = 0;
+    t_ltype = 0; t_lname[0] = 0;
     m_cur = 0;
     x_fd = 0 - 1;
 }
@@ -2214,7 +2269,7 @@ static int install_one(int k) {
         while (i < f_n) { ustrcat(at(path, f_path[i]), ".pkgnew"); uunlink(path); ++i; }
         if (r == 4) return fail(name, "a file's SHA-256 is not what +FILES says: the package is damaged", 0);
         if (g < 0 && arc_error && !t_bad) { ustpcpy(ustpcpy(v, ": "), arc_error); return fail(name, "could not be unpacked", v); }
-        return fail(name, "could not be unpacked", r == 3 ? ": cannot write under the root" : (r == 5 ? write_why(v) : 0));
+        return fail(name, "could not be unpacked", r == 3 ? ": cannot write under the root" : r == 8 ? ": a name in it is longer than pkg's paths, or will not read" : (r == 5 ? write_why(v) : 0));
     }
     // ... and only then over PATH, but a person's under /etc
     copied = by_copy(name);

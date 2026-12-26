@@ -26,7 +26,9 @@
 # directory cut short made on the way, M4), by its whole path in
 # /proc/mounts, and unmounted; a disk's 600-byte link read, its 2000-byte
 # one ENAMETOOLONG. Then debugfs finds every name where it should be,
-# with its bytes, and e2fsck finds nothing wrong on either disk.
+# with its bytes, and e2fsck finds nothing wrong on either disk. Archives
+# (M5): GNU's and POSIX's tarballs through C4IX's tar, packages of each
+# through pkg, and persist's save and the boot after it, with long names.
 #
 # The kernel and disk are this tree's (LN_IMAGES, default src/c4bb/images;
 # LN_KERNEL and LN_DISK one at a time), with LN_HOST (./c4pc-host).
@@ -165,5 +167,50 @@ gone /$L1 && [ "$(dbg "cat /only/$L1")" = deep ] && ok "debugfs: a long name rem
 gone /${R256:0:255} && gone /${R256:0:63} && gone /$B63 && ok "debugfs: no 256-byte name, nothing cut" || bad "debugfs: a cut or too-long name"
 if e2fsck -fn $W/deep.img > $W/fsck2.txt 2>&1; then ok "e2fsck: the deep mount's disk, nothing wrong"; else bad "e2fsck (deep): $(grep -v '^Pass\|^e2fsck\|blocks$' $W/fsck2.txt | head -3 | tr '\n' ' ')"; fi
 if e2fsck -fn $W/disk.img > $W/fsck.txt 2>&1; then ok "e2fsck: nothing wrong"; else bad "e2fsck: $(grep -v '^Pass\|^e2fsck\|blocks$' $W/fsck.txt | head -3 | tr '\n' ' ')"; fi
+# archives (M5): GNU's and POSIX's tarballs, their long names in 'L' and
+# 'K' entries and pax headers, through C4IX's tar (libarc), listed and
+# unpacked; packages of each kind installed by pkg and removed; long names
+# saved by persist (a pax header for each), read back by the host's tar,
+# and laid back over the system by the next boot
+A=$W/arc; mkdir -p $A/x $A/store
+DD=$(rep w 150); FF=$(rep z 200); NN=$(rep A 255); LK=$(rep K 20); TT=$(rep T 200); NB=$(rep B 240)
+if [ "${LN_ARC:-1}" = 0 ]; then
+  echo "  skip  archives (LN_ARC=0)"
+elif command -v python3 > /dev/null && python3 src/c4pc/longnames-fix.py $A/x > /dev/null; then
+  cp $LIBC $A/x/libc.c4s && cp $LONGLS $A/x/longls.c4r
+  mke2fs -q -t ext2 -b 1024 -d $A/x $A/a.img 8M
+  printf '%s\n' 'mount hd0 /mnt/a' 'cp /mnt/a/libc.c4s /lib/libc.c4s' \
+    'mkdir /tmp/g' 'mkdir /tmp/p' 'tar x -C /tmp/g /mnt/a/g.tgz' 'tar x -C /tmp/p /mnt/a/p.tgz' \
+    'echo TL-G' 'tar t /mnt/a/g.tgz' 'echo TL-P' 'tar t /mnt/a/p.tgz' 'echo TL-END' \
+    "cat /tmp/g/$DD/$FF" "cat /tmp/g/$NN" "cat /tmp/p/$DD/$FF" "cat /tmp/p/$NN" \
+    'echo AL' "/mnt/a/longls.c4r @/tmp/g/$LK @/tmp/p/$LK" 'echo AL-END' \
+    'pkg install /mnt/a/lnt-gnu_1_all.pkg' 'pkg install /mnt/a/lnt-pax_1_all.pkg' \
+    "cat /opt/lng/$DD/$FF" "cat /opt/lng/$NB" "cat /opt/lnp/$DD/$FF" "cat /opt/lnp/$NB" \
+    'pkg remove lnt-gnu' 'pkg remove lnt-pax' 'echo PR' 'ls /opt/lng' 'ls /opt/lnp' 'echo PR-END' \
+    'mkdir /keep' 'cd /keep' "echo kept255 > $NN" "mkdir $DD" "echo keptdeep > $DD/$FF" "ln -s $TT $LK" \
+    'cp /mnt/a/longls.c4r /keep/ll.c4r' 'cd /' 'umount /mnt/a' \
+    'until [ -f /var/persist/base ]; do spin 1 > /dev/null; done' 'spin 2 > /dev/null' 'persist save' 'exit' > $A/in1.txt
+  # (the saved changes are laid over the tree after the shell is up: their last one waited for)
+  printf '%s\n' 'until [ -f /keep/ll.c4r ]; do spin 1 > /dev/null; done' 'spin 2 > /dev/null' 'cd /keep' "cat $NN" "cat $DD/$FF" 'echo KL' "/keep/ll.c4r @/keep/$LK" 'echo KL-END' 'exit' > $A/in2.txt
+  timeout 600 $HOST $HARGS -m 64 -d $DISK -w $A/store --disk $A/a.img $KERNEL < $A/in1.txt > $A/out1.txt 2>&1
+  timeout 600 $HOST $HARGS -m 64 -d $DISK -w $A/store $KERNEL < $A/in2.txt > $A/out2.txt 2>&1
+  a1=$A/out1.txt; a2=$A/out2.txt
+  apart () { sed -n "/^$2\$/,/^$3\$/p" $1; }
+  tl=$(apart $a1 TL-G TL-END)
+  [ "$(grep -cx "$DD/$FF 5" <<< "$tl")" = 2 ] && [ "$(grep -cx "$NN 5" <<< "$tl")" = 2 ] && [ "$(grep -cx "$LK -> $TT" <<< "$tl")" = 2 ] && \
+    ok "tar t: GNU's and POSIX's long names and link targets, whole" || bad "tar t: $(grep -c . <<< "$tl") lines"
+  [ "$(grep -cx deep $a1)" = 2 ] && [ "$(grep -cx n255 $a1)" = 2 ] && grep -qx "L 200 $TT" <<< "$(apart $a1 AL AL-END)" && [ "$(apart $a1 AL AL-END | grep -cx "L 200 $TT")" = 2 ] && \
+    ok "tar x: both kinds unpacked by their whole names (351 and 255 bytes), links to 200 bytes" || bad "tar x: deep $(grep -cx deep $a1), n255 $(grep -cx n255 $a1)"
+  [ "$(grep -cx pkgdeep $a1)" = 2 ] && [ "$(grep -cx pkg240 $a1)" = 2 ] && ok "pkg: GNU's and POSIX's packages installed, their long names whole" || bad "pkg install: $(grep -i 'pkg:' $a1 | head -2 | tr '\n' '|')"
+  ! grep -q "$NB\|$FF" <<< "$(apart $a1 PR PR-END)" && ok "pkg: both removed, their long names too" || bad "pkg remove left files"
+  pt=$(tar tf $A/store/c4ix-persist*.tar 2>/dev/null)
+  grep -q "keep/$NN\$" <<< "$pt" && grep -q "keep/$DD/$FF\$" <<< "$pt" && grep -q "keep/$LK\$" <<< "$pt" && \
+    [ "$(tar tvf $A/store/c4ix-persist*.tar 2>/dev/null | grep -c " $(echo keep/$LK | sed 's/[]\/$*.^[]/\\&/g') -> $TT\$")" -ge 1 ] && \
+    ok "persist save: long names and a 200-byte link target in its tar, as the host's tar reads them" || bad "persist's tar: $(grep -c . <<< "$pt") names"
+  grep -qx kept255 $a2 && grep -qx keptdeep $a2 && grep -qx "L 200 $TT" <<< "$(apart $a2 KL KL-END)" && \
+    ok "persist: the next boot lays them back, names and link whole" || bad "persist: after the boot ($(grep -a 'persist:' $a2 | head -2 | tr '\n' '|'))"
+else
+  bad "archives: no python3, or longnames-fix.py failed"
+fi
 [ $fail = 0 ] && rm -rf $W
 exit $fail

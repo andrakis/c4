@@ -696,10 +696,10 @@ char *arc_readfile(char *path, int *plen) {
 }
 
 int arc_mkdirs(char *path) {
-    char part[256];
+    char part[C4IX_PATH_MAX];
     int i, st[4];
     i = 0;
-    while (path[i] && i < 255) {
+    while (path[i] && i < C4IX_PATH_MAX - 1) {
         part[i] = path[i];
         if (path[i] == '/' && i > 0) {
             part[i] = 0;
@@ -721,26 +721,31 @@ static int octal(char *p, int n) {
     return v;
 }
 
-// DEST + "/" + NAME, with any "./" in front of NAME dropped
-static void dest_path(char *out, char *dest, char *name) {
-    int o, i;
+// DEST + "/" + NAME into OUT (C4IX_PATH_MAX), with any "./" in front of
+// NAME dropped: 0, or -1 (and a word) where the whole is longer than a
+// path may be -- never a path cut short, which would be another file's
+static int dest_path(char *out, char *dest, char *name) {
+    int o, i, over;
     o = 0;
     i = 0;
-    while (dest[i] && o < 250) out[o++] = dest[i++];
+    while (dest[i] && o < C4IX_PATH_MAX - 2) out[o++] = dest[i++];
+    over = dest[i] != 0;
     if (o > 0 && out[o - 1] == '/') --o;
     while (name[0] == '.' && name[1] == '/') name = name + 2;
     while (name[0] == '/') ++name;
     out[o++] = '/';
     i = 0;
-    while (name[i] && o < 255) out[o++] = name[i++];
+    while (name[i] && o < C4IX_PATH_MAX - 1) out[o++] = name[i++];
+    if (over || name[i]) { out[0] = 0; ufprintf(STDERR, "tar: %s: its path is longer than %d bytes\n", name, C4IX_PATH_MAX - 1); return 0 - 1; }
     // a directory entry ends in '/'; mkdir does not want it
     while (o > 1 && out[o - 1] == '/') --o;
     out[o] = 0;
+    return 0;
 }
 
 static int put_file(char *path, char *data, int len) {
     int fd, n, slash, i;
-    char dir[256];
+    char dir[C4IX_PATH_MAX];
     slash = 0 - 1;
     i = 0;
     while (path[i]) { if (path[i] == '/') slash = i; ++i; }
@@ -758,9 +763,9 @@ static int put_file(char *path, char *data, int len) {
 
 // one entry: list it, or write it out
 static int entry(char *dest, char *name, int isdir, char *data, int size, int mode, int verbose, int mtime, int fmode) {
-    char path[256];
+    char path[C4IX_PATH_MAX];
     int tv[4];
-    dest_path(path, dest, name);
+    if (mode != ARC_LIST && dest_path(path, dest, name) < 0) return 0 - 1;
     if (mode == ARC_LIST) {
         uprintf("%s%s %d\n", name, isdir ? "/" : "", size);
         return 0;
@@ -786,9 +791,9 @@ static int entry(char *dest, char *name, int isdir, char *data, int size, int mo
 // a symbolic link entry (typeflag '2'): listed, or made at its path,
 // holding TARGET; what was there (a file, a link) goes first
 static int link_entry(char *dest, char *name, char *target, int mode, int verbose) {
-    char path[256], dir[256];
+    char path[C4IX_PATH_MAX], dir[C4IX_PATH_MAX];
     int slash, i, st[4];
-    dest_path(path, dest, name);
+    if (mode != ARC_LIST && dest_path(path, dest, name) < 0) return 0 - 1;
     if (mode == ARC_LIST) {
         uprintf("%s -> %s\n", name, target);
         return 0;
@@ -818,7 +823,7 @@ static int is_c4tar(char *buf, int len) {
 // C4TAR1 (Makefile c4tar_build): "C4TAR1\n", then "NAME LEN\n" and LEN bytes, repeated
 static int untar_c4(char *buf, int len, char *dest, int mode, int verbose) {
     int pos, start, sp, size, files;
-    char name[256];
+    char name[C4IX_PATH_MAX];
     pos = 7; files = 0;
     while (pos < len) {
         start = pos;
@@ -826,7 +831,7 @@ static int untar_c4(char *buf, int len, char *dest, int mode, int verbose) {
         if (pos >= len) break;
         sp = pos - 1;
         while (sp > start && buf[sp] != ' ') --sp;
-        if (sp <= start || sp - start > 255) return arc_fail("bad C4TAR1 header line");
+        if (sp <= start || sp - start > C4IX_PATH_MAX - 1) return arc_fail("bad C4TAR1 header line");
         memcpy(name, buf + start, sp - start);
         name[sp - start] = 0;
         size = 0;
@@ -841,9 +846,55 @@ static int untar_c4(char *buf, int len, char *dest, int mode, int verbose) {
     return files;
 }
 
+// a long name's or link's record: N bytes at P, as a GNU 'L' or 'K'
+// entry's data has it (its 0 may be in it), into OUT (C4IX_PATH_MAX): 0,
+// or -1 where it does not fit
+static int long_rec(char *out, char *p, int n) {
+    int i;
+    i = 0;
+    while (i < n && p[i]) { if (i >= C4IX_PATH_MAX - 1) return 0 - 1; out[i] = p[i]; ++i; }
+    out[i] = 0;
+    return i ? 0 : 0 - 1;
+}
+static int same_n(char *a, char *b, int n) { while (n > 0) { if (*a != *b) return 0; ++a; ++b; --n; } return 1; }
+// a pax extended header's records, N bytes at P ("LEN KEY=VALUE\n" each):
+// its path and linkpath into PATH and LINK (C4IX_PATH_MAX each, "" if it
+// has none). -1 for a record that will not parse or a value that does not
+// fit; the others it has (times, sizes C4IX does not keep) are passed over
+static int pax_recs(char *p, int n, char *path, char *link) {
+    int at, l, k, v, e;
+    char *o;
+    at = 0;
+    while (at < n && p[at]) {
+        l = 0; k = at;
+        while (k < n && p[k] >= '0' && p[k] <= '9') { l = l * 10 + (p[k] - '0'); ++k; }
+        if (k >= n || p[k] != ' ' || l <= 0 || at + l > n) return 0 - 1;
+        ++k;
+        e = at + l - 1;                      // its newline
+        v = k; while (v < e && p[v] != '=') ++v;
+        if (v >= e) return 0 - 1;
+        o = 0;
+        if (v - k == 4 && same_n(p + k, "path", 4)) o = path;
+        else if (v - k == 8 && same_n(p + k, "linkpath", 8)) o = link;
+        if (o) {
+            ++v;
+            if (e - v > C4IX_PATH_MAX - 1) return 0 - 1;
+            memcpy(o, p + v, e - v);
+            o[e - v] = 0;
+        }
+        at = at + l;
+    }
+    return 0;
+}
+
+// A ustar archive. A name longer than its 100 bytes (and 155 of prefix)
+// comes as GNU tar's 'L' entry before it, or a pax 'x' header's path=, and
+// a link's target past 100 bytes as 'K' or linkpath= (plan-longnames M5):
+// the next entry has those, up to C4IX_PATH_MAX. A global pax header ('g')
+// is passed over.
 int arc_untar(char *buf, int len, char *dest, int mode, int verbose) {
     int pos, size, files, type, n, i;
-    char name[256], target[256];
+    char name[C4IX_PATH_MAX], target[C4IX_PATH_MAX], lname[C4IX_PATH_MAX], llink[C4IX_PATH_MAX];
     char *h;
 
     arc_error = 0;
@@ -851,6 +902,7 @@ int arc_untar(char *buf, int len, char *dest, int mode, int verbose) {
     if (len < TARBLOCK || buf[257] != 'u' || buf[258] != 's' || buf[259] != 't') return arc_fail("not a tar archive");
 
     pos = 0; files = 0;
+    lname[0] = 0; llink[0] = 0;
     while (pos + TARBLOCK <= len) {
         h = buf + pos;
         if (h[0] == 0) break;                         // the zero blocks at the end
@@ -868,6 +920,15 @@ int arc_untar(char *buf, int len, char *dest, int mode, int verbose) {
         type = h[156];
         pos = pos + TARBLOCK;
         if (pos + size > len) return arc_fail("tar entry runs off the end");
+        // the next entry's whole name or link target
+        if (type == 'L' || type == 'K' || type == 'x') {
+            if (type == 'L' && long_rec(lname, buf + pos, size) < 0) return arc_fail("a long name longer than a path may be");
+            if (type == 'K' && long_rec(llink, buf + pos, size) < 0) return arc_fail("a long link longer than a path may be");
+            if (type == 'x' && pax_recs(buf + pos, size, lname, llink) < 0) return arc_fail("a pax header C4IX cannot read");
+            pos = pos + ((size + TARBLOCK - 1) / TARBLOCK) * TARBLOCK;
+            continue;
+        }
+        if (lname[0]) { memcpy(name, lname, ustrlen(lname) + 1); lname[0] = 0; }
         if (type == '0' || type == 0 || type == '7') {
             if (entry(dest, name, 0, buf + pos, size, mode, verbose, octal(h + 136, 12), octal(h + 100, 8) & 4095) < 0) return 0 - 1;
             ++files;
@@ -877,7 +938,7 @@ int arc_untar(char *buf, int len, char *dest, int mode, int verbose) {
             // a FIFO (F6): made, with its mode
             if (mode == ARC_LIST) uprintf("%s|\n", name);
             else {
-                dest_path(target, dest, name);
+                if (dest_path(target, dest, name) < 0) return 0 - 1;
                 uunlink(target);
                 if (umkfifo(target, octal(h + 100, 8) & 4095) < 0) ufprintf(STDERR, "tar: cannot make the FIFO %s\n", target);
                 else if (verbose) uprintf("%s|\n", target);
@@ -887,10 +948,12 @@ int arc_untar(char *buf, int len, char *dest, int mode, int verbose) {
             i = 0;
             while (i < 100 && h[157 + i]) { target[i] = h[157 + i]; ++i; }
             target[i] = 0;
+            if (llink[0]) memcpy(target, llink, ustrlen(llink) + 1);
             if (link_entry(dest, name, target, mode, verbose) < 0) return 0 - 1;
             ++files;
         }
-        // hard links, devices and pax headers have nothing C4IX can hold
+        // hard links, devices and global pax headers have nothing C4IX can hold
+        llink[0] = 0;
         pos = pos + ((size + TARBLOCK - 1) / TARBLOCK) * TARBLOCK;
     }
     return files;

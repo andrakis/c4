@@ -441,7 +441,21 @@ swap images are always whole. A Linux on OpenRISC's /home is sparse too
 - test-c4pc-sparse, on VM 0 disks of 512 and 448 MB: filled, paused,
   stopped, started, VM 0 shut down with the guest writing, read back and
   checked by e2fsck. tools/vbox-big's t6.ps1: 200 GB on an 8 GB VM 0 in
-  VirtualBox. Not yet: giving space back (TRIM) or compacting an image.
+  VirtualBox.
+- **Giving space back** (plan-trim, 2026-12-26). What a C4IX guest deletes
+  goes back to VM 0's disk: its disk takes discards (BLK_CMD 4,
+  docs/c4ix-ext2.md 1) once `vm up` turns them on (C_TRIMON), and its ext2
+  sends what it frees as it goes; `fstrim` in the guest sends the rest.
+  The hypervisor cuts the whole blocks of VM 0's file in a discard out of
+  the image's map -- the guest reads zeros there -- and queues them; the
+  helper frees them in the file (SYS_FPUNCH: C_PUNCH_ASK, C_PUNCH_DONE),
+  before it makes any piece that a punch is over. `vm info NAME` shows the
+  image shrink. A `--full` image, an image with no hole at `vm up`, or an
+  older `vm`, takes none. Not yet: compacting an image (zeros found in a
+  stopped one), and Linux guests' disks.
+- test-c4pc-trim: online give-back, fstrim, writing again over what was
+  given back, e2fsck of both disks; dev.c's discard alone by c4pc-host
+  --trim-selftest.
 
 **Names** (2026-12-07). A C4IX guest takes its machine's name as its
 hostname, so its prompt says which it is: `c4ix@one:/$`, and VM 0's is

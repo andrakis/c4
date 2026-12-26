@@ -46,7 +46,8 @@ enum { C_NAME = 1, C_MB = 2, C_ARGS = 3, C_NEW = 4, C_START = 5, C_STOP = 6, C_A
        C_OR1KMAP = 37,                  /* a Linux on OpenRISC's file on VM 0's disk, by its extents */
        C_SCREEN = 38,                   /* a screen's changes as tiles, for hvweb's view (tiles.h) */
        C_SPARSE = 39, C_ALLOC_ASK = 40, C_ALLOC_DONE = 41, C_SPHELD = 42,   /* sparse images (plan-2gb A5) */
-       C_SPRESET = 43, C_SPGEN = 44 };
+       C_SPRESET = 43, C_SPGEN = 44,
+       C_TRIMON = 45, C_PUNCH_ASK = 46, C_PUNCH_DONE = 47 };   /* a sparse image's discards (plan-trim) */
 enum { S_FREE, S_MADE, S_RUN, S_HALT, S_PAUSE };
 /* what a machine is: c4m's (K_C4), or Linux on OpenRISC 1000 (K_OR1K, plan
  * B: pc/hvor1k.c's c4or1k; it has no machine, m is 0). One K_OR1K runs at a
@@ -198,10 +199,32 @@ static volatile int sp_all;             /* pieces held, every guest's */
 static u32 sp_gens;                     /* a disk's generation: each C_DISK's own */
 enum { SP_FREE, SP_WANT, SP_ASKED, SP_FULL };
 struct spend { u32 mb; int st; u8 *buf; };
+/* A sparse image's discards (plan-trim; dev.c BLK_CMD 4): the guest's
+ * ext2 says which of its blocks it freed. What the map has there, in whole
+ * blocks of VM 0's file (tspb sectors, C_TRIMON), is cut out of it -- the
+ * guest reads zeros there from now on, and a write there is a hole's,
+ * held as any -- and queued as a punch (pq): vm's helper asks for it
+ * (C_PUNCH_ASK), frees the file's blocks (SYS_FPUNCH) and says so
+ * (C_PUNCH_DONE). A held piece in the range is freed where it is wholly
+ * inside and not yet asked for, else the range's part of it zeroed, and
+ * not punched: its blocks may be being made (fstrim, later, gets it).
+ * The rule that keeps VM 0's file and the map one: a piece is never asked
+ * for while a punch over it waits or runs (C_ALLOC_ASK), and a punch is
+ * queued only for what the map had and no piece holds, so no block a
+ * punch frees is one the map has or a piece's write will go to. A full
+ * queue leaves the rest of the discard undone (a discard is advice); a
+ * disk given again (C_DISK) waits until the queue is empty, as it waits
+ * for what is held. Every range is checked against the image's sectors
+ * before anything is cut, and none wraps (u64) */
+enum { SP_PQ = 1024 };
+enum { PQ_QUEUED = 1, PQ_ASKED = 2 };
+struct sppunch { u32 lo, n; int st; };
 struct xmap { u32 n, sectors; u32 *e;                 /* e: 4 words an extent */
   int id;                                             /* the guest's whose disk it is (C_DISK) */
   struct spend *pend; volatile int held; int flushing;      /* sparse: its MBs held (SP_HARD) */
-  u32 gen; };                                         /* C_DISK's: a helper of another image's is told no */
+  u32 gen;                                            /* C_DISK's: a helper of another image's is told no */
+  u32 tspb; struct sppunch *pq; int npq;              /* discards (above): VM 0's sectors a block, the punches */
+  unsigned long long trimmed; };                      /* sectors cut out of the map by discards */
 static struct xmap *sp_map(int id);
 static struct xmap *xmap_new(u32 table, u32 n, u32 sectors) {
   if (n > (1u << 20) || (!n && !sectors)) return 0;   /* none: a sparse image not yet written */
@@ -327,6 +350,75 @@ static int xblk_flush(blkdev *b) {
     if (ctl->blk[d]->flush && ctl->blk[d]->flush(ctl->blk[d])) r = -1;
   }
   return r;
+}
+/* sparse: does [LO, HI) of the image meet a queued or asked punch: 1 or 0 */
+static int sp_punching(struct xmap *x, u32 lo, u32 hi) {
+  for (int k = 0; x->pq && k < SP_PQ; k++)
+    if (x->pq[k].st && x->pq[k].lo < hi && lo < x->pq[k].lo + x->pq[k].n) return 1;
+  return 0;
+}
+static void sp_merge(struct xmap *x, u32 lo, u32 hi, const u32 *t, u32 ne);
+static int sp_mapped(struct xmap *x, u32 s, u32 max, u32 *run);
+/* [LO, HI) of the image queued as a punch, merged with a queued one it
+ * touches: 1, or 0 where the queue is full */
+static int sp_punch_add(struct xmap *x, u32 lo, u32 hi) {
+  int fr = -1;
+  for (int k = 0; k < SP_PQ; k++) {
+    struct sppunch *p = &x->pq[k];
+    if (!p->st) { if (fr < 0) fr = k; continue; }
+    if (p->st == PQ_QUEUED && p->lo + p->n == lo) { p->n += hi - lo; return 1; }
+    if (p->st == PQ_QUEUED && hi == p->lo) { p->lo = lo; p->n += hi - lo; return 1; }
+  }
+  if (fr < 0) return 0;
+  x->pq[fr].lo = lo; x->pq[fr].n = hi - lo; x->pq[fr].st = PQ_QUEUED; x->npq++;
+  return 1;
+}
+/* [LO, HI) cut from the map and queued as a punch, where the queue has
+ * room: what of it the map had alone matters, and only that is queued */
+static void sp_cut(struct xmap *x, u32 lo, u32 hi) {
+  u32 at = lo;
+  while (at < hi) {
+    u32 run;
+    int m = sp_mapped(x, at, hi - at, &run);
+    if (!m) { at += run; continue; }
+    if (!sp_punch_add(x, at, at + run)) return;
+    sp_merge(x, at, at + run, 0, 0);
+    x->trimmed += run;
+    at += run;
+  }
+}
+/* the guest's discard (dev.c BLK_CMD 4, the disks' lock held): above */
+static int xblk_discard(blkdev *b, u32 lba, u32 n) {
+  struct xmap *x = ((xblk *)b)->x;
+  u32 spb = x->tspb;
+  if (!spb || !x->pq || !x->pend) return 0;
+  if (!n || lba >= x->sectors || n > x->sectors - lba) return -1;   /* (dev.c's check, again: nothing past the image) */
+  /* whole blocks of VM 0's file only */
+  u64 lo = ((u64)lba + spb - 1) / spb * spb, hi = ((u64)lba + n) / spb * spb;
+  if (hi > x->sectors) hi = x->sectors;
+  if (lo >= hi) return 0;
+  /* the pieces held there (SP_SECT sectors each, block-aligned: spb divides it) */
+  for (int k = 0; k < SP_HARD; k++) {
+    struct spend *p = &x->pend[k];
+    if (p->st == SP_FREE) continue;
+    u64 pl = (u64)p->mb * SP_SECT, ph = pl + SP_SECT;
+    if (ph <= lo || pl >= hi) continue;
+    if (pl >= lo && ph <= hi && p->st != SP_ASKED) {
+      xfree(p->buf); p->buf = 0; p->st = SP_FREE;
+      x->held--; sp_all--;
+      continue;
+    }
+    u64 zl = pl > lo ? pl : lo, zh = ph < hi ? ph : hi;
+    memset(p->buf + (size_t)(zl - pl) * 512, 0, (size_t)(zh - zl) * 512);
+  }
+  /* the rest, a piece at a time, cut where no piece is held */
+  u64 at = lo;
+  while (at < hi) {
+    u64 pe = (at / SP_SECT + 1) * SP_SECT, e = pe < hi ? pe : hi;
+    if (sp_find(x, (u32)(at / SP_SECT)) < 0) sp_cut(x, (u32)at, (u32)e);
+    at = e;
+  }
+  return 0;
 }
 static blkdev *xmap_blk(struct xmap *x, const char *name) {
   xblk *d = xmalloc(sizeof *d);
@@ -1275,7 +1367,7 @@ static i32 sp_call(i32 c, i32 *a) {
   /* A0's disk is sparse: its holes' writes held (VM 0's vm, at vm up) */
   /* ... its piece's sectors (vm's helper asks VM 0's file for that many at a time) */
   if (c == C_SPARSE) { if (!x->pend) x->pend = xmalloc(SP_HARD * sizeof *x->pend); return SP_SECT; }
-  if (c == C_SPHELD) return x->held;
+  if (c == C_SPHELD) return x->held + x->npq;     /* (its punches too: vm drains them as well) */
   if (c == C_SPGEN) return (i32)x->gen;
   /* its pieces left asked (a helper gone mid-piece) or full (VM 0's disk
    * was) wanted again, a pause for the disk full ended with them: before
@@ -1284,18 +1376,65 @@ static i32 sp_call(i32 c, i32 *a) {
     if (!x->pend) return 0;
     dev_blk_hold(1);
     for (int k = 0; k < SP_HARD; k++) if (x->pend[k].st == SP_ASKED || x->pend[k].st == SP_FULL) x->pend[k].st = SP_WANT;
+    for (int k = 0; x->pq && k < SP_PQ; k++) if (x->pq[k].st == PQ_ASKED) x->pq[k].st = PQ_QUEUED;
     dev_blk_hold(0);
     if (v->sp_pause == 2) v->sp_pause = 1;
-    return x->held;
+    return x->held + x->npq;
   }
   if (!x->pend) return -1;
+  /* discards on (plan-trim, above xblk_discard): A1, VM 0's sectors a
+   * block of the image's file, a power of two that divides a piece. The
+   * guest's disk says it takes them (BLK_F_DISCARD) from now on */
+  if (c == C_TRIMON) {
+    u32 spb = (u32)a[1];
+    if (!spb || (spb & (spb - 1)) || SP_SECT % spb) return -1;
+    dev_blk_hold(1);
+    if (!x->pq) x->pq = xmalloc(SP_PQ * sizeof *x->pq);
+    x->tspb = spb;
+    vms[a[0]].disk->discard = xblk_discard;
+    dev_blk_hold(0);
+    return 0;
+  }
+  /* the next punch: its first sector and count at A2 (VM 0's words): 1,
+   * 0 none, -2 another disk's helper */
+  if (c == C_PUNCH_ASK) {
+    if (a[1] && (u32)a[1] != x->gen) return -2;
+    if (!x->npq) return 0;
+    word t[2];
+    int r = 0;
+    dev_blk_hold(1);
+    for (int k = 0; x->pq && k < SP_PQ; k++)
+      if (x->pq[k].st == PQ_QUEUED) { x->pq[k].st = PQ_ASKED; t[0] = (word)x->pq[k].lo; t[1] = (word)x->pq[k].n; r = 1; break; }
+    dev_blk_hold(0);
+    if (r && dev_dma_write(cm ? cm : ctl, (u32)a[2], (const u8 *)t, (u32)sizeof t) != (u32)sizeof t) {
+      dev_blk_hold(1);
+      for (int k = 0; k < SP_PQ; k++) if (x->pq[k].st == PQ_ASKED && x->pq[k].lo == (u32)t[0]) x->pq[k].st = PQ_QUEUED;
+      dev_blk_hold(0);
+      return -1;
+    }
+    return r;
+  }
+  /* the punch at sector A1 done (A2 < 0: not: its blocks stay VM 0's
+   * file's, which no map has, until a write there makes them again) */
+  if (c == C_PUNCH_DONE) {
+    int r = -1;
+    dev_blk_hold(1);
+    for (int k = 0; x->pq && k < SP_PQ; k++)
+      if (x->pq[k].st == PQ_ASKED && x->pq[k].lo == (u32)a[1]) { x->pq[k].st = 0; x->npq--; r = 0; break; }
+    dev_blk_hold(0);
+    return r;
+  }
   /* the next MB it wants made: its number, or -1 */
   if (c == C_ALLOC_ASK) {
     if (a[1] && (u32)a[1] != x->gen) return -2;   /* another disk's helper: this is not its image */
     if (!x->held) return -1;                      /* nothing held: no lock taken */
     dev_blk_hold(1);
     int r = -1;
-    for (int k = 0; k < SP_HARD; k++) if (x->pend[k].st == SP_WANT) { x->pend[k].st = SP_ASKED; r = (i32)x->pend[k].mb; break; }
+    /* (not a piece a punch is over: its blocks would be made, then freed) */
+    for (int k = 0; k < SP_HARD; k++)
+      if (x->pend[k].st == SP_WANT && !sp_punching(x, x->pend[k].mb * SP_SECT, x->pend[k].mb * SP_SECT + SP_SECT)) {
+        x->pend[k].st = SP_ASKED; r = (i32)x->pend[k].mb; break;
+      }
     dev_blk_hold(0);
     return r;
   }
@@ -1946,6 +2085,7 @@ static i32 command(machine *m, i32 c) {
       return 0;
     /* sparse images (plan-2gb A5, above xmap_rw): VM 0's alone */
     case C_SPARSE: case C_ALLOC_ASK: case C_ALLOC_DONE: case C_SPHELD: case C_SPRESET: case C_SPGEN:
+    case C_TRIMON: case C_PUNCH_ASK: case C_PUNCH_DONE:
       if (me) return -1;
       return sp_call(c, a);
     /* what c4pc found of the PC (pc.c: processor, memory, disks, display,
@@ -2024,7 +2164,7 @@ static i32 command(machine *m, i32 c) {
           if (ctl->dv->drives[k]->rescan)   /* a CD drive (cdrom.c: the only drives that look again) */ { vms[a[0]].pc_cd = ctl->dv->drives[k]; vms[a[0]].cd = 0; return 0; }
         return -2;
       }
-      if (c == C_DISK && sp_map(a[0]) && sp_map(a[0])->held) return -3;   /* its writes not yet on VM 0's disk */
+      if (c == C_DISK && sp_map(a[0]) && (sp_map(a[0])->held || sp_map(a[0])->npq)) return -3;   /* its writes (or punches) not yet on VM 0's disk */
       struct xmap *x = xmap_new((u32)a[1], (u32)a[2], (u32)a[3]);
       if (!x) return -2;
       x->id = a[0]; x->gen = ++sp_gens;

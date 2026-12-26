@@ -225,6 +225,7 @@ test-pi              hand   the cross compiler for the Pi (docs/c4ix-pi.md)
 # ---- c4pc and its hypervisor in QEMU ----
 test-c4pc-flush      full   needs=kvm,e2fsprogs,python with=ports
 test-c4pc-sparse     full   needs=kvm,e2fsprogs,python with=ports   a sparse guest image: VM 0 makes what it writes, a full disk pauses it (plan-2gb A5)
+test-c4pc-trim       full   needs=kvm,e2fsprogs,python with=ports   a sparse guest image gives back what its guest frees: online, fstrim, range checks (plan-trim)
 test-c4pc-ahci       full   needs=kvm,e2fsprogs,python with=ports
 test-c4pc-blkmerge   full   needs=kvm,e2fsprogs,python with=ports
 test-c4pc-ncq        full   needs=kvm,e2fsprogs,python with=ports

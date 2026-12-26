@@ -4108,7 +4108,7 @@ C4PC.COM: $(C4PC_SRC)/dos/start.S $(C4PC_SRC)/dos/c4pcload.c $(C4PC_SRC)/dos/com
 # C4IX's programs this tree has that a C4PC_IMAGES built from another may
 # not (mount, umount, df, cp: the CD's), built as build-images.sh builds
 # them, and laid on the boot disk over its own, named in its manifest's BIN_ALL
-C4PC_IX_NEW := mount umount df cp mkfs chmod shutdown reboot c4si setup cc nice pin hostcp top vm detach eject ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd c4exporter ln ls touch sntp mkfifo c4configure console
+C4PC_IX_NEW := mount umount df cp mkfs chmod shutdown reboot c4si setup cc nice pin hostcp top vm detach eject ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd c4exporter ln ls touch sntp mkfifo fstrim c4configure console
 # What these are built with, by what it is and not by its date: a compiler or
 # a linker made again and different makes every program of .c4pc/bin and
 # .c4pc/lib again. Until 2026-12-18 none of them named it, and an ISO for
@@ -4915,6 +4915,10 @@ PHONY += test-c4pc-flush
 test-c4pc-sparse: c4pc.elf c4pc.iso
 	bash $(C4PC_SRC)/test-c4pc-sparse.sh
 PHONY += test-c4pc-sparse
+# a sparse guest image gives back what its guest frees (plan-trim)
+test-c4pc-trim: c4pc-host c4pc.elf c4pc.iso
+	bash $(C4PC_SRC)/test-c4pc-trim.sh
+PHONY += test-c4pc-trim
 # the PC's SATA disks (pc/ahci.c; plan-fastdisk D2): copies, an install, q35 booting it
 test-c4pc-ahci: c4pc.elf c4pcw64.elf c4pc.iso .c4pc/lib/libc4ix.c4s libc4ix.c4s
 	bash $(C4PC_SRC)/test-c4pc-ahci.sh
@@ -5265,7 +5269,7 @@ C4IX_PROGS := c4ix-hello.c4r c4ix-uhello.c4r c4ix-echo.c4r c4ix-wc.c4r \
               c4ix-spin.c4r c4ix-pin.c4r c4ix-nice.c4r c4ix-fmt.c4r c4ix-gui.c4r c4ix-desktop.c4r \
               c4ix-b4ke.c4r c4ix-cc.c4r c4ix-dmesg.c4r c4ix-free.c4r c4ix-mount.c4r c4ix-umount.c4r \
               c4ix-df.c4r c4ix-cp.c4r c4ix-mkfs.c4r c4ix-chmod.c4r \
-              c4ix-shutdown.c4r c4ix-reboot.c4r c4ix-c4si.c4r c4ix-hostname.c4r c4ix-stty.c4r c4ix-ln.c4r c4ix-touch.c4r c4ix-sntp.c4r c4ix-mkfifo.c4r c4ix-c4configure.c4r c4ix-console.c4r $(C4IX_ARC_PROGS)
+              c4ix-shutdown.c4r c4ix-reboot.c4r c4ix-c4si.c4r c4ix-hostname.c4r c4ix-stty.c4r c4ix-ln.c4r c4ix-touch.c4r c4ix-sntp.c4r c4ix-mkfifo.c4r c4ix-fstrim.c4r c4ix-c4configure.c4r c4ix-console.c4r $(C4IX_ARC_PROGS)
 # test-c4pc64.sh's (c4pc64-test-deps, above): the programs, and the
 # library ls loads beside them
 c4pc64-progs: $(C4IX_PROGS) libc4ix.c4s

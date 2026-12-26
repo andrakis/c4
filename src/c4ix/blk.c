@@ -20,7 +20,8 @@
 enum {
     BLK_COUNT = 0x540, BLK_SEL = 0x544, BLK_SECTORS = 0x548, BLK_FLAGS = 0x54c,
     BLK_LBA = 0x550, BLK_NSECT = 0x554, BLK_ADDR = 0x558, BLK_CMD = 0x55c,
-    BLK_RUN = 256, BLK_RUN_BIG = 2048, BLK_F_RUN = 256, BLK_DISKS = 8
+    BLK_RUN = 256, BLK_RUN_BIG = 2048, BLK_F_RUN = 256, BLK_DISKS = 8,
+    BLK_F_DISCARD = 512, BLK_DRUN = 4194304
 };
 
 static int blk_lk[2];          // the registers: one command at a time, whichever CPU
@@ -198,6 +199,48 @@ static int blk_io(int id, int lba, int n, char *buf, int cmd) {
     if (lba + n > len || lba + n < lba) return 0 - 1;    // a partition's writes never leave it
     return disk_io(d, p_start[s] + lba, n, buf, cmd);
 }
+// ---- discard (plan-trim; c4pc's dev.c BLK_CMD 4) ----
+// N sectors at LBA of device ID no longer needed: a sparse guest image
+// gives them back to VM 0's disk. Only where the disk's BLK_FLAGS has
+// BLK_F_DISCARD (asked once a disk, as d_run): elsewhere nothing is sent
+// and it is 0 -- a discard is advice. Commands of BLK_DRUN sectors (2 GB)
+// at most. A partition's never leave it. Ordered as every command that
+// waits is: the machine finishes what was queued before it first (dev.c's
+// blk_take), and a write sent after it is after it. 0, or -1
+static int d_disc[BLK_DISKS];          // 0 not asked, 1 it can, 2 it cannot
+int blk_can_discard(int id) {
+    int d, s;
+    if (dev_split(id, &d, &s) < 0) return 0;
+    if (!d_disc[d]) d_disc[d] = (disk_reg(d, BLK_FLAGS) & BLK_F_DISCARD) ? 1 : 2;
+    return d_disc[d] == 1;
+}
+int blk_discard(int id, int lba, int n) {
+    int d, s, k, r, len;
+    if (n <= 0) return 0;
+    if (dev_split(id, &d, &s) < 0 || lba < 0 || lba + n < lba) return 0 - 1;
+    if (!blk_can_discard(id)) return 0;
+    if (s >= 0) {
+        len = p_len[s];
+        if (lba + n > len) return 0 - 1;
+        lba = p_start[s] + lba;
+    } else if (lba + n > disk_sectors(d)) return 0 - 1;
+    r = 0;
+    while (n > 0 && !r) {
+        k = n;
+        if (k > BLK_DRUN) k = BLK_DRUN;
+        klock_take(blk_lk);
+        *(int *)BLK_SEL = d;
+        *(int *)BLK_LBA = lba;
+        *(int *)BLK_NSECT = k;
+        *(int *)BLK_CMD = 4;
+        r = *(int *)BLK_CMD;
+        klock_drop(blk_lk);
+        lba = lba + k;
+        n = n - k;
+    }
+    return r ? 0 - 1 : 0;
+}
+
 int blk_read(int id, int lba, int n, char *buf) { return blk_io(id, lba, n, buf, 1); }
 int blk_write(int id, int lba, int n, char *buf) { return blk_io(id, lba, n, buf, 2); }
 int blk_flush(int id) {

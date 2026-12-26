@@ -260,6 +260,10 @@ DEPS $(OUT)/user/mkfifo.c4o : src/c4ix/user/mkfifo.c $(U)
 RUN $(LC) src/c4ix/user/mkfifo.c $(OUT)/user/mkfifo.c4o
 DEPS $(OUT)/bin/c4ix-mkfifo.c4r : $(OUT)/user/mkfifo.c4o $(LIBC)
 RUN c4rlink $(OUT)/user/mkfifo.c4o -l $(LIBC) -o $(OUT)/bin/c4ix-mkfifo.c4r
+DEPS $(OUT)/user/fstrim.c4o : src/c4ix/user/fstrim.c $(U)
+RUN $(LC) src/c4ix/user/fstrim.c $(OUT)/user/fstrim.c4o
+DEPS $(OUT)/bin/c4ix-fstrim.c4r : $(OUT)/user/fstrim.c4o $(LIBC)
+RUN c4rlink $(OUT)/user/fstrim.c4o -l $(LIBC) -o $(OUT)/bin/c4ix-fstrim.c4r
 DEPS $(OUT)/user/c4configure.c4o : src/c4ix/user/c4configure.c $(U)
 RUN $(LC) src/c4ix/user/c4configure.c $(OUT)/user/c4configure.c4o
 DEPS $(OUT)/bin/c4ix-c4configure.c4r : $(OUT)/user/c4configure.c4o $(LIBC)

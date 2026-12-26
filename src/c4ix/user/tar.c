@@ -5,8 +5,9 @@
 //
 // The letters may carry a leading '-', and 'z' and 'f' are accepted
 // for habit's sake: gzip is recognised by its magic number, and the
-// file is always the last argument. Reads ustar archives (what GNU tar
-// --format=ustar writes) and this repo's own C4TAR1 kits.
+// file is always the last argument. Reads ustar archives, with GNU tar's
+// long names ('L', 'K') and pax headers' (path=, linkpath=), and this
+// repo's own C4TAR1 kits.
 
 #include "c4ix_user.h"
 #include "archive.h"
@@ -18,7 +19,7 @@ static int usage() {
 
 int main(int argc, char **argv) {
     char *ops, *file, *dest;
-    char cwd[128];
+    char cwd[C4IX_PATH_MAX];
     int i, mode, verbose, files;
 
     if (argc < 3) return usage();
@@ -42,7 +43,7 @@ int main(int argc, char **argv) {
     }
     if (!file) return usage();
     if (!dest) {
-        if (ugetcwd(cwd, 128) < 0) { cwd[0] = '/'; cwd[1] = 0; }
+        if (ugetcwd(cwd, C4IX_PATH_MAX) < 0) { cwd[0] = '/'; cwd[1] = 0; }
         dest = cwd;
     } else if (mode == ARC_EXTRACT && arc_mkdirs(dest) < 0) {
         ufprintf(STDERR, "tar: cannot make %s\n", dest);

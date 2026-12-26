@@ -234,6 +234,7 @@ test-c4pc-flush      full   needs=kvm,e2fsprogs,python with=ports
 test-c4pc-sparse     full   needs=kvm,e2fsprogs,python with=ports   a sparse guest image: VM 0 makes what it writes, a full disk pauses it (plan-2gb A5)
 test-c4pc-trim       full   needs=kvm,e2fsprogs,python with=ports   a sparse guest image gives back what its guest frees: online, fstrim, range checks (plan-trim)
 test-c4pc-hvrace     full   needs=kvm,e2fsprogs,python with=ports   VM 0's hypervisor calls beside another's: in one store, never misdirected (plan-spflush)
+test-c4pc-spflush    full   needs=kvm,e2fsprogs,python with=ports   a sync with its sparse disk's helper gone: waits, then fails; never a pause (plan-spflush)
 test-c4pc-ahci       full   needs=kvm,e2fsprogs,python with=ports
 test-c4pc-blkmerge   full   needs=kvm,e2fsprogs,python with=ports
 test-c4pc-ncq        full   needs=kvm,e2fsprogs,python with=ports

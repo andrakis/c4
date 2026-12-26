@@ -476,10 +476,28 @@ static int xblk_discard(blkdev *b, u32 lba, u32 n) {
   }
   return 0;
 }
+/* ... and a flush that may say not yet (dev.c BLK_CMD 11: plan-spflush fix
+ * 4): pieces still held, 1, and the guest is NOT paused for it -- its
+ * kernel asks again, and says its sync failed after a while; nothing held
+ * is dropped, and written when VM 0 makes room. Else the disks' flush, as
+ * xblk_flush */
+static int xblk_flush_try(blkdev *b) {
+  struct xmap *x = ((xblk *)b)->x;
+  if (x->held) return 1;
+  u32 done = 0; int r = 0;
+  for (u32 k = 0; k < x->n; k++) {
+    u32 d = x->e[4 * k + 1];
+    if (d >= 32 || (done >> d & 1)) continue;
+    done |= 1u << d;
+    if (ctl->blk[d]->flush && ctl->blk[d]->flush(ctl->blk[d])) r = -1;
+  }
+  return r;
+}
 static blkdev *xmap_blk(struct xmap *x, const char *name) {
   xblk *d = xmalloc(sizeof *d);
   memset(d, 0, sizeof *d);
   d->b.sectors = x->sectors; d->b.flags = 0; d->b.rw = xblk_rw; d->b.flush = xblk_flush; d->b.ctx = x; d->x = x;
+  d->b.flush_try = xblk_flush_try;
   const char *t = "a file of VM 0's: ";
   int k = 0;
   while (*t && k < 47) d->b.what[k++] = *t++;

@@ -887,6 +887,16 @@ enum { BLK_COUNT = 0x540, BLK_SEL = 0x544, BLK_SECTORS = 0x548, BLK_FLAGS = 0x54
  * discard of the same sectors is never undone by it. 0, or -1 (no such
  * device, read-only, out of range, or the device's discard failed) */
 #define BLK_F_DISCARD 0x200
+/* ---- a flush that may answer "not yet" (plan-spflush fix 4) ----
+ * BLK_CMD 11, to a device whose BLK_FLAGS has BLK_F_FLUSHWAIT: its flush,
+ * 0 done, or 1 in BLK_CMD after -- not yet: what it was told it wrote is
+ * not all on its disks (a sparse image's writes into holes, which VM 0
+ * makes room for at its own pace) -- and the kernel asks again; -1 failed.
+ * A kernel looks for the flag first, so a kernel of before keeps BLK_CMD
+ * 3, whose answer is 0 at once (its guest paused until the writes are on
+ * the disk), and this one never sends 11 to a machine of before. A command
+ * that waits, as 3 is */
+#define BLK_F_FLUSHWAIT 0x400
 unsigned long long blk_discards[2];               /* BLK_CMD 4's commands and sectors (BLK_CMD 10's 8, 9) */
 
 /* ---- commands that do not wait ----
@@ -1317,7 +1327,7 @@ i32 blk_read32(machine *m, u32 a) {
     /* commands past 128 KB only to a disk that takes 1 MB at once (most 0 or
      * BLK_MAX_RUN); storvsc's 64 KB and a short PC's 128 KB disks keep 256 */
     case BLK_FLAGS: return b ? b->flags | (!b->most || b->most >= BLK_MAX_RUN ? BLK_F_RUN : 0) |
-                              (b->discard && !(b->flags & 1) ? BLK_F_DISCARD : 0) : 0;
+                              (b->discard && !(b->flags & 1) ? BLK_F_DISCARD : 0) | (b->flush_try ? BLK_F_FLUSHWAIT : 0) : 0;
     case BLK_LBA: return (i32)d->blk_lba;
     case BLK_NSECT: return (i32)d->blk_nsect;
     case BLK_ADDR: return (i32)d->blk_addr;
@@ -1347,6 +1357,13 @@ void blk_write32(machine *m, u32 a, i32 v) {
   d->blk_result = -1;
   if (!b) return;
   if (v == 3) { blk_take(); d->blk_result = b->flush ? b->flush(b) : 0; blk_drop(); return; }
+  if (v == 11) {
+    blk_take();
+    int r = b->flush_try ? b->flush_try(b) : b->flush ? b->flush(b) : 0;
+    blk_drop();
+    d->blk_result = r == 1 ? 1 : r ? -1 : 0;
+    return;
+  }
   /* 4: a discard (above BLK_F_DISCARD); its range checked here, before the
    * device sees it, as no lba + n may wrap */
   if (v == 4) {

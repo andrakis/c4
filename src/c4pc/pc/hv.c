@@ -136,6 +136,17 @@ static int vm_of(machine *m) { int id = m->dv->hv_id; return id >= 0 && id < HV_
  * c4pc's own (eng_ops). The devices reach a machine's through eng_of, by
  * the id its window says (hv_id, set as soon as it is made) */
 static const struct engops *E(vm *v) { return v->e ? v->e : &eng_ops; }
+#ifdef C4PC_MIXED
+/* c4pcw64.elf: the 32-bit engine too, a second copy of the engine's
+ * modules (tools/c4pc-w32.sh), for 32-bit guests beside 64-bit ones. Each
+ * copy says where it lays out a machine (engops.c eng_layout): held
+ * against each other at hv_init, they must be the same, else no 32-bit
+ * guest is made (w32_off) */
+extern const struct engops w32_eng_ops;
+extern const u32 eng_layout[], w32_eng_layout[];
+extern const u32 eng_layout_n, w32_eng_layout_n;
+static int w32_off;
+#endif
 const struct engops *eng_of(machine *m) {
   if (!m) return &eng_ops;
   int id = m->dv->hv_id;
@@ -143,13 +154,30 @@ const struct engops *eng_of(machine *m) {
 }
 /* the engine for kernel image IMG: the one of its word (its header's byte
  * 4); this c4pc's own for any other, whose machine_boot says it is not
- * of its word, as before */
+ * of its word */
 static const struct engops *eng_for(const u8 *img, u32 len) {
+#ifdef C4PC_MIXED
+  if (len >= 5 && img[4] == 32 && !w32_off) return &w32_eng_ops;
+#endif
   (void)img; (void)len;
   return &eng_ops;
 }
 /* a CPU of a guest's of several, given to processor K: every engine's */
-static int ap_take(int k) { return eng_ops.par_ap_take(k); }
+static int ap_take(int k) {
+#ifdef C4PC_MIXED
+  if (w32_eng_ops.par_ap_take(k)) return 1;
+#endif
+  return eng_ops.par_ap_take(k);
+}
+/* the words this hypervisor's machines may have (HOST's "words") */
+static const char *words_line(void) {
+#ifdef C4PC_MIXED
+  if (!w32_off) return "words 32 64\n";
+  return "words 64\n";
+#else
+  return WBITS == 64 ? "words 64\n" : "words 32\n";
+#endif
+}
 
 /* a guest's console, a line at a time on the serial line */
 void hv_out_quiet(const char *s);       /* pc.c: to the serial line, not c4pc's log */
@@ -1277,7 +1305,12 @@ static i32 info(int id, u32 addr, u32 len) {
     if (cm && cm->smp) for (int k = 0; k < cm->smp->n && k < 16; k++) { PUT("\ncpu"); NUM(k); PUT(" "); NUM((uint64_t)cm->smp->cpu[k]->cycle); }
     else if (cm) { PUT("\ncpu0 "); NUM((uint64_t)cm->cycle); } }
   if (id && v->state == S_HALT) { PUT("\nstatus "); NUM((u32)v->status); }
-  if (id) { PUT("\nmmu "); PUT(v->mmu == 1 || (!v->mmu && hv_mmu) ? "yes" : "no"); PUT("\ncpus "); NUM(v->cpus > 0 ? v->cpus : 1); }
+  if (id) {
+    PUT("\nmmu "); PUT(v->mmu == 1 || (!v->mmu && hv_mmu) ? "yes" : "no"); PUT("\ncpus "); NUM(v->cpus > 0 ? v->cpus : 1);
+    /* its word: its engine's (VM 0's, this c4pc's own, is said last: vm's
+     * buffer of 512 bytes has VM 0's long answer's start) */
+    if (v->kind == K_C4) { PUT("\nbits "); NUM(v->e ? v->e->wbits : WBITS); }
+  }
   else {
     PUT("\ncpus "); NUM(ctl->smp ? ctl->smp->n : 1); PUT("\nsliceswaited "); NUM(slices_waited); PUT("\nplacement "); PUT(place_auto ? "auto" : "off");
     /* the last guest's screen VM 0's display drew (Machines' view), where, and how many times */
@@ -1329,6 +1362,7 @@ static i32 info(int id, u32 addr, u32 len) {
   /* its port on the switch, running or not: inside (NAT) or the LAN, its MAC (vm net) */
   { char nb[200]; if (net_port_info(id, nb, sizeof nb) > 0) { PUT("\n"); PUT(nb); } }
   PUT("\nattached "); PUT(attached == id ? "yes" : "no"); PUT("\n");
+  if (!id) { PUT("bits "); NUM(WBITS); PUT("\n"); }
   /* the router's (nat.c), last, so a short buffer loses only them: "nic",
    * "nat" (flows, frames, drops) and a "forward" line each */
   if (!id) { static char rb[1600]; if (router_info(rb, sizeof rb) > 0) PUT(rb); }
@@ -2127,6 +2161,8 @@ static i32 command(machine *m, i32 c) {
       /* Linux on OpenRISC, its kernel and files on the C4PC disc (vm create's) */
       if (n && b[n - 1] != '\n' && n + 1 < max) b[n++] = '\n';
       if (n + 8 < max) { memcpy(b + n, "or1k cd\n", 8); n += 8; b[n] = 0; }
+      /* the words its machines may have: vm create's bits= (plan-mixedword) */
+      { const char *w = words_line(); u32 wl = (u32)strlen(w); if (n + wl < max) { memcpy(b + n, w, wl); n += wl; b[n] = 0; } }
       dev_dma_write(cm ? cm : ctl, (u32)a[0], (const u8 *)b, n + 1);
       xfree(b);
       return (i32)n;
@@ -2235,6 +2271,12 @@ static void hv_net_kick(int id) {
 }
 /* --hv: M is VM 0, the control machine */
 void hv_init(machine *m, double mhz, int mmu_on, int w, int h) {
+#ifdef C4PC_MIXED
+  if (eng_layout_n != w32_eng_layout_n || memcmp(eng_layout, w32_eng_layout, eng_layout_n * sizeof eng_layout[0])) {
+    w32_off = 1;
+    hv_out("c4pc: hv: the 32-bit engine lays a machine out otherwise than the 64-bit one: no 32-bit machines\n");
+  }
+#endif
   ctl = m; hv_mhz = mhz; hv_mmu = mmu_on; hv_w = w; hv_h = h;
   m->dv->hv_rd = hv_rd; m->dv->hv_wr = hv_wr; m->dv->hv_id = 0;
   net_kick_fn = hv_net_kick;

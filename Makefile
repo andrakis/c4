@@ -4059,10 +4059,20 @@ c4pc64.elf: .c4pc/or1k64.o $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS)) $(C4PC_SRC
 # machine built for x86-64).
 c4pc-host64w: $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS) host) $(C4PC_HDRS) .c4pc/fontdata.c .c4pc/opltables.c
 	$(NATIVE_CC) $(C4PC_CFLAGS) -DC4PC_W64 -I$(C4PC_SRC) $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS) host) .c4pc/fontdata.c .c4pc/opltables.c -o $@ -lm -pthread
-c4pcw64.elf: .c4pc/or1k64.o $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS)) $(C4PC_SRC)/pc/pc.c $(C4PC_SRC)/pc/screen.c $(C4PC_SRC)/pc/sb16.c $(C4PC_SRC)/pc/hda.c $(C4PC_SRC)/pc/es137x.c $(C4PC_SRC)/pc/e1000.c $(C4PC_SRC)/pc/tulip.c $(C4PC_SRC)/pc/hyperv.c $(C4PC_SRC)/pc/vmbus.c $(C4PC_SRC)/pc/netvsc.c $(C4PC_SRC)/pc/storvsc.c $(C4PC_SRC)/pc/hvkbd.c $(C4PC_SRC)/pc/hvmouse.c $(C4PC_SRC)/pc/store.c $(C4PC_SRC)/pc/ata.c $(C4PC_SRC)/pc/ahci.c $(C4PC_SRC)/pc/virtio.c $(C4PC_SRC)/pc/acpi.c $(C4PC_SRC)/pc/ap.c $(C4PC_SRC)/pc/vmware.c $(C4PC_SRC)/pc/vbox.c $(C4PC_SRC)/pc/hv.c $(C4PC_SRC)/pc/hvor1k.c $(C4PC_SRC)/pc/aptramp.S $(C4PC_SRC)/pc/libc.c \
+# ... and in it the 32-bit machine too (plan-mixedword; docs/c4pc-hypervisor.md
+# "Two words"): its hypervisor runs 32-bit guests beside 64-bit ones. The
+# engine's modules again at the 32-bit word (C4PC_WSECOND), their names
+# w32_..., one object (tools/c4pc-w32.sh, which checks it shares only what
+# it should: the devices and the platform are one copy, every machine's)
+C4PC_ENGMODS := engine engops dbg mmu smp par accel cxcrypt cxpub fpu fmt \
+	games/blood games/doom games/duke3d games/quake games/rott games/sbk games/sw games/tyrian games/wolf3d
+C4PC_W32_CFLAGS := $(C4PC_BARE64_CFLAGS) -Werror=incompatible-pointer-types -Werror=int-conversion -I$(C4PC_SRC)
+.c4pc/w32.o: $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_ENGMODS)) $(C4PC_HDRS) $(C4PC_SRC)/engine-loop.h $(C4PC_SRC)/mmu-loop.h tools/c4pc-w32.sh
+	mkdir -p .c4pc && sh tools/c4pc-w32.sh $@ .c4pc/w32 "$(C4PC_W32_CFLAGS)" $(C4PC_SRC) $(C4PC_ENGMODS)
+c4pcw64.elf: .c4pc/w32.o .c4pc/or1k64.o $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS)) $(C4PC_SRC)/pc/pc.c $(C4PC_SRC)/pc/screen.c $(C4PC_SRC)/pc/sb16.c $(C4PC_SRC)/pc/hda.c $(C4PC_SRC)/pc/es137x.c $(C4PC_SRC)/pc/e1000.c $(C4PC_SRC)/pc/tulip.c $(C4PC_SRC)/pc/hyperv.c $(C4PC_SRC)/pc/vmbus.c $(C4PC_SRC)/pc/netvsc.c $(C4PC_SRC)/pc/storvsc.c $(C4PC_SRC)/pc/hvkbd.c $(C4PC_SRC)/pc/hvmouse.c $(C4PC_SRC)/pc/store.c $(C4PC_SRC)/pc/ata.c $(C4PC_SRC)/pc/ahci.c $(C4PC_SRC)/pc/virtio.c $(C4PC_SRC)/pc/acpi.c $(C4PC_SRC)/pc/ap.c $(C4PC_SRC)/pc/vmware.c $(C4PC_SRC)/pc/vbox.c $(C4PC_SRC)/pc/hv.c $(C4PC_SRC)/pc/hvor1k.c $(C4PC_SRC)/pc/aptramp.S $(C4PC_SRC)/pc/libc.c \
 	$(C4PC_SRC)/pc/boot64.S $(C4PC_SRC)/pc/link.ld $(C4PC_HDRS) .c4pc/fontdata.c .c4pc/opltables.c
-	gcc $(C4PC_BARE64_CFLAGS) -DC4PC_W64 -nostdlib -no-pie -Wl,-T,$(C4PC_SRC)/pc/link.ld -Wl,--build-id=none \
-		-Wl,--no-warn-rwx-segments -o .c4pc/c4pcw64.elf64 .c4pc/or1k64.o $(C4PC_SRC)/pc/boot64.S $(C4PC_SRC)/pc/pc.c $(C4PC_SRC)/pc/screen.c \
+	gcc $(C4PC_BARE64_CFLAGS) -DC4PC_W64 -DC4PC_MIXED -nostdlib -no-pie -Wl,-T,$(C4PC_SRC)/pc/link.ld -Wl,--build-id=none \
+		-Wl,--no-warn-rwx-segments -o .c4pc/c4pcw64.elf64 .c4pc/w32.o .c4pc/or1k64.o $(C4PC_SRC)/pc/boot64.S $(C4PC_SRC)/pc/pc.c $(C4PC_SRC)/pc/screen.c \
 		$(C4PC_SRC)/pc/sb16.c $(C4PC_SRC)/pc/hda.c $(C4PC_SRC)/pc/es137x.c $(C4PC_SRC)/pc/e1000.c $(C4PC_SRC)/pc/tulip.c $(C4PC_SRC)/pc/hyperv.c $(C4PC_SRC)/pc/vmbus.c $(C4PC_SRC)/pc/netvsc.c $(C4PC_SRC)/pc/storvsc.c $(C4PC_SRC)/pc/hvkbd.c $(C4PC_SRC)/pc/hvmouse.c $(C4PC_SRC)/pc/store.c $(C4PC_SRC)/pc/ata.c $(C4PC_SRC)/pc/ahci.c $(C4PC_SRC)/pc/virtio.c $(C4PC_SRC)/pc/acpi.c $(C4PC_SRC)/pc/ap.c $(C4PC_SRC)/pc/vmware.c $(C4PC_SRC)/pc/vbox.c $(C4PC_SRC)/pc/hv.c $(C4PC_SRC)/pc/hvor1k.c $(C4PC_SRC)/pc/aptramp.S $(C4PC_SRC)/pc/libc.c $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS)) -I$(C4PC_SRC) .c4pc/fontdata.c .c4pc/opltables.c
 	objcopy -I elf64-x86-64 -O elf32-i386 .c4pc/c4pcw64.elf64 $@
 # ... the ISO's 64-bit system
@@ -4958,6 +4968,10 @@ PHONY += test-c4ix-diskload
 test-c4pc-place: c4pc.elf c4pc.iso
 	bash $(C4PC_SRC)/test-c4pc-place.sh
 PHONY += test-c4pc-place
+# 32-bit and 64-bit machines in one hypervisor, c4pcw64.elf's (plan-mixedword)
+test-c4pc-mixed: c4pcw64.elf c4pc.iso .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-c4pc-mixed.sh
+PHONY += test-c4pc-mixed
 # C4IX's clock calibration in QEMU/KVM: the boot's rate against a program's run (plan-fastdisk Q5)
 test-c4pc-clock: c4pc.elf c4pc.iso c4pc-host c4sc-host32 c4rlink32
 	bash $(C4PC_SRC)/test-c4pc-clock.sh

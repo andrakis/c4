@@ -2278,9 +2278,13 @@ ash's:
   done, with `$?` as it was. In `( ... )` and `$(...)` the traps start
   unset (ignored ones stay so), their own EXIT trap runs at their end, and
   the outer ones come back. KILL and STOP cannot be caught. A program the
-  shell starts has every signal at its default: the kernel keeps no
-  "ignored" across spawn, so `trap '' INT; prog` does not make prog ignore
-  INT.
+  shell starts has every caught signal at its default and an ignored one
+  ignored: `''` is the kernel's mark too (`SYS_SIGIGN`, below), which
+  spawn, fork and execve keep, so `trap '' INT; prog` leaves prog alone at
+  a Ctrl-C or a `kill -INT`. A signal ignored when a non-interactive shell
+  started (`cmd &` from a shell without job control ignores INT and QUIT,
+  as POSIX has it) cannot be trapped there: as ash does, `trap` keeps the
+  action and lists it, and the signal stays ignored.
 - `printf FORMAT [ARG...]`: `%s %b %c %d %i %u %o %x %X %%`, the flags `- +
   space # 0`, width and precision (or `*`), the format used again while
   arguments are left, a missing one "" or 0; a number may be decimal, `0x`
@@ -2336,7 +2340,12 @@ to its standard error, where the command's redirections send it: `nosuch
 an interactive shell says when one starts and, at the next prompt, when it
 has ended, on stderr. A program's status is its exit code's low 8 bits
 (`exit 300` is 44), or 128 and the signal that ended it (143 for TERM).
-`wait PID` gives a job's status even after it ended, and the shell reaps
+`wait PID` gives a job's status even after it ended. A PID that is no
+child of the shell is waited for as C4IX's sh always did, by the kernel's
+task wait, until that task has gone, and said: `[PID] done (STATUS)`
+(127 for no such task). A boot's scripts and the tests wait so for init's
+root-archive unpacker (`wait 4`); ash refuses a task that is not its
+child. The shell reaps
 its jobs itself between commands (it waits as POSIX's do, `waitpid`, so
 the kernel leaves its children to it). A bad substitution, a `$((...))`
 error and a syntax error in `eval` end a script with status 2, as ash's
@@ -2356,7 +2365,10 @@ first on `PATH` still has them in the shell it runs itself again in; one
 given no `PATH` starts at the default too. So `ssh host 'cmd'`, which
 Dropbear runs as `sh -c cmd`, has Dropbear's `PATH`: `/usr/bin:/bin`, or
 `/usr/sbin:/usr/bin:/sbin:/bin` for root. `/usr/games/bin` is not on it,
-while an `ssh host` login's prompt has it.
+while an `ssh host` login's prompt has it. `/usr/bin` holds Busybox's
+tools that C4IX has none of its own for (`grep`, `sed`, `sort`, `sleep` ...:
+docs/busybox-port.md, plan-shell D11), so neither order of the two
+shadows a C4IX program.
 
 **`PROMPT_COMMAND`** (2026-12-17), when it is set, is run before each prompt,
 as bash does, and `$?` is afterwards what it was. Midnight Commander's
@@ -2443,8 +2455,8 @@ on CMD's stdin; and a `case` inside `$(...)` needs no `(` before its
 patterns (`$(case x in a) ...;; esac)`).
 
 **Not there:** `fc`, job control (`fg`, `bg`, `%`-forms besides `kill`'s
-and `wait`'s), `[[ ]]`, `(( ))`, arrays, `${!NAME}`, `${NAME^^}`, `;&`, a
-prompt from `PS1`, floats in `printf`.
+and `wait`'s), `[[ ]]`, `(( ))`, arrays, `${!NAME}`, `${NAME^^}`, `;&`, floats in
+`printf`.
 
 **Sizes** (2026-12-26, plan-shell M4): what `$(...)` prints and a
 command's words grow as they need (the pool and the names a wildcard
@@ -2467,9 +2479,15 @@ did, 80 ms at the page's 200 MHz.
 **Variables the shell sets** (M4): `LINENO`, the line of the script the
 command is on (a function's lines counted where it was defined, `-c`'s
 and `.`'s from 1); `PPID`, looked up when first asked for; `OPTIND` 1;
-`IFS` space, tab and newline; `PS1` (`$ `, `# ` for root), `PS2` (`> `)
-and `PS4` (`+ `) where not given. The prompt shown is still the shell's
-own (`c4ix@NAME:DIR$`), whatever `PS1` says.
+`IFS` space, tab and newline; `PS1` (`$ `), `PS2` (`> `) and `PS4` (`+ `)
+where not given. The prompt is the shell's own (`c4ix@NAME:DIR$`) until
+`PS1` is set, by the person or the environment: then it is `PS1` with its
+parameters expanded (M7), and `PS2` likewise for a line that goes on.
+
+**Startup files** (M7, plan-shell D7): a login shell (its name begins
+with `-`) reads `/etc/profile`, then `$HOME/.profile`; an interactive shell
+(`sh -i -c` too) the file `$ENV` names, its parameters expanded. A script
+and `sh -c` read none.
 
 **The tests:** `make test-c4ix-sh`, part of `make test-c4ix`, runs
 `src/c4ix/tests/shquote.sh` and `shlang.sh` through C4IX's `sh` on c4m and

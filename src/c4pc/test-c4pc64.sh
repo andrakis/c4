@@ -40,11 +40,13 @@ cp c4ix.c4r $PROGS libc4ix.c4s $X/
 
 cp src/c4ix/user/test.sh $X/src/c4ix/user/
 ARGS="--demo c4ix-hello.c4r c4ix-uhello.c4r c4ix-echo.c4r c4ix-wc.c4r c4ix-sh.c4r src/c4ix/user/test.sh"
-MASK () { sed -E -e 's/[0-9]+ cycles/N cycles/g' -e 's/info 0x[0-9a-f]+/info 0xHH/'; }
+# ... and the syscall counts, as C4IX_MASK has them: the shell's moves by
+# one with waitpid's timing
+MASK () { sed -E -e 's/[0-9]+ cycles/N cycles/g' -e 's/info 0x[0-9a-f]+/info 0xHH/' -e 's/after [0-9]+ syscalls/after N syscalls/'; }
 timeout -k 10 120 ./c4m load-c4r.c -- c4ix.c4r $ARGS < /dev/null 2>&1 | MASK > $X/native.txt
 timeout -k 10 120 ./c4pc-host64w --c4m -m 64 -d $X $X/c4ix.c4r $ARGS < /dev/null 2>&1 | MASK > $X/w64.txt
 if grep -qF "shutdown complete" $X/native.txt && cmp -s $X/native.txt $X/w64.txt; then
-  ok "test-c4ix's session (C4IX's demonstrations): native c4m's, byte for byte ($(wc -l < $X/native.txt) lines, cycles masked)"
+  ok "test-c4ix's session (C4IX's demonstrations): native c4m's, byte for byte ($(wc -l < $X/native.txt) lines, cycles and syscall counts masked)"
 else bad "test-c4ix's session differs from native c4m's:"; diff $X/native.txt $X/w64.txt | head -10; fi
 # the test programs c4m runs as they are (load-c4r.c's opcode probes, which
 # c4m reports as missed traps, left out); mandel's time masked

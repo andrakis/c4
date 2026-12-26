@@ -369,7 +369,23 @@ enum {
     // now, its size as it was (vm's helper: what a sparse image's guest
     // gave back, plan-trim). Root's, as SYS_FALLOC. 0, or -1
     SYS_FPUNCH = 309,
-    SYS_TOP = 310          // one past the last: sched_trap's range check
+    // signal args[0] ignored (SIG_IGN, as POSIX has it): args[1] 1 ignores
+    // it, 0 does not, -1 only asks. The old state, 1 or 0, or -22 (EINVAL:
+    // no such signal, or SIGKILL). An ignored signal is dropped as it is
+    // sent (ck_kill), and stays ignored across fork, spawn and execve, as
+    // a handler does not; setting a handler (C4IX_OP_SIGH: libc's
+    // sigaction, sh's trap) ends it. libc's SIG_IGN, sh's trap '' SIG
+    SYS_SIGIGN = 310,
+    // (311: kept for SYS_HVCALL, plan-trim)
+    // path, first entry, buffer, its length: PATH's entries from number
+    // INDEX, packed into BUF while they fit, each a byte of its kind (0 a
+    // file, 1 a directory, 2 a symbolic link), its whole name (up to 255
+    // bytes) and a 0 (vfs_direntries; plan-longnames M2). Their number, 0
+    // past the end, or -errno: EACCES (no r on it), ENOENT, ENOTDIR, and
+    // ENAMETOOLONG where BUF holds not even the next. SYS_READDIR's are
+    // these, less the names that do not fit its 64 bytes
+    SYS_READDIR2 = 312,
+    SYS_TOP = 313          // one past the last: sched_trap's range check
 };
 enum { SP_MAKE = 0, SP_SHUT = 1, SP_IS = 2 };
 enum { MM_MAP = 0, MM_UNMAP = 1, MM_PROTECT = 2, MM_SYNC = 3, MM_ADVISE = 4 };
@@ -532,10 +548,18 @@ enum {
     // target points back
     VN_FIFO = 18
 };
-// 64: the root archive carries the repo's own tree, whose longest file
-// name is 26 characters (24 truncated them). Userland buffers that
-// receive a name from readdir must hold VN_NAME_MAX bytes.
-enum { VN_NAME_MAX = 64, PATH_MAX = 256 };
+// A name: up to VN_NAME_MAX - 1 bytes (255, ext2's and Linux's). A vnode
+// keeps one that fits VN_SNAME bytes (its 0 too) in itself, and a longer
+// one in a block of its own (vfs.c vn_setname; plan-longnames M1): the
+// root archive's names are 15 bytes or fewer, nearly all, and none is
+// past 51. SYS_READDIR's buffer is VN_OLDNAME bytes, as it always was
+// (64): it numbers only the names that fit there. A path: up to PATH_MAX
+// - 1 bytes (1023, plan-longnames M3), four levels of the longest names;
+// a symbolic link's target too. The kernel's buffers of one are on the
+// stack a call runs on -- a CPU's trap stack (MMU_KSTACK, 256 KB), the
+// task's own without the MMU, the kernel task's (KMEM_STACK_BYTES, 64
+// KB) -- two or three at most on any call's way.
+enum { VN_NAME_MAX = 256, VN_SNAME = 32, VN_OLDNAME = 64, PATH_MAX = 1024 };
 // open() flags. The low two bits match the host's O_RDONLY/WRONLY/
 // RDWR so they can be passed straight through for host files.
 enum {
@@ -629,7 +653,8 @@ struct vnode {
     struct vnode *next;        // sibling in the parent directory
     struct vnode *child;        // VN_DIR: first entry
     struct vnode *parent;       // VN_DIR: enclosing directory
-    char name[VN_NAME_MAX];     // one component, not a path
+    char *name;                 // one component, not a path: SNAME, or a block (vn_setname)
+    char sname[VN_SNAME];
     // A lazy RAM file (SYS_LAZYFILE): its bytes are still on the host,
     // under this name, and size is already right. Where the host reads a
     // span of a file (vfs_spans), a read or a load takes what it asks for
@@ -815,7 +840,8 @@ struct vnode *vfs_troot();                               // the task's "/": its 
 int          vfs_isdir(struct vnode *vn);
 // Directory listing, one entry at a time: index-based so userland
 // gets a stable interface without seeing kernel pointers.
-int          vfs_direntry(struct vnode *dir, int index, char *name, int *isdir);
+int          vfs_direntry(struct vnode *dir, int index, char *name, int *isdir, int max);
+int          vfs_direntries(struct vnode *dir, int index, char *buf, int len);   // many, packed (SYS_READDIR2)
 struct vnode *vfs_pipe();
 // A pipe holds PIPE_CAP bytes at most, Linux's 64 KB; a write of PIPE_ATOM
 // (PIPE_BUF) or fewer goes in whole. A writer waiting for room is blocked
@@ -1555,6 +1581,8 @@ void ck_exec_reset(struct task *t);  // execve: its handlers were the old image'
 int  ck_kill(int pid, int sig);      // queue a signal, or apply the default
 int  ck_has_handler(struct task *t, int sig);
 int  ck_signal(struct task *t, int sig, int handler);   // the old handler
+int  ck_sigign(struct task *t, int sig, int how);       // SYS_SIGIGN
+void ck_sig_inherit(struct task *t, struct task *p);   // spawn: P's ignored signals T's
 // Deliver one pending signal to the task about to resume, by building
 // it a trap frame by hand. MODE and INTERVAL are the context it would
 // otherwise have resumed with; they go into the frame so the handler's

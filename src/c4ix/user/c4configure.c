@@ -109,7 +109,7 @@ int main(int argc, char **argv) {
     }
     refresh2(".");
     i = 0;
-    while ((r = ureaddir(".", i, name)) >= 0) {
+    while ((r = udirent(".", i, name)) >= 0) {
         if (r == 1 && name[0] != '.') refresh2(name);
         ++i;
     }

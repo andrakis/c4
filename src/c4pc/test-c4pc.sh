@@ -264,6 +264,9 @@ fi
 # Moving files (test-c4ix-mv.sh): mv and SYS_RENAME on a disk and across a
 # mount, with this tree's own kernel and shell
 bash src/c4pc/test-c4ix-mv.sh || fail=1
+# File names up to 255 bytes (test-c4ix-longnames.sh), never cut: in
+# the RAM and on a disk with Linux's long names, 32 bits
+bash src/c4pc/test-c4ix-longnames.sh || fail=1
 # Symbolic links (test-c4ix-links.sh): on a disk and in the RAM, 32 and 64 bits
 bash src/c4pc/test-c4ix-links.sh || fail=1
 # File times, and the date set (test-c4ix-times.sh): 32 and 64 bits
@@ -286,6 +289,10 @@ bash src/c4pc/test-c4ix-ashtests.sh || fail=1
 bash src/c4pc/test-c4ix-c99.sh || fail=1
 # uname, config.guess, config.sub and c4configure (test-c4ix-configure.sh)
 bash src/c4pc/test-c4ix-configure.sh || fail=1
+# Busybox's tools in /usr/bin, on the default PATH (test-c4ix-usrbin.sh)
+bash src/c4pc/test-c4ix-usrbin.sh || fail=1
+# a signal ignored, across spawn, exec and fork (test-c4ix-sigign.sh)
+bash src/c4pc/test-c4ix-sigign.sh || fail=1
 # #! scripts: interpreters, from execve and spawn (test-c4ix-shebang.sh)
 bash src/c4pc/test-c4ix-shebang.sh || fail=1
 # sh's exec, and a ./configure that sh runs (test-c4ix-shexec.sh)

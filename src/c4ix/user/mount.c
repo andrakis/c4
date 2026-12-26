@@ -36,7 +36,7 @@
 
 enum { C4I_C4MJS = 8, C4I_MMU = 0x80000 };
 enum { DISK_COUNT = 0x188, DISK_RESCAN = 0x194 };
-enum { BUF = 2048, PATHW = 256, SYS_MOUNT = 248 };
+enum { BUF = 2048, PATHW = C4IX_PATH_MAX, SYS_MOUNT = 248 };
 
 static char info[BUF];
 static char tab[BUF * 2];
@@ -274,6 +274,7 @@ int main(int argc, char **argv) {
         if (k + 1 < argc) dir = argv[k + 1];
         else { ustrcpy(line, "/mnt/"); ustrcpy(line + 5, argv[k]); dir = line; }
         if (dir[0] != '/') { ufprintf(STDERR, "mount: %s: the directory must be a whole path, from /\n", dir); return 1; }
+        if (ustrlen(dir) >= PATHW) { ufprintf(STDERR, "mount: that directory's path is longer than %d bytes\n", PATHW - 1); return 1; }
         mkdirs(dir);
         if (ksys(SYS_MOUNT, n, (int)dir, ro | ns) < 0) {
             ufprintf(STDERR, "mount: %s on %s: not an ext2 filesystem, mounted already, or %s is not an empty directory (dmesg says which; mkfs %s makes one)\n", argv[k], dir, dir, argv[k]);
@@ -288,6 +289,7 @@ int main(int argc, char **argv) {
     if (argc > 2) dir = argv[2];
     else if (what[0] == '/') { dir = what; what = "cdrom"; }
     if (dir[0] != '/') { ufprintf(STDERR, "mount: %s: the directory must be a whole path, from /\n", dir); return 1; }
+    if (ustrlen(dir) >= PATHW) { ufprintf(STDERR, "mount: that directory's path is longer than %d bytes\n", PATHW - 1); return 1; }
     n = *(int *)DISK_COUNT;
     tab_read();
     if (mounted(dir, 0 - 1)) { ufprintf(STDERR, "mount: something is mounted at %s already: umount it first\n", dir); return 1; }
@@ -310,7 +312,7 @@ int main(int argc, char **argv) {
     }
     mkdirs(dir);
     if (ustat(dir, st) < 0 || st[0] != 1) { ufprintf(STDERR, "mount: %s is not a directory\n", dir); return 1; }
-    if (ureaddir(dir, 0, line) >= 0) { ufprintf(STDERR, "mount: %s has things in it already\n", dir); return 1; }
+    if (udirent(dir, 0, line) >= 0) { ufprintf(STDERR, "mount: %s has things in it already\n", dir); return 1; }
     host[0] = '0' + k; host[1] = ':'; host[2] = '/'; host[3] = 0;
     if (ulazyfile(dir, host, 0 - 1) < 0) { ufprintf(STDERR, "mount: %s cannot be made drive %d's\n", dir, k); return 1; }
     // the record: the table again, with this line on the end

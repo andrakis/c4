@@ -141,6 +141,22 @@ int uioctl(int fd, int req, void *arg) {
     return 0;
 }
 int ureaddir(char *path, int i, char *nm) { return __c4ix_syscall(SYS_READDIR, (int)path, i, (int)nm); }
+int ureaddir2(char *path, int i, char *buf, int len) { return __c4ix_syscall4(SYS_READDIR2, (int)path, i, (int)buf, len); }
+int udirent(char *path, int i, char *nm) {
+    char b[UNAME_BUF + 2];
+    int r, n, kinds;
+    kinds = i & UREADDIR_KINDS;
+    i = i & ~UREADDIR_KINDS;
+    // as ureaddir answers: -13 for no r on it, -1 past the end and for the rest
+    if ((r = ureaddir2(path, i, b, UNAME_BUF + 2)) < 0) return r == 0 - 13 ? r : 0 - 1;
+    if (!r) return 0 - 1;
+    n = 0;
+    while (b[1 + n]) { nm[n] = b[1 + n]; ++n; }
+    nm[n] = 0;
+    r = b[0];
+    if (r == 2 && !kinds) r = 0;       // a link a 0, as ureaddir says without UREADDIR_KINDS
+    return r;
+}
 int ukill(int pid, int sig)           { return __c4ix_syscall(SYS_KILL, pid, sig, 0); }
 int umsleep(int ms)                   { return __c4ix_syscall(SYS_SLEEP, ms, 0, 0); }
 int uavail(int fd)                    { return __c4ix_syscall(SYS_AVAIL, fd, 0, 0); }
@@ -179,6 +195,7 @@ int vfork() { return __c4_opcode(0, 0, 0, SYS_VFORK); }
 // (libc's fork), which has a copy of all its memory; the parent gets the
 // child's id, or -errno (sched_fork)
 int ufork() { return __c4_opcode(0, 0, 0, SYS_FORK); }
+int usigign(int sig, int how) { return __c4ix_syscall(SYS_SIGIGN, sig, how, 0); }
 int uexecve(char *p, char **v, char **e) { return __c4ix_syscall(SYS_EXECVE, (int)p, (int)v, (int)e); }
 int uwaitpid(int pid, int *st, int o)  { return __c4ix_syscall(SYS_WAITPID, pid, (int)st, o); }
 int ulseek(int fd, int off, int whence) { return __c4ix_syscall(SYS_LSEEK, fd, off, whence); }

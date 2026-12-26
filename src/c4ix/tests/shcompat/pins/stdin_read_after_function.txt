@@ -1,0 +1,7 @@
+f DATA1
+inner
+b=DATA2
+sub
+c=DATA3
+@@stderr none
+@@rc 0

@@ -427,58 +427,104 @@ int fstat(int fd, struct stat *s) {
 // ---- dirent ----
 
 // opendir reads every entry's name at once, and readdir gives them from
-// there: the kernel numbers a directory's entries (ureaddir), and a
-// program that removes the entry it just read (rm -r) would otherwise
-// find the next one moved up into its place, and skip it
+// there: the kernel numbers a directory's entries, and a program that
+// removes the entry it just read (rm -r) would otherwise find the next one
+// moved up into its place, and skip it. The names come many to a call
+// (ureaddir2, SYS_READDIR2: whole, up to 255 bytes; plan-longnames M2) and
+// sit one after another in NAMES, each with its 0, AT[i] where the i'th
+// starts: a name costs its length, not a fixed slot.
+enum { RD2_BUF = 4096 };
+// D's tables grown to hold one more entry and NL more bytes of name: 0, or -1
+static int dir_room(DIR *d, int nl) {
+    char *nn, *nd;
+    int *na, c;
+    if (d->n == d->ncap) {
+        c = d->ncap ? d->ncap * 2 : 16;
+        na = (int *)malloc(c * sizeof(int));
+        nd = malloc(c);
+        if (!na || !nd) { if (na) free((char *)na); if (nd) free(nd); return -1; }
+        if (d->n) { memcpy((char *)na, (char *)d->at, d->n * sizeof(int)); memcpy(nd, d->dirs, d->n); }
+        if (d->at) free((char *)d->at);
+        if (d->dirs) free(d->dirs);
+        d->at = na; d->dirs = nd; d->ncap = c;
+    }
+    if (d->used + nl + 1 > d->cap) {
+        c = d->cap ? d->cap * 2 : 1024;
+        while (c < d->used + nl + 1) c = c * 2;
+        if (!(nn = malloc(c))) return -1;
+        if (d->used) memcpy(nn, d->names, d->used);
+        if (d->names) free(d->names);
+        d->names = nn; d->cap = c;
+    }
+    return 0;
+}
+
 DIR *opendir(char *path) {
     DIR *d;
-    char *nn, *nd;
-    int st[4], cap, r;
+    char *buf, *p;
+    int st[4], r, nl;
     if (NO_PATH(path) || ustat(path, st) < 0) { errno = path_errno(path); return 0; }
     if (st[0] != 1) { errno = ENOTDIR; return 0; }
     if (!(d = (DIR *)malloc(sizeof(DIR)))) { errno = ENOMEM; return 0; }
     memset((char *)d, 0, sizeof(DIR));
     d->fd = -1;
-    if (!(d->ent = (struct dirent *)malloc(sizeof(struct dirent)))) { free((char *)d); errno = ENOMEM; return 0; }
-    strncpy(d->path, path, 255);
-    d->path[255] = 0;
-    cap = 0;
-    while (1) {
-        if (d->n == cap) {
-            cap = cap ? cap * 2 : 16;
-            nn = malloc(cap * 64);
-            nd = malloc(cap);
-            if (!nn || !nd) {
-                if (nn) free(nn);
-                if (nd) free(nd);
-                closedir(d);
-                errno = ENOMEM;
-                return 0;
-            }
-            if (d->n) { memcpy(nn, d->names, d->n * 64); memcpy(nd, d->dirs, d->n); }
-            if (d->names) { free(d->names); free(d->dirs); }
-            d->names = nn;
-            d->dirs = nd;
+    buf = 0;
+    if (!(d->ent = (struct dirent *)malloc(sizeof(struct dirent))) || !(buf = malloc(RD2_BUF))) { closedir(d); errno = ENOMEM; return 0; }
+    strncpy(d->path, path, PATH_MAX - 1);
+    d->path[PATH_MAX - 1] = 0;
+    while ((r = ureaddir2(d->path, d->n, buf, RD2_BUF)) > 0) {
+        p = buf;
+        while (r > 0) {
+            nl = strlen(p + 1);
+            if (dir_room(d, nl) < 0) { free(buf); closedir(d); errno = ENOMEM; return 0; }
+            memcpy(d->names + d->used, p + 1, nl + 1);
+            d->at[d->n] = d->used;
+            d->dirs[d->n] = p[0];      // 1 a directory, 2 a symbolic link, 0 a file
+            d->used = d->used + nl + 1;
+            ++d->n;
+            p = p + nl + 2;
+            --r;
         }
-        if ((r = ureaddir(d->path, d->n | RD_KINDS, d->names + d->n * 64)) < 0) {
-            // its names not the caller's to read (U2: no r on it): EACCES
-            if (r < -1 && !d->n) { closedir(d); errno = 0 - r; return 0; }
-            break;
-        }
-        d->names[d->n * 64 + 63] = 0;
-        d->dirs[d->n] = r;             // 1 a directory, 2 a symbolic link, 0 a file
-        ++d->n;
     }
+    free(buf);
+    // its names not the caller's to read (U2: no r on it): EACCES
+    if (r < 0 && !d->n) { closedir(d); errno = 0 - r; return 0; }
     return d;
 }
 
-struct dirent *readdir(DIR *d) {
+static int dir_type(int k) { return k == 1 ? DT_DIR : k == 2 ? DT_LNK : DT_REG; }
+
+// readdir (libc.h names it __readdir_l): the next entry, its whole name
+static struct dirent *dir_next(DIR *d) {
     if (d->index >= d->n) return 0;
-    strcpy(d->ent->d_name, d->names + d->index * 64);
-    d->ent->d_type = d->dirs[d->index] == 1 ? DT_DIR : d->dirs[d->index] == 2 ? DT_LNK : DT_REG;
+    strcpy(d->ent->d_name, d->names + d->at[d->index]);
+    d->ent->d_type = dir_type(d->dirs[d->index]);
     d->ent->d_ino = d->index + 1;
     ++d->index;
     return d->ent;
+}
+struct dirent *readdir(DIR *d) { return dir_next(d); }
+
+// The dirent of programs built before plan-longnames M2, which call
+// readdir, scandir and alphasort by those names in /lib/libc.c4s: a
+// 64-byte name first. They get the entries whose names fit it, and no
+// other: never a name cut short (as the kernel's SYS_READDIR, D2)
+struct __dirent64 {
+    char d_name[64];
+    int d_type;
+    ino_t d_ino;
+};
+static struct __dirent64 *dir_next64(DIR *d) {
+    struct __dirent64 *o;
+    while (d->index < d->n && strlen(d->names + d->at[d->index]) > 63) ++d->index;
+    if (d->index >= d->n) return 0;
+    if (!d->oent && !(d->oent = malloc(sizeof(struct __dirent64)))) { errno = ENOMEM; return 0; }
+    o = (struct __dirent64 *)d->oent;
+    strcpy(o->d_name, d->names + d->at[d->index]);
+    o->d_type = dir_type(d->dirs[d->index]);
+    o->d_ino = d->index + 1;
+    ++d->index;
+    return o;
 }
 
 void rewinddir(DIR *d) { d->index = 0; }
@@ -487,7 +533,9 @@ int closedir(DIR *d) {
     if (d->fd >= 0) close(d->fd);
     if (d->names) free(d->names);
     if (d->dirs) free(d->dirs);
-    free((char *)d->ent);
+    if (d->at) free((char *)d->at);
+    if (d->ent) free((char *)d->ent);
+    if (d->oent) free(d->oent);
     free((char *)d);
     return 0;
 }
@@ -500,29 +548,33 @@ int dirfd(DIR *d) {
 }
 
 // PATH's entries that FILTER takes (all, with no FILTER), each a copy,
-// sorted by CMP (qsort's, on the pointers) if there is one
-int scandir(char *path, struct dirent ***list, int filter, int cmp) {
+// sorted by CMP (qsort's, on the pointers) if there is one. A copy is as
+// long as its name needs (d_name is last), not a whole struct dirent;
+// OLD: the 64-byte dirent's, whole
+static int dir_scan(char *path, char ***list, int filter, int cmp, int old) {
     DIR *d;
-    struct dirent *e, *c, **v, **nv;
-    int n, cap;
+    char *e, *c, **v, **nv;
+    int n, cap, sz;
     if (!(d = opendir(path))) return -1;
     cap = 16;
-    if (!(v = (struct dirent **)malloc(cap * sizeof(int)))) { closedir(d); errno = ENOMEM; return -1; }
+    if (!(v = (char **)malloc(cap * sizeof(int)))) { closedir(d); errno = ENOMEM; return -1; }
     n = 0;
-    while ((e = readdir(d))) {
+    while ((e = old ? (char *)dir_next64(d) : (char *)dir_next(d))) {
         if (filter && !filter(e)) continue;
         if (n == cap) {
             cap = cap * 2;
-            if (!(nv = (struct dirent **)realloc((char *)v, cap * sizeof(int)))) break;
+            if (!(nv = (char **)realloc((char *)v, cap * sizeof(int)))) break;
             v = nv;
         }
-        if (!(c = (struct dirent *)malloc(sizeof(struct dirent)))) break;
-        memcpy((char *)c, (char *)e, sizeof(struct dirent));
+        if (old) sz = sizeof(struct __dirent64);
+        else sz = sizeof(struct dirent) - (NAME_MAX + 1) + strlen(((struct dirent *)e)->d_name) + 1;
+        if (!(c = malloc(sz))) break;
+        memcpy(c, e, sz);
         v[n++] = c;
     }
     if (e) {
         // out of memory: none of it
-        while (n) free((char *)v[--n]);
+        while (n) free(v[--n]);
         free((char *)v);
         closedir(d);
         errno = ENOMEM;
@@ -533,8 +585,17 @@ int scandir(char *path, struct dirent ***list, int filter, int cmp) {
     *list = v;
     return n;
 }
-
+// scandir and alphasort (libc.h names them __scandir_l, __alphasort_l)
+int scandir(char *path, struct dirent ***list, int filter, int cmp) { return dir_scan(path, (char ***)list, filter, cmp, 0); }
 int alphasort(struct dirent **a, struct dirent **b) { return strcoll((*a)->d_name, (*b)->d_name); }
+
+// ... and by their old names, for the programs built before M2
+#undef readdir
+#undef scandir
+#undef alphasort
+struct __dirent64 *readdir(DIR *d) { return dir_next64(d); }
+int scandir(char *path, struct __dirent64 ***list, int filter, int cmp) { return dir_scan(path, (char ***)list, filter, cmp, 1); }
+int alphasort(struct __dirent64 **a, struct __dirent64 **b) { return strcoll((*a)->d_name, (*b)->d_name); }
 
 // ---- getopt: POSIX's, with "--" and grouped flags ----
 

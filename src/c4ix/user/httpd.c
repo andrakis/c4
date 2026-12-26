@@ -53,7 +53,7 @@
 #include "c4ix_net.h"
 
 enum {
-    NC = 63, NPOLL = 64, RQ = 1024, OB = 2048, PATHMAX = 256, IDLE = 10000, RETRY = 100,
+    NC = 63, NPOLL = 64, RQ = 1024, OB = 2048, PATHMAX = C4IX_PATH_MAX, IDLE = 10000, RETRY = 100,
     C_FREE = 0, C_READ = 1, C_SEND = 2, CR = 13,
     C_WAIT = 3,      // for an upstream
     C_UPHEAD = 4,    // passed on: its answer's head awaited
@@ -629,7 +629,7 @@ static void answered(int k) {
 
 // K's buffer sent: more of its answer into it, or the end
 static void refill(int k) {
-    char name[64], *b, *p, *dir;
+    char name[UNAME_BUF], *b, *p, *dir;
     int n, d, room;
     b = c_ob + k * OB;
     c_on[k] = 0;
@@ -648,7 +648,7 @@ static void refill(int k) {
         p = b;
         room = 1;
         while (room) {
-            d = ureaddir(dir, c_di[k], name);
+            d = udirent(dir, c_di[k], name);
             if (d < 0) {
                 p = cat(p, "</ul></body></html>\n");
                 c_eof[k] = 1;

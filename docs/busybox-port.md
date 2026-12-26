@@ -337,9 +337,9 @@ stays `/bin/sh` and the login shell.
 
 - `/bin/ash` and `/bin/ksh` are links to `/bin/busybox-mmu` (`ksh` because
   autoconf looks for one: patch `0015`). The tools are named only in
-  `/usr/busybox/mmu/bin` (the manifest's `BUSYBOX_MMU`), off the default
-  PATH, so C4IX's own tools keep their names; a configure run puts that
-  directory first.
+  `/usr/busybox/mmu/bin` (the manifest's `BUSYBOX_MMU`), and those C4IX
+  has none of its own for in `/usr/bin` too (below); a configure run puts
+  `/usr/busybox/mmu/bin` first.
 - libc gained `mktemp`, `setbuf`, `WCOREDUMP`, a `getcwd(NULL, n)` that
   allocates (ash's first `pwd` had been empty, and configure stopped:
   "working directory cannot be determined"), and a working `setjmp` and
@@ -778,6 +778,20 @@ in `/bin` too, where C4IX has none of its own: `ash` and `ksh`, and since
 2026-12-20 `install` (busybox-mmu's, as on Linux: `install -m MODE FILE
 DIR`, `install -d DIR`), whose name was the installer's, `c4si` now
 (docs/c4ix-install.md).
+
+Since 2026-12-26 (plan-shell D11), `/usr/bin`, on the default PATH after
+`/bin`, has the names C4IX has no program of its own for, so a script
+finds `grep`, `head`, `tail`, `sed`, `awk`, `sort`, `sleep`, `xargs` and
+the rest without naming these folders: the manifest's `USR_BIN`, links to
+`/bin/busybox` (the NOMMU build, which runs with the MMU or without), and
+`USR_BIN_MMU`, what only `/bin/busybox-mmu` has (`awk`, `sed`, `sort`,
+`find` ...). Those run with no MMU too: busybox-mmu needs the MMU only
+where an applet forks (`ash`), and none of these do; `xargs` and `find
+-exec` start their programs without forking. `/bin`'s names stay C4IX's:
+a name in `/bin` (C4IX's `ls`, `cat`, `wc`, `mkdir` ...) or a USERS link
+is not in `/usr/bin` again, nor are the servers (`ftpd`, `tcpsvd`,
+`udpsvd`) or `hush`. Busybox 1.37's MMU build here has no `timeout` or
+`seq`.
 
 The in-machine build is not there: the whole tree (init `--dev`; the
 `src` package) carries `src`, `docs` and `include`, not

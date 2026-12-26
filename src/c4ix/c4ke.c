@@ -434,6 +434,8 @@ static int ck_start_c4r(struct task *caller, int *args) {
 //
 // Per task, lazily: CK_SIG_MAX triples of {pending, blocked, handler},
 // the same shape C4KE uses so the semantics are directly comparable.
+// C4IX blocks nothing in the kernel (libc does), so the middle word is
+// the signal's "ignored" mark (SYS_SIGIGN), which a new handler ends.
 // Allocated on the first signal() call, which for a u0 program is
 // eight calls into its constructor.
 //
@@ -458,15 +460,56 @@ int ck_signal(struct task *t, int sig, int handler) {
     if (!t || sig < 1 || sig >= CK_SIG_MAX) return 0;
     if (!(s = ck_sigtab(t, 1))) return 0;
     old = s[sig * 3 + 2];
+    // a handler, or the default, is no longer ignoring it. The old one
+    // says 1 when it was only ignored: no handler has that address, and
+    // 1 given back (a program putting the old one back) ignores it again
+    if (s[sig * 3 + 1]) { s[sig * 3 + 1] = 0; if (!old) old = 1; }
+    if (handler == 1) { s[sig * 3 + 2] = 0; ck_sigign(t, sig, 1); return old; }
     s[sig * 3 + 2] = handler;
     return old;
 }
 
+// SYS_SIGIGN: SIG ignored (HOW 1), not (0), or only asked (-1)
+int ck_sigign(struct task *t, int sig, int how) {
+    int *s;
+    int old;
+    if (!t || sig < 1 || sig >= CK_SIG_MAX || sig == CK_SIGKILL) return 0 - 22;
+    if (how < 0 || !how) {
+        if (!(s = ck_sigtab(t, 0))) return 0;
+        old = s[sig * 3 + 1] != 0;
+        if (!how) s[sig * 3 + 1] = 0;
+        return old;
+    }
+    if (!(s = ck_sigtab(t, 1))) return 0 - 12;
+    old = s[sig * 3 + 1] != 0;
+    s[sig * 3 + 1] = 1;
+    // what was waiting for a handler is ignored too
+    if (s[sig * 3]) { t->ck_sigpend = t->ck_sigpend - s[sig * 3]; s[sig * 3] = 0; }
+    return old;
+}
+
+// A task spawned by P (task_spawn_priv): what P ignores, T ignores, as
+// POSIX's exec keeps it (posix_spawn too). Its handlers are P's image's, not
+// T's. Not SIGCHLD (POSIX leaves it open): ignoring it is the kernel's
+// TF_NOCLDWAIT too, which execve ends, so it goes with it
+void ck_sig_inherit(struct task *t, struct task *p) {
+    int *ps, *s;
+    int k;
+    if (!t || !p || !(ps = ck_sigtab(p, 0))) return;
+    k = 1;
+    while (k < CK_SIG_MAX) {
+        if (ps[k * 3 + 1] && k != CK_SIGCHLD && (s = ck_sigtab(t, 1))) s[k * 3 + 1] = 1;
+        ++k;
+    }
+}
+
+// A handler, or ignored (SYS_SIGIGN): either way the signal is not its
+// default's, and goes through ck_kill (Ctrl-C's callers), which drops an ignored one
 int ck_has_handler(struct task *t, int sig) {
     int *s;
     if (!t || sig < 1 || sig >= CK_SIG_MAX) return 0;
     if (!(s = ck_sigtab(t, 0))) return 0;
-    return s[sig * 3 + 2] != 0;
+    return s[sig * 3 + 2] != 0 || s[sig * 3 + 1] != 0;
 }
 
 // The default action when nobody installed a handler.
@@ -494,6 +537,8 @@ int ck_kill(int pid, int sig) {
     if (t->privs == PRIV_KERNEL) return -1;
 
     s = ck_sigtab(t, 0);
+    // ignored (SYS_SIGIGN): dropped here, sent to nobody
+    if (s && s[sig * 3 + 1] && sig != CK_SIGKILL) return 0;
     if (!s || !s[sig * 3 + 2]) {
         if (!ck_default_kills(sig)) return 0;
         t->killsig = sig;
@@ -603,15 +648,30 @@ void ck_signal_deliver(struct task *t, int *pa, int *pbp, int *psp,
 }
 
 void ck_task_free(struct task *t) {
+    if (t->ck_sigh) { free((int *)t->ck_sigh); t->ck_sigh = 0; }
     ck_exec_reset(t);
     if (t->argv_vec) { utfree(t, t->argv_vec); t->argv_vec = 0; }
     if (t->argv_data) { utfree(t, t->argv_data); t->argv_data = 0; }
 }
 
 // A new image: the handlers, and the signals waiting for them, were the
-// old one's, so the dispositions go back to their defaults, as execve's do.
+// old one's, so the dispositions go back to their defaults, as execve's do;
+// an ignored signal stays ignored (SYS_SIGIGN), as POSIX's execve keeps it.
 void ck_exec_reset(struct task *t) {
-    if (t->ck_sigh) { free((int *)t->ck_sigh); t->ck_sigh = 0; }
+    int *s;
+    int k, n;
+    if ((s = (int *)t->ck_sigh)) {
+        n = 0;
+        k = 0;
+        while (k < CK_SIG_MAX) {
+            s[k * 3] = 0;
+            s[k * 3 + 2] = 0;
+            if (k == CK_SIGCHLD) s[k * 3 + 1] = 0;     // with TF_NOCLDWAIT, below
+            if (s[k * 3 + 1]) ++n;
+            ++k;
+        }
+        if (!n) { free(s); t->ck_sigh = 0; }
+    }
     TF_CLR(t, TF_NOCLDWAIT);      // SIGCHLD to its default too (libc's own table starts afresh)
     t->ck_sigpend = 0;
     TF_UNSIG(t);

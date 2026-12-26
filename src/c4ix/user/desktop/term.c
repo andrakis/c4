@@ -24,6 +24,13 @@
 // on the console the kernel does the same (console.c). After ESC _ T k
 // ESC \ Ctrl-C is such a key too: termios without ISIG, nano's and vi's.
 //
+// The shell itself does that at its prompt: its line editor (sh.c's ed_*,
+// as at an ssh login and the console) asks with ESC _ T e ESC \ while it
+// reads a line, and has Tab's completion, the arrows, history and Ctrl-C
+// as keys, and ESC _ T c ESC \ gives the keys back before the line runs.
+// PgUp and PgDn still scroll then, and the mouse, Copy and Paste are as
+// ever. A shell with no editor leaves the line to be edited here.
+//
 // Or it may have lines typed unseen, as with a tty's ECHO off: after
 // ESC _ T n ESC \ (libc's tcsetattr; Busybox's passwd asking for a
 // password) the keys make a line here that is not shown -- Backspace
@@ -96,7 +103,8 @@ struct term {
     struct tgrid *g;              // the text
     char pending[128];            // a command to type at the first prompt
     int gfx, buttons;             // a canvas now; mouse buttons held on it
-    int raw;                      // keys go to the program as typed (ESC _ T r: 1), Ctrl-C too (k: 2)
+    int raw;                      // keys go to the program as typed (ESC _ T r: 1), Ctrl-C too (k: 2), to the shell's editor (e: 3)
+    int pend_at;                  // the prompt has come and pending waits for ESC _ T e (1), a tick more (2)
     int noecho, npw;              // a line typed unseen (ESC _ T n); its length so far
     char pw[TG_LINE + 2];         // ... and the line
     int fpend;                    // a frame with a framebuffer presented, not yet drawn
@@ -328,6 +336,31 @@ static void regrid(struct term *t, struct win *w) {
 
 static void term_adopt(int pid, char *title);
 
+// The command waiting for the shell's first prompt, typed down its stdin:
+// shown here, unless the shell's own line editor reads it (SILENT), which
+// echoes what it reads
+static void type_pending(struct term *t, int silent) {
+    int k;
+    k = ui_len(t->pending);
+    if (!silent) tg_say(t->g, t->pending);
+    t->pending[k] = 10;
+    put(t, t->pending, k + 1);
+    if (!silent) tg_echo(t->g, 10);
+    t->pending[0] = 0;
+    t->pend_at = 0;
+}
+
+// The shell's editor takes the keys (ESC _ T e): what was typed here and
+// not yet sent -- typed ahead while the shell was between lines, so edited
+// here -- goes to it, which shows it after its prompt, as a tty's line
+// does when ICANON goes off. Kept here, the line would be split: its start
+// stuck in the grid, the rest typed raw to the editor, a line of its own.
+static void editor_takes(struct term *t) {
+    if (!t->g || !t->g->llen) return;
+    put(t, t->g->line, t->g->llen);
+    t->g->llen = 0; t->g->lpos = 0; t->g->hpos = t->g->hn;
+}
+
 // What the grid says back (ESC [ 6 n: where the cursor is), down the
 // program's stdin as if typed, as a terminal answers
 static void term_answer(char *ctx, char *s, int n) {
@@ -343,12 +376,16 @@ static void apc(char *ctx, char *abuf, int alen) {
     int i, n, v, neg, op, len, *g, k, nums[8];
     char *s;
     t = (struct term *)ctx;
-    // T: raw keys (r; k, Ctrl-C with them), lines (c), or lines typed unseen (n)
+    // T: raw keys (r; k, Ctrl-C with them; e, the shell's editor), lines (c),
+    // or lines typed unseen (n)
     if (alen == 2 && abuf[0] == 'T') {
-        if (abuf[1] == 'r' || abuf[1] == 'k' || abuf[1] == 'c' || abuf[1] == 'n') {
-            t->raw = abuf[1] == 'r' ? 1 : abuf[1] == 'k' ? 2 : 0;
+        if (abuf[1] == 'r' || abuf[1] == 'k' || abuf[1] == 'e' || abuf[1] == 'c' || abuf[1] == 'n') {
+            t->raw = abuf[1] == 'r' ? 1 : abuf[1] == 'k' ? 2 : abuf[1] == 'e' ? 3 : 0;
             t->noecho = abuf[1] == 'n';
             t->npw = 0;
+            // the command waiting for the prompt: the editor shows it as it reads it
+            if (t->raw == 3 && t->pend_at && t->pending[0]) type_pending(t, 1);
+            if (t->raw == 3) editor_takes(t);
         }
         return;
     }
@@ -670,7 +707,7 @@ static int shell_waits(int pid) {
 // Output waiting in the pipe; never blocks.
 void term_tick(struct win *w) {
     struct term *t;
-    int n, k, got, prompt;
+    int n, k, got, prompt, edit;
     t = T(w);
     if (!t->bare && t->g) regrid(t, w);
     if (t->ended) return;
@@ -686,25 +723,30 @@ void term_tick(struct win *w) {
         if (n <= 0) break;
         got = got + n;
         tg_feed(t->g, iobuf, n);
-        // the shell's prompt ends "$ " (c4ix-sh -p) and is the last thing it writes
-        prompt = !t->bare && n >= 2 && iobuf[n - 2] == '$' && iobuf[n - 1] == ' ' && !shell_waits(t->pid);
+        // the shell's prompt ends "$ " (c4ix-sh -p) and is the last thing it
+        // writes -- or its line editor's ESC _ T e ESC \ is, right after it
+        // (sh.c's ed_raw; the grid has taken that already, apc)
+        edit = n >= 8 && iobuf[n - 6] == 27 && iobuf[n - 5] == '_' && iobuf[n - 4] == 'T' &&
+               iobuf[n - 3] == 'e' && iobuf[n - 2] == 27 && iobuf[n - 1] == 92;
+        k = edit ? n - 6 : n;
+        prompt = !t->bare && k >= 2 && iobuf[k - 2] == '$' && iobuf[k - 1] == ' ' && !shell_waits(t->pid);
         // The shell's prompt is back: whatever made this a canvas, or took
         // the keys, has ended. What was sent to it and not read -- a frame
         // ack, a key let go -- goes with it, as on a Ctrl-C: the shell
         // would read it next.
         if (t->gfx && prompt) { gfx_mode(t, 0); discard(t); }
-        if (prompt) { t->raw = 0; t->noecho = 0; t->npw = 0; }
-        // ... and time to type a waiting command
+        if (prompt) { t->raw = edit ? 3 : 0; t->noecho = 0; t->npw = 0; }
+        // ... and time to type a waiting command: to the shell's editor
+        // now, or once a tick has passed with no ESC _ T e (below)
         if (t->pending[0] && prompt) {
-            k = ui_len(t->pending);
-            tg_say(t->g, t->pending);
-            t->pending[k] = 10;
-            put(t, t->pending, k + 1);
-            tg_echo(t->g, 10);
-            t->pending[0] = 0;
+            if (edit) type_pending(t, 1);
+            else t->pend_at = 1;
         }
         n = uavail(t->out_r);
     }
+    // a prompt with no line editor after it: the command typed here
+    if (t->pend_at == 2 && t->pending[0]) type_pending(t, 0);
+    else if (t->pend_at == 1 && !got) t->pend_at = 2;
     if (n < 0) {
         // every writer is gone: the shell exited
         q_free(t);
@@ -761,7 +803,9 @@ static void paste(struct win *w, struct term *t) {
         c = s[k] & 255;
         if (c == 9) c = ' ';
         if (t->gfx) { if (c == 10) event(t, 'k', KEY_ENTER, 13, 0); else if (c >= 32 && c < 127) event(t, 'k', 0, c, 0); }
-        else if (t->raw) { tmp[0] = c == 10 ? 13 : c; if (c == 10 || (c >= 32 && c < 127)) put(t, tmp, 1); }
+        // (the shell's editor takes either for Enter; a line of it after the first
+        // may be read by the command the first runs, which wants it as typed in lines)
+        else if (t->raw) { tmp[0] = c == 10 && t->raw != 3 ? 13 : c; if (c == 10 || (c >= 32 && c < 127)) put(t, tmp, 1); }
         else if (t->noecho) pw_key(t, c == 10 ? KEY_ENTER : 0, c == 10 ? 0 : c, 0);
         else if (c == 10) { if ((c = tg_key(t->g, KEY_ENTER, 0, 0)) > 0) put(t, t->g->line, c); }
         else if (c >= 32 && c < 127) tg_key(t->g, 0, c, 0);
@@ -860,7 +904,11 @@ void term_key(struct win *w, int code, int ch, int mods) {
     tg_unselect(t->g);
     // a program's own window: Ctrl-C ends the program, and with it the window
     if (t->bare && (mods & M_CTRL) && (ch == 'c' || ch == 'C' || code == 'C')) { ukill(t->pid, SIGINT); return; }
-    if ((mods & M_CTRL) && (ch == 'c' || ch == 'C' || code == 'C') && !(t->raw == 2 && !t->gfx)) {
+    // At the shell's line editor Ctrl-C is a key, which drops the line; but
+    // a job it has just started may have taken the keys back (ESC _ T c)
+    // in what is not yet read.
+    if ((mods & M_CTRL) && (ch == 'c' || ch == 'C' || code == 'C') && t->raw == 3 && !t->gfx) { term_tick(w); if (t->ended) return; }
+    if ((mods & M_CTRL) && (ch == 'c' || ch == 'C' || code == 'C') && !(t->raw >= 2 && !t->gfx)) {
         // What the program wrote before the interrupt shows first, as a
         // tty's output queue would have it: drawn after the ^C, the last
         // frame of a full-screen program (top) would clear it away.
@@ -878,8 +926,10 @@ void term_key(struct win *w, int code, int ch, int mods) {
         if (uintr(t->pid) <= 0) put(t, "\n", 1);
         return;
     }
-    // raw keys: all of them the program's, Ctrl-L too; the screen, not the scrollback
-    if (t->raw && !t->gfx) { if (t->g->view) { t->g->view = 0; wk_redraw_all(); } raw_key(t, code, ch, mods); return; }
+    // raw keys: all of them the program's, Ctrl-L too; the screen, not the
+    // scrollback -- but for the shell's editor, which has no use for PgUp
+    // and PgDn: they still scroll
+    if (t->raw && !t->gfx && !(t->raw == 3 && !ch && (code == KEY_PGUP || code == KEY_PGDN))) { if (t->g->view) { t->g->view = 0; wk_redraw_all(); } raw_key(t, code, ch, mods); return; }
     // a line typed unseen: PgUp and PgDn still scroll
     if (t->noecho && !t->gfx && !(!ch && (code == KEY_PGUP || code == KEY_PGDN))) { pw_key(t, code, ch, mods); return; }
     if ((mods & M_CTRL) && (ch == 'l' || ch == 'L' || code == 'L')) { tg_clear_screen(t->g); return; }

@@ -35,7 +35,8 @@ function listImages(dir) {
 }
 
 // opts: images (dir), src (the tree the maps' paths are relative to),
-// skipGames (skip, saying so, an image whose map names games/), say (log)
+// skipGames (skip, saying so, an image whose map names games/), games
+// (import such an image; a private game's still skipped, saying so), say (log)
 export function buildTables(opts) {
   const say = opts.say || (() => {});
   const skipped = [];
@@ -43,7 +44,7 @@ export function buildTables(opts) {
   const imgs = [];
   for (const path of listImages(opts.images)) {
     if (PRIVATE.test(path)) {
-      if (!opts.skipGames) throw new Error(`${path}: a private game's image; refused`);
+      if (!opts.skipGames && !opts.games) throw new Error(`${path}: a private game's image; refused`);
       skip(path, 'a private game'); continue;
     }
     const bytes = readFileSync(join(opts.images, path));
@@ -52,7 +53,7 @@ export function buildTables(opts) {
     catch (e) { skip(path, `not read: ${e.message}`); continue; }
     if (!img.smap || !img.smap.files) { skip(path, 'no source map'); continue; }
     const g = img.smap.files.find(f => /^games\//.test(f.path));
-    if (g) {
+    if (g && !opts.games) {
       if (!opts.skipGames) throw new Error(`${path}: its map names ${g.path}; games are refused`);
       skip(path, `a game (its map names ${g.path})`); continue;
     }

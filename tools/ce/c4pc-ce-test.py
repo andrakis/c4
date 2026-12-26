@@ -34,13 +34,14 @@
 #      boot web archive, then with --root hd7p1 in its archive's args vm
 #      boot web disk hd0p1 and vm boot web archive (hd7p1 back), and vm
 #      boot web disk; vm up then boots it from its disk.
-#   2. The store to db: nc from VM 0 into db's /var/ce, tar x into
-#      /var/ce/db. db: ce on --roles db. web: ce on --roles api,web
+#   2. The store to db (build 1 the programs, build 2 a game): nc from VM 0
+#      into db's /var/ce, tar x into /var/ce/db. db: ce on --roles db. web: ce on --roles api,web
 #      --cedb db:7070 (db by its name on the switch).
 #   3. vm forward tcp 8080 web:80: from this host, the page and every
-#      request of the quick list, each answer the oracle's.
+#      request of the quick list of each build, each answer the oracle's.
 #   4. Both stopped and started again (vm stop, vm up): ce start from
-#      /etc/rc on each, and the answers again, the store still there.
+#      /etc/rc on each, and the answers again (a fifth of each build's),
+#      the store still there.
 import os, re, socket, subprocess, sys, threading, time, urllib.request
 
 OUT, STAGE, STORE, PORT = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
@@ -362,7 +363,7 @@ def main():
         t = time.time()
         pc.cmd('cat /mnt/s/store.tar | nc db 9000', 900)
         out = pc.gcmd('db', 'ce init ; tar x -C /var/ce/db /var/ce/s.tar > /dev/null ; rm /var/ce/s.tar ; cat /var/ce/db/MANIFEST', 900)
-        check(out is not None and 'build 1 snap/1' in out, f'db: the store from VM 0 (nc, tar x) in {time.time() - t:.0f} s: build 1', f'db: the store: {out!r}')
+        check(out is not None and 'build 1 snap/1' in out and 'build 2 snap/2' in out, f'db: the store from VM 0 (nc, tar x) in {time.time() - t:.0f} s: builds 1 and 2 (a game)', f'db: the store: {out!r}')
         out = pc.gcmd('db', 'ce on --roles db', 300)
         check(out is not None and 'cedb on port 7070 (roles db)' in out, 'db: ce on --roles db: cedb alone', f'db: ce on: {out!r}')
         out = pc.gcmd('web', 'ce on --roles api,web --cedb db:7070', 300)
@@ -373,7 +374,8 @@ def main():
         check(out is not None and 'forwarded to web port 80' in out, 'vm forward tcp 8080 web:80', f'vm forward: {out!r}')
         time.sleep(2)
         check(the_page(), 'the page at /ce/, from web through VM 0 and QEMU', f'/ce/: {get("/ce/")[:2]}')
-        apitest()
+        apitest()                   # build 2, the newest: the game
+        apitest('--build', '1')     # the programs
 
         # ---- 4. both stopped and started: ce from /etc/rc, the store kept ----
         for g in ('db', 'web'):
@@ -391,6 +393,7 @@ def main():
         check(st == 200, 'both started again: ce start from /etc/rc on each, /api/ping answers', f'after the restart: /api/ping {st}')
         check(the_page(), 'the page again', f'/ce/ after the restart: {get("/ce/")[:2]}')
         apitest('--every', '5')
+        apitest('--build', '1', '--every', '5')
     finally:
         pc.off()
 

@@ -82,20 +82,51 @@ and then each is skipped with a line:
 - an image whose map names a path under `games/`;
 - a private game's image (registered Blood and ROTT, by name).
 
+**`--games`** imports the games too, and build.txt says `games: yes`. A
+private game's image is still skipped, with a line, so a games folder can
+be given whole. `--games` and `--skip-games` together are refused.
+ce-check allows `games/` paths only in a build whose build.txt says
+`games: yes`. Nothing private is allowed in any build.
+
 No private game's data is ever stored.
+
+**`--label TEXT`** says what the build is, for people: build.txt's
+`label` line, which the page's build picker shows ("32-bit programs").
+It is 1 to 80 printable ASCII characters.
+
+**Laid out by source** (`tools/ce/ce-stage.mjs OUT DIR...`). An image's
+path in the store is its path below `--images`. ce-stage links (or
+copies) every image below each DIR to `OUT/GROUP/NAME`, so that the page's
+image picker shows a tree:
+- `games/X` if the image's map names a file under `games/X/`;
+- else `ports/X`, `third_party/X` or `src/X`, from its map's first file;
+- `lib` for a library (`.c4s`, `.c4l`);
+- `other` when the map names no file.
+
+The 32-bit programs and every game, as on the lasting hypervisor
+(2026-12-26). One build of all the games needed more than node's default
+heap and a 3 GB cap, so the games are two builds:
+
+```
+node tools/ce/ce-stage.mjs STAGE src/c4bb/images/disk src/c4bb/images/games
+# STAGE/games/* to G/ (c4ix-* names: C4IX's) and D/ (C4DOS's); the rest to P/
+node tools/ce/ce-import.mjs --images P --db DB --id 2 --label '32-bit programs'
+node tools/ce/ce-import.mjs --images G --db DB --id 3 --games --label "C4IX's games (32-bit)"
+node tools/ce/ce-import.mjs --images D --db DB --id 4 --games --label "C4DOS's games"
+```
 
 **Build ids** are given (`--id`) and never reused. A build already in
 `MANIFEST` is refused.
 
 **What `build.txt` records.** The tree's git commit and its time,
-`.img_g` and the word sizes. Nothing reads a clock, so the same images
+`.img_g` and the word sizes, and `label` and `games` when given. Nothing reads a clock, so the same images
 and tree always give the same bytes.
 
 ### In C4IX: ceimport
 
 ```
-ceimport --images DIR --db DB --id N [--src TREE] [--skip-games]
-         [--rev REV] [--made TIME] [--img-g FLAG] [-q]
+ceimport --images DIR --db DB --id N [--src TREE] [--skip-games | --games]
+         [--label TEXT] [--rev REV] [--made TIME] [--img-g FLAG] [-q]
 ceimport --gc --db DB
 ce import --images DIR --id N ...      (ceimport --db /var/ce/db ...)
 ```
@@ -103,7 +134,7 @@ ce import --images DIR --id N ...      (ceimport --db /var/ce/db ...)
 `/bin/ceimport` (`src/c4ix/ce/ceimport.c`, on the 64-bit disk) is the
 host importer in C. It reads, analyses and stores as `c4r.js` and
 `ce-tables.mjs` do, in the same order and with the same ids. Given the
-same images, sources, `--rev`, `--made` and `--img-g`, it writes the same
+same images, sources, flags, `--rev`, `--made` and `--img-g`, it writes the same
 files byte for byte. Only `build.txt`'s `source` line (the directory
 given) and `tool` line (`ceimport 1`) differ.
 - **`--src`** defaults to `/usr`, where the root archive keeps the repo's
@@ -568,11 +599,11 @@ stores them (`ce-write-ces1.mjs`; `ces1_write.c`).
 
 | test | tier | what |
 |---|---|---|
-| test-ce-import | full | 64-bit disk's programs imported twice, byte-identical; ce-check's rules and every image against c4r.js; games, private games and rewrites refused |
-| test-ce-importc | full | ceimport in 64-bit C4IX (c4pc-host64w, 256 MB): the 64-bit disk's programs and the sources the host's import read, on an ext2 hd0, imported by ceimport, and by the host importer here with the same `--rev`, `--made` and `--img-g`; the machine's snapshot, read back with debugfs, the host's file for file (`build.txt` but its source and tool lines), and its `MANIFEST`. In the machine: a build again refused, a game refused, a private game never stored, `--gc` removing a stray build directory, no `LOCK` left (`tools/ce/ce-importc-test.py`) |
+| test-ce-import | full | 64-bit disk's programs imported twice, byte-identical; ce-check's rules and every image against c4r.js; games, private games and rewrites refused; then `--games` (a 32-bit game and a private game's name): the game in, build.txt's `games: yes` and `--label`'s line, the private one skipped; ce-check passes it, and fails the same build without the games line; `--games` with `--skip-games` refused |
+| test-ce-importc | full | ceimport in 64-bit C4IX (c4pc-host64w, 256 MB): the 64-bit disk's programs and the sources the host's import read, on an ext2 hd0, imported by ceimport, and by the host importer here with the same `--rev`, `--made` and `--img-g`; the machine's snapshot, read back with debugfs, the host's file for file (`build.txt` but its source and tool lines), and its `MANIFEST`. In the machine: a build again refused, a game refused, a private game never stored, `--gc` removing a stray build directory, no `LOCK` left (`tools/ce/ce-importc-test.py`). Then `--games --label` with a game and a private game's name, here and in the machine: the private one skipped, the two snapshots file for file again; `--games` with `--skip-games` refused |
 | test-ce-db | full | `ce_ops.h` against the machine's opcodes. The store on an ext2 disk in 64-bit C4IX (c4pc-host64w), with cedb serving it. Every answer is compared with `tools/ce/ce-oracle.mjs`'s, which works it out from the store in JavaScript with c4r.js: every image's files and functions in every order; 2,000 functions decoded (`CE_ALL=1`: all) and the largest, and pages of listings; source, lines, offsets, references, names and counts; the requests that must fail. Then booted again: `cedb on`, the quick comparison, `cedb off`. In the first boot, `/bin/c4sp` also runs test-ce-lisp's probe against cedb, to the same `probe-ce.txt`. Then ceapi: about 450 requests (`tools/ce/ce-requests.mjs`'s quick list, as endpoints) by this host's c4sp through the forwarded port, every answer the oracle's; by `/bin/c4sp` in the machine, the same bytes (crc32); and timed there in the machine's cycles (`cycles`) |
 | test-c4ix-apidispatch | full | httpd in 64-bit C4IX with two upstreams, `tools/ce/ce1-echo.lisp` (a CE1 echo in c4sp) as a pipe child and on a TCP port, asked from this host (`tools/ce/apidispatch-test.py`): static files still served; pipe and TCP; one connection kept across both and a file; an upstream's type and a 200 KB answer; HEAD 405; 502 when the pipe's child ends, and a new child; 503 past `-Q 1`; 504 after 5 s, and a new child; 502 when the TCP upstream ends, and at once after; two fewer connections for two upstreams |
 | test-codeengine | full | M1's gate: the 64-bit disk's store on hd0, the machine booted from the root archive in 64-bit C4IX (c4pc-host64w), asked from this host (`tools/ce/codeengine-test.py`). `ce on --disk hd0` and `/etc/rc`'s line; the page's files through `/var/www/ce`; every request of `tools/ce/ce-requests.mjs`'s quick list as an endpoint through httpd, each answer the oracle's (`ce-apitest.mjs http`); the machine's memory after 500 and after 3,000 requests, under 1 MB more; `hload` 8 at once from 4 threads on a list and a function, and a sample again. `/etc/rc` made longer than 4 KB first, and every other line of it still there after `ce on` and `ce off`. Build 2 (the 32-bit disk's programs, none a private game's, and the sources the host's import of them read, staged on hd0) imported in the machine with `ce import`, build 1's files the same CRCs before and after; the oracle has build 2 as the host imported it. The quick list asked of build 2 and a third of it of build 1 (`--build 1`). The machine has 256 MB. Booted again: `ce start` from `/etc/rc`, a sample of each build; `ce off` and nothing on port 80 |
-| test-c4pc-ce | full | The code engine on c4pc's hypervisor, in QEMU with KVM: c4pcw64.elf `--hv` (VM 0 the 64-bit C4IX, driven over COM1), its hd1 the 64-bit kernel and disk and a store of a dozen programs (the oracle's). `vm create` on it: 64-bit unless `bits=` says, `bits=32` refused; C4KE and C4DOS of 64-bit words made and up, hello run at C4KE's shell and mandel at C4DOS's prompt. Two guests, db and web, made with `vm create ... bits=64` (each boots saying "64-bit words"), `c4si -a` in each (base and ce, ce on at boot) and booted from their disks; the store sent to db with nc; db `ce on --roles db`, web `--roles api,web --cedb db:7070`; `vm forward tcp 8080 web:80`, and from this host the page and every request of the quick list, each answer the oracle's. Both stopped and started again: ce from `/etc/rc`, the answers again (`tools/ce/c4pc-ce-test.py`) |
+| test-c4pc-ce | full | The code engine on c4pc's hypervisor, in QEMU with KVM: c4pcw64.elf `--hv` (VM 0 the 64-bit C4IX, driven over COM1), its hd1 the 64-bit kernel and disk and a store of a dozen programs (the oracle's). `vm create` on it: 64-bit unless `bits=` says, `bits=32` refused; C4KE and C4DOS of 64-bit words made and up, hello run at C4KE's shell and mandel at C4DOS's prompt. Two guests, db and web, made with `vm create ... bits=64` (each boots saying "64-bit words"), `c4si -a` in each (base and ce, ce on at boot) and booted from their disks; the store sent to db with nc; db `ce on --roles db`, web `--roles api,web --cedb db:7070`; `vm forward tcp 8080 web:80`, and from this host the page and every request of the quick list of each build (build 2 a game of the 32-bit disk's, imported with `--games`), each answer the oracle's. Both stopped and started again: ce from `/etc/rc`, the answers again (`tools/ce/c4pc-ce-test.py`) |
 | test-ce-hostnet | full | Two 64-bit machines (c4pc-host64w) on UDP cables to a learning switch in the test, whose third port is a QEMU with no machine (`-M none`) for its user network (QEMU's hub alone gives slirp every frame, and slirp reset web's connections to db): db (`ce on --disk hd0 --roles db`, cedb alone) and web (`ce on --roles api,web --cedb vm2:7070`). From this host through web: the page, and a third of the quick list, each answer the oracle's. db's cedb stopped: `/api/` answers 502 and the page 200. Started again: answers again, a sample compared. `ce off` on both (`tools/ce/ce-hostnet-test.py`) |
 | test-ce-lisp | quick | `tools/ce/probe-ce.lisp` with the native c4sp, talking CE1 to `tools/ce/fake-cedb.mjs`, prints `probe-ce.txt` exactly: every escape, `io:`, `net:` and `json:`. Its written form (`c4sp -p`) is a fixed point and runs the same. ceapi's routes: each request of `tools/ce/api-cases.txt` to `fake-cedb.mjs --echo`, the request it made of cedb or the status it answered itself, and 502 with no cedb (`tools/ce/ce-apitest.mjs`). The page: its HTML from answers shaped as cedb's, every kind of operand, a listing in pages, source and references, and ce.js against ce-lib.js and index.html (`tools/ce/ce-page.mjs`) |

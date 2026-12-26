@@ -1,6 +1,6 @@
 // bareu.c -- the rest of libc4ix that a program linked with libc and
 // bare.c needs, with no C4IX under it: varargs, and the few libc4ix calls
-// libarc's archive.c makes (ualloc, uprintf, ufprintf), over libc's own.
+// libarc's archive.c makes (ualloc, ustrlen, uprintf, ufprintf), over libc's own.
 // Compiled with -fno-builtin, as libc is, so malloc here is libc's, and
 // what ualloc gives, libc's free takes back.
 
@@ -54,6 +54,7 @@ int *__c4ix_vawide(int **ap) {
 
 // ---- what archive.c asks of libc4ix ----
 int *ualloc(int bytes) { return (int *)malloc(bytes); }
+int ustrlen(char *s) { return (int)strlen(s); }
 
 int uprintf(char *fmt, ...) {
     va_list ap;

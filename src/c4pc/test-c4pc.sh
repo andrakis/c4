@@ -310,6 +310,9 @@ bash src/c4pc/test-c4ix-fd.sh || fail=1
 # Accept with no fd free: the connection kept, not reset; httpd out of
 # fds under hload (test-c4ix-acceptfd.sh): 32 and 64 bits
 bash src/c4pc/test-c4ix-acceptfd.sh || fail=1
+# A pty session's output whole at its end, through Dropbear (test-ptytail.sh):
+# 32 and 64 bits
+bash src/c4pc/test-ptytail.sh || fail=1
 # What a program may not hand the kernel (test-c4ix-bound.sh): 32 and 64 bits
 bash src/c4pc/test-c4ix-bound.sh || fail=1
 # mmap (test-c4ix-mmap.sh): 32 and 64 bits, without the MMU and with it

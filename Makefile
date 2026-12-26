@@ -4833,6 +4833,13 @@ PHONY += test-c4ix-fd
 test-c4ix-acceptfd: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-c4ix-acceptfd.sh
 PHONY += test-c4ix-acceptfd
+# a pty session's output whole at its end (test-ptytail.sh, which test-c4pc
+# runs too; Dropbear's patch 0009-c4ix-pty-dup): ssh -tt to Dropbear in C4IX
+# on c4pc-host, the command's end, an EOF at once and one partway through,
+# each with every byte and TAIL-MARK last. 32 and 64 bits
+test-ptytail: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-ptytail.sh
+PHONY += test-ptytail
 # the kernel's boundary (test-c4ix-bound.sh, which test-c4pc runs too;
 # docs/c4ix-users.md): pointers, lengths, formats, programs, frames and
 # tasks that are not the caller's, each given to the kernel and refused;

@@ -146,6 +146,9 @@ static int u_line = 1;
 static int u_nextline;     // the line the next sh_unit's text begins at, 0: the command's
 static int cur_o;
 static int sh_synerr;      // a syntax error was said
+// PS1 PS2 set by the person (or the environment): the prompts are theirs
+// from then on (sh_prompt); ps_def while the shell sets its own defaults
+static int ps1_user, ps2_user, ps_def;
 static int sa_c;           // sh -c (sh_args_parse)
 
 // ---- small things ----
@@ -786,6 +789,7 @@ static int sh_setvar(char *name, int n, char *value) {
         return 1;
     }
     if (n == 4 && name[0] == 'P' && name[1] == 'A' && name[2] == 'T' && name[3] == 'H') hs_clear();
+    if (n == 3 && name[0] == 'P' && name[1] == 'S' && !ps_def) { if (name[2] == '1') ps1_user = 1; if (name[2] == '2') ps2_user = 1; }
     if (!(s = (char *)ualloc(n + ustrlen(value) + 2))) { ufprintf(STDERR, "sh: no memory for a variable\n"); return 1; }
     i = 0;
     while (i < n) { s[i] = name[i]; ++i; }
@@ -910,6 +914,30 @@ static void sh_args_parse(int argc, char **argv) {
     sa_k = k;
 }
 
+// The files a shell reads first (plan-shell M7, D7): a login shell (its
+// name begins with -) /etc/profile and then $HOME/.profile; an interactive
+// one the file $ENV names (its parameters expanded), as POSIX's. A script
+// and sh -c read nothing, so they start as fast as before.
+static int bi_dot(char **argv, int argc);
+static void sh_source(char *path) {
+    char *av[3];
+    int st[4];
+    if (!path || !*path || ustat(path, st) < 0 || st[0] != 2) return;
+    av[0] = "."; av[1] = path; av[2] = 0;
+    bi_dot(av, 2);
+}
+static void sh_startfiles(int argc, char **argv) {
+    char p[PATHW], *h, *e, *r;
+    if (argv[0][0] == '-') {
+        sh_source("/etc/profile");
+        if ((h = v_get("HOME", 4)) && upathjoin(p, PATHW, h, ".profile") >= 0) sh_source(p);
+    }
+    if (interactive && (e = v_get("ENV", 3)) && *e && x_init() == 0 && (r = x_str(e, e + ustrlen(e), XF_INQ))) {
+        sh_source(r);
+        free(r);
+    }
+}
+
 // The variables a POSIX shell sets itself: IFS, and the prompts' PS1 PS2
 // PS4 where not given (the prompt shown is still the shell's own,
 // c4ix@NAME:DIR$, whatever PS1 says); PPID when first asked for (sh_ppid),
@@ -926,8 +954,10 @@ static void sh_ppid() {
 }
 static void sh_defaults() {
     if (v_find("IFS", 3) < 0) sh_setvar("IFS", 3, ifs_def);
-    if (v_find("PS1", 3) < 0) sh_setvar("PS1", 3, ugeteuid() == 0 ? "# " : "$ ");
+    ps_def = 1;
+    if (v_find("PS1", 3) < 0) sh_setvar("PS1", 3, "$ ");
     if (v_find("PS2", 3) < 0) sh_setvar("PS2", 3, "> ");
+    ps_def = 0;
     if (v_find("PS4", 3) < 0) sh_setvar("PS4", 3, "+ ");
 }
 
@@ -6417,12 +6447,29 @@ static void sh_promptcmd() {
 }
 
 static int sh_euid = 0 - 1;   // whose shell this is
+// $PS1 (or PS2), its parameters expanded, into pr_text: 0, or -1 for none
+static int ps_expand(char *name) {
+    char *v, *r;
+    int n;
+    if (!(v = v_get(name, 3))) return 0 - 1;
+    n = ustrlen(v);
+    if (x_init() < 0 || !(r = x_str(v, v + n, XF_INQ))) return 0 - 1;
+    n = 0;
+    while (r[n] && n < 255) { pr_text[n] = r[n]; ++n; }
+    pr_text[n] = 0;
+    free(r);
+    return 0;
+}
+
 static void sh_prompt() {
     char cwd[128], host[68];
     char *p;
     if (!interactive) return;
     sh_promptcmd();
     if (sh_exiting) return;
+    // the person's own PS1 (since plan-shell M7), as POSIX's shell: its
+    // parameters expanded, printed as it is
+    if (ps1_user && ps_expand("PS1") == 0) { uprintf(inline_prompt ? "%s" : "%s\n", pr_text); return; }
     if (ugethostname(host, 68) < 0) ustrcpy(host, "c4ix");
     // its user's name, where that is not root (plan-users.md U4). (Not
     // asked on native c4m, which has no users: x5-c4m.txt counts the calls)
@@ -7087,7 +7134,10 @@ static void sh_loop() {
             u_nextline = first;
             st = sh_unit(rb, n, U_PROG, 0);
             if (st != SH_MORE) { n = 0; break; }
-            if (interactive) { ustrcpy(pr_text, "> "); uprintf(inline_prompt ? "%s" : ">\n", pr_text); }
+            if (interactive) {
+                if (ps2_user && ps_expand("PS2") == 0) uprintf(inline_prompt ? "%s" : "%s\n", pr_text);
+                else { ustrcpy(pr_text, "> "); uprintf(inline_prompt ? "%s" : ">\n", pr_text); }
+            }
         }
         if (r == 0 - 2) continue;
         if (sh_toolong) {
@@ -7218,6 +7268,7 @@ int main(int argc, char **argv) {
         interactive = sa_i;
         if (sa_k + 1 < argc) sh_zero = argv[sa_k + 1];
         if (sa_k + 2 < argc) { sh_pos = argv + sa_k + 2; sh_npos = argc - sa_k - 2; }
+        if (interactive) sh_startfiles(argc, argv);
         sh_text(argv[sa_k], "-c");
         i = sh_exittrap(sh_exiting ? sh_status : sh_last);
         tmp_reap();
@@ -7268,6 +7319,7 @@ int main(int argc, char **argv) {
         sh_text(sa_run[i], "--run");
         ++i;
     }
+    sh_startfiles(argc, argv);
     sh_desktop_login();
     sh_loop();
     // a script that ends without exit: the last command's status

@@ -2437,8 +2437,8 @@ on CMD's stdin; and a `case` inside `$(...)` needs no `(` before its
 patterns (`$(case x in a) ...;; esac)`).
 
 **Not there:** `fc`, job control (`fg`, `bg`, `%`-forms besides `kill`'s
-and `wait`'s), `[[ ]]`, `(( ))`, arrays, `${!NAME}`, `${NAME^^}`, `;&`, a
-prompt from `PS1`, floats in `printf`.
+and `wait`'s), `[[ ]]`, `(( ))`, arrays, `${!NAME}`, `${NAME^^}`, `;&`, floats in
+`printf`.
 
 **Sizes** (2026-12-26, plan-shell M4): what `$(...)` prints and a
 command's words grow as they need (the pool and the names a wildcard
@@ -2461,9 +2461,15 @@ did, 80 ms at the page's 200 MHz.
 **Variables the shell sets** (M4): `LINENO`, the line of the script the
 command is on (a function's lines counted where it was defined, `-c`'s
 and `.`'s from 1); `PPID`, looked up when first asked for; `OPTIND` 1;
-`IFS` space, tab and newline; `PS1` (`$ `, `# ` for root), `PS2` (`> `)
-and `PS4` (`+ `) where not given. The prompt shown is still the shell's
-own (`c4ix@NAME:DIR$`), whatever `PS1` says.
+`IFS` space, tab and newline; `PS1` (`$ `), `PS2` (`> `) and `PS4` (`+ `)
+where not given. The prompt is the shell's own (`c4ix@NAME:DIR$`) until
+`PS1` is set, by the person or the environment: then it is `PS1` with its
+parameters expanded (M7), and `PS2` likewise for a line that goes on.
+
+**Startup files** (M7, plan-shell D7): a login shell (its name begins
+with `-`) reads `/etc/profile`, then `$HOME/.profile`; an interactive shell
+(`sh -i -c` too) the file `$ENV` names, its parameters expanded. A script
+and `sh -c` read none.
 
 **The tests:** `make test-c4ix-sh`, part of `make test-c4ix`, runs
 `src/c4ix/tests/shquote.sh` and `shlang.sh` through C4IX's `sh` on c4m and

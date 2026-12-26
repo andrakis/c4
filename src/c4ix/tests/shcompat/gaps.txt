@@ -1,3 +1,2 @@
 # test-c4ix-shcompat's known gaps: NAME [32|64] MILESTONE (plan-shell.md)
 # A milestone takes its cases off as it mends them.
-startup_env M7

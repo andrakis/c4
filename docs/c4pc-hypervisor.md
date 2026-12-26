@@ -341,8 +341,8 @@ guests have a kind, and a Linux one has no machine of its own.
   copies `/boot/or1k` to `/vm/images/or1k` too; vm up then gives the
   hypervisor that copy's extents (`C_OR1KMAP`), and the machine starts with
   no CD in the drive.
-- **Its console** is UART 0: `vm send`, `vm log`, the "vm1 NAME: ..." lines
-  on the serial line, and its text screen in Machines.
+- **Its console** is UART 0: `vm send`, `vm log` and `vm log NAME`, the
+  "vm1 NAME: ..." lines on the serial line, and its text screen in Machines.
 - **Its display** is jor1k's framebuffer (OpenCores' ocfb, 640x400, 16 bits)
   and keyboard. Machines shows the framebuffer once Linux has drawn on it
   (X and SDL programs; the kernel has no framebuffer console), its text
@@ -394,6 +394,7 @@ vm attach one             # its screen: Install C4IX onto its hd0, then shut it 
                           # vm.cfg: boot -, args --root hd0p1 --desktop --no-top, autostart yes
 vm up one                 # from its own disk now; and at every boot by vmd
 vm log                    # c4pc's log: its own lines, and the guests' consoles
+vm log one                # one's console alone, its last 16 KB as the hypervisor keeps it (what it printed)
 vm send one ls /          # a line typed at its console; its output is the serial line's
 vm ssh one on -s          # its SSH server on, keys only, this machine's keys given it (docs/c4ix-ssh.md, S4)
 vm stop one               # SIGTERM: it shuts down (-f: at once); vm delete one

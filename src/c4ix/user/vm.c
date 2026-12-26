@@ -105,7 +105,10 @@
 //   vm up NAME                         make and start the machine /vm/NAME/vm.cfg
 //                                      says; `vmd` (or vm autostart) every one
 //                                      whose vm.cfg says "autostart yes"
-//   vm log                             c4pc's log: what it and the guests said
+//   vm log [NAME]                      c4pc's log: what it and the guests said;
+//                                      with NAME, that machine's console alone,
+//                                      as the hypervisor keeps it (its last
+//                                      16 KB: what it printed, nothing typed)
 //   vm ssh NAME on [-s] | off | key | add
 //                                      NAME's SSH server (its sshd, typed at its
 //                                      console, the answer read back from it):
@@ -1333,8 +1336,10 @@ static int create(char *name, int mb, int dmb, char *system, int cpus, int autos
     upathjoin(path_buf, 256, dir, "vm.cfg");
     if ((fd = uopen(path_buf, O_WR + O_CREATE + O_TRUNCATE)) < 0) { ufprintf(STDERR, "vm: cannot write %s\n", path_buf); create_undo(dir); return 1; }
     ufprintf(fd, "# %s: %s. vm up %s starts it (docs/c4pc-hypervisor.md)\n", name, label, name);
+    // what c4si -a writes here after: the root, and the system's own args
+    // (c4ix's --desktop --no-top; c4ix-text has none)
     if (dmb > 0 && s < 2)
-        ufprintf(fd, "# c4si, in it, puts C4IX on hd0; then boot -, args --root hd0p1 --desktop --no-top\n");
+        ufprintf(fd, "# c4si, in it, puts C4IX on hd0; then boot -, args --root hd0p1%s%s\n", sys_args[s][0] ? " " : "", sys_args[s]);
     if (host_images() || s == SYS_OR1K) ufprintf(fd, "system %s\nkernel host:%s\nboot host:%s\nmb %d\nmmu yes\n", sys_name[s], sys_hostk[s], sys_hostb[s], mb);
     else ufprintf(fd, "system %s\nkernel /vm/images/%s\nboot /vm/images/%s\nmb %d\nmmu yes\n", sys_name[s], kern, boot, mb);
     if (dmb > 0) ufprintf(fd, "disk %s\n", disk);
@@ -1349,11 +1354,21 @@ static int create(char *name, int mb, int dmb, char *system, int cpus, int autos
     return 0;
 }
 
-// c4pc's log, as much of it as it keeps
-static int show_log() {
+// c4pc's log, as much of it as it keeps; or machine NAME's console, its
+// last bytes as the hypervisor keeps them for vm ssh and Machines (C_LOG,
+// A2 = ID + 1; 0 or control: VM 0's own), ended with a newline if it is not
+static int show_log(char *name) {
     char *b;
-    int n;
+    int n, id;
     if (!(b = (char *)ualloc(LOGW + 1))) return 1;
+    if (name) {
+        if ((id = find(name)) < 0) { ufprintf(STDERR, "vm: no machine %s (vm list lists them)\n", name); return 1; }
+        n = hv(C_LOG, (int)b, LOGW + 1, id + 1, 0);
+        if (n < 0) { ufprintf(STDERR, "vm: no console kept for %s (none at that id, or an older c4pc)\n", name); return 1; }
+        write(STDOUT, b, n);
+        if (n > 0 && b[n - 1] != 10) write(STDOUT, "\n", 1);
+        return 0;
+    }
     n = hv(C_LOG, (int)b, LOGW + 1, 0, 0);
     if (n < 0) { ufprintf(STDERR, "vm: no log (an older c4pc?)\n"); return 1; }
     write(STDOUT, b, n);
@@ -1756,7 +1771,7 @@ static int usage_to(int fd) {
     ufprintf(fd, "          net [ID nat|none|NETWORK | ID lan [A.B.C.D/N[,GW[,DNS]]]] |\n");
     ufprintf(fd, "          network [add NAME A.B.C.D/N [outside|hostonly] | set NAME [A.B.C.D/N] [outside|hostonly] | del NAME] |\n");
     ufprintf(fd, "          mkdisk FILE MB | create NAME MB [DISK_MB] [c4ix|c4ix-text|c4ke|c4dos|ISO] [cpus=N] [swap=MB] [net=NET] [bits=32|64] [autostart] [--full] |\n");
-    ufprintf(fd, "          images | mkswap NAME MB | up NAME | autostart | log |\n");
+    ufprintf(fd, "          images | mkswap NAME MB | up NAME | autostart | log [NAME] |\n");
     ufprintf(fd, "          ssh NAME on [-s] | ssh NAME off | ssh NAME key | ssh NAME add | ssh NAME]\n");
     return 2;
 }
@@ -2431,7 +2446,7 @@ int main(int argc, char **argv) {
     }
     if (!ustrcmp(cmd, "detach")) { hv(C_DETACH, 0, 0, 0, 0); return 0; }
     if (!ustrcmp(cmd, "autostart")) return autostart();
-    if (!ustrcmp(cmd, "log")) return show_log();
+    if (!ustrcmp(cmd, "log")) return argc == 2 ? show_log(0) : argc == 3 ? show_log(argv[2]) : usage();
     if (!ustrcmp(cmd, "up")) return argc == 3 ? up(argv[2]) : usage();
     if (!ustrcmp(cmd, "new")) {
         if (argc < 6) return usage();

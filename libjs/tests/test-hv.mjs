@@ -2,8 +2,10 @@
 // "In the browser"), under node: cli.js --hv runs C4IX as VM 0 with the PC
 // disk (pcdisk.js) in a scratch directory, and this types at it, a line at
 // a time, waiting for what each should say: vm pcdisk makes /vm on hd0;
-// vm create writes the host's systems; vm up starts a guest on a thread of
-// its own; vm send types at it and its console comes back in the log; a
+// vm create writes the host's systems (its vm.cfg's comment a text
+// system's); vm up starts a guest on a thread of its own; vm send types at
+// it and its console comes back in the log, and vm log NAME prints that
+// console alone (vm log nosuch: no machine); a
 // file written on its disk is there after a restart; a second guest, and
 // pings between them, to VM 0 and to the router; vm list (VM 0 first,
 // both guests' state, word, MB, disk, network and autostart), and later vm
@@ -75,6 +77,8 @@ try {
   ok(await step('vm create t 64 32 c4ix-text', /made: C4IX, its text console/, 120000) && /\/vm\/t\/disk0\.img: 32 MB, sparse/.test(text),
     'vm create t: a text guest, a 32 MB disk, sparse (C_SPARSE: VM 0 makes its pieces as it writes)');
   ok(await step('cat /vm/t/vm.cfg', /kernel host:c4ix\s+boot host:c4ix/, 20000), "vm.cfg names the host's systems");
+  ok(/# c4si, in it, puts C4IX on hd0; then boot -, args --root hd0p1\r?\n/.test(text.slice(text.lastIndexOf('cat /vm/t/vm.cfg'))),
+    "... its comment a text system's: after c4si, args --root hd0p1 (no --desktop --no-top)");
   ok(await step('vm up t', /vm 1: t up, 64 MB, hd0 \/vm\/t\/disk0\.img/, 120000), 'vm up t: made and started');
   ok(await step(null, /vm1 t: .*c4ix-sh/, 180000), `t booted: its console in c4pc's log (${at()})`);
   await settle(1, 't');
@@ -94,6 +98,11 @@ try {
       `... mkfs and a directory on it: ${m ? m[1] : '?'} MB of its 32 on VM 0's disk, the rest holes`);
   }
   ok(await step('vm send t echo hello-from-t', /vm1 t: .*hello-from-t/, 30000), 'vm send: typed at it, its answer in the log');
+  // vm log NAME: t's console alone, as the hypervisor keeps it -- its lines
+  // without c4pc's "vm1 t: " before them
+  await settle(1, 't');
+  ok(await step('vm log t', /^(?!vm\d+ )[^\n]*hello-from-t/m, 20000), "vm log t: t's console alone, hello-from-t in it with no \"vm1 t: \"");
+  ok(await step('vm log nosuch', /vm: no machine nosuch/, 20000), 'vm log nosuch: no machine');
   // keys typed at its screen as Machines' view types them (INPUT): at a text guest, its console's
   ok(await step('vm keys t echo keys-from-view', /vm1 t: .*keys-from-view/, 30000), 'vm keys: INPUT keys at its text screen, its answer in the log');
   ok(await step('vm stop t', /vm1 t halted, status 0/, 120000), 'vm stop: it shut down (SIGTERM)');

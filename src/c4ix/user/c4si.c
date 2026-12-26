@@ -398,6 +398,7 @@ static int ncomp, cbase = 0 - 1;
 static char *c_name[MAXC], *c_group[MAXC], *c_summary[MAXC], *c_required[MAXC], *c_default[MAXC];
 static char *c_depends[MAXC], *c_service[MAXC], *c_paths[MAXC], *c_package[MAXC], *c_hidden[MAXC];
 static int c_sel[MAXC], c_kb[MAXC], c_files[MAXC], c_svc[MAXC];
+static int c_nopkg[MAXC];               // hidden by use_packages: the source has not its package
 static int napp;
 static char *app_line[MAXAPP];
 static int app_comp[MAXAPP];
@@ -656,8 +657,18 @@ static int read_answers(char *path) {
     }
     return 0;
 }
+// C, asked for, is left out: the source has not its package (use_packages).
+// A line to say so -- @warn for a front end; on stderr where none reads it,
+// but not in a dry run, whose "c4si: " lines setup and the desktop's
+// installer take for its refusal
+static void left_out(int c) {
+    if (progress) uprintf("@warn %s: %s is not among the packages here, so it is left out\n", c_name[c], c_package[c]);
+    else if (!dry) ufprintf(STDERR, "c4si: %s: %s is not among the packages here, so it is left out\n", c_name[c], c_package[c]);
+}
 // the components chosen: LIST's ("all": every one), base's and those
-// required, and what each depends on. 0, or 1 with a name not known
+// required, and what each depends on. 0, or 1 with a name not known. One
+// the source has no package for (c_nopkg) is left out, not refused: an
+// upgrade's install.conf may name it from a source that had it
 static int choose(char *list) {
     char *p, nm[NAMEW];
     int c, k, more;
@@ -671,7 +682,8 @@ static int choose(char *list) {
         nm[k] = 0;
         p = p + k;
         if (!k) continue;
-        if ((c = comp_of(nm)) < 0 || is_yes(c_hidden[c])) { ustrcpy(line, "no such component: "); ustrcat(line, nm); return fail(line); }
+        if ((c = comp_of(nm)) >= 0 && c_nopkg[c]) { left_out(c); continue; }
+        if (c < 0 || is_yes(c_hidden[c])) { ustrcpy(line, "no such component: "); ustrcat(line, nm); return fail(line); }
         c_sel[c] = 1;
     }
     // what they depend on, until nothing more is added
@@ -686,7 +698,7 @@ static int choose(char *list) {
                     while (*p == ' ') ++p;
                     k = 0; while (p[k] && p[k] != ' ' && k < NAMEW - 1) { nm[k] = p[k]; ++k; }
                     nm[k] = 0; p = p + k;
-                    if (k && (k = comp_of(nm)) >= 0 && !c_sel[k]) { c_sel[k] = 1; more = 1; }
+                    if (k && (k = comp_of(nm)) >= 0 && !c_sel[k] && !c_nopkg[k]) { c_sel[k] = 1; more = 1; }
                 }
             }
             ++c;
@@ -1239,8 +1251,8 @@ static int net_check() {
 // repository) 1 and net_why where it cannot be used. A component that is
 // not required, whose package the source has not (make: pkgs/make.txt
 // publish: no, so neither the CD nor the public repository has make-32),
-// is left out -- not offered, not installed, one line on stderr -- and
-// the rest still goes in from the packages. Before 2026-12-27 it made a
+// is left out -- not offered, not installed; where it was asked for,
+// left_out says so -- and the rest still goes in from the packages. Before 2026-12-27 it made a
 // CD install copy the whole system instead (records of base alone, at
 // version 0, none of the kernel: pkg upgrade then had no kernel-32 to
 // upgrade) and a repository unusable
@@ -1253,8 +1265,8 @@ static int use_packages() {
     c = 0;
     while (c < ncomp) {
         if (!is_yes(c_hidden[c]) && c_package[c][0] && pkg_of(c_package[c]) < 0 && c != cbase && !is_yes(c_required[c])) {
-            ufprintf(STDERR, "c4si: %s: %s is not among the packages here, so it is left out\n", c_name[c], c_package[c]);
-            c_hidden[c] = "yes"; c_sel[c] = 0;
+            if (c_sel[c]) left_out(c);
+            c_hidden[c] = "yes"; c_sel[c] = 0; c_nopkg[c] = 1;
         }
         if (!is_yes(c_hidden[c]) && (!c_package[c][0] || pkg_of(c_package[c]) < 0)) {
             if (a_src == SRC_CD) return 0;

@@ -235,9 +235,13 @@ answers:
 | (none); in a guest, This system, copied | `copy` | no packages: every file copied from the running system (`c4si --copy`; a hypervisor guest with no CD, unless it chose the repository) |
 
 A component the packages there have none of is left out: it is not
-offered and not installed, and c4si says so on stderr (`c4si: make:
-make-32 is not among the packages here, so it is left out`), the rest
-coming from the packages as ever. `make` is one: its package is not
+offered and not installed, the rest coming from the packages as ever.
+Where it was asked for (`components=all`, or an upgrade's
+`/etc/install.conf` naming it) c4si says so, as an `@warn` line with
+`--progress` and otherwise on stderr (`c4si: make: make-32 is not among
+the packages here, so it is left out`); a dry run says nothing, since
+setup and the desktop's installer take a `c4si:` line there for a
+refusal. `make` is one: its package is not
 published (`pkgs/make.txt`), so neither the CD nor the public repository
 has it. Only base, and a component the list says is required, stop the
 install where they have no package: from the CD it is then copied, from

@@ -12,14 +12,17 @@
 # - grep, head, tail, sed, sort, awk, uniq, cut, tr, xargs, find -exec,
 #   env, expr, basename, dirname, cmp, diff, od, mktemp, tee, rmdir, comm,
 #   printf, sleep, stat, readlink, realpath, mv, flock and pidof run, with
-#   the MMU and without it: none of these fork.
+#   the MMU and without it: none of these fork;
+# - the re-vendored Busybox's (2026-12-27): seq; timeout ending what runs
+#   too long (143) and not what does not; uptime; clear's escapes; less and
+#   more copying where stdout is a pipe; reset doing nothing there.
 set -u
 IMAGES=${UB_IMAGES:-src/c4bb/images}
 D64=${UB_D64:-.c4pc/disk64}
 W=.c4pc/usrbin
 fail=0
 rm -rf $W && mkdir -p $W
-U="chgrp chown cryptpw flock ftpget ftpput grep head mv pgrep pidof pkill readlink realpath rm stat tail telnet wget"
+U="chgrp chown cryptpw flock ftpget ftpput grep head mv pgrep pidof pkill readlink realpath rm stat tail telnet wget timeout seq less uptime reset clear more"
 M="ar awk basename cmp comm cut diff dirname egrep env expr fgrep find mktemp od printf rmdir sed sleep sort tee tr uniq xargs"
 {
   echo 'echo "== t"'
@@ -36,13 +39,22 @@ M="ar awk basename cmp comm cut diff dirname egrep env expr fgrep find mktemp od
   echo 'comm -12 f g | head -1; /usr/bin/printf "%05d\n" 42; sleep 1 && echo slept'
   echo 'stat -c %s f; ln -s f l; readlink l; realpath l; /usr/bin/mv g h; ls h'
   echo 'flock /tmp/lk echo flocked; pidof nonesuch || echo pidof none'
+  # the re-vendored Busybox's (2026-12-27): with no terminal on stdout
+  # (a pipe: the console is one), less and more copy, as cat does, and
+  # reset does nothing
+  echo 'seq 3 | tr "\n" ,; echo; seq -s - 2 4'
+  echo 'timeout 1 sleep 5; echo "timeout rc $?"; timeout 5 true && echo "in time"'
+  echo 'uptime | grep -c "load average"'
+  echo 'clear | od -c | head -1'
+  echo 'printf "l1\nl2\n" | less | cat; printf "m1\n" | more | cat; reset | od -c | head -1; echo "reset rc $?"'
   echo 'echo "== end"'
   echo 'exit'
 } > $W/in.txt
 printf '%s\n' "PATH=/bin:/usr/bin:/usr/games/bin" "names checked" "a 1" "b 2" "c 3" "B 2" "6" "c,b,a," \
   "xargs a b" "found /tmp/f" "env 1" "42" "b" "/a" "cmp same" "+x" \
   "0000000   b       2  \\n   a       1  \\n   c       3  \\n   x  \\n" \
-  "mk /tmp/tmp" "hi" "rmdir ok" "b 2" "00042" "slept" "12" "f" "/tmp/f" "h" "flocked" "pidof none" > $W/want.txt
+  "mk /tmp/tmp" "hi" "rmdir ok" "b 2" "00042" "slept" "12" "f" "/tmp/f" "h" "flocked" "pidof none" \
+  "1,2,3," "2-3-4" "timeout rc 143" "in time" "1" "0000000 033   [   H 033   [   J" "l1" "l2" "m1" "reset rc 0" > $W/want.txt
 
 run () {   # run BITS MMU: the session, then its lines against what they must be
   local bits=$1 mmu=$2 o=$W/out$1$2.txt g=$W/got$1$2.txt n how

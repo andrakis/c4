@@ -769,6 +769,8 @@ cp src/c4ix/include/window.h $DISK/c4ix-window.h
 # configure's config.guess and config.sub (/usr/share/misc: c4configure)
 cp src/c4ix/misc/config.guess $DISK/c4ix-config.guess
 cp src/c4ix/misc/config.sub $DISK/c4ix-config.sub
+# /usr/bin/more: Busybox's less (c4ix.vfs.txt)
+cp src/c4ix/misc/more $DISK/c4ix-more
 for f in README.txt hello.c bounce.c mouselock.c; do cp src/c4ix/examples/$f $DISK/c4ix-examples-$f; done
 # c4th, the Forth that compiles images to stdout (the C4IX shell's
 # redirection is its file write), with the sources it reads.

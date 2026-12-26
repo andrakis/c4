@@ -25,6 +25,7 @@
 #include <pty.h>
 #include <utime.h>
 #include <sys/file.h>
+#include <sys/sysinfo.h>
 #include <sys/uio.h>
 #include <sys/select.h>
 #include <sys/statvfs.h>
@@ -195,6 +196,74 @@ int sigprocmask(int how, sigset_t *set, sigset_t *old) {
 }
 int pthread_sigmask(int how, sigset_t *set, sigset_t *old) {
     if (sigprocmask(how, set, old) < 0) return errno;
+    return 0;
+}
+
+// ---- sysinfo ----
+//
+// Linux's sysinfo(2), from /proc (vfs.c): /proc/uptime's seconds,
+// /proc/loadavg's three loads (as fractions of 1 << SI_LOAD_SHIFT) and its
+// count of tasks, /proc/meminfo's heap, use and swap, in KB (mem_unit
+// 1024). Busybox's uptime asks it. 0, or -1 if /proc/uptime cannot be read.
+static int si_read(char *path, char *buf, int n) {
+    int fd, k;
+    if ((fd = open(path, O_RDONLY)) < 0) return 0 - 1;
+    k = read(fd, buf, n - 1);
+    close(fd);
+    if (k < 0) k = 0;
+    buf[k] = 0;
+    return k;
+}
+// the number at *P, its fraction in units of 1 << 16 if SCALE; P past it
+static unsigned long si_num(char **pp, int scale) {
+    char *p;
+    unsigned long v, f, d;
+    p = *pp;
+    while (*p == ' ' || *p == '\t' || *p == '\n') ++p;
+    v = 0;
+    while (*p >= '0' && *p <= '9') { v = v * 10 + (*p - '0'); ++p; }
+    f = 0; d = 1;
+    if (*p == '.') { ++p; while (*p >= '0' && *p <= '9') { if (d < 100000) { f = f * 10 + (*p - '0'); d = d * 10; } ++p; } }
+    *pp = p;
+    if (scale) return (v << SI_LOAD_SHIFT) + (f << SI_LOAD_SHIFT) / d;
+    return v;
+}
+// meminfo's value for KEY, 0 if none
+static unsigned long si_key(char *b, char *key) {
+    char *p, *q;
+    int n;
+    n = strlen(key);
+    p = b;
+    while (*p) {
+        if (!strncmp(p, key, n) && p[n] == ' ') { q = p + n; return si_num(&q, 0); }
+        while (*p && *p != '\n') ++p;
+        if (*p) ++p;
+    }
+    return 0;
+}
+int sysinfo(struct sysinfo *info) {
+    char b[1024];
+    char *p;
+    int k;
+    memset(info, 0, sizeof(struct sysinfo));
+    if (si_read("/proc/uptime", b, sizeof(b)) < 0) { errno = ENOSYS; return -1; }
+    p = b;
+    info->uptime = (long)si_num(&p, 0);
+    if (si_read("/proc/loadavg", b, sizeof(b)) > 0) {
+        p = b;
+        k = 0;
+        while (k < 3) { info->loads[k] = si_num(&p, 1); ++k; }
+        while (*p == ' ') ++p;
+        while (*p && *p != '/') ++p;
+        if (*p == '/') { ++p; info->procs = (unsigned short)si_num(&p, 0); }
+    }
+    if (si_read("/proc/meminfo", b, sizeof(b)) > 0) {
+        info->totalram = si_key(b, "heap");
+        info->freeram = info->totalram - si_key(b, "used");
+        info->totalswap = si_key(b, "swap");
+        info->freeswap = si_key(b, "swapfree");
+    }
+    info->mem_unit = 1024;
     return 0;
 }
 
@@ -641,7 +710,11 @@ int tcsetattr(int fd, int how, struct termios *t) {
             b[3] = 'r';
             n = 12;
         }
-        write(fd ? fd : 1, b, n);       // the console reads its modes from what is written to it
+        // the console reads its modes from what is written to it, and the
+        // desktop Terminal from its program's output: fd 0's to stdout, and
+        // so another fd's that cannot be written (a dup of the Terminal's
+        // keys, which less reads them from)
+        if (!fd || write(fd, b, n) < 0) write(1, b, n);
     }
     return 0;
 }

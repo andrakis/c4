@@ -1,0 +1,14 @@
+C4IX: uptime's sysinfo (libc's sys/sysinfo.h, from /proc), which Busybox
+includes on Linux alone. plan-shell D11, 2026-12-27.
+
+--- a/procps/uptime.c	2026-12-26 14:42:06.814188279 +0000
++++ b/procps/uptime.c	2026-12-26 14:42:06.814238150 +0000
+@@ -40,7 +40,7 @@
+ //usage:       "  1:55pm  up  2:30, load average: 0.09, 0.04, 0.00\n"
+ 
+ #include "libbb.h"
+-#ifdef __linux__
++#if defined(__linux__) || defined(__c4__)
+ # include <sys/sysinfo.h>
+ #endif
+ 

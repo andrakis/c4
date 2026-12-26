@@ -711,7 +711,9 @@ static void deadlock(par *p) {
   m0->status = -1;
 }
 
+#ifndef C4PC_WSECOND                    /* (the 32-bit engine in c4pcw64.elf: the first copy's, c4pc.h) */
 void (*par_poll_fn)(void);
+#endif
 
 /* After CPU 0's run stopped with r (cli.js's loop): 0, the host carries on
  * with r as it would; 1, CPU 0 napped or waited here, so run again; 2, the

@@ -46,7 +46,8 @@ enum { C_NAME = 1, C_MB = 2, C_ARGS = 3, C_NEW = 4, C_START = 5, C_STOP = 6, C_A
        C_OR1KMAP = 37,                  /* a Linux on OpenRISC's file on VM 0's disk, by its extents */
        C_SCREEN = 38,                   /* a screen's changes as tiles, for hvweb's view (tiles.h) */
        C_SPARSE = 39, C_ALLOC_ASK = 40, C_ALLOC_DONE = 41, C_SPHELD = 42,   /* sparse images (plan-2gb A5) */
-       C_SPRESET = 43, C_SPGEN = 44 };
+       C_SPRESET = 43, C_SPGEN = 44,
+       C_TRIMON = 45, C_PUNCH_ASK = 46, C_PUNCH_DONE = 47 };   /* a sparse image's discards (plan-trim) */
 enum { S_FREE, S_MADE, S_RUN, S_HALT, S_PAUSE };
 /* what a machine is: c4m's (K_C4), or Linux on OpenRISC 1000 (K_OR1K, plan
  * B: pc/hvor1k.c's c4or1k; it has no machine, m is 0). One K_OR1K runs at a
@@ -73,6 +74,7 @@ typedef struct vm {
   int bootdisk;                        /* BOOTDEV: from its next start its disk's (--root BOOTROOT, no archive) */
   volatile int sp_req;                 /* its sparse disk's MBs held: pause it at its slice's end (sp_tick) */
   int sp_pause;                        /* paused so: 1 until they are fewer, 2 VM 0's disk full (vm resume) */
+  i64 sp_said;                         /* its sparse pause last told of (sp_tick, past 30 s) */
   char bootroot[16];                   /* ... the partition c4si put it on: hd0p1 where it said none */
   int cpu;                             /* the PC processor it runs on: one of the pool's, or 0 (hv_run) */
   volatile int on;                     /* the processor running its slice now, or -1: a move (hv_move)
@@ -97,6 +99,7 @@ typedef struct vm {
   gui *og;                             /* K_OR1K: its display (no ring: its framebuffer, gui_put565) */
   i64 fb_at;                           /* ... drawn last */
   u8 sq[256]; volatile u32 sq_h, sq_t; /* K_OR1K: key codes for its keyboard (Machines' view), as kq */
+  const struct engops *e;              /* K_C4: its engine, its word's (eng_for); 0 until made */
 } vm;
 static vm vms[HV_MAX];                 /* [0]: the control machine, VM 0 */
 /* a guest's display: its machine's, or a Linux on OpenRISC's own */
@@ -127,6 +130,54 @@ void hv_out(const char *s);            /* pc.c: to the serial line alone */
 static void outn(i64 v) { char b[24]; int k = 0; uint64_t x = v < 0 ? (uint64_t)-v : (uint64_t)v; do b[k++] = (char)('0' + x % 10); while (x /= 10); if (v < 0) b[k++] = '-'; char o[24]; int n = 0; while (k) o[n++] = b[--k]; o[n] = 0; hv_out(o); }
 
 static int vm_of(machine *m) { int id = m->dv->hv_id; return id >= 0 && id < HV_MAX ? id : 0; }
+
+/* ---- a guest's engine (plan-mixedword) ----
+ * A guest's machine is its word's engine's (struct engops): VM 0's is this
+ * c4pc's own (eng_ops). The devices reach a machine's through eng_of, by
+ * the id its window says (hv_id, set as soon as it is made) */
+static const struct engops *E(vm *v) { return v->e ? v->e : &eng_ops; }
+#ifdef C4PC_MIXED
+/* c4pcw64.elf: the 32-bit engine too, a second copy of the engine's
+ * modules (tools/c4pc-w32.sh), for 32-bit guests beside 64-bit ones. Each
+ * copy says where it lays out a machine (engops.c eng_layout): held
+ * against each other at hv_init, they must be the same, else no 32-bit
+ * guest is made (w32_off) */
+extern const struct engops w32_eng_ops;
+extern const u32 eng_layout[], w32_eng_layout[];
+extern const u32 eng_layout_n, w32_eng_layout_n;
+static int w32_off;
+#endif
+const struct engops *eng_of(machine *m) {
+  if (!m) return &eng_ops;
+  int id = m->dv->hv_id;
+  return id > 0 && id < HV_MAX && vms[id].e ? vms[id].e : &eng_ops;
+}
+/* the engine for kernel image IMG: the one of its word (its header's byte
+ * 4); this c4pc's own for any other, whose machine_boot says it is not
+ * of its word */
+static const struct engops *eng_for(const u8 *img, u32 len) {
+#ifdef C4PC_MIXED
+  if (len >= 5 && img[4] == 32 && !w32_off) return &w32_eng_ops;
+#endif
+  (void)img; (void)len;
+  return &eng_ops;
+}
+/* a CPU of a guest's of several, given to processor K: every engine's */
+static int ap_take(int k) {
+#ifdef C4PC_MIXED
+  if (w32_eng_ops.par_ap_take(k)) return 1;
+#endif
+  return eng_ops.par_ap_take(k);
+}
+/* the words this hypervisor's machines may have (HOST's "words") */
+static const char *words_line(void) {
+#ifdef C4PC_MIXED
+  if (!w32_off) return "words 32 64\n";
+  return "words 64\n";
+#else
+  return WBITS == 64 ? "words 64\n" : "words 32\n";
+#endif
+}
 
 /* a guest's console, a line at a time on the serial line */
 void hv_out_quiet(const char *s);       /* pc.c: to the serial line, not c4pc's log */
@@ -198,10 +249,33 @@ static volatile int sp_all;             /* pieces held, every guest's */
 static u32 sp_gens;                     /* a disk's generation: each C_DISK's own */
 enum { SP_FREE, SP_WANT, SP_ASKED, SP_FULL };
 struct spend { u32 mb; int st; u8 *buf; };
+/* A sparse image's discards (plan-trim; dev.c BLK_CMD 4): the guest's
+ * ext2 says which of its blocks it freed. What the map has there, in whole
+ * blocks of VM 0's file (tspb sectors, C_TRIMON), is cut out of it -- the
+ * guest reads zeros there from now on, and a write there is a hole's,
+ * held as any -- and queued as a punch (pq): vm's helper asks for it
+ * (C_PUNCH_ASK), frees the file's blocks (SYS_FPUNCH) and says so
+ * (C_PUNCH_DONE). A held piece in the range is freed where it is wholly
+ * inside and not yet asked for, else the range's part of it zeroed, and
+ * not punched: its blocks may be being made (fstrim, later, gets it).
+ * The rule that keeps VM 0's file and the map one: a piece is never asked
+ * for while a punch over it waits or runs (C_ALLOC_ASK), and a punch is
+ * queued only for what the map had and no piece holds, so no block a
+ * punch frees is one the map has or a piece's write will go to. A full
+ * queue leaves the rest of the discard undone (a discard is advice); a
+ * disk given again (C_DISK) waits until the queue is empty, as it waits
+ * for what is held. Every range is checked against the image's sectors
+ * before anything is cut, and none wraps (u64) */
+enum { SP_PQ = 1024 };
+enum { PQ_QUEUED = 1, PQ_ASKED = 2 };
+struct sppunch { u32 lo, n; int st; };
 struct xmap { u32 n, sectors; u32 *e;                 /* e: 4 words an extent */
   int id;                                             /* the guest's whose disk it is (C_DISK) */
   struct spend *pend; volatile int held; int flushing;      /* sparse: its MBs held (SP_HARD) */
-  u32 gen; };                                         /* C_DISK's: a helper of another image's is told no */
+  u32 gen;                                            /* C_DISK's: a helper of another image's is told no */
+  u32 tspb; struct sppunch *pq; int npq;              /* discards (above): VM 0's sectors a block, the punches */
+  unsigned long long trimmed;                         /* sectors cut out of the map by discards */
+  u32 ndisc, nfreed, nzeroed; };                      /* discards, held pieces they freed, and zeroed part of */
 static struct xmap *sp_map(int id);
 static struct xmap *xmap_new(u32 table, u32 n, u32 sectors) {
   if (n > (1u << 20) || (!n && !sectors)) return 0;   /* none: a sparse image not yet written */
@@ -246,7 +320,7 @@ static int pause_run(vm *v) {
   int run = S_RUN;
   if (!__atomic_compare_exchange_n(&v->state, &run, S_PAUSE, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return 0;
   v->paused_at = plat_now_ms();
-  if (v->par) par_pause(v->m->smp, 1);
+  if (v->par) E(v)->par_pause(v->m->smp, 1);
   return 1;
 }
 /* sparse: MB's held slot, or -1 */
@@ -327,6 +401,77 @@ static int xblk_flush(blkdev *b) {
     if (ctl->blk[d]->flush && ctl->blk[d]->flush(ctl->blk[d])) r = -1;
   }
   return r;
+}
+/* sparse: does [LO, HI) of the image meet a queued or asked punch: 1 or 0 */
+static int sp_punching(struct xmap *x, u32 lo, u32 hi) {
+  for (int k = 0; x->pq && k < SP_PQ; k++)
+    if (x->pq[k].st && x->pq[k].lo < hi && lo < x->pq[k].lo + x->pq[k].n) return 1;
+  return 0;
+}
+static void sp_merge(struct xmap *x, u32 lo, u32 hi, const u32 *t, u32 ne);
+static int sp_mapped(struct xmap *x, u32 s, u32 max, u32 *run);
+/* [LO, HI) of the image queued as a punch, merged with a queued one it
+ * touches: 1, or 0 where the queue is full */
+static int sp_punch_add(struct xmap *x, u32 lo, u32 hi) {
+  int fr = -1;
+  for (int k = 0; k < SP_PQ; k++) {
+    struct sppunch *p = &x->pq[k];
+    if (!p->st) { if (fr < 0) fr = k; continue; }
+    if (p->st == PQ_QUEUED && p->lo + p->n == lo) { p->n += hi - lo; return 1; }
+    if (p->st == PQ_QUEUED && hi == p->lo) { p->lo = lo; p->n += hi - lo; return 1; }
+  }
+  if (fr < 0) return 0;
+  x->pq[fr].lo = lo; x->pq[fr].n = hi - lo; x->pq[fr].st = PQ_QUEUED; x->npq++;
+  return 1;
+}
+/* [LO, HI) cut from the map and queued as a punch, where the queue has
+ * room: what of it the map had alone matters, and only that is queued */
+static void sp_cut(struct xmap *x, u32 lo, u32 hi) {
+  u32 at = lo;
+  while (at < hi) {
+    u32 run;
+    int m = sp_mapped(x, at, hi - at, &run);
+    if (!m) { at += run; continue; }
+    if (!sp_punch_add(x, at, at + run)) return;
+    sp_merge(x, at, at + run, 0, 0);
+    x->trimmed += run;
+    at += run;
+  }
+}
+/* the guest's discard (dev.c BLK_CMD 4, the disks' lock held): above */
+static int xblk_discard(blkdev *b, u32 lba, u32 n) {
+  struct xmap *x = ((xblk *)b)->x;
+  u32 spb = x->tspb;
+  if (!spb || !x->pq || !x->pend) return 0;
+  if (!n || lba >= x->sectors || n > x->sectors - lba) return -1;   /* (dev.c's check, again: nothing past the image) */
+  x->ndisc++;
+  /* whole blocks of VM 0's file only */
+  u64 lo = ((u64)lba + spb - 1) / spb * spb, hi = ((u64)lba + n) / spb * spb;
+  if (hi > x->sectors) hi = x->sectors;
+  if (lo >= hi) return 0;
+  /* the pieces held there (SP_SECT sectors each, block-aligned: spb divides it) */
+  for (int k = 0; k < SP_HARD; k++) {
+    struct spend *p = &x->pend[k];
+    if (p->st == SP_FREE) continue;
+    u64 pl = (u64)p->mb * SP_SECT, ph = pl + SP_SECT;
+    if (ph <= lo || pl >= hi) continue;
+    if (pl >= lo && ph <= hi && p->st != SP_ASKED) {
+      xfree(p->buf); p->buf = 0; p->st = SP_FREE;
+      x->held--; sp_all--; x->nfreed++;
+      continue;
+    }
+    x->nzeroed++;
+    u64 zl = pl > lo ? pl : lo, zh = ph < hi ? ph : hi;
+    memset(p->buf + (size_t)(zl - pl) * 512, 0, (size_t)(zh - zl) * 512);
+  }
+  /* the rest, a piece at a time, cut where no piece is held */
+  u64 at = lo;
+  while (at < hi) {
+    u64 pe = (at / SP_SECT + 1) * SP_SECT, e = pe < hi ? pe : hi;
+    if (sp_find(x, (u32)(at / SP_SECT)) < 0) sp_cut(x, (u32)at, (u32)e);
+    at = e;
+  }
+  return 0;
 }
 static blkdev *xmap_blk(struct xmap *x, const char *name) {
   xblk *d = xmalloc(sizeof *d);
@@ -781,13 +926,15 @@ static int start(int id) {
     v->drives[2] = v->pc_cd ? v->pc_cd : cdrom_image(xmap_cd_rd, v->cd, v->cd_blocks, "an ISO of VM 0's");
     nd = 3;
   }
-  machine *m = machine_new(v->mb << 20, v->drives, nd, hv_mhz);
+  const struct engops *e = E(v);
+  machine *m = e->machine_new(v->mb << 20, v->drives, nd, hv_mhz);
+  m->dv->hv_id = id;                    /* its engine, from here on (eng_of) */
   m->on_byte = guest_byte;
   m->accel = m->osaccel = 1;
   m->dv->swap_slots = 0;
   if (v->swap) { extern void dev_swap_disk(machine *, blkdev *, u32, u32); dev_swap_disk(m, v->swap, 0, v->swap->sectors); }
   if (v->disk) m->blk[m->nblk++] = v->disk;
-  if (v->mmu == 1 || (!v->mmu && hv_mmu)) mmu_new(m);
+  if (v->mmu == 1 || (!v->mmu && hv_mmu)) e->mmu_new(m);
   /* a sound card of its own where VM 0 has one, its clock the real one
    * (m->wall, below): heard while it is attached (hv_snd_fill). Before
    * smp_new, whose CPUs share it */
@@ -796,7 +943,7 @@ static int start(int id) {
    * free (par.c); else they take turns on one (smp.c, machine_run) */
   int procs[8], gotp = 0;
   if (v->cpus > 1) {
-    smp_new(m, v->cpus, 0);
+    e->smp_new(m, v->cpus, 0);
     if (pool_hi > pool_lo) gotp = claim(id, v->cpus, procs);
   }
   /* its processor; its CPUs, in turns there, hold their accelerators'
@@ -828,11 +975,11 @@ static int start(int id) {
     while (*p && *p != ' ') p++;
   }
   argv[argc] = 0;
-  if (machine_boot(m, v->img, v->img_len, argc, argv)) { unclaim(id); hv_out("c4pc: hv: vm"); outn(id); hv_out(" did not boot\n"); return -3; }
+  if (e->machine_boot(m, v->img, v->img_len, argc, argv)) { unclaim(id); hv_out("c4pc: hv: vm"); outn(id); hv_out(" did not boot\n"); return -3; }
   v->par = 0;
   if (gotp) {
     /* its CPUs past 0 started on theirs, waiting for C4IX to start them */
-    par_start_on(m->smp, procs);
+    e->par_start_on(m->smp, procs);
     v->par = 1;
     for (int k = 0; k < v->cpus && k < 8; k++) v->procs[k] = procs[k];
     for (int k = 1; k < v->cpus && k < 8; k++) wake(procs[k]);   /* each takes its CPU (par_ap_take) */
@@ -1158,7 +1305,12 @@ static i32 info(int id, u32 addr, u32 len) {
     if (cm && cm->smp) for (int k = 0; k < cm->smp->n && k < 16; k++) { PUT("\ncpu"); NUM(k); PUT(" "); NUM((uint64_t)cm->smp->cpu[k]->cycle); }
     else if (cm) { PUT("\ncpu0 "); NUM((uint64_t)cm->cycle); } }
   if (id && v->state == S_HALT) { PUT("\nstatus "); NUM((u32)v->status); }
-  if (id) { PUT("\nmmu "); PUT(v->mmu == 1 || (!v->mmu && hv_mmu) ? "yes" : "no"); PUT("\ncpus "); NUM(v->cpus > 0 ? v->cpus : 1); }
+  if (id) {
+    PUT("\nmmu "); PUT(v->mmu == 1 || (!v->mmu && hv_mmu) ? "yes" : "no"); PUT("\ncpus "); NUM(v->cpus > 0 ? v->cpus : 1);
+    /* its word: its engine's (VM 0's, this c4pc's own, is said last: vm's
+     * buffer of 512 bytes has VM 0's long answer's start) */
+    if (v->kind == K_C4) { PUT("\nbits "); NUM(v->e ? v->e->wbits : WBITS); }
+  }
   else {
     PUT("\ncpus "); NUM(ctl->smp ? ctl->smp->n : 1); PUT("\nsliceswaited "); NUM(slices_waited); PUT("\nplacement "); PUT(place_auto ? "auto" : "off");
     /* the last guest's screen VM 0's display drew (Machines' view), where, and how many times */
@@ -1210,6 +1362,7 @@ static i32 info(int id, u32 addr, u32 len) {
   /* its port on the switch, running or not: inside (NAT) or the LAN, its MAC (vm net) */
   { char nb[200]; if (net_port_info(id, nb, sizeof nb) > 0) { PUT("\n"); PUT(nb); } }
   PUT("\nattached "); PUT(attached == id ? "yes" : "no"); PUT("\n");
+  if (!id) { PUT("bits "); NUM(WBITS); PUT("\n"); }
   /* the router's (nat.c), last, so a short buffer loses only them: "nic",
    * "nat" (flows, frames, drops) and a "forward" line each */
   if (!id) { static char rb[1600]; if (router_info(rb, sizeof rb) > 0) PUT(rb); }
@@ -1275,7 +1428,7 @@ static i32 sp_call(i32 c, i32 *a) {
   /* A0's disk is sparse: its holes' writes held (VM 0's vm, at vm up) */
   /* ... its piece's sectors (vm's helper asks VM 0's file for that many at a time) */
   if (c == C_SPARSE) { if (!x->pend) x->pend = xmalloc(SP_HARD * sizeof *x->pend); return SP_SECT; }
-  if (c == C_SPHELD) return x->held;
+  if (c == C_SPHELD) return x->held + x->npq;     /* (its punches too: vm drains them as well) */
   if (c == C_SPGEN) return (i32)x->gen;
   /* its pieces left asked (a helper gone mid-piece) or full (VM 0's disk
    * was) wanted again, a pause for the disk full ended with them: before
@@ -1284,18 +1437,65 @@ static i32 sp_call(i32 c, i32 *a) {
     if (!x->pend) return 0;
     dev_blk_hold(1);
     for (int k = 0; k < SP_HARD; k++) if (x->pend[k].st == SP_ASKED || x->pend[k].st == SP_FULL) x->pend[k].st = SP_WANT;
+    for (int k = 0; x->pq && k < SP_PQ; k++) if (x->pq[k].st == PQ_ASKED) x->pq[k].st = PQ_QUEUED;
     dev_blk_hold(0);
     if (v->sp_pause == 2) v->sp_pause = 1;
-    return x->held;
+    return x->held + x->npq;
   }
   if (!x->pend) return -1;
+  /* discards on (plan-trim, above xblk_discard): A1, VM 0's sectors a
+   * block of the image's file, a power of two that divides a piece. The
+   * guest's disk says it takes them (BLK_F_DISCARD) from now on */
+  if (c == C_TRIMON) {
+    u32 spb = (u32)a[1];
+    if (!spb || (spb & (spb - 1)) || SP_SECT % spb) return -1;
+    dev_blk_hold(1);
+    if (!x->pq) x->pq = xmalloc(SP_PQ * sizeof *x->pq);
+    x->tspb = spb;
+    vms[a[0]].disk->discard = xblk_discard;
+    dev_blk_hold(0);
+    return 0;
+  }
+  /* the next punch: its first sector and count at A2 (VM 0's words): 1,
+   * 0 none, -2 another disk's helper */
+  if (c == C_PUNCH_ASK) {
+    if (a[1] && (u32)a[1] != x->gen) return -2;
+    if (!x->npq) return 0;
+    word t[2];
+    int r = 0;
+    dev_blk_hold(1);
+    for (int k = 0; x->pq && k < SP_PQ; k++)
+      if (x->pq[k].st == PQ_QUEUED) { x->pq[k].st = PQ_ASKED; t[0] = (word)x->pq[k].lo; t[1] = (word)x->pq[k].n; r = 1; break; }
+    dev_blk_hold(0);
+    if (r && dev_dma_write(cm ? cm : ctl, (u32)a[2], (const u8 *)t, (u32)sizeof t) != (u32)sizeof t) {
+      dev_blk_hold(1);
+      for (int k = 0; k < SP_PQ; k++) if (x->pq[k].st == PQ_ASKED && x->pq[k].lo == (u32)t[0]) x->pq[k].st = PQ_QUEUED;
+      dev_blk_hold(0);
+      return -1;
+    }
+    return r;
+  }
+  /* the punch at sector A1 done (A2 < 0: not: its blocks stay VM 0's
+   * file's, which no map has, until a write there makes them again) */
+  if (c == C_PUNCH_DONE) {
+    int r = -1;
+    dev_blk_hold(1);
+    for (int k = 0; x->pq && k < SP_PQ; k++)
+      if (x->pq[k].st == PQ_ASKED && x->pq[k].lo == (u32)a[1]) { x->pq[k].st = 0; x->npq--; r = 0; break; }
+    dev_blk_hold(0);
+    return r;
+  }
   /* the next MB it wants made: its number, or -1 */
   if (c == C_ALLOC_ASK) {
     if (a[1] && (u32)a[1] != x->gen) return -2;   /* another disk's helper: this is not its image */
     if (!x->held) return -1;                      /* nothing held: no lock taken */
     dev_blk_hold(1);
     int r = -1;
-    for (int k = 0; k < SP_HARD; k++) if (x->pend[k].st == SP_WANT) { x->pend[k].st = SP_ASKED; r = (i32)x->pend[k].mb; break; }
+    /* (not a piece a punch is over: its blocks would be made, then freed) */
+    for (int k = 0; k < SP_HARD; k++)
+      if (x->pend[k].st == SP_WANT && !sp_punching(x, x->pend[k].mb * SP_SECT, x->pend[k].mb * SP_SECT + SP_SECT)) {
+        x->pend[k].st = SP_ASKED; r = (i32)x->pend[k].mb; break;
+      }
     dev_blk_hold(0);
     return r;
   }
@@ -1374,7 +1574,7 @@ static void unpause(int id) {
   else v->m->wall_base += d;
   if (v->nap_until) v->nap_until += d;
   v->slept_at = 0;
-  if (v->par) par_pause(v->m->smp, 0);
+  if (v->par) E(v)->par_pause(v->m->smp, 0);
   __atomic_store_n(&v->state, S_RUN, __ATOMIC_RELEASE);   /* (a guest moves it only out of S_RUN) */
   wake(v->cpu);
 }
@@ -1512,6 +1712,7 @@ static i32 command(machine *m, i32 c) {
       memset(g, 0, sizeof *g);
       g->kind = pend_kind;
       if (g->kind != K_OR1K && !(g->img = ctl_copy((u32)a[0], (u32)a[1]))) return -2;
+      if (g->kind != K_OR1K) g->e = eng_for(g->img, (u32)a[1]);   /* its engine: its kernel's word's */
       if (a[3] && !(g->tar = ctl_copy((u32)a[2], (u32)a[3]))) { xfree(g->img); g->img = 0; return -2; }
       g->img_len = (u32)a[1]; g->tar_len = (u32)a[3];
       memcpy(g->name, pend_name[0] ? pend_name : "guest", sizeof g->name);
@@ -1946,6 +2147,7 @@ static i32 command(machine *m, i32 c) {
       return 0;
     /* sparse images (plan-2gb A5, above xmap_rw): VM 0's alone */
     case C_SPARSE: case C_ALLOC_ASK: case C_ALLOC_DONE: case C_SPHELD: case C_SPRESET: case C_SPGEN:
+    case C_TRIMON: case C_PUNCH_ASK: case C_PUNCH_DONE:
       if (me) return -1;
       return sp_call(c, a);
     /* what c4pc found of the PC (pc.c: processor, memory, disks, display,
@@ -1959,6 +2161,8 @@ static i32 command(machine *m, i32 c) {
       /* Linux on OpenRISC, its kernel and files on the C4PC disc (vm create's) */
       if (n && b[n - 1] != '\n' && n + 1 < max) b[n++] = '\n';
       if (n + 8 < max) { memcpy(b + n, "or1k cd\n", 8); n += 8; b[n] = 0; }
+      /* the words its machines may have: vm create's bits= (plan-mixedword) */
+      { const char *w = words_line(); u32 wl = (u32)strlen(w); if (n + wl < max) { memcpy(b + n, w, wl); n += wl; b[n] = 0; } }
       dev_dma_write(cm ? cm : ctl, (u32)a[0], (const u8 *)b, n + 1);
       xfree(b);
       return (i32)n;
@@ -2024,7 +2228,7 @@ static i32 command(machine *m, i32 c) {
           if (ctl->dv->drives[k]->rescan)   /* a CD drive (cdrom.c: the only drives that look again) */ { vms[a[0]].pc_cd = ctl->dv->drives[k]; vms[a[0]].cd = 0; return 0; }
         return -2;
       }
-      if (c == C_DISK && sp_map(a[0]) && sp_map(a[0])->held) return -3;   /* its writes not yet on VM 0's disk */
+      if (c == C_DISK && sp_map(a[0]) && (sp_map(a[0])->held || sp_map(a[0])->npq)) return -3;   /* its writes (or punches) not yet on VM 0's disk */
       struct xmap *x = xmap_new((u32)a[1], (u32)a[2], (u32)a[3]);
       if (!x) return -2;
       x->id = a[0]; x->gen = ++sp_gens;
@@ -2067,6 +2271,12 @@ static void hv_net_kick(int id) {
 }
 /* --hv: M is VM 0, the control machine */
 void hv_init(machine *m, double mhz, int mmu_on, int w, int h) {
+#ifdef C4PC_MIXED
+  if (eng_layout_n != w32_eng_layout_n || memcmp(eng_layout, w32_eng_layout, eng_layout_n * sizeof eng_layout[0])) {
+    w32_off = 1;
+    hv_out("c4pc: hv: the 32-bit engine lays a machine out otherwise than the 64-bit one: no 32-bit machines\n");
+  }
+#endif
   ctl = m; hv_mhz = mhz; hv_mmu = mmu_on; hv_w = w; hv_h = h;
   m->dv->hv_rd = hv_rd; m->dv->hv_wr = hv_wr; m->dv->hv_id = 0;
   net_kick_fn = hv_net_kick;
@@ -2084,7 +2294,7 @@ void pc_audio(void);                    /* pc.c: the card under VM 0's, polled *
 static void guest_ap(int k) {
   for (;;) {
     /* a CPU of a guest's of several, given to this processor: run until its end */
-    if (par_ap_take(k)) continue;
+    if (ap_take(k)) continue;
     int seen = __atomic_load_n(&ap_kick[k], __ATOMIC_SEQ_CST), ran = 0;
     i64 now = plat_now_ms(), soon = now + 100;
     for (int id = 1; id < HV_MAX; id++) {
@@ -2105,7 +2315,7 @@ static void guest_ap(int k) {
       if (!m->halted && v->nap_until > now) { if (v->nap_until < soon) soon = v->nap_until; continue; }
       if (!slice_take(v, k, 0)) continue;
       if (v->slept_at) { v->idle_ms += now - v->slept_at; v->slept_at = 0; }
-      int r = m->halted ? STOP_HALT : machine_run(m, (i64)m->cycles_per_ms * 4);
+      int r = m->halted ? STOP_HALT : E(v)->machine_run(m, (i64)m->cycles_per_ms * 4);
       ran = 1;
       /* its CPU 0 of several on processors of their own: napping or parked
        * while the others run, it waits here answering them (par.c, as pc.c's
@@ -2113,7 +2323,7 @@ static void guest_ap(int k) {
       int again = 0;
       if (v->par && r != STOP_HALT && !m->halted) {
         i32 st = 0;
-        int pk = par_after(m->smp, r, &st);
+        int pk = E(v)->par_after(m->smp, r, &st);
         if (pk == 2) { m->halted = 1; m->status = st; r = STOP_HALT; }
         else if (pk == 1) again = 1;
       }
@@ -2131,10 +2341,10 @@ static void guest_ap(int k) {
     if (!ran) {
       i64 ms = soon - plat_now_ms();
       /* a guest's CPU 0 of several here: its others answered meanwhile */
-      smp *ps = 0;
+      smp *ps = 0; const struct engops *pe = 0;
       for (int id = 1; id < HV_MAX; id++)
-        if (vms[id].cpu == k && vms[id].par && __atomic_load_n(&vms[id].state, __ATOMIC_ACQUIRE) == S_RUN && !vms[id].fin) ps = vms[id].m->smp;
-      if (ms > 0 && ps) par_wait0(ps, (int)(ms > 10 ? 10 : ms));
+        if (vms[id].cpu == k && vms[id].par && __atomic_load_n(&vms[id].state, __ATOMIC_ACQUIRE) == S_RUN && !vms[id].fin) { ps = vms[id].m->smp; pe = E(&vms[id]); }
+      if (ms > 0 && ps) pe->par_wait0(ps, (int)(ms > 10 ? 10 : ms));
       else if (ms > 0) plat_wait(k, &ap_kick[k], seen, (int)(ms > 100 ? 100 : ms));
     }
   }
@@ -2239,11 +2449,34 @@ static void report(void) {
 }
 /* sparse disks (plan-2gb A5): a guest that asked (sp_req) paused, and one
  * paused so until its MBs are fewer (or none, after a flush) resumed */
+/* a sparse pause past 30 s, told every 30 s: what is held and how, and the
+ * discards' punches (plan-trim's soak: a flush that never ended) */
+static void sp_tell(int id, vm *v, struct xmap *x) {
+  i64 now = plat_now_ms();
+  if (v->state != S_PAUSE || now - v->paused_at < 30000 || now - v->sp_said < 30000) return;
+  v->sp_said = now;
+  int st[4] = { 0 }, pq[3] = { 0 };
+  for (int k = 0; k < SP_HARD; k++) if (x->pend[k].st >= 0 && x->pend[k].st < 4) st[x->pend[k].st]++;
+  for (int k = 0; x->pq && k < SP_PQ; k++) if (x->pq[k].st >= 0 && x->pq[k].st < 3) pq[x->pq[k].st]++;
+  hv_out("c4pc: hv: vm"); outn(id); hv_out(" sparse pause "); outn((now - v->paused_at) / 1000);
+  hv_out(" s: sp_pause "); outn(v->sp_pause); hv_out(" flushing "); outn(x->flushing); hv_out(" held "); outn(x->held);
+  hv_out(" (want "); outn(st[SP_WANT]); hv_out(" asked "); outn(st[SP_ASKED]); hv_out(" full "); outn(st[SP_FULL]);
+  hv_out(") all "); outn(sp_all); hv_out("; punches "); outn(x->npq); hv_out(" (queued "); outn(pq[PQ_QUEUED]);
+  hv_out(" asked "); outn(pq[PQ_ASKED]); hv_out("); discards "); outn(x->ndisc); hv_out(", pieces freed "); outn(x->nfreed);
+  hv_out(", zeroed "); outn(x->nzeroed); hv_out(", trimmed "); outn((i64)x->trimmed); hv_out(" sectors\n");
+  for (int k = 0, said = 0; k < SP_HARD && said < 4; k++)
+    if (x->pend[k].st != SP_FREE) {
+      hv_out("c4pc: hv:   piece "); outn(x->pend[k].mb); hv_out(" st "); outn(x->pend[k].st);
+      hv_out(" under a punch "); outn(sp_punching(x, x->pend[k].mb * SP_SECT, x->pend[k].mb * SP_SECT + SP_SECT)); hv_out("\n");
+      said++;
+    }
+}
 static void sp_tick(void) {
   for (int id = 1; id < HV_MAX; id++) {
     vm *v = &vms[id];
     struct xmap *x = v->sp_req || v->sp_pause ? sp_map(id) : 0;
     if (!x) { v->sp_req = 0; continue; }
+    if (x->pend) sp_tell(id, v, x);
     if (v->sp_req && sp_live(v) && pause_run(v) && !v->sp_pause) v->sp_pause = 1;
     v->sp_req = 0;
     if (v->sp_pause == 1 && v->state == S_PAUSE && (x->flushing ? !x->held : x->held < SP_SOFT / 2 && sp_all < SP_ALL_SOFT / 2)) {
@@ -2284,7 +2517,7 @@ static int hv_run_(void) {
      * (guest_ap): held, it kept every other machine's devices waiting */
     int r;
     if (m->halted) r = STOP_HALT;
-    else { int d = eng_lock_mark(); eng_lock_back(0); r = machine_run(m, (i64)m->cycles_per_ms * 4); while (eng_lock_mark() < d) lk(1); }
+    else { int d = eng_lock_mark(); eng_lock_back(0); r = E(v)->machine_run(m, (i64)m->cycles_per_ms * 4); while (eng_lock_mark() < d) lk(1); }
     busy = 1;
     pc_audio();                     /* the card kept fed between guests' slices */
     if (m->gui) gui_tick(m->gui);
@@ -2298,13 +2531,13 @@ static int hv_run_(void) {
       if (v->par) {
         /* its other CPUs leave their processors, the device lock let go
          * meanwhile (a slice of theirs may want it) */
-        par_shutdown(m->smp);
+        E(v)->par_shutdown(m->smp);
         int d = eng_lock_mark();
         eng_lock_back(0);
         i64 t0 = plat_now_ms();
-        while (par_aps(m->smp) && plat_now_ms() - t0 < 3000) __builtin_ia32_pause();
+        while (E(v)->par_aps(m->smp) && plat_now_ms() - t0 < 3000) __builtin_ia32_pause();
         while (eng_lock_mark() < d) lk(1);
-        if (par_aps(m->smp)) { hv_out("c4pc: hv: vm"); outn(id); hv_out("'s other CPUs did not stop: its memory kept\n"); v->par = 0; unclaim(id); continue; }
+        if (E(v)->par_aps(m->smp)) { hv_out("c4pc: hv: vm"); outn(id); hv_out("'s other CPUs did not stop: its memory kept\n"); v->par = 0; unclaim(id); continue; }
         v->par = 0;
       }
       unclaim(id);

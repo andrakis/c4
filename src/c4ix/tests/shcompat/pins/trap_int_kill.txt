@@ -1,0 +1,3 @@
+got-int
+@@stderr none
+@@rc 9

@@ -471,7 +471,8 @@ it lacked was somewhere to edit and build in one place.
       while the desktop carries on. (It was `-e "top &" -e desktop` at
       first, which left the console's Ctrl-C aimed at the desktop and top
       clearing the screen over every command.) `c4ix-sh -e CMD ...` is
-      general.
+      general. (Since 2026-12-26 it is `--run CMD`: `-e` is POSIX's
+      errexit, and sh takes `-e CMD` so only from an older init.)
 - [x] **The first frame stays.** The page learns the desktop's size by
       message and resizes (clearing) the canvas, while frames come through
       the ring: a first frame could land before the resize and be wiped,

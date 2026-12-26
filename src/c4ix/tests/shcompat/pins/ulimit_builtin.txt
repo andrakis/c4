@@ -1,0 +1,5 @@
+64
+core file size (blocks)  (-c) unlimited
+data seg size (kb)       (-d) unlimited
+@@stderr none
+@@rc 0

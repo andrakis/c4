@@ -47,7 +47,7 @@ echo '== a quote open across lines'
 args "multi
 line" 'single
 quoted' end
-echo '== wildcards: bare ones only'
+echo '== wildcards: bare ones, and those of an unquoted value (POSIX)'
 mkdir /tmp/gl
 echo x > /tmp/gl/a.c
 echo x > /tmp/gl/b.c
@@ -74,10 +74,10 @@ echo 'args "$0" "$1" "$2" $#' > /tmp/pos.sh
 sh /tmp/pos.sh 'a b' ''
 echo '== an open quote in -c is an error'
 sh -c 'args "a'; args status $?
-echo '== a bad substitution runs nothing'
-args ${X
+echo '== a bad substitution runs nothing, and ends a script (2)'
+sh -c 'args ${X'
 args status $?
-args ${A B}; args status $?
+sh -c 'args ${A B}'; args status $?
 echo '== a prompt waits for the quote to close'
 echo 'args "one
 two" three' > /tmp/in

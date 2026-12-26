@@ -3,7 +3,9 @@
 # src/c4ix/user/hvweb.c), with test-hvweb.py driving it over HTTP:
 #   test-hvweb.sh host   hvweb built for Linux (make test-hvweb-host:
 #                        .c4pc/hvweb-host), its files under .c4pc/hvweb-host-root;
-#                        behind a proxy too (test-hvweb-proxy.py: proxy-only)
+#                        behind a proxy too (test-hvweb-proxy.py: proxy-only); the
+#                        view's Scale menu, mouse and reconnects under node
+#                        (test-hvweb-scale.js, a DOM stand-in: no browser)
 #   test-hvweb.sh view   (make test-hvweb-view) the view (W3) in QEMU: test-hvweb-view.py
 #                        at a text guest b (its pixels, then its cells: W8) and VM 0's
 #                        display, then view.js under node (test-hvweb-view.js) on its
@@ -74,6 +76,9 @@ if [ "${1:-}" = host ]; then
   python3 src/c4pc/test-hvweb-admin.py host $B $R $P || fail=1
   echo "test-hvweb: behind a proxy (the conf's proxy, proxy-only and allow)"
   python3 src/c4pc/test-hvweb-proxy.py $B $R $P || fail=1
+  echo "test-hvweb: the view's scale, its mouse through it, and connecting again (node, no browser)"
+  command -v node > /dev/null || { [ -f ~/.nvm/nvm.sh ] && . ~/.nvm/nvm.sh > /dev/null; }
+  if command -v node > /dev/null; then node src/c4pc/test-hvweb-scale.js || fail=1; else bad "no node for test-hvweb-scale.js"; fi
   HVWEB_ROOT=$R HVWEB_BIN=$B $B on -p $P > $R/on.out 2>&1
   # the password from standard input, never argv (review 7)
   HVWEB_ROOT=$R HVWEB_BIN=$B $B password WORDWORD > $R/pa.out 2>&1 && bad "hvweb password WORD (argv) taken" || ok "hvweb password WORD (argv, which ps shows): refused"

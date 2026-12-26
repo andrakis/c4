@@ -358,7 +358,18 @@ enum {
     // helper, which stops its sparse disk's machine and puts what it holds
     // on the disk (plan-2gb A5). Root's. 0 or 1: is a shutdown under way
     SYS_HALTHOLD = 307,
-    SYS_TOP = 308          // one past the last: sched_trap's range check
+    // fd of a file or directory on a disk, or -1 for every disk mounted;
+    // MODE 0: its free blocks given back to a disk that takes discards
+    // (fstrim; plan-trim: a sparse guest image shrinks on VM 0's disk), the
+    // blocks sent; 1: blocks no longer given back as they are freed (fstrim
+    // alone: tests), 2: given back again, as mounted. Root's. -1 where no
+    // disk there takes discards
+    SYS_FSTRIM = 308,
+    // fd, first block, blocks: a disk's file's blocks there freed, a hole
+    // now, its size as it was (vm's helper: what a sparse image's guest
+    // gave back, plan-trim). Root's, as SYS_FALLOC. 0, or -1
+    SYS_FPUNCH = 309,
+    SYS_TOP = 310          // one past the last: sched_trap's range check
 };
 enum { SP_MAKE = 0, SP_SHUT = 1, SP_IS = 2 };
 enum { MM_MAP = 0, MM_UNMAP = 1, MM_PROTECT = 2, MM_SYNC = 3, MM_ADVISE = 4 };
@@ -714,6 +725,8 @@ int          vfs_truncate(struct vnode *vn, int len);  // a RAM file cut, or gro
 int          vfs_grow64(struct vnode *vn, c4off size); // a disk's file grown to SIZE, a hole (SYS_FTRUNC64)
 int          vfs_falloc(struct vnode *vn, int first, int n);   // its blocks made, not written (SYS_FALLOC)
 int          vfs_hole_run(struct vnode *vn, int lbn, int max); // its holes, what waits written first (SYS_FHOLE)
+int          vfs_punch(struct vnode *vn, int first, int n);    // its blocks freed, a hole (SYS_FPUNCH)
+int          vfs_fstrim(struct e2fs *fs, int mode);            // a disk's free blocks given back, 0 every disk's (SYS_FSTRIM)
 int          vfs_wb_held(struct e2fs *fs);   // the blocks FS's write-behind runs keep back (balloc, ext2_room)
 int          vfs_unlink(char *path);
 // symbolic links: PATH made a link to TARGET; the target of the link PATH
@@ -909,6 +922,8 @@ int  blk_flags(int dev);              // 1 read-only, 2 removable
 int  blk_read(int dev, int lba, int n, char *buf);    // 0, or -1
 int  blk_write(int dev, int lba, int n, char *buf);
 int  blk_flush(int dev);
+int  blk_can_discard(int dev);        // 1: its disk takes discards (c4pc's BLK_F_DISCARD: plan-trim)
+int  blk_discard(int dev, int lba, int n);   // N sectors at LBA no longer needed: 0 (nothing sent where it cannot), or -1
 int  blk_user(int dev, int lba, int count, char *buf, int write);   // SYS_BLKIO
 // Commands that do not wait (c4pc): whether the machine has them; one
 // started in a slot for the running task (it holding at most MAX): the
@@ -950,6 +965,9 @@ int  ext2_room(struct e2fs *fs, int ino, int bytes);   // 1 if the disk has the 
 int  ext2_grow(struct e2fs *fs, int ino, c4off size);   // its size made SIZE where more, no block written
 int  ext2_falloc(struct e2fs *fs, int ino, int lbn, int n);   // blocks LBN.. made, not written: how many, -28 full
 int  ext2_hole_run(struct e2fs *fs, int ino, int lbn, int max);   // how many from LBN are a hole (SYS_FHOLE)
+int  ext2_trim(struct e2fs *fs);      // every free block given back to a disk that takes discards (SYS_FSTRIM): blocks, or -1
+int  ext2_trim_online(struct e2fs *fs, int on);
+int  ext2_punch(struct e2fs *fs, int ino, int lbn, int n);   // blocks LBN.. freed, a hole (SYS_FPUNCH)   // blocks given back as freed (1, as mounted) or only by fstrim (0)
 int  ext2_dir_next(struct e2fs *fs, int dir, int *pos, char *name, int *ino, int *isdir);
 int  ext2_lookup(struct e2fs *fs, int dir, char *name);
 int  ext2_create(struct e2fs *fs, int dir, char *name, int mode);

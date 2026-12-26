@@ -168,6 +168,77 @@ HV.TextView = function (el) {
   return v;
 };
 
+// ---- the scale (the Scale menu): whole steps only, so pixels and text stay sharp ----
+// A step is a whole number K of the display's own (device) pixels to each of
+// the screen's, so no pixel is drawn wider than its neighbour and GUI text
+// never warps. On a display at a DPR of 1.25 (Windows at 125 %) the steps are
+// 1, 2, 3 ... device pixels: 80 %, 160 %, 240 % ... of the screen's CSS size,
+// and the menu says those, what the screen looks like, not 1x/2x. A choice is
+// 'fit' (the largest step that fits) or a percentage, kept as such, which comes
+// back as the step nearest it (on another display, the nearest one there).
+HV.FIT_MAX = 8;          // Fit's largest step, as a multiple of the CSS size
+HV.MENU_MAX = 400;       // the menu lists the steps up to 400 %
+// the percentage step K draws at on a display of DPR
+HV.pct = function (k, dpr) { return Math.round(100 * k / (dpr > 0 ? dpr : 1)); };
+// a choice as kept: 'fit' or a percentage ('160'); 1 .. 8 from before
+// percentages were (1x .. 8x) are those times 100; anything else Fit
+HV.choiceOf = function (c) {
+  c = String(c || '');
+  if (!/^[0-9]+$/.test(c) || +c < 1) return 'fit';
+  return +c <= HV.FIT_MAX ? String(+c * 100) : String(+c);
+};
+// the step a percentage choice comes to on a display of DPR: the nearest (the
+// smaller of two as near: 200 % at 1.25 is 160 %, not 240 %), 1 at least
+HV.kOf = function (choice, dpr) {
+  dpr = dpr > 0 ? dpr : 1;
+  return Math.max(1, Math.ceil(+choice / 100 * dpr - 0.5));   // a tie goes to the smaller
+};
+// a screen of W x H pixels in a space of AW x AH CSS pixels on a display of DPR:
+// {k, cw, ch, pct}, K the device pixels a pixel of the screen gets, cw x ch its
+// CSS size. 'fit' is the largest step that fits (up to FIT_MAX times), and 1
+// when not even 1 fits (the page scrolls then)
+HV.scaleFor = function (choice, w, h, aw, ah, dpr) {
+  dpr = dpr > 0 ? dpr : 1;
+  var k;
+  if (choice === 'fit') {
+    for (k = Math.round(HV.FIT_MAX * dpr); k > 1; k--) if (w * k / dpr <= aw && h * k / dpr <= ah) break;
+  } else k = HV.kOf(choice, dpr);
+  return { k: k, cw: w * k / dpr, ch: h * k / dpr, pct: HV.pct(k, dpr) };
+};
+// the menu for that screen: Fit (with the percentage it comes to), then every
+// step up to MENU_MAX %, each "P%", "(scrolls)" after those that do not fit
+HV.scaleMenu = function (w, h, aw, ah, dpr) {
+  dpr = dpr > 0 ? dpr : 1;
+  var f = HV.scaleFor('fit', w, h, aw, ah, dpr), m = [{ value: 'fit', label: 'Fit (' + f.pct + '%)', k: f.k }];
+  for (var k = 1; HV.pct(k, dpr) <= HV.MENU_MAX; k++) {
+    var fits = w * k / dpr <= aw && h * k / dpr <= ah;
+    m.push({ value: String(HV.pct(k, dpr)), label: HV.pct(k, dpr) + '%' + (fits ? '' : ' (scrolls)'), k: k });
+  }
+  return m;
+};
+// a text screen's font in whole steps of 16 px: a percentage is the nearest
+// step (100 % the font, 200 % twice it), 'fit' the largest step (1 .. FIT_MAX)
+// at which the text, BW x BH at step 1, fits
+HV.textStep = function (choice, bw, bh, aw, ah) {
+  if (choice !== 'fit') return Math.max(1, Math.min(HV.FIT_MAX, Math.round(+choice / 100) || 1));
+  for (var k = HV.FIT_MAX; k > 1; k--) if (bw * k <= aw && bh * k <= ah) break;
+  return k;
+};
+HV.textMenu = function (bw, bh, aw, ah) {
+  var f = HV.textStep('fit', bw, bh, aw, ah), m = [{ value: 'fit', label: 'Fit (' + 100 * f + '%)', k: f }];
+  for (var k = 1; k * 100 <= HV.MENU_MAX; k++)
+    m.push({ value: String(k * 100), label: k * 100 + '%' + (bw * k <= aw && bh * k <= ah ? '' : ' (scrolls)'), k: k });
+  return m;
+};
+// a pointer at CLIENT X, Y over a canvas at RECT (its CSS box) showing W x H
+// pixels: the pixel under it, kept on the screen
+HV.toGuest = function (x, y, rect, w, h) {
+  return [Math.max(0, Math.min(w - 1, Math.floor((x - rect.left) * w / rect.width))),
+          Math.max(0, Math.min(h - 1, Math.floor((y - rect.top) * h / rect.height)))];
+};
+// the wait before the Nth try to connect again (0 the first): 1 s, 2 s, 4 s, ... 10 s at most
+HV.again = function (n) { return Math.min(10000, 1000 * Math.pow(2, Math.min(n, 4))); };
+
 if (typeof module !== 'undefined') module.exports = HV;
 
 // ---- the page (view.html: its #screen) ----
@@ -179,10 +250,55 @@ if (typeof document !== 'undefined' && document.getElementById('screen')) (funct
   function show(text) {
     if (text === textOn) return;
     textOn = text; cv.hidden = text; tx.hidden = !text;
+    if (typeof layout === 'function') layout();
     (text ? tx : cv).focus();
   }
   var st = document.getElementById('status'), img = null, ws = null, locked = false, buttons = 0;
   var frames = 0, bytes = 0, shown = 0, pendingMove = null;
+  var stage = document.getElementById('stage'), hint = document.querySelector('.hint'), sel = document.getElementById('scale');
+  var tries = 0, retry = null, scale = { k: 1 };
+  // the Scale menu's choice, kept by this browser (Fit when none)
+  var choice = 'fit';
+  try { choice = HV.choiceOf(localStorage.getItem('hvweb.scale') || 'fit'); } catch (e) {}
+  sel.addEventListener('change', function () {
+    choice = HV.choiceOf(sel.value);
+    try { localStorage.setItem('hvweb.scale', choice); } catch (e) {}
+    layout();
+    (textOn ? tx : cv).focus();
+  });
+  // the menu's entries for what is shown now, the one the choice comes to selected
+  function menu(m, k) {
+    while (sel.firstChild) sel.removeChild(sel.firstChild);
+    var at = 'fit';
+    m.forEach(function (o) {
+      var e = document.createElement('option');
+      e.value = o.value; e.textContent = o.label;
+      sel.appendChild(e);
+      if (choice !== 'fit' && o.value !== 'fit' && o.k === k) at = o.value;
+    });
+    sel.value = at;
+  }
+  // the screen's size for the choice and the space there is: full screen always fits
+  function layout() {
+    var full = document.fullscreenElement === stage;
+    var aw = full ? window.innerWidth : stage.clientWidth - 24;
+    var ah = full ? window.innerHeight : window.innerHeight - stage.getBoundingClientRect().top - (hint ? hint.offsetHeight : 0) - 40;
+    var c = full ? 'fit' : choice;
+    if (textOn) {
+      tx.style.fontSize = '16px';
+      var bw = tx.offsetWidth, bh = tx.offsetHeight, k = HV.textStep(c, bw, bh, aw, ah);
+      tx.style.fontSize = 16 * k + 'px';
+      menu(HV.textMenu(bw, bh, aw, ah), k);
+      return;
+    }
+    var dpr = window.devicePixelRatio;
+    scale = HV.scaleFor(c, cv.width, cv.height, aw, ah, dpr);
+    cv.style.width = scale.cw + 'px';
+    cv.style.height = scale.ch + 'px';
+    menu(HV.scaleMenu(cv.width, cv.height, aw, ah, dpr), scale.k);
+  }
+  window.addEventListener('resize', layout);
+  document.addEventListener('fullscreenchange', function () { layout(); (textOn ? tx : cv).focus(); });
   document.getElementById('name').textContent = id ? 'machine ' + id : 'the control machine';
   fetch('/api/machines').then(function (r) { return r.json(); }).then(function (l) {
     l.forEach(function (m) { if (m.id === id) document.getElementById('name').textContent = m.name + ' (' + m.state + ')'; });
@@ -190,6 +306,7 @@ if (typeof document !== 'undefined' && document.getElementById('screen')) (funct
 
   function send(b) { if (ws && ws.readyState === 1) ws.send(b); }
   function open() {
+    img = null;            // a new connection's screen comes whole (ANEW when it does not say so)
     ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws?id=' + id + '&text=1');
     ws.binaryType = 'arraybuffer';
     st.textContent = 'connecting';
@@ -198,7 +315,9 @@ if (typeof document !== 'undefined' && document.getElementById('screen')) (funct
       var m = new Uint8Array(e.data);
       if (m.length >= 20 && m[2] === 0x54) {
         show(true);
+        var was = tv.cols * 1000 + tv.rows;
         if (tv.apply(m) < 0) send(HV.ANEW);
+        if (tv.cols * 1000 + tv.rows !== was) layout();
         frames++; bytes += m.length;
         send(HV.TAKEN);
         return;
@@ -208,7 +327,9 @@ if (typeof document !== 'undefined' && document.getElementById('screen')) (funct
       if (!h) return;
       if (!img || img.width !== h.w || img.height !== h.h) {
         cv.width = h.w; cv.height = h.h;
+        cx.imageSmoothingEnabled = false;
         img = cx.createImageData(h.w, h.h);
+        layout();
         if (!h.anew) send(HV.ANEW);
       }
       h = HV.unpack(m, img.data, h.w);
@@ -216,11 +337,30 @@ if (typeof document !== 'undefined' && document.getElementById('screen')) (funct
       frames++; bytes += m.length;
       send(HV.TAKEN);
     };
-    ws.onclose = function () { st.textContent = 'disconnected'; document.getElementById('again').hidden = false; };
-    ws.onopen = function () { st.textContent = 'connected'; document.getElementById('again').hidden = true; };
+    // gone (the machine or hvweb restarted, the network): tried again by itself,
+    // 1 s, 2 s, 4 s ... 10 s apart; a session that ended goes to the login page
+    ws.onclose = function () {
+      var me = ws;
+      if (retry) return;
+      document.getElementById('again').hidden = false;
+      var wait = HV.again(tries++);
+      st.textContent = 'disconnected: again in ' + Math.round(wait / 1000) + ' s';
+      retry = setTimeout(function () {
+        retry = null;
+        if (ws !== me) return;
+        fetch('/api/session').then(function (r) {
+          if (r.status === 401) { location.href = '/login'; return; }
+          open();
+        }, function () { me.onclose(); });
+      }, wait);
+    };
+    ws.onopen = function () { tries = 0; st.textContent = 'connected'; document.getElementById('again').hidden = true; };
   }
   open();
-  document.getElementById('again').onclick = function () { open(); };
+  document.getElementById('again').onclick = function () {
+    if (retry) { clearTimeout(retry); retry = null; }
+    tries = 0; open();
+  };
   setInterval(function () {
     var now = Date.now();
     if (ws && ws.readyState === 1) st.textContent = frames + ' frames/s, ' + (bytes / 1024).toFixed(1) + ' KB/s' +
@@ -243,11 +383,8 @@ if (typeof document !== 'undefined' && document.getElementById('screen')) (funct
     el.addEventListener('focus', function () { send(HV.focus(1)); });
     el.addEventListener('blur', function () { send(HV.focus(0)); });
   });
-  function at(e) {
-    var r = cv.getBoundingClientRect();
-    return [Math.max(0, Math.min(cv.width - 1, Math.floor((e.clientX - r.left) * cv.width / r.width))),
-            Math.max(0, Math.min(cv.height - 1, Math.floor((e.clientY - r.top) * cv.height / r.height)))];
-  }
+  // the pixel under the pointer, through the scale
+  function at(e) { return HV.toGuest(e.clientX, e.clientY, cv.getBoundingClientRect(), cv.width, cv.height); }
   function btn(e) { return (e.buttons & 1 ? 1 : 0) | (e.buttons & 2 ? 2 : 0) | (e.buttons & 4 ? 4 : 0); }
   function mouse(e) {
     buttons = btn(e);
@@ -264,8 +401,10 @@ if (typeof document !== 'undefined' && document.getElementById('screen')) (funct
   cv.addEventListener('wheel', function (e) { e.preventDefault(); send(HV.wheel(e.deltaY > 0 ? 1 : -1, btn(e))); }, { passive: false });
   document.addEventListener('pointerlockchange', function () { locked = document.pointerLockElement === cv; });
   document.getElementById('lock').onclick = function () { cv.requestPointerLock(); };
+  // the stage full screen, not the canvas (which the browser would stretch):
+  // the screen in it at the largest whole step that fits, centred
   document.getElementById('full').onclick = function () {
-    cv.requestFullscreen().then(function () { if (navigator.keyboard && navigator.keyboard.lock) navigator.keyboard.lock().catch(function () {}); }).catch(function () {});
+    stage.requestFullscreen().then(function () { if (navigator.keyboard && navigator.keyboard.lock) navigator.keyboard.lock().catch(function () {}); }).catch(function () {});
   };
   // keys the browser keeps for itself
   function chord(codes) {
@@ -287,5 +426,6 @@ if (typeof document !== 'undefined' && document.getElementById('screen')) (funct
       send(HV.key(1, code, sh ? 1 : 0, ch)); send(HV.key(0, code, sh ? 1 : 0, ch));
     }
   });
+  layout();
   cv.focus();
 })();

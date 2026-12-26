@@ -14,10 +14,15 @@
 //     resume (C_RESUME) asks again and the write goes on
 //   - vm stop while it waits for a full disk: that write refused
 //   - a helper of another disk (an old generation) is told no
+//   - c4pc's discard calls (plan-trim: C_TRIMON 45, C_PUNCH_ASK 46,
+//     C_PUNCH_DONE 47) answered -1, which vm takes for "none here", and the
+//     guest's disk never says it takes discards (BLK_FLAGS 0x200), a BLK_CMD
+//     4 refused: libjs's sparse images give nothing back, and need not
 //   node libjs/tests/test-hvsparse.mjs
 import { Worker } from 'node:worker_threads';
 import { HvControl, C, S } from '../hv.js';
-import { SECTOR, SP_PIECE, SP, SPS } from '../pcdisk.js';
+import { SECTOR, SP_PIECE, SP, SPS, XmapDisk } from '../pcdisk.js';
+import { BlockDevices } from '../blk.js';
 
 const ok = (c, m) => { console.log(`${c ? 'ok  ' : 'FAIL'}  ${m}`); if (!c) process.exitCode = 1; return c; };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -40,6 +45,16 @@ ok(cmd(C.SPARSE, 0) === -2 && cmd(C.SPARSE, 3) === -2, "C_SPARSE of VM 0, and of
 ok(cmd(C.SPARSE, 1) === SP_PIECE, `C_SPARSE of the guest: its piece, ${SP_PIECE} sectors`);
 v.state = S.RUN;
 const gen = cmd(C.SPGEN, 1);
+// c4pc's discards (plan-trim): not here. -1, not -2: vm's helper goes on
+ok(cmd(45, 1, 8) === -1 && cmd(46, 1, gen, 0x1000) === -1 && cmd(47, 1, 0, 0) === -1,
+  "c4pc's discard calls (45-47, plan-trim): -1, none here (vm's helper goes on serving pieces)");
+{
+  const bd = new BlockDevices([new XmapDisk({ read: n => new Uint8Array(n * SECTOR), write() {}, flush() {} }, new Int32Array(0), SECTORS)]);
+  bd.write32(0x544, 0);
+  const fl = bd.read32(0x54c);
+  bd.write32(0x550, 0); bd.write32(0x554, 8); bd.write32(0x55c, 4);
+  ok(!(fl & 0x200) && bd.read32(0x55c) === -1, `a sparse disk's BLK_FLAGS without discards (0x${fl.toString(16)}), BLK_CMD 4 refused`);
+}
 
 // piece P at disk sector BASE + P * 128, in two extents (as 1 KB blocks a
 // run apart might be): the helper's answer

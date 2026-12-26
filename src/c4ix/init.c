@@ -503,11 +503,12 @@ int init_main(int argc, int argv) {
         // And persist keeps what changes, every minute, where the page
         // gave it a drive to keep it on (persist.c says nothing if not).
         if (desktop) {
-            shargv[1] = "-e"; shargv[2] = "persist -d 60 &";
-            shargv[3] = "-e"; shargv[4] = "desktop &"; shargv[5] = "-e"; shargv[6] = "top"; shargv[7] = 0;
+            // sh's --run LINE (-e LINE before 2026-12-26, which is POSIX's errexit now)
+            shargv[1] = "--run"; shargv[2] = "persist -d 60 &";
+            shargv[3] = "--run"; shargv[4] = "desktop &"; shargv[5] = "--run"; shargv[6] = "top"; shargv[7] = 0;
             shargc = notop ? 5 : 7;
         }
-        for (k = 0; k < ncmd; ++k) { shargv[shargc++] = "-e"; shargv[shargc++] = cmds[k]; }
+        for (k = 0; k < ncmd; ++k) { shargv[shargc++] = "--run"; shargv[shargc++] = cmds[k]; }
         shargv[shargc] = 0;
         // /etc/rc, the boot script (sshd on's line: docs/c4ix-ssh.md, S3),
         // in the background. persist runs it where it unpacks the system,

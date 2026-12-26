@@ -1,0 +1,3 @@
+y0
+@@stderr none
+@@rc 0

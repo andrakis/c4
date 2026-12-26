@@ -157,7 +157,7 @@ Each part, and why:
 - **`/ws`:** the view's WebSocket needs the `Upgrade` and `Connection`
   headers. A screen that does not change sends nothing in either direction,
   so nginx's 60-second default would cut a quiet view. With an hour, a view
-  left quiet for that long says "disconnected", and its button opens it again.
+  left quiet for that long says "disconnected" and opens again by itself.
   Don't go much longer: hvweb has 16 connections in all, and a view whose
   browser vanished keeps one until the timeout runs out.
 - **`client_max_body_size 2k`:** hvweb refuses a body over 2 KB, so nginx
@@ -345,15 +345,36 @@ canvas the page draws from a WebSocket, `/ws?id=N`:
   code, Shift 1, Ctrl 2, Alt 4, and the character), the mouse at a point (in
   the machine's pixels, whatever the canvas is scaled to) with its buttons, the
   wheel, and the locked pointer's motion. Click the screen to type at it.
+- **Scale:** the menu beside Full screen: Fit (the default), then the steps
+  as percentages of the screen's size, up to 400 %. A step is a whole number
+  of the display's own pixels to one of the machine's, drawn without
+  smoothing, so text and pixel art stay sharp and never warp; each entry says
+  the size it really draws at. On a display at 100 % the steps are 100 %,
+  200 %, 300 %, 400 %; at 125 % (Windows) 80 %, 160 %, 240 % ...; at 150 %
+  67 %, 133 %, 200 % ... Fit is the largest step that fits the window, and
+  says which (`Fit (160%)`); steps that do not fit say `(scrolls)`. When even
+  the smallest does not fit, the page scrolls rather than shrink the screen
+  by a fraction. The mouse goes through the scale to the machine's pixel
+  under it. The choice is kept by the browser (localStorage) as a
+  percentage, and comes back as the nearest step there is, the smaller of
+  two as near. A text screen's font grows the same way, in whole steps of
+  16 px (100 %, 200 % ...).
 - **Buttons** for the keys the browser keeps: Ctrl+Alt+Del, Alt+Tab, Ctrl+W, Esc.
   **Lock pointer** for programs that hold the pointer; **Full screen**, which
-  over https also catches Esc and the rest (Keyboard Lock, Chromium).
+  shows the screen centred at the largest whole step that fits the display
+  (whatever the menu says), and over https also catches Esc and the rest
+  (Keyboard Lock, Chromium).
+- **Connecting again:** when the view's connection goes (the machine or hvweb
+  restarted, the network), the page tries again by itself, 1 s, 2 s, 4 s ...
+  then every 10 s, and asks for the whole screen when it is back. A session
+  that ended meanwhile (a restart of hvweb ends them all) sends the page to
+  the login. **Connect again** tries at once.
 - **Paste** (Ctrl+V on the screen) types the clipboard's text as keys, 4 KB at
   most. Copying out of a machine is not there (it needs a channel in the guest).
 - **Three views** at once at most (SCREEN's fourth viewer is `hvweb screen`'s).
 - **A text screen comes as text** (W8): the page asks `/ws?id=N&text=1`, and
   a guest at its console comes as rows of characters in the VGA's colours,
-  drawn with the browser's own monospace font at whatever size the page is.
+  drawn with the browser's own monospace font, at the Scale menu's step.
   Select it to copy it (an ordinary selection, Ctrl+C: no secure context
   needed); Ctrl+C with nothing selected goes to the guest. When the guest
   shows pixels (a program has its display), the view goes back to the canvas.

@@ -11,11 +11,14 @@
   <button id="ctrlw" title="Ctrl+W">Ctrl+W</button>
   <button id="esc" title="Esc">Esc</button>
   <button id="lock" title="for programs that hold the pointer">Lock pointer</button>
+  <label class="scale">Scale <select id="scale" title="whole steps of device pixels, so text and pixels stay sharp: each percentage is the size it draws at">
+    <option value="fit">Fit</option>
+  </select></label>
   <button id="full">Full screen</button>
   <button id="again" hidden>Connect again</button>
   <span id="status"></span>
 </header>
-<main><canvas id="screen" tabindex="0" width="640" height="400"></canvas><div id="text" class="text" tabindex="0" hidden></div></main>
+<main id="stage"><canvas id="screen" tabindex="0" width="640" height="400"></canvas><div id="text" class="text" tabindex="0" hidden></div></main>
 <p class="hint">Click the screen to type at it. Paste (Ctrl+V) types the clipboard's text. A text screen comes as text: select it to copy it.</p>
 <script src="/view.js"></script>
 </body></html>

@@ -5,7 +5,9 @@
 // vm create writes the host's systems; vm up starts a guest on a thread of
 // its own; vm send types at it and its console comes back in the log; a
 // file written on its disk is there after a restart; a second guest, and
-// pings between them, to VM 0 and to the router; a name in use refused
+// pings between them, to VM 0 and to the router; vm list (VM 0 first,
+// both guests' state, word, MB, disk, network and autostart), and later vm
+// ls with one made but never up and the two stopped, and vm help; a name in use refused
 // (a machine's, and two vm creates of one name at once: one is made, with
 // net=lan in its vm.cfg); the networks (vm
 // network, vm net: docs/c4pc-network.md "Networks"): lab made, an
@@ -131,6 +133,15 @@ try {
   await step('vm info t', /attached (yes|no)/, 20000);
   const it = text.slice(text.lastIndexOf('id 1\n'));
   ok(/state running/.test(it) && /cpu0 \d+/.test(it) && /netip 10\.4\.0\.2/.test(it) && /net \d+ \d+/.test(it), "vm info t: running, its CPU and card counted");
+  // vm list: VM 0 first, then each machine's id, state, word, MB, disk, network and autostart
+  {
+    const m = await step('vm list', /^2 +u +.*\r?$/m, 20000);
+    const l = text.slice(text.lastIndexOf('vm list'));
+    ok(m && /^ID +NAME +STATE +WORD +MB +DISK +NET +AUTOSTART\r?$/m.test(l) && /^0 +control +running +32 +128 /m.test(l)
+      && /^1 +t +running +32 +64 +32 MB sparse +nat 10\.4\.0\.2 +no\r?$/m.test(l) && /^2 +u +running +32 +64 +- +nat 10\.4\.0\.3 +no\r?$/m.test(l)
+      && l.indexOf('control') < l.indexOf(' t '),
+      `vm list: control first, t (32 MB sparse disk, nat 10.4.0.2) and u (no disk, 10.4.0.3) running: ${JSON.stringify(l.split('\n').slice(1, 5))}`);
+  }
   // renamed while it runs: its prompt, the others' name for it, its folder
   ok(await step('vm rename u web', /vm: u is now web \(running/, 30000), 'vm rename u web, while it runs');
   await sleep(2500);                               // its card says so within a second
@@ -188,6 +199,15 @@ try {
   ok(await step('vm create d 64 c4ix-text', /made: C4IX, its text console/, 60000) && /\/vm\/d\/disk0\.img: 2047 MB, sparse/.test(text),
     'vm create d with no DISK_MB: a 2047 MB disk, sparse');
   ok(await step('ls -l /vm/d', /2146435072 .*disk0\.img/, 20000), '... 2146435072 bytes long');
+  // vm ls: d made but never up (id -), t and u stopped
+  {
+    const m = await step('vm ls', /^- +d +.*\r?$/m, 20000);
+    const l = text.slice(text.lastIndexOf('vm ls'));
+    ok(m && /^- +d +stopped +32 +64 +2047 MB sparse +nat +no\r?$/m.test(l) && /^1 +t +stopped +32 +64 +32 MB sparse +nat( 10\.4\.0\.2)? +no\r?$/m.test(l)
+      && /^2 +u +stopped +32 +64 +- /m.test(l),
+      `vm ls: d not up (id -, its 2047 MB sparse disk), t and u stopped: ${JSON.stringify(l.split('\n').slice(1, 6))}`);
+  }
+  ok(await step('vm help', /usage: vm \[list \| ls \| help \|/, 20000), 'vm help: the usage, with list');
   ok(await step('vm delete d -y', /vm: d deleted/, 60000), '... and deleted at once (none of its blocks to zero)');
   // a word that only starts with a digit is no DISK_MB: SYSTEM|ISO's (an ISO's name), not the usage
   ok(await step('vm create iso9 64 9front.iso', /vm: 9front\.iso is not a system \(c4ix/, 30000) && !/usage: vm \[new/.test(text.slice(text.lastIndexOf('9front.iso') - 200)),

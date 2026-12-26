@@ -386,33 +386,6 @@ static void show(int id) {
     if (hv(C_INFO, id, (int)info_buf, sizeof info_buf, 0) < 0) return;
     uprintf("%s", info_buf);
 }
-static void list() {
-    int id, n, st;
-    char *p, *q;
-    n = *(int *)R_COUNT;
-    uprintf("ID  STATE    MB    NAME\n");
-    id = 0;
-    while (id < n) {
-        st = hv(C_STATE, id, 0, 0, 0);
-        if (st > 0 && hv(C_INFO, id, (int)info_buf, sizeof info_buf, 0) >= 0) {
-            // "id N\nname X\nstate S\nmb M\n..." as a row
-            p = info_buf;
-            uprintf("%d   ", id);
-            q = p; while (*q && ustrncmp(q, "state ", 6)) { while (*q && *q != 10) ++q; if (*q) ++q; }
-            if (*q) { q = q + 6; while (*q && *q != 10) { uprintf("%c", *q); ++q; } }
-            uprintf("  ");
-            q = p; while (*q && ustrncmp(q, "mb ", 3)) { while (*q && *q != 10) ++q; if (*q) ++q; }
-            if (*q) { q = q + 3; while (*q && *q != 10) { uprintf("%c", *q); ++q; } }
-            uprintf("  ");
-            q = p; while (*q && ustrncmp(q, "name ", 5)) { while (*q && *q != 10) ++q; if (*q) ++q; }
-            if (*q) { q = q + 5; while (*q && *q != 10) { uprintf("%c", *q); ++q; } }
-            if (hv(C_ATTACHED, 0, 0, 0, 0) == id) uprintf("  (on the screen)");
-            uprintf("\n");
-        }
-        ++id;
-    }
-}
-
 // An image of MB at PATH, its last SHORT bytes left off: 0, or 1
 static int mkimage(char *path, int mb, int short_) {
     int fd, k, n, w, cap;
@@ -1595,19 +1568,181 @@ static int rename_machine(char *old, char *new) {
     return 0;
 }
 
-static int usage() {
-    ufprintf(STDERR, "usage: vm [new NAME KERNEL BOOT.tar MB [ARGS...] | disk ID IMAGE | cdrom ID ISO |\n");
-    ufprintf(STDERR, "          start ID | stop ID [-f] | pause ID | resume ID | attach ID | detach | view NAME | delete NAME [-y] |\n");
-    ufprintf(STDERR, "          rename OLD NEW | boot NAME disk [ROOT] | boot NAME archive | boots |\n");
-    ufprintf(STDERR, "          info ID | send ID TEXT | keys ID TEXT | place ID PROCESSOR | place auto|off |\n");
-    ufprintf(STDERR, "          forward [tcp|udp PORT ID:PORT2] | forward -d tcp|udp PORT |\n");
-    ufprintf(STDERR, "          net [ID nat|none|NETWORK | ID lan [A.B.C.D/N[,GW[,DNS]]]] |\n");
-    ufprintf(STDERR, "          network [add NAME A.B.C.D/N [outside|hostonly] | set NAME [A.B.C.D/N] [outside|hostonly] | del NAME] |\n");
-    ufprintf(STDERR, "          mkdisk FILE MB | create NAME MB [DISK_MB] [c4ix|c4ix-text|c4ke|c4dos|ISO] [cpus=N] [swap=MB] [net=NET] [bits=32|64] [autostart] [--full] |\n");
-    ufprintf(STDERR, "          images | mkswap NAME MB | up NAME | autostart | log |\n");
-    ufprintf(STDERR, "          ssh NAME on [-s] | ssh NAME off | ssh NAME key | ssh NAME add | ssh NAME]\n");
+// ---- vm list (vm ls; vm alone): every machine, VM 0 first --------------
+// A row from the hypervisor's INFO (its id, state, MB and its network's
+// address, where it is up) and from /vm/NAME/vm.cfg (its word, disk, network
+// and autostart). The machines in /vm come in their names' order, whether
+// up or not (id -), then any the hypervisor has that /vm has not (vm new's).
+// Machines (the desktop's) and hvweb keep their own lists, in their own
+// libraries (libgui, libc): this one is vm's.
+enum { LIST_MAX = 64, LIST_NW = 32 };
+static void info_line(char *t, char *key, char *out, int max);
+static char list_names[LIST_MAX * LIST_NW];
+static int list_ids[LIST_MAX];
+static int list_cfgs[LIST_MAX];
+static char list_info[4096];            // INFO's text whole (VM 0's is past info_buf's 512)
+static char *list_name(int k) { return list_names + k * LIST_NW; }
+// the MBs in D, a number of bytes in decimal (INFO's, past an int's)
+static int list_mb(char *d) {
+    int q, r;
+    q = 0; r = 0;
+    while (*d >= '0' && *d <= '9') { r = r * 10 + *d - '0'; q = q * 10 + r / 1048576; r = r % 1048576; ++d; }
+    return q;
+}
+// INFO's state as vm list says it: running, paused or stopped (made, halted)
+static char *list_state(char *t) {
+    char s[16];
+    info_line(t, "state", s, 16);
+    if (!ustrcmp(s, "running")) return "running";
+    if (!ustrcmp(s, "paused")) return "paused";
+    return "stopped";
+}
+// its network from INFO's netmode line (net.c, hvnet.js), else its netip
+// line, into OUT (48 bytes): "nat 10.4.0.2", "lab 10.3.0.2", "lan
+// 192.168.1.23", "none"; "" when INFO says neither
+static void list_net(char *t, char *out) {
+    char w[24], a[24], nm[24], *p;
+    int k;
+    out[0] = 0;
+    p = t;
+    while (*p && ustrncmp(p, "netmode ", 8)) p = next_line(p);
+    if (*p) {
+        word_at(p, 1, w, 24);
+        if (!ustrcmp(w, "none")) { ustrcpy(out, "none"); return; }
+        word_at(p, 2, a, 24);
+        k = 0; while (a[k] && a[k] != '/') ++k;
+        a[k] = 0;
+        if (!ustrcmp(w, "bridge")) ustrcpy(out, "lan");
+        else if (word_at(p, 4, nm, 24)) ustrcpy(out, nm);
+        else ustrcpy(out, "nat");
+        if (a[0] && ustrcmp(a, "waiting") && ustrcmp(a, "0.0.0.0")) { ustrcat(out, " "); ustrcat(out, a); }
+        return;
+    }
+    info_line(t, "netip", a, 24);
+    if (ustrcmp(a, "?") && ustrcmp(a, "0.0.0.0")) { ustrcpy(out, "nat "); ustrcat(out, a); }
+}
+// the word of vm.cfg's kernel (in cfg): c4ix64.c4r's 64, c4ix32.c4r's 32,
+// the host's systems this hypervisor's (Linux on OpenRISC 32); 0 none
+static int list_word() {
+    char k[128];
+    int n;
+    if (!cfg_get("kernel", k, 128)) return 0;
+    if (!ustrncmp(k, "host:", 5)) return ustrcmp(k + 5, "linux-openrisc1000") ? hv_bits() : 32;
+    n = ustrlen(k);
+    if (n >= 6 && !ustrcmp(k + n - 6, "64.c4r")) return 64;
+    return 32;
+}
+// vm.cfg's disk (in cfg): its size, sparse (holes VM 0's disk has not
+// made yet) or full, into OUT (48 bytes); "-" with none
+static void list_disk(char *out) {
+    char dk[128], num[12];
+    int *t, n, sectors, used, k;
+    ustrcpy(out, "-");
+    if (!cfg_get("disk", dk, 128) || (k = file_sectors(dk)) <= 0) return;
+    map_quiet = 1;
+    t = extents(dk, &n, &sectors);
+    map_quiet = 0;
+    if (!t) { ustrcpy(out, uitoa(k / 2048, num)); ustrcat(out, " MB"); return; }
+    used = 0; k = 0;
+    while (k < n) { used = used + t[4 * k + 3]; ++k; }
+    ustrcpy(out, uitoa(sectors / 2048, num));
+    ustrcat(out, used < sectors ? " MB sparse" : " MB full");
+}
+static void list_row(char *id, char *name, int nw, char *state, int word, int mb, char *disk, char *net, char *autos) {
+    char num[12];
+    col(id, 4); col(name, nw); col(state, 9);
+    col(word ? uitoa(word, num) : "?", 6);
+    col(mb > 0 ? uitoa(mb, num) : "?", 7);
+    col(disk, 16); col(net[0] ? net : "-", 20);
+    uprintf("%s\n", autos);
+}
+static int list() {
+    char name[64], net[48], disk[48], idw[12], autos[16], mbw[16], *p;
+    int i, k, n, id, cnt, nw, mb, up, word;
+    // the machines in /vm (a folder with a vm.cfg), by name
+    cnt = 0; i = 0;
+    while (ureaddir("/vm", i, name) >= 0 && cnt < LIST_MAX) {
+        upathjoin(path_buf, 256, "/vm", name);
+        upathjoin(path_buf, 256, path_buf, "vm.cfg");
+        if (name[0] != '.' && ustrlen(name) < LIST_NW && file_size(path_buf) >= 0) {
+            k = cnt;
+            while (k > 0 && ustrcmp(list_name(k - 1), name) > 0) {
+                ustrcpy(list_name(k), list_name(k - 1)); list_ids[k] = list_ids[k - 1]; list_cfgs[k] = 1; --k;
+            }
+            ustrcpy(list_name(k), name); list_ids[k] = 0 - 1; list_cfgs[k] = 1;
+            ++cnt;
+        }
+        ++i;
+    }
+    // the hypervisor's: each up, paused or stopped machine's id (vm new's too)
+    n = *(int *)R_COUNT;
+    id = 1;
+    while (id < n) {
+        if (hv(C_STATE, id, 0, 0, 0) > 0 && hv(C_INFO, id, (int)list_info, sizeof list_info, 0) >= 0) {
+            info_line(list_info, "name", name, LIST_NW);
+            k = 0; while (k < cnt && ustrcmp(list_name(k), name)) ++k;
+            if (k == cnt && cnt < LIST_MAX) { ustrcpy(list_name(k), name); list_cfgs[k] = 0; ++cnt; }
+            if (k < cnt) list_ids[k] = id;
+        }
+        ++id;
+    }
+    nw = 9;
+    k = 0; while (k < cnt) { if (ustrlen(list_name(k)) + 2 > nw) nw = ustrlen(list_name(k)) + 2; ++k; }
+    col("ID", 4); col("NAME", nw); col("STATE", 9); col("WORD", 6); col("MB", 7); col("DISK", 16); col("NET", 20); uprintf("AUTOSTART\n");
+    // VM 0: its own disk (hd0, INFO's blk0: its bytes) and card
+    mb = 0; net[0] = 0; ustrcpy(disk, "-");
+    if (hv(C_INFO, 0, (int)list_info, sizeof list_info, 0) >= 0) {
+        info_line(list_info, "mb", mbw, 16);
+        mb = uatoi(mbw);
+        list_net(list_info, net);
+        p = list_info;
+        while (*p && ustrncmp(p, "blk0 ", 5)) p = next_line(p);
+        if (*p && word_at(p, 3, name, 24)) { ustrcpy(disk, "hd0 "); ustrcat(disk, uitoa(list_mb(name), idw)); ustrcat(disk, " MB"); }
+    }
+    list_row("0", "control", nw, "running", hv_bits(), mb, disk, net, "-");
+    k = 0;
+    while (k < cnt) {
+        cfg[0] = 0;
+        if (list_cfgs[k]) {
+            upathjoin(path_buf, 256, "/vm", list_name(k));
+            upathjoin(path_buf, 256, path_buf, "vm.cfg");
+            if ((i = uslurp(path_buf, cfg, sizeof cfg - 1)) > 0) cfg[i] = 0;
+            else cfg[0] = 0;
+        }
+        word = list_word();
+        mb = cfg_get("mb", mbw, 16) ? uatoi(mbw) : 0;
+        net[0] = 0;
+        up = list_ids[k] >= 0 && hv(C_INFO, list_ids[k], (int)list_info, sizeof list_info, 0) >= 0;
+        if (up) {
+            info_line(list_info, "mb", mbw, 16);
+            if (uatoi(mbw) > 0) mb = uatoi(mbw);
+            list_net(list_info, net);
+        }
+        // not up, or INFO has no address: vm.cfg's net (nat when it says none)
+        if (!net[0]) { if (!cfg_get("net", net, 48)) ustrcpy(net, list_cfgs[k] ? "nat" : ""); }
+        list_disk(disk);
+        if (!cfg_get("autostart", autos, 16)) ustrcpy(autos, list_cfgs[k] ? "no" : "-");
+        list_row(list_ids[k] >= 0 ? uitoa(list_ids[k], idw) : "-", list_name(k), nw, up ? list_state(list_info) : "stopped",
+                 word, mb, disk, net, autos);
+        ++k;
+    }
+    return 0;
+}
+
+static int usage_to(int fd) {
+    ufprintf(fd, "usage: vm [list | ls | help | new NAME KERNEL BOOT.tar MB [ARGS...] | disk ID IMAGE | cdrom ID ISO |\n");
+    ufprintf(fd, "          start ID | stop ID [-f] | pause ID | resume ID | attach ID | detach | view NAME | delete NAME [-y] |\n");
+    ufprintf(fd, "          rename OLD NEW | boot NAME disk [ROOT] | boot NAME archive | boots |\n");
+    ufprintf(fd, "          info ID | send ID TEXT | keys ID TEXT | place ID PROCESSOR | place auto|off |\n");
+    ufprintf(fd, "          forward [tcp|udp PORT ID:PORT2] | forward -d tcp|udp PORT |\n");
+    ufprintf(fd, "          net [ID nat|none|NETWORK | ID lan [A.B.C.D/N[,GW[,DNS]]]] |\n");
+    ufprintf(fd, "          network [add NAME A.B.C.D/N [outside|hostonly] | set NAME [A.B.C.D/N] [outside|hostonly] | del NAME] |\n");
+    ufprintf(fd, "          mkdisk FILE MB | create NAME MB [DISK_MB] [c4ix|c4ix-text|c4ke|c4dos|ISO] [cpus=N] [swap=MB] [net=NET] [bits=32|64] [autostart] [--full] |\n");
+    ufprintf(fd, "          images | mkswap NAME MB | up NAME | autostart | log |\n");
+    ufprintf(fd, "          ssh NAME on [-s] | ssh NAME off | ssh NAME key | ssh NAME add | ssh NAME]\n");
     return 2;
 }
+static int usage() { return usage_to(STDERR); }
 
 // vm network [add NAME A.B.C.D/N [outside|hostonly] | set NAME [A.B.C.D/N]
 // [outside|hostonly] | del NAME]
@@ -2262,10 +2397,13 @@ int main(int argc, char **argv) {
         else uprintf("vm: this machine boots from its archive from its next start\n");
         return 0;
     }
+    // vm help: the usage, on standard output (no hypervisor needed)
+    if (argc == 2 && (!ustrcmp(argv[1], "help") || !ustrcmp(argv[1], "-h") || !ustrcmp(argv[1], "--help"))) { usage_to(STDOUT); return 0; }
     if (!there()) { ufprintf(STDERR, "vm: no hypervisor (c4pc --hv: GRUB's \"C4PC hypervisor\")\n"); return 1; }
     boots_take();
-    if (argc < 2) { list(); return 0; }
+    if (argc < 2) return list();
     cmd = argv[1];
+    if (!ustrcmp(cmd, "list") || !ustrcmp(cmd, "ls")) return argc == 2 ? list() : usage();
     if (!ustrcmp(cmd, "boots")) return 0;
     if (!ustrcmp(cmd, "boot")) {
         if (argc < 4 || argc > 5 || (ustrcmp(argv[3], "disk") && ustrcmp(argv[3], "archive")) || (argc == 5 && (argv[3][0] != 'd' || !root_ok(argv[4])))) return usage();

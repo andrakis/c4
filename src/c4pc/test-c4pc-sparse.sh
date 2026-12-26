@@ -6,7 +6,8 @@
 #     disk. At 4 KB blocks an empty 100 GB one comes up at once (its holes a
 #     run a call: SYS_FHOLE); at 1 KB a 20000 MB one is refused (past the
 #     longest file 1 KB blocks map), and so is a --full one, before a zero
-#     is written
+#     is written. At 4 KB, vm create with no DISK_MB makes C4IX's default
+#     disk, 2048 MB and sparse; DISK_MB 0, none
 #   - a ballast leaves VM 0 30 MB (vm create copied its systems first)
 #   - the guest makes a filesystem, copies /bin/busybox, writes 1 MB of
 #     random and 8 MB of it; mounted again, its cmp of the copy reads the disk
@@ -43,7 +44,11 @@ session () {
   if [ $kind = 4k ]; then
     big=("send:vm create big 32 100000 c4ix-text\\n" "expect:vm up big starts it" "send:vm up big\\n" "expect:big up"
          "send:vm info big\\n" "expect:disk /vm/big/disk0.img 100000 MB" "sleep:2" "send:vm stop big -f\\n" "sleep:5"
-         "send:vm delete big -y\\n" "expect:big deleted")
+         "send:vm delete big -y\\n" "expect:big deleted"
+         "send:vm create def 0 c4ix-text\\n" "expect:vm up def starts it" "send:busybox-mmu ls -l /vm/def\\n" "sleep:2"
+         "send:cat /vm/def/vm.cfg\\n" "sleep:1" "send:vm create nod 0 0 c4ix-text\\n" "expect:vm up nod starts it"
+         "send:busybox-mmu ls /vm/nod\\n" "send:cat /vm/nod/vm.cfg\\n" "sleep:2"
+         "send:vm delete def -y\\n" "expect:def deleted" "send:vm delete nod -y\\n" "expect:nod deleted")
   else
     big=("send:vm create huge 32 20000 c4ix-text\\n" "expect:is longer than a file on VM 0's disk can be" "sleep:2"
          "send:vm create huge2 32 20000 c4ix-text --full\\n" "expect:MB with its blocks)" "sleep:2" "send:busybox-mmu ls /vm\\n" "sleep:2")
@@ -90,6 +95,10 @@ session () {
   grep -q "/vm/sp/disk0.img: 200 MB, sparse" $T && grep -qE "^-rw.* 209715200 .*disk0.img" $T && ok "$L vm create: 200 MB, sparse" || bad "$L vm create: $(grep disk0.img $T | head -2 | tr '\n' ' ')"
   if [ $kind = 4k ]; then
     grep -qE "^disk /vm/big/disk0.img 100000 MB, 0 MB of it on VM 0's disk \(sparse\)" $T && ok "$L an empty 100 GB image: up and mapped at once, none of VM 0's disk" || bad "$L the 100 GB image: $(grep /vm/big/disk0.img $T | tail -1)"
+    grep -q "/vm/def/disk0.img: 2048 MB, sparse" $T && grep -qE "^-rw.* 2147483648 .*disk0.img" $T && grep -qx "disk /vm/def/disk0.img" $T &&
+      ok "$L vm create with no DISK_MB: a 2048 MB disk, sparse, in its vm.cfg" || bad "$L vm create's default disk: $(grep -E '/vm/def|disk0.img' $T | grep -v /vm/sp | head -3 | tr '\n' ' ')"
+    grep -q "vm up nod starts it" $T && ! grep -q "/vm/nod/disk0.img" $T && ! grep -q "^disk0.img" $T &&
+      ok "$L vm create NAME MB 0: no disk (none made, none in vm.cfg)" || bad "$L DISK_MB 0: $(grep -E '/vm/nod|^disk0' $T | head -3 | tr '\n' ' ')"
   else
     grep -q "is longer than a file on VM 0's disk can be" $T && ! grep -q "/vm/huge/disk0.img: 20000 MB, sparse" $T && ok "$L a 20000 MB image refused: longer than 1 KB blocks map" || bad "$L the 20000 MB image: $(grep /vm/huge $T | head -1)"
     grep -q "/vm/huge2/disk0.img: 20000 MB is longer than a file on VM 0's disk can be (16448 MB with its blocks)" $T && ! grep -q "/vm/huge2/disk0.img: 64 of" $T &&

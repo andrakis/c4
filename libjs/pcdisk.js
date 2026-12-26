@@ -3,7 +3,7 @@
 // disc, and every guest's disk and swap images, read and written where
 // they lie in it (hv.c's xmap: C_DISK, C_SWAP, C_BOOTMAP).
 //
-// THE STORE is sparse: the disk (2 GB by default) in chunks of 64 KB, a
+// THE STORE is sparse: the disk (8 GB by default) in chunks of 64 KB, a
 // chunk kept only once something not all zeros is written to it, so mkfs
 // and vm mkdisk's zeros cost the browser nothing and its storage holds
 // what the machines wrote. Two files: MAP, a word a chunk (its slot in
@@ -26,7 +26,12 @@
 // sector on the disk, how many], vm.c's extents()).
 
 export const SECTOR = 512, CHUNK = 65536, SPC = CHUNK / SECTOR;
-export const DISK_MB = 2048, CAP_MB = 512;
+// CAP_MB: an image at most (HOST's diskcap): 2047, as libjs's kernel, without
+// C4IX_LFS, keeps a file under 2 GB (docs/c4ix-lfs.md); sparse, it costs the
+// browser only what its guest writes. DISK_MB, the PC disk made the first
+// time: 8 GB, so that several such guests fit; its ext2 costs 4 MB of the
+// store and its map 512 KB of memory (2 GB: 1 MB, 128 KB)
+export const DISK_MB = 8192, CAP_MB = 2047;
 const MAXRUN = 256;
 
 // ---- the store ----
@@ -234,16 +239,90 @@ export class DiskClient {
   }
 }
 
+// ---- a sparse image (plan-2gb A5 in the browser; hv.c above xmap_rw) ----
+// An image VM 0's file has holes in: a guest's write into a hole -- a
+// piece of SP_PIECE sectors (64 KB) the file has no blocks for -- asks VM 0
+// for the piece and waits, on the guest's own thread, until VM 0's `vm
+// sparse` helper has made its blocks (SYS_FALLOC) and hv.js has said where
+// (C_ALLOC_ASK, C_ALLOC_DONE); then it is written there. hv.c holds such a
+// write in a buffer, as a PC guest cannot wait for VM 0; here each guest has
+// threads of its own, so it waits, and nothing is held. Zeros written into
+// a hole leave it one (it reads zeros). VM 0's disk full: the guest waits
+// until vm resume (its log line says so). The channel, an Int32Array over a
+// SharedArrayBuffer of the guest's disk (hv.js makes it at C_DISK):
+export const SP_PIECE = 128, SP_AHEAD = 16, SP_MAXE = SP_AHEAD * 64;
+export const SP = { LOCK: 0, ST: 1, MB: 2, N: 3, NE: 4, ERR: 5, EN: 6, E: 16 };
+// ST: nothing asked; pieces MB to MB+N-1 wanted; answered (NE extents at
+// E); VM 0's disk full (asked again at vm resume); refused (vm stop)
+export const SPS = { IDLE: 0, WANT: 1, DONE: 3, FULL: 4, NO: 5 };
+export const spChannel = () => new Int32Array(new SharedArrayBuffer((SP.E + 4 * SP_MAXE) * 4));
+// extents [image sector, disk, disk sector, count] (E, sorted) with those of
+// [LO, HI) replaced by ADD's (sorted, all in it): extents across LO or HI cut
+export function spMerge(e, lo, hi, add) {
+  const out = [];
+  let put = false;
+  for (const x of e) {
+    if (x[0] + x[3] <= lo) { out.push(x); continue; }
+    if (!put) { if (x[0] < lo) out.push([x[0], x[1], x[2], lo - x[0]]); out.push(...add); put = true; }
+    if (x[0] >= hi) { out.push(x); continue; }
+    if (x[0] + x[3] > hi) { const cut = hi - x[0]; out.push([hi, x[1], x[2] + cut, x[3] - cut]); }
+  }
+  if (!put) out.push(...add);
+  return out;
+}
+
 // an image's extents in the PC disk, as a disk of its own (hv.c xmap):
-// TABLE an Int32Array of [image sector, disk, disk sector, count] fours
+// TABLE an Int32Array of [image sector, disk, disk sector, count] fours;
+// SP its sparse channel (above), or none: a write into a hole refused
 export class XmapDisk {
-  constructor(client, table, sectors) {
+  constructor(client, table, sectors, sp = null) {
     this.c = client;
     this.e = [];
-    for (let i = 0; i + 3 < table.length; i += 4) this.e.push([table[i] >>> 0, table[i + 2] >>> 0, table[i + 3] >>> 0]);
+    for (let i = 0; i + 3 < table.length; i += 4) this.e.push([table[i] >>> 0, table[i + 1], table[i + 2] >>> 0, table[i + 3] >>> 0]);
     this.e.sort((a, b) => a[0] - b[0]);
     this.sectors = sectors; this.flags = 0;
     this.rdSectors = 0; this.wrSectors = 0;
+    this.sp = sp; this.lastPiece = -2;
+    this.spAsked = 0;                    // pieces asked of VM 0, all told
+  }
+  // the first image sector at or past S that an extent has, or the end
+  holeEnd(s) {
+    let lo = 0, hi = this.e.length;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (this.e[m][0] + this.e[m][3] <= s) lo = m + 1; else hi = m; }
+    return lo < this.e.length ? Math.max(s, this.e[lo][0]) : this.sectors;
+  }
+  // piece P has no sector of the image mapped in it: 1
+  pieceHole(p) {
+    const s = p * SP_PIECE;
+    return s < this.sectors && !this.find(s) && this.holeEnd(s) >= Math.min(s + SP_PIECE, this.sectors);
+  }
+  // the pieces from image sector S to S+K-1 (a hole's) made by VM 0, and
+  // their extents in the map: and, when the image is being written from
+  // its start onward (the piece before was the last asked), up to
+  // SP_AHEAD pieces of hole after them too, so a long file's write asks
+  // once a MB, not every 64 KB. false: no sparse channel, or refused
+  spAlloc(s, k) {
+    const w = this.sp;
+    if (!w || !Atomics.load(w, SP.EN)) return false;
+    while (Atomics.compareExchange(w, SP.LOCK, 0, 1) !== 0) Atomics.wait(w, SP.LOCK, 1, 50);
+    try {
+      const p0 = Math.floor(s / SP_PIECE), p1 = Math.floor((s + k - 1) / SP_PIECE);
+      if (!this.pieceHole(p0) && this.find(s)) return true;      // another CPU's ask made it
+      let n = p1 - p0 + 1;
+      if (p0 === this.lastPiece + 1) while (n < SP_AHEAD && this.pieceHole(p0 + n)) n++;
+      w[SP.MB] = p0; w[SP.N] = n; w[SP.NE] = 0;
+      Atomics.store(w, SP.ST, SPS.WANT);
+      this.spAsked += n;
+      let st;
+      while ((st = Atomics.load(w, SP.ST)) !== SPS.DONE && st !== SPS.NO) Atomics.wait(w, SP.ST, st, 1000);
+      if (st === SPS.NO) { Atomics.store(w, SP.ST, SPS.IDLE); return false; }
+      const ne = Math.min(w[SP.NE], SP_MAXE), add = [];
+      for (let i = 0; i < ne; i++) { const at = SP.E + 4 * i; add.push([w[at] >>> 0, w[at + 1], w[at + 2] >>> 0, w[at + 3] >>> 0]); }
+      this.e = spMerge(this.e, p0 * SP_PIECE, Math.min((p0 + n) * SP_PIECE, this.sectors), add);
+      this.lastPiece = p0 + n - 1;
+      Atomics.store(w, SP.ST, SPS.IDLE);
+      return true;
+    } finally { Atomics.store(w, SP.LOCK, 0); Atomics.notify(w, SP.LOCK); }
   }
   // [disk sector, run] for image sector S, or null where no extent has it
   find(s) {
@@ -251,8 +330,8 @@ export class XmapDisk {
     while (lo <= hi) {
       const m = (lo + hi) >> 1, x = this.e[m];
       if (s < x[0]) hi = m - 1;
-      else if (s >= x[0] + x[2]) lo = m + 1;
-      else return [x[1] + (s - x[0]), x[0] + x[2] - s];
+      else if (s >= x[0] + x[3]) lo = m + 1;
+      else return [x[2] + (s - x[0]), x[0] + x[3] - s];
     }
     return null;
   }
@@ -272,7 +351,14 @@ export class XmapDisk {
     const n = bytes.length / SECTOR;
     for (let k = 0; k < n;) {
       const f = this.find(lba + k);
-      if (!f) throw new Error('pcdisk: a write past the image\'s blocks');
+      if (!f) {
+        // a hole: to the next extent; zeros leave it one, else VM 0 makes it
+        const h = Math.min(this.holeEnd(lba + k), lba + n) - (lba + k);
+        const part = bytes.subarray(k * SECTOR, (k + h) * SECTOR);
+        if (part.every(b => b === 0)) { k += h; continue; }
+        if (!this.spAlloc(lba + k, h)) throw new Error('pcdisk: a write past the image\'s blocks');
+        continue;
+      }
       const run = Math.min(f[1], n - k);
       this.c.write(f[0], bytes.subarray(k * SECTOR, (k + run) * SECTOR));
       k += run;

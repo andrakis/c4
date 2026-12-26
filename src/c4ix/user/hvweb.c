@@ -59,6 +59,8 @@
 //   password HASH        $6$... (hvweb password writes it)
 //   allow A.B.C.D[/N]    who may connect (any address when there is none)
 //   proxy A.B.C.D        nginx in front: its X-Forwarded-For and -Proto believed
+//   proxy-only           with proxy: only the proxy may connect, and allow is
+//                        for the browsers' forwarded addresses alone
 //   origin URL           the browser's origin behind the proxy (https://hv.example)
 //
 // The page: /usr/share/hvweb's files when it has them, else the small
@@ -227,6 +229,7 @@ static char c_hash[160];
 static unsigned c_allow[NALLOW], c_mask[NALLOW];
 static int c_nallow;
 static unsigned c_proxy;
+static int c_proxyonly;           // proxy-only: nobody but the proxy connects
 static char c_origin[128];
 static char c_text[4096];
 
@@ -264,7 +267,7 @@ static int net_scan(char *p, unsigned *ip, unsigned *mask) {
 static void conf_read() {
     char *p, *q, *v;
     int len;
-    c_port = PORT; c_hash[0] = 0; c_nallow = 0; c_proxy = 0; c_origin[0] = 0;
+    c_port = PORT; c_hash[0] = 0; c_nallow = 0; c_proxy = 0; c_proxyonly = 0; c_origin[0] = 0;
     if ((len = slurp(CONF, c_text, sizeof c_text)) < 0) { c_text[0] = 0; return; }
     p = c_text;
     while (*p) {
@@ -277,6 +280,7 @@ static void conf_read() {
         else if (starts(p, "password ") && q - v < (int)sizeof c_hash) { memcpy(c_hash, v, q - v); c_hash[q - v] = 0; }
         else if (starts(p, "allow ") && c_nallow < NALLOW) { if (net_scan(v, &c_allow[c_nallow], &c_mask[c_nallow]) == 0) ++c_nallow; }
         else if (starts(p, "proxy ")) { if (!ip_scan(v, &c_proxy)) c_proxy = 0; }
+        else if (q - p == 10 && starts(p, "proxy-only")) c_proxyonly = 1;
         else if (starts(p, "origin ") && q - v < (int)sizeof c_origin) { memcpy(c_origin, v, q - v); c_origin[q - v] = 0; }
         p = *q ? q + 1 : q;
     }
@@ -542,7 +546,7 @@ static int is_word(char *a) {
     for (k = 0; a[k]; k++) if (!((a[k] >= 'a' && a[k] <= 'z') || (a[k] >= 'A' && a[k] <= 'Z') || (a[k] >= '0' && a[k] <= '9') || a[k] == '-' || a[k] == '_' || a[k] == '.' || a[k] == '/' || a[k] == ',' || a[k] == '=' || a[k] == ':')) return 0;
     return k > 0 && k < 64 && a[0] != '-' && a[0] != '/' && !strstr(a, "..");
 }
-// what vm create takes after NAME MB DISK_MB: a system's name (c4ix-text),
+// what vm create takes after NAME MB [DISK_MB]: a system's name (c4ix-text),
 // key=value (cpus=2, net=lab), autostart, or an ISO under /vm. No other path:
 // a relative one (etc/hvweb/password) would be any file root can read, as a
 // guest's CD. A word with a '.' must be key=value (a file's name has one)
@@ -571,8 +575,9 @@ static int vm_ok(int n, char **a) {
     if (!strcmp(v, "rename")) return n == 3 && is_name(a[1]) && is_name(a[2]);
     if (!strcmp(v, "keys") || !strcmp(v, "send")) return n == 3 && is_name(a[1]) && is_text(a[2]);
     if (!strcmp(v, "create")) {
-        if (n < 4 || n > 10 || !is_name(a[1]) || !is_num(a[2]) || !is_num(a[3])) return 0;
-        for (k = 4; k < n; k++) if (!is_create_word(a[k]) && !is_vmfile(a[k])) return 0;
+        // NAME MB, then DISK_MB (left out: vm create's default, 2048 MB sparse) and the words
+        if (n < 3 || n > 10 || !is_name(a[1]) || !is_num(a[2])) return 0;
+        for (k = 3; k < n; k++) if (!(k == 3 && is_num(a[k])) && !is_create_word(a[k]) && !is_vmfile(a[k])) return 0;
         return 1;
     }
     if (!strcmp(v, "net")) return n == 1 || (n == 3 && is_name(a[1]) && is_word(a[2]));
@@ -853,9 +858,10 @@ static int serve_root() {
     close(lfd);
     close(sv[1]);
     // what of the conf the web half needs, which nobody may read itself:
-    // A IP MASK (allow), P IP (proxy), O ORIGIN; then R, ready
+    // A IP MASK (allow), P IP (proxy), Q (proxy-only), O ORIGIN; then R, ready
     for (i = 0; i < c_nallow; ++i) { snprintf(buf, sizeof buf, "A %u %u\n", c_allow[i], c_mask[i]); write(sv[0], buf, strlen(buf)); }
     if (c_proxy) { snprintf(buf, sizeof buf, "P %u\n", c_proxy); write(sv[0], buf, strlen(buf)); }
+    if (c_proxy && c_proxyonly) write(sv[0], "Q\n", 2);
     if (c_origin[0]) { snprintf(buf, sizeof buf, "O %s\n", c_origin); write(sv[0], buf, strlen(buf)); }
     write(sv[0], "R\n", 2);
     // the window, for the root half alone (W2 on uses it); the web half was
@@ -1699,12 +1705,17 @@ static void accept_one(int lfd) {
     int fd, k;
     unsigned ip;
     char ips[16], msg[64];
+    char *why;
     sl = sizeof sa;
     if ((fd = accept4(lfd, (struct sockaddr *)&sa, &sl, SOCK_NONBLOCK)) < 0) return;
     ip = ntohl(sa.sin_addr.s_addr);
-    if (!allowed(ip) && ip != c_proxy) {
+    // proxy-only: the proxy alone connects, and allow is for its browsers
+    // (request()); else allow's addresses and the proxy
+    if (c_proxyonly && c_proxy) why = ip != c_proxy ? "not the proxy" : 0;
+    else why = !allowed(ip) && ip != c_proxy ? "not in allow" : 0;
+    if (why) {
         ip_str(ip, ips);
-        snprintf(msg, sizeof msg, "refused %s (not in allow)", ips);
+        snprintf(msg, sizeof msg, "refused %s (%s)", ips, why);
         wlog(msg);
         { char *t = "HTTP/1.0 403 Forbidden\r\nConnection: close\r\nContent-Length: 14\r\n\r\nnot from here\n"; write(fd, t, strlen(t)); }
         close(fd);
@@ -1798,6 +1809,7 @@ static void web_line(char *l) {
         c_mask[c_nallow] = (unsigned)strtoul(p, 0, 10);
         ++c_nallow;
     } else if (l[0] == 'P' && l[1] == ' ') c_proxy = (unsigned)strtoul(l + 2, 0, 10);
+    else if (l[0] == 'Q') c_proxyonly = 1;
     else if (l[0] == 'O' && l[1] == ' ') { strncpy(c_origin, l + 2, sizeof c_origin - 1); c_origin[sizeof c_origin - 1] = 0; }
     else if (l[0] == 'R') w_ready = 1;
 }
@@ -1842,7 +1854,7 @@ static int serve_web(int lfd, int pair) {
     snprintf(msg, sizeof msg, "the web half: task %d, user %d, the window refused (as it should be)", (int)getpid(), HOSTED ? NOBODY : (int)geteuid());
     wlog(msg);
     // the conf's defaults, then what the root half says of it, before any connection
-    c_port = PORT; c_hash[0] = 0; c_nallow = 0; c_proxy = 0; c_origin[0] = 0;
+    c_port = PORT; c_hash[0] = 0; c_nallow = 0; c_proxy = 0; c_proxyonly = 0; c_origin[0] = 0;
     while (!w_ready) if (from_root() < 0) return 1;
     for (k = 0; k < NCONN; ++k) { cs[k].fd = -1; cs[k].state = ST_FREE; }
     views = 0;

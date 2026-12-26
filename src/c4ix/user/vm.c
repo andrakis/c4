@@ -63,8 +63,14 @@
 //                                      kept in /vm/networks.cfg
 //   vm mkdisk FILE MB                  a disk image of MB, all of its blocks
 //                                      written (a guest's disk must have them)
-//   vm create NAME MB DISK_MB [SYSTEM|ISO] [cpus=N] [swap=MB] [net=NET] [bits=32|64] [autostart]
-//                                      /vm/NAME: a disk image (none for 0) and
+//   vm create NAME MB [DISK_MB] [SYSTEM|ISO] [cpus=N] [swap=MB] [net=NET] [bits=32|64] [autostart] [--full]
+//                                      /vm/NAME: a disk image of DISK_MB (none
+//                                      for 0), sparse unless --full; not said,
+//                                      C4IX's is 2048 MB, sparse, where the
+//                                      hypervisor holds a sparse disk's writes
+//                                      (c4pc's; libjs's, 2047, its HOST
+//                                      diskcap), else none (an older c4pc's,
+//                                      C4KE, C4DOS); and
 //                                      vm.cfg (net: nat, lan, none or one of
 //                                      vm network's; nat by default). A NAME a
 //                                      machine has, or another vm create is
@@ -160,6 +166,9 @@ enum { SYS_OR1K = 4 };
 // its /home's disk when vm create says 0: every block is written (no sparse
 // images yet), so less than the plan's 1024 MB
 enum { OR1K_HOME_MB = 128 };
+// a C4IX machine's disk when vm create is not told its size: sparse (vm
+// create, above sparse_ok), so 2 GB costs nothing until it is written
+enum { DEF_DISK_MB = 2048 };
 enum { FMAP_RUN = 0x40000000, SYS_STATFS = 251, SYS_SYNC = 252, SYS_FMAP = 257, C4I_MMU = 0x80000, C4I_HV = 0x400000, CHUNK = 1048576, ARGW = 256 };
 
 // a system call by number (c4si.c's)
@@ -436,6 +445,7 @@ static char sp_img[128];               // delete's: the machine's disk, for sp_s
 static int mksparse(char *path, int mb) {
     int fd, w[2], k;
     if (mb < 1 || mb > 1048575) { ufprintf(STDERR, "vm: a disk image is 1 to 1048575 MB (1 TB)\n"); return 1; }
+    if ((k = disk_cap()) > 0 && mb > k) { ufprintf(STDERR, "vm: an image is %d MB at most here (the PC's disk is this browser's storage)\n", k); return 1; }
     if ((fd = uopen(path, O_WR + O_CREATE + O_TRUNCATE)) < 0) { ufprintf(STDERR, "vm: cannot make %s\n", path); return 1; }
     if (mb > 2047 && !lfs_kernel(fd)) { uclose(fd); uunlink(path); ufprintf(STDERR, "vm: a disk image is 2047 MB at most on this kernel (no 64-bit file positions)\n"); return 1; }
     // MB * 2^20 in two words: the low 12 bits of MB go into the high half of the low word
@@ -622,6 +632,19 @@ static int max_file_mb(char *path) {
     if (p > 1024) return 0;
     return (12 + p + p * p + p * p * p) / (1048576 / bs);
 }
+// the MB free on the disk PATH would be on, PATH's own blocks (made again)
+// counted free; -1 if not known
+static int free_mb(char *path) {
+    char dir[128];
+    int st[8], k, bs, own;
+    ustrcpy(dir, path);
+    k = ustrlen(dir);
+    while (k > 0 && dir[k - 1] != '/') --k;
+    if (k > 1) dir[k - 1] = 0; else ustrcpy(dir, k ? "/" : ".");
+    if (ksys(SYS_STATFS, (int)dir, (int)st, 0) < 0 || (bs = st[0]) < 1024 || bs > 1048576) return 0 - 1;
+    own = file_sectors(path);
+    return st[2] / (1048576 / bs) + (own > 0 ? own / 2048 : 0);
+}
 static int mkdisk(char *path, int mb) {
     int k;
     if (mb < 1) { ufprintf(STDERR, "vm: mkdisk FILE MB\n"); return 1; }
@@ -631,6 +654,12 @@ static int mkdisk(char *path, int mb) {
     // past what VM 0's disk can hold in a file: said now, not GBs of zeros later
     if ((k = max_file_mb(path)) > 0 && mb > k) {
         ufprintf(STDERR, "vm: %s: %d MB is longer than a file on VM 0's disk can be (%d MB with its blocks)\n", path, mb, k);
+        return 1;
+    }
+    // more than VM 0's disk has free: said now, not after it is filled with zeros
+    // (vm create --full, 2048 MB when not told, on a small disk)
+    if ((k = free_mb(path)) >= 0 && mb > k) {
+        ufprintf(STDERR, "vm: %s: %d MB written whole is more than VM 0's disk has free (%d MB): a smaller one, or sparse (no --full)\n", path, mb, k);
         return 1;
     }
     return mkimage(path, mb, 0);
@@ -1285,6 +1314,15 @@ static int create(char *name, int mb, int dmb, char *system, int cpus, int autos
     boot = bits == 64 ? sys_boot64[s] : sys_boot[s];
     label = bits == 64 ? sys_label64[s] : sys_label[s];
     if (mb <= 0) mb = sys_mb[s];
+    // DISK_MB not said (-1): C4IX's disk, 2048 MB, sparse where this
+    // hypervisor holds a sparse disk's writes (it costs VM 0's disk only
+    // what the guest writes), HOST's diskcap at most; else none, as
+    // before. 0 said: none
+    // (the browser's: HOST's diskcap, 2047, as its kernel keeps a file under 2 GB)
+    if (dmb < 0) {
+        dmb = s < 2 && sparse_ok() ? DEF_DISK_MB : 0;
+        if (dmb > 0 && (k = disk_cap()) > 0 && dmb > k) dmb = k;
+    }
     // Linux on OpenRISC 1000: the hypervisor's own (libjs's, or c4pc's from
     // its CD), its files in memory (no disk of its own), one CPU
     if (s == SYS_OR1K) {
@@ -1351,22 +1389,35 @@ static int show_log() {
 
 // PATH's every byte written 0, where it lies (the browser's PC disk keeps
 // no chunk of zeros, so this gives its storage back): 0, or 1
+// (only its blocks: a sparse image's holes are no chunk of the store, and
+// zeros written into them would make every block of it; extents() says
+// where they are)
 static int zero_file(char *path) {
-    int fd, size, done, k, w;
-    // in sectors, and CHUNK's at a time: past 2 GB too
-    if ((size = file_sectors(path)) <= 0) return 0;
+    int fd, n, sectors, done, k, w, e, at, len, pos[2], *t;
+    if (file_sectors(path) <= 0) return 0;
+    map_quiet = 1; t = extents(path, &n, &sectors); map_quiet = 0;
+    if (!t) return 1;
     k = 0;
     while (k < CHUNK) { zeros[k] = 0; ++k; }      // copy_file uses it as its buffer
     if ((fd = uopen(path, O_WR)) < 0) return 1;
-    done = 0;
-    while (done < size) {
-        w = size - done > CHUNK / 512 ? CHUNK / 512 : size - done;
-        if (write(fd, zeros, w * 512) != w * 512) break;
-        done = done + w;
+    e = 0; w = 1;
+    while (e < n && w > 0) {
+        // the extent's sectors, CHUNK's at a time: past 2 GB too
+        at = t[4 * e]; len = t[4 * e + 3];
+        pos[0] = (at & 0x7FFFFF) << 9; pos[1] = at >> 23;
+        if (ulseek64(fd, pos, 0) < 0) break;
+        w = 1;
+        done = 0;
+        while (done < len) {
+            w = len - done > CHUNK / 512 ? CHUNK / 512 : len - done;
+            if (write(fd, zeros, w * 512) != w * 512) { w = 0; break; }
+            done = done + w;
+        }
+        if (w > 0) ++e;
     }
     uclose(fd);
     ksys(SYS_SYNC, 0, 0, 0);
-    return done < size;
+    return e < n;
 }
 
 // NAME gone: out of the hypervisor if it was made (not while it runs or is
@@ -1570,7 +1621,7 @@ static int usage() {
     ufprintf(STDERR, "          forward [tcp|udp PORT ID:PORT2] | forward -d tcp|udp PORT |\n");
     ufprintf(STDERR, "          net [ID nat|none|NETWORK | ID lan [A.B.C.D/N[,GW[,DNS]]]] |\n");
     ufprintf(STDERR, "          network [add NAME A.B.C.D/N [outside|hostonly] | set NAME [A.B.C.D/N] [outside|hostonly] | del NAME] |\n");
-    ufprintf(STDERR, "          mkdisk FILE MB | create NAME MB DISK_MB [c4ix|c4ix-text|c4ke|c4dos|ISO] [cpus=N] [swap=MB] [net=NET] [bits=32|64] [autostart] [--full] |\n");
+    ufprintf(STDERR, "          mkdisk FILE MB | create NAME MB [DISK_MB] [c4ix|c4ix-text|c4ke|c4dos|ISO] [cpus=N] [swap=MB] [net=NET] [bits=32|64] [autostart] [--full] |\n");
     ufprintf(STDERR, "          images | mkswap NAME MB | up NAME | autostart | log |\n");
     ufprintf(STDERR, "          ssh NAME on [-s] | ssh NAME off | ssh NAME key | ssh NAME add | ssh NAME]\n");
     return 2;
@@ -2183,12 +2234,18 @@ int main(int argc, char **argv) {
     if (k >= 3 && !ustrcmp(argv[0] + k - 3, "vmd")) return there() ? autostart() : 0;
     if (k >= 7 && !ustrcmp(argv[0] + k - 7, "vmd.c4r")) return there() ? autostart() : 0;
     if (argc > 1 && !ustrcmp(argv[1], "create")) {
-        // NAME MB DISK_MB [SYSTEM|ISO], then cpus=N, swap=MB, net=NET, bits=32|64, autostart
+        // NAME MB [DISK_MB] [SYSTEM|ISO], then cpus=N, swap=MB, net=NET, bits=32|64, autostart, --full.
+        // DISK_MB is all digits; not there, the system's default (create: -1).
+        // A word that only starts with one (9front.iso) is SYSTEM|ISO's
         char *sys, *cnet;
-        int cpus, swapmb, autos, a, bits;
-        if (argc < 5) return usage();
-        sys = 0; cpus = 1; swapmb = 0; autos = 0; cnet = 0; bits = 0;
-        a = 5;
+        int cpus, swapmb, autos, a, bits, dmb;
+        if (argc < 4) return usage();
+        sys = 0; cpus = 1; swapmb = 0; autos = 0; cnet = 0; bits = 0; dmb = 0 - 1;
+        a = 4;
+        if (a < argc) {
+            k = 0; while (argv[a][k] >= '0' && argv[a][k] <= '9') ++k;
+            if (k > 0 && !argv[a][k]) { dmb = uatoi(argv[a]); ++a; }
+        }
         if (a < argc && ustrncmp(argv[a], "cpus=", 5) && ustrncmp(argv[a], "swap=", 5) && ustrncmp(argv[a], "net=", 4) && ustrncmp(argv[a], "bits=", 5) && ustrcmp(argv[a], "autostart") && ustrcmp(argv[a], "--full")) { sys = argv[a]; ++a; }
         while (a < argc) {
             if (!ustrncmp(argv[a], "cpus=", 5)) cpus = uatoi(argv[a] + 5);
@@ -2201,7 +2258,7 @@ int main(int argc, char **argv) {
             ++a;
         }
         if (cpus < 1 || cpus > 8) { ufprintf(STDERR, "vm: cpus=1 to 8\n"); return 1; }
-        if (create(argv[2], uatoi(argv[3]), uatoi(argv[4]), sys, cpus, autos, cnet, bits)) return 1;
+        if (create(argv[2], uatoi(argv[3]), dmb, sys, cpus, autos, cnet, bits)) return 1;
         return swapmb > 0 ? mkswap(argv[2], swapmb) : 0;
     }
     if (argc > 1 && !ustrcmp(argv[1], "images")) return argc == 3 ? vm_images(argv[2]) : images();

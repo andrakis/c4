@@ -263,7 +263,7 @@ function start(msg) {
       systems: msg.hv.systems || {},
       hostInfo: () => (msg.hv.hostInfo || []).slice(),
     }, {
-      mhz: msg.mhz || 20, mmu: !!msg.mmu, memMb: msg.hv.memMb || 3072, vm0Mb: msg.arenaMb || 64, capMb: msg.hv.capMb || 512,
+      mhz: msg.mhz || 20, mmu: !!msg.mmu, memMb: msg.hv.memMb || 3072, vm0Mb: msg.arenaMb || 64, capMb: msg.hv.capMb,
       disk: pc ? { sab: msg.hv.pcdisk.sab, sectors: msg.hv.pcdisk.sectors, client: pc } : null,
     });
     hvc.vm0Idle = () => Math.max(0, performance.now() - tRun - busyMs);

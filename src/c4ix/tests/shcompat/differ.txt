@@ -23,3 +23,7 @@ printf_no_args       %d with no argument is 0, status 0, as bash and dash (ash s
 read_t_timeout       ash: read -t on a FIFO never times out on C4IX
 pe_assign_err        what ${v:?W} says is sh's (ash: SCRIPT: line N: v: W)
 func_too_deep        sh refuses past its stack, status 2; ash faults (SEGV)
+arith_bases          BASE#N (2#101) as bash and ksh have it; ash on C4IX refuses it
+pe_replace           ${x/#P/R} and ${x/%P/R} as bash; ash on C4IX leaves the value as it is
+here_string          <<< WORD, as bash and ksh have it; ash on C4IX has none
+pe_replace_empty     ${x//} is x, as bash; ash on C4IX drops the closing ]

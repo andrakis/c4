@@ -662,3 +662,35 @@ f() { echo fx; }; f | cat & wait
 false && echo no & true || echo no2 & wait; echo done
 ### bg_loop
 for i in 1 2 3; do echo "it $i"; done > /tmp/sa_bl & wait; cat /tmp/sa_bl; rm -f /tmp/sa_bl
+### here_string
+cat <<< "one two"; read a b <<< "x y"; echo "[$a][$b]"
+### source_builtin
+echo 'echo sourced $1' > /tmp/sa_src.sh; source /tmp/sa_src.sh arg; rm -f /tmp/sa_src.sh
+### glob_two_levels
+mkdir /tmp/sa_g7; mkdir /tmp/sa_g7/a; mkdir /tmp/sa_g7/b; : > /tmp/sa_g7/a/x.c; : > /tmp/sa_g7/b/y.c; : > /tmp/sa_g7/b/z.h; cd /tmp/sa_g7; echo */*.c; cd /; rm -r /tmp/sa_g7
+### glob_var_in_for
+mkdir /tmp/sa_g8; : > /tmp/sa_g8/p1; : > /tmp/sa_g8/p2; pat='/tmp/sa_g8/p*'; for f in $pat; do echo "f=$f"; done; rm -r /tmp/sa_g8
+### glob_quoted_var
+pat='*'; for f in "$pat"; do echo "f=$f"; done
+### case_space_class
+for c in ' ' x; do case "$c" in [[:space:]]) echo space;; *) echo other;; esac; done
+### pe_replace_class
+x=a1b22c333; echo ${x//[0-9]/} ${x//[[:digit:]]/#}
+### pe_substr_neg
+x=abcdef; echo ${x:1:-1} ${x: -3:2} ${x:10}
+### pe_replace_empty
+x=abc; echo "[${x/b/}]" "[${x//}]" "[${y/a/b}]"
+### ansi_hex
+printf '%s\n' $'\x41\102\tC' | od -c | head -1
+### arith_pow
+echo $((2**0)) $((3**3)) $((2**3**2))
+### arith_postinc_var
+i=1; j=$((i++ + i++)); echo $i $j
+### arith_64
+echo $((9223372036854775807)) $((1<<62)) $(( -9223372036854775807 - 1 ))
+### arith_names_chain
+a=b; b=c; c=5; echo $((a*2))
+### case_subst_multi
+x=$(case b in a) echo A;; b|c) echo BC;; esac); echo "x=$x"
+### function_kw_paren
+function g() { echo kw-paren; }; g

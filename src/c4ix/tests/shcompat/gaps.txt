@@ -1,18 +1,3 @@
 # test-c4ix-shcompat's known gaps: NAME [32|64] MILESTONE (plan-shell.md)
 # A milestone takes its cases off as it mends them.
-arith_basic M5
-arith_bigint 32 M5
-arith_incr M5
-arith_nested_var M5
-arith_ternary_comma M5
-case_class M5
-case_in_subst M5
-dollar_single M5
-func_keyword_function M5
-glob_class M5
-glob_for M5
-glob_mid M5
-glob_var M5
-pe_replace M5
-pe_substr M5
 startup_env M7

@@ -18,10 +18,12 @@
 //   if/elif/else/fi, while, until, for NAME in ...; do ...; done, case,
 //   NAME() { ...; } -- functions, with return
 //   < > >> >| <> [N]>&M [N]<&M N>&- <<WORD <<-WORD -- any descriptor N
-//   *.c a?.txt [a-z]* -- wildcards in a word's last component (sh_glob)
+//   *.c a?.txt [a-z]* [[:alpha:]] -- wildcards in any component (sh_glob),
+//                   an unquoted expansion's too; $'...'; ${N/P/R} ${N:O:L};
+//                   $((...)) in 64 bits with ++ -- ** , BASE#N; <<< WORD
 //   builtins        : true false echo test [ cd pwd exit jobs wait kill rm
 //                   mv break continue return shift set unset export read
-//                   local . eval exec umask help trap printf command type
+//                   local . source eval exec umask help trap printf command type
 //                   hash getopts readonly alias unalias ulimit times
 //   sh [-aCefinuvx] [-o NAME] [-c CMD [NAME ARG...] | -s [ARG...] | SCRIPT ARG...]
 //                   POSIX's (sh_args_parse); -p and --run LINE are C4IX's
@@ -77,7 +79,7 @@ enum { O_APPEND_ = 4096 };
 enum { TK_WORD = 1, TK_OP = 2, TK_IONUM = 3 };
 enum { OP_NL = 1, OP_SEMI, OP_AMP, OP_PIPE, OP_AND, OP_OR, OP_DSEMI,
        OP_LESS, OP_GREAT, OP_DLESS, OP_DLESSDASH, OP_DGREAT, OP_LESSAND, OP_GREATAND,
-       OP_LESSGREAT, OP_CLOBBER, OP_LP, OP_RP };
+       OP_LESSGREAT, OP_TLESS, OP_CLOBBER, OP_LP, OP_RP };
 // tk_scan's answers besides 0: more text is wanted; a quote is open at the end
 enum { TK_MORE = 1, TK_OPEN = 2 };
 // sh_unit's answer for a text that is not whole yet
@@ -98,12 +100,17 @@ static int p_compound(int ex);
 static int sh_unit(char *text, int n, int kind, int final);
 static void x_word(char *w, char *e, int q, int hd);
 static char *x_dollar(char *w, char *e, int q);
+static char *x_substr(char *nm, int n, char *p, char *wend, char *end, int q, char *w);
+static int pf_digit(int c, int base);
+static char *x_replace(char *nm, int n, char *p, char *wend, char *end, int q, char *w);
 static char *sh_param(char *name, int n);
 static int sh_setvar(char *name, int n, char *value);
 static char *v_get(char *name, int n);
-static int ar_assign(int ev);
+typedef long long AR;
+static AR ar_assign(int ev);
 static int mv_copy(char *src, char *dst);
 static int sh_bracket(char *p, char *m, int c);
+static int ustrcmp_n(char *a, char *b, int n);
 static int *opt_ref(int c);
 static int opt_byname(char *name, int on);
 static void sh_reap();
@@ -189,6 +196,18 @@ static char *sh_dup(char *s, int n) {
 
 // V's digits, in sh_numbuf
 static char sh_numbuf[24];
+// V's digits: a 64-bit number, at either word size
+static char *sh_numll(long long v) {
+    int k, d;
+    int neg;
+    neg = v < 0;
+    k = 23;
+    sh_numbuf[k] = 0;
+    do { --k; d = (int)(v % 10); if (d < 0) d = -d; sh_numbuf[k] = '0' + d; v = v / 10; } while (v);
+    if (neg) { --k; sh_numbuf[k] = '-'; }
+    return sh_numbuf + k;
+}
+
 static char *sh_num(int v) {
     int k, neg, d;
     neg = v < 0;
@@ -402,7 +421,7 @@ static char *sc_bq(char *p) {
 static char *sc_dq(char *p) {
     while (*p && *p != C_DQ) {
         if (*p == C_BS) { if (!p[1]) { sc_more = 1; return p + 1; } p = p + 2; }
-        else if (*p == '$') p = sc_dollar(p);
+        else if (*p == '$' && p[1] != C_SQ) p = sc_dollar(p);
         else if (*p == C_BQ) p = sc_bq(p + 1);
         else ++p;
         if (sc_more) return p;
@@ -414,10 +433,26 @@ static char *sc_dq(char *p) {
 // after an opening OPEN: past the CLOSE that ends it. A ${ ends at a
 // line's end, closed or not -- its word is a bad substitution then, not
 // the rest of the text.
+static int sc_kw(char *p, char *k, int n, int before) {
+    int c;
+    if (!before) return 0;
+    if (ustrcmp_n(p, k, n)) return 0;
+    c = p[n];
+    return !c || sh_blank(c) || c == C_NL || c == ';' || c == ')';
+}
+
 static char *sc_nest(char *p, int open, int close) {
-    int d;
+    int d, cs, wb, c;
     d = 1;
+    // inside $(...): the cases open, whose P) are no closing ) of it
+    cs = 0;
+    wb = 1;
     while (*p) {
+        c = *p;
+        if (open == '(' && c == 'c' && sc_kw(p, "case", 4, wb)) { ++cs; p = p + 4; wb = 0; continue; }
+        if (open == '(' && c == 'e' && cs && sc_kw(p, "esac", 4, wb)) { --cs; p = p + 4; wb = 0; continue; }
+        wb = sh_blank(c) || c == C_NL || c == ';' || c == '(' || c == '|' || c == '&';
+        if (open == '(' && cs && c == ')' && d == 1) { ++p; wb = 1; continue; }
         if (*p == C_NL && open == '{') return p;
         if (*p == C_BS) { if (!p[1]) { sc_more = 1; return p + 1; } p = p + 2; }
         else if (*p == C_SQ) p = sc_sq(p + 1);
@@ -435,7 +470,15 @@ static char *sc_nest(char *p, int open, int close) {
     return p;
 }
 
+// past $'...': to its closing ', a \ escaping the next character
+static char *sc_esq(char *p) {
+    while (*p && *p != C_SQ) { if (*p == C_BS && p[1]) ++p; ++p; }
+    if (!*p) { sc_more = 1; return p; }
+    return p + 1;
+}
+
 static char *sc_dollar(char *p) {
+    if (p[1] == C_SQ) return sc_esq(p + 2);
     if (p[1] == '(') return sc_nest(p + 2, '(', ')');
     if (p[1] == '{') return sc_nest(p + 2, '{', '}');
     return p + 1;
@@ -539,7 +582,8 @@ static int tk_scan(int final) {
             else if (c == ')') op = OP_RP;
             else if (c == '<') {
                 op = OP_LESS;
-                if (p[1] == '<') { op = OP_DLESS; l = 2; if (p[2] == '-') { op = OP_DLESSDASH; l = 3; } }
+                if (p[1] == '<' && p[2] == '<') { op = OP_TLESS; l = 3; }
+                else if (p[1] == '<') { op = OP_DLESS; l = 2; if (p[2] == '-') { op = OP_DLESSDASH; l = 3; } }
                 else if (p[1] == '&') { op = OP_LESSAND; l = 2; }
                 else if (p[1] == '>') { op = OP_LESSGREAT; l = 2; }
             }
@@ -1064,14 +1108,46 @@ static void sv_restore(int *b) {
 static int br_len;
 
 // the [ at P against C: 1 it is in the set, 0 not, -1 no ] ends it (a [ is a [)
+// C is in the class NAME (N characters) of a [[:NAME:]]: POSIX's twelve, in ASCII
+static int br_class(char *nm, int n, int c) {
+    int up, lo, dg, sp;
+    up = c >= 'A' && c <= 'Z';
+    lo = c >= 'a' && c <= 'z';
+    dg = c >= '0' && c <= '9';
+    sp = c == ' ' || (c >= 9 && c <= 13);
+    if (n == 5 && !ustrcmp_n(nm, "alpha", 5)) return up || lo;
+    if (n == 5 && !ustrcmp_n(nm, "digit", 5)) return dg;
+    if (n == 5 && !ustrcmp_n(nm, "alnum", 5)) return up || lo || dg;
+    if (n == 5 && !ustrcmp_n(nm, "upper", 5)) return up;
+    if (n == 5 && !ustrcmp_n(nm, "lower", 5)) return lo;
+    if (n == 5 && !ustrcmp_n(nm, "space", 5)) return sp;
+    if (n == 5 && !ustrcmp_n(nm, "blank", 5)) return c == ' ' || c == C_TAB;
+    if (n == 5 && !ustrcmp_n(nm, "punct", 5)) return c > 32 && c < 127 && !up && !lo && !dg;
+    if (n == 5 && !ustrcmp_n(nm, "print", 5)) return c >= 32 && c < 127;
+    if (n == 5 && !ustrcmp_n(nm, "graph", 5)) return c > 32 && c < 127;
+    if (n == 5 && !ustrcmp_n(nm, "cntrl", 5)) return c < 32 || c == 127;
+    if (n == 6 && !ustrcmp_n(nm, "xdigit", 6)) return dg || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+    return 0;
+}
+
 static int sh_bracket(char *p, char *m, int c) {
-    int i, neg, ok, start;
+    int i, neg, ok, start, k;
     i = 1;
     neg = 0;
     if ((p[i] == '!' || p[i] == '^') && !m[i]) { neg = 1; ++i; }
     start = i;
     ok = 0;
     while (p[i] && !(p[i] == ']' && !m[i] && i > start)) {
+        // [:NAME:]
+        if (p[i] == '[' && p[i + 1] == ':' && !m[i] && !m[i + 1]) {
+            k = i + 2;
+            while (p[k] && !(p[k] == ':' && p[k + 1] == ']')) ++k;
+            if (p[k]) {
+                if (br_class(p + i + 2, k - i - 2, c)) ok = 1;
+                i = k + 2;
+                continue;
+            }
+        }
         if (p[i + 1] == '-' && !m[i + 1] && p[i + 2] && !(p[i + 2] == ']' && !m[i + 2])) {
             if (c >= (p[i] & 255) && c <= (p[i + 2] & 255)) ok = 1;
             i = i + 3;
@@ -1125,13 +1201,12 @@ static int sh_wild(char *w, char *m, int n) {
 
 // ---- wildcards ----
 //
-// A word with a wildcard in its last component becomes the names in that
-// directory it matches, sorted, as sh does it: rm /build/bin/*, cat
-// *.txt. A name starting with '.' is matched only by a pattern that does
-// too. No match leaves the word as written, so a command can say what it
-// could not find. The directory part is taken as it is: /usr/*/x is not
-// expanded. The names live in a pool kept while the command runs; a
-// background job copies its own (sh_dup_argv).
+// A word with a wildcard becomes the names it matches, sorted, as sh does
+// it: rm /build/bin/*, cat *.txt, ls /usr/*/x (since plan-shell M5, in any
+// component). A name starting with '.' is matched only by a pattern that
+// does too. No match leaves the word as written, so a command can say
+// what it could not find. The names live in a pool kept while the command
+// runs; a background job copies its own (sh_dup_argv).
 static char *glob_pool;
 static int glob_used;
 
@@ -1152,39 +1227,76 @@ static int g_grow(int need) {
     return 0;
 }
 
-static int sh_glob(char *word, char *mask, char **argv, int k, int max) {
-    char dir[PATHW], name[NAME_MAX];
-    char *pat, *pm, *s, *t;
-    int i, slash, start, need, j;
-
-    slash = 0 - 1;
+// The names for WORD's components from W (its MASK M) on, the directory so
+// far in gl_path (L characters): matched, a component at a time, onto ARGV
+// from *K. A component with no wildcard is taken as it is; one with a
+// wildcard is matched against its directory's names, a name with a '.'
+// first only by a component with one too.
+static char gl_path[PATHW * 2];
+static void gl_walk(char *w, char *mw, int l, char **argv, int *k, int max, char *word) {
+    char comp[PATHW], cm[PATHW], name[NAME_MAX];
+    char *t;
+    int n, i, st[4], wild, need, j;
+    while (*w == '/') { if (l < PATHW * 2 - 1) { gl_path[l] = '/'; ++l; } ++w; ++mw; }
+    if (!*w) {
+        // the path whole: it must be there
+        gl_path[l] = 0;
+        if (ulstat2(gl_path, st, 1) < 0) return;
+        need = l + 1;
+        if (glob_used + need > glob_cap && g_grow(need) < 0) { ufprintf(STDERR, "sh: no memory for the names %s matches\n", word); return; }
+        if (*k >= max) return;
+        t = glob_pool + glob_used;
+        ustrcpy(t, gl_path);
+        glob_used = glob_used + need;
+        argv[*k] = t;
+        ++*k;
+        return;
+    }
+    n = 0;
+    while (w[n] && w[n] != '/') ++n;
+    if (n >= PATHW) return;
     i = 0;
-    while (word[i]) { if (word[i] == '/') slash = i; ++i; }
-    if (slash >= PATHW - 1) return 0;
-    pat = word + slash + 1;
-    pm = mask + slash + 1;
-    if (!sh_wild(pat, pm, GLOB_POOL)) return 0;
-    if (slash < 0) { dir[0] = '.'; dir[1] = 0; }
-    else if (slash == 0) { dir[0] = '/'; dir[1] = 0; }
-    else { i = 0; while (i < slash) { dir[i] = word[i]; ++i; } dir[i] = 0; }
-    if (slash > 0 && sh_wild(word, mask, slash)) return 0;
+    while (i < n) { comp[i] = w[i]; cm[i] = mw[i]; ++i; }
+    comp[n] = 0;
+    cm[n] = 1;
+    wild = sh_wild(comp, cm, n);
+    if (!wild) {
+        if (l + n >= PATHW * 2 - 1) return;
+        i = 0;
+        while (i < n) { gl_path[l + i] = comp[i]; ++i; }
+        gl_walk(w + n, mw + n, l + n, argv, k, max, word);
+        return;
+    }
+    gl_path[l] = 0;
+    i = 0;
+    while (*k < max && ureaddir(l ? gl_path : ".", i, name) >= 0) {
+        ++i;
+        if (name[0] == '.' && comp[0] != '.') continue;
+        if (!sh_match(comp, cm, name)) continue;
+        j = ustrlen(name);
+        if (l + j >= PATHW * 2 - 1) continue;
+        ustrcpy(gl_path + l, name);
+        // more components: only through a directory
+        if (w[n] && (ustat(gl_path, st) < 0 || st[0] != 1)) continue;
+        gl_walk(w + n, mw + n, l + j, argv, k, max, word);
+        gl_path[l] = 0;
+    }
+}
+
+// WORD (its MASK) as the names its wildcards match, in any of its
+// components (/tmp/d*/f, */*.c), sorted, onto ARGV from K (up to MAX):
+// how many it added, 0 for none (the word is then kept as written)
+static int sh_glob(char *word, char *mask, char **argv, int k, int max) {
+    char *t;
+    int i, j, start, kk;
+    i = 0;
+    while (word[i]) ++i;
+    if (!sh_wild(word, mask, i)) return 0;
     if (!glob_pool) { if (!(glob_pool = (char *)ualloc(GLOB_POOL))) return 0; glob_cap = GLOB_POOL; }
     start = k;
-    i = 0;
-    while (k < max && ureaddir(dir, i, name) >= 0) {
-        ++i;
-        if (name[0] == '.' && pat[0] != '.') continue;
-        if (!sh_match(pat, pm, name)) continue;
-        need = slash + 1 + ustrlen(name) + 1;
-        if (glob_used + need > glob_cap && g_grow(need) < 0) { ufprintf(STDERR, "sh: no memory for the names %s matches\n", word); break; }
-        s = glob_pool + glob_used;
-        j = 0;
-        while (j <= slash) { s[j] = word[j]; ++j; }
-        ustrcpy(s + j, name);
-        glob_used = glob_used + need;
-        argv[k] = s;
-        ++k;
-    }
+    kk = k;
+    gl_walk(word, mask, 0, argv, &kk, max, word);
+    k = kk;
     // sorted, as the names would be listed
     i = start + 1;
     while (i < k) {
@@ -1855,13 +1967,15 @@ static int x_ws(int c) {
     return c == ' ' || c == C_TAB || c == C_NL;
 }
 
-// a parameter's value V: in "..." (Q) as it is, else split at IFS. In a
-// pattern an unquoted value is pattern; elsewhere no value is a wildcard.
+// a parameter's value V: in "..." (Q) as it is, else split at IFS. An
+// unquoted value's * ? [ are wildcards, as POSIX has it (G='*.c'; ls $G),
+// and pattern in a pattern (plan-shell D4; until 2026-12-26 a value was
+// never a wildcard outside a pattern)
 static void x_value(char *v, int q) {
     char *ifs;
     int i, c, quoted, nonws;
     if (!v) return;
-    quoted = ((xflags & XF_PAT) && !q) ? 0 : 1;
+    quoted = q ? 1 : 0;
     if (q || (xflags & XF_ONE)) {
         while (*v && !xerr) { x_put(*v, quoted); ++v; }
         return;
@@ -2006,13 +2120,19 @@ static char *x_tilde(char *w) {
 
 // ---- $((...)) ----
 //
-// C's integer operators, with C's precedence: unary + - ! ~, * / %, + -,
-// << >>, < <= > >=, == !=, &, ^, |, &&, ||, ?:, and = *= /= %= += -= <<=
-// >>= &= ^= |= to a variable. A name is its variable's value, 0 unset.
+// C's integer operators, with C's precedence, in 64 bits: ++ -- (before
+// and after a name), unary + - ! ~, ** (power, right to left), * / %, + -,
+// << >>, < <= > >=, == !=, &, ^, |, &&, ||, ?:, = *= /= %= += -= <<= >>= &=
+// ^= |= to a variable, and , . A number is C's (0x1f, 017, 15) or BASE#N
+// (2#101, 36#zz). A name is its variable's value, 0 unset or empty; a
+// value that is not a number is evaluated as an expression in turn, as
+// ash and bash do (a=b; b=7: $((a+1)) is 8).
 // EV: what is computed counts (not the side of && || ?: skipped).
+// AR: 64 bits at both word sizes, as ash's MATH_64 (plan-shell D5)
 static char *ar_p;
 static int ar_err;
 static char *ar_msg;
+static int ar_deep;        // a name's value being evaluated in turn (a=b; b=a stops)
 
 static void ar_ws() {
     while (*ar_p == ' ' || *ar_p == C_TAB || *ar_p == C_NL) ++ar_p;
@@ -2024,10 +2144,34 @@ static void ar_fail(char *m) {
 
 // a number at S (C's forms: 0x1f, 017, 15); *END past it
 static char *ar_end;
-static int ar_num(char *s) {
-    int v, base, d;
+static AR ar_num(char *s) {
+    AR v;
+    int base, d;
+    char *t;
     v = 0;
     base = 10;
+    // BASE#N
+    t = s;
+    while (*t >= '0' && *t <= '9') ++t;
+    if (*t == '#' && t > s) {
+        base = 0;
+        while (s < t) { base = base * 10 + (*s - '0'); ++s; }
+        ++s;
+        if (base < 2 || base > 64) { ar_fail("a base from 2 to 64 wanted"); ar_end = s; return 0; }
+        while (1) {
+            d = 0 - 1;
+            if (*s >= '0' && *s <= '9') d = *s - '0';
+            else if (*s >= 'a' && *s <= 'z') d = *s - 'a' + 10;
+            else if (*s >= 'A' && *s <= 'Z') d = base <= 36 ? *s - 'A' + 10 : *s - 'A' + 36;
+            else if (*s == '@') d = 62;
+            else if (*s == '_') d = 63;
+            if (d < 0 || d >= base) break;
+            v = v * base + d;
+            ++s;
+        }
+        ar_end = s;
+        return v;
+    }
     if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) { base = 16; s = s + 2; }
     else if (s[0] == '0') base = 8;
     while (1) {
@@ -2043,32 +2187,57 @@ static int ar_num(char *s) {
     return v;
 }
 
-// a variable's value as a number
-static int ar_var(char *name, int n) {
-    char *v;
-    int r, neg;
+static AR ar_comma(int ev);
+static char *sh_numll(AR v);
+
+// a variable's value as a number: a number, or an expression evaluated
+static AR ar_var(char *name, int n) {
+    char *v, *t, *op, *oe;
+    AR r;
+    int neg;
     v = sh_param(name, n);
     if (!v) return 0;
     while (*v == ' ' || *v == C_TAB) ++v;
     if (!*v) return 0;
+    t = v;
     neg = 0;
-    if (*v == '-') { neg = 1; ++v; } else if (*v == '+') ++v;
-    if (*v < '0' || *v > '9') { ar_fail("a variable's value is not a number"); return 0; }
-    r = ar_num(v);
-    while (*ar_end == ' ' || *ar_end == C_TAB) ++ar_end;
-    if (*ar_end) ar_fail("a variable's value is not a number");
-    return neg ? -r : r;
+    if (*t == '-') { neg = 1; ++t; } else if (*t == '+') ++t;
+    if (*t >= '0' && *t <= '9') {
+        r = ar_num(t);
+        while (*ar_end == ' ' || *ar_end == C_TAB) ++ar_end;
+        if (!*ar_end) return neg ? -r : r;
+    }
+    if (ar_deep >= 16) { ar_fail("a name's value names itself"); return 0; }
+    if (!(t = sh_dup(v, ustrlen(v)))) { ar_fail("no memory"); return 0; }
+    op = ar_p;
+    oe = ar_end;
+    ++ar_deep;
+    ar_p = t;
+    r = ar_comma(1);
+    while (*ar_p == ' ' || *ar_p == C_TAB || *ar_p == C_NL) ++ar_p;
+    if (*ar_p && !ar_err) ar_fail("a variable's value is not a number");
+    --ar_deep;
+    free(t);
+    ar_p = op;
+    ar_end = oe;
+    return r;
 }
 
-static int ar_unary(int ev);
+// NAME (N) set to V, if EV
+static void ar_set(char *name, int n, AR v, int ev) {
+    if (ev && !ar_err) sh_setvar(name, n, sh_numll(v));
+}
 
-static int ar_primary(int ev) {
-    int v, n;
+static AR ar_unary(int ev);
+
+static AR ar_primary(int ev) {
+    AR v;
+    int n;
     char *s;
     ar_ws();
     if (*ar_p == '(') {
         ++ar_p;
-        v = ar_assign(ev);
+        v = ar_comma(ev);
         ar_ws();
         if (*ar_p != ')') { ar_fail(") expected"); return 0; }
         ++ar_p;
@@ -2085,14 +2254,39 @@ static int ar_primary(int ev) {
         n = 0;
         while (sh_namechar(s[n], 0)) ++n;
         ar_p = s + n;
-        return ar_var(s, n);
+        v = ar_var(s, n);
+        // NAME++ NAME--: its value, then one more or less
+        ar_ws();
+        if ((ar_p[0] == '+' || ar_p[0] == '-') && ar_p[1] == ar_p[0]) {
+            ar_set(s, n, ar_p[0] == '+' ? v + 1 : v - 1, ev);
+            ar_p = ar_p + 2;
+        }
+        return v;
     }
     ar_fail(*ar_p ? "a number or a name expected" : "the expression ended early");
     return 0;
 }
 
-static int ar_unary(int ev) {
+static AR ar_unary(int ev) {
+    char *s, *t;
+    int n;
+    AR v;
     ar_ws();
+    // ++NAME --NAME: one more or less, then its value
+    if ((ar_p[0] == '+' || ar_p[0] == '-') && ar_p[1] == ar_p[0]) {
+        t = ar_p + 2;
+        while (*t == ' ' || *t == C_TAB) ++t;
+        if (sh_namechar(*t, 1)) {
+            s = t;
+            n = 0;
+            while (sh_namechar(s[n], 0)) ++n;
+            v = ar_var(s, n);
+            v = ar_p[0] == '+' ? v + 1 : v - 1;
+            ar_p = s + n;
+            ar_set(s, n, v, ev);
+            return v;
+        }
+    }
     if (*ar_p == '-' && ar_p[1] != '=') { ++ar_p; return -ar_unary(ev); }
     if (*ar_p == '+' && ar_p[1] != '=') { ++ar_p; return ar_unary(ev); }
     if (*ar_p == '!' && ar_p[1] != '=') { ++ar_p; return !ar_unary(ev); }
@@ -2100,15 +2294,30 @@ static int ar_unary(int ev) {
     return ar_primary(ev);
 }
 
-static int ar_mul(int ev) {
-    int v, r, op;
+// A ** B, B >= 0, right to left
+static AR ar_pow(int ev) {
+    AR v, r, x;
     v = ar_unary(ev);
+    ar_ws();
+    if (ar_err || ar_p[0] != '*' || ar_p[1] != '*' || ar_p[2] == '=') return v;
+    ar_p = ar_p + 2;
+    r = ar_pow(ev);
+    if (r < 0) { if (ev) ar_fail("a negative power"); return 0; }
+    x = 1;
+    while (r > 0) { x = x * v; --r; }
+    return x;
+}
+
+static AR ar_mul(int ev) {
+    AR v, r;
+    int op;
+    v = ar_pow(ev);
     while (!ar_err) {
         ar_ws();
         op = *ar_p;
         if ((op != '*' && op != '/' && op != '%') || ar_p[1] == '=') break;
         ++ar_p;
-        r = ar_unary(ev);
+        r = ar_pow(ev);
         if (op == '*') v = v * r;
         else if (!r) { if (ev) ar_fail("division by zero"); v = 0; }
         else if (op == '/') v = v / r;
@@ -2117,8 +2326,9 @@ static int ar_mul(int ev) {
     return v;
 }
 
-static int ar_add(int ev) {
-    int v, op;
+static AR ar_add(int ev) {
+    AR v;
+    int op;
     v = ar_mul(ev);
     while (!ar_err) {
         ar_ws();
@@ -2130,8 +2340,9 @@ static int ar_add(int ev) {
     return v;
 }
 
-static int ar_shift(int ev) {
-    int v, op;
+static AR ar_shift(int ev) {
+    AR v;
+    int op;
     v = ar_add(ev);
     while (!ar_err) {
         ar_ws();
@@ -2143,8 +2354,9 @@ static int ar_shift(int ev) {
     return v;
 }
 
-static int ar_rel(int ev) {
-    int v, r, op, eq;
+static AR ar_rel(int ev) {
+    AR v, r;
+    int op, eq;
     v = ar_shift(ev);
     while (!ar_err) {
         ar_ws();
@@ -2159,8 +2371,9 @@ static int ar_rel(int ev) {
     return v;
 }
 
-static int ar_eq(int ev) {
-    int v, op;
+static AR ar_eq(int ev) {
+    AR v;
+    int op;
     v = ar_rel(ev);
     while (!ar_err) {
         ar_ws();
@@ -2172,8 +2385,8 @@ static int ar_eq(int ev) {
     return v;
 }
 
-static int ar_band(int ev) {
-    int v;
+static AR ar_band(int ev) {
+    AR v;
     v = ar_eq(ev);
     while (!ar_err) {
         ar_ws();
@@ -2184,8 +2397,8 @@ static int ar_band(int ev) {
     return v;
 }
 
-static int ar_bxor(int ev) {
-    int v;
+static AR ar_bxor(int ev) {
+    AR v;
     v = ar_band(ev);
     while (!ar_err) {
         ar_ws();
@@ -2196,8 +2409,8 @@ static int ar_bxor(int ev) {
     return v;
 }
 
-static int ar_bor(int ev) {
-    int v;
+static AR ar_bor(int ev) {
+    AR v;
     v = ar_bxor(ev);
     while (!ar_err) {
         ar_ws();
@@ -2208,8 +2421,8 @@ static int ar_bor(int ev) {
     return v;
 }
 
-static int ar_land(int ev) {
-    int v, r;
+static AR ar_land(int ev) {
+    AR v, r;
     v = ar_bor(ev);
     while (!ar_err) {
         ar_ws();
@@ -2221,8 +2434,8 @@ static int ar_land(int ev) {
     return v;
 }
 
-static int ar_lor(int ev) {
-    int v, r;
+static AR ar_lor(int ev) {
+    AR v, r;
     v = ar_land(ev);
     while (!ar_err) {
         ar_ws();
@@ -2234,8 +2447,8 @@ static int ar_lor(int ev) {
     return v;
 }
 
-static int ar_cond(int ev) {
-    int c, a, b;
+static AR ar_cond(int ev) {
+    AR c, a, b;
     c = ar_lor(ev);
     ar_ws();
     if (*ar_p != '?' || ar_err) return c;
@@ -2249,9 +2462,10 @@ static int ar_cond(int ev) {
 }
 
 // NAME = ..., NAME op= ...; else ar_cond
-static int ar_assign(int ev) {
+static AR ar_assign(int ev) {
     char *s, *save;
-    int n, op, v, r, l;
+    int n, op, l;
+    AR v, r;
     ar_ws();
     save = ar_p;
     if (sh_namechar(*ar_p, 1)) {
@@ -2284,7 +2498,7 @@ static int ar_assign(int ev) {
             else if (op == '|') v = v | r;
             else if (op == '<') v = v << r;
             else v = v >> r;
-            if (ev && !ar_err) sh_setvar(s, n, sh_num(v));
+            ar_set(s, n, v, ev);
             return v;
         }
         ar_p = save;
@@ -2292,13 +2506,27 @@ static int ar_assign(int ev) {
     return ar_cond(ev);
 }
 
-static int ar_eval(char *s) {
-    int v;
+// A , B: both, B's value
+static AR ar_comma(int ev) {
+    AR v;
+    v = ar_assign(ev);
+    while (!ar_err) {
+        ar_ws();
+        if (*ar_p != ',') break;
+        ++ar_p;
+        v = ar_assign(ev);
+    }
+    return v;
+}
+
+static AR ar_eval(char *s) {
+    AR v;
     ar_p = s;
     ar_err = 0;
+    ar_deep = 0;
     ar_ws();
     if (!*ar_p) return 0;
-    v = ar_assign(1);
+    v = ar_comma(1);
     ar_ws();
     if (*ar_p && !ar_err) ar_fail("an operator or the end expected");
     return v;
@@ -2306,7 +2534,7 @@ static int ar_eval(char *s) {
 
 static void x_arith(char *w, char *e, int q) {
     char *s;
-    int v;
+    AR v;
     if (!(s = x_str(w, e, XF_INQ))) return;
     v = ar_eval(s);
     if (ar_err) {
@@ -2315,7 +2543,7 @@ static void x_arith(char *w, char *e, int q) {
         // as ash's and dash's: a script ends there, with 2
         if (!interactive) { sh_exiting = 1; sh_status = 2; }
     }
-    else x_value(sh_num(v), q);
+    else x_value(sh_numll(v), q);
     free(s);
 }
 
@@ -2444,6 +2672,122 @@ static void x_badsub(char *w, char *end) {
     if (!interactive) { sh_exiting = 1; sh_status = 2; }
 }
 
+// NAME's value for the forms below; 0 unset (said, under set -u)
+static char *x_pval(char *nm, int n) {
+    if (*nm == '@' || *nm == '*') return sh_npos ? sh_pos[0] : 0;
+    return sh_param(nm, n);
+}
+
+// the ':' of ${NAME:OFF:LEN} between P and E, at the top level, or E
+static char *x_colon(char *p, char *e) {
+    int d;
+    d = 0;
+    while (p < e) {
+        if (*p == '(') ++d;
+        else if (*p == ')') --d;
+        else if (*p == ':' && !d) return p;
+        ++p;
+    }
+    return e;
+}
+
+// ${NAME:OFF[:LEN]}: OFF and LEN arithmetic; OFF below 0 counts from the
+// end, LEN below 0 is where to stop counted from the end
+static char *x_substr(char *nm, int n, char *p, char *wend, char *end, int q, char *w) {
+    char *v, *c, *a, *t;
+    int len, off, cnt, have;
+    sh_bad = 0;
+    v = x_pval(nm, n);
+    if (sh_bad) { x_badsub(w, end); return end; }
+    if (!v) v = "";
+    len = ustrlen(v);
+    c = x_colon(p, wend);
+    if (!(a = x_str(p, c, XF_INQ))) return end;
+    off = (int)ar_eval(a);
+    free(a);
+    if (ar_err) { x_badsub(w, end); return end; }
+    have = c < wend;
+    cnt = len;
+    if (have) {
+        if (!(a = x_str(c + 1, wend, XF_INQ))) return end;
+        cnt = (int)ar_eval(a);
+        free(a);
+        if (ar_err) { x_badsub(w, end); return end; }
+    }
+    if (off < 0) off = len + off;
+    if (off < 0) off = 0;
+    if (off > len) off = len;
+    if (cnt < 0) cnt = len - off + cnt;
+    if (cnt < 0) cnt = 0;
+    if (off + cnt > len) cnt = len - off;
+    if (!(t = sh_dup(v + off, cnt))) return end;
+    x_value(t, q);
+    free(t);
+    return end;
+}
+
+// ${NAME/P/R}: the first (or with // every) longest match of P in NAME's
+// value replaced by R; /# only at its start, /% only at its end
+static char *x_replace(char *nm, int n, char *p, char *wend, char *end, int q, char *w) {
+    char *v, *pat, *pm, *r, *t, *o, *sl, *nb;
+    int mode, vl, i, k, best, ol, oc, rl, done;
+    mode = 0;
+    if (*p == '/') { mode = 'a'; ++p; }
+    else if (*p == '#') { mode = '#'; ++p; }
+    else if (*p == '%') { mode = '%'; ++p; }
+    sh_bad = 0;
+    v = x_pval(nm, n);
+    if (sh_bad) { x_badsub(w, end); return end; }
+    if (!v) v = "";
+    // the pattern ends at the first / not quoted
+    sl = p;
+    while (sl < wend && *sl != '/') { if (*sl == C_BS && sl + 1 < wend) ++sl; else if (*sl == C_SQ) { ++sl; while (sl < wend && *sl != C_SQ) ++sl; } ++sl; }
+    if (!(pat = x_str(p, sl, XF_PAT | (q ? XF_INQ : 0)))) return end;
+    pm = x_strmask;
+    r = 0;
+    if (sl < wend) { if (!(r = x_str(sl + 1, wend, q ? XF_INQ : 0))) { free(pat); return end; } }
+    rl = r ? ustrlen(r) : 0;
+    vl = ustrlen(v);
+    oc = 2 * vl + 64;
+    if (!(o = (char *)ualloc(oc)) || !(t = (char *)ualloc(vl + 1))) { free(pat); if (r) free(r); if (o) free(o); return end; }
+    ol = 0;
+    i = 0;
+    done = 0;
+    while (i <= vl) {
+        best = 0 - 1;
+        if (!done && (mode != '#' || i == 0)) {
+            if (mode == '%') { if (sh_match(pat, pm, v + i)) best = vl; }
+            else {
+                k = vl;
+                while (k >= i) {
+                    ustrcpy(t, v + i);
+                    t[k - i] = 0;
+                    if (sh_match(pat, pm, t) && (k > i || *pat)) { best = k; break; }
+                    --k;
+                }
+            }
+        }
+        if (best >= 0) {
+            if (ol + rl + 1 >= oc) { oc = 2 * (ol + rl) + 64; if (!(nb = (char *)ualloc(oc))) break; k = 0; while (k < ol) { nb[k] = o[k]; ++k; } free(o); o = nb; }
+            k = 0;
+            while (k < rl) { o[ol] = r[k]; ++ol; ++k; }
+            if (mode != 'a') done = 1;
+            if (best > i) { i = best; continue; }
+        }
+        if (i < vl) {
+            if (ol + 2 >= oc) { oc = 2 * ol + 64; if (!(nb = (char *)ualloc(oc))) break; k = 0; while (k < ol) { nb[k] = o[k]; ++k; } free(o); o = nb; }
+            o[ol] = v[i];
+            ++ol;
+        }
+        ++i;
+    }
+    o[ol] = 0;
+    x_value(o, q);
+    free(o); free(t); free(pat);
+    if (r) free(r);
+    return end;
+}
+
 // ${...} at W, in "..." or not (Q): where the word goes on
 static char *x_brace(char *w, char *e, int q) {
     char *p, *end, *wend, *nm, *v, *r, *name;
@@ -2482,6 +2826,10 @@ static char *x_brace(char *w, char *e, int q) {
     }
     colon = 0;
     if (*p == ':') { colon = 1; ++p; }
+    // ${NAME:OFF} ${NAME:OFF:LEN}, ash's and bash's
+    if (colon && *p != '-' && *p != '=' && *p != '?' && *p != '+') return x_substr(nm, n, p, wend, end, q, w);
+    // ${NAME/P/R} ${NAME//P/R} ${NAME/#P/R} ${NAME/%P/R}
+    if (!colon && *p == '/') return x_replace(nm, n, p + 1, wend, end, q, w);
     op = *p;
     ++p;
     if (op == '%' || op == '#') {
@@ -2527,10 +2875,48 @@ static char *x_brace(char *w, char *e, int q) {
 }
 
 // the $ at W, in "..." or not (Q): its value, and where the word goes on
+// $'...' at W (past the $'): its escapes, C's, as bash and ash take
+// them, the characters quoted; where the word goes on
+static char *x_ansiq(char *w, char *e) {
+    int c, v, n;
+    xhave = 1;
+    while (w < e && *w && *w != C_SQ) {
+        c = *w;
+        ++w;
+        if (c != C_BS || w >= e) { x_put(c, 1); continue; }
+        c = *w;
+        ++w;
+        if (c == 'n') c = C_NL;
+        else if (c == 't') c = C_TAB;
+        else if (c == 'r') c = 13;
+        else if (c == 'a') c = 7;
+        else if (c == 'b') c = 8;
+        else if (c == 'e' || c == 'E') c = 27;
+        else if (c == 'f') c = 12;
+        else if (c == 'v') c = 11;
+        else if (c >= '0' && c <= '7') {
+            v = c - '0'; n = 1;
+            while (n < 3 && w < e && *w >= '0' && *w <= '7') { v = v * 8 + (*w - '0'); ++w; ++n; }
+            c = v & 255;
+        }
+        else if (c == 'x') {
+            v = 0; n = 0;
+            while (n < 2 && w < e && pf_digit(*w, 16) >= 0) { v = v * 16 + pf_digit(*w, 16); ++w; ++n; }
+            c = v;
+        }
+        else if (c == 'c' && w < e) { c = *w & 31; ++w; }
+        else if (c != C_BS && c != C_SQ && c != C_DQ && c != '?') x_put(C_BS, 1);
+        x_put(c, 1);
+    }
+    if (w < e && *w == C_SQ) ++w;
+    return w;
+}
+
 static char *x_dollar(char *w, char *e, int q) {
     char *p;
     int c, k;
     c = w + 1 < e ? w[1] : 0;
+    if (c == C_SQ && !q) return x_ansiq(w + 2, e);
     if (c == '(') {
         sc_more = 0;
         p = sc_nest(w + 2, '(', ')');
@@ -2670,6 +3056,7 @@ static int hd_open(int k) {
 // the redirections among tokens S to E, in order: 0, or 1 (said why;
 // what was made is undone by rd_undo, as when it went well)
 static int rd_apply(int s, int e) {
+    char hn[PATHW];
     char *one[2];
     char *target;
     int i, fd, op, nfd, flags, close, src, cst[4];
@@ -2680,7 +3067,7 @@ static int rd_apply(int s, int e) {
         fd = 0 - 1;
         if (tk_t[i] == TK_IONUM) { fd = tk_v[i]; ++i; }
         op = tk_v[i];
-        if (fd < 0) fd = (op == OP_LESS || op == OP_DLESS || op == OP_DLESSDASH || op == OP_LESSAND || op == OP_LESSGREAT) ? 0 : 1;
+        if (fd < 0) fd = (op == OP_LESS || op == OP_DLESS || op == OP_DLESSDASH || op == OP_LESSAND || op == OP_LESSGREAT || op == OP_TLESS) ? 0 : 1;
         if (fd > 63) { ufprintf(STDERR, "sh: %d: no such descriptor\n", fd); return 1; }
         if (rd_top >= RD_MAX) { ufprintf(STDERR, "sh: more than %d redirections at once\n", RD_MAX); return 1; }
         rd_fd[rd_top] = fd;
@@ -2694,7 +3081,17 @@ static int rd_apply(int s, int e) {
         else {
             if (sh_expand(tk_w[i + 1], one, 0, 1, XF_ONE | XF_TILDE) < 0) return 1;
             target = one[0];
-            if (op == OP_LESSAND || op == OP_GREATAND) {
+            // <<< WORD: WORD and a newline, as a here-document's body
+            if (op == OP_TLESS) {
+                sh_tmpname(hn);
+                if ((nfd = uopen(hn, O_WR + O_CREATE + O_TRUNCATE)) < 0) { ufprintf(STDERR, "sh: cannot create %s for <<<\n", hn); return 1; }
+                write(nfd, target, ustrlen(target));
+                write(nfd, "\n", 1);
+                uclose(nfd);
+                if ((nfd = uopen(hn, O_RD)) < 0) return 1;
+                if (uunlink(hn) < 0) tmp_add(hn);
+            }
+            else if (op == OP_LESSAND || op == OP_GREATAND) {
                 if (!ustrcmp(target, "-")) close = 1;
                 else if (sh_digits(target)) src = sh_atoi(target);
                 else { ufprintf(STDERR, "sh: %s: not a descriptor\n", target); return 1; }
@@ -4299,7 +4696,7 @@ static int bi_find(char *n) {
     if (!ustrcmp(n, "export")) return B_EXPORT;
     if (!ustrcmp(n, "read")) return B_READ;
     if (!ustrcmp(n, "local")) return B_LOCAL;
-    if (!ustrcmp(n, ".")) return B_DOT;
+    if (!ustrcmp(n, ".") || !ustrcmp(n, "source")) return B_DOT;
     if (!ustrcmp(n, "eval")) return B_EVAL;
     if (!ustrcmp(n, "umask")) return B_UMASK;
     if (!ustrcmp(n, "trap")) return B_TRAP;
@@ -4450,6 +4847,7 @@ static char *op_name(int op) {
     if (op == OP_GREAT) return ">";
     if (op == OP_DLESS) return "<<";
     if (op == OP_DLESSDASH) return "<<-";
+    if (op == OP_TLESS) return "<<<";
     if (op == OP_DGREAT) return ">>";
     if (op == OP_LESSAND) return "<&";
     if (op == OP_GREATAND) return ">&";
@@ -5271,6 +5669,21 @@ static int p_command(int ex) {
         rd_undo(mark);
         tp = re;
         return st;
+    }
+    // function NAME [( )] COMPOUND, ksh's and ash's
+    if (t_kw(tp, "function") && t_word(tp + 1) && sh_isname(tk_w[tp + 1])) {
+        name = tk_w[tp + 1];
+        tp = tp + 2;
+        if (t_op(tp, OP_LP)) { if (!t_op(tp + 1, OP_RP)) { p_fail(); return 1; } tp = tp + 2; }
+        p_nl();
+        s = tp;
+        if (!p_compound_start(tp)) { if (!perr) p_want = "{"; p_fail(); return 1; }
+        p_compound(0);
+        if (perr) return 1;
+        p_redirs();
+        if (perr) return 1;
+        if (!ex) return 0;
+        return fn_define(name, tk_o[s], tk_e[tp - 1]);
     }
     // NAME ( ) COMPOUND [REDIRECTIONS]: a function
     if (t_word(tp) && t_op(tp + 1, OP_LP)) {

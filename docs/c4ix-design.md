@@ -2187,7 +2187,8 @@ quoting at all, and before 2026-12-12 none of the rest.
 | `\x` | outside quotes, `x` as it is (`a\ b` is one word). A `\` that ends a line joins the next line to it |
 | `a"b c"d` | one word: quotes join with whatever touches them |
 | `#` | at a word's start, a comment to the line's end (`x#y` is a word) |
-| `*`, `?`, `[a-z]`, `[!a]` | in a word's last part, the names they match, sorted; when nothing matches, the word as written |
+| `$'...'` | C's escapes, as bash and ash have them: `\n \t \r \a \b \e \f \v \\ \' \" \NNN \xHH \cX`, the rest as written. Inside `"..."` it is a `$` and a quote |
+| `*`, `?`, `[a-z]`, `[!a]`, `[[:alpha:]]` | in any of a path's components (`/usr/*/bin`, `*/*.c`), the names they match, sorted; when nothing matches, the word as written. The classes are POSIX's twelve, in ASCII |
 | `~`, `~/x`, `~USER` | at a word's start (and a `NAME=` value's): `$HOME`; USER's home, from `/etc/passwd` |
 
 **Expansions:**
@@ -2200,16 +2201,19 @@ quoting at all, and before 2026-12-12 none of the rest.
 | `${NAME:-W}` `${NAME:=W}` `${NAME:?W}` `${NAME:+W}` | W if NAME is unset or empty, else NAME; the same, NAME set to it; W said and the command not run (a script ends); W if NAME is set and not empty. Without the `:`, only "unset" counts |
 | `${#NAME}` | NAME's length |
 | `${NAME#P}` `${NAME##P}` `${NAME%P}` `${NAME%%P}` | NAME less the shortest or longest start, or end, the pattern P matches |
+| `${NAME/P/R}` `${NAME//P/R}` `${NAME/#P/R}` `${NAME/%P/R}` | NAME with the first (or every) longest match of P replaced by R (none: removed); `#` only at its start, `%` only at its end (bash's and ash's) |
+| `${NAME:OFF}` `${NAME:OFF:LEN}` | from character OFF on (below 0: from the end, written `${x: -2}`), LEN of them (below 0: to that far from the end) |
 | `$(...)`, `` `...` `` | what the commands print, less its newlines at the end |
-| `$((...))` | C's integer arithmetic: `+ - * / % << >> < <= > >= == != & ^ \| && \|\| ! ~ ?:`, and `=`, `+=` ... to a variable; a name is its variable's value, 0 when unset |
+| `$((...))` | C's integer arithmetic in 64 bits at both word sizes: `++ --` (before and after a name), `**`, `+ - * / % << >> < <= > >= == != & ^ \| && \|\| ! ~ ?:`, `=`, `+=` ... to a variable, and `,`; numbers decimal, `0x` hex, `0` octal, or `BASE#N` (`2#101`); a name is its variable's value, 0 when unset, and a value that is no number is evaluated in turn (`a=b; b=7`: `$((a+1))` is 8). An error ends a script (2) |
 
 **Values:** an unquoted expansion splits at `IFS` (space, tab and newline
 when `IFS` is unset; white space runs together, each other `IFS`
 character ends a word, so `a::b` with `IFS=:` is `a`, an empty word, `b`),
 and one that gives nothing gives no word at all; in `"..."` it is always
-one word. A value is never a wildcard pattern: `G='*.c'; args $G` gives
-`*.c`, where a POSIX shell would match it. It is a pattern in `case` and
-`${NAME#P}`, unquoted, as POSIX has it. `$` with no name after it is a
+one word. An unquoted value's `*`, `?` and `[` are wildcards (since
+2026-12-26, plan-shell D4; before, a value was never one): `G='*.c'; args
+$G` gives the `.c` files, `args "$G"` gives `*.c`. It is a pattern in
+`case` and `${NAME#P}`, unquoted, as POSIX has it. `$` with no name after it is a
 `$`. A `${` with no `}` on its line, or with anything in it but the forms
 above, is a "bad substitution": the command does not run, and `$?` is 1.
 
@@ -2427,12 +2431,14 @@ $CONFIG_SHELL "$as_myself" "$@"` to run itself again in a better shell):
   rest give the kernel's reason). A script ends with that status, as
   POSIX's shell does; at the prompt the shell goes on.
 
-**Not there:** `$'...'`, `fc`, job control
-(`fg`, `bg`, `%`-forms besides `kill`'s and `wait`'s), `[[ ]]`,
-`[:alpha:]` classes, `$((x++))`, arrays, a prompt from `PS1`. (helios
-`~/gate/plans/plan-shell.md` brings most of them, a step at a time.) A
-`case` pattern list inside `$(...)` needs its `(` -- `$(case
-x in (a) ...)` -- since `$(` is ended by the first unmatched `)`.
+Also (plan-shell M5): `function NAME { ...; }` and `function NAME() ...`
+as ksh's and ash's; `source` for `.`; `CMD <<< WORD`, WORD and a newline
+on CMD's stdin; and a `case` inside `$(...)` needs no `(` before its
+patterns (`$(case x in a) ...;; esac)`).
+
+**Not there:** `fc`, job control (`fg`, `bg`, `%`-forms besides `kill`'s
+and `wait`'s), `[[ ]]`, `(( ))`, arrays, `${!NAME}`, `${NAME^^}`, `;&`, a
+prompt from `PS1`, floats in `printf`.
 
 **Sizes** (2026-12-26, plan-shell M4): what `$(...)` prints and a
 command's words grow as they need (the pool and the names a wildcard

@@ -38,9 +38,9 @@ d][ef]
 [multi
 line][single
 quoted][end]
-== wildcards: bare ones only
+== wildcards: bare ones, and those of an unquoted value (POSIX)
 [a.c][b.c][*.c][*.c][*.c][c.h][?.h]
-[*.c][*.c]
+[a.c][b.c][*.c]
 [/tmp/gl/a.c][/tmp/gl/b.c][/tmp/gl/c.h]
 == redirection to a quoted name
 hi there

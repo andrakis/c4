@@ -369,7 +369,16 @@ enum {
     // now, its size as it was (vm's helper: what a sparse image's guest
     // gave back, plan-trim). Root's, as SYS_FALLOC. 0, or -1
     SYS_FPUNCH = 309,
-    SYS_TOP = 310          // one past the last: sched_trap's range check
+    // (310 and 311: SYS_SIGIGN, plan-shell, and SYS_HVCALL, plan-trim)
+    // path, first entry, buffer, its length: PATH's entries from number
+    // INDEX, packed into BUF while they fit, each a byte of its kind (0 a
+    // file, 1 a directory, 2 a symbolic link), its whole name (up to 255
+    // bytes) and a 0 (vfs_direntries; plan-longnames M2). Their number, 0
+    // past the end, or -errno: EACCES (no r on it), ENOENT, ENOTDIR, and
+    // ENAMETOOLONG where BUF holds not even the next. SYS_READDIR's are
+    // these, less the names that do not fit its 64 bytes
+    SYS_READDIR2 = 312,
+    SYS_TOP = 313          // one past the last: sched_trap's range check
 };
 enum { SP_MAKE = 0, SP_SHUT = 1, SP_IS = 2 };
 enum { MM_MAP = 0, MM_UNMAP = 1, MM_PROTECT = 2, MM_SYNC = 3, MM_ADVISE = 4 };
@@ -820,6 +829,7 @@ int          vfs_isdir(struct vnode *vn);
 // Directory listing, one entry at a time: index-based so userland
 // gets a stable interface without seeing kernel pointers.
 int          vfs_direntry(struct vnode *dir, int index, char *name, int *isdir, int max);
+int          vfs_direntries(struct vnode *dir, int index, char *buf, int len);   // many, packed (SYS_READDIR2)
 struct vnode *vfs_pipe();
 // A pipe holds PIPE_CAP bytes at most, Linux's 64 KB; a write of PIPE_ATOM
 // (PIPE_BUF) or fewer goes in whole. A writer waiting for room is blocked

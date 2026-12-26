@@ -141,6 +141,17 @@ int uioctl(int fd, int req, void *arg) {
     return 0;
 }
 int ureaddir(char *path, int i, char *nm) { return __c4ix_syscall(SYS_READDIR, (int)path, i, (int)nm); }
+int ureaddir2(char *path, int i, char *buf, int len) { return __c4ix_syscall4(SYS_READDIR2, (int)path, i, (int)buf, len); }
+int udirent(char *path, int i, char *nm) {
+    char b[UNAME_BUF + 2];
+    int r, n;
+    if ((r = ureaddir2(path, i, b, UNAME_BUF + 2)) < 0) return r;
+    if (!r) return 0 - 1;
+    n = 0;
+    while (b[1 + n]) { nm[n] = b[1 + n]; ++n; }
+    nm[n] = 0;
+    return b[0];
+}
 int ukill(int pid, int sig)           { return __c4ix_syscall(SYS_KILL, pid, sig, 0); }
 int umsleep(int ms)                   { return __c4ix_syscall(SYS_SLEEP, ms, 0, 0); }
 int uavail(int fd)                    { return __c4ix_syscall(SYS_AVAIL, fd, 0, 0); }

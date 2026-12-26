@@ -4188,6 +4188,12 @@ C4PC_LIBC := string stdlib stdio unix fp math net netdb posix wchar regcomp rege
 	./c4sc-host32 -c 400000 compile -O -fpic -c $(SRCS)/c4ix/libc/opcodes.c .c4pc/lib/c_opcodes.c4o > /dev/null
 	./c4sc-host32 -c 400000 compile -O -fpic -c -I $(SRCS)/c4ix/include $(SRCS)/c4ix/lib/libc4ix.c .c4pc/lib/c_u.c4o > /dev/null
 	./c4rlink32 -r $(patsubst %,.c4pc/lib/c_%.c4o,$(C4PC_LIBC) opcodes u) -o $@ > /dev/null
+# ... and longls (test-c4ix-longnames): libc's dirent, names whole (plan-longnames M2)
+.c4pc/bin/c4ix-longls.c4r: $(SRCS)/c4ix/libc/tests/longls.c .c4pc/cc32.id .c4pc/lib/libc.c4s
+	mkdir -p .c4pc/bin
+	./c4sc-host32 -c 400000 compile -O -fno-builtin -c -I $(SRCS)/c4ix/libc/include $< .c4pc/u_longls.c4o > /dev/null
+	./c4rlink32 .c4pc/u_longls.c4o -l .c4pc/lib/libc.c4s -o $@ > /dev/null
+	rm -f .c4pc/u_longls.c4o
 .c4pc/bin/c4ix-nettest.c4r: $(SRCS)/c4ix/libc/tests/nettest.c .c4pc/cc32.id .c4pc/lib/libc.c4s
 	mkdir -p .c4pc/bin
 	./c4sc-host32 -c 400000 compile -O -fno-builtin -c -I $(SRCS)/c4ix/libc/include $< .c4pc/u_nettest.c4o > /dev/null
@@ -4519,7 +4525,7 @@ PHONY += c4pc-dos
 # each output byte for byte the others'. Not in the gate yet.
 # ... and the 64-bit machine (test-c4pc64.sh: c4pc-host64w, c4pcw64.elf, the
 # 64-bit disk; NO_W64=1 leaves it out)
-test-c4pc: c4pc-host c4pc.elf .c4pc/disk.tar .c4pc/kernel/c4ix32.c4r $(C4PC_IMAGES_DEP) $(if $(NO_W64),,c4pc64-test-deps)
+test-c4pc: c4pc-host c4pc.elf .c4pc/disk.tar .c4pc/kernel/c4ix32.c4r .c4pc/bin/c4ix-longls.c4r $(C4PC_IMAGES_DEP) $(if $(NO_W64),,c4pc64-test-deps)
 	IMAGES=$(C4PC_IMAGES) C4IX_PROGS="$(C4IX_PROGS)" bash $(C4PC_SRC)/test-c4pc.sh
 PHONY += test-c4pc
 # a processor's posted device writes applied before the request after them
@@ -4685,8 +4691,10 @@ test-c4ix-mv: c4pc-host c4bb-images
 PHONY += test-c4ix-mv
 # file names up to 255 bytes (test-c4ix-longnames.sh, which test-c4pc
 # runs too; plan-longnames): in the RAM and on a disk, 256 refused, never cut;
-# the old readdir lists only those that fit 64 bytes; e2fsck checks the disk
-test-c4ix-longnames: c4pc-host c4bb-images
+# the old readdir lists only those that fit 64 bytes; this tree's libc
+# (longls) every name whole, Busybox from before M2 the ones that fit;
+# e2fsck checks the disk
+test-c4ix-longnames: c4pc-host c4bb-images .c4pc/lib/libc.c4s .c4pc/bin/c4ix-longls.c4r
 	bash $(C4PC_SRC)/test-c4ix-longnames.sh
 PHONY += test-c4ix-longnames
 # symbolic links (test-c4ix-links.sh, which test-c4pc runs too;
@@ -5262,6 +5270,12 @@ libc.c4s: $(LC64_BIN) $(C4RLINK) $(C4LC_LISP) $(C4IX_LIBC:%=$(C4IX_SRC)/libc/%.c
 	$(call lc64,) -O -fpic -c -I $(C4IX_SRC)/include $(C4IX_SRC)/lib/libc4ix.c .c4ix_libc_u.c4o > /dev/null
 	$(C4RLINK) -r $(C4IX_LIBC:%=.c4ix_libc_%.c4o) .c4ix_libc_opcodes.c4o .c4ix_libc_u.c4o -o $@
 	rm -f .c4ix_libc_*
+
+# longls at 64 bits (test-c4ix-longnames with LN_LONGLS; .c4pc/bin's is 32)
+c4ix-longls.c4r: $(LC64_BIN) $(C4RLINK) $(C4LC_LISP) libc.c4s $(C4IX_SRC)/libc/tests/longls.c
+	$(call lc64,) -O -fno-builtin -c -I $(C4IX_SRC)/libc/include $(C4IX_SRC)/libc/tests/longls.c .c4ix_lls.c4o > /dev/null
+	$(C4RLINK) .c4ix_lls.c4o -l libc.c4s -o $@
+	rm -f .c4ix_lls.pp.c .c4ix_lls.c4o
 
 c4ix-libctest.c4r: $(LC64_BIN) $(C4RLINK) $(C4LC_LISP) libc.c4s $(C4IX_SRC)/libc/tests/libctest.c
 	$(call lc64,) -O -fno-builtin -c -I $(C4IX_SRC)/libc/include $(C4IX_SRC)/libc/tests/libctest.c .c4ix_lct.c4o > /dev/null

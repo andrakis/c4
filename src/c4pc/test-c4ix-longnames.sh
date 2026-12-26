@@ -14,8 +14,12 @@
 # one removed, one made; the directory holding only a long name not empty
 # to rmdir. Both places: the old SYS_READDIR (ls, built for its 64 bytes)
 # lists the names that fit and none of the longer ones, nor anything cut
-# from them. Then debugfs finds every name where it should be, with its
-# bytes, and e2fsck finds nothing wrong.
+# from them. Then this tree's libc goes over /lib/libc.c4s (M2): longls,
+# built against it, gets every name whole from readdir, with its type,
+# and from scandir sorted by alphasort; Busybox, built before M2 and
+# calling the old readdir by its old name, gets only the names that fit
+# 64 bytes, none cut. Then debugfs finds every name where it should be,
+# with its bytes, and e2fsck finds nothing wrong.
 #
 # Paths stay under 256 bytes (PATH_MAX until M3): the long names are used
 # from their own directory.
@@ -29,6 +33,10 @@ DISK=${LN_DISK:-$IMAGES/disk}
 HOST=${LN_HOST:-./c4pc-host}
 HARGS=${LN_HOSTARGS---mmu}
 W=${LN_WORK:-.c4pc/longnames}
+# this tree's libc, and longls built against it (M2): copied over the
+# disk's /lib/libc.c4s in C4IX, which loads it again for the next program
+LIBC=${LN_LIBC:-.c4pc/lib/libc.c4s}
+LONGLS=${LN_LONGLS:-.c4pc/bin/c4ix-longls.c4r}
 fail=0
 ok () { echo "  ok    $*"; }
 bad () { echo "  FAIL  $*"; fail=1; }
@@ -49,7 +57,12 @@ echo "  ---   long names: up to 255 bytes, in the RAM and on a disk"
 rm -rf $W && mkdir -p $W/src/only $W/src/keep
 echo n63 > $W/src/$N63; echo one > $W/src/$L1; echo two > $W/src/$L2
 echo max > $W/src/$L255; echo deep > $W/src/only/$L1; echo k > $W/src/keep/short.txt
-mke2fs -q -t ext2 -b 1024 -d $W/src $W/disk.img 4M
+LIBCRUN=
+if [ -f $LIBC ] && [ -f $LONGLS ]; then
+  mkdir -p $W/src/x && cp $LIBC $W/src/x/libc.c4s && cp $LONGLS $W/src/x/longls.c4r
+  LIBCRUN=1
+fi
+mke2fs -q -t ext2 -b 1024 -d $W/src $W/disk.img 8M
 printf '%s\n' \
   'cd /tmp' 'mkdir ln' 'cd ln' \
   "echo r31 > $R31" "echo r32 > $R32" "echo r63 > $R63" "echo r64 > $R64" \
@@ -66,8 +79,14 @@ printf '%s\n' \
   "mv $L2 $LMV" "rm $L1" "echo made > keep/$LMK" \
   'rmdir only' \
   "echo r256 > $R256" \
-  'echo AFTER-LIST' 'ls -l' 'echo AFTER-END' \
-  'cd /' 'umount /mnt/a' 'exit' > $W/in.txt
+  'echo AFTER-LIST' 'ls -l' 'echo AFTER-END' > $W/in.txt
+# libc's dirent (M2): this tree's libc in /lib; Busybox, built before M2
+# against the disk's libc, lists with the old readdir's 64-byte names
+[ -n "$LIBCRUN" ] && printf '%s\n' \
+  'cp /mnt/a/x/libc.c4s /lib/libc.c4s' \
+  'echo LL-LIST' '/mnt/a/x/longls.c4r /mnt/a /tmp/ln' 'echo LL-END' \
+  'echo BB-LIST' 'busybox ls -1 /mnt/a' 'echo BB-MID' 'busybox ls -1 /tmp/ln' 'echo BB-END' >> $W/in.txt
+printf '%s\n' 'cd /' 'umount /mnt/a' 'exit' >> $W/in.txt
 timeout 600 $HOST $HARGS -m 64 -d $DISK --disk $W/disk.img $KERNEL < $W/in.txt > $W/out.txt 2>&1
 o=$W/out.txt
 part () { sed -n "/^$1\$/,/^$2\$/p" $o; }
@@ -94,6 +113,21 @@ grep -qxF one $o && grep -qxF two $o && grep -qxF max $o && grep -qxF n63 $o && 
 gone /$L1 && [ "$(dbg "cat /only/$L1")" = deep ] && ok "debugfs: a long name removed; its twin in only/ still there" || bad "debugfs: the removal on the disk"
 [ "$(dbg "cat /keep/$LMK")" = made ] && [ "$(dbg "cat /$L255")" = max ] && [ "$(dbg "cat /$N63")" = n63 ] && ok "debugfs: a 240-byte name made by C4IX; the 255- and 63-byte names intact" || bad "debugfs: keep/ or the names left"
 gone /${R256:0:255} && gone /${R256:0:63} && gone /$B63 && ok "debugfs: no 256-byte name, nothing cut" || bad "debugfs: a cut or too-long name"
+# libc's dirent: this tree's, every name whole; the old one's, those that fit
+if [ -n "$LIBCRUN" ]; then
+  ll=$(part LL-LIST LL-END); bbd=$(part BB-LIST BB-MID); bbr=$(part BB-MID BB-END)
+  lld=$(sed -n '\|^D /mnt/a$|,\|^D /tmp/ln$|p' <<< "$ll"); llr=$(sed -n '\|^D /tmp/ln$|,$p' <<< "$ll")
+  grep -qx "longls: NAME_MAX 255" <<< "$ll" && grep -qx "longls: done" <<< "$ll" && ok "libc: NAME_MAX 255, and longls ran with this tree's libc" || bad "libc: longls did not run ($(grep -m1 -i 'longls\|cannot\|symbol' $o))"
+  grep -qx "R 8 255 $L255" <<< "$lld" && grep -qx "R 8 210 $LMV" <<< "$lld" && grep -qx "R 8 63 $N63" <<< "$lld" && grep -qx "R 4 4 only" <<< "$lld" && \
+    [ "$(grep -c '^R ' <<< "$lld")" = 7 ] && ok "libc: readdir gives a disk's names whole (255, 210, 63 bytes), with their types" || bad "libc: readdir on the disk: $(grep -c '^R ' <<< "$lld") entries"
+  grep -qx "R 8 255 $R255" <<< "$llr" && grep -qx "R 8 230 $RL" <<< "$llr" && grep -qx "R 8 64 $R64" <<< "$llr" && grep -qx "R 8 8 back.txt" <<< "$llr" && \
+    [ "$(grep -c '^R ' <<< "$llr")" = 5 ] && ok "libc: readdir gives the RAM's names whole (255, 230, 64 bytes)" || bad "libc: readdir in the RAM: $(grep -c '^R ' <<< "$llr") entries"
+  s=$(grep '^S ' <<< "$lld" | cut -d' ' -f3); [ "$s" = "$(LC_ALL=C sort <<< "$s")" ] && [ "$(grep -c . <<< "$s")" = 7 ] && grep -qx "S 255 $L255" <<< "$lld" && \
+    ok "libc: scandir and alphasort: all of them, whole, in order" || bad "libc: scandir's list"
+  [ "$(grep -cx "$N63" <<< "$bbd")" = 1 ] && [ "$(grep -cx only <<< "$bbd")" = 1 ] && ! grep -q "^${L255:0:63}\|^${LMV:0:63}" <<< "$bbd" && \
+    [ "$(grep -cx "$R63" <<< "$bbr")" = 1 ] && [ "$(grep -cx back.txt <<< "$bbr")" = 1 ] && ! grep -q "^${R255:0:63}\|^${RL:0:63}\|^${R64:0:63}" <<< "$bbr" && \
+    ok "libc: Busybox built before M2 lists only the names that fit 64 bytes, none cut" || bad "libc: Busybox's listing: $(echo "$bbd" "$bbr" | wc -l) lines"
+fi
 if e2fsck -fn $W/disk.img > $W/fsck.txt 2>&1; then ok "e2fsck: nothing wrong"; else bad "e2fsck: $(grep -v '^Pass\|^e2fsck\|blocks$' $W/fsck.txt | head -3 | tr '\n' ' ')"; fi
 [ $fail = 0 ] && rm -rf $W
 exit $fail

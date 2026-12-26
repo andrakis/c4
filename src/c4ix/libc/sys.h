@@ -17,6 +17,9 @@ int  uchdir(char *path);
 int  umkdir(char *path);
 int  ugetcwd(char *buf, int len);
 int  ureaddir(char *path, int index, char *name);
+// many entries, names whole (SYS_READDIR2, c4ix_user.h): a kind byte, the
+// name, a 0 each; how many, 0 past the end, or -errno
+int  ureaddir2(char *path, int index, char *buf, int len);
 int  umsleep(int ms);
 int  ustat(char *path, int *out);
 int  uunlink(char *path);

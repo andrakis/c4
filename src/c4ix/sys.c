@@ -857,6 +857,17 @@ int sys_readdir(char *path, int index, char *name) {
     if (isdir == 2 && !kinds) isdir = 0;
     return isdir;
 }
+// PATH's entries from INDEX, many and whole, packed into BUF (LEN bytes):
+// SYS_READDIR2 (c4ix.h; plan-longnames M2)
+int sys_readdir2(char *path, int index, char *buf, int len) {
+    struct vnode *dir;
+    int e;
+    if (index < 0 || len <= 0) return -22;                   // EINVAL
+    if (!(dir = vfs_lookup(path))) { e = vfs_walkerr(); return 0 - (e ? e : 2); }
+    if (!vfs_isdir(dir)) return -20;                          // ENOTDIR
+    if (!vfs_may(dir, ACC_R)) return -13;
+    return vfs_direntries(dir, index, buf, len);
+}
 
 // ---- execve and waitpid ----
 
@@ -1975,6 +1986,10 @@ static int sys_argsin(int num, int *u, int *k) {
                        return uarg_str2(k);
     // a path, and what is written for it
     case SYS_READDIR:  return (r = uarg_str(k, 0)) ? r : UOK(uaccess(k[2], VN_OLDNAME, 1));
+    case SYS_READDIR2:
+        if (!uaccess((int)(u + 3), sizeof(int), 0)) return 0 - 1;
+        k[3] = u[3];
+        return (r = uarg_str(k, 0)) ? r : UOK(k[3] > 0 && uaccess(k[2], k[3], 1));
     case SYS_STAT: case SYS_LSTAT:
                        return (r = uarg_str(k, 0)) ? r : UOK(uaccess(k[1], stat_words(k[2]) * sizeof(int), 1));
     case SYS_STATFS:   return (r = uarg_str(k, 0)) ? r : UOK(uaccess(k[1], 7 * sizeof(int), 1));
@@ -2179,6 +2194,7 @@ int sys_dispatch(int num, int *u) {
     case SYS_GETRANDOM: return args[1] < 0 ? -1 : rng_read((char *)args[0], args[1] > GETRANDOM_MAX ? GETRANDOM_MAX : args[1]);
     case SYS_CLOCK:    return sys_clock(t, args[0], (int *)args[1]);
     case SYS_READDIR:  return sys_readdir((char *)args[0], args[1], (char *)args[2]);
+    case SYS_READDIR2: return sys_readdir2((char *)args[0], args[1], (char *)args[2], args[3]);
     // Signals are the compat layer's machinery, but they are useful to
     // C4IX's own shell too: `jobs` could list a background task and
     // nothing could stop it. A C4IX program installs no handlers, so

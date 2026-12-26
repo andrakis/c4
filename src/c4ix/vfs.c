@@ -3523,6 +3523,44 @@ int vfs_direntry(struct vnode *dir, int index, char *name, int *isdir, int max) 
     return 0;
 }
 
+// DIR's entries from number INDEX into BUF (LEN bytes), as many as fit,
+// each a byte of its kind (0 a file, 1 a directory, 2 a symbolic link,
+// whatever it names), its whole name and a 0 (SYS_READDIR2, plan-longnames
+// M2: names up to 255 bytes, a call for many). Their number; 0 past the
+// end; -ENOTDIR; -ENAMETOOLONG when BUF holds not even the next. The
+// entries are numbered as vfs_direntry numbers them for a buffer that
+// holds any name, and its cache of the last one serves both.
+int vfs_direntries(struct vnode *dir, int index, char *buf, int len) {
+    struct vnode *vn;
+    int i, at, n, got;
+    if (!vfs_isdir(dir)) return 0 - VE_NOTDIR;
+    sched_lock();
+    vfs_dirfill(dir);
+    vn = dir->child;
+    i = 0;
+    if (dir == list_dir && vn == list_first && list_max == VN_NAME_MAX && index >= list_at) { vn = list_vn; i = list_at; }
+    at = 0; got = 0;
+    while (vn) {
+        if (vn->procx && !proc_live(vn)) { vn = vn->next; continue; }
+        if (i >= index) {
+            n = 0;
+            while (vn->name[n]) ++n;
+            if (at + n + 2 > len) break;
+            buf[at] = vn->type == VN_SYMLINK ? 2 : vfs_isdir(vn_res(vn));
+            memcpy(buf + at + 1, vn->name, n);
+            buf[at + 1 + n] = 0;
+            at = at + n + 2;
+            ++got;
+            if (!vn->procx) { list_dir = dir; list_first = dir->child; list_vn = vn; list_at = i; list_max = VN_NAME_MAX; }
+        }
+        ++i;
+        vn = vn->next;
+    }
+    sched_unlock();
+    if (!got && vn) return 0 - VE_NAMETOOLONG;
+    return got;
+}
+
 struct vnode *vfs_pipe() {
     return vn_alloc(VN_PIPE);
 }

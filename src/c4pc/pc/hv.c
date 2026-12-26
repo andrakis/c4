@@ -97,6 +97,7 @@ typedef struct vm {
   gui *og;                             /* K_OR1K: its display (no ring: its framebuffer, gui_put565) */
   i64 fb_at;                           /* ... drawn last */
   u8 sq[256]; volatile u32 sq_h, sq_t; /* K_OR1K: key codes for its keyboard (Machines' view), as kq */
+  const struct engops *e;              /* K_C4: its engine, its word's (eng_for); 0 until made */
 } vm;
 static vm vms[HV_MAX];                 /* [0]: the control machine, VM 0 */
 /* a guest's display: its machine's, or a Linux on OpenRISC's own */
@@ -127,6 +128,26 @@ void hv_out(const char *s);            /* pc.c: to the serial line alone */
 static void outn(i64 v) { char b[24]; int k = 0; uint64_t x = v < 0 ? (uint64_t)-v : (uint64_t)v; do b[k++] = (char)('0' + x % 10); while (x /= 10); if (v < 0) b[k++] = '-'; char o[24]; int n = 0; while (k) o[n++] = b[--k]; o[n] = 0; hv_out(o); }
 
 static int vm_of(machine *m) { int id = m->dv->hv_id; return id >= 0 && id < HV_MAX ? id : 0; }
+
+/* ---- a guest's engine (plan-mixedword) ----
+ * A guest's machine is its word's engine's (struct engops): VM 0's is this
+ * c4pc's own (eng_ops). The devices reach a machine's through eng_of, by
+ * the id its window says (hv_id, set as soon as it is made) */
+static const struct engops *E(vm *v) { return v->e ? v->e : &eng_ops; }
+const struct engops *eng_of(machine *m) {
+  if (!m) return &eng_ops;
+  int id = m->dv->hv_id;
+  return id > 0 && id < HV_MAX && vms[id].e ? vms[id].e : &eng_ops;
+}
+/* the engine for kernel image IMG: the one of its word (its header's byte
+ * 4); this c4pc's own for any other, whose machine_boot says it is not
+ * of its word, as before */
+static const struct engops *eng_for(const u8 *img, u32 len) {
+  (void)img; (void)len;
+  return &eng_ops;
+}
+/* a CPU of a guest's of several, given to processor K: every engine's */
+static int ap_take(int k) { return eng_ops.par_ap_take(k); }
 
 /* a guest's console, a line at a time on the serial line */
 void hv_out_quiet(const char *s);       /* pc.c: to the serial line, not c4pc's log */
@@ -246,7 +267,7 @@ static int pause_run(vm *v) {
   int run = S_RUN;
   if (!__atomic_compare_exchange_n(&v->state, &run, S_PAUSE, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return 0;
   v->paused_at = plat_now_ms();
-  if (v->par) par_pause(v->m->smp, 1);
+  if (v->par) E(v)->par_pause(v->m->smp, 1);
   return 1;
 }
 /* sparse: MB's held slot, or -1 */
@@ -781,13 +802,15 @@ static int start(int id) {
     v->drives[2] = v->pc_cd ? v->pc_cd : cdrom_image(xmap_cd_rd, v->cd, v->cd_blocks, "an ISO of VM 0's");
     nd = 3;
   }
-  machine *m = machine_new(v->mb << 20, v->drives, nd, hv_mhz);
+  const struct engops *e = E(v);
+  machine *m = e->machine_new(v->mb << 20, v->drives, nd, hv_mhz);
+  m->dv->hv_id = id;                    /* its engine, from here on (eng_of) */
   m->on_byte = guest_byte;
   m->accel = m->osaccel = 1;
   m->dv->swap_slots = 0;
   if (v->swap) { extern void dev_swap_disk(machine *, blkdev *, u32, u32); dev_swap_disk(m, v->swap, 0, v->swap->sectors); }
   if (v->disk) m->blk[m->nblk++] = v->disk;
-  if (v->mmu == 1 || (!v->mmu && hv_mmu)) mmu_new(m);
+  if (v->mmu == 1 || (!v->mmu && hv_mmu)) e->mmu_new(m);
   /* a sound card of its own where VM 0 has one, its clock the real one
    * (m->wall, below): heard while it is attached (hv_snd_fill). Before
    * smp_new, whose CPUs share it */
@@ -796,7 +819,7 @@ static int start(int id) {
    * free (par.c); else they take turns on one (smp.c, machine_run) */
   int procs[8], gotp = 0;
   if (v->cpus > 1) {
-    smp_new(m, v->cpus, 0);
+    e->smp_new(m, v->cpus, 0);
     if (pool_hi > pool_lo) gotp = claim(id, v->cpus, procs);
   }
   /* its processor; its CPUs, in turns there, hold their accelerators'
@@ -828,11 +851,11 @@ static int start(int id) {
     while (*p && *p != ' ') p++;
   }
   argv[argc] = 0;
-  if (machine_boot(m, v->img, v->img_len, argc, argv)) { unclaim(id); hv_out("c4pc: hv: vm"); outn(id); hv_out(" did not boot\n"); return -3; }
+  if (e->machine_boot(m, v->img, v->img_len, argc, argv)) { unclaim(id); hv_out("c4pc: hv: vm"); outn(id); hv_out(" did not boot\n"); return -3; }
   v->par = 0;
   if (gotp) {
     /* its CPUs past 0 started on theirs, waiting for C4IX to start them */
-    par_start_on(m->smp, procs);
+    e->par_start_on(m->smp, procs);
     v->par = 1;
     for (int k = 0; k < v->cpus && k < 8; k++) v->procs[k] = procs[k];
     for (int k = 1; k < v->cpus && k < 8; k++) wake(procs[k]);   /* each takes its CPU (par_ap_take) */
@@ -1374,7 +1397,7 @@ static void unpause(int id) {
   else v->m->wall_base += d;
   if (v->nap_until) v->nap_until += d;
   v->slept_at = 0;
-  if (v->par) par_pause(v->m->smp, 0);
+  if (v->par) E(v)->par_pause(v->m->smp, 0);
   __atomic_store_n(&v->state, S_RUN, __ATOMIC_RELEASE);   /* (a guest moves it only out of S_RUN) */
   wake(v->cpu);
 }
@@ -1512,6 +1535,7 @@ static i32 command(machine *m, i32 c) {
       memset(g, 0, sizeof *g);
       g->kind = pend_kind;
       if (g->kind != K_OR1K && !(g->img = ctl_copy((u32)a[0], (u32)a[1]))) return -2;
+      if (g->kind != K_OR1K) g->e = eng_for(g->img, (u32)a[1]);   /* its engine: its kernel's word's */
       if (a[3] && !(g->tar = ctl_copy((u32)a[2], (u32)a[3]))) { xfree(g->img); g->img = 0; return -2; }
       g->img_len = (u32)a[1]; g->tar_len = (u32)a[3];
       memcpy(g->name, pend_name[0] ? pend_name : "guest", sizeof g->name);
@@ -2084,7 +2108,7 @@ void pc_audio(void);                    /* pc.c: the card under VM 0's, polled *
 static void guest_ap(int k) {
   for (;;) {
     /* a CPU of a guest's of several, given to this processor: run until its end */
-    if (par_ap_take(k)) continue;
+    if (ap_take(k)) continue;
     int seen = __atomic_load_n(&ap_kick[k], __ATOMIC_SEQ_CST), ran = 0;
     i64 now = plat_now_ms(), soon = now + 100;
     for (int id = 1; id < HV_MAX; id++) {
@@ -2105,7 +2129,7 @@ static void guest_ap(int k) {
       if (!m->halted && v->nap_until > now) { if (v->nap_until < soon) soon = v->nap_until; continue; }
       if (!slice_take(v, k, 0)) continue;
       if (v->slept_at) { v->idle_ms += now - v->slept_at; v->slept_at = 0; }
-      int r = m->halted ? STOP_HALT : machine_run(m, (i64)m->cycles_per_ms * 4);
+      int r = m->halted ? STOP_HALT : E(v)->machine_run(m, (i64)m->cycles_per_ms * 4);
       ran = 1;
       /* its CPU 0 of several on processors of their own: napping or parked
        * while the others run, it waits here answering them (par.c, as pc.c's
@@ -2113,7 +2137,7 @@ static void guest_ap(int k) {
       int again = 0;
       if (v->par && r != STOP_HALT && !m->halted) {
         i32 st = 0;
-        int pk = par_after(m->smp, r, &st);
+        int pk = E(v)->par_after(m->smp, r, &st);
         if (pk == 2) { m->halted = 1; m->status = st; r = STOP_HALT; }
         else if (pk == 1) again = 1;
       }
@@ -2131,10 +2155,10 @@ static void guest_ap(int k) {
     if (!ran) {
       i64 ms = soon - plat_now_ms();
       /* a guest's CPU 0 of several here: its others answered meanwhile */
-      smp *ps = 0;
+      smp *ps = 0; const struct engops *pe = 0;
       for (int id = 1; id < HV_MAX; id++)
-        if (vms[id].cpu == k && vms[id].par && __atomic_load_n(&vms[id].state, __ATOMIC_ACQUIRE) == S_RUN && !vms[id].fin) ps = vms[id].m->smp;
-      if (ms > 0 && ps) par_wait0(ps, (int)(ms > 10 ? 10 : ms));
+        if (vms[id].cpu == k && vms[id].par && __atomic_load_n(&vms[id].state, __ATOMIC_ACQUIRE) == S_RUN && !vms[id].fin) { ps = vms[id].m->smp; pe = E(&vms[id]); }
+      if (ms > 0 && ps) pe->par_wait0(ps, (int)(ms > 10 ? 10 : ms));
       else if (ms > 0) plat_wait(k, &ap_kick[k], seen, (int)(ms > 100 ? 100 : ms));
     }
   }
@@ -2284,7 +2308,7 @@ static int hv_run_(void) {
      * (guest_ap): held, it kept every other machine's devices waiting */
     int r;
     if (m->halted) r = STOP_HALT;
-    else { int d = eng_lock_mark(); eng_lock_back(0); r = machine_run(m, (i64)m->cycles_per_ms * 4); while (eng_lock_mark() < d) lk(1); }
+    else { int d = eng_lock_mark(); eng_lock_back(0); r = E(v)->machine_run(m, (i64)m->cycles_per_ms * 4); while (eng_lock_mark() < d) lk(1); }
     busy = 1;
     pc_audio();                     /* the card kept fed between guests' slices */
     if (m->gui) gui_tick(m->gui);
@@ -2298,13 +2322,13 @@ static int hv_run_(void) {
       if (v->par) {
         /* its other CPUs leave their processors, the device lock let go
          * meanwhile (a slice of theirs may want it) */
-        par_shutdown(m->smp);
+        E(v)->par_shutdown(m->smp);
         int d = eng_lock_mark();
         eng_lock_back(0);
         i64 t0 = plat_now_ms();
-        while (par_aps(m->smp) && plat_now_ms() - t0 < 3000) __builtin_ia32_pause();
+        while (E(v)->par_aps(m->smp) && plat_now_ms() - t0 < 3000) __builtin_ia32_pause();
         while (eng_lock_mark() < d) lk(1);
-        if (par_aps(m->smp)) { hv_out("c4pc: hv: vm"); outn(id); hv_out("'s other CPUs did not stop: its memory kept\n"); v->par = 0; unclaim(id); continue; }
+        if (E(v)->par_aps(m->smp)) { hv_out("c4pc: hv: vm"); outn(id); hv_out("'s other CPUs did not stop: its memory kept\n"); v->par = 0; unclaim(id); continue; }
         v->par = 0;
       }
       unclaim(id);

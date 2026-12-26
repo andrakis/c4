@@ -43,9 +43,9 @@ struct fdent {
  * dma: where [addr, addr + len) is, one run of memory, or -1. PIN: the
  * device may keep the address, so C4IX must not move the pages. */
 static i64 dma(machine *m, u32 addr, i32 len, int write, int pin) {
-  if (m->dma_ctx) return mmu_dma_check(m->dma_ctx, addr, len, write, pin);
+  if (m->dma_ctx) return eng_of(m)->mmu_dma_check(m->dma_ctx, addr, len, write, pin);
   if (m->uwin && addr >= m->uwin) {
-    if (m->udir) return kernel_phys(m, m->udir, addr, pin);
+    if (m->udir) return eng_of(m)->kernel_phys(m, m->udir, addr, pin);
     u32 off = addr - m->uwin;
     return off < m->size ? (i64)off : -1;
   }
@@ -56,7 +56,7 @@ static i64 dma(machine *m, u32 addr, i32 len, int write, int pin) {
  * written, zeros, unless WRITE, which makes it); 0 if it is not out */
 static int dma_swapped(machine *m, u32 va, int write, u8 **page) {
   if (m->dma_ctx || !m->udir) return 0;
-  i32 pte = kernel_pte(m, m->udir, va);
+  i32 pte = (i32)eng_of(m)->kernel_pte(m, m->udir, va);
   if ((pte & 1) || !(pte & PTE_SWAP)) return 0;
   u32 slot = (u32)pte >> 12;
   if (slot >= m->dv->swap_slots) return 0;
@@ -90,14 +90,14 @@ static u32 dma_write(machine *m, u32 addr, const u8 *b, u32 len) {
   if (dma_plain(m, addr)) {
     if (addr >= m->size) return 0;
     if (len > m->size - addr) len = m->size - addr;
-    if (m->dbg_wpw) dbg_wrange(m, addr, len, 1, DBG_HOW_DEV);    /* the debugger's (dbg.c) */
+    if (m->dbg_wpw) eng_of(m)->dbg_wrange(m, addr, len, 1, DBG_HOW_DEV);    /* the debugger's (dbg.c) */
     memcpy(m->u8 + addr, b, len);
     return len;
   }
   for (u32 k = 0; k < len;) {
     u32 va = addr + k, r = len - k < 4096 - (va & 4095) ? len - k : 4096 - (va & 4095);
     i64 p = dma(m, va, (i32)r, 1, 0);
-    if (p >= 0 && p + r <= m->size) { if (m->dbg_wpw) dbg_wrange(m, (uword)p, r, 1, DBG_HOW_DEV); memcpy(m->u8 + p, b + k, r); }
+    if (p >= 0 && p + r <= m->size) { if (m->dbg_wpw) eng_of(m)->dbg_wrange(m, (u32)p, r, 1, DBG_HOW_DEV); memcpy(m->u8 + p, b + k, r); }
     else {
       u8 *pg;
       if (!dma_swapped(m, va, 1, &pg)) return k;
@@ -143,7 +143,7 @@ u32 dma_cstring(machine *m, u32 addr, char *out, u32 max) {
 /* arena.js write8: a byte into the device window is a register write */
 static void arena_write8(machine *m, u32 a, int v) {
   if (a >= DEV_BASE && a < DEV_END) { dev_write32(m, a & ~3u, v & 0xff); return; }
-  if (a < m->size && m->dbg_wpw) dbg_wacc(m, a, 1, 1, DBG_HOW_DEV);
+  if (a < m->size && m->dbg_wpw) eng_of(m)->dbg_wacc(m, a, 1, 1, DBG_HOW_DEV);
   if (a < m->size) m->u8[a] = (u8)v;
 }
 
@@ -290,7 +290,7 @@ static i32 swap_op(machine *m, i32 v) {
     return 0;
   }
   if (op == 2) {
-    if (m->dbg_wpw) dbg_wrange(m, a, SWAP_PAGE, 1, DBG_HOW_SWAP);    /* the debugger's (dbg.c) */
+    if (m->dbg_wpw) eng_of(m)->dbg_wrange(m, a, SWAP_PAGE, 1, DBG_HOW_SWAP);    /* the debugger's (dbg.c) */
     u8 *p = imap_del(m->dv->swap_pages, slot);
     if (p) { memcpy(m->u8 + a, p, SWAP_PAGE); xfree(p); }
     else if (sw_on(m, slot)) { if (sw_disk_rw(m, 0, slot, m->u8 + a)) return -1; }
@@ -637,7 +637,7 @@ i64 machine_sim_ms(machine *m) {
   if (m->par_ap && !m->serving) return __atomic_load_n(&m->smp->time_ms, __ATOMIC_SEQ_CST);
   /* with several CPUs, the machine's time (the round robin's), not the
    * running CPU's own count (devices.js simMs) */
-  return (i32)(machine_clock(m) / m->dv->cycles_per_ms + m->dv->sleep_ms);
+  return (i32)(eng_of(m)->machine_clock(m) / m->dv->cycles_per_ms + m->dv->sleep_ms);
 }
 
 int dev_opcode_by_name(const char *name) {

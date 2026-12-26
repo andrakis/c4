@@ -204,6 +204,7 @@ test-c4ix-c99        in     of=test-c4pc
 test-c4ix-configure  in     of=test-c4pc
 test-c4ix-usrbin     in     of=test-c4pc
 test-c4ix-sigign     in     of=test-c4pc
+test-c4ix-zombie     in     of=test-c4pc
 test-c4ix-shebang    in     of=test-c4pc
 test-c4ix-shexec     in     of=test-c4pc
 test-c4ix-times      in     of=test-c4pc

@@ -264,6 +264,9 @@ fi
 # Moving files (test-c4ix-mv.sh): mv and SYS_RENAME on a disk and across a
 # mount, with this tree's own kernel and shell
 bash src/c4pc/test-c4ix-mv.sh || fail=1
+# Names too long for a vnode (test-c4ix-longnames.sh): refused, not cut, in
+# the RAM and on a disk with Linux's long names
+bash src/c4pc/test-c4ix-longnames.sh || fail=1
 # Symbolic links (test-c4ix-links.sh): on a disk and in the RAM, 32 and 64 bits
 bash src/c4pc/test-c4ix-links.sh || fail=1
 # File times, and the date set (test-c4ix-times.sh): 32 and 64 bits

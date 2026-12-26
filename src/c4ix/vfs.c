@@ -810,6 +810,11 @@ static struct vnode *vfs_walk3(char *path, int create, int mkdir, int follow, in
                 if (path[start + 1] == '.') { if (dir != top && dir->parent) dir = dir->parent; continue; }
             }
         }
+        // a name longer than a vnode holds (VN_NAME_MAX, its 0 too) names
+        // nothing and is made as nothing: ENAMETOOLONG, as Linux says past
+        // NAME_MAX. It was cut to fit when made, and the cut name never
+        // matched the whole one again, so a second create made a second file
+        if (len >= VN_NAME_MAX) { e = VE_NAMETOOLONG; break; }
         // a name in something that is not a directory names nothing
         if (!vfs_isdir(dir)) { e = VE_NOTDIR; break; }
 
@@ -1523,11 +1528,20 @@ static void e2_backed(struct vnode *vn, struct e2fs *fs, int ino) {
 static void e2_dirlist(struct vnode *dir) {
     char name[VN_NAME_MAX];
     struct vnode *vn, *t;
-    int pos, ino, isdir, n, had;
+    int pos, ino, isdir, n, had, toolong;
     dir->e2unlisted = 0;
     had = dir->child != 0;          // (the disk has each name once)
+    toolong = 0;
     pos = 0;
     while (ext2_dir_next(dir->e2, dir->e2ino, &pos, name, &ino, &isdir)) {
+        // a name longer than a vnode holds (ext2_dir_next gives it as ""):
+        // not listed. Cut to fit, two such names were one, and neither
+        // could be removed or renamed by the cut name. Said once a directory
+        if (!name[0]) {
+            if (!toolong) klog("ext2: directory inode %d has a name longer than %d bytes: not listed\n", dir->e2ino, VN_NAME_MAX - 1);
+            toolong = 1;
+            continue;
+        }
         if (vfs_nameeq(name, ".") || vfs_nameeq(name, "..")) continue;
         n = 0; while (name[n]) ++n;
         if (had && vfs_child(dir, name, n)) continue;

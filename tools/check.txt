@@ -199,6 +199,7 @@ test-c4ix-lfs        in     of=test-c4pc
 test-c4ix-e2bound    full   needs=e2fsprogs   a file no longer than its blocks can map: a user's write past it refused (1 KB and 4 KB blocks)
 test-c4ix-ash        in     of=test-c4pc
 test-c4ix-shcompat   in     of=test-c4pc
+test-c4ix-ashtests   in     of=test-c4pc
 test-c4ix-c99        in     of=test-c4pc
 test-c4ix-configure  in     of=test-c4pc
 test-c4ix-shebang    in     of=test-c4pc

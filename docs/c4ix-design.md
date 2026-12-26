@@ -2480,7 +2480,19 @@ bits (c4pc-host with the MMU, three machines at once), and sh's stdout,
 whether it wrote on stderr, and its status must be ash's. `gaps.txt` lists
 what sh does not do yet, each with the step of the shell's plan that
 mends it, and `differ.txt` where sh is meant to answer otherwise (held to
-`pins/`).
+`pins/`). `make test-c4ix-ashtests` (plan-shell M6) runs Busybox's own ash
+tests that ash passes on C4IX (294 of 356, copied into
+`src/c4ix/tests/shcompat/ash`) by sh, each held to its `.right`;
+`ash-known.txt` lists those sh does not pass yet.
+
+**What the shell says** (M6) is as ash says it: at a prompt `sh: MSG`, in
+a script `NAME: line N: MSG` (NAME its `$0`), a builtin's `NAME: BUILTIN:
+line N: MSG`; `CMD: not found`, `CMD: Permission denied`, `syntax error:
+unexpected "fi"`, `syntax error: unexpected end of file (expecting
+"done")`, `syntax error: unterminated quoted string`, `can't create FILE:
+nonexistent directory`, `VAR: parameter not set`, `syntax error: bad
+substitution`. A here-document the end of the text closes is taken as it
+is. A shell that ends does not wait for its background jobs.
 
 ### #! scripts (2026-12-23, kernel 1.1.0)
 

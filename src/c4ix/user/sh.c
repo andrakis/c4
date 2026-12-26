@@ -111,6 +111,8 @@ static AR ar_assign(int ev);
 static int mv_copy(char *src, char *dst);
 static int sh_bracket(char *p, char *m, int c);
 static int ustrcmp_n(char *a, char *b, int n);
+static void sh_ep();
+static void sh_bep(char *bi);
 static int *opt_ref(int c);
 static int opt_byname(char *name, int on);
 static void sh_reap();
@@ -145,6 +147,21 @@ static int cur_o;
 static int sh_synerr;      // a syntax error was said
 
 // ---- small things ----
+
+// What the shell says begins as ash's does (plan-shell M6): at a prompt
+// "sh: ", in a script "NAME: line N: ", NAME its $0 as it was run, N the
+// line of the command (so a message says where); a builtin's own, after
+// the NAME, "BUILTIN: line N: " (sh_bep).
+static int sh_curline();
+static char *sh_zero;            // $0
+static void sh_ep() {
+    if (interactive) ufprintf(STDERR, "sh: ");
+    else ufprintf(STDERR, "%s: line %d: ", sh_zero ? sh_zero : "sh", sh_curline());
+}
+static void sh_bep(char *bi) {
+    if (interactive) ufprintf(STDERR, "sh: %s: ", bi);
+    else ufprintf(STDERR, "%s: %s: line %d: ", sh_zero ? sh_zero : "sh", bi, sh_curline());
+}
 
 // append src at dst, returning the position of the new terminator
 static char *sh_cat(char *dst, char *src) {
@@ -542,7 +559,7 @@ static char *tk_bodies(char *p, int final) {
             if (q - lt == n && !ustrncmp(lt, d, n)) { hd_n[h] = ls - usrc - hd_o[h]; p = *q ? q + 1 : q; break; }
             if (!*q) {
                 if (!final) return 0;
-                ufprintf(STDERR, "sh: a here-document ended by the end of the text (%s wanted)\n", d);
+                // ended by the end of the text: as ash and bash take it
                 hd_n[h] = q - usrc - hd_o[h];
                 p = q;
                 break;
@@ -559,7 +576,7 @@ static char *tk_bodies(char *p, int final) {
 // is no more text to come, so what is open at the end is said to be.
 static int tk_scan(int final) {
     char *p, *e, *w;
-    int c, op, l, n, h;
+    int c, op, l, n, h, wj, wsq, wdq;
     tn = 0; wused = 0; hdn = 0; npend = 0; sc_more = 0;
     p = usrc;
     while (*p) {
@@ -604,10 +621,22 @@ static int tk_scan(int final) {
         sc_more = 0;
         n = e - p;
         w = wpool + wused;
-        l = 0;
-        while (l < n) { w[l] = p[l]; ++l; }
-        w[n] = 0;
-        wused = wused + n + 1;
+        // the word, less the \ NEWLINEs that continue it (not in '...')
+        l = 0; wj = 0; wsq = 0; wdq = 0;
+        while (l < n) {
+            if (!wsq && p[l] == C_BS && l + 1 < n) {
+                if (p[l + 1] != C_NL) { w[wj] = p[l]; w[wj + 1] = p[l + 1]; wj = wj + 2; }
+                l = l + 2;
+                continue;
+            }
+            if (p[l] == C_SQ && !wdq) wsq = !wsq;
+            else if (p[l] == C_DQ && !wsq) wdq = !wdq;
+            w[wj] = p[l];
+            ++wj;
+            ++l;
+        }
+        w[wj] = 0;
+        wused = wused + wj + 1;
         if (sh_digits(w) && (*e == '<' || *e == '>')) {
             if (tk_add(TK_IONUM, sh_atoi(w), p - usrc, e - usrc, w) < 0) return 0 - 1;
         }
@@ -654,7 +683,6 @@ static char ifs_def[4];          // space, tab, newline
 static char **sh_pos;            // $1 ...: the script's arguments, -c's, a function's
 static int sh_npos;
 static char **pos_blk;           // sh_pos's block when the shell made it (set, a function), to free
-static char *sh_zero;            // $0
 static int last_bg;              // $!
 static int opt_e, opt_x, opt_u, opt_f;   // set -e -x -u -f
 static int opt_n, opt_v, opt_C, opt_a, opt_pf;   // set -n -v -C -a, -o pipefail
@@ -703,7 +731,7 @@ static int sh_setvar(char *name, int n, char *value) {
     int i;
     // readonly: refused, and a script ends (2), as POSIX's shell does
     if (!v_force && (i = v_find(name, n)) >= 0 && (sh_vfl[i] & V_RO)) {
-        ufprintf(STDERR, "sh: %.*s: is read only\n", n, name);
+        sh_ep(); ufprintf(STDERR, "%.*s: is read only\n", n, name);
         if (!interactive) { sh_exiting = 1; sh_status = 2; }
         return 1;
     }
@@ -1350,10 +1378,12 @@ static int sh_rm(char **argv, int argc) {
     rec = 0; quiet = 0; bad = 0;
     k = 1;
     while (k < argc && argv[k][0] == '-' && argv[k][1]) {
+        if (!ustrcmp(argv[k], "--")) { ++k; break; }
         j = 1;
         while (argv[k][j]) {
             if (argv[k][j] == 'r' || argv[k][j] == 'R') rec = 1;
             else if (argv[k][j] == 'f') quiet = 1;
+            else if (argv[k][j] == 'i' || argv[k][j] == 'v') ;
             else { ufprintf(STDERR, "usage: rm [-r] [-f] PATH...\n"); return 1; }
             ++j;
         }
@@ -1754,7 +1784,16 @@ static void mv_one(char *src, char *dst) {
 static int sh_mv(char **argv, int argc) {
     char d[PATHW], b[NAME_MAX];
     char *dst;
-    int k, n, todir;
+    int k, n, todir, j;
+    // -f -i -n -v (taken: mv here never asks) and --, as configure's mv -f
+    while (argc > 1 && argv[1][0] == '-' && argv[1][1]) {
+        if (!ustrcmp(argv[1], "--")) { ++argv; --argc; break; }
+        j = 1;
+        while (argv[1][j] == 'f' || argv[1][j] == 'i' || argv[1][j] == 'n' || argv[1][j] == 'v') ++j;
+        if (argv[1][j]) { ufprintf(STDERR, "mv: %s: no such option\n", argv[1]); return 1; }
+        ++argv;
+        --argc;
+    }
     if (argc < 3) { ufprintf(STDERR, "usage: mv SRC DST, or mv SRC... DIR\n"); return 1; }
     dst = argv[argc - 1];
     n = ustrlen(dst);
@@ -2021,7 +2060,7 @@ static void x_posall(int c, int q) {
 // what parameter NAME (N) gave, or what set -u says of it unset
 static void x_param(char *v, int q, char *name, int n) {
     if (!v && opt_u && !(n == 1 && (name[0] == '@' || name[0] == '*' || name[0] == '!'))) {
-        if (!xerr) { name = sh_dup(name, n); ufprintf(STDERR, "sh: %s: not set\n", name ? name : "?"); if (name) free(name); }
+        if (!xerr) { name = sh_dup(name, n); sh_ep(); ufprintf(STDERR, "%s: parameter not set\n", name ? name : "?"); if (name) free(name); }
         xerr = 1;
         if (!interactive) { sh_exiting = 1; sh_status = 2; }
         return;
@@ -2538,7 +2577,7 @@ static void x_arith(char *w, char *e, int q) {
     if (!(s = x_str(w, e, XF_INQ))) return;
     v = ar_eval(s);
     if (ar_err) {
-        if (!xerr) ufprintf(STDERR, "sh: $((%s)): %s\n", s, ar_msg);
+        if (!xerr) { sh_ep(); ufprintf(STDERR, "arithmetic syntax error: %s ($((%s)))\n", ar_msg, s); }
         xerr = 1;
         // as ash's and dash's: a script ends there, with 2
         if (!interactive) { sh_exiting = 1; sh_status = 2; }
@@ -2665,7 +2704,7 @@ static void x_badsub(char *w, char *end) {
     char *t;
     if (!xerr) {
         t = sh_dup(w, end - w);
-        ufprintf(STDERR, "sh: bad substitution: %s\n", t ? t : w);
+        sh_ep(); ufprintf(STDERR, "syntax error: bad substitution (%s)\n", t ? t : w);
         if (t) free(t);
     }
     xerr = 1;
@@ -2859,7 +2898,7 @@ static char *x_brace(char *w, char *e, int q) {
         if (!use) { x_value(v, q); return end; }
         r = x_str(p, wend, q ? XF_INQ : 0);
         name = sh_dup(nm, n);
-        if (!xerr || r) ufprintf(STDERR, "sh: %s: %s\n", name, (r && *r) ? r : (set ? "empty" : "not set"));
+        if (!xerr || r) { sh_ep(); ufprintf(STDERR, "%s: %s\n", name, (r && *r) ? r : (set ? "parameter null" : "parameter not set")); }
         free(name);
         if (r) free(r);
         xerr = 1;
@@ -3068,7 +3107,7 @@ static int rd_apply(int s, int e) {
         if (tk_t[i] == TK_IONUM) { fd = tk_v[i]; ++i; }
         op = tk_v[i];
         if (fd < 0) fd = (op == OP_LESS || op == OP_DLESS || op == OP_DLESSDASH || op == OP_LESSAND || op == OP_LESSGREAT || op == OP_TLESS) ? 0 : 1;
-        if (fd > 63) { ufprintf(STDERR, "sh: %d: no such descriptor\n", fd); return 1; }
+        if (fd > 63) { sh_ep(); ufprintf(STDERR, "%d: Bad file descriptor\n", fd); return 1; }
         if (rd_top >= RD_MAX) { ufprintf(STDERR, "sh: more than %d redirections at once\n", RD_MAX); return 1; }
         rd_fd[rd_top] = fd;
         rd_save[rd_top] = sh_savefd(fd);
@@ -3094,7 +3133,7 @@ static int rd_apply(int s, int e) {
             else if (op == OP_LESSAND || op == OP_GREATAND) {
                 if (!ustrcmp(target, "-")) close = 1;
                 else if (sh_digits(target)) src = sh_atoi(target);
-                else { ufprintf(STDERR, "sh: %s: not a descriptor\n", target); return 1; }
+                else { sh_ep(); ufprintf(STDERR, "%s: Bad file descriptor\n", target); return 1; }
             }
             else {
                 if (op == OP_LESS) flags = O_RD;
@@ -3103,18 +3142,20 @@ static int rd_apply(int s, int e) {
                 else flags = O_WR + O_CREATE + O_TRUNCATE;
                 // set -C: > does not replace a file that is there (>| does)
                 if (op == OP_GREAT && opt_C && ustat(target, cst) == 0 && cst[0] == 2) {
-                    ufprintf(STDERR, "sh: cannot create %s: it is there (set -C)\n", target);
+                    sh_ep(); ufprintf(STDERR, "can't create %s: File exists\n", target);
                     return 1;
                 }
                 if ((nfd = uopen(target, flags)) < 0) {
-                    ufprintf(STDERR, op == OP_LESS ? "sh: cannot open %s\n" : "sh: cannot create %s\n", target);
+                    sh_ep();
+                    if (op == OP_LESS) ufprintf(STDERR, "can't open %s: %s\n", target, nfd == 0 - 13 ? "Permission denied" : "no such file");
+                    else ufprintf(STDERR, "can't create %s: %s\n", target, nfd == 0 - 13 ? "Permission denied" : nfd == 0 - 21 ? "Is a directory" : "nonexistent directory");
                     return 1;
                 }
             }
         }
         if (close) uclose(fd);
         else if (src >= 0) {
-            if (src != fd && udup2(src, fd) < 0) { ufprintf(STDERR, "sh: %d: not an open descriptor\n", src); return 1; }
+            if (src != fd && udup2(src, fd) < 0) { sh_ep(); ufprintf(STDERR, "dup2(%d,%d): Bad file descriptor\n", src, fd); return 1; }
         }
         else if (nfd != fd) { udup2(nfd, fd); uclose(nfd); }
         i = i + 2;
@@ -3508,7 +3549,7 @@ static int bi_read(char **argv, int argc) {
     ifs = x_ifs();
     i = 0;
     while (i < n && !m[i] && x_in(ifs, b[i]) && x_ws(b[i])) ++i;
-    if (k >= argc) { argv[k] = "REPLY"; ++argc; }
+    if (k >= argc) { sh_setvar("REPLY", 5, b); free(b); if (quiet) uptyattr(fd, 1, tw); return eof ? 1 : 0; }
     while (k < argc) {
         last = k == argc - 1;
         if (!sh_isname(argv[k])) { ufprintf(STDERR, "read: %s: not a name\n", argv[k]); free(b); return 2; }
@@ -3683,7 +3724,7 @@ static int bi_unset(char **argv, int argc) {
         if (fns) { if ((i = fn_find(argv[k])) >= 0) fn_unset(i); }
         else if ((i = v_find(argv[k], ustrlen(argv[k]))) >= 0) {
             if (sh_vfl[i] & V_RO) {
-                ufprintf(STDERR, "unset: %s: is read only\n", argv[k]);
+                sh_bep("unset"); ufprintf(STDERR, "%s: is read only\n", argv[k]);
                 bad = 1;
                 if (!interactive) { sh_exiting = 1; sh_status = 2; }
             }
@@ -3697,7 +3738,7 @@ static int bi_unset(char **argv, int argc) {
 // local NAME[=VALUE]...: NAME as it is now comes back when the function returns
 static int bi_local(char **argv, int argc) {
     int k, n, i;
-    if (!fn_depth) { ufprintf(STDERR, "local: only in a function\n"); return 1; }
+    if (!fn_depth) { sh_bep("local"); ufprintf(STDERR, "not in a function\n"); return 1; }
     k = 1;
     while (k < argc) {
         n = sh_assign(argv[k]);
@@ -3706,6 +3747,7 @@ static int bi_local(char **argv, int argc) {
         if ((i = v_find(argv[k], n)) >= 0 && (sh_vfl[i] & V_RO)) { ufprintf(STDERR, "local: %.*s: is read only\n", n, argv[k]); return 1; }
         if (sv_push(argv[k], n)) return 1;
         if (argv[k][n] == '=') sh_setvar(argv[k], n, argv[k] + n + 1);
+        else if ((i = v_find(argv[k], n)) >= 0) v_unset(i);
         ++k;
     }
     return 0;
@@ -3714,7 +3756,9 @@ static int bi_local(char **argv, int argc) {
 static int bi_shift(char **argv, int argc) {
     int n;
     n = argc > 1 ? sh_atoi(argv[1]) : 1;
-    if (n < 0 || n > sh_npos) { ufprintf(STDERR, "shift: there are %d\n", sh_npos); return 1; }
+    // past the end: nothing shifted, status 1, as ash (a number below 0 said)
+    if (n < 0) { sh_bep("shift"); ufprintf(STDERR, "Illegal number: %d\n", n); return 2; }
+    if (n > sh_npos) return 1;
     sh_pos = sh_pos + n;
     sh_npos = sh_npos - n;
     return 0;
@@ -3744,12 +3788,13 @@ static int bi_dot(char **argv, int argc) {
         }
         if (!*d) ustrcpy(path, argv[1]);
     }
-    if (ustat(path, st) < 0 || st[0] != 2) { ufprintf(STDERR, ".: cannot open %s\n", argv[1]); return 2; }
+    // a file, or a device (. /dev/null)
+    if (ustat(path, st) < 0 || st[0] == 1) { sh_bep("."); ufprintf(STDERR, "can't open '%s'\n", argv[1]); return 2; }
     n = st[1];
     if (n >= SRC_MAX * 16) { ufprintf(STDERR, ".: %s is too big\n", argv[1]); return 2; }
     if (!(t = (char *)ualloc(n + 2))) { ufprintf(STDERR, "sh: out of memory\n"); return 2; }
     n = uslurp(path, t, n + 1);
-    if (n < 0) { free(t); ufprintf(STDERR, ".: cannot open %s\n", argv[1]); return 2; }
+    if (n < 0) { free(t); sh_bep("."); ufprintf(STDERR, "can't open '%s'\n", argv[1]); return 2; }
     opos = sh_pos; onpos = sh_npos; oblk = pos_blk;
     if (argc > 2) { pos_blk = 0; pos_set(argv + 2, argc - 2); }
     ++dot_depth;
@@ -3841,7 +3886,7 @@ static int bi_cd(char **argv, int argc) {
         }
     }
     had = ugetcwd(cwd, PATHW) > 0;
-    if (uchdir(dir) < 0) { ufprintf(STDERR, "cd: no such directory: %s\n", dir); return 2; }
+    if (uchdir(dir) < 0) { sh_bep("cd"); ufprintf(STDERR, "can't cd to %s: No such file or directory\n", dir); return 2; }
     if (had) sh_setvar("OLDPWD", 6, cwd);
     if (ugetcwd(cwd, PATHW) > 0) { sh_setvar("PWD", 3, cwd); if (said) uprintf("%s\n", cwd); }
     return 0;
@@ -3938,6 +3983,7 @@ static char *tr_act[TR_N];     // the action; 0 none; "" ignored
 static int tr_pend[TR_N];
 static int tr_any;             // a tr_pend is set
 static int tr_running;
+static int tr_st;          // $? as the trap running began: a bare exit in it exits with that
 static void sh_on_int(int type, int sig, int mode, int a, int *bp, int *sp, int *returnpc);
 
 static void tr_on_sig(int type, int sig, int mode, int a, int *bp, int *sp, int *returnpc) {
@@ -3959,6 +4005,7 @@ static void tr_run(int k) {
     if (!tr_act[k] || !tr_act[k][0] || tr_running) return;
     if (!(t = sh_dup(tr_act[k], ustrlen(tr_act[k])))) return;
     keep = sh_last;
+    tr_st = keep;
     ++tr_running;
     sh_unit(t, ustrlen(t), U_PROG, 1);
     --tr_running;
@@ -3988,6 +4035,7 @@ static int sh_exittrap(int st) {
     ox = sh_exiting;
     sh_exiting = 0;
     sh_last = st;
+    tr_st = st;
     ++tr_running;
     sh_unit(t, ustrlen(t), U_PROG, 1);
     --tr_running;
@@ -4491,7 +4539,7 @@ static int bi_getopts(char **argv, int argc) {
     while (*o && (*o != c || c == ':')) ++o;
     if (!*o) {
         if (silent) sh_setvar("OPTARG", 6, one);
-        else { ufprintf(STDERR, "getopts: -%c: no such option\n", c); v_unset_name("OPTARG"); }
+        else { ufprintf(STDERR, "Illegal option -%c\n", c); v_unset_name("OPTARG"); }
         sh_setvar(name, ustrlen(name), "?");
     }
     else if (o[1] == ':') {
@@ -4499,7 +4547,7 @@ static int bi_getopts(char **argv, int argc) {
         else if (ind < nav) { sh_setvar("OPTARG", 6, av[ind]); ind = ind + 2; go_pos = 1; }
         else {
             if (silent) { sh_setvar("OPTARG", 6, one); sh_setvar(name, ustrlen(name), ":"); }
-            else { ufprintf(STDERR, "getopts: -%c: an argument is wanted\n", c); v_unset_name("OPTARG"); sh_setvar(name, ustrlen(name), "?"); }
+            else { ufprintf(STDERR, "No arg for -%c option\n", c); v_unset_name("OPTARG"); sh_setvar(name, ustrlen(name), "?"); }
             ++ind;
             go_pos = 1;
             go_last = ind;
@@ -4722,7 +4770,7 @@ static int bi_run(int b, char **argv, int argc) {
     if (b == B_TEST) return bi_test(argv, argc);
     if (b == B_EXIT) {
         sh_exiting = 1;
-        sh_status = (argc > 1 ? sh_atoi(argv[1]) : sh_last) & 255;
+        sh_status = (argc > 1 ? sh_atoi(argv[1]) : tr_running ? tr_st : sh_last) & 255;
         return sh_status;
     }
     if (b == B_JOBS) { sh_jobs(); return 0; }
@@ -4760,6 +4808,7 @@ static int bi_run(int b, char **argv, int argc) {
     if (b == B_BREAK || b == B_CONT) {
         n = argc > 1 ? sh_atoi(argv[1]) : 1;
         if (n < 1) { ufprintf(STDERR, "%s: %s: a count of 1 or more\n", argv[0], argv[1]); return 1; }
+        if (!loopdepth && sh_sub) { sh_exiting = 1; sh_status = 0; return 0; }
         if (n > loopdepth) n = loopdepth;
         if (b == B_BREAK) fl_brk = n; else fl_cont = n;
         return 0;
@@ -4857,19 +4906,26 @@ static char *op_name(int op) {
     return ")";
 }
 
+// a syntax error, as ash says it: unexpected "X", or the end of the text
+// (with what was wanted there, if one thing)
 static void p_report(char *what) {
     char *t;
+    int o;
     sh_synerr = 1;
-    if (what) ufprintf(STDERR, "sh: %s: ", what); else ufprintf(STDERR, "sh: ");
+    o = cur_o;
+    if (!pinc && perr_at < tn) cur_o = tk_o[perr_at];
+    sh_ep();
+    cur_o = o;
     if (pinc) {
-        if (p_want) ufprintf(STDERR, "syntax error: the text ended where %s was wanted\n", p_want);
-        else ufprintf(STDERR, "syntax error: the text ended early\n");
+        if (p_want) ufprintf(STDERR, "syntax error: unexpected end of file (expecting \"%s\")\n", p_want);
+        else ufprintf(STDERR, "syntax error: unexpected end of file\n");
         return;
     }
     if (tk_t[perr_at] == TK_OP) t = op_name(tk_v[perr_at]);
     else t = tk_w[perr_at];
-    if (p_want) ufprintf(STDERR, "syntax error: %s where %s was wanted\n", t, p_want);
-    else ufprintf(STDERR, "syntax error: %s unexpected\n", t);
+    if (tk_t[perr_at] == TK_OP && tk_v[perr_at] == OP_NL) ufprintf(STDERR, "syntax error: unexpected newline\n");
+    else if (p_want) ufprintf(STDERR, "syntax error: unexpected \"%s\" (expecting \"%s\")\n", t, p_want);
+    else ufprintf(STDERR, "syntax error: unexpected \"%s\"\n", t);
 }
 
 // a list ends here: the text's end, ), ;; or then else elif fi do done esac }
@@ -5149,7 +5205,11 @@ static int fn_call(int i, char **argv, int n) {
 // it (execve's ENOEXEC): text, no 0 byte in its first 256. An empty one too.
 static int sh_istext(char *path) {
     char b[256];
-    int fd, r, i;
+    int fd, r, i, sx[ST_WORDS];
+    // one the caller may run, as POSIX's execve fallback has it: an x bit
+    // in its mode (root's too, as on Linux), and access says so
+    if (ustat2(path, sx, ST_WORDS) < 0 || !(sx[ST_MODE] & 73)) return 0;
+    if (ufaccess(path, ACC_X | ACC_EFFECTIVE) != 0) return 0;
     if ((fd = uopen(path, O_RD)) < 0) return 0;
     r = uread(fd, b, 256);
     uclose(fd);
@@ -5210,10 +5270,11 @@ static int sh_external(int s, int e, int mine, int bg, char **argv, int n) {
     // what went wrong is said where the command's own stderr goes (2>/dev/null hides it)
     if (!spawned) { ufprintf(STDERR, "sh: out of memory starting %s\n", argv[0]); rd_undo(mark); return 1; }
     if (pid < 0) {
-        if (err == SPAWN_NOMEM) ufprintf(STDERR, "sh: out of memory starting %s\n", argv[0]);
-        else if (err == SPAWN_NOENT) ufprintf(STDERR, "sh: cannot find %s\n", argv[0]);
-        else if (err == SPAWN_ACCES) ufprintf(STDERR, "sh: %s: permission denied\n", argv[0]);
-        else { ufprintf(STDERR, "sh: cannot load %s\n", argv[0]); sh_why(argv[0]); }
+        sh_ep();
+        if (err == SPAWN_NOMEM) ufprintf(STDERR, "%s: out of memory to start it\n", argv[0]);
+        else if (err == SPAWN_NOENT) ufprintf(STDERR, "%s: not found\n", argv[0]);
+        else if (err == SPAWN_ACCES) ufprintf(STDERR, "%s: Permission denied\n", argv[0]);
+        else { ufprintf(STDERR, "%s: cannot run it\n", argv[0]); sh_why(argv[0]); }
         rd_undo(mark);
         free(spawned);
         return err == SPAWN_NOENT ? 127 : 126;
@@ -5278,9 +5339,10 @@ static int sh_exec(int s, int e, int mine, int bg, char **argv, int n) {
         ++form;
     }
     // back: it is not there, or it would not run (said where its stderr goes)
-    if (!found) { ufprintf(STDERR, "sh: exec: %s: not found\n", argv[1]); st = 127; }
-    else if (r == 0 - 13) { ufprintf(STDERR, "sh: exec: %s: permission denied\n", argv[1]); st = 126; }
-    else { ufprintf(STDERR, "sh: exec: cannot run %s\n", argv[1]); sh_why(argv[1]); st = 126; }
+    sh_bep("exec");
+    if (!found) { ufprintf(STDERR, "%s: not found\n", argv[1]); st = 127; }
+    else if (r == 0 - 13) { ufprintf(STDERR, "%s: Permission denied\n", argv[1]); st = 126; }
+    else { ufprintf(STDERR, "%s: cannot run it\n", argv[1]); sh_why(argv[1]); st = 126; }
     rd_undo(mark);
     if (!interactive) { sh_exiting = 1; sh_status = st; }
     return st;
@@ -5484,7 +5546,7 @@ static int p_while(int ex, int until) {
         ++cond_depth;
         c = p_list(1);
         --cond_depth;
-        if (flow()) { if (p_loopflow()) break; continue; }
+        if (flow()) { if (fl_ret) st = c; if (p_loopflow()) break; continue; }
         if (until ? c == 0 : c != 0) break;
         ++tp;      // do
         st = p_list(1);
@@ -5813,7 +5875,7 @@ static int sh_statefile(char *nm, char *text, int n) {
 // shell started with this one's state (sh_statefile). Either way its input
 // is a pipe with nothing in it, as POSIX's shell gives a background job.
 static int sh_bg(int s, int e) {
-    char nm[PATHW];
+    char nm[PATHW], dotnm[PATHW + 4];
     char *av[4];
     char **spawned;
     char *text, *cand;
@@ -5862,14 +5924,19 @@ static int sh_bg(int s, int e) {
     st = sh_statefile(nm, text, ustrlen(text));
     free(text);
     if (st) { sh_restorefd(s0, 0); ufprintf(STDERR, "sh: cannot create %s for the background\n", nm); return 1; }
-    av[1] = nm;
-    spawned = sh_dup_argv(av, 2);
+    // sh -c '. FILE' $0: the job's $0 this shell's, as a fork's would be
+    av[1] = "-c";
+    ustrcpy(dotnm, ". ");
+    ustrcpy(dotnm + 2, nm);
+    av[2] = dotnm;
+    av[3] = sh_zero ? sh_zero : "sh";
+    spawned = sh_dup_argv(av, 4);
     if (!spawned || env_make(e, e)) { sh_restorefd(s0, 0); return 1; }
     pid = SPAWN_NOENT; err = SPAWN_NOENT;
     form = 0;
     while (form < 4 && pid < 0 && err == SPAWN_NOENT) {
         cand = sh_candidate("sh", form);
-        if (cand) { pid = spawn(cand, 2, spawned); if (pid < 0) err = pid; }
+        if (cand) { pid = spawn(cand, 4, spawned); if (pid < 0) err = pid; }
         ++form;
     }
     sh_restorefd(s0, 0);
@@ -6102,8 +6169,8 @@ static int sh_unit(char *text, int n, int kind, int final) {
         if (r < 0) { ufprintf(STDERR, "sh: out of memory\n"); st = 1; }
         else if (r == TK_MORE) st = SH_MORE;
         else if (r == TK_OPEN) {
-            if (u_what) ufprintf(STDERR, "sh: %s: a quote is not closed: not run\n", u_what);
-            else ufprintf(STDERR, "sh: the input ended inside a quote: not run\n");
+            sh_ep();
+            ufprintf(STDERR, "syntax error: unterminated quoted string\n");
             sh_synerr = 1;
             st = 2;
         }
@@ -7012,7 +7079,6 @@ int main(int argc, char **argv) {
         if (sa_k + 2 < argc) { sh_pos = argv + sa_k + 2; sh_npos = argc - sa_k - 2; }
         sh_text(argv[sa_k], "-c");
         i = sh_exittrap(sh_exiting ? sh_status : sh_last);
-        if (njobs) sh_waitall();
         tmp_reap();
         return i;
     }
@@ -7028,7 +7094,7 @@ int main(int argc, char **argv) {
         i = sa_k;
         interactive = sa_i;
         if ((script_fd = uopen(argv[i], O_RD)) < 0) {
-            ufprintf(STDERR, "sh: cannot open %s\n", argv[i]);
+            ufprintf(STDERR, "sh: can't open '%s'\n", argv[i]);
             return 127;
         }
         // the script is the shell's to read, not what it starts: a server
@@ -7066,7 +7132,6 @@ int main(int argc, char **argv) {
     // a script that ends without exit: the last command's status
     if (!sh_exiting && !sh_synerr) sh_status = sh_last;
     sh_status = sh_exittrap(sh_status);
-    if (njobs) sh_waitall();
     tmp_reap();
     if (script_fd != STDIN) uclose(script_fd);
     return sh_status;

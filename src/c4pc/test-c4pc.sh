@@ -277,6 +277,8 @@ bash src/c4pc/test-c4ix-lfs.sh || fail=1
 bash src/c4pc/test-c4ix-ash.sh || fail=1
 # C4IX's sh against ash, case by case (test-c4ix-shcompat.sh): 32 and 64 bits
 bash src/c4pc/test-c4ix-shcompat.sh || fail=1
+# ... and through Busybox's ash tests (test-c4ix-ashtests.sh)
+bash src/c4pc/test-c4ix-ashtests.sh || fail=1
 # c99, cc driven as gcc is, and ar: autoconf's compiler probes held to gcc's
 # answers (test-c4ix-c99.sh): 32 and 64 bits
 bash src/c4pc/test-c4ix-c99.sh || fail=1

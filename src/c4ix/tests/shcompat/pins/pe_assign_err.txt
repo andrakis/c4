@@ -1,5 +1,0 @@
-def def
-sh: v: is-unset
-rc=2
-@@stderr none
-@@rc 0

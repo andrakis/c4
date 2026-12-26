@@ -2,7 +2,8 @@
 # test-hvweb.sh -- hvweb's server and login (plan-hvweb W1, docs/c4pc-hvweb.md,
 # src/c4ix/user/hvweb.c), with test-hvweb.py driving it over HTTP:
 #   test-hvweb.sh host   hvweb built for Linux (make test-hvweb-host:
-#                        .c4pc/hvweb-host), its files under .c4pc/hvweb-host-root
+#                        .c4pc/hvweb-host), its files under .c4pc/hvweb-host-root;
+#                        behind a proxy too (test-hvweb-proxy.py: proxy-only)
 #   test-hvweb.sh view   (make test-hvweb-view) the view (W3) in QEMU: test-hvweb-view.py
 #                        at a text guest b (its pixels, then its cells: W8) and VM 0's
 #                        display, then view.js under node (test-hvweb-view.js) on its
@@ -71,6 +72,9 @@ if [ "${1:-}" = host ]; then
   python3 src/c4pc/test-hvweb-view.py host $B $R $P $R/frames || fail=1
   echo "test-hvweb: the admin API's refusals (no vm here)"
   python3 src/c4pc/test-hvweb-admin.py host $B $R $P || fail=1
+  echo "test-hvweb: behind a proxy (the conf's proxy, proxy-only and allow)"
+  python3 src/c4pc/test-hvweb-proxy.py $B $R $P || fail=1
+  HVWEB_ROOT=$R HVWEB_BIN=$B $B on -p $P > $R/on.out 2>&1
   # the password from standard input, never argv (review 7)
   HVWEB_ROOT=$R HVWEB_BIN=$B $B password WORDWORD > $R/pa.out 2>&1 && bad "hvweb password WORD (argv) taken" || ok "hvweb password WORD (argv, which ps shows): refused"
   echo SHORT7x | HVWEB_ROOT=$R HVWEB_BIN=$B $B password - > $R/pa.out 2>&1 && bad "a password of 7 taken" || ok "a password of 7 characters: refused"

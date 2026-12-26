@@ -4698,6 +4698,13 @@ PHONY += test-c4ix-e2bound
 test-c4ix-ash: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-c4ix-ash.sh
 PHONY += test-c4ix-ash
+# C4IX's sh held to Busybox's ash, case by case (test-c4ix-shcompat.sh,
+# which test-c4pc runs too; src/c4ix/tests/shcompat): each case's stdout,
+# whether it wrote on stderr, and its status; known gaps and intended
+# differences listed there; 32 and 64 bits
+test-c4ix-shcompat: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-c4ix-shcompat.sh
+PHONY += test-c4ix-shcompat
 # c99, cc driven as gcc is, with ar and ld (test-c4ix-c99.sh, which
 # test-c4pc runs too; configure-investigation 3.2): autoconf's compiler
 # probes, run with c99 on C4IX and gcc here, the same lines; 32 and 64 bits

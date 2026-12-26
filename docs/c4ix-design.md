@@ -2343,7 +2343,14 @@ each case's words are printed in brackets by `args`
 an empty word); shlang goes through the language above, a section at a
 time. `make test-ssh` checks the same through an SSH login: `ssh
 root@HOST 'echo "a  b" c'` prints `a  b c`, and a quoted `sshd add` line
-arrives whole.
+arrives whole. `make test-c4ix-shcompat` (2026-12-26, part of test-c4pc)
+holds the shell to Busybox's ash: each case of
+`src/c4ix/tests/shcompat/cases.txt` is run on C4IX by both, at 32 and 64
+bits (c4pc-host with the MMU, three machines at once), and sh's stdout,
+whether it wrote on stderr, and its status must be ash's. `gaps.txt` lists
+what sh does not do yet, each with the step of the shell's plan that
+mends it, and `differ.txt` where sh is meant to answer otherwise (held to
+`pins/`).
 
 ### #! scripts (2026-12-23, kernel 1.1.0)
 

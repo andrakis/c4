@@ -577,13 +577,23 @@ static char *tk_bodies(char *p, int final) {
     return p;
 }
 
+// A command read a line at a time (sh_loop: an if ... fi of 4,000 lines
+// in a configure script) is the last text with one line more, so tk_scan
+// goes on from the last line it started with nothing open (no quote, no
+// here-document waiting for its body), the tokens and words before it kept,
+// rather than from the start: before 2026-12-26 pcre2's configure had
+// 414 MB scanned for its 678 KB. rs_go: go on from rs_* (sh_unit says).
+static int rs_go;
+static int rs_off, rs_tn, rs_wused, rs_hdn;
+
 // usrc into tokens: 0, TK_MORE, TK_OPEN, or -1 (no memory). FINAL: there
 // is no more text to come, so what is open at the end is said to be.
 static int tk_scan(int final) {
     char *p, *e, *w;
     int c, op, l, n, h, wj, wsq, wdq;
-    tn = 0; wused = 0; hdn = 0; npend = 0; sc_more = 0;
-    p = usrc;
+    npend = 0; sc_more = 0;
+    if (rs_go) { p = usrc + rs_off; tn = rs_tn; wused = rs_wused; hdn = rs_hdn; }
+    else { p = usrc; tn = 0; wused = 0; hdn = 0; rs_off = 0; rs_tn = 0; rs_wused = 0; rs_hdn = 0; }
     while (*p) {
         c = *p;
         if (sh_blank(c)) { ++p; continue; }
@@ -593,6 +603,9 @@ static int tk_scan(int final) {
             if (tk_add(TK_OP, OP_NL, p - usrc, p + 1 - usrc, 0) < 0) return 0 - 1;
             ++p;
             if (npend && !(p = tk_bodies(p, final))) return TK_MORE;
+            // a line's start with nothing open: where the next scan of
+            // this text with more after it may go on from
+            if (!npend) { rs_off = p - usrc; rs_tn = tn; rs_wused = wused; rs_hdn = hdn; }
             continue;
         }
         if (sh_opchar(c)) {
@@ -6343,13 +6356,89 @@ static int sh_stack_full() {
     return sh_stack_top - (int)&here > SH_STACK_WORDS * sizeof(int) / 4 * 3;
 }
 
+// The reserved words' nesting over a command's tokens as they come, so
+// that one read a line at a time and still open at its end (an if before
+// its fi, a case before its esac) is not parsed again at every line: the
+// parse checks it only when nothing is open (kt_sp 0). Only where the
+// parser takes a word for a reserved one: a command's first word, not
+// after an assignment or a redirection, not a for's or case's words, not
+// a case's patterns. What it cannot follow (a fi with no if) makes it
+// unsure, and the parse checks every line again, as before. And a
+// safety net: the parse checks whenever the tokens have doubled since it
+// last did, whatever this says.
+enum { KT_MAX = 128, KM_ARG = 0, KM_CMD = 1, KM_NOKW = 2, KM_FNAME = 3, KM_CASEW = 4, KM_CASEIN = 5, KM_PAT = 6 };
+enum { KS_IF = 1, KS_LOOP = 2, KS_CASE = 3, KS_BRACE = 4, KS_PAREN = 5 };
+static int rs_cont;             // sh_loop: this text is the last one's and a line more
+static int rs_ok;               // rs_* and kt_* are for the text sh_unit had last at depth 0
+static char *rs_wpool;          // ... whose words were in this pool
+static int kt_n, kt_sp, kt_mode, kt_redir, kt_unsure, kt_full;
+static int kt_stk[KT_MAX];
+
+static void kt_reset() { kt_n = 0; kt_sp = 0; kt_mode = KM_CMD; kt_redir = 0; kt_unsure = 0; kt_full = 0; }
+static void kt_push(int k) { if (kt_sp >= KT_MAX) kt_unsure = 1; else { kt_stk[kt_sp] = k; ++kt_sp; } }
+static void kt_pop(int k) {
+    if (!kt_sp || kt_stk[kt_sp - 1] != k) { kt_unsure = 1; return; }
+    --kt_sp;
+}
+static void kt_word(char *w) {
+    if (kt_redir) { kt_redir = 0; return; }
+    if (kt_mode == KM_CASEW) { kt_mode = KM_CASEIN; return; }
+    if (kt_mode == KM_CASEIN) { if (ustrcmp(w, "in")) kt_unsure = 1; kt_mode = KM_PAT; return; }
+    if (kt_mode == KM_PAT) { if (!ustrcmp(w, "esac")) { kt_pop(KS_CASE); kt_mode = KM_ARG; } return; }
+    if (kt_mode == KM_FNAME) { kt_mode = KM_CMD; return; }
+    if (kt_mode == KM_NOKW) { if (!sh_assign(w)) kt_mode = KM_ARG; return; }
+    if (kt_mode != KM_CMD) return;
+    if (!ustrcmp(w, "if")) kt_push(KS_IF);
+    else if (!ustrcmp(w, "while") || !ustrcmp(w, "until")) kt_push(KS_LOOP);
+    else if (!ustrcmp(w, "for")) { kt_push(KS_LOOP); kt_mode = KM_ARG; }
+    else if (!ustrcmp(w, "case")) { kt_push(KS_CASE); kt_mode = KM_CASEW; }
+    else if (!ustrcmp(w, "{")) kt_push(KS_BRACE);
+    else if (!ustrcmp(w, "fi")) { kt_pop(KS_IF); kt_mode = KM_ARG; }
+    else if (!ustrcmp(w, "done")) { kt_pop(KS_LOOP); kt_mode = KM_ARG; }
+    else if (!ustrcmp(w, "esac")) { kt_pop(KS_CASE); kt_mode = KM_ARG; }
+    else if (!ustrcmp(w, "}")) { kt_pop(KS_BRACE); kt_mode = KM_ARG; }
+    else if (!ustrcmp(w, "function")) kt_mode = KM_FNAME;
+    else if (!ustrcmp(w, "then") || !ustrcmp(w, "else") || !ustrcmp(w, "elif") || !ustrcmp(w, "do") || !ustrcmp(w, "!")) { }
+    else if (sh_assign(w)) kt_mode = KM_NOKW;
+    else kt_mode = KM_ARG;
+}
+static void kt_op(int v) {
+    if (v >= OP_LESS && v <= OP_CLOBBER) { kt_redir = 1; if (kt_mode == KM_CMD) kt_mode = KM_NOKW; return; }
+    kt_redir = 0;
+    if (kt_mode == KM_CASEW || kt_mode == KM_CASEIN) { if (v != OP_NL) kt_unsure = 1; return; }
+    if (kt_mode == KM_PAT) {
+        if (v == OP_RP) kt_mode = KM_CMD;
+        else if (v != OP_NL && v != OP_LP && v != OP_PIPE) kt_unsure = 1;
+        return;
+    }
+    if (v == OP_DSEMI) { if (kt_sp && kt_stk[kt_sp - 1] == KS_CASE) kt_mode = KM_PAT; else kt_unsure = 1; return; }
+    if (v == OP_LP) { kt_push(KS_PAREN); kt_mode = KM_CMD; return; }
+    if (v == OP_RP) { kt_pop(KS_PAREN); kt_mode = KM_CMD; return; }
+    kt_mode = KM_CMD;
+}
+// tokens kt_n to tn followed: 1 if the command is still open at its end
+static int kt_open() {
+    while (kt_n < tn) {
+        if (tk_t[kt_n] == TK_WORD) kt_word(tk_w[kt_n]);
+        else if (tk_t[kt_n] == TK_OP) kt_op(tk_v[kt_n]);
+        ++kt_n;
+    }
+    if (kt_unsure || !kt_sp) return 0;
+    if (tn >= 2 * kt_full + 64) return 0;
+    return 1;
+}
+
 static int sh_unit(char *text, int n, int kind, int final) {
     int us[US_N];
-    int st, r, i, d, oline, oo;
+    int st, r, i, d, oline, oo, cont;
     if (sh_stack_full()) {
         ufprintf(STDERR, "sh: commands nested too deep for the shell's stack (functions calling functions, eval in eval)\n");
         return 2;
     }
+    // sh_loop's text with a line more, at depth 0, aliases none (an
+    // alias's text would change what the tokens are): go on from before
+    cont = rs_cont && !u_depth && kind == U_PROG && rs_ok && !al_n;
+    rs_cont = 0;
     oline = u_line;
     oo = cur_o;
     u_line = u_nextline > 0 ? u_nextline : u_nextline < 0 ? 0 : (u_depth ? sh_curline() : 1);
@@ -6386,9 +6475,17 @@ static int sh_unit(char *text, int n, int kind, int final) {
         ulen = n;
         hd_o = hd_blk; hd_n = hd_blk + HD_MAX; hd_q = hd_blk + 2 * HD_MAX; hd_dash = hd_blk + 3 * HD_MAX;
         hd_d = (char **)(hd_blk + 4 * HD_MAX); hd_pend = hd_blk + 5 * HD_MAX;
+        // the words' pool moved (grown): its words scanned again, the whole text
+        if (!cont || wpool != rs_wpool || rs_off > n) cont = 0;
+        if (!cont && !d) kt_reset();
+        rs_go = cont;
         r = tk_scan(final);
+        rs_go = 0;
+        if (!d) { rs_ok = r >= 0; rs_wpool = wpool; }
         if (r < 0) { ufprintf(STDERR, "sh: out of memory\n"); st = 1; }
         else if (r == TK_MORE) st = SH_MORE;
+        // still open at its end (an if without its fi yet): not parsed again
+        else if (!d && kind == U_PROG && !final && rs_ok && !al_n && kt_open()) st = SH_MORE;
         else if (r == TK_OPEN) {
             sh_ep();
             ufprintf(STDERR, "syntax error: unterminated quoted string\n");
@@ -6397,6 +6494,7 @@ static int sh_unit(char *text, int n, int kind, int final) {
         }
         else {
             perr = 0; pinc = 0; p_want = 0; tp = 0;
+            if (!d) kt_full = tn;
             if (kind == U_PROG) p_program(0);
             else { p_command(0); p_nl(); if (!perr && tp < tn) p_fail(); }
             if (perr && pinc && !final) st = SH_MORE;
@@ -7189,7 +7287,9 @@ static void sh_loop() {
             ++lines;
             sh_synerr = 0;
             u_nextline = first;
+            rs_cont = n0 > 0;
             st = sh_unit(rb, n, U_PROG, 0);
+            rs_cont = 0;
             if (st != SH_MORE) { n = 0; break; }
             if (interactive) {
                 if (ps2_user && ps_expand("PS2") == 0) uprintf(inline_prompt ? "%s" : "%s\n", pr_text);

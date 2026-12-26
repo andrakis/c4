@@ -18,14 +18,29 @@ body {
 }
 #brand { color: var(--pink); font-weight: bold; letter-spacing: 1px; margin-right: 8px; }
 #bar label { color: var(--dim); display: flex; gap: 6px; align-items: center; }
-#bar select, #bar input, .tools input, .tools select, .tools button, .pane-head button {
+#bar select, #bar input, #bar button, .tools input, .tools select, .tools button, .pane-head button {
   background: var(--chip); color: var(--text); border: 1px solid var(--edge);
   border-radius: 4px; padding: 4px 8px; font: inherit; min-width: 0;
 }
-#images { max-width: 28em; }
+#images { max-width: 28em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.pick { position: relative; color: var(--dim); display: flex; gap: 6px; align-items: center; }
+.pickpanel {
+  position: absolute; top: calc(100% + 4px); left: 0; z-index: 10; width: 30em; max-height: 70vh;
+  display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--edge);
+  border-radius: 6px; padding: 6px; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5);
+}
+.pickpanel[hidden] { display: none; }
+.pickpanel input { margin-bottom: 6px; }
+.picktree { overflow-y: auto; color: var(--text); }
+.picktree .tdir, .picktree .timg { padding: 2px 4px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-radius: 3px; }
+.picktree .tdir { color: var(--cyan); }
+.picktree .tdir .tw { display: inline-block; width: 1.1em; color: var(--dim); }
+.picktree .tdir .m { color: var(--dim); }
+.picktree .tdir:hover, .picktree .timg:hover, .picktree .timg.hi { background: var(--chip); }
+.picktree .timg.sel { color: var(--pink); font-weight: bold; }
 #goto { width: 24em; }
 #bar input:focus, .tools input:focus { outline: none; border-color: var(--cyan); }
-#bar select:hover, .tools button:hover, .pane-head button:hover { border-color: var(--cyan); color: var(--cyan); cursor: pointer; }
+#bar select:hover, #bar button:hover, .tools button:hover, .pane-head button:hover { border-color: var(--cyan); color: var(--cyan); cursor: pointer; }
 .pane-head button:disabled { opacity: 0.4; cursor: default; }
 #status { margin-left: auto; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #status.err { color: var(--pink); }

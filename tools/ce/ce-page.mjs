@@ -1,8 +1,10 @@
 // ce-page.mjs - the code engine's page (src/c4ix/ce/www) checked in Node,
 // for test-ce-lisp (docs/codeengine.md, M1.6): its HTML from answers shaped
 // as cedb's, with every kind of operand, a listing in pages, source, and
-// references; and that ce.js uses only what ce-lib.js exports and the
-// elements index.html has. A look in a browser is by hand.
+// references; the image picker's tree of a build's folders, and the picker
+// itself on elements of a stand-in (clicks, a filter typed, its keys); and
+// that ce.js uses only what ce-lib.js exports and the elements index.html
+// has. A look in a browser is by hand.
 //
 //   node tools/ce/ce-page.mjs [--label L]
 
@@ -103,6 +105,71 @@ check(/used by \(2\)/.test(uh) && uh.includes('function 7') && uh.includes('0x82
 const h = L.makeHash({ b: 2, i: 3, f: 40, at: 7 });
 check(h === '#b=2&i=3&f=40&at=7' && JSON.stringify(L.parseHash(h)) === JSON.stringify({ b: 2, i: 3, f: 40, at: 7, g: undefined }), 'the hash, both ways');
 check(L.parseHash('#f=abc&g=5').f === undefined && L.parseHash('#f=abc&g=5').g === 5, 'a hash\'s number that is not one ignored');
+
+// the image picker: the tree of a build's folders (ce-stage.mjs's layout), its HTML
+const ims = [
+  { id: 0, path: 'games/duke3d/c4ix-duke3d.c4r', bits: 32, funcs: 900 }, { id: 1, path: 'games/duke3d/duke3d.c4r', bits: 32, funcs: 880 },
+  { id: 2, path: 'games/bsdgames/c4ix-bsdgames-pig.c4r', bits: 32, funcs: 20 }, { id: 3, path: 'src/c4ix/c4ix-sh.c4r', bits: 32, funcs: 300 },
+  { id: 4, path: 'lib/c4ix-libc.c4s', bits: 32, funcs: 400 }, { id: 5, path: 'flat.c4r', bits: 64, funcs: 3 },
+  { id: 6, path: 'games/<x>&/a"b.c4r', bits: 32, funcs: 1 },
+];
+const tree = L.imageTree(ims);
+check(tree.n === 7 && tree.dirs.get('games').n === 4 && tree.dirs.get('games').dirs.get('duke3d').n === 2 && tree.files.length === 1, 'the tree: folders counted, a flat path at the top');
+const dirs = h => [...h.matchAll(/data-dir="([^"]*)"/g)].map(m => m[1]);
+const shut = L.treeHtml(tree, {}).html;
+check(dirs(shut).join() === 'games,lib,src' && shut.includes('data-img="5"') && !/data-img="[0-4]"/.test(shut), 'shut: the top folders (sorted) and the flat image, nothing inside them');
+check(/data-dir="games"[^>]*>.*?games\/ <span class="m">4<\/span>/.test(shut), "a folder's count of images");
+const g = L.treeHtml(tree, { open: new Set(['games']) }).html;
+check(dirs(g).join() === 'games,games/&lt;x&gt;&amp;,games/bsdgames,games/duke3d,lib,src' && !/data-img="[0-26]"/.test(g), 'games opened: its folders (a name escaped), their images still shut');
+const d = L.treeHtml(tree, { open: new Set(['games', 'games/duke3d']), sel: 1, hi: 0 });
+check(d.html.indexOf('data-img="0"') < d.html.indexOf('data-img="1"') && /class="timg sel" data-img="1"/.test(d.html) && /class="timg hi" data-img="0"/.test(d.html),
+  'an open folder: its images by name, the chosen one and the one the keys are on marked');
+check(d.shown.join() === '0,1,5', 'the images shown, in order');
+const f = L.treeHtml(tree, { q: 'DUKE' });
+check(f.shown.join() === '0,1' && dirs(f.html).join() === 'games,games/duke3d', 'a filter: its matches (any case), their folders opened, the rest left out');
+check(L.imageMatch('sw.c4r')({ path: 'games/x/SW.C4R' }) && L.imageMatch('Doom C4R')({ path: 'games/doom/c4ix-doom.c4r' }), 'a filter matches a path of any case');
+check(L.treeHtml(tree, { q: 'c4ix duke' }).shown.join() === '0' && L.treeHtml(tree, { q: 'zzz' }).html.includes('none'), "a filter's words each in the path; none: said");
+check(L.treeHtml(tree, { q: 'a"b' }).html.includes('a&quot;b.c4r') && !L.treeHtml(tree, { q: 'x' }).html.includes('<x>'), 'names escaped');
+check(L.dirsOf('games/duke3d/x.c4r').join() === 'games,games/duke3d' && !L.dirsOf('flat.c4r').length, 'the folders a path is in');
+
+// the picker on elements of a stand-in (no browser): a click's target
+// answers closest() as the tree's HTML would
+const elem = () => ({ textContent: '', title: '', innerHTML: '', hidden: true, value: '', on: {},
+  addEventListener(t, fn) { (this.on[t] = this.on[t] || []).push(fn); }, fire(t, ev = {}) { for (const fn of this.on[t] || []) fn(ev); } });
+const pe = { button: elem(), panel: elem(), q: elem(), tree: elem(), count: elem() };
+const picked = [];
+const pk = L.imagePicker(pe, id => picked.push(id));
+const hit = (attr, v) => ({ target: { closest: sel => (sel === `[data-${attr}]` ? { dataset: { [attr]: String(v) } } : null) } });
+pk.set(ims);
+check(pe.button.textContent === 'no image' && pe.panel.hidden, 'set: no image chosen yet, the panel shut');
+pk.select(1);
+check(pe.button.textContent === 'games/duke3d/duke3d.c4r' && pk.state.open.has('games') && pk.state.open.has('games/duke3d'), "select: the button says the image, its folders opened");
+pe.button.fire('click');
+check(!pe.panel.hidden && /class="timg sel hi" data-img="1"/.test(pe.tree.innerHTML) && pe.count.textContent === '3 shown of 7 images',
+  'the button: the panel open, the chosen image shown and the keys on it');
+pe.tree.fire('click', hit('dir', 'lib'));
+check(pe.tree.innerHTML.includes('data-img="4"') && pk.state.open.has('lib'), 'a folder clicked: opened');
+pe.tree.fire('click', hit('dir', 'lib'));
+check(!pe.tree.innerHTML.includes('data-img="4"'), '... and clicked again: shut');
+pe.tree.fire('click', hit('img', 1));
+check(!picked.length && pe.panel.hidden, 'the chosen image clicked again: nothing asked, the panel shut');
+pe.button.fire('click');
+pe.q.value = 'pig'; pe.q.fire('input');
+check(pe.tree.innerHTML.includes('data-img="2"') && pk.state.shown.join() === '2' && pe.count.textContent === '1 shown of 7 images', 'typed: the matches only');
+pe.q.fire('keydown', { key: 'Enter' });
+check(picked.join() === '2' && pe.panel.hidden, 'Enter: the first match picked, the panel shut');
+pe.button.fire('click');
+pe.q.value = 'duke'; pe.q.fire('input');
+pe.q.fire('keydown', { key: 'ArrowDown' }); pe.q.fire('keydown', { key: 'ArrowDown' });
+check(pk.state.hi === 1 && /class="timg sel hi" data-img="1"/.test(pe.tree.innerHTML), 'Down twice: on the second match');
+pe.q.fire('keydown', { key: 'ArrowUp' }); pe.q.fire('keydown', { key: 'ArrowUp' });
+check(pk.state.hi === 1, 'Up past the first: round to the last');
+pe.q.fire('keydown', { key: 'ArrowUp' }); pe.q.fire('keydown', { key: 'Enter' });
+check(picked.join() === '2,0', 'Enter on it: that one picked');
+pe.button.fire('click'); pe.q.fire('keydown', { key: 'Escape' });
+check(pe.panel.hidden && picked.length === 2, 'Escape: shut, nothing picked');
+pe.q.value = ''; pk.set(ims.slice(0, 2));
+check(pe.button.textContent === 'no image' && !pk.state.open.size && pe.count.textContent === '0 shown of 2 images', "another build's images: the tree again, its folders shut");
 
 // ce.js against ce-lib.js and index.html
 const js = readFileSync(join(WWW, 'ce.js'), 'utf8'), html = readFileSync(join(WWW, 'index.html'), 'utf8');

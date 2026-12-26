@@ -275,7 +275,8 @@ struct xmap { u32 n, sectors; u32 *e;                 /* e: 4 words an extent */
   u32 gen;                                            /* C_DISK's: a helper of another image's is told no */
   u32 tspb; struct sppunch *pq; int npq;              /* discards (above): VM 0's sectors a block, the punches */
   unsigned long long trimmed;                         /* sectors cut out of the map by discards */
-  u32 ndisc, nfreed, nzeroed; };                      /* discards, held pieces they freed, and zeroed part of */
+  u32 ndisc, nfreed, nzeroed;                         /* discards, held pieces they freed, and zeroed part of */
+  volatile i64 asked_at; };                           /* when VM 0's helper last asked (C_ALLOC_ASK, C_PUNCH_ASK): it polls every 10 ms */
 static struct xmap *sp_map(int id);
 static struct xmap *xmap_new(u32 table, u32 n, u32 sectors) {
   if (n > (1u << 20) || (!n && !sectors)) return 0;   /* none: a sparse image not yet written */
@@ -1460,6 +1461,7 @@ static i32 sp_call(i32 c, i32 *a) {
    * 0 none, -2 another disk's helper */
   if (c == C_PUNCH_ASK) {
     if (a[1] && (u32)a[1] != x->gen) return -2;
+    x->asked_at = plat_now_ms();
     if (!x->npq) return 0;
     word t[2];
     int r = 0;
@@ -1488,6 +1490,7 @@ static i32 sp_call(i32 c, i32 *a) {
   /* the next MB it wants made: its number, or -1 */
   if (c == C_ALLOC_ASK) {
     if (a[1] && (u32)a[1] != x->gen) return -2;   /* another disk's helper: this is not its image */
+    x->asked_at = plat_now_ms();
     if (!x->held) return -1;                      /* nothing held: no lock taken */
     dev_blk_hold(1);
     int r = -1;
@@ -2463,7 +2466,8 @@ static void sp_tell(int id, vm *v, struct xmap *x) {
   hv_out(" (want "); outn(st[SP_WANT]); hv_out(" asked "); outn(st[SP_ASKED]); hv_out(" full "); outn(st[SP_FULL]);
   hv_out(") all "); outn(sp_all); hv_out("; punches "); outn(x->npq); hv_out(" (queued "); outn(pq[PQ_QUEUED]);
   hv_out(" asked "); outn(pq[PQ_ASKED]); hv_out("); discards "); outn(x->ndisc); hv_out(", pieces freed "); outn(x->nfreed);
-  hv_out(", zeroed "); outn(x->nzeroed); hv_out(", trimmed "); outn((i64)x->trimmed); hv_out(" sectors\n");
+  hv_out(", zeroed "); outn(x->nzeroed); hv_out(", trimmed "); outn((i64)x->trimmed); hv_out(" sectors; its helper last asked ");
+  if (x->asked_at) { outn((now - x->asked_at) / 1000); hv_out(" s ago\n"); } else hv_out("never\n");
   for (int k = 0, said = 0; k < SP_HARD && said < 4; k++)
     if (x->pend[k].st != SP_FREE) {
       hv_out("c4pc: hv:   piece "); outn(x->pend[k].mb); hv_out(" st "); outn(x->pend[k].st);

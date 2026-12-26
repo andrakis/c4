@@ -514,9 +514,12 @@ alone:
   picker shows each build's label, word and whether it has games
   (build.txt's `label` and `games`). The image picker is a tree of the
   build's folders, as `tools/ce/ce-stage.mjs` lays them out (games/duke3d,
-  ports/vim, src/c4ix, lib, ...). Its folders open and shut, and its
-  filter keeps the images whose paths have each of its words. Up, Down and
-  Enter pick one, and Escape shuts it. A build with no folders is one
+  ports/vim, src/c4ix, lib, ...). A folder clicked opens or shuts and
+  the picker stays open; only an image clicked, or a click outside it,
+  shuts it. Its filter keeps the images whose paths have each of its
+  words. Up and Down move along the rows; Enter or Space on a folder opens
+  or shuts it (Right opens, Left shuts), Enter on an image picks it and
+  shuts the picker, and Escape shuts it. A build with no folders is one
   list;
 - **the image's functions** (all of them, 500 a request, then filtered and
   sorted in the page), **its source files**, and **a search** of the

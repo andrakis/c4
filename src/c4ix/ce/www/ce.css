@@ -36,7 +36,7 @@ body {
 .picktree .tdir { color: var(--cyan); }
 .picktree .tdir .tw { display: inline-block; width: 1.1em; color: var(--dim); }
 .picktree .tdir .m { color: var(--dim); }
-.picktree .tdir:hover, .picktree .timg:hover, .picktree .timg.hi { background: var(--chip); }
+.picktree .tdir:hover, .picktree .timg:hover, .picktree .tdir.hi, .picktree .timg.hi { background: var(--chip); }
 .picktree .timg.sel { color: var(--pink); font-weight: bold; }
 #goto { width: 24em; }
 #bar input:focus, .tools input:focus { outline: none; border-color: var(--cyan); }

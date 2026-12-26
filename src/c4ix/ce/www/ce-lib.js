@@ -226,10 +226,13 @@ export function imageMatch(q) {
 export const dirsOf = path => { const p = path.split('/'); return p.slice(0, -1).map((_, k) => p.slice(0, k + 1).join('/')); };
 // the tree's HTML: folders first, then images, each by name. A folder shows
 // what it holds when open (o.open, a Set of paths), or when there is a
-// filter (o.q: every folder with a match, opened); o.sel the image chosen,
-// o.hi the one the keys are on. { html, shown: the images' ids in order }
+// filter (o.q: every folder with a match, opened, but for those in
+// o.closed, a Set of paths shut by hand); o.sel the image chosen, o.hi the
+// row the keys are on (an image's id, a number, or a folder's path, a
+// string). { html, shown: the images' ids in order, rows: every row's key
+// (the ids and paths) in order }
 export function treeHtml(tree, o = {}) {
-  const keep = o.q ? imageMatch(o.q) : null, open = o.open || new Set(), shown = [];
+  const keep = o.q ? imageMatch(o.q) : null, open = o.open || new Set(), closed = o.closed || new Set(), shown = [], rows = [];
   const cmp = (x, y) => (x.name < y.name ? -1 : x.name > y.name ? 1 : 0);
   const count = d => (keep ? [...d.dirs.values()].reduce((s, x) => s + count(x), 0) + d.files.filter(f => keep(f.im)).length : d.n);
   const walk = (d, depth) => {
@@ -237,14 +240,16 @@ export function treeHtml(tree, o = {}) {
     for (const x of [...d.dirs.values()].sort(cmp)) {
       const n = count(x);
       if (!n) continue;
-      const op = !!keep || open.has(x.path);
-      h += `<div class="tdir${op ? ' open' : ''}" data-dir="${esc(x.path)}" style="padding-left:${depth + 0.2}em" title="${esc(x.path)}/: ${n} image${n === 1 ? '' : 's'}">` +
+      const op = keep ? !closed.has(x.path) : open.has(x.path);
+      rows.push(x.path);
+      h += `<div class="tdir${op ? ' open' : ''}${x.path === o.hi ? ' hi' : ''}" data-dir="${esc(x.path)}" style="padding-left:${depth + 0.2}em" title="${esc(x.path)}/: ${n} image${n === 1 ? '' : 's'}">` +
            `<span class="tw">${op ? '&#9662;' : '&#9656;'}</span>${esc(x.name)}/ <span class="m">${n}</span></div>`;
       if (op) h += walk(x, depth + 1);
     }
     for (const f of [...d.files].sort(cmp)) {
       if (keep && !keep(f.im)) continue;
       shown.push(f.im.id);
+      rows.push(f.im.id);
       const im = f.im;
       h += `<div class="timg${im.id === o.sel ? ' sel' : ''}${im.id === o.hi ? ' hi' : ''}" data-img="${im.id}" style="padding-left:${depth + 1.2}em" ` +
            `title="${esc(im.path)}: ${im.bits}-bit, ${im.funcs} functions">${esc(f.name)}</div>`;
@@ -252,20 +257,24 @@ export function treeHtml(tree, o = {}) {
     return h;
   };
   const html = walk(tree, 0);
-  return { html: html || '<p class="note">none</p>', shown };
+  return { html: html || '<p class="note">none</p>', shown, rows };
 }
-// The picker on its elements (el: button, panel, q the filter, tree,
-// count): the button shows the image chosen and opens the panel; a folder
-// clicked opens or shuts; an image clicked is picked (onPick(id), not for
-// the one already chosen); the filter shows the matches; Up and Down move
-// along them, Enter picks (the first, if none is on), Escape shuts. Its
+// The picker on its elements (el: root, the whole picker; button, panel,
+// q the filter, tree, count; doc, the document): the button shows the
+// image chosen and opens the panel; a folder clicked opens or shuts, and
+// the panel stays open; an image clicked is picked (onPick(id), not for
+// the one already chosen) and the panel shut; a click anywhere outside
+// root shuts it. The filter shows the matches. Its keys: Up and Down move
+// along the rows, folders and images; Enter on a folder, or Space, opens
+// or shuts it, Right opens it and Left shuts it; Enter on an image picks
+// it (the first image, if the keys are on no row); Escape shuts. Its
 // elements need textContent, title, innerHTML, hidden, value and
 // addEventListener, and a click's target closest(selector).
 export function imagePicker(el, onPick) {
-  const P = { images: [], tree: imageTree([]), sel: null, hi: null, open: new Set(), shown: [] };
+  const P = { images: [], tree: imageTree([]), sel: null, hi: null, open: new Set(), closed: new Set(), shown: [], rows: [] };
   const render = () => {
-    const r = treeHtml(P.tree, { sel: P.sel, hi: P.hi, q: el.q.value.trim(), open: P.open });
-    P.shown = r.shown;
+    const r = treeHtml(P.tree, { sel: P.sel, hi: P.hi, q: el.q.value.trim(), open: P.open, closed: P.closed });
+    P.shown = r.shown; P.rows = r.rows;
     el.tree.innerHTML = r.html;
     el.count.textContent = `${r.shown.length} shown of ${P.images.length} images`;
   };
@@ -277,18 +286,32 @@ export function imagePicker(el, onPick) {
   const shut = () => { el.panel.hidden = true; };
   const show = () => { el.panel.hidden = false; P.hi = P.sel; render(); if (el.q.focus) el.q.focus(); };
   const pick = id => { shut(); if (id !== P.sel) onPick(id); };
+  // a folder's state: open (shown with what it holds) or not; under a
+  // filter every folder with a match is open but those shut by hand
+  const isOpen = p => (el.q.value.trim() ? !P.closed.has(p) : P.open.has(p));
+  const setOpen = (p, on) => {
+    const s = el.q.value.trim() ? P.closed : P.open, add = el.q.value.trim() ? !on : on;
+    if (add) s.add(p); else s.delete(p);
+  };
   el.button.addEventListener('click', () => (el.panel.hidden ? show() : shut()));
-  el.q.addEventListener('input', () => { P.hi = null; render(); });
+  el.q.addEventListener('input', () => { P.hi = null; P.closed = new Set(); render(); });
   el.q.addEventListener('keydown', e => {
     const stop = () => { if (e.preventDefault) e.preventDefault(); };
+    const on = P.rows.includes(P.hi) ? P.hi : null, dir = typeof on === 'string';
     if (e.key === 'Escape') { shut(); stop(); return; }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      const n = P.shown.length, k = P.shown.indexOf(P.hi);
-      if (n) P.hi = P.shown[e.key === 'ArrowDown' ? (k + 1) % n : (k <= 0 ? n - 1 : k - 1)];
+      const n = P.rows.length, k = P.rows.indexOf(P.hi);
+      if (n) P.hi = P.rows[e.key === 'ArrowDown' ? (k + 1) % n : (k <= 0 ? n - 1 : k - 1)];
       render(); stop(); return;
     }
+    // Space types a space in the filter unless the keys are on a folder;
+    // Right and Left move in it unless they are on a folder to open or shut
+    if (dir && (e.key === 'Enter' || e.key === ' ')) { setOpen(on, !isOpen(on)); render(); stop(); return; }
+    if (dir && (e.key === 'ArrowRight' || e.key === 'ArrowLeft') && isOpen(on) !== (e.key === 'ArrowRight')) {
+      setOpen(on, e.key === 'ArrowRight'); render(); stop(); return;
+    }
     if (e.key === 'Enter') {
-      const id = P.shown.includes(P.hi) ? P.hi : P.shown[0];
+      const id = on !== null ? on : P.shown[0];
       if (id !== undefined) pick(id);
       stop();
     }
@@ -297,11 +320,23 @@ export function imagePicker(el, onPick) {
     const i = e.target.closest('[data-img]');
     if (i) { pick(+i.dataset.img); return; }
     const d = e.target.closest('[data-dir]');
-    if (d) { const p = d.dataset.dir; if (P.open.has(p)) P.open.delete(p); else P.open.add(p); render(); }
+    if (d) {
+      const p = d.dataset.dir;
+      setOpen(p, !isOpen(p)); P.hi = p; render();
+      if (el.q.focus) el.q.focus();               // the keys go on from the folder
+    }
   });
+  // a click outside the picker shuts it. Inside is told by a listener on
+  // root as the click comes down (capture), before the tree's own above
+  // makes its rows again: a folder's row clicked is no longer in the page
+  // by the time the click comes up to the document, so root.contains()
+  // of its target, asked there, says no and would shut the panel
+  let inside = null;
+  if (el.root) el.root.addEventListener('click', e => { inside = e; }, true);
+  if (el.doc) el.doc.addEventListener('click', e => { if (e !== inside) shut(); inside = null; });
   return {
     // a build's images: the tree made again, the folders shut
-    set(images) { P.images = images; P.tree = imageTree(images); P.open = new Set(); P.sel = null; label(); render(); },
+    set(images) { P.images = images; P.tree = imageTree(images); P.open = new Set(); P.closed = new Set(); P.sel = null; P.hi = null; label(); render(); },
     // the image chosen (loadImage's, or the address's): its folders opened
     select(id) {
       P.sel = id;

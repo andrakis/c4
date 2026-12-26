@@ -41,9 +41,8 @@ const fail = e => status(e.message || String(e), true);
 // ---------------------------------------------------------------- builds and images
 
 // the image picker in the bar (ce-lib.js imagePicker): a tree of the build's folders
-const picker = L.imagePicker({ button: $('images'), panel: $('imgpanel'), q: $('imgq'), tree: $('imgtree'), count: $('imgcount') },
+const picker = L.imagePicker({ root: $('imgpick'), doc: document, button: $('images'), panel: $('imgpanel'), q: $('imgq'), tree: $('imgtree'), count: $('imgcount') },
   id => loadImage(id).then(() => go({ f: firstFunc().id })).catch(fail));
-document.addEventListener('click', e => { if (!$('imgpick').contains(e.target)) picker.shut(); });
 
 async function loadBuilds(want) {
   const a = await api('builds');

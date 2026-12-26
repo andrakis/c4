@@ -229,6 +229,7 @@ test-c4ix-apidispatch full  needs=net,python,e2fsprogs,qemu with=ports   httpd's
 test-codeengine      full   needs=net,python,e2fsprogs,qemu with=ports   the code engine whole: ce on, ce import of a second build, the page, the API through httpd for both, ce off (docs/codeengine.md)
 test-c4pc-ce         full   needs=kvm,python,e2fsprogs with=ports   the code engine on the hypervisor: two 64-bit guests installed, db and web, through vm forward, started again (docs/codeengine.md)
 test-ce-hostnet      full   needs=net,python,e2fsprogs,qemu with=ports   the code engine on two machines: cedb on db, the page and ceapi on web, db stopped and started (docs/codeengine.md)
+test-ce-remote       full   ce-remote-check, a deployment's check from this host, against ce-serve.mjs here: OK, and what it must catch (docs/codeengine.md, "Deploying")
 test-pi              hand   the cross compiler for the Pi (docs/c4ix-pi.md)
 
 # ---- c4pc and its hypervisor in QEMU ----

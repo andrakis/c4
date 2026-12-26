@@ -4658,6 +4658,14 @@ PHONY += test-c4ix-apidispatch
 test-codeengine: c4pc-host64w .c4pc/disk64.tar
 	bash tools/ce/test-codeengine.sh
 PHONY += test-codeengine
+# R1 (plan-cedist): tools/ce/ce-remote-check.mjs, which checks a running
+# code engine from this host (docs/codeengine.md, "Deploying"), against
+# tools/ce/ce-serve.mjs here over a store of the 64-bit disk's programs:
+# OK as a folder and as a tar; another store's builds, a page file not the
+# tree's and nothing at the address each FAILED
+test-ce-remote: c4sp .c4pc/disk64.tar
+	bash tools/ce/test-ce-remote.sh
+PHONY += test-ce-remote
 # SSH into the hypervisor's machines (docs/c4ix-ssh.md, S4): VM 0 and two
 # guests, one inside (NAT, through vm forward) and one bridged (its own
 # lease), in QEMU with KVM under c4pc.elf and c4pc64.elf; vm ssh NAME

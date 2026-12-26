@@ -4109,9 +4109,15 @@ static int sig_num(char *s) {
 // $(...) the traps start unset, ignored ones staying ignored, their EXIT
 // trap runs at their end, and the outer ones come back (tr_enter,
 // tr_leave), as a forked subshell's would. A program the shell starts has
-// every signal at its default: C4IX's kernel keeps no "ignored" across
-// spawn (plan-shell.md section 4).
+// every caught signal at its default, and an ignored one ignored: '' is the
+// kernel's mark too (SYS_SIGIGN), which spawn and execve keep, as POSIX
+// has it, so trap '' INT; prog leaves prog alone at a Ctrl-C. A signal
+// ignored when a non-interactive shell started cannot be trapped or put
+// back there (POSIX): as ash does, trap keeps the action, and lists it,
+// but the signal stays ignored and the action never runs.
 static char *tr_act[TR_N];     // the action; 0 none; "" ignored
+static int tr_entry[TR_N];     // ignored at entry: 0 not asked, 1 yes, 2 no
+static int tr_changed[TR_N];   // set by this shell (or the one it was forked from)
 static int tr_pend[TR_N];
 static int tr_any;             // a tr_pend is set
 static int tr_running;
@@ -4125,9 +4131,18 @@ static void tr_on_ign(int type, int sig, int mode, int a, int *bp, int *sp, int 
 
 static void tr_install(int s) {
     if (s < 1 || s >= TR_SIGS) return;
+    tr_changed[s] = 1;
     if (!tr_act[s]) __c4_signal(s, (s == 2 && interactive) ? (int *)&sh_on_int : (int *)0);
-    else if (!tr_act[s][0]) __c4_signal(s, (int *)&tr_on_ign);
+    else if (!tr_act[s][0]) { __c4_signal(s, (int *)&tr_on_ign); usigign(s, 1); }
     else __c4_signal(s, (int *)&tr_on_sig);
+}
+
+// S ignored when this non-interactive shell started: asked of the kernel
+// once, before the shell changed S itself
+static int tr_ignored_at_entry(int s) {
+    if (interactive || s < 1 || s >= TR_SIGS || tr_changed[s]) return 0;
+    if (!tr_entry[s]) tr_entry[s] = usigign(s, 0 - 1) == 1 ? 1 : 2;
+    return tr_entry[s] == 1;
 }
 
 // trap K's action run, $? kept as it was (unless it ends the shell)
@@ -4238,7 +4253,7 @@ static int bi_trap(char **argv, int argc) {
         else {
             if (tr_act[s]) free(tr_act[s]);
             tr_act[s] = !ustrcmp(act, "-") ? 0 : sh_dup(act, ustrlen(act));
-            tr_install(s);
+            if (!tr_ignored_at_entry(s)) tr_install(s);
         }
         ++k;
     }

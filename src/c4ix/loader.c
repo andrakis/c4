@@ -1406,6 +1406,8 @@ struct task *task_spawn_priv(char *path, int argc, int argv, int privs) {
     }
     // the CPUs it may run on are its parent's (pin)
     if (sched_cur && !sched_cur->cpuidle) { t->cpumask = (sched_cur->tflags & TF_PINSOFT) ? 0 : sched_cur->cpumask; TF_PUT(t, TF_PINNED, t->cpumask); sched_setnice(t, sched_cur->nice); }
+    // ... and so are the signals it ignores (SYS_SIGIGN), a user's to a user's
+    if (sched_cur && !sched_cur->cpuidle && privs == PRIV_USER && sched_cur->privs == PRIV_USER) ck_sig_inherit(t, sched_cur);
     sched_unlock();
     c4ix_dbg_loaded(t);
     if (con_is_booting())

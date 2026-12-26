@@ -45,6 +45,10 @@ ncase=$(echo $names | wc -w)
 # The driver, run by ash: each case under sh, then ash, its stdout and
 # stderr apart. One watchdog for the machine (the image's own sh, which
 # has kill): a case still running after 30 s is killed, and says so.
+# Each case runs in the foreground, an sh that notes its id and execs it:
+# a background one would start with SIGINT and SIGQUIT ignored (POSIX's
+# & without job control, which ash does), and C4IX keeps an ignored
+# signal across spawn and exec, so no case could trap them.
 cat > $W/d.sh << 'EOF'
 B=/usr/busybox/mmu/bin
 export PATH=/mnt/a/bin:/bin:/usr/bin:$B:/usr/busybox/bin
@@ -56,10 +60,7 @@ for f in *.sh; do
   for s in sh ash; do
     rm -f /tmp/shc_to
     echo "@@ $n $s"
-    SH_T=$s $s $f < /dev/null > /tmp/o 2> /tmp/e &
-    p=$!
-    echo $p > /tmp/shc_pid
-    wait $p
+    SH_T=$s /bin/sh -c 'echo $$ > /tmp/shc_pid; exec "$0" "$1"' $s $f < /dev/null > /tmp/o 2> /tmp/e
     rc=$?
     cat /tmp/o
     echo "@@stderr"

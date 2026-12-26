@@ -2272,9 +2272,13 @@ ash's:
   done, with `$?` as it was. In `( ... )` and `$(...)` the traps start
   unset (ignored ones stay so), their own EXIT trap runs at their end, and
   the outer ones come back. KILL and STOP cannot be caught. A program the
-  shell starts has every signal at its default: the kernel keeps no
-  "ignored" across spawn, so `trap '' INT; prog` does not make prog ignore
-  INT.
+  shell starts has every caught signal at its default and an ignored one
+  ignored: `''` is the kernel's mark too (`SYS_SIGIGN`, below), which
+  spawn, fork and execve keep, so `trap '' INT; prog` leaves prog alone at
+  a Ctrl-C or a `kill -INT`. A signal ignored when a non-interactive shell
+  started (`cmd &` from a shell without job control ignores INT and QUIT,
+  as POSIX has it) cannot be trapped there: as ash does, `trap` keeps the
+  action and lists it, and the signal stays ignored.
 - `printf FORMAT [ARG...]`: `%s %b %c %d %i %u %o %x %X %%`, the flags `- +
   space # 0`, width and precision (or `*`), the format used again while
   arguments are left, a missing one "" or 0; a number may be decimal, `0x`

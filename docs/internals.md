@@ -1799,6 +1799,24 @@ the parent's memory at its addresses under the MMU and is ENOSYS without
 it. `SYS_VFORK` and `SYS_FORK` are served in `sched_trap` itself, because
 they need the trap's frame pointer.
 
+**A signal ignored** (2026-12-26, plan-shell). `SYS_SIGIGN` (sig, 1 / 0 /
+-1 to ask) marks a signal ignored in the task's signal table, in the
+word C4KE's shape keeps for "blocked", which C4IX's kernel never used
+(libc blocks). `ck_kill` drops an ignored signal as it is sent (SIGKILL
+excepted), and `ck_has_handler` counts the mark, so a Ctrl-C goes
+through `ck_kill` too rather than cancelling the task. The mark stays
+across fork (the table is copied), spawn (`ck_sig_inherit` from
+`task_spawn_priv`, a user task's to a user task's) and execve
+(`ck_exec_reset` keeps it, the handlers go), as POSIX has SIG_IGN, all
+but SIGCHLD's, which goes with `TF_NOCLDWAIT` below. Setting a handler
+or the default (`C4IX_OP_SIGH`) ends it, and says 1 for the old
+handler when the signal was only ignored. libc's `sigaction` sets the
+mark for `SIG_IGN`. It reads a signal ignored at its start as SIG_IGN:
+from that old value, when it sets one, or by asking, for a query
+(`sigaction(sig, 0, &old)`, as ash asks). sh's `trap '' SIG` sets it too
+(`usigign`). `SYS_TOP` went to 311 with it, so pkg holds packages built
+since for a kernel that has it. test-c4ix-sigign checks it.
+
 **SIGCHLD ignored.** libc's `sigaction` (and `signal`, which calls it)
 makes `SYS_NOCLDWAIT` whenever it sets SIGCHLD: 1 when the handler is
 `SIG_IGN` or the flags have `SA_NOCLDWAIT`, else 0. The kernel keeps it

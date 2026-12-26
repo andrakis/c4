@@ -59,7 +59,7 @@
 #include "c4ix_pw.h"
 #include "cpustat.h"
 
-enum { RDBUF = 512, GLOB_POOL = 32768, NAME_MAX = 64, PATHW = 256, JOB_MAX = 256 };
+enum { RDBUF = 512, GLOB_POOL = 32768, NAME_MAX = UNAME_BUF, PATHW = C4IX_PATH_MAX, JOB_MAX = 256 };
 // SRC_MAX: one command's text, continued lines and here-documents and all.
 // ARG_MAX: the words of the commands being expanded at once (a command
 // substitution's commands stack above the outer command's). STAGE_MAX:
@@ -1422,7 +1422,7 @@ static void gl_walk(char *w, char *mw, int l, char **argv, int *k, int max, char
     }
     gl_path[l] = 0;
     i = 0;
-    while (*k < max && ureaddir(l ? gl_path : ".", i, name) >= 0) {
+    while (*k < max && udirent(l ? gl_path : ".", i, name) >= 0) {
         ++i;
         if (name[0] == '.' && comp[0] != '.') continue;
         if (!sh_match(comp, cm, name)) continue;
@@ -1477,7 +1477,7 @@ static int sh_rmtree(char *dir, int quiet) {
     int i, r, bad, n;
     bad = 0;
     i = 0;
-    while ((r = ureaddir(dir, i, name)) >= 0) {
+    while ((r = udirent(dir, i, name)) >= 0) {
         n = ustrlen(dir);
         if (n + ustrlen(name) + 2 > PATHW) { ++bad; ++i; continue; }
         ustrcpy(sub, dir);
@@ -1899,7 +1899,7 @@ static int mv_copydir(char *src, char *dst) {
     if (umkdir(dst) < 0 && !sh_isdir(dst)) { ufprintf(STDERR, "mv: cannot make %s\n", dst); return 1; }
     bad = 0;
     i = 0;
-    while (ureaddir(src, i, name) >= 0) {
+    while (udirent(src, i, name) >= 0) {
         if (upathjoin(s, PATHW, src, name) < 0 || upathjoin(d, PATHW, dst, name) < 0) { ufprintf(STDERR, "mv: %s/%s: too long\n", src, name); ++bad; }
         else bad = bad + mv_copy(s, d);
         ++i;
@@ -7014,7 +7014,7 @@ static void cm_dir(char *dir, char *p, int n, int cmd) {
     char nm[NAME_MAX];
     int i, r;
     i = 0;
-    while ((r = ureaddir(dir, i, nm)) >= 0) {
+    while ((r = udirent(dir, i, nm)) >= 0) {
         ++i;
         if (nm[0] == '.' && (n == 0 || p[0] != '.')) continue;
         if (!ustrcmp(nm, ".") || !ustrcmp(nm, "..")) continue;

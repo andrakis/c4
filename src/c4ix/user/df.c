@@ -16,7 +16,7 @@
 
 enum { C4I_C4MJS = 8, C4I_MMU = 0x80000 };
 enum { DISK_COUNT = 0x188 };
-enum { BUF = 2048, PATHW = 256, SYS_STATFS = 251 };
+enum { BUF = 2048, PATHW = C4IX_PATH_MAX, SYS_STATFS = 251 };
 
 static int ksys(int num, int a, int b, int c) { return __c4_opcode(c, b, a, num); }
 

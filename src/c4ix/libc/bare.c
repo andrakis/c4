@@ -526,6 +526,38 @@ int ureaddir(char *path, int index, char *name) {
     uclose(fd);
     return 0 - 1;
 }
+// the listing's names from the index'th, packed into buf (len bytes) while
+// they fit, as C4IX's SYS_READDIR2 packs them: a kind byte (1 a directory,
+// 0 a file; no links here), the name, a 0. How many; 0 past the end; -2
+// with no listing; -36 where buf holds not even the next
+int ureaddir2(char *path, int index, char *buf, int len) {
+    int fd, n, at, k, nl, dir, i, put, got;
+    char *b;
+    if ((fd = uopen(dir_list(path), 0)) < 0) return 0 - 2;
+    b = fd_buf[fd];
+    n = fd_len[fd];
+    at = 0; i = 0; put = 0; got = 0;
+    while (at < n) {
+        k = at;
+        while (k < n && b[k] != 10 && b[k] != 13) ++k;
+        dir = k > at && b[k - 1] == '/';
+        nl = k - at - dir;
+        if (nl > 0 && nl < BB_NAME_MAX && !is_listing(b + at, nl)) {
+            if (i >= index) {
+                if (put + nl + 2 > len) { uclose(fd); return got ? got : 0 - 36; }
+                buf[put] = dir;
+                memcpy(buf + put + 1, b + at, nl);
+                buf[put + 1 + nl] = 0;
+                put = put + nl + 2;
+                ++got;
+            }
+            ++i;
+        }
+        at = k + 1;
+    }
+    uclose(fd);
+    return got;
+}
 int ustat(char *path, int *out) { return ustat2(path, out, 3); }
 int ufstat(int fd, int *out, int n) {
     int i;

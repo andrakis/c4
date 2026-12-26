@@ -178,6 +178,23 @@ the VFS's machinery for those carries over:
   Busybox's, copies instead and removes what it copied: between the RAM
   and a disk, and between two disks (src/c4pc/test-c4ix-mv.sh, which runs
   both mvs).
+- Names: up to 255 bytes, as ext2 and Linux allow (`VN_NAME_MAX`, its 0
+  too; plan-longnames). A vnode keeps a name of up to 31 bytes in itself
+  and a longer one in a block of its own (vfs.c `vn_setname`). A longer
+  name than 255 is refused with ENAMETOOLONG when it is made or looked up,
+  in the RAM and on a disk, never cut to fit. `SYS_READDIR`, whose buffer
+  is 64 bytes, numbers only the names that fit it: a program built for it
+  sees a directory without its longer names, and never a name cut short.
+  `SYS_READDIR2` gives every name whole, many to a call, and libc's
+  opendir reads with it: `NAME_MAX` is 255 and `d_name` 256 bytes. A
+  program built before that calls `readdir`, `scandir` and `alphasort` in
+  /lib/libc.c4s by those names and gets the 64-byte dirent it was built
+  for, with the names that fit it; libc.h names the new ones
+  `__readdir_l`, `__scandir_l`, `__alphasort_l`. A path is up to 1023
+  bytes (`PATH_MAX`, M3): four levels of the longest names; /proc/mounts
+  is as long as its mount points' paths. Before M0 such names were cut to 63 bytes: two that began alike became
+  one, and the cut name matched neither on the disk
+  (src/c4pc/test-c4ix-longnames.sh).
 - stat gives the inode's mode, size, links and number, and a device of
   its own (4), which persist does not go into: the disk is its own
   persistence.

@@ -59,27 +59,27 @@ static void modestr(int mode, char *s) {
 
 // a line of ls -l for PATH, shown as NAME
 static void ls_long(char *path, char *name) {
-    char m[12], t[256], d[24];
+    char m[12], t[C4IX_PATH_MAX], d[24];
     int st[ST_WORDS], n;
     if (ulstat2(path, st, ST_WORDS) < 0) { uprintf("ls: %s: no such file or directory\n", path); return; }
     modestr(st[ST_MODE], m);
     datestr(st[ST_WTIME], d);
     uprintf("%s %3d %-5s ", m, st[ST_NLINK], pw_nameof(st[ST_UID], 0));
     uprintf("%-5s %9d %s %s", pw_nameof(st[ST_GID], 1), st[ST_SIZE], d, name);
-    if (st[ST_TYPE] == 4 && (n = ureadlink(path, t, 255)) >= 0) { t[n] = 0; uprintf(" -> %s", t); }
+    if (st[ST_TYPE] == 4 && (n = ureadlink(path, t, C4IX_PATH_MAX - 1)) >= 0) { t[n] = 0; uprintf(" -> %s", t); }
     uprintf("\n");
 }
 
 static void ls_dir(char *path, char *shown) {
-    char name[64];             // VN_NAME_MAX
-    char cwd[128], full[256];
+    char name[UNAME_BUF];      // a whole name (udirent)
+    char cwd[C4IX_PATH_MAX], full[C4IX_PATH_MAX];
     int i, kind, n;
 
     n = 0;
     i = 0;
-    while ((kind = ureaddir(path, i | UREADDIR_KINDS, name)) >= 0) {
+    while ((kind = udirent(path, i | UREADDIR_KINDS, name)) >= 0) {
         if (longf) {
-            if (upathjoin(full, 256, path, name) < 0) uprintf("%s\n", name);
+            if (upathjoin(full, C4IX_PATH_MAX, path, name) < 0) uprintf("%s\n", name);
             else ls_long(full, name);
         } else uprintf("%s%s\n", name, kind == 1 ? "/" : kind == 2 ? "@" : "");
         ++n;
@@ -87,7 +87,7 @@ static void ls_dir(char *path, char *shown) {
     }
     if (!n) {
         if (shown) uprintf("(%s is empty)\n", shown);
-        else if (ugetcwd(cwd, 128) > 0) uprintf("(%s is empty)\n", cwd);
+        else if (ugetcwd(cwd, C4IX_PATH_MAX) > 0) uprintf("(%s is empty)\n", cwd);
         else uprintf("(empty)\n");
     }
 }

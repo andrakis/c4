@@ -916,7 +916,11 @@ int ext2_dir_next(struct e2fs *fs, int dir, int *pos, char *name, int *ino, int 
         if (rl < 8 || off + rl > fs->bsize) { *pos = (lbn + 1) * fs->bsize; continue; }
         *pos = *pos + rl;
         if (!e || nl == 0) continue;
-        if (nl > VN_NAME_MAX - 1) nl = VN_NAME_MAX - 1;
+        // a name longer than NAME (VN_NAME_MAX, its 0 too) holds: given as
+        // "", an entry that is there (dir_empty) but matches no name
+        // (ext2_lookup), and that e2_dirlist leaves out. Cut to fit, two
+        // long names were one, and the cut name matched neither on the disk
+        if (nl > VN_NAME_MAX - 1) nl = 0;
         memcpy(name, p + off + 8, nl);
         name[nl] = 0;
         *ino = e;

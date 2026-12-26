@@ -188,6 +188,7 @@ test-c4ix-forkrun    in     of=test-c4pc
 test-c4ix-kdeath     in     of=test-c4pc
 test-c4ix-links      in     of=test-c4pc
 test-c4ix-locks      in     of=test-c4pc
+test-c4ix-longnames  in     of=test-c4pc
 test-c4ix-modes      in     of=test-c4pc
 test-c4ix-mv         in     of=test-c4pc
 test-c4ix-perm       in     of=test-c4pc

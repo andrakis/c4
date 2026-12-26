@@ -6679,7 +6679,9 @@ static void sh_text(char *text, char *what) {
 // -- ESC _ T e ESC \ while the line is read, whose Ctrl-C the kernel
 // gives the shell as a key (console.c), and ESC _ T c ESC \ after. A
 // host that gives no raw keys (SYS_TTY's TTY_CONRAW says) has its own
-// line read as before. The keys:
+// line read as before. The desktop's Terminal (-p, on pipes it has given
+// a size) the same as the console, ESC _ T e and c, which the Terminal
+// takes out of what is written (term.c). The keys:
 //   Left Right, Ctrl-B Ctrl-F    a character back or on
 //   Ctrl-Left Ctrl-Right, Alt-B Alt-F   a word
 //   Home End, Ctrl-A Ctrl-E      the line's start or end
@@ -6743,6 +6745,9 @@ static void ed_init() {
     // the console (inline_prompt: fd 0 and fd 1 are it, on a C4I_TTY host),
     // where the kernel says how its keys are (-1: a kernel from before)
     else if (uconraw(STDIN) == 0) ed_con = 1;
+    // the desktop's Terminal (-p, and its pipes have a size): raw keys
+    // with ESC _ T e as at the console, its Ctrl-C a key (term.c)
+    else if (sa_p && uwinsize(STDIN) >= 0) ed_con = 2;
     else return;
     if (!(ed_b = (char *)ualloc(ED_MAX)) || !(ed_keep = (char *)ualloc(ED_MAX))) return;
     cm_pool = (char *)ualloc(CM_POOL);
@@ -6758,7 +6763,7 @@ static int ed_raw(int on) {
     if (ed_con) {
         ed_put(ED_ESC); ed_put('_'); ed_put('T'); ed_put(on ? 'e' : 'c'); ed_put(ED_ESC); ed_put(92);
         ed_flush();
-        return !on || uconraw(STDIN) == 1;
+        return !on || ed_con == 2 || uconraw(STDIN) == 1;
     }
     if (!on) { uptyattr(STDIN, 1, ed_cook); return 1; }
     if (uptyattr(STDIN, 0, ed_rw) == 0 && (ed_rw[UTW_LFLAG] & ED_ICANON)) {
@@ -7171,6 +7176,13 @@ static int ed_esc() {
     if ((c = ed_key()) < 0) return 0 - 1;
     if (c == 'b') { ed_move(ed_wordback(ed_p)); return 1; }
     if (c == 'f') { ed_move(ed_wordfwd(ed_p)); return 1; }
+    // ESC E ... newline: an event the desktop's Terminal sent a program
+    // drawing in it that ended before reading it (sh_loop's ESC E)
+    if (c == 'E' && ed_con == 2) {
+        c = ed_key();
+        while (c >= 0 && c != 10) c = ed_key();
+        return c < 0 ? 0 - 1 : 1;
+    }
     if (c != '[' && c != 'O') return 1;
     n1 = 0;
     n2 = 0;

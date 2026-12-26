@@ -34,6 +34,10 @@
 #include <utime.h>
 #include <sys/file.h>
 #include <sys/wait.h>
+#include <err.h>
+#include <features.h>
+#include <sys/cdefs.h>
+#include <sys/poll.h>
 
 static void re(char *pat, int cflags, char *s, int eflags) {
     regex_t r;
@@ -320,6 +324,36 @@ static void editors() {
     // system: a shell there, and its exit codes (make runs its commands by it)
     k = system("exit 3");
     printf("; system %d %d %d %d", system(0) != 0, WIFEXITED(k), WEXITSTATUS(k), system("true"));
+    // err.h: warn and warnx into a file, then err in a child, which exits
+    // with its code; the program's name; sys/cdefs.h's macros; sig_t
+    {
+        char eb[256];
+        int efd, save, pid, n;
+        sig_t oldh;
+        fflush(stderr);
+        save = dup(2);
+        efd = open("/tmp/edtest/errh", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        dup2(efd, 2);
+        close(efd);
+        errno = ENOENT;
+        warn("w%d", 1);
+        warnx("x%d", 2);
+        fflush(stderr);
+        fflush(stdout);
+        if (!(pid = fork())) { errno = EACCES; err(3, "e%d", 4); }
+        waitpid(pid, &k, 0);
+        dup2(save, 2);
+        close(save);
+        efd = open("/tmp/edtest/errh", O_RDONLY);
+        n = efd < 0 ? 0 : (int)read(efd, eb, sizeof(eb) - 1);
+        if (efd >= 0) close(efd);
+        eb[n < 0 ? 0 : n] = 0;
+        for (n = 0; eb[n]; n++) if (eb[n] == '\n') eb[n] = '|';
+        unlink("/tmp/edtest/errh");
+        oldh = signal(SIGUSR1, SIG_IGN);
+        signal(SIGUSR1, oldh);
+        printf("; err.h %s, %s err %d; cdefs %s %d", getprogname(), eb, WEXITSTATUS(k), __STRING(abc), __CONCAT(1, 2));
+    }
     k = (int)pathconf("/tmp/edtest/none", _PC_NAME_MAX);
     printf("; pathconf missing %d %s\n", k, errno == ENOENT ? "ENOENT" : "?");
 

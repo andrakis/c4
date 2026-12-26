@@ -243,6 +243,11 @@ int *__c4ix_errno();
 #define EWOULDBLOCK EAGAIN
 #define ENOTSUP EOPNOTSUPP
 char *strerror(int e);
+// the program's name: the last part of argv[0], set before main
+// (posix.c), as the BSDs' libc has it; err.h's messages begin with it.
+// Its variable, __progname, is libc's, and declared by no header, as in
+// glibc and the BSDs: a program that reads it says extern itself
+const char *getprogname(void);
 int  strerror_r(int e, char *buf, size_t n);     // POSIX's: 0, or ERANGE
 void perror(char *s);
 

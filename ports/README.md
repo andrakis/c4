@@ -15,6 +15,7 @@ its own, a fork of its upstream with c4's port on top as commits on a branch
 | `ports/ncurses` | [andrakis/c4-ncurses](https://github.com/andrakis/c4-ncurses) | [ThomasDickey/ncurses-snapshots](https://github.com/ThomasDickey/ncurses-snapshots) v6_6_20261205, Thomas E. Dickey's ncurses (MIT-X11), its maintainer's own repository: narrow characters only (no ncursesw), configured once on the host (`c4/README.md`) | no program: `/usr/share/terminfo` (C4IX's `c4ix` and the common terminals'), and the shared library `/lib/libncurses.c4s` for the ports that link with it; ncurses's test programs in `/usr/lib/ncurses/test` |
 | `ports/neatvi` | [andrakis/c4-neatvi](https://github.com/andrakis/c4-neatvi) | [aligrudi/neatvi](https://github.com/aligrudi/neatvi), Ali Gholami Rudi's vi (ISC); it has no release tags, so `c4` starts at its head of 2026-12-04, cdc7612 | `/bin/vi` and `/bin/ex`; Go > Accessories > Text Editor (vi) |
 | `ports/netsurf` | [andrakis/c4-netsurf](https://github.com/andrakis/c4-netsurf) | [netsurf-browser/netsurf](https://github.com/netsurf-browser/netsurf) 3.11 (GPL-2.0), the web browser's framebuffer front end, with the libraries netsurf-all-3.11 bundles (MIT) vendored under `libs/` and what their build would generate committed; fetching with `ports/curl`; drawing in the desktop's window through a libnsfb surface of C4IX's (`c4/README.md`). 32-bit only so far | `/bin/netsurf`, its resources in `/usr/share/netsurf`; Go > Accessories > Web Browser (NetSurf), in a window of its own |
+| `ports/pdpmake` | [andrakis/c4-pdpmake](https://github.com/andrakis/c4-pdpmake) | [rmyorston/pdpmake](https://github.com/rmyorston/pdpmake) 2.0.4 and after (its head of 2026-08-28, 02f03e2), Ron Yorston's POSIX make (Unlicense), with its extensions on: upstream's units as they are, the two things it called that libc lacked (`confstr`, `ar.h`) added to libc | `/bin/make` and `/bin/pdpmake` |
 | `ports/pcre2` | [andrakis/c4-pcre2](https://github.com/andrakis/c4-pcre2) | [PCRE2Project/pcre2](https://github.com/PCRE2Project/pcre2) 10.50 (BSD-3-Clause with the PCRE2 exception), 8-bit characters, Unicode, no JIT | no program: a static library, for `ports/glib`'s `GRegex` |
 | `ports/zlib` | [andrakis/c4-zlib](https://github.com/andrakis/c4-zlib) | [madler/zlib](https://github.com/madler/zlib) 1.4, Jean-loup Gailly and Mark Adler's compression library (zlib licence), with the switches its `./configure` gives a Unix (`c4/README.md`) | no program: a static library, for NetSurf |
 
@@ -32,6 +33,7 @@ git submodule update --init --checkout ports/netsurf
 git submodule update --init --checkout ports/glib
 git submodule update --init --checkout ports/mc
 git submodule update --init --checkout ports/btop
+git submodule update --init --checkout ports/pdpmake
 make c4bb-images
 ```
 

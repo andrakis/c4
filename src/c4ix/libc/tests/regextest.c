@@ -33,6 +33,7 @@
 #include <search.h>
 #include <utime.h>
 #include <sys/file.h>
+#include <sys/wait.h>
 
 static void re(char *pat, int cflags, char *s, int eflags) {
     regex_t r;
@@ -304,6 +305,21 @@ static void editors() {
            sysconf(_SC_NPROCESSORS_ONLN) >= 1);
     k = (int)sysconf(9999);
     printf(", 9999 %d %s", k, errno == EINVAL ? "EINVAL" : "?");
+    // confstr (make's sh is the first in _CS_PATH): the size, the string,
+    // cut to 5 bytes, and a name it has not got
+    {
+        char cs[32];
+        int n = (int)confstr(_CS_PATH, 0, 0);
+        confstr(_CS_PATH, cs, sizeof cs);
+        printf("; confstr %d %s", n, cs);
+        confstr(_CS_PATH, cs, 5);
+        errno = 0;
+        k = (int)confstr(9999, cs + 10, 4);
+        printf(" %s, 9999 %d %s", cs, k, errno == EINVAL ? "EINVAL" : "?");
+    }
+    // system: a shell there, and its exit codes (make runs its commands by it)
+    k = system("exit 3");
+    printf("; system %d %d %d %d", system(0) != 0, WIFEXITED(k), WEXITSTATUS(k), system("true"));
     k = (int)pathconf("/tmp/edtest/none", _PC_NAME_MAX);
     printf("; pathconf missing %d %s\n", k, errno == ENOENT ? "ENOENT" : "?");
 

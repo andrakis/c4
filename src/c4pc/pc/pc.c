@@ -1250,7 +1250,8 @@ void pc_main(u32 magic, struct mb_info *mb) {
     else if (!strcmp(args[a], "--no-store")) store = 0;
     /* the disks' merged writes (dev.c): SECTORS a command at most, 0 none
      * merged (plan-fastdisk D5's measure); and a test's failed one, the Nth */
-    /* ... and --blk-plug MS: a write that more could join waits up to MS for them */
+    /* ... and --blk-plug MS: a write that more could join waits up to MS for them
+     * (5 by default; 0: none waits) */
     /* ... --blk-ncq N: N commands in flight on a disk at most (1, the default:
      * one at a time; NCQ, ahci.c: 8), and --blk-fail-ncq N: a test's queue error, by the
      * Nth command started beside another */

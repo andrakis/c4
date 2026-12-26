@@ -899,10 +899,14 @@ typedef struct bq { struct bq *next, *mnext; blkdev *b; int write, state, r, tag
 u32 blk_merge_most = BLK_MAX_RUN;                 /* pc.c --blk-merge (0: none merged) */
 u32 blk_fail_merge;                               /* pc.c --blk-fail-merge: a test's Nth merged command fails */
 /* pc.c --blk-plug MS: a write at the queue's head that more could join
- * waits up to MS ms for them (0: none waits). Without it writes merge
- * where the disk is slower than the writer (Hyper-V's IDE: 1.9 ms a 128 KB
- * command), and not where it is done before the next comes (QEMU) */
-u32 blk_plug_ms;
+ * waits up to MS ms for them; 5 by default (the user's answer, plan-fastdisk
+ * question 7), 0: none waits. Without it writes merge where the disk is
+ * slower than the writer (Hyper-V's IDE: 1.9 ms a 128 KB command), and not
+ * where it is done before the next comes (QEMU: 32 MB of 1 MB writes 63 ->
+ * 95 MB/s IDE held 20 ms). Nothing that waits is held: a FLUSH, sync's
+ * commands, swap and BLK_CMD 7 empty the queue (bq_drain, forced), and a
+ * read queued behind the held write lets it go (bq_plugged) */
+u32 blk_plug_ms = 5;
 unsigned long long blk_merges[8];
 static u8 *bq_mbuf; static u32 bq_mcap;           /* a merged command's sectors, one after another */
 static bq *bq_head, *bq_tail;                     /* under blk_lk */
@@ -983,6 +987,9 @@ static u32 bq_chain(bq *q, u32 most, int take) {
 static int bq_plugged(void) {
   bq *q = bq_head;
   if (!blk_plug_ms || !q || !q->write || (!q->b->start && bq_depth(q->b) < 2)) return 0;
+  /* a read behind it may be a task's that waits (sys.c's read steps look
+   * without waiting): the write goes now, with what has joined it */
+  for (bq *x = q->next; x; x = x->next) if (!x->write) return 0;
   u32 most = q->b->most ? q->b->most : BLK_MAX_RUN;
   if (most > blk_merge_most) most = blk_merge_most;
   return bq_chain(q, most, 0) < most && plat_now_ms() - q->t < (i64)blk_plug_ms;
@@ -1185,6 +1192,18 @@ int blk_selftest(int ops, u32 seed, u32 out[6]) {
       q[k].state = BQ_FREE;
     } else if (q[k].state != BQ_FREE) bad++;
   if (memcmp(s->sect, want, ST_SECTS * 512)) bad++;
+  /* the plug (blk_plug_ms): a lone write that more could join is held, a
+   * read queued behind it lets it go, and one whose MS is up is not held */
+  blk_plug_ms = 60000;
+  q[0].b = &s->b; q[0].write = 1; q[0].lba = 0; q[0].n = 4; q[0].next = 0; q[0].mnext = 0; q[0].r = 0;
+  q[0].t = plat_now_ms(); q[0].state = BQ_QUEUED; bq_head = bq_tail = &q[0];
+  if (!bq_plugged()) bad++;
+  q[1].b = &s->b; q[1].write = 0; q[1].lba = 100; q[1].n = 4; q[1].next = 0; q[1].mnext = 0; q[1].r = 0;
+  q[1].t = q[0].t; q[1].state = BQ_QUEUED; q[0].next = &q[1]; bq_tail = &q[1];
+  if (bq_plugged()) bad++;
+  q[0].next = 0; bq_tail = &q[0]; blk_plug_ms = 1; q[0].t = plat_now_ms() - 5;
+  if (bq_plugged()) bad++;
+  bq_head = bq_tail = 0; q[0].state = q[1].state = BQ_FREE;
   blk_drop();
   out[0] = (u32)ops; out[1] = (u32)(blk_merges[0] - m0); out[2] = (u32)(blk_merges[1] - m1);
   out[3] = s->most; out[4] = s->overlaps; out[5] = (u32)(blk_merges[3] - m3);

@@ -15,9 +15,10 @@
 #      writes they were says so, the next cat's file is whole, and the disk is
 #      e2fsck clean after its shutdown
 #   3. the measure (32 bits): dbench's 32 MB of 1 MB writes on each disk, with
-#      none merged (--blk-merge 0), merged as they come, and held 20 ms to be
-#      (--blk-plug 20): the KB/s for the record, the merged commands counted,
-#      none where it is off and some where they are held
+#      none merged (--blk-merge 0), merged as they come (--blk-plug 0), held
+#      5 ms to be (the default) and 20 ms (--blk-plug 20): the KB/s for the
+#      record, the merged commands counted, none where it is off and some
+#      where they are held
 # Needs c4pc.elf, c4pcw64.elf, .c4pc/kernel/c4ix32.c4r, .c4pc/disk.tar,
 # .c4pc/disk64/c4ix.c4r and .c4pc/disk64.tar (make c4pc.iso), libc4ix.c4s at
 # both words (dbench), QEMU with KVM (~/opt/pctools), python3 and e2fsprogs.
@@ -138,14 +139,16 @@ measure () {   # measure NAME EXTRA
   steps_ok $n "3 ($n)"; nofault $n "3 ($n)"
 }
 measure single "--blk-merge 0"
-measure merged ""
+measure merged "--blk-plug 0"
+measure plug5 ""
 measure held "--blk-plug 20"
-for n in single merged held; do
+for n in single merged plug5 held; do
   k=$(grep -aE '^DB write:' $W/$n.lf | sed -E 's/.* ([0-9]+) KB\/s.*/\1/' | tr '\n' ' ')
   echo "  ---   $n: IDE, SATA KB/s: $k; $(merged $W/$n.lf)"
 done
 set -- $(merged $W/held.lf); [ "${2:-0}" -gt 0 ] && ok "3: writes held 20 ms merged ($*)" || bad "3: none merged held 20 ms: '$*'"
-set -- $(merged $W/merged.lf); [ -n "${1:-}" ] && ok "3: merged as they come: $*" || bad "3: no merged line by default"
+set -- $(merged $W/plug5.lf); [ "${2:-0}" -gt 0 ] && ok "3: writes held 5 ms, the default, merged ($*)" || bad "3: none merged by default (5 ms): '$*'"
+set -- $(merged $W/merged.lf); [ -n "${1:-}" ] && ok "3: merged as they come (--blk-plug 0): $*" || bad "3: no merged line with --blk-plug 0"
 set -- $(merged $W/single.lf); [ "${2:-x}" = 0 ] && ok "3: --blk-merge 0 merges none ($*)" || bad "3: --blk-merge 0: '$*'"
 rm -f $W/*.img
 

@@ -2238,8 +2238,10 @@ takes them as written; `<<-END` drops the tabs that begin them.
 **Builtins:** `:` `true` `false` `echo [-neE]` `test` `[` `cd [DIR | -]` `pwd`
 `exit [N]` `jobs` `wait [PID|%JOB...]` `kill [-SIG] %JOB|PID` `rm [-r] [-f]` `mv`
 `break` `continue` `return` `shift [N]` `set [-aCefnuvx] [-o NAME] [--] [ARG...]`
-`unset [-f]` `export [NAME[=V]...]` `read [-r] [NAME...]`
-`local` `.` `eval` `umask` `help`. `test` has POSIX's `-e -f -d -s -r -w -x -n -z`,
+`unset [-f]` `export [NAME[=V]...]` `read [-rs] [-p P] [-n N] [-t S] [-u FD] [-d D] [NAME...]`
+`local` `.` `eval` `umask [-S] [MODE]` `help`, and since 2026-12-26 `trap`
+`printf` `command` `type` `hash` `getopts` `readonly` `alias` `unalias`
+`ulimit` `times` (below). `test` has POSIX's `-e -f -d -s -r -w -x -n -z`,
 `= != < >`, `-eq -ne -lt -le -gt -ge`, `-nt -ot`, `!`, `( )`, `-a -o`.
 `echo` is ash's and bash's: `-n` leaves out the newline, `-e` takes `\n \t
 \\ \0NNN \xHH \c` and the rest, `-E` (the default) none.
@@ -2253,6 +2255,58 @@ errexit, noclobber, noexec, noglob, nounset, pipefail, verbose, xtrace;
 posix, monitor, vi and the like are taken and do nothing), `set -o` lists
 them and `set +o` prints them as commands. **pipefail** makes a pipeline's
 status that of its last stage to fail.
+
+**The builtins scripts call** (2026-12-26, plan-shell M2), as POSIX's and
+ash's:
+
+- `trap [ACTION] CONDITION...`: EXIT (0) as the shell ends (at `exit`,
+  the script's end, set -e's exit), ERR where a failure would end it under
+  set -e, or a signal by name (with or without SIG) or number. `''`
+  ignores a signal, `-` (or a number first) puts it back, `trap` alone or
+  `trap -p` lists them as `trap -- 'ACTION' NAME`. A signal's trap runs
+  between commands, after the one running (or the program waited for) is
+  done, with `$?` as it was. In `( ... )` and `$(...)` the traps start
+  unset (ignored ones stay so), their own EXIT trap runs at their end, and
+  the outer ones come back. KILL and STOP cannot be caught. A program the
+  shell starts has every signal at its default: the kernel keeps no
+  "ignored" across spawn, so `trap '' INT; prog` does not make prog ignore
+  INT.
+- `printf FORMAT [ARG...]`: `%s %b %c %d %i %u %o %x %X %%`, the flags `- +
+  space # 0`, width and precision (or `*`), the format used again while
+  arguments are left, a missing one "" or 0; a number may be decimal, `0x`
+  hex, `0` octal or `'c` (c's code), and one that is not is said, status
+  1. The format's escapes are `\\ \a \b \f \n \r \t \v \NNN`, `%b`'s
+  echo -e's (`\c` ends all output). No floats: `%e %f %g` say so.
+- `command [-p] NAME ARG...` runs NAME skipping functions; `command -v`
+  says what each NAME is (a path, or the name of a builtin, function or
+  keyword, or `alias NAME='...'`), status 127 for none; `command -V` and
+  `type` say it in words (`f is a function`, `cat is /bin/cat`). `hash
+  NAME` looks NAME up and remembers it, `hash` lists them, `hash -r`
+  forgets (the shell looks along PATH each time anyway).
+- `getopts OPTSTRING NAME [ARG...]`: OPTIND, OPTARG, clusters (`-abc`),
+  `-bVAL` and `-b VAL`, `--`, a leading `:` for no messages (`?` with
+  OPTARG the letter, `:` for a missing argument). OPTIND starts at 1, and
+  a function's `local OPTIND` starts it again.
+- `readonly [-p] NAME[=V]...`: setting one, unsetting it, `local` of it,
+  read into it are refused; an assignment or unset ends a script (2).
+- `alias NAME=VALUE`, `alias [NAME]`, `unalias [-a] NAME`: a command word
+  NAME is replaced by VALUE when the command runs (not again within
+  VALUE). An alias defined on a line takes effect on that line already
+  (ash's from the next).
+- `read`: `-p PROMPT` (on stderr, when reading a terminal), `-n N`
+  characters, `-s` no echo on a terminal, `-t SECS` (a fraction allowed;
+  status 1 when it runs out, as ash's), `-u FD`, `-d DELIM`.
+- `cd -L`/`-P` are taken (the working directory has its links resolved
+  already), `CDPATH` is looked along (the directory said when found
+  there), and `PWD` is set. `umask -S` and symbolic modes (`g-x,o=`).
+- `ulimit [-a | -c -d -f -n -s -t -v]`: 64 open files, the rest unlimited;
+  setting one is taken and does nothing. `times`: the shell's own user and
+  system time from the kernel's accounting; the children's line counts
+  those still running (the kernel keeps no total of ended ones).
+- `kill -s NAME`, `kill -NAME`, `kill -l [STATUS]`; `test` has `-p -c -b
+  -S` by the file's type, and `-u -g -k -O`.
+
+A script that ends without `exit` ends with its last command's status.
 
 **The shell's arguments** (2026-12-26), as POSIX's: `sh [-aCefinuvx] [-o
 NAME] [-c CMD [NAME [ARG...]] | -s [ARG...] | SCRIPT [ARG...]]`. The
@@ -2351,8 +2405,7 @@ $CONFIG_SHELL "$as_myself" "$@"` to run itself again in a better shell):
   rest give the kernel's reason). A script ends with that status, as
   POSIX's shell does; at the prompt the shell goes on.
 
-**Not there:** `$'...'`, `trap`, `alias`, `readonly`, `getopts`,
-`printf`, `command`, `type`, `ulimit`, `times`, `fc`, job control
+**Not there:** `$'...'`, `fc`, job control
 (`fg`, `bg`, `%`-forms besides `kill`'s and `wait`'s), `[[ ]]`,
 `[:alpha:]` classes, `$((x++))`, arrays, `$LINENO`, `PS1`. (helios
 `~/gate/plans/plan-shell.md` brings most of them, a step at a time.) A

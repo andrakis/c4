@@ -1,0 +1,5 @@
+plain
+-
+0|
+@@stderr none
+@@rc 0

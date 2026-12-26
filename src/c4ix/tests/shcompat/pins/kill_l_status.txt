@@ -1,0 +1,3 @@
+TERM
+@@stderr none
+@@rc 0

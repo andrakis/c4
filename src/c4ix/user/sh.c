@@ -21,7 +21,8 @@
 //   *.c a?.txt [a-z]* -- wildcards in a word's last component (sh_glob)
 //   builtins        : true false echo test [ cd pwd exit jobs wait kill rm
 //                   mv break continue return shift set unset export read
-//                   local . eval exec umask help
+//                   local . eval exec umask help trap printf command type
+//                   hash getopts readonly alias unalias ulimit times
 //   sh [-aCefinuvx] [-o NAME] [-c CMD [NAME ARG...] | -s [ARG...] | SCRIPT ARG...]
 //                   POSIX's (sh_args_parse); -p and --run LINE are C4IX's
 //   messages        on stderr; a script says nothing of its jobs; a
@@ -54,6 +55,7 @@
 
 #include "c4ix_user.h"
 #include "c4ix_pw.h"
+#include "cpustat.h"
 
 enum { RDBUF = 512, GLOB_POOL = 32768, NAME_MAX = 64, PATHW = 256, JOB_MAX = 8 };
 // SRC_MAX: one command's text, continued lines and here-documents and all.
@@ -102,6 +104,17 @@ static int sh_bracket(char *p, char *m, int c);
 static int *opt_ref(int c);
 static int opt_byname(char *name, int on);
 static void sh_reap();
+static void hs_clear();
+static int um_sym(char *s, int m);
+static void um_show(int m);
+static int sig_num(char *s);
+static char *sig_name(int n);
+static void sh_runtraps();
+static void tr_run(int k);
+static int sh_exittrap(int st);
+static char **tr_enter();
+static int tr_leave(char **o, int st);
+static int sh_is_console(int fd);
 
 static int sh_exiting;     // exit ran: the shell ends
 static int sh_status;      // ... with this status
@@ -574,7 +587,8 @@ static int tk_scan(int final) {
 // environment of what the shell starts. The environment the shell was
 // given (execve's: an SSH login's TERM, HOME ...) is its exported
 // variables to begin with. PATH is where a command is looked for.
-enum { V_EXPORT = 1 };
+enum { V_EXPORT = 1, V_RO = 2 };
+static int v_force;        // sv_back putting a value back: readonly does not stop it
 static char **sh_vars;
 static int *sh_vfl;
 static int nvars, vcap;
@@ -632,6 +646,13 @@ static int v_room() {
 static int sh_setvar(char *name, int n, char *value) {
     char *s;
     int i;
+    // readonly: refused, and a script ends (2), as POSIX's shell does
+    if (!v_force && (i = v_find(name, n)) >= 0 && (sh_vfl[i] & V_RO)) {
+        ufprintf(STDERR, "sh: %.*s: is read only\n", n, name);
+        if (!interactive) { sh_exiting = 1; sh_status = 2; }
+        return 1;
+    }
+    if (n == 4 && name[0] == 'P' && name[1] == 'A' && name[2] == 'T' && name[3] == 'H') hs_clear();
     if (!(s = (char *)ualloc(n + ustrlen(value) + 2))) { ufprintf(STDERR, "sh: no memory for a variable\n"); return 1; }
     i = 0;
     while (i < n) { s[i] = name[i]; ++i; }
@@ -805,7 +826,9 @@ static void sv_back(int k) {
     nm = sv_name[k];
     n = ustrlen(nm);
     if (sv_old[k]) {
+        v_force = 1;
         sh_setvar(nm, n, sv_old[k] + n + 1);
+        v_force = 0;
         if ((i = v_find(nm, n)) >= 0) { sh_vfl[i] = sv_flg[k]; env_dirty = 1; }
         free(sv_old[k]);
     }
@@ -1379,8 +1402,18 @@ static int sh_kill(char **argv, int argc) {
     sig = 15;
     bad = 0;
     i = 1;
-    if (i < argc && argv[i][0] == '-') { sig = sh_atoi(argv[i] + 1); ++i; }
-    if (i >= argc) { ufprintf(STDERR, "kill: usage: kill [-SIG] %%JOB | PID\n"); return 1; }
+    // kill -l [STATUS]: the names, or the one a status (128+N) or number is
+    if (i < argc && !ustrcmp(argv[i], "-l")) {
+        if (i + 1 < argc) { n = sh_atoi(argv[i + 1]); if (n > 128) n = n - 128; uprintf("%s\n", sig_name(n)); return 0; }
+        n = 1;
+        while (n < 32) { uprintf(n < 31 ? "%s " : "%s\n", sig_name(n)); ++n; }
+        return 0;
+    }
+    if (i + 1 < argc && !ustrcmp(argv[i], "-s")) { sig = sig_num(argv[i + 1]); i = i + 2; }
+    else if (i < argc && argv[i][0] == '-' && argv[i][1] && ustrcmp(argv[i], "--")) { sig = sig_num(argv[i] + 1); ++i; }
+    else if (i < argc && !ustrcmp(argv[i], "--")) ++i;
+    if (sig < 0 || sig >= 32) { ufprintf(STDERR, "kill: no such signal\n"); return 1; }
+    if (i >= argc) { ufprintf(STDERR, "kill: usage: kill [-SIG | -s SIG] %%JOB | PID, or kill -l\n"); return 1; }
     while (i < argc) {
         if (argv[i][0] == '%') {
             n = sh_atoi(argv[i] + 1);
@@ -2172,6 +2205,7 @@ static void x_cmdsub(char *text, int n, int q) {
     char nm[PATHW], one[2];
     int s[XS_N];
     int *snap;
+    char **otr;
     char *out;
     int s1, fd, st, got, r, a0, cap, rm;
     sh_tmpname(nm);
@@ -2188,8 +2222,11 @@ static void x_cmdsub(char *text, int n, int q) {
     if (xargv == sh_args && xargc + 1 > args_top) args_top = xargc + 1;
     snap = sv_snapshot();
     rm = rd_top;
+    otr = tr_enter();
     ++sh_sub;
     st = sh_unit(text, n, U_PROG, 1);
+    if (sh_exiting) st = sh_status;
+    st = tr_leave(otr, st);
     --sh_sub;
     rd_undo(rm);
     if (sh_exiting) st = sh_status;
@@ -2713,7 +2750,7 @@ static int t_isint(char *s) {
 
 static int t_unop(char *s) {
     if (s[0] != '-' || !s[1] || s[2]) return 0;
-    return x_in("efdsrwxnzLhpbcSt", s[1]);
+    return x_in("efdsrwxnzLhpbcStgukO", s[1]);
 }
 
 static int t_binop(char *s) {
@@ -2723,7 +2760,7 @@ static int t_binop(char *s) {
 }
 
 static int t_unary(char *op, char *a) {
-    int st[4], c;
+    int st[4], c, sx[ST_WORDS];
     c = op[1];
     if (c == 'n') return *a != 0;
     if (c == 'z') return *a == 0;
@@ -2736,7 +2773,16 @@ static int t_unary(char *op, char *a) {
     if (c == 'd') return st[0] == 1;
     if (c == 's') return st[0] != 2 || st[1] > 0;
     if (c == 'x') return st[0] == 1 || st[2];
-    if (c == 'c' || c == 'b' || c == 'p' || c == 'S') return st[0] == 3;
+    if (ustat2(a, sx, ST_WORDS) < 0) return 0;
+    // the file's type and mode bits, as POSIX's S_IF* and S_IS*
+    if (c == 'p') return (sx[ST_MODE] & 61440) == 4096;
+    if (c == 'c') return (sx[ST_MODE] & 61440) == 8192;
+    if (c == 'b') return (sx[ST_MODE] & 61440) == 24576;
+    if (c == 'S') return (sx[ST_MODE] & 61440) == 49152;
+    if (c == 'u') return (sx[ST_MODE] & 2048) != 0;
+    if (c == 'g') return (sx[ST_MODE] & 1024) != 0;
+    if (c == 'k') return (sx[ST_MODE] & 512) != 0;
+    if (c == 'O') return sx[ST_UID] == ugeteuid();
     return 0;
 }
 
@@ -2837,22 +2883,83 @@ static int bi_test(char **argv, int argc) {
 // A line of fd 0 into the NAMEs, split at IFS, the last taking the rest;
 // REPLY with none. Without -r a \ keeps the next character, and \ at the
 // line's end goes on to the next. 1 at the end of input.
+// read's -t: wait for FD to have something (or its end) until DEADLINE
+// (machine ms); 0 when it is time
+static int rd_wait(int fd, int deadline) {
+    int t[2];
+    while (1) {
+        if (fd == STDIN && script_fd == STDIN && !fd0_moved && rdpos < rdlen) return 1;
+        if (uavail(fd) != 0) return 1;
+        if (uclock(1, t) < 0 || t[0] * 1000 + t[1] / 1000000 >= deadline) return 0;
+        umsleep(10);
+    }
+    return 1;
+}
+
+static int rd_getfd(int fd) {
+    char b[2];
+    if (fd == STDIN) return rd_getc();
+    if (uread(fd, b, 1) != 1) return 0 - 1;
+    return b[0] & 255;
+}
+
+// read [-rs] [-p PROMPT] [-n N] [-t SECS] [-u FD] [-d DELIM] [NAME...]: a
+// line (to DELIM, or N characters) split at IFS into the NAMEs, REPLY with
+// none. -p's PROMPT goes to stderr when FD is a terminal; -s does not echo
+// on a terminal; -t gives up after SECS (status 1, as ash's).
 static int bi_read(char **argv, int argc) {
-    char *b, *m, *ifs, *nb;
-    int raw, k, c, n, cap, i, j, eof, s, last;
-    raw = 0;
+    char *b, *m, *ifs, *nb, *prompt, *a, *v;
+    int raw, k, c, n, cap, i, j, eof, s, last, nmax, silent, fd, delim, deadline, quiet, tw[UTW_WORDS], tq[UTW_WORDS], t[2], ms, f;
+    raw = 0; prompt = 0; nmax = 0 - 1; silent = 0; fd = STDIN; delim = C_NL; deadline = 0 - 1;
     k = 1;
-    if (k < argc && !ustrcmp(argv[k], "-r")) { raw = 1; ++k; }
+    while (k < argc && argv[k][0] == '-' && argv[k][1]) {
+        if (!ustrcmp(argv[k], "--")) { ++k; break; }
+        a = argv[k] + 1;
+        while (*a) {
+            c = *a;
+            ++a;
+            if (c == 'r') raw = 1;
+            else if (c == 's') silent = 1;
+            else if (c == 'p' || c == 'n' || c == 't' || c == 'u' || c == 'd') {
+                if (*a) { v = a; a = a + ustrlen(a); }
+                else if (k + 1 < argc) { ++k; v = argv[k]; }
+                else { ufprintf(STDERR, "read: -%c: a value is wanted\n", c); return 2; }
+                if (c == 'p') prompt = v;
+                else if (c == 'n') nmax = sh_atoi(v);
+                else if (c == 'u') fd = sh_atoi(v);
+                else if (c == 'd') delim = v[0];
+                else {
+                    // SECS, with a fraction
+                    ms = 0;
+                    while (*v >= '0' && *v <= '9') { ms = ms * 10 + (*v - '0'); ++v; }
+                    ms = ms * 1000;
+                    if (*v == '.') { ++v; f = 100; while (*v >= '0' && *v <= '9') { ms = ms + (*v - '0') * f; f = f / 10; ++v; } }
+                    if (uclock(1, t) == 0) deadline = t[0] * 1000 + t[1] / 1000000 + ms;
+                }
+            }
+            else { ufprintf(STDERR, "read: -%c: no such option\n", c); return 2; }
+        }
+        ++k;
+    }
+    if (prompt && (uwinsize(fd) >= 0 || sh_is_console(fd))) ufprintf(STDERR, "%s", prompt);
+    quiet = 0;
+    if (silent && uptyattr(fd, 0, tw) == 0) {
+        i = 0;
+        while (i < UTW_WORDS) { tq[i] = tw[i]; ++i; }
+        tq[UTW_LFLAG] = tq[UTW_LFLAG] & ~8;   // ECHO
+        quiet = uptyattr(fd, 1, tq) == 0;
+    }
     cap = 256;
     if (!(b = (char *)ualloc(2 * cap))) { ufprintf(STDERR, "sh: out of memory\n"); return 1; }
     n = 0;
     eof = 0;
-    while (1) {
-        if ((c = rd_getc()) < 0) { eof = 1; break; }
-        if (c == C_NL) break;
+    while (nmax < 0 || n < nmax) {
+        if (deadline >= 0 && !rd_wait(fd, deadline)) { eof = 1; break; }
+        if ((c = rd_getfd(fd)) < 0) { eof = 1; break; }
+        if (c == delim) break;
         if (c == C_BS && !raw) {
-            if ((c = rd_getc()) < 0) { eof = 1; break; }
-            if (c == C_NL) continue;
+            if ((c = rd_getfd(fd)) < 0) { eof = 1; break; }
+            if (c == C_NL && delim == C_NL) continue;
             s = 1;
         }
         else s = 0;
@@ -2897,6 +3004,7 @@ static int bi_read(char **argv, int argc) {
         ++k;
     }
     free(b);
+    if (quiet) uptyattr(fd, 1, tw);
     return eof ? 1 : 0;
 }
 
@@ -3037,28 +3145,37 @@ static int bi_export(char **argv, int argc) {
 }
 
 static int bi_unset(char **argv, int argc) {
-    int k, fns, i;
+    int k, fns, i, bad;
     fns = 0;
+    bad = 0;
     k = 1;
     if (k < argc && !ustrcmp(argv[k], "-f")) { fns = 1; ++k; }
     else if (k < argc && !ustrcmp(argv[k], "-v")) ++k;
     while (k < argc) {
         if (fns) { if ((i = fn_find(argv[k])) >= 0) fn_unset(i); }
-        else if ((i = v_find(argv[k], ustrlen(argv[k]))) >= 0) v_unset(i);
+        else if ((i = v_find(argv[k], ustrlen(argv[k]))) >= 0) {
+            if (sh_vfl[i] & V_RO) {
+                ufprintf(STDERR, "unset: %s: is read only\n", argv[k]);
+                bad = 1;
+                if (!interactive) { sh_exiting = 1; sh_status = 2; }
+            }
+            else v_unset(i);
+        }
         ++k;
     }
-    return 0;
+    return bad;
 }
 
 // local NAME[=VALUE]...: NAME as it is now comes back when the function returns
 static int bi_local(char **argv, int argc) {
-    int k, n;
+    int k, n, i;
     if (!fn_depth) { ufprintf(STDERR, "local: only in a function\n"); return 1; }
     k = 1;
     while (k < argc) {
         n = sh_assign(argv[k]);
         if (!n) n = ustrlen(argv[k]);
         if (!sh_namechar(argv[k][0], 1)) { ufprintf(STDERR, "local: %s: not a name\n", argv[k]); return 1; }
+        if ((i = v_find(argv[k], n)) >= 0 && (sh_vfl[i] & V_RO)) { ufprintf(STDERR, "local: %.*s: is read only\n", n, argv[k]); return 1; }
         if (sv_push(argv[k], n)) return 1;
         if (argv[k][n] == '=') sh_setvar(argv[k], n, argv[k] + n + 1);
         ++k;
@@ -3150,6 +3267,7 @@ static int bi_help() {
     uprintf("  $? $# $@ $* $0..$9 $$ $!   NAME=VALUE   NAME=VALUE cmd   wildcards * ? [a-z]\n");
     uprintf("builtins: : true false echo test [ cd pwd exit jobs wait kill rm mv break continue\n");
     uprintf("  return shift set unset export read local . eval exec umask help\n");
+    uprintf("  trap printf command type hash getopts readonly alias unalias ulimit times\n");
     uprintf("  kill [-SIG] %%JOB | PID   default signal 15 (TERM)\n");
     uprintf("  wait [PID]                every job, or task PID\n");
     uprintf("  rm [-r] [-f] PATH...      -r: a directory and all in it\n");
@@ -3162,19 +3280,41 @@ static int bi_help() {
 }
 
 // cd [DIR | -]: HOME without one, / without that
+// cd [-L|-P] [DIR | -]: DIR, or HOME; - the one before (and said); a DIR
+// that does not start with / or . is looked for along CDPATH first (and
+// said when found there). -L and -P are taken: the kernel's working
+// directory has its links resolved, so they come to the same here.
 static int bi_cd(char **argv, int argc) {
-    char cwd[PATHW];
-    char *dir;
-    int had;
-    if (argc > 1) dir = argv[1];
+    char cwd[PATHW], try[PATHW], one[PATHW];
+    char *dir, *cp;
+    int had, k, n, said, st[4];
+    k = 1;
+    while (k < argc && (!ustrcmp(argv[k], "-L") || !ustrcmp(argv[k], "-P") || !ustrcmp(argv[k], "--"))) ++k;
+    if (k < argc) dir = argv[k];
     else if (!(dir = v_get("HOME", 4)) || !*dir) dir = "/";
+    said = 0;
     if (!ustrcmp(dir, "-")) {
         if (!(dir = v_get("OLDPWD", 6))) { ufprintf(STDERR, "cd: no OLDPWD\n"); return 1; }
-        uprintf("%s\n", dir);
+        said = 1;
+    }
+    else if (dir[0] != '/' && dir[0] != '.' && (cp = v_get("CDPATH", 6)) && *cp) {
+        while (*cp) {
+            n = 0;
+            while (cp[n] && cp[n] != ':') ++n;
+            if (n && n < PATHW) {
+                k = 0;
+                while (k < n) { one[k] = cp[k]; ++k; }
+                one[n] = 0;
+                if (upathjoin(try, PATHW, one, dir) >= 0 && ustat(try, st) == 0 && st[0] == 1) { dir = try; said = 1; break; }
+            }
+            cp = cp + n;
+            if (*cp == ':') ++cp;
+        }
     }
     had = ugetcwd(cwd, PATHW) > 0;
     if (uchdir(dir) < 0) { ufprintf(STDERR, "cd: no such directory: %s\n", dir); return 2; }
     if (had) sh_setvar("OLDPWD", 6, cwd);
+    if (ugetcwd(cwd, PATHW) > 0) { sh_setvar("PWD", 3, cwd); if (said) uprintf("%s\n", cwd); }
     return 0;
 }
 
@@ -3183,6 +3323,14 @@ static int bi_cd(char **argv, int argc) {
 // said in octal, or set from an octal MODE
 static int bi_umask(char **argv, int argc) {
     int m, i;
+    if (argc == 2 && !ustrcmp(argv[1], "-S")) { um_show(uumask(0 - 1)); return 0; }
+    if (argc > 1 && (argv[1][0] < '0' || argv[1][0] > '7')) {
+        m = uumask(0 - 1);
+        uumask(m);
+        if ((m = um_sym(argv[1], m)) < 0) { ufprintf(STDERR, "umask: %s: no such mode\n", argv[1]); return 1; }
+        uumask(m & 511);
+        return 0;
+    }
     if (argc < 2) {
         m = uumask(0 - 1);
         uprintf("%c%c%c%c\n", '0', '0' + ((m >> 6) & 7), '0' + ((m >> 3) & 7), '0' + (m & 7));
@@ -3199,10 +3347,802 @@ static int bi_umask(char **argv, int argc) {
     return 0;
 }
 
+// ---- signal names ----
+//
+// Linux's numbers and names, as kill -l, trap and kill -NAME take them:
+// a name with or without SIG, in either case, or the number.
+static char sig_buf[8];
+static char *sig_names = "EXIT HUP INT QUIT ILL TRAP ABRT BUS FPE KILL USR1 SEGV USR2 PIPE ALRM TERM STKFLT CHLD CONT STOP TSTP TTIN TTOU URG XCPU XFSZ VTALRM PROF WINCH IO PWR SYS";
+enum { TR_ERR = 32, TR_N = 33, TR_SIGS = 32 };
+
+static char *sig_name(int n) {
+    char *p;
+    int k, i;
+    if (n == TR_ERR) return "ERR";
+    if (n < 0 || n >= TR_SIGS) return sh_num(n);
+    p = sig_names;
+    k = 0;
+    while (k < n) { while (*p && *p != ' ') ++p; if (*p) ++p; ++k; }
+    i = 0;
+    while (p[i] && p[i] != ' ' && i < 7) { sig_buf[i] = p[i]; ++i; }
+    sig_buf[i] = 0;
+    return sig_buf;
+}
+
+static int sig_up(int c) { return c >= 'a' && c <= 'z' ? c - 32 : c; }
+
+// the condition S names: 0 EXIT, 1-31 a signal, TR_ERR; -1 none
+static int sig_num(char *s) {
+    char *p;
+    int k, i;
+    if (sh_digits(s)) { k = sh_atoi(s); return k < TR_SIGS ? k : 0 - 1; }
+    if (sig_up(s[0]) == 'S' && sig_up(s[1]) == 'I' && sig_up(s[2]) == 'G') s = s + 3;
+    if (sig_up(s[0]) == 'E' && sig_up(s[1]) == 'R' && sig_up(s[2]) == 'R' && !s[3]) return TR_ERR;
+    p = sig_names;
+    k = 0;
+    while (*p) {
+        i = 0;
+        while (s[i] && p[i] != ' ' && p[i] && sig_up(s[i]) == p[i]) ++i;
+        if (!s[i] && (!p[i] || p[i] == ' ')) return k;
+        while (*p && *p != ' ') ++p;
+        if (*p) ++p;
+        ++k;
+    }
+    return 0 - 1;
+}
+
+// ---- trap ----
+//
+// trap [ACTION] CONDITION...: ACTION run when CONDITION comes -- EXIT (0)
+// as the shell ends, ERR where a failure would end it under set -e, or a
+// signal. '' ignores the signal; - (or a number alone first) puts the
+// conditions back. A signal's trap runs between commands, never in the
+// middle of one: the handler only notes it (tr_pend), and sh_runtraps runs
+// what is noted after the command, or the program it waited for, is done
+// -- with $? as it was, and never one trap inside another. In ( ... ) and
+// $(...) the traps start unset, ignored ones staying ignored, their EXIT
+// trap runs at their end, and the outer ones come back (tr_enter,
+// tr_leave), as a forked subshell's would. A program the shell starts has
+// every signal at its default: C4IX's kernel keeps no "ignored" across
+// spawn (plan-shell.md section 4).
+static char *tr_act[TR_N];     // the action; 0 none; "" ignored
+static int tr_pend[TR_N];
+static int tr_any;             // a tr_pend is set
+static int tr_running;
+static void sh_on_int(int type, int sig, int mode, int a, int *bp, int *sp, int *returnpc);
+
+static void tr_on_sig(int type, int sig, int mode, int a, int *bp, int *sp, int *returnpc) {
+    if (sig > 0 && sig < TR_SIGS) { tr_pend[sig] = 1; tr_any = 1; }
+}
+static void tr_on_ign(int type, int sig, int mode, int a, int *bp, int *sp, int *returnpc) {}
+
+static void tr_install(int s) {
+    if (s < 1 || s >= TR_SIGS) return;
+    if (!tr_act[s]) __c4_signal(s, (s == 2 && interactive) ? (int *)&sh_on_int : (int *)0);
+    else if (!tr_act[s][0]) __c4_signal(s, (int *)&tr_on_ign);
+    else __c4_signal(s, (int *)&tr_on_sig);
+}
+
+// trap K's action run, $? kept as it was (unless it ends the shell)
+static void tr_run(int k) {
+    char *t;
+    int keep;
+    if (!tr_act[k] || !tr_act[k][0] || tr_running) return;
+    if (!(t = sh_dup(tr_act[k], ustrlen(tr_act[k])))) return;
+    keep = sh_last;
+    ++tr_running;
+    sh_unit(t, ustrlen(t), U_PROG, 1);
+    --tr_running;
+    free(t);
+    sh_last = keep;
+}
+
+static void sh_runtraps() {
+    int i;
+    if (!tr_any || tr_running) return;
+    tr_any = 0;
+    i = 1;
+    while (i < TR_SIGS) {
+        if (tr_pend[i]) { tr_pend[i] = 0; tr_run(i); }
+        ++i;
+    }
+}
+
+// the EXIT trap, once, as the shell (or a subshell) ends with ST: what
+// the shell ends with then (an exit in it says)
+static int sh_exittrap(int st) {
+    char *t;
+    int ox;
+    if (!tr_act[0] || !tr_act[0][0] || tr_running) return st;
+    t = tr_act[0];
+    tr_act[0] = 0;
+    ox = sh_exiting;
+    sh_exiting = 0;
+    sh_last = st;
+    ++tr_running;
+    sh_unit(t, ustrlen(t), U_PROG, 1);
+    --tr_running;
+    free(t);
+    if (sh_exiting) st = sh_status;
+    sh_exiting = ox;
+    return st;
+}
+
+// into a ( ... ) or $(...): the outer traps kept, the inner ones started
+static char **tr_enter() {
+    char **o;
+    int i;
+    if (!(o = (char **)ualloc(TR_N * sizeof(char *)))) return 0;
+    i = 0;
+    while (i < TR_N) {
+        o[i] = tr_act[i];
+        tr_act[i] = (o[i] && !o[i][0]) ? sh_dup("", 0) : 0;
+        if (o[i] && i > 0 && i < TR_SIGS) tr_install(i);
+        ++i;
+    }
+    return o;
+}
+
+// out of it, with ST: its EXIT trap run, the outer traps back; the status
+static int tr_leave(char **o, int st) {
+    int i;
+    if (!o) return st;
+    st = sh_exittrap(st);
+    i = 0;
+    while (i < TR_N) {
+        if (tr_act[i]) free(tr_act[i]);
+        tr_act[i] = o[i];
+        if (i > 0 && i < TR_SIGS) tr_install(i);
+        tr_pend[i] = 0;
+        ++i;
+    }
+    free(o);
+    return st;
+}
+
+static void tr_list() {
+    int i;
+    i = 0;
+    while (i < TR_N) {
+        if (tr_act[i]) { uputs("trap -- "); sh_putq(tr_act[i]); uprintf(" %s\n", sig_name(i)); }
+        ++i;
+    }
+}
+
+static int bi_trap(char **argv, int argc) {
+    char *act;
+    int k, s, bad;
+    k = 1;
+    if (k < argc && !ustrcmp(argv[k], "--")) ++k;
+    if (k >= argc || (k + 1 == argc && !ustrcmp(argv[k], "-p"))) { tr_list(); return 0; }
+    act = argv[k];
+    // one operand that is a condition, or a number first: the conditions put back
+    if (k + 1 == argc || sh_digits(act) || !ustrcmp(act, "-")) {
+        if (ustrcmp(act, "-")) act = "-"; else ++k;
+    }
+    else ++k;
+    bad = 0;
+    while (k < argc) {
+        s = sig_num(argv[k]);
+        if (s < 0) { ufprintf(STDERR, "trap: %s: no such signal\n", argv[k]); bad = 1; }
+        else if (s == 9 || s == 19) { ufprintf(STDERR, "trap: %s: cannot be caught\n", argv[k]); bad = 1; }
+        else {
+            if (tr_act[s]) free(tr_act[s]);
+            tr_act[s] = !ustrcmp(act, "-") ? 0 : sh_dup(act, ustrlen(act));
+            tr_install(s);
+        }
+        ++k;
+    }
+    return bad;
+}
+
+// ---- printf ----
+//
+// printf FORMAT [ARG...], POSIX's: %s %b %c %d %i %u %o %x %X %%, the flags
+// - + space # 0, a width and a precision (or * for either), the format used
+// again while ARGs are left, a missing ARG "" or 0. A number may be
+// decimal, 0x hex, 0 octal, or 'c for c's code; one that is not is said,
+// and the status is 1. %b takes echo -e's escapes, and \c there ends all
+// output. The format's own escapes: \\ \a \b \f \n \r \t \v \NNN (\" is
+// none, as POSIX and ash have it).
+// There are no floats here: %e %f %g say so (plan-shell.md D5).
+static char *pf_buf;
+static int pf_n, pf_cap, pf_err, pf_stop;
+
+static void pf_put(int c) {
+    char *nb;
+    int i;
+    if (pf_n + 1 >= pf_cap) {
+        if (!(nb = (char *)ualloc(pf_cap * 2 + 64))) return;
+        i = 0;
+        while (i < pf_n) { nb[i] = pf_buf[i]; ++i; }
+        if (pf_buf) free(pf_buf);
+        pf_buf = nb;
+        pf_cap = pf_cap * 2 + 64;
+    }
+    pf_buf[pf_n] = c;
+    ++pf_n;
+}
+
+static void pf_pad(int n, int c) { while (n > 0) { pf_put(c); --n; } }
+
+static int pf_digit(int c, int base) {
+    int d;
+    if (c >= '0' && c <= '9') d = c - '0';
+    else if (c >= 'a' && c <= 'f') d = c - 'a' + 10;
+    else if (c >= 'A' && c <= 'F') d = c - 'A' + 10;
+    else return 0 - 1;
+    return d < base ? d : 0 - 1;
+}
+
+static int pf_num(char *a) {
+    char *p, *q;
+    int neg, v, base, d;
+    if (!a || !*a) return 0;
+    if (a[0] == C_SQ || a[0] == C_DQ) return a[1] & 255;
+    p = a;
+    while (*p == ' ' || *p == C_TAB) ++p;
+    neg = 0;
+    if (*p == '-') { neg = 1; ++p; } else if (*p == '+') ++p;
+    base = 10;
+    if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) { base = 16; p = p + 2; }
+    else if (p[0] == '0' && p[1]) base = 8;
+    q = p;
+    v = 0;
+    while ((d = pf_digit(*p, base)) >= 0) { v = v * base + d; ++p; }
+    if (*p || p == q) { ufprintf(STDERR, "printf: %s: not a number\n", a); pf_err = 1; }
+    return neg ? -v : v;
+}
+
+static void pf_int(int v, int conv, int fm, int fplus, int fsp, int falt, int fz, int width, int prec) {
+    char dig[80];
+    int nd, neg, base, bits, w, d, zeros, len, pad, q, r, sign, pre;
+    base = conv == 'o' ? 8 : (conv == 'x' || conv == 'X') ? 16 : 10;
+    w = sizeof(int) * 8;
+    neg = 0;
+    nd = 0;
+    if (conv == 'd' || conv == 'i') {
+        neg = v < 0;
+        do { d = v % 10; if (d < 0) d = -d; dig[nd] = '0' + d; ++nd; v = v / 10; } while (v);
+    }
+    else if (base != 10) {
+        bits = base == 8 ? 3 : 4;
+        do {
+            d = v & (base - 1);
+            dig[nd] = d < 10 ? '0' + d : (conv == 'X' ? 'A' : 'a') + d - 10;
+            ++nd;
+            v = (v >> bits) & ((1 << (w - bits)) - 1);
+        } while (v);
+    }
+    else {
+        // the word unsigned: halved first, so the division is a signed one's
+        if (v < 0) {
+            q = ((v >> 1) & ~(1 << (w - 1))) / 5;
+            r = v - q * 10;
+            dig[nd] = '0' + r; ++nd;
+            v = q;
+        }
+        do { dig[nd] = '0' + v % 10; ++nd; v = v / 10; } while (v);
+    }
+    if (prec == 0 && nd == 1 && dig[0] == '0') nd = 0;
+    zeros = prec > nd ? prec - nd : 0;
+    pre = 0;
+    if (falt && conv == 'o' && !zeros && (!nd || dig[nd - 1] != '0')) zeros = 1;
+    if (falt && (conv == 'x' || conv == 'X') && nd && !(nd == 1 && dig[0] == '0')) pre = 2;
+    sign = 0;
+    if (conv == 'd' || conv == 'i') sign = neg ? '-' : fplus ? '+' : fsp ? ' ' : 0;
+    len = (sign ? 1 : 0) + pre + zeros + nd;
+    if (prec >= 0) fz = 0;
+    pad = width > len ? width - len : 0;
+    if (!fm && !fz) pf_pad(pad, ' ');
+    if (sign) pf_put(sign);
+    if (pre) { pf_put('0'); pf_put(conv); }
+    if (!fm && fz) pf_pad(pad, '0');
+    pf_pad(zeros, '0');
+    while (nd > 0) { --nd; pf_put(dig[nd]); }
+    if (fm) pf_pad(pad, ' ');
+}
+
+static void pf_str(char *s, int n, int fm, int width) {
+    int pad;
+    pad = width > n ? width - n : 0;
+    if (!fm) pf_pad(pad, ' ');
+    while (n > 0) { pf_put(*s); ++s; --n; }
+    if (fm) pf_pad(pad, ' ');
+}
+
+// the format's escape at P (past its \): the character put, where it goes on
+static char *pf_fesc(char *p) {
+    int c, v, n;
+    c = *p;
+    if (!c) { pf_put(C_BS); return p; }
+    ++p;
+    if (c >= '0' && c <= '7') {
+        v = c - '0';
+        n = 1;
+        while (n < 3 && *p >= '0' && *p <= '7') { v = v * 8 + (*p - '0'); ++p; ++n; }
+        pf_put(v & 255);
+        return p;
+    }
+    if (c == 'n') c = C_NL;
+    else if (c == 't') c = C_TAB;
+    else if (c == 'r') c = 13;
+    else if (c == 'a') c = 7;
+    else if (c == 'b') c = 8;
+    else if (c == 'f') c = 12;
+    else if (c == 'v') c = 11;
+    else if (c != C_BS) pf_put(C_BS);
+    pf_put(c);
+    return p;
+}
+
+static int bi_printf(char **argv, int argc) {
+    char *f, *p, *a, *t;
+    int k, used, fm, fplus, fsp, falt, fz, width, prec, conv, n, stop, i;
+    k = 1;
+    if (k < argc && !ustrcmp(argv[k], "--")) ++k;
+    if (k >= argc) { ufprintf(STDERR, "printf: a format is wanted\n"); return 2; }
+    f = argv[k];
+    ++k;
+    pf_n = 0; pf_err = 0; pf_stop = 0;
+    while (!pf_stop) {
+        used = 0;
+        p = f;
+        while (*p && !pf_stop) {
+            if (*p == C_BS) { p = pf_fesc(p + 1); continue; }
+            if (*p != '%') { pf_put(*p); ++p; continue; }
+            ++p;
+            if (*p == '%') { pf_put('%'); ++p; continue; }
+            fm = 0; fplus = 0; fsp = 0; falt = 0; fz = 0;
+            while (*p == '-' || *p == '+' || *p == ' ' || *p == '#' || *p == '0') {
+                if (*p == '-') fm = 1; else if (*p == '+') fplus = 1; else if (*p == ' ') fsp = 1;
+                else if (*p == '#') falt = 1; else fz = 1;
+                ++p;
+            }
+            width = 0;
+            if (*p == '*') { width = pf_num(k < argc ? argv[k] : 0); if (k < argc) { ++k; ++used; } ++p; if (width < 0) { fm = 1; width = -width; } }
+            else while (*p >= '0' && *p <= '9') { width = width * 10 + (*p - '0'); ++p; }
+            prec = 0 - 1;
+            if (*p == '.') {
+                ++p;
+                prec = 0;
+                if (*p == '*') { prec = pf_num(k < argc ? argv[k] : 0); if (k < argc) { ++k; ++used; } ++p; }
+                else while (*p >= '0' && *p <= '9') { prec = prec * 10 + (*p - '0'); ++p; }
+            }
+            while (*p == 'l' || *p == 'h' || *p == 'j' || *p == 'z' || *p == 't' || *p == 'q' || *p == 'L') ++p;
+            conv = *p;
+            if (conv) ++p;
+            a = k < argc ? argv[k] : 0;
+            if (conv == 's' || conv == 'b' || conv == 'c' || conv == 'd' || conv == 'i' || conv == 'u' ||
+                conv == 'o' || conv == 'x' || conv == 'X') { if (k < argc) { ++k; ++used; } }
+            if (conv == 's') { if (!a) a = ""; n = ustrlen(a); if (prec >= 0 && prec < n) n = prec; pf_str(a, n, fm, width); }
+            else if (conv == 'c') { if (!a) a = ""; pf_str(a, *a ? 1 : 0, fm, width); }
+            else if (conv == 'b') {
+                if (!a) a = "";
+                if (!(t = (char *)ualloc(ustrlen(a) + 1))) { pf_err = 1; continue; }
+                n = 0;
+                stop = 0;
+                echo_esc(a, t, &n, &stop);
+                if (prec >= 0 && prec < n) n = prec;
+                pf_str(t, n, fm, width);
+                free(t);
+                if (stop) pf_stop = 1;
+            }
+            else if (conv == 'd' || conv == 'i' || conv == 'u' || conv == 'o' || conv == 'x' || conv == 'X')
+                pf_int(pf_num(a), conv, fm, fplus, fsp, falt, fz, width, prec);
+            else if (conv == 'e' || conv == 'E' || conv == 'f' || conv == 'F' || conv == 'g' || conv == 'G' || conv == 'a' || conv == 'A') {
+                ufprintf(STDERR, "printf: %%%c: no floats here\n", conv);
+                if (k < argc) { ++k; ++used; }
+                pf_err = 1;
+            }
+            else {
+                ufprintf(STDERR, "printf: %%%c: no such conversion\n", conv ? conv : '?');
+                pf_err = 1;
+                pf_stop = 1;
+            }
+        }
+        if (!used || k >= argc) break;
+    }
+    i = pf_n ? write(STDOUT, pf_buf, pf_n) : 0;
+    if (pf_cap > 4096) { free(pf_buf); pf_buf = 0; pf_cap = 0; }
+    if (i != pf_n) return 1;
+    return pf_err;
+}
+
+// ---- command, type, hash, alias ----
+
+enum { AL_MAX = 128, HS_MAX = 64 };
+static char *al_name[AL_MAX];
+static char *al_val[AL_MAX];
+static int al_busy[AL_MAX];   // being expanded now: not again in its own text
+static int al_n;
+static char *hs_name[HS_MAX];
+static char *hs_path[HS_MAX];
+static int hs_n;
+static int bi_find(char *n);
+
+static int al_find(char *n) {
+    int i;
+    i = 0;
+    while (i < al_n) { if (!ustrcmp(al_name[i], n)) return i; ++i; }
+    return 0 - 1;
+}
+
+static int sh_keyword(char *n) {
+    return !ustrcmp(n, "if") || !ustrcmp(n, "then") || !ustrcmp(n, "else") || !ustrcmp(n, "elif") ||
+           !ustrcmp(n, "fi") || !ustrcmp(n, "do") || !ustrcmp(n, "done") || !ustrcmp(n, "case") ||
+           !ustrcmp(n, "esac") || !ustrcmp(n, "while") || !ustrcmp(n, "until") || !ustrcmp(n, "for") ||
+           !ustrcmp(n, "in") || !ustrcmp(n, "{") || !ustrcmp(n, "}") || !ustrcmp(n, "!");
+}
+
+// the program NAME is along PATH (or itself, with a /), or 0
+static char *sh_whichpath(char *name) {
+    int st[4], i;
+    i = 0;
+    while (name[i] && name[i] != '/') ++i;
+    if (name[i]) return (ustat(name, st) == 0 && st[0] == 2) ? name : 0;
+    return sh_candidate(name, 0);
+}
+
+static void hs_clear() {
+    while (hs_n > 0) { --hs_n; free(hs_name[hs_n]); free(hs_path[hs_n]); }
+}
+
+// command -v (V 0) and -V and type (V 1): what NAME is; 0, or 127 for nothing
+static int sh_describe(char *n, int v) {
+    char *p;
+    int a;
+    if ((a = al_find(n)) >= 0) {
+        if (v) uprintf("%s is an alias for %s\n", n, al_val[a]);
+        else { uprintf("alias %s=", n); sh_putq(al_val[a]); uputs("\n"); }
+        return 0;
+    }
+    if (sh_keyword(n)) { if (v) uprintf("%s is a shell keyword\n", n); else uprintf("%s\n", n); return 0; }
+    if (fn_find(n) >= 0) { if (v) uprintf("%s is a function\n", n); else uprintf("%s\n", n); return 0; }
+    if (bi_find(n) >= 0 || !ustrcmp(n, "exec")) { if (v) uprintf("%s is a shell builtin\n", n); else uprintf("%s\n", n); return 0; }
+    if ((p = sh_whichpath(n))) { if (v) uprintf("%s is %s\n", n, p); else uprintf("%s\n", p); return 0; }
+    if (v) ufprintf(STDERR, "%s: not found\n", n);
+    return 127;
+}
+
+// command [-p] -v|-V NAME...; running a command is sh_simple2's (it skips
+// the functions)
+static int bi_command(char **argv, int argc) {
+    int k, v, st, r;
+    k = 1;
+    v = 0 - 1;
+    while (k < argc && argv[k][0] == '-' && argv[k][1]) {
+        if (!ustrcmp(argv[k], "-v")) v = 0;
+        else if (!ustrcmp(argv[k], "-V")) v = 1;
+        else if (ustrcmp(argv[k], "-p")) { ufprintf(STDERR, "command: %s: no such option\n", argv[k]); return 2; }
+        ++k;
+    }
+    if (v < 0) return 0;
+    st = 0;
+    while (k < argc) { if ((r = sh_describe(argv[k], v))) st = r; ++k; }
+    return st;
+}
+
+static int bi_type(char **argv, int argc) {
+    int k, st, r;
+    st = 0;
+    k = 1;
+    while (k < argc) { if ((r = sh_describe(argv[k], 1))) st = r; ++k; }
+    return st;
+}
+
+// hash [-r] [NAME...]: the programs NAMEs are, looked up and remembered;
+// hash alone lists them. (The shell looks along PATH each time anyway;
+// this answers what scripts ask of it.)
+static int bi_hash(char **argv, int argc) {
+    char *p;
+    int k, st, i;
+    if (argc == 1) { i = 0; while (i < hs_n) { uprintf("%s\n", hs_path[i]); ++i; } return 0; }
+    st = 0;
+    k = 1;
+    while (k < argc) {
+        if (!ustrcmp(argv[k], "-r")) hs_clear();
+        else if (!(p = sh_whichpath(argv[k]))) { ufprintf(STDERR, "hash: %s: not found\n", argv[k]); st = 1; }
+        else {
+            i = 0;
+            while (i < hs_n && ustrcmp(hs_name[i], argv[k])) ++i;
+            if (i == hs_n && hs_n < HS_MAX) {
+                hs_name[hs_n] = sh_dup(argv[k], ustrlen(argv[k]));
+                hs_path[hs_n] = sh_dup(p, ustrlen(p));
+                if (hs_name[hs_n] && hs_path[hs_n]) ++hs_n;
+            }
+        }
+        ++k;
+    }
+    return st;
+}
+
+// alias [NAME[=VALUE]...]: a command word NAME becomes VALUE when it is run
+// (sh_simple2); alias alone lists them as NAME='VALUE'
+static int bi_alias(char **argv, int argc) {
+    int k, i, n, st;
+    char *v;
+    if (argc == 1) {
+        i = 0;
+        while (i < al_n) { uprintf("%s=", al_name[i]); sh_putq(al_val[i]); uputs("\n"); ++i; }
+        return 0;
+    }
+    st = 0;
+    k = 1;
+    while (k < argc) {
+        n = 0;
+        while (argv[k][n] && argv[k][n] != '=') ++n;
+        if (!argv[k][n]) {
+            if ((i = al_find(argv[k])) >= 0) { uprintf("%s=", al_name[i]); sh_putq(al_val[i]); uputs("\n"); }
+            else { ufprintf(STDERR, "alias: %s: not found\n", argv[k]); st = 1; }
+        }
+        else if (n) {
+            argv[k][n] = 0;
+            i = al_find(argv[k]);
+            v = sh_dup(argv[k] + n + 1, ustrlen(argv[k] + n + 1));
+            if (i >= 0) { free(al_val[i]); al_val[i] = v; }
+            else if (al_n < AL_MAX && v) { al_name[al_n] = sh_dup(argv[k], n); al_val[al_n] = v; al_busy[al_n] = 0; ++al_n; }
+            else { ufprintf(STDERR, "alias: more than %d\n", AL_MAX); st = 1; }
+            argv[k][n] = '=';
+        }
+        ++k;
+    }
+    return st;
+}
+
+static int bi_unalias(char **argv, int argc) {
+    int k, i, st;
+    st = 0;
+    k = 1;
+    while (k < argc) {
+        if (!ustrcmp(argv[k], "-a")) { while (al_n > 0) { --al_n; free(al_name[al_n]); free(al_val[al_n]); } }
+        else if ((i = al_find(argv[k])) < 0) { ufprintf(STDERR, "unalias: %s: not found\n", argv[k]); st = 1; }
+        else {
+            free(al_name[i]); free(al_val[i]);
+            while (i + 1 < al_n) { al_name[i] = al_name[i + 1]; al_val[i] = al_val[i + 1]; al_busy[i] = al_busy[i + 1]; ++i; }
+            --al_n;
+        }
+        ++k;
+    }
+    return st;
+}
+
+// ---- getopts ----
+//
+// getopts OPTSTRING NAME [ARG...], POSIX's: the next option of ARG... (or
+// $1...) into NAME, its argument into OPTARG, OPTIND the next word's
+// number. A cluster (-ab) is gone through a letter at a time; go_pos is
+// where in the word, kept while OPTIND is what getopts last left it (a
+// script that sets OPTIND=1, or a function's local OPTIND, starts again).
+// An unknown option or a missing argument: NAME '?', and a message, or
+// with OPTSTRING's leading ':' no message, OPTARG the letter, and ':' for
+// the missing argument. At the end, NAME '?' and status 1.
+static int go_pos, go_last;
+
+static void v_unset_name(char *n) {
+    int i;
+    if ((i = v_find(n, ustrlen(n))) >= 0) v_unset(i);
+}
+
+// the end of the options: NAME '?', OPTIND past them
+static int go_done(char *name, int ind) {
+    go_pos = 1;
+    go_last = ind;
+    sh_setvar("OPTIND", 6, sh_num(ind));
+    sh_setvar(name, ustrlen(name), "?");
+    return 1;
+}
+
+static int bi_getopts(char **argv, int argc) {
+    char **av;
+    char *os, *name, *a, *o, *ov;
+    char one[2];
+    int nav, ind, c, silent;
+    if (argc < 3) { ufprintf(STDERR, "getopts: OPTSTRING NAME [ARG...]\n"); return 2; }
+    os = argv[1];
+    name = argv[2];
+    if (argc > 3) { av = argv + 3; nav = argc - 3; } else { av = sh_pos; nav = sh_npos; }
+    silent = os[0] == ':';
+    if (silent) ++os;
+    ov = v_get("OPTIND", 6);
+    ind = ov ? sh_atoi(ov) : 1;
+    if (ind < 1) ind = 1;
+    if (ind != go_last || go_pos < 1) go_pos = 1;
+    one[1] = 0;
+    if (ind > nav) return go_done(name, ind);
+    a = av[ind - 1];
+    if (go_pos == 1) {
+        if (a[0] != '-' || !a[1]) return go_done(name, ind);
+        if (a[1] == '-' && !a[2]) return go_done(name, ind + 1);
+    }
+    c = a[go_pos];
+    ++go_pos;
+    one[0] = c;
+    o = os;
+    while (*o && (*o != c || c == ':')) ++o;
+    if (!*o) {
+        if (silent) sh_setvar("OPTARG", 6, one);
+        else { ufprintf(STDERR, "getopts: -%c: no such option\n", c); v_unset_name("OPTARG"); }
+        sh_setvar(name, ustrlen(name), "?");
+    }
+    else if (o[1] == ':') {
+        if (a[go_pos]) { sh_setvar("OPTARG", 6, a + go_pos); ++ind; go_pos = 1; }
+        else if (ind < nav) { sh_setvar("OPTARG", 6, av[ind]); ind = ind + 2; go_pos = 1; }
+        else {
+            if (silent) { sh_setvar("OPTARG", 6, one); sh_setvar(name, ustrlen(name), ":"); }
+            else { ufprintf(STDERR, "getopts: -%c: an argument is wanted\n", c); v_unset_name("OPTARG"); sh_setvar(name, ustrlen(name), "?"); }
+            ++ind;
+            go_pos = 1;
+            go_last = ind;
+            sh_setvar("OPTIND", 6, sh_num(ind));
+            return 0;
+        }
+        sh_setvar(name, ustrlen(name), one);
+    }
+    else { v_unset_name("OPTARG"); sh_setvar(name, ustrlen(name), one); }
+    if (go_pos > 1 && !a[go_pos]) { ++ind; go_pos = 1; }
+    go_last = ind;
+    sh_setvar("OPTIND", 6, sh_num(ind));
+    return 0;
+}
+
+// ---- readonly ----
+
+static int bi_readonly(char **argv, int argc) {
+    int k, n, i, st;
+    char *s;
+    if (argc == 1 || (argc == 2 && !ustrcmp(argv[1], "-p"))) {
+        i = 0;
+        while (i < nvars) {
+            if (sh_vfl[i] & V_RO) {
+                s = sh_vars[i];
+                n = 0;
+                while (s[n] != '=') ++n;
+                s[n] = 0;
+                uprintf("readonly %s=", s);
+                s[n] = '=';
+                sh_putq(s + n + 1);
+                uputs("\n");
+            }
+            ++i;
+        }
+        return 0;
+    }
+    st = 0;
+    k = 1;
+    if (!ustrcmp(argv[k], "-p") || !ustrcmp(argv[k], "--")) ++k;
+    while (k < argc) {
+        n = sh_assign(argv[k]);
+        if (!n && !sh_isname(argv[k])) { ufprintf(STDERR, "readonly: %s: not a name\n", argv[k]); st = 1; ++k; continue; }
+        if (!n) n = ustrlen(argv[k]);
+        if (argv[k][n] == '=') { if (sh_setvar(argv[k], n, argv[k] + n + 1)) { st = 1; ++k; continue; } }
+        else if (v_find(argv[k], n) < 0) sh_setvar(argv[k], n, "");
+        if ((i = v_find(argv[k], n)) >= 0) sh_vfl[i] = sh_vfl[i] | V_RO;
+        ++k;
+    }
+    return st;
+}
+
+// ---- ulimit, times ----
+//
+// ulimit [-HSacdfnstv] [N]: C4IX's limits as there are any -- 64 open
+// descriptors a task -- and unlimited for the rest. Setting one is taken
+// and does nothing (no limit is enforced that a shell could lower), so
+// `ulimit -c 0` in a script goes by.
+static int bi_ulimit(char **argv, int argc) {
+    int k, c, all;
+    char *a;
+    c = 'f';
+    all = 0;
+    k = 1;
+    while (k < argc && argv[k][0] == '-' && argv[k][1]) {
+        a = argv[k] + 1;
+        while (*a) {
+            if (*a == 'a') all = 1;
+            else if (*a != 'H' && *a != 'S') {
+                if (!x_in("cdfnstvlmu", *a)) { ufprintf(STDERR, "ulimit: -%c: no such limit\n", *a); return 2; }
+                c = *a;
+            }
+            ++a;
+        }
+        ++k;
+    }
+    if (k < argc) return 0;
+    if (all) {
+        uprintf("core file size (blocks)  (-c) unlimited\n");
+        uprintf("data seg size (kb)       (-d) unlimited\n");
+        uprintf("file size (blocks)       (-f) unlimited\n");
+        uprintf("open files               (-n) 64\n");
+        uprintf("stack size (kb)          (-s) unlimited\n");
+        uprintf("cpu time (seconds)       (-t) unlimited\n");
+        uprintf("virtual memory (kb)      (-v) unlimited\n");
+        return 0;
+    }
+    if (c == 'n') uprintf("64\n"); else uprintf("unlimited\n");
+    return 0;
+}
+
+// times: the shell's own processor time, user and system, from the
+// kernel's accounting (cpustat.h); the children's line is what of its
+// children is still running, the kernel keeping no total for those gone
+static void tm_put(int ms) {
+    int m;
+    m = ms / 60000;
+    ms = ms - m * 60000;
+    uprintf("%dm%d.%c%c%cs", m, ms / 1000, '0' + (ms / 100) % 10, '0' + (ms / 10) % 10, '0' + ms % 10);
+}
+
+static int bi_times() {
+    struct cpustat h;
+    struct cpustat_task *r;
+    int n, i, me, us, ks, uc, kc, cpms;
+    if (!(r = (struct cpustat_task *)ualloc(CPU_MAXT * sizeof(struct cpustat_task)))) return 1;
+    n = ucpustat((int *)&h, (int *)r, CPU_MAXT);
+    me = getpid();
+    us = 0; ks = 0; uc = 0; kc = 0;
+    cpms = h.cpms > 0 ? h.cpms : 20000;
+    i = 0;
+    while (i < n) {
+        if (r[i].id == me) { us = r[i].user / cpms; ks = r[i].kernel / cpms; }
+        else if (r[i].parent == me) { uc = uc + r[i].user / cpms; kc = kc + r[i].kernel / cpms; }
+        ++i;
+    }
+    free(r);
+    tm_put(us); uputs(" "); tm_put(ks); uputs("\n");
+    tm_put(uc); uputs(" "); tm_put(kc); uputs("\n");
+    return 0;
+}
+
+// umask -S, and a symbolic MODE (u=rwx,g=rx,o=): what bi_umask passes on
+static int um_sym(char *s, int m) {
+    int who, op, bits, c;
+    // m is the umask: the permissions are its complement
+    m = 511 & ~m;
+    while (*s) {
+        who = 0;
+        while (*s == 'u' || *s == 'g' || *s == 'o' || *s == 'a') {
+            if (*s == 'u') who = who | 448; else if (*s == 'g') who = who | 56; else if (*s == 'o') who = who | 7; else who = 511;
+            ++s;
+        }
+        if (!who) who = 511;
+        if (*s != '=' && *s != '+' && *s != '-') return 0 - 1;
+        op = *s;
+        ++s;
+        bits = 0;
+        while ((c = *s) == 'r' || c == 'w' || c == 'x') { bits = bits | (c == 'r' ? 292 : c == 'w' ? 146 : 73); ++s; }
+        bits = bits & who;
+        if (op == '=') m = (m & ~who) | bits;
+        else if (op == '+') m = m | bits;
+        else m = m & ~bits;
+        if (*s == ',') ++s; else if (*s) return 0 - 1;
+    }
+    return 511 & ~m;
+}
+
+static void um_show(int m) {
+    int p, i, w;
+    char b[24];
+    p = 511 & ~m;
+    i = 0;
+    w = 0;
+    while (w < 3) {
+        b[i] = w == 0 ? 'u' : w == 1 ? 'g' : 'o'; ++i;
+        b[i] = '='; ++i;
+        if (p & (256 >> (3 * w))) { b[i] = 'r'; ++i; }
+        if (p & (128 >> (3 * w))) { b[i] = 'w'; ++i; }
+        if (p & (64 >> (3 * w))) { b[i] = 'x'; ++i; }
+        if (w < 2) { b[i] = ','; ++i; }
+        ++w;
+    }
+    b[i] = C_NL; ++i;
+    write(STDOUT, b, i);
+}
+
 // the builtin NAME is, or -1
 enum { B_COLON = 1, B_TRUE, B_FALSE, B_ECHO, B_TEST, B_EXIT, B_JOBS, B_WAIT, B_KILL, B_HELP,
        B_CD, B_PWD, B_RM, B_MV, B_BREAK, B_CONT, B_RETURN, B_SHIFT, B_SET, B_UNSET, B_EXPORT,
-       B_READ, B_LOCAL, B_DOT, B_EVAL, B_UMASK };
+       B_READ, B_LOCAL, B_DOT, B_EVAL, B_UMASK, B_TRAP, B_PRINTF, B_COMMAND, B_TYPE, B_HASH,
+       B_ALIAS, B_UNALIAS, B_GETOPTS, B_READONLY, B_ULIMIT, B_TIMES };
 static int bi_find(char *n) {
     if (!ustrcmp(n, ":")) return B_COLON;
     if (!ustrcmp(n, "true")) return B_TRUE;
@@ -3230,6 +4170,17 @@ static int bi_find(char *n) {
     if (!ustrcmp(n, ".")) return B_DOT;
     if (!ustrcmp(n, "eval")) return B_EVAL;
     if (!ustrcmp(n, "umask")) return B_UMASK;
+    if (!ustrcmp(n, "trap")) return B_TRAP;
+    if (!ustrcmp(n, "printf")) return B_PRINTF;
+    if (!ustrcmp(n, "command")) return B_COMMAND;
+    if (!ustrcmp(n, "type")) return B_TYPE;
+    if (!ustrcmp(n, "hash")) return B_HASH;
+    if (!ustrcmp(n, "alias")) return B_ALIAS;
+    if (!ustrcmp(n, "unalias")) return B_UNALIAS;
+    if (!ustrcmp(n, "getopts")) return B_GETOPTS;
+    if (!ustrcmp(n, "readonly")) return B_READONLY;
+    if (!ustrcmp(n, "ulimit")) return B_ULIMIT;
+    if (!ustrcmp(n, "times")) return B_TIMES;
     return 0 - 1;
 }
 
@@ -3297,6 +4248,17 @@ static int bi_run(int b, char **argv, int argc) {
     if (b == B_LOCAL) return bi_local(argv, argc);
     if (b == B_DOT) return bi_dot(argv, argc);
     if (b == B_UMASK) return bi_umask(argv, argc);
+    if (b == B_TRAP) return bi_trap(argv, argc);
+    if (b == B_PRINTF) return bi_printf(argv, argc);
+    if (b == B_COMMAND) return bi_command(argv, argc);
+    if (b == B_TYPE) return bi_type(argv, argc);
+    if (b == B_HASH) return bi_hash(argv, argc);
+    if (b == B_ALIAS) return bi_alias(argv, argc);
+    if (b == B_UNALIAS) return bi_unalias(argv, argc);
+    if (b == B_GETOPTS) return bi_getopts(argv, argc);
+    if (b == B_READONLY) return bi_readonly(argv, argc);
+    if (b == B_ULIMIT) return bi_ulimit(argv, argc);
+    if (b == B_TIMES) return bi_times();
     return bi_eval(argv, argc);
 }
 
@@ -3718,11 +4680,41 @@ static int sh_exec(int s, int e, int mine, int bg, char **argv, int n) {
     return st;
 }
 
+// An alias's NAME as the command word: the command's text again, VALUE in
+// NAME's place, run as eval would; not in VALUE's own text again
+static int al_expand(int s, int e, int w, int mine) {
+    char *t, *v;
+    int k, a, o1, w1, w2, e1, n, st;
+    if ((a = al_find(tk_w[w])) < 0 || al_busy[a]) return 0 - 1;
+    k = 0;
+    while (tk_w[w][k]) { if (tk_w[w][k] == C_SQ || tk_w[w][k] == C_DQ || tk_w[w][k] == C_BS || tk_w[w][k] == '$' || tk_w[w][k] == C_BQ) return 0 - 1; ++k; }
+    v = al_val[a];
+    o1 = tk_o[s]; w1 = tk_o[w]; w2 = tk_e[w]; e1 = tk_e[e - 1];
+    n = (w1 - o1) + ustrlen(v) + (e1 - w2);
+    if (!(t = (char *)ualloc(n + 2))) return 0 - 1;
+    k = 0;
+    while (o1 + k < w1) { t[k] = usrc[o1 + k]; ++k; }
+    k = ustrcpy(t + k, v) - t - 1;
+    while (w2 < e1) { t[k] = usrc[w2]; ++k; ++w2; }
+    t[k] = 0;
+    if (mine == 1 && pl_totemp()) { free(t); return 1; }
+    al_busy[a] = 1;
+    st = sh_unit(t, k, U_PROG, 1);
+    al_busy[a] = 0;
+    free(t);
+    return st;
+}
+
 static int sh_simple2(int s, int e, int mine, int bg, int base) {
     char **argv;
-    int i, argc, n, prefix, st, mark, svm, svm2, fi, bi;
+    int i, argc, n, prefix, st, mark, svm, svm2, fi, bi, nofn;
     // set -n: nothing more is run (not set +n either, as POSIX lets it be)
     if (opt_n && !interactive) return 0;
+    if (al_n) {
+        i = s;
+        while (i < e && (tk_t[i] != TK_WORD || sh_assign(tk_w[i]))) i = i + (tk_t[i] == TK_WORD ? 1 : tk_t[i] == TK_IONUM ? 3 : 2);
+        if (i < e && (st = al_expand(s, e, i, mine)) >= 0) return st;
+    }
     xerr = 0;
     x_cmdst = 0 - 1;
     argc = base;
@@ -3740,16 +4732,25 @@ static int sh_simple2(int s, int e, int mine, int bg, int base) {
     args_top = argc + 1;
     argv = sh_args + base;
     if (!n) {
-        // no command: the assignments are this shell's; the redirections are made and undone
-        if (sh_assigns(s, e, 0)) return 1;
+        // no command: the assignments are this shell's; the redirections are
+        // made (first, so that what an assignment says goes where they say)
+        // and undone
         mark = rd_top;
         st = rd_apply(s, e);
+        if (!st && sh_assigns(s, e, 0)) st = 1;
         rd_undo(mark);
         if (st) return 1;
         return x_cmdst >= 0 ? x_cmdst : 0;
     }
     if (opt_x) sh_trace(argv, n);
-    fi = fn_find(argv[0]);
+    // command [-p] NAME ARG...: NAME, a builtin or a program, never a function
+    nofn = 0;
+    while (n > 1 && !ustrcmp(argv[0], "command") && (argv[1][0] != '-' || !ustrcmp(argv[1], "-p") || !ustrcmp(argv[1], "--"))) {
+        if (argv[1][0] == '-') { if (n < 3) break; ++argv; --n; }
+        ++argv; --n;
+        nofn = 1;
+    }
+    fi = nofn ? 0 - 1 : fn_find(argv[0]);
     if (fi < 0 && !ustrcmp(argv[0], "exec")) return sh_exec(s, e, mine, bg, argv, n);
     bi = fi < 0 ? bi_find(argv[0]) : 0 - 1;
     if (fi < 0 && bi < 0) return sh_external(s, e, mine, bg, argv, n);
@@ -3800,6 +4801,7 @@ static int p_simple(int ex, int mine, int bg) {
 // ( list ): in the shell, which is put back as it was after
 static int p_sub(int ex) {
     int *snap;
+    char **otr;
     int st, ob, oc, oret, rm;
     if (!ex) { p_list(0); p_need(); return 0; }
     snap = sv_snapshot();
@@ -3807,8 +4809,11 @@ static int p_sub(int ex) {
     loopdepth = 0;
     // what an exec in it does to the descriptors lasts until its end (sh_exec)
     rm = rd_top;
+    otr = tr_enter();
     ++sh_sub;
     st = p_list(1);
+    if (sh_exiting) st = sh_status;
+    st = tr_leave(otr, st);
     --sh_sub;
     rd_undo(rm);
     if (sh_exiting) st = sh_status;
@@ -4195,8 +5200,11 @@ static int p_andor(int ex) {
         p_nl();
         run = ex && !flow() && (isand ? st == 0 : st != 0);
     }
-    // set -e: a failure that was no condition ends the shell
-    if (ex && opt_e && st && ranlast && !p_neg && !cond_depth && !flow()) { sh_exiting = 1; sh_status = st; }
+    // trap ERR, and set -e: a failure that was no condition
+    if (ex && st && ranlast && !p_neg && !cond_depth && !flow()) {
+        if (tr_act[TR_ERR] && !tr_running) { sh_last = st; tr_run(TR_ERR); }
+        if (opt_e) { sh_exiting = 1; sh_status = st; }
+    }
     return st;
 }
 
@@ -4217,6 +5225,7 @@ static int p_list(int ex) {
             if (bg) { st = sh_bg(s, e); sh_last = st; }
             else st = p_andor(1);
             tp = e;
+            if (tr_any) sh_runtraps();
         }
         if (t_op(tp, OP_SEMI) || t_op(tp, OP_AMP) || t_op(tp, OP_NL)) { ++tp; p_nl(); }
         else break;
@@ -5066,6 +6075,8 @@ static void sh_loop() {
     int n, n0, r, st, eof;
     while (!sh_exiting) {
         sh_reap();
+        if (tr_any) sh_runtraps();
+        if (sh_exiting) break;
         sh_prompt();
         n = 0;
         eof = 0;
@@ -5187,6 +6198,7 @@ int main(int argc, char **argv) {
     sh_args_parse(argc, argv);
     if (sa_bad) return 2;
     v_import(sh_keeps_path(argc, argv));
+    sh_setvar("OPTIND", 6, "1");
     if (argv[0][0] == '-') v_login();
     // -c CMD [NAME [ARG...]]: the status is the last command's, or exit's.
     // An SSH server runs `ssh host CMD` so, with argv[0] the shell's name
@@ -5197,9 +6209,10 @@ int main(int argc, char **argv) {
         if (sa_k + 1 < argc) sh_zero = argv[sa_k + 1];
         if (sa_k + 2 < argc) { sh_pos = argv + sa_k + 2; sh_npos = argc - sa_k - 2; }
         sh_text(argv[sa_k], "-c");
+        i = sh_exittrap(sh_exiting ? sh_status : sh_last);
         if (njobs) sh_waitall();
         tmp_reap();
-        return sh_exiting ? sh_status : sh_last;
+        return i;
     }
     if (sa_p) inline_prompt = 1;
     else inline_prompt = sh_prompt_inline();
@@ -5248,6 +6261,9 @@ int main(int argc, char **argv) {
     }
     sh_desktop_login();
     sh_loop();
+    // a script that ends without exit: the last command's status
+    if (!sh_exiting && !sh_synerr) sh_status = sh_last;
+    sh_status = sh_exittrap(sh_status);
     if (njobs) sh_waitall();
     tmp_reap();
     if (script_fd != STDIN) uclose(script_fd);

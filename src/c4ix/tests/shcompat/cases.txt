@@ -524,3 +524,85 @@ $SH_T -e "echo old-init" < /dev/null 2>/dev/null; echo rc=$?
 printf "false\necho not-here\n" > /tmp/sa_es.sh; $SH_T -e /tmp/sa_es.sh; echo rc=$?; rm -f /tmp/sa_es.sh
 ### sh_c_missing
 $SH_T -c 2>/dev/null; echo rc=$?
+### printf_star
+printf '[%*d] [%-*s] [%.*s]\n' 5 42 4 ab 2 abcdef
+### printf_unsigned
+printf '%u %o %x %X %#o %#x\n' 7 8 255 255 8 255; printf '%x\n' -1 | grep -c '^f*$'
+### printf_b_stop
+printf '%b|%b\n' 'a\tb' 'c\cd'; echo after
+### printf_badnum
+printf '%d\n' 12abc 2>/dev/null; echo rc=$?
+### printf_char_code
+printf '%d %d\n' "'A" "'a"
+### printf_no_args
+printf 'plain\n'; printf '%s-%s\n'; printf '%d|\n'
+### printf_escapes_fmt
+printf 'q\"\\\101\n'
+### printf_redirect
+printf 'to-err\n' >&2 2>/dev/null; printf 'kept\n' > /tmp/sa_pf; cat /tmp/sa_pf; rm -f /tmp/sa_pf
+### read_d
+printf 'a:b:c' | { read -d : x; echo "[$x]"; }
+### read_u
+printf 'from3\n' > /tmp/sa_ru; exec 3< /tmp/sa_ru; read -u 3 l; echo "[$l]"; exec 3<&-; rm -f /tmp/sa_ru
+### read_t_timeout
+mkfifo /tmp/sa_ff 2>/dev/null || { echo no-fifo; exit 0; }; read -t 1 x < /tmp/sa_ff <> /tmp/sa_ff; echo rc=$?; rm -f /tmp/sa_ff
+### read_t_ready
+echo ready | { read -t 5 x; echo "rc=$? [$x]"; }
+### trap_reset
+trap 'echo t1' EXIT; trap - EXIT; trap; echo none
+### trap_numeric_reset
+trap 'echo t2' 0; trap 0; echo done
+### trap_multi
+trap 'echo multi' INT TERM; trap | grep -c multi
+### trap_in_func
+f() { trap 'echo from-func' EXIT; }; f; echo body
+### trap_exit_in_trap
+trap 'echo first; exit 7' EXIT; exit 3
+### trap_bad_sig
+trap 'x' NOSUCH 2>/dev/null; echo rc=$?
+### trap_err_cond
+trap 'echo err' ERR; if false; then :; fi; false || true; ! false; echo end
+### trap_subst_out
+x=$(trap 'echo bye' EXIT; echo hi); echo "[$x]"
+### getopts_cluster
+set -- -abc -d val x; while getopts abcd: o; do echo "$o ${OPTARG-}"; done; echo "OPTIND=$OPTIND"
+### getopts_dashdash
+set -- -a -- -b; while getopts ab o; do echo "$o"; done; shift $((OPTIND-1)); echo "rest=$*"
+### getopts_args
+while getopts x: o -x 1 -x 2; do echo "$o=$OPTARG"; done
+### getopts_missing
+set -- -b; getopts b: o 2>/dev/null; echo "o=$o rc=$?"
+### readonly_unset
+readonly ru=1; unset ru 2>/dev/null; echo "rc=$? ru=$ru"
+### readonly_export
+readonly rx=5; export rx; $SH_T -c 'echo $rx'
+### command_p
+command -p echo via-p
+### command_v_builtin_fn
+f() { :; }; command -v f; command -v cd; command -v if
+### type_notfound
+type nosuch_zz > /dev/null 2>&1; echo rc=$?
+### hash_r
+hash cat; hash -r; hash | grep -c cat
+### alias_recursive
+alias echo='echo pre'
+echo x
+### alias_args
+alias say='echo said'
+say more words
+### umask_sym
+umask 022; umask g-x,o=; umask
+### cd_P
+cd -P / && pwd; cd -L /tmp && pwd
+### test_O
+[ -O /tmp/. ] ; echo O=$?
+### kill_s_name
+$SH_T -c 'kill -s TERM $$'; echo rc=$?; $SH_T -c 'kill -TERM $$'; echo rc=$?; $SH_T -c 'kill -15 $$'; echo rc=$?
+### kill_l_status
+kill -l 143 2>/dev/null || echo no-kill
+### ulimit_set
+ulimit -c 0 2>/dev/null; echo rc=$?
+### script_last_status
+printf 'false\n' > /tmp/sa_ls.sh; $SH_T /tmp/sa_ls.sh; echo rc=$?; rm -f /tmp/sa_ls.sh
+### set_pipefail_off
+set -o pipefail; set +o pipefail; false | true; echo rc=$?

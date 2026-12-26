@@ -1,0 +1,3 @@
+HUP INT QUIT ILL TRA
+@@stderr none
+@@rc 0

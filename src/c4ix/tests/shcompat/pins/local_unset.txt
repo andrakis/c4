@@ -1,0 +1,3 @@
+[g]
+@@stderr none
+@@rc 0

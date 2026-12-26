@@ -104,15 +104,29 @@ origin https://hv.example.home
 
 `hvweb on` or `hvweb -d` again reads it.
 
-## nginx in front
+## Behind nginx
+
+hvweb has no TLS of its own: for HTTPS, put nginx in front of it. nginx holds
+the certificate, and hvweb stays plain HTTP on the LAN between the two.
 
 ```
+server {
+    listen 80;
+    server_name hv.example.home;
+    return 301 https://$host$request_uri;
+}
+
 server {
     listen 443 ssl;
     server_name hv.example.home;
     ssl_certificate     /etc/nginx/certs/hv.crt;
     ssl_certificate_key /etc/nginx/certs/hv.key;
-    location / {
+
+    # hvweb's limits: a body of 2 KB, a whole request of 8 KB
+    client_max_body_size 2k;
+
+    # a view's screen: one long-lived WebSocket each
+    location /ws {
         proxy_pass http://PC:8080;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
@@ -120,12 +134,52 @@ server {
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "upgrade";
+        proxy_read_timeout 1h;
+        proxy_send_timeout 1h;
+        proxy_buffering off;
+    }
+
+    location / {
+        proxy_pass http://PC:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_http_version 1.1;
     }
 }
 ```
 
-and in `/etc/hvweb.conf`, `proxy` with nginx's address, `origin
-https://hv.example.home`, and `allow` with nginx's address alone, so that
+Each part, and why:
+
+- **`/ws`:** the view's WebSocket needs the `Upgrade` and `Connection`
+  headers. A screen that does not change sends nothing in either direction,
+  so nginx's 60-second default would cut a quiet view. With an hour, a view
+  left quiet for that long says "disconnected", and its button opens it again.
+  Don't go much longer: hvweb has 16 connections in all, and a view whose
+  browser vanished keeps one until the timeout runs out.
+- **`client_max_body_size 2k`:** hvweb refuses a body over 2 KB, so nginx
+  refuses it first, with the same 413. The head and body together must also
+  fit in 8 KB, so large cookies that other sites on the same domain set count
+  against hvweb.
+- **`X-Forwarded-For`:** hvweb takes the last address in it, the one nginx
+  adds, so a browser cannot choose its own. That address is the one the login
+  limits and `allow` go by.
+- **`X-Forwarded-Proto`:** `https` makes the login cookie `Secure`.
+
+Then, in `/etc/hvweb.conf`:
+
+- `proxy` with nginx's address, as the PC sees it.
+- `origin https://hv.example.home`, the page's own address through nginx.
+  Without it, every POST through nginx is a 403, the login included.
+- `allow` lines that cover nginx **and** the browsers.
+
+hvweb checks `allow` twice. First, when a connection opens, for the address
+it comes from (nginx's always passes). Then, for each request through the
+proxy, for the browser's address from `X-Forwarded-For`. So `allow` with
+nginx's address alone refuses every browser through it ("not from here").
+The lines that let the browsers in also let those machines reach port 8080
+directly, past nginx: hvweb cannot yet say "only the proxy connects". With no
+`allow` lines at all, anyone may connect.
 nothing else on the LAN reaches the page.
 
 ## Over SSH instead

@@ -18,7 +18,8 @@
 //                                      or every machine left where it is
 //   vm pause ID | resume ID            a running machine stopped where it is
 //                                      (its memory and screen kept, its clock
-//                                      stopped), and on again
+//                                      stopped), and on again; resume also starts
+//                                      its sparse disk's helper if none is alive
 //   vm delete NAME [-y]                the machine gone: out of the hypervisor,
 //                                      and /vm/NAME (vm.cfg, its disk images)
 //                                      removed, once yes is typed (-y: not
@@ -646,6 +647,30 @@ static int helper_cmd(char *name) {
     if ((k = helper_spawn(id, name, dk)) < 0) return 1;
     uprintf("vm: %s's helper started (task %d)%s\n", name, k, st == S_PAUSE ? "; a pause for its disk ends once it has served what is held" : "");
     return 0;
+}
+// vm resume's: machine ID (NAME) running or paused, its disk (vm.cfg's)
+// sparse, with holes, and no helper alive: one started, as vm helper
+// would, since a machine paused because its helper died is paused again
+// at its next write into a hole. Nothing said when there is nothing to do
+static void helper_resume(int id, char *name) {
+    char dk[128];
+    int *t, n, sectors, used, k, st;
+    if (name[0] >= '0' && name[0] <= '9') return;
+    st = hv(C_STATE, id, 0, 0, 0);
+    if ((st != S_RUN && st != S_PAUSE) || helper_task(id, name) > 0) return;
+    upathjoin(path_buf, 256, "/vm", name);
+    upathjoin(path_buf, 256, path_buf, "vm.cfg");
+    if ((k = uslurp(path_buf, cfg, sizeof cfg - 1)) <= 0) return;
+    cfg[k] = 0;
+    if (!cfg_get("disk", dk, 128) || hv(C_SPARSE, id, 0, 0, 0) < 0) return;
+    map_quiet = 1;
+    t = extents(dk, &n, &sectors);
+    map_quiet = 0;
+    if (!t) return;
+    used = 0; k = 0;
+    while (k < n) { used = used + t[4 * k + 3]; ++k; }
+    if (used >= sectors) return;                          // preallocated: no hole to write into
+    if ((k = helper_spawn(id, name, dk)) >= 0) uprintf("vm: %s's sparse disk had no helper: one started (task %d)\n", name, k);
 }
 // IMAGE, given ID as its disk by T's N extents of SECTORS: sparse to the
 // hypervisor, and where it has holes, NAME's helper started
@@ -2592,7 +2617,10 @@ int main(int argc, char **argv) {
     else if (!ustrcmp(cmd, "stop")) k = hv(C_STOP, id, argc > 3 && !ustrcmp(argv[3], "-f"), 0, 0);
     else if (!ustrcmp(cmd, "attach")) k = hv(C_ATTACH, id, 0, 0, 0);
     else if (!ustrcmp(cmd, "pause")) k = hv(C_PAUSE, id, 0, 0, 0);
-    else if (!ustrcmp(cmd, "resume")) k = hv(C_RESUME, id, 0, 0, 0);
+    // its sparse disk's helper started after the resume, if none is alive
+    // (one started first could end a pause for the disk itself, and the
+    // resume would then be refused)
+    else if (!ustrcmp(cmd, "resume")) { k = hv(C_RESUME, id, 0, 0, 0); helper_resume(id, mname(id, argv[2])); }
     else if (!ustrcmp(cmd, "place")) {
         if (argc < 4) return usage();
         k = hv(C_PLACE, id, uatoi(argv[3]), 0, 0);

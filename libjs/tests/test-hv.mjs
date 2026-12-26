@@ -7,7 +7,8 @@
 // it and its console comes back in the log, and vm log NAME prints that
 // console alone (vm log nosuch: no machine); vm info t has its sparse
 // disk's helper, in a session of its own, and once it is killed none, and
-// vm helper t starts another; a
+// vm helper t starts another, and vm resume t with none alive starts one
+// (with one alive, none); a
 // file written on its disk is there after a restart; a second guest, and
 // pings between them, to VM 0 and to the router; vm list (VM 0 first,
 // both guests' state, word, MB, disk, network and autostart), and later vm
@@ -122,6 +123,20 @@ try {
       `vm helper t: another started${h ? ` (task ${h[1]})` : ''}, in its own session`);
     ok(await step('vm helper t', /vm: t's helper is running \(task \d+\)/, 20000) && await step('vm helper nosuch', /vm: no machine nosuch/, 20000),
       '... vm helper t again: it is running; vm helper nosuch: no machine');
+    // vm resume t with its helper gone: one started; with one alive,
+    // nothing said; t answers after each
+    const m2 = await step('vm info t', /^helper task (\d+) \(vm sparse\), its own session\r?$/m, 20000);
+    if (m2) await step(`kill ${m2[1]} ; echo killed`, /^killed\r?$/m, 20000);
+    ok(m2 && await step('vm pause t', /vm1 t paused/, 20000), 'vm pause t, its helper killed');
+    const r = await step('vm resume t', /vm: t's sparse disk had no helper: one started \(task (\d+)\)/, 20000);
+    ok(r && await step('vm info t', new RegExp(`^helper task ${r[1]} \\(vm sparse\\), its own session\\r?$`, 'm'), 20000),
+      `vm resume t: its sparse disk's helper started${r ? ` (task ${r[1]})` : ''}, in its own session`);
+    ok(await step('vm send t echo after-resume', /vm1 t: .*after-resume/, 30000), '... t runs again and answers');
+    await settle(1, 't');
+    const q = await step('vm pause t ; vm resume t ; echo resumed-again', /([\s\S]*)^resumed-again\r?$/m, 20000);
+    ok(q && !/had no helper/.test(q[1]) && await step('vm send t echo after-resume-2', /vm1 t: .*after-resume-2/, 30000),
+      '... paused and resumed with its helper alive: nothing started, t answers');
+    await settle(1, 't');
   }
   // keys typed at its screen as Machines' view types them (INPUT): at a text guest, its console's
   ok(await step('vm keys t echo keys-from-view', /vm1 t: .*keys-from-view/, 30000), 'vm keys: INPUT keys at its text screen, its answer in the log');

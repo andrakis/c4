@@ -483,8 +483,11 @@ MB written whole); swap images are always whole. A Linux on OpenRISC's /home is 
   gone). `vm info NAME` says `helper task N (vm sparse), its own session`,
   or `helper none`, and `vm helper NAME` starts another for a running or
   paused machine; a pause for its disk ends once it has served what is
-  held. sparse.pid's id is stopped only if it is still that machine's
-  helper (its command line, SYS_TASKARGS), never another task given the id.
+  held. `vm resume NAME` starts one too when the machine's disk is sparse
+  and no helper is alive (`vm: NAME's sparse disk had no helper: one
+  started (task N)`), after the resume. sparse.pid's id is stopped only
+  if it is still that machine's helper (its command line, SYS_TASKARGS),
+  never another task given the id.
 - `vm info NAME` gives the image's size, what of it is on VM 0's disk,
   and VM 0's free space; `vm up` maps the image's holes a run at a time
   (SYS_FHOLE). An older c4pc refuses writes into a hole, so `vm create`

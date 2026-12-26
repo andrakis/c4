@@ -44,7 +44,10 @@ ncase=$(echo $names | wc -w)
 
 # The driver, run by ash: each case under sh, then ash, its stdout and
 # stderr apart. One watchdog for the machine (the image's own sh, which
-# has kill): a case still running after 30 s is killed, and says so.
+# has kill): a case still running after about 100 s (45 rounds of 2 s and
+# more) is killed, and says so. ash needs 67 for subst_1mb at 32 bits;
+# until 2026-12-27 the limit was 30 s, and that case passed only because
+# sh's run of it ran out of time too.
 # Each case runs in the foreground, an sh that notes its id and execs it:
 # a background one would start with SIGINT and SIGQUIT ignored (POSIX's
 # & without job control, which ash does), and C4IX keeps an ignored
@@ -81,7 +84,7 @@ while :; do
   [ -f /tmp/shc_done ] && exit 0
   p=$(cat /tmp/shc_pid)
   if [ "$p" = "$last" ]; then n=$((n + 1)); else n=0; last=$p; fi
-  if [ -n "$p" ] && [ $n -ge 15 ]; then : > /tmp/shc_to; kill -9 $p; n=0; fi
+  if [ -n "$p" ] && [ $n -ge 45 ]; then : > /tmp/shc_to; kill -9 $p; n=0; fi
 done
 EOF
 

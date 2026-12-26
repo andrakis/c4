@@ -141,15 +141,25 @@ fi
 # snapshot's two rows must be whole: ps writes a row in pieces, and a spin's
 # tick on the same console can split one. Not the last snapshot alone: the
 # spins tick on a timer, and while both are finishing the plain one catches
-# up (4.2 times in five snapshots, 2.85 in the sixth, at c4pc-u1)
+# up (4.2 times in five snapshots, 2.85 in the sixth, at c4pc-u1). The two
+# spins are told apart by their parents -- the favoured one is nice's
+# child, the plain one the shell's -- not by their ids: which task is made
+# first, the shell's next ps or nice's spin, is the scheduler's to say
+# (until 2026-12-27 the test took ids 6 and 9, and a faster sh made the
+# favoured spin 8 and ps 9)
 if [ "$N" -eq 1 ]; then
     out=$(printf "wait $U\nspin 300 &\nnice -n -3 spin 300 &\nps\nps\nps\nps\nps\nps\nexit\n" | c4ix 2500000000)
     shares=$(echo "$out" | awk '
         function cyc(v,  m) { m = 1; if (v ~ /k$/) m = 1e3; if (v ~ /M$/) m = 1e6; if (v ~ /G$/) m = 1e9; sub(/[kMG]$/, "", v); return v * m }
-        function snap() { if (x != "" && y != "") { n++; if (cyc(y) > 3 * cyc(x)) good++; all = all " " x "/" y } x = ""; y = "" }
+        function snap(  i, a, x, y) {
+            x = ""; y = ""
+            for (i = 1; i <= ns; i++) { split(sp[i], a, " "); if (nid != "" && a[1] == nid) y = a[2]; else x = a[2] }
+            if (x != "" && y != "") { n++; if (cyc(y) > 3 * cyc(x)) good++; all = all " " x "/" y }
+            ns = 0; nid = ""
+        }
         /^  ID  PPID/ { snap(); next }
-        NF == 8 && $1 == 6 && $8 == "spin" { x = $7 }
-        NF == 8 && $1 == 9 && $8 == "spin" { y = $7 }
+        NF == 8 && $8 == "nice" { nid = $1 }
+        NF == 8 && $8 == "spin" { sp[++ns] = $2 " " $7 }
         END { snap(); print n + 0, good + 0, all }')
     n=${shares%% *}; rest=${shares#* }; good=${rest%% *}
     if [ "$n" -ge 3 ] && [ $((good * 2)) -gt "$n" ]; then

@@ -196,5 +196,6 @@ fi
 cat <<E
 doc
 E' > /tmp/in
-sh < /tmp/in
+# -i: a file of commands is no terminal, and gets no prompt without it
+sh -i < /tmp/in
 echo shlang: end

@@ -1,0 +1,4 @@
+#!/bin/sh
+# more: Busybox's less, which pages forward and back (plan-shell D11;
+# src/c4bb/fs/c4ix.vfs.txt puts this in /usr/bin)
+exec /usr/bin/less "$@"

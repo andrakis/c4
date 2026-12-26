@@ -206,6 +206,7 @@ test-c4ix-configure  in     of=test-c4pc
 test-c4ix-bsdbuild   full   needs=games,e2fsprogs,m32,python   c99 -lncurses with ncurses's headers (plan-bsdbuild)
 test-c4ix-usrbin     in     of=test-c4pc
 test-c4ix-sigign     in     of=test-c4pc
+test-c4ix-zombie     in     of=test-c4pc
 test-c4ix-shebang    in     of=test-c4pc
 test-c4ix-shexec     in     of=test-c4pc
 test-c4pc-version    in     of=test-c4pc

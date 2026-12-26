@@ -729,7 +729,28 @@ Not needed after all: `memrchr`, `strverscmp`, `strsignal`, and
 | `0021-sed-clean-up-if` | `sed.c` registers `sed_free_and_close_stuff` with `atexit` only where it is built (`FEATURE_CLEAN_UP`) |
 | `0022-test-setjmp-condition` | `test.c`'s `res = setjmp(leaving)` made a condition, as in `0016` |
 | `0025-ar-u-and-s` | `ar` takes GNU ar's `u` and `s` and does nothing with them: automake's `ARFLAGS` are `cru`, and `ar rcs` is common. C4IX has no archive index, and `c99` links members as ld does without one |
+| `0027-login-raw-username` | `login` reads the user name with a raw `read(0)`, as the password is read: stdio for the name, then a raw read for the password, left the read blocked on the console (plan-users U7). Until 2026-12-27 an edit in the vendored tree, which a re-vendor dropped |
+| `0028-uptime-sysinfo-c4ix` | `uptime` includes `<sys/sysinfo.h>` on C4IX as on Linux: libc's `sysinfo` reads `/proc/uptime`, `/proc/loadavg` and `/proc/meminfo` |
+| `0029-timeout-parent-id` | `timeout` under NOMMU: the id of the task to end taken before the vfork (not `getppid()` in the vfork child, which named another task), and the re-exec'd grandchild given `TIMEOUT [OPTIONS] -pN SECS PROG`, a list of its own. Upstream's puts `-pN` in PROG's place, after `getopt32`'s `+` has stopped at SECS, so it was taken for the program and nothing was timed |
+| `0030-less-keys-desktop-terminal` | `less`'s keys where the terminal is no pty: C4IX's libc names any such terminal `/dev/tty` (the console, the desktop Terminal's pipes, which have no `/dev/tty` of their own), so there they are a `dup` of stdin when stdin is that terminal (`less FILE` puts the file on fd 0) |
+| `0031-less-lineno-word` | `less` keeps each line's number in the `sizeof(uint32_t)` bytes before it, not 4: C4IX's `uint32_t` is a word, 8 bytes at 64 bits, and the store wrote over the line's first 4 bytes, so every line showed empty |
 | `0026-ar-size-limit-unsigned` | `ar`'s size limit `MAX10CHARS`, `UINT_MAX-1` in an enum, compared as a `long long` literal (4294967294 at 32 bits): an enum constant is an `int` (C99 6.7.2.2), so it was -2, and with plan-2gb A4's 8-byte `off_t` at 32 bits every member was "bigger than ar can handle" (gcc makes the constant unsigned) |
+
+The re-vendor of 2026-12-27 (plan-shell D11) added `timeout`, `seq`, `less`,
+`uptime`, `reset`, `clear` and `stty` to both builds (`src/tests/bbport/bb-config.sh`),
+in `/usr/bin` from the NOMMU one, with `/usr/bin/more` a script that runs
+`less` (Busybox names an applet by its name, so a link would not do).
+`reset` runs `stty sane` through Busybox's own `stty` (`stty_main`);
+`/bin/stty` stays C4IX's. allnoconfig had left `FEATURE_LESS_MAXLINES` at 0,
+and `less` kept one line: `bb-config.sh` sets Busybox's default. C4IX's
+`termios.h` gained `FLUSHO`, and its `V*` indexes are `#define`s now, for
+`stty`'s `#if VSWTCH == VSUSP`. The MMU build's `timeout` cannot run on
+C4IX (it forks in a vfork child); `/usr/bin/timeout` is the NOMMU build's,
+with the MMU or without. On the desktop Terminal, `less FILE` pages, and
+`cmd | less` cannot take keys (no `/dev/tty` there). For `less` there,
+libc's `tcsetattr` on a terminal that is no pty writes its mode escape to
+stdout when the descriptor itself cannot be written (a `dup` of the
+Terminal's keys), as it did for fd 0.
 
 `0023-isqrt-below-zero` and `0024-diff-unsigned-to-int` (2026-12-20) were
 `isqrt`'s `(int)shift >= 0` and `diff.c`'s `c[j] = -serial` and

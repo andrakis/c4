@@ -1823,8 +1823,16 @@ makes `SYS_NOCLDWAIT` whenever it sets SIGCHLD: 1 when the handler is
 as `TF_NOCLDWAIT` on the task (a thread's goes to its program), a fork's
 child inherits it, and exec clears it (`ck_exec_reset`). When a child
 ends, nothing waits for it and its parent has the flag, `task_zombify`
-releases it at once, so it leaves no zombie, as POSIX has it. A zombie
-holds all its memory until it is reaped. Busybox's httpd ignores SIGCHLD
+releases it at once, so it leaves no zombie, as POSIX has it. Until
+2026-12-27 a zombie held all its memory until it was reaped. Now it gives
+it back as soon as no CPU is on its stack (task.c `task_shed`): its image,
+heap, stack, arguments, environment and address space, in `task_destroy`'s
+order, at the next safe point after `task_zombify` notes it
+(`task_shed_later`; `task_reap`, and the idle loop's sweep for any the list
+had no room for). Only its struct waits for the parent's `waitpid`, with
+the status, the name and the counts. Not a thread, whose memory is its
+leader's, nor a leader whose threads are still in it. test-c4ix-zombie
+checks it with four ended jobs a script has not reaped. Busybox's httpd ignores SIGCHLD
 and never waits for the child it starts for each connection. Before
 this, some 29 of those zombies filled a 64 MB machine, and the next
 connection was reset because its child would not load. forktest checks

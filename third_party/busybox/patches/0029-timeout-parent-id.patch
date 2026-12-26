@@ -1,0 +1,64 @@
+C4IX: timeout under NOMMU, where a re-exec'd grandchild ends PROG after
+SECS. Its id is taken before the vfork, not by getppid() in the vfork
+child, which on C4IX named another task. The grandchild gets a list
+of its own, TIMEOUT [OPTIONS] -pN SECS PROG: upstream's puts -pN in
+PROG's place, where getopt32's '+' has already stopped at SECS, so
+-pN was taken for the program and timeout 1 sleep 5 ran the 5 s.
+plan-shell D11, 2026-12-27.
+
+--- a/coreutils/timeout.c	2026-12-26 14:48:30.939792389 +0000
++++ b/coreutils/timeout.c	2026-12-26 14:55:58.825907957 +0000
+@@ -79,6 +79,10 @@
+ #if !BB_MMU
+ 	char *sv1, *sv2;
+ #endif
++#ifdef __c4__
++	char **nv;
++	int k;
++#endif
+ 	const char *opt_s = "TERM";
+ 	char *opt_k = NULL;
+ 
+@@ -118,16 +122,40 @@
+ 	sv1 = argv[optind];
+ 	sv2 = argv[optind + 1];
+ #endif
++#ifdef __c4__
++	/* C4IX: the task the grandchild ends is this one, which runs PROG
++	 * (BB_EXECVP_or_die below): its id now, not getppid() in the vfork
++	 * child, which named another task there */
++	parent = getpid();
++#endif
+ 	pid = xvfork();
+ 	if (pid == 0) {
+ 		/* Child: spawn grandchild and exit */
++#ifdef __c4__
++		/* ... and the grandchild's arguments a list of their own:
++		 * TIMEOUT [OPTIONS] -pN SECS PROG. -p before the duration,
++		 * where getopt32's '+' (stop at the first non-option) still
++		 * sees it, and PROG after it for the check that there is one.
++		 * Upstream's, -pN in PROG's place, has it taken for PROG and
++		 * the grandchild, parent 0, timing nothing. argv itself is
++		 * the parent's still (vfork), and left as it is */
++		nv = xmalloc((optind + 3) * sizeof(char *));
++		for (k = 0; k < optind - 1; k++)
++			nv[k] = argv[k];
++		nv[k++] = xasprintf("-p%u", parent);
++		nv[k++] = argv[optind - 1];
++		nv[k++] = argv[optind];
++		nv[k] = NULL;
++		bb_daemonize_or_rexec(0, nv);
++#else
+ 		parent = getppid();
+-#if !BB_MMU
++# if !BB_MMU
+ 		argv[optind] = xasprintf("-p%u", parent);
+ 		argv[optind + 1] = NULL;
+-#endif
++# endif
+ 		/* NB: exits with nonzero on error: */
+ 		bb_daemonize_or_rexec(0, argv);
++#endif
+ 		/* Here we are grandchild. Sleep, then kill grandparent */
+  grandchild:
+ 		if (timeout_wait(timeout, parent) == EXIT_SUCCESS)

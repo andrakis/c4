@@ -425,6 +425,20 @@ key('c', 2, 67);
 // its prompt on a fresh one, so the prompt can follow what top had written
 check(until(() => has(/\^C/) && frame.filter(t => /(^|\s)c4ix@c4ix:\/\$/.test(t.s)).length >= 1), 'Ctrl-C stops it and the prompt comes back', screen());
 
+// ---- less (Busybox's, plan-shell D11): a file a screen at a time, its keys as typed ----------------
+// The Terminal has no pty and no /dev/tty: less takes its keys from stdin,
+// the Terminal's (third_party/busybox/patches/0030), and asks for them as
+// they are typed (tcsetattr: ESC _ T r), as top does
+type('seq 1 200 > /tmp/lessin; less /tmp/lessin\n');
+// (each row is the Terminal's 80 columns, blanks and all)
+check(until(() => has('/tmp/lessin') && has(/^1\s*$/) && has(/^5\s*$/), 800) && !has(/^150\s*$/), 'less shows the file from its top, a screen of it', screen());
+key(' ');
+check(until(() => !has(/^1\s*$/) && frame.some(t => /^\d+$/.test(t.s.trim()) && +t.s.trim() > 30), 400), 'Space, the next screen, with no Enter', screen());
+key('q');
+check(until(() => frame.some(t => /(^|\s)c4ix@c4ix:\/\$/.test(t.s)), 400), 'q quits less, the prompt back', screen());
+type('echo after-less\n');
+check(until(() => has('after-less')), 'and the Terminal edits lines again', screen());
+
 // ---- Ctrl-C drops what was typed at the job and not read --------------------------------------
 // as a tty flushes its input: before, the shell read the line next and ran it
 key('l', 2, 76);

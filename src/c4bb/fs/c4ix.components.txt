@@ -220,6 +220,14 @@ description: The C compilers (c4cc, cc, c4sc, and c99: cc driven as gcc
  programs on C4IX.
 paths: /bin/c4cc /bin/c4rlink /bin/ld /bin/c4rdump /bin/cpp /bin/c4sp /bin/c4th /bin/c4sc /bin/cc /bin/c99 /bin/c4configure /usr/share/misc/ /bin/c4m /usr/include/ /usr/lib/ /usr/c4ke.c4r
 
+name: make
+group: development
+summary: make (pdpmake)
+description: POSIX make, with GNU make's common extensions (ifeq, :=,
+ include), as /bin/make: it builds programs from their makefiles with cc.
+port: pdpmake
+depends: devel
+
 name: src
 group: development
 summary: Sources (/usr/src)

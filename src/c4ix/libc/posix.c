@@ -824,6 +824,18 @@ long sysconf(int name) {
     errno = EINVAL;
     return -1;
 }
+size_t confstr(int name, char *buf, size_t len) {
+    char *s = "/bin:/usr/bin";
+    size_t n;
+    if (name != _CS_PATH) { errno = EINVAL; return 0; }
+    n = strlen(s) + 1;
+    if (buf && len) {
+        if (len > n) len = n;
+        memcpy(buf, s, len - 1);
+        buf[len - 1] = 0;
+    }
+    return n;
+}
 static long path_limit(int name) {
     switch (name) {
     case _PC_MAX_CANON: return 255;
@@ -1116,6 +1128,37 @@ int pclose(FILE *f) {
     fclose(f);
     while ((r = waitpid(p->pid, &st, 0)) < 0 && errno == EINTR) { }
     free((char *)p);
+    return r < 0 ? -1 : st;
+}
+
+// system: CMD run by /bin/sh -c, by vfork as popen, and its wait status
+// (127 for its exit when sh could not be run); system(0): 1 when there is a
+// /bin/sh to run. While it waits, SIGINT and SIGQUIT are ignored here, as
+// POSIX has it -- set only once vfork has returned, when the child has
+// exec'd, since until then it shares the handlers' table (and the child
+// keeps the caller's). make runs every command of a rule by it
+int system(char *cmd) {
+    struct sigaction ign, oint, oquit;
+    char *av[4];
+    int pid, st, r, e;
+    if (!cmd) return access("/bin/sh", X_OK) == 0;
+    av[0] = "sh"; av[1] = "-c"; av[2] = cmd; av[3] = 0;
+    fflush(0);
+    if (!(pid = vfork())) {
+        execv("/bin/sh", av);
+        _exit(127);
+    }
+    if (pid < 0) return -1;
+    ign.sa_handler = SIG_IGN;
+    sigemptyset(&ign.sa_mask);
+    ign.sa_flags = 0;
+    sigaction(SIGINT, &ign, &oint);
+    sigaction(SIGQUIT, &ign, &oquit);
+    while ((r = waitpid(pid, &st, 0)) < 0 && errno == EINTR) { }
+    e = errno;
+    sigaction(SIGINT, &oint, 0);
+    sigaction(SIGQUIT, &oquit, 0);
+    errno = e;
     return r < 0 ? -1 : st;
 }
 

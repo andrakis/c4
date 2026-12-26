@@ -128,3 +128,8 @@
 	url = git@github.com:andrakis/c4-netsurf.git
 	branch = c4
 	update = none
+[submodule "pdpmake"]
+	path = ports/pdpmake
+	url = git@github.com:andrakis/c4-pdpmake.git
+	branch = c4
+	update = none

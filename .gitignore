@@ -209,3 +209,4 @@ libjs/or1k/sysroot
 /.zlib/
 /.curl/
 /.netsurf/
+/.pdpmake/

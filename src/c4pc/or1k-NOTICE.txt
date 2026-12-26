@@ -67,13 +67,18 @@ Licences
   - Frodo (the C64 emulator) is left out.
   Their sources are in https://github.com/andrakis/c4-or1k-sources.
 
-A written offer for the sources
--------------------------------
+The sources
+-----------
 
-For three years from the date this disc was made, anyone who asks may
-have, for no more than the cost of making and sending a copy, the
-complete corresponding source code of the GPL- and LGPL-licensed
-programs in this directory, as far as we hold it: the upstream releases
-of the versions installed, and for the kernel the tarball and recipe
-named above. Ask by
-opening an issue at https://github.com/andrakis/c4/issues.
+The complete corresponding source code of the GPL- and LGPL-licensed
+programs in this directory is published alongside it, as the files of
+the release c4pc-18e2ed59 of andrakis/c4-or1k-sources:
+
+  https://github.com/andrakis/c4-or1k-sources/releases/tag/c4pc-18e2ed59
+
+That is the kernel's tarball, its config and recipe; gcc and binutils
+at the commits named above, with GMP, MPFR, MPC and zlib; the upstream
+release of every program in the userland; c4's build files; and the
+sha256 of each. Its README says how to rebuild the kernel, gcc and
+binutils, and the programs c4 replaced. A later disc whose guest
+changes names its own release there.

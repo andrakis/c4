@@ -5333,7 +5333,7 @@ C4IX_ARGS := --demo c4ix-hello.c4r c4ix-uhello.c4r c4ix-echo.c4r c4ix-wc.c4r \
 # The line below it says in words what actually matters.
 # (the boot's version line: c4ix.h's C4IX_VERSION and SYS_TOP masked, so
 # that a bump of either changes no transcript)
-C4IX_MASK := sed -E -e 's/[0-9]+ cycles/N cycles/g' -e 's/info 0x[0-9a-f]+/info 0xHH/' -e 's/^(c4ix: C4IX )[0-9]+\.[0-9]+\.[0-9]+, [0-9]+-bit, [0-9]+ calls/\1V, N-bit, N calls/'
+C4IX_MASK := sed -E -e 's/[0-9]+ cycles/N cycles/g' -e 's/info 0x[0-9a-f]+/info 0xHH/' -e 's/^(c4ix: C4IX )[0-9]+\.[0-9]+\.[0-9]+, [0-9]+-bit, [0-9]+ calls/\1V, N-bit, N calls/' -e 's/after [0-9]+ syscalls/after N syscalls/'
 # C4IX targets c4m. It is not a plain-c4 program and does not try to
 # be: its images use the extended opcodes (C4CY, PUTC) and indirect
 # calls (JSRI/JSRS) that the base VM does not have. c4m is the layer

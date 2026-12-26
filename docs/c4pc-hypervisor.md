@@ -261,9 +261,10 @@ systems, their kernels and boot archives in /vm/images. MB 0 is the
 system's memory (below). DISK_MB is its disk image's size, 0 for none;
 left out, a C4IX machine (its desktop, its text console, an ISO) gets
 2048 MB, sparse (Sparse images, below: it costs VM 0's disk only what
-its guest writes), and C4KE and C4DOS none. Where the hypervisor holds
-no sparse disk's writes (an older c4pc, and libjs's in the browser)
-the default is none, as it was. A NAME a machine
+its guest writes), and C4KE and C4DOS none; in the browser 2047 MB,
+HOST's diskcap there (libjs's kernel keeps a file under 2 GB). Where the
+hypervisor holds no sparse disk's writes (an older c4pc, or libjs's with
+no PC disk) the default is none, as it was. A NAME a machine
 has already is refused ("there is a machine NAME already"), and so is
 one another `vm create` is making at the same moment: /vm/NAME is made
 first, by the kernel's mkdir, which fails on one that is there, so of two
@@ -448,8 +449,8 @@ MB written whole); swap images are always whole. A Linux on OpenRISC's /home is 
 - `vm info NAME` gives the image's size, what of it is on VM 0's disk,
   and VM 0's free space; `vm up` maps the image's holes a run at a time
   (SYS_FHOLE). An older c4pc refuses writes into a hole, so `vm create`
-  makes a whole image where the hypervisor says nothing to C_SPARSE (and
-  in the browser's).
+  makes a whole image where the hypervisor says nothing to C_SPARSE.
+  libjs's hypervisor has sparse images too (below, "In the browser").
 - test-c4pc-sparse, on VM 0 disks of 512 and 448 MB: filled, paused,
   stopped, started, VM 0 shut down with the guest writing, read back and
   checked by e2fsck; vm create with no DISK_MB (2048 MB, sparse) and with
@@ -744,7 +745,8 @@ a cap on each machine's; the switch and the way out.
   the PC (BOOTMAP reads it by extents). Machines' Options take `host:`
   names.
 - **The PC's disk is the browser's storage** (`libjs/pcdisk.js`): VM 0's
-  hd0, 2 GB, in the origin's private file system (OPFS). `vm pcdisk`,
+  hd0, 2 GB, in
+  the origin's private file system (OPFS). `vm pcdisk`,
   which VM 0's arguments run (`-e 'vm pcdisk'`), mounts its ext2 at /vm
   -- making it the first time -- and starts what says autostart. Guests'
   images are files there, given to the hypervisor as extents (SYS_FMAP,
@@ -755,12 +757,29 @@ a cap on each machine's; the switch and the way out.
   before it removes them, and the store's file is packed at the next
   start. One thread has the files (OPFS lets one handle a file); every
   machine reaches it through a channel of a SharedArrayBuffer, a
-  synchronous request as blk.js's commands are.
-- **Caps**: an image (a disk or a swap) is 512 MB at most (HOST's
+  synchronous request as blk.js's commands are. Its ext2 costs the store
+  1 MB and VM 0's first `vm pcdisk` 0.3 s (?pcdisk=8192: 4 MB, 0.8 s, and
+  the server 512 KB of memory for its map; 16384: 8 MB, 1.5 s, 1 MB).
+- **Sparse images** (C_SPARSE and calls 40-44, hv.js spCall, as on the PC):
+  `vm create`'s image is sparse here too, and `vm up` starts the same `vm
+  sparse` helper in VM 0. A guest's disk runs on its own threads, so a
+  write into a hole (a 64 KB piece its file has no blocks for) waits for
+  VM 0 to make the piece (pcdisk.js SP, a SharedArrayBuffer of the
+  disk's): nothing is held, as hv.c holds it. Writing on from an image's
+  start it asks for up to 16 pieces at once. Zeros into a hole leave it
+  one. VM 0's disk full: the guest waits, the log says `vm1 NAME: paused,
+  VM 0's disk is full`, and `vm resume NAME` asks again; `vm stop` then
+  refuses that write so it can stop. `vm delete` zeroes only an image's
+  blocks (its holes are no chunks). With no PC disk (/vm in VM 0's
+  memory) there are none: C_SPARSE says -1. test-hvsparse checks the
+  calls with a guest's disk on a thread and this playing the helper;
+  test-hv a guest's sparse disk under C4IX.
+- **Caps**: an image (a disk or a swap) is 2047 MB at most (HOST's
   `diskcap`, which `vm mkdisk`, `vm create` and `vm mkswap` read first,
-  and DISK and SWAP refuse past), and with no C_SPARSE here an image is
-  written whole, so `vm create` with no DISK_MB (and Machines' Create
-  VM) makes no disk; the machines' memory is 3 GB in all
+  and DISK and SWAP refuse past: libjs's kernel, without C4IX_LFS, keeps
+  a file under 2 GB; 512 MB before sparse images); `vm create` with no
+  DISK_MB, and Machines' Create VM, give a C4IX machine that, sparse; the
+  machines' memory is 3 GB in all
   (`?hvmem=`). When the browser's storage refuses a write the guest sees a
   disk error and the page says the disk is full; the page asks the browser
   to keep its storage (`navigator.storage.persist`). `?pcdisk=erase`

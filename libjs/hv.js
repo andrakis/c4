@@ -27,17 +27,19 @@
 // - its screen is drawn on the page, which leaves a thumbnail in its slot
 //   once a second for THUMB;
 // - the PC's disk is the browser's storage (pcdisk.js): VM 0's hd0, /vm on
-//   it, guests' images extents of it as hv.c's are, and each CAP_MB at most.
+//   it, guests' images extents of it as hv.c's are, and each CAP_MB at most;
+//   a sparse one's pieces made by VM 0 as written (spCall, pcdisk.js SP).
 // - the switch and its networks are hvnet.js's (FORWARD, NETMODE, NETDEF,
 //   NETDEL, NETINFO): the same networks, with no LAN but the relay.
 
-import { readExtents, DiskClient, XmapDisk } from './pcdisk.js';
+import { readExtents, DiskClient, XmapDisk, spChannel, spMerge, SP, SPS, SP_PIECE, SP_MAXE, CAP_MB } from './pcdisk.js';
 
 // a guest's disks, from hv.js's start message: its hd0, the extents VM 0
 // gave (C_DISK), on its own channel to the PC disk (its id's)
 export function guestDisks(m) {
   if (!m || !m.diskSab || !m.disk) return [];
-  return [new XmapDisk(new DiskClient(m.diskSab, m.id, m.diskSectors), m.disk.table, m.disk.sectors)];
+  // its sparse channel (pcdisk.js SP): its writes into holes asked of VM 0
+  return [new XmapDisk(new DiskClient(m.diskSab, m.id, m.diskSectors), m.disk.table, m.disk.sectors, m.spSab ? new Int32Array(m.spSab) : null)];
 }
 // VM 0's: the whole PC disk, channel 0
 export function pcDisk(pc) { return pc && pc.sab ? new DiskClient(pc.sab, 0, pc.sectors) : null; }
@@ -51,6 +53,8 @@ export const C = {
   DISK: 12, ATTACHED: 13, CDROM: 14, SEND: 15, THUMB: 16, LOG: 17, PAUSE: 18, RESUME: 19, SWAP: 20, HOST: 21,
   PLACE: 22, FORWARD: 23, NETMODE: 24, BOOTMAP: 25, NETDEF: 26, NETDEL: 27, NETINFO: 28, HOSTSYS: 29,
   MYNAME: 30, RENAME: 31, SETHOST: 32, INPUT: 33, VIEW: 34, VIEWREQ: 35, BOOTDEV: 36,
+  // sparse images (plan-2gb A5): spCall
+  SPARSE: 39, ALLOC_ASK: 40, ALLOC_DONE: 41, SPHELD: 42, SPRESET: 43, SPGEN: 44,
 };
 // the guest kernel's own, which may come between a task's command and its
 // read of RES: they leave RES as it was (hv.c hv_wr)
@@ -269,6 +273,7 @@ export class HvControl {
       disk: v.disk || null, swap: v.swap || null, cd: v.cd || null,
       // its images' channel to the PC disk (pcdisk.js), its id's
       diskSab: this.disk ? this.disk.sab : null, diskSectors: this.disk ? this.disk.sectors : 0,
+      spSab: v.disk && v.sp ? v.sp.w.buffer : null,
       // its card: on the machines' switch, or bridged onto the relay (hvnet.js)
       net: this.net ? this.net.cardFor(id, v.name) : null,
       mhz: this.opts.mhz || 200, sab: this.sab,
@@ -391,6 +396,9 @@ export class HvControl {
       case C.STOP: {
         if (!this.guestOk(a[0], S.RUN, S.PAUSE)) return -1;
         if (this.vms[a[0]].state === S.PAUSE) this.resume(a[0]);
+        // waiting for a full VM 0 disk: that write refused, so it can stop
+        { const sp = this.vms[a[0]].sp;
+          if (sp && sp.full) { sp.full = false; sp.asked.clear(); Atomics.store(sp.w, SP.ST, SPS.NO); Atomics.notify(sp.w, SP.ST); } }
         // SIGTERM, as the power button: C4IX shuts down; or at once (A1)
         this.host.post({ op: 'stop', id: a[0], now: !!a[1] });
         return 0;
@@ -455,10 +463,16 @@ export class HvControl {
         this.out(`c4pc: hv: vm${a[0]} ${v.name} paused\n`);
         return 0;
       }
-      case C.RESUME:
-        if (!this.guestOk(a[0], S.PAUSE)) return -1;
+      case C.RESUME: {
+        // a guest waiting for a full VM 0 disk (its sparse disk's pieces):
+        // asked again (hv.c sp_again)
+        const sp = a[0] > 0 && a[0] < HV_MAX ? this.vms[a[0]].sp : null;
+        const full = sp && sp.full && this.guestOk(a[0], S.RUN, S.PAUSE);
+        if (full) { this.spCall(C.SPRESET, [a[0], 0, 0, 0]); this.out(`c4pc: hv: vm${a[0]} ${this.vms[a[0]].name}: its disk's pieces asked for again\n`); }
+        if (!this.guestOk(a[0], S.PAUSE)) return full ? 0 : -1;
         this.resume(a[0]);
         return 0;
+      }
       case C.HOST: {
         if (a[1] < 2) return -1;
         return this.wrText(a[0], this.hostText(), Math.min(a[1], 4096));
@@ -473,6 +487,8 @@ export class HvControl {
       }
       case C.DISK: case C.CDROM: case C.SWAP: case C.BOOTMAP:
         return this.extents(c, a);
+      case C.SPARSE: case C.ALLOC_ASK: case C.ALLOC_DONE: case C.SPHELD: case C.SPRESET: case C.SPGEN:
+        return this.spCall(c, a);
       // the switch's (hvnet.js): vm forward, vm net, vm network
       case C.FORWARD: case C.NETMODE: case C.NETDEF: case C.NETDEL: case C.NETINFO:
         return this.net ? this.net.command(c, a, this) : -1;
@@ -496,8 +512,10 @@ export class HvControl {
       this.out(`c4pc: hv: vm${id}: no CD images in the browser yet\n`);
       return -1;
     }
-    if (!this.disk || a[2] <= 0 || a[2] > 65536) return -1;
-    const t = this.rdBytes(a[1], a[2] * 16);
+    // a disk may have no extents yet: a sparse image none of whose blocks
+    // are made (hv.c xmap_new)
+    if (!this.disk || a[2] < 0 || a[2] > (1 << 20) || (a[2] === 0 && (c !== C.DISK || a[3] <= 0))) return -1;
+    const t = a[2] ? this.rdBytes(a[1], a[2] * 16) : new Uint8Array(0);
     if (!t) return -1;
     const table = new Int32Array(t.buffer.slice(t.byteOffset, t.byteOffset + t.length));
     for (let i = 0; i < table.length; i += 4) if (table[i + 1] !== 0) return -2;   // on VM 0's hd0, the PC disk, alone
@@ -511,13 +529,98 @@ export class HvControl {
       v.tar = p;
       return 0;
     }
-    const cap = this.opts.capMb || 512;
+    const cap = this.opts.capMb || CAP_MB;
     if (a[3] / 2048 > cap) {
       this.out(`c4pc: hv: vm${id} ${v.name}: its ${c === C.DISK ? 'disk' : 'swap'} is ${Math.round(a[3] / 2048)} MB, over the ${cap} MB a machine's image may be in the browser\n`);
       return -3;
     }
-    if (c === C.DISK) v.disk = { table, sectors: a[3] };
-    else v.swap = { table, sectors: a[3] };
+    if (c === C.DISK) {
+      v.disk = { table, sectors: a[3] };
+      // its sparse channel (pcdisk.js SP), for C_SPARSE: each disk given its
+      // own, and a generation another disk's helper is told no by
+      this.spGens = (this.spGens | 0) + 1;
+      v.sp = { w: spChannel(), gen: this.spGens, asked: new Set(), done: new Map(), full: false, ext: 0 };
+    } else v.swap = { table, sectors: a[3] };
+    return 0;
+  }
+
+  // ---- sparse images' calls (plan-2gb A5; hv.c's sp_call, pcdisk.js SP) ----
+  // A0's disk: C_SPARSE its piece's sectors (and its writes into holes
+  // asked for from now), C_SPHELD the pieces it waits for, C_SPGEN its
+  // generation, C_SPRESET those asked or refused for a full disk wanted
+  // again, C_ALLOC_ASK the next piece to make (A1 the helper's generation),
+  // C_ALLOC_DONE piece A1 made, its A3 extents at A2 (A3 < 0: not made;
+  // -28, VM 0's disk is full: the guest waits until vm resume). -2: no
+  // such disk, as hv.c's for VM 0 (whose -2 vm takes for "sparse here");
+  // -1 with no PC disk (/vm in VM 0's memory: an image is written whole)
+  spCall(c, a) {
+    const id = a[0], v = id > 0 && id < HV_MAX ? this.vms[id] : null, sp = v && v.state !== S.FREE ? v.sp : null;
+    if (!this.disk) return -1;
+    if (!sp) return -2;
+    const w = sp.w;
+    if (c === C.SPARSE) { Atomics.store(w, SP.EN, 1); return SP_PIECE; }
+    if (c === C.SPGEN) return sp.gen;
+    const st = Atomics.load(w, SP.ST);
+    const held = () => st === SPS.WANT || st === SPS.FULL ? Math.max(0, w[SP.N] - sp.done.size) : 0;
+    if (c === C.SPHELD) return held();
+    if (c === C.SPRESET) {
+      sp.asked.clear();
+      if (st === SPS.FULL) { sp.full = false; Atomics.store(w, SP.ST, SPS.WANT); Atomics.notify(w, SP.ST); }
+      return held();
+    }
+    if (c === C.ALLOC_ASK) {
+      if (a[1] && a[1] !== sp.gen) return -2;       // another disk's helper: not its image
+      if (st !== SPS.WANT) return -1;
+      for (let p = w[SP.MB], end = w[SP.MB] + w[SP.N]; p < end; p++)
+        if (!sp.asked.has(p) && !sp.done.has(p)) { sp.asked.add(p); return p; }
+      return -1;
+    }
+    if (c !== C.ALLOC_DONE) return -1;
+    const mb = a[1], lo = mb * SP_PIECE, hi = Math.min(lo + SP_PIECE, v.disk.sectors);
+    if (st !== SPS.WANT || !sp.asked.has(mb)) return -1;
+    sp.asked.delete(mb);
+    if (a[3] < 0) {
+      if (!sp.full) {
+        sp.full = true;
+        Atomics.store(w, SP.ST, SPS.FULL);
+        this.out(a[3] === -28 ? `vm${id} ${v.name}: paused, VM 0's disk is full (28): vm resume ${v.name} once there is room\n` :
+          `vm${id} ${v.name}: paused, VM 0 could not make its disk's blocks (error ${-a[3]}): vm resume ${v.name} to try again\n`);
+      }
+      return 0;
+    }
+    const t = a[3] > 0 && a[3] <= 64 ? this.rdBytes(a[2], a[3] * 16) : null;
+    const x = t ? new Int32Array(t.buffer.slice(t.byteOffset, t.byteOffset + t.length)) : null;
+    // the piece whole, in order, on the PC disk
+    let bad = !x, at = lo;
+    for (let i = 0; x && i < x.length; i += 4) {
+      if (x[i] >>> 0 !== at || x[i + 1] !== 0 || x[i + 3] <= 0) { bad = true; break; }
+      at += x[i + 3];
+    }
+    if (bad || at !== hi) {
+      this.out(`c4pc: hv: vm${id}: VM 0's blocks for a sparse piece were not the piece's: asked again\n`);
+      return -1;
+    }
+    const add = [];
+    for (let i = 0; i < x.length; i += 4) add.push([x[i] >>> 0, 0, x[i + 2] >>> 0, x[i + 3]]);
+    sp.done.set(mb, add);
+    if (sp.done.size < w[SP.N]) return 0;
+    // every piece asked for made: into the disk's table (a start after
+    // this one has them) and the guest's answer
+    const p0 = w[SP.MB], plo = p0 * SP_PIECE, phi = Math.min((p0 + w[SP.N]) * SP_PIECE, v.disk.sectors);
+    const all = [];
+    for (let p = p0; p < p0 + w[SP.N]; p++) all.push(...sp.done.get(p));
+    const old = [];
+    for (let i = 0; i < v.disk.table.length; i += 4) old.push([v.disk.table[i] >>> 0, v.disk.table[i + 1], v.disk.table[i + 2] >>> 0, v.disk.table[i + 3] >>> 0]);
+    old.sort((p, q) => p[0] - q[0]);
+    const merged = spMerge(old, plo, phi, all);
+    v.disk.table = Int32Array.from(merged.flat());
+    const ne = Math.min(all.length, SP_MAXE);
+    for (let i = 0; i < ne; i++) w.set(all[i], SP.E + 4 * i);
+    w[SP.NE] = ne;
+    sp.done.clear();
+    sp.ext += all.length;
+    Atomics.store(w, SP.ST, SPS.DONE);
+    Atomics.notify(w, SP.ST);
     return 0;
   }
 
@@ -627,7 +730,7 @@ export class HvControl {
       const u = c.usage();
       lines.push(`disk ${Math.round(c.sectors / 2048)} MB, the PC disk (this browser's storage)`);
       if (u) lines.push(`pcdisk ${Math.round(u.bytes)} ${c.sectors}`, `io ${Math.round(u.rd)} ${Math.round(u.wr)}`, `diskio0 ${Math.round(u.rd)} ${Math.round(u.wr)}`);
-      lines.push(`diskcap ${this.opts.capMb || 512}`);
+      lines.push(`diskcap ${this.opts.capMb || CAP_MB}`);
     }
     lines.push(`uptime ${up}`, `idle ${Math.round(this.vm0Idle ? this.vm0Idle() : 0)}`);
     return lines.join('\n') + '\n';

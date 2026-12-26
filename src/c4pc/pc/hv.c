@@ -1770,21 +1770,23 @@ static i32 command_a(machine *m, i32 c, const i32 *args) {
     /* A machine made from one record (plan-spflush): C_NAME, C_MB, C_ARGS,
      * C_HOSTSYS and C_NEW stage it across five calls, and two programs
      * making machines at once (vm up beside vm autostart, or hvweb's) could
-     * mix them. A0 is the address of 11 of VM 0's words: the name's address,
-     * MB, the MMU (as C_MB's), CPUs, the arguments' address, the host
-     * system's address (0: none), the image's address and bytes, the boot
-     * archive's address and bytes, and 1 if a host system is wanted. All of
+     * mix them. A0 is the address of 12 of VM 0's words: the name's address,
+     * MB, the MMU (as C_MB's), CPUs, the arguments' address, the kernel's
+     * host system's address (0: none), the image's address and bytes, the
+     * boot archive's address and bytes, 1 if a host system is wanted, and
+     * the boot archive's host system's address (C_HOSTSYS's A1: libjs's;
+     * none here, as C_HOSTSYS reads only A0). All of
      * it read before anything is made (a page not there is the asker's fault
      * now). The id; -2 no memory for its files, -3 no free slot, -4 the record
      * or its host system not to be had. (An older c4pc answers -1: vm then
      * stages it as before.) The staged C_NAME... of others are left alone */
     case C_SETUP: {
       u32 wb = (u32)eng_of(m)->wb;
-      u8 r[11 * 8];
-      u32 w[11];
+      u8 r[12 * 8];
+      u32 w[12];
       char nm[sizeof pend_name], ag[sizeof pend_args], hs[32];
-      if ((wb != 4 && wb != 8) || dev_dma_read(m, (u32)a[0], 11 * wb, r) != 11 * wb) return -4;
-      for (int k = 0; k < 11; k++) memcpy(&w[k], r + (u32)k * wb, 4);
+      if ((wb != 4 && wb != 8) || dev_dma_read(m, (u32)a[0], 12 * wb, r) != 12 * wb) return -4;
+      for (int k = 0; k < 12; k++) memcpy(&w[k], r + (u32)k * wb, 4);
       nm[0] = ag[0] = hs[0] = 0;
       if (w[0]) ctl_string(w[0], nm, sizeof nm);
       if (w[4]) ctl_string(w[4], ag, sizeof ag);

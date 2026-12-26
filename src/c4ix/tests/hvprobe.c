@@ -33,10 +33,10 @@ static char info[3072];
 // a machine NAME of MB made, by the four calls with a yield between (SET 0)
 // or by C_SETUP: its id, or -1
 static int mk(char *name, int mb, int set) {
-    int rec[11];
+    int rec[12];
     if (set) {
         rec[0] = (int)name; rec[1] = mb; rec[2] = 0; rec[3] = 1; rec[4] = (int)""; rec[5] = 0;
-        rec[6] = (int)img; rec[7] = sizeof img; rec[8] = 0; rec[9] = 0; rec[10] = 0;
+        rec[6] = (int)img; rec[7] = sizeof img; rec[8] = 0; rec[9] = 0; rec[10] = 0; rec[11] = 0;
         return hv_call(C_SETUP, (int)rec, 0, 0, 0);
     }
     hv_call(C_NAME, (int)name, 0, 0, 0); uyield();

@@ -361,11 +361,13 @@ void snd_write32(snd *s, u32 addr, i32 v) {
     case PCM_START: {
       /* the block, then its sample: both the writer's, or its page fault.
        * Five of the guest's words: on the 64-bit machine 8 bytes each,
-       * their values in the low 32 bits */
-      u8 d[5 * WB];
-      if (dev_dma_read(s->m, (u32)v, sizeof d, d) != sizeof d) return;
+       * their values in the low 32 bits (the machine's own word: a 32-bit
+       * guest's in c4pcw64.elf, plan-mixedword) */
+      int wb = eng_of(s->m)->wb;
+      u8 d[5 * 8];
+      if (dev_dma_read(s->m, (u32)v, 5u * (u32)wb, d) != 5u * (u32)wb) return;
       i32 w[5];
-      for (int k = 0; k < 5; k++) w[k] = (i32)(d[k * WB] | d[k * WB + 1] << 8 | d[k * WB + 2] << 16 | (u32)d[k * WB + 3] << 24);
+      for (int k = 0; k < 5; k++) w[k] = (i32)(d[k * wb] | d[k * wb + 1] << 8 | d[k * wb + 2] << 16 | (u32)d[k * wb + 3] << 24);
       play(s, w[0], (u32)w[1], w[2], clamp_rate(w[3]), w[4] & 0xffff);
       return;
     }

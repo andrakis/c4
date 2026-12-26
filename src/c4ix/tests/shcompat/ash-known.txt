@@ -1,11 +1,12 @@
-# test-c4ix-ashtests: the ash tests C4IX's sh does not pass yet (plan-shell M6),
-# GROUP/NAME and why. One that passes is a failure until taken off.
+# test-c4ix-ashtests: the ash tests C4IX's sh does not pass, GROUP/NAME and
+# how it differs. Since 2026-12-27 these are accepted differences (helios
+# ~/gate/plans/plan-shell.md section 8, by kind: messages, bash extensions,
+# aliases, here-document and parsing corner cases). One that passes is a
+# failure until taken off.
 ash-alias/alias  < quux > bar 
 ash-alias/alias_brace  < Ok > ./alias_brace.tests: line 5: syntax error: unexpected end of file 
 ash-alias/alias_case  < Ok > ./alias_case.tests: line 5: syntax error: unexpected end of file 
 ash-arith/arith-bash1  < 1 < 0 
-ash-glob/glob2  < Z\*    : Z\* > Z\*    : Z\f 
-ash-glob/glob_bkslash_in_var  < Unquoted matching glob in var:    'testdir.TMP/name' > Unquoted matching glob in var:   
 ash-heredoc/heredoc_and_cmd  < Y > sh: a here-document could not be written 
 ash-heredoc/heredoc_backquote1  < EO`false`F > EOF 
 ash-heredoc/heredoc_bkslash_newline1  < heredoc0 < Ok0:0 
@@ -29,7 +30,6 @@ ash-redir/redir  < ash: write error: Bad file descriptor
 ash-redir/redir1  true | var=bad: the last stage runs in the shell (plan-shell D3), ash runs it apart
 ash-redir/redir7  < Ok > cat: cannot open uni?code 
 ash-redir/redir8  < Ok > cat: cannot open uni?code 
-ash-redir/redir_exec1  > First > One:1 
 ash-redir/redir_expand  < Ok4 < Now with variable refs 
 ash-redir/redir_to_bad_fd  < ./redir_to_bad_fd.tests: line 2: 10: Bad file descriptor > ./redir_to_bad_fd.tests: line
 ash-redir/redir_to_bad_fd3  < ./redir_to_bad_fd3.tests: line 2: dup2(3,1): Bad file descriptor > LOST 
@@ -37,10 +37,7 @@ ash-vars/param_expand_alt2  < Unquoted: H H < Quoted: H
 ash-vars/param_expand_assign  < SHELL: line 0: syntax error: bad substitution < SHELL: line 0: syntax error: bad substit
 ash-vars/param_expand_bash_substring  < SHELL: line 0: syntax error: bad substitution < SHELL: line 0: syntax error: bad substit
 ash-vars/readonly0  < Ok:0 > export: -n: not a name 
-ash-vars/readonly1  < Fail:2 
-ash-vars/unset  < ./unset.tests: unset: line 3: -: bad variable name < 2 
 ash-vars/var_bash3  < 3 a041#c > 3 a\041#c 
-ash-vars/var_bash5  < 4 a\ < 5 a\d 
 ash-vars/var_bash6  < a*z    : a*z < z      : z 
 ash-vars/var_bash_repl_empty_var  <  > w 
 ash-vars/var_unbackslash1  < Ok < Ok 

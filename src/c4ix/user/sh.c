@@ -799,6 +799,12 @@ static int v_room() {
     return 0;
 }
 
+// >0 while command runs a builtin (command eval ...): a special builtin's
+// errors do not end the shell then, as POSIX has it (its specialness is
+// gone). sh_rofail: an assignment was refused (read only) since it was 0.
+static int cmd_soft;
+static int sh_rofail;
+
 // NAME (N characters) set to VALUE, its flags kept. 1 if it could not be.
 static int sh_setvar(char *name, int n, char *value) {
     char *s;
@@ -806,7 +812,8 @@ static int sh_setvar(char *name, int n, char *value) {
     // readonly: refused, and a script ends (2), as POSIX's shell does
     if (!v_force && (i = v_find(name, n)) >= 0 && (sh_vfl[i] & V_RO)) {
         sh_ep(); ufprintf(STDERR, "%.*s: is read only\n", n, name);
-        if (!interactive) { sh_exiting = 1; sh_status = 2; }
+        sh_rofail = 1;
+        if (!interactive && !cmd_soft) { sh_exiting = 1; sh_status = 2; }
         return 1;
     }
     if (n == 4 && name[0] == 'P' && name[1] == 'A' && name[2] == 'T' && name[3] == 'H') hs_clear();
@@ -1323,9 +1330,17 @@ static int sh_bracket(char *p, char *m, int c) {
     return neg ? !ok : ok;
 }
 
+// P (its mask M) against S. An unquoted \ in P (one an expansion gave:
+// a='\*'; case x in $a) makes the next character itself, as ash and bash
+// take it (since 2026-12-27)
 static int sh_match(char *p, char *m, char *s) {
     int r;
     while (*p) {
+        if (*p == C_BS && !*m && p[1]) {
+            if (p[1] != *s) return 0;
+            p = p + 2; m = m + 2; ++s;
+            continue;
+        }
         if (*p == '*' && !*m) {
             while (*p == '*' && !*m) { ++p; ++m; }
             if (!*p) return 1;
@@ -1422,10 +1437,16 @@ static void gl_walk(char *w, char *mw, int l, char **argv, int *k, int max, char
     cm[n] = 1;
     wild = sh_wild(comp, cm, n);
     if (!wild) {
+        // as it is, an unquoted \ (an expansion's) making the next itself
         if (l + n >= PATHW * 2 - 1) return;
         i = 0;
-        while (i < n) { gl_path[l + i] = comp[i]; ++i; }
-        gl_walk(w + n, mw + n, l + n, argv, k, max, word);
+        j = 0;
+        while (i < n) {
+            if (comp[i] == C_BS && !cm[i] && i + 1 < n) ++i;
+            gl_path[l + j] = comp[i];
+            ++i; ++j;
+        }
+        gl_walk(w + n, mw + n, l + j, argv, k, max, word);
         return;
     }
     gl_path[l] = 0;
@@ -3966,18 +3987,41 @@ static int bi_export(char **argv, int argc) {
 
 static int bi_unset(char **argv, int argc) {
     int k, fns, i, bad;
+    char *a;
     fns = 0;
     bad = 0;
     k = 1;
-    if (k < argc && !ustrcmp(argv[k], "-f")) { fns = 1; ++k; }
-    else if (k < argc && !ustrcmp(argv[k], "-v")) ++k;
+    // -f, -v, and -- to end them; another is refused (2), as ash does
+    while (k < argc && argv[k][0] == '-' && argv[k][1]) {
+        a = argv[k];
+        ++k;
+        if (!ustrcmp(a, "--")) break;
+        // each letter its own option, as getopt reads them (unset -ff f)
+        ++a;
+        while (*a) {
+            if (*a == 'f') fns = 1;
+            else if (*a == 'v') fns = 0;
+            else {
+                sh_bep("unset"); ufprintf(STDERR, "illegal option -%c\n", *a);
+                if (!interactive && !cmd_soft) { sh_exiting = 1; sh_status = 2; }
+                return 2;
+            }
+            ++a;
+        }
+    }
     while (k < argc) {
+        // a variable's name, or none ("-" among them): said, 2
+        if (!fns && !sh_isname(argv[k])) {
+            sh_bep("unset"); ufprintf(STDERR, "%s: bad variable name\n", argv[k]);
+            if (!interactive && !cmd_soft) { sh_exiting = 1; sh_status = 2; }
+            return 2;
+        }
         if (fns) { if ((i = fn_find(argv[k])) >= 0) fn_unset(i); }
         else if ((i = v_find(argv[k], ustrlen(argv[k]))) >= 0) {
             if (sh_vfl[i] & V_RO) {
                 sh_bep("unset"); ufprintf(STDERR, "%s: is read only\n", argv[k]);
                 bad = 1;
-                if (!interactive) { sh_exiting = 1; sh_status = 2; }
+                if (!interactive && !cmd_soft) { sh_exiting = 1; sh_status = 2; }
             }
             else v_unset(i);
         }
@@ -5632,9 +5676,15 @@ static int sh_exec(int s, int e, int mine, int bg, char **argv, int n) {
     int sb[4];
     int mark, form, found, r, st;
     if (n == 1) {
-        if (sh_assigns(s, e, 0)) return 1;
+        // the redirections first, then the assignments (POSIX 2.9.1): one
+        // that cannot be made ends a script, exec being a special builtin
         mark = rd_top;
-        if (rd_apply(s, e)) { rd_undo(mark); return 1; }
+        if (rd_apply(s, e)) {
+            rd_undo(mark);
+            if (!interactive && !cmd_soft) { sh_exiting = 1; sh_status = 2; }
+            return 2;
+        }
+        if (sh_assigns(s, e, 0)) { rd_undo(mark); return 1; }
         if (mine || bg) rd_undo(mark);
         else if (!sh_sub) rd_keep(mark);
         return 0;
@@ -5697,6 +5747,21 @@ static int al_expand(int s, int e, int w, int mine) {
     return st;
 }
 
+// POSIX's special builtins: an error of theirs ends a script
+static int bi_special(char *n) {
+    static char *sp[16];
+    int i;
+    if (!sp[0]) {
+        sp[0] = "break"; sp[1] = ":"; sp[2] = "continue"; sp[3] = "."; sp[4] = "eval";
+        sp[5] = "exec"; sp[6] = "exit"; sp[7] = "export"; sp[8] = "readonly";
+        sp[9] = "return"; sp[10] = "set"; sp[11] = "shift"; sp[12] = "times";
+        sp[13] = "trap"; sp[14] = "unset"; sp[15] = 0;
+    }
+    i = 0;
+    while (sp[i]) { if (!ustrcmp(sp[i], n)) return 1; ++i; }
+    return 0;
+}
+
 static int sh_simple2(int s, int e, int mine, int bg, int base) {
     char **argv;
     int i, argc, n, prefix, st, mark, svm, svm2, fi, bi, nofn;
@@ -5730,9 +5795,10 @@ static int sh_simple2(int s, int e, int mine, int bg, int base) {
         // and undone
         mark = rd_top;
         st = rd_apply(s, e);
-        if (!st && sh_assigns(s, e, 0)) st = 1;
+        sh_rofail = 0;
+        if (!st && sh_assigns(s, e, 0)) st = sh_rofail ? 2 : 1;
         rd_undo(mark);
-        if (st) return 1;
+        if (st) return st;
         return x_cmdst >= 0 ? x_cmdst : 0;
     }
     if (opt_x) sh_trace(argv, n);
@@ -5749,13 +5815,19 @@ static int sh_simple2(int s, int e, int mine, int bg, int base) {
     if (fi < 0 && bi < 0) return sh_external(s, e, mine, bg, argv, n);
     // in the shell, or in a child of its own if a stage follows
     if (mine == 1 && (i = pl_child()) != 0) return i < 0 ? 1 : 0;
-    svm = sv_top;
-    if (sh_assigns(s, e, 1)) { sv_pop(svm); return 1; }
-    svm2 = sv_top;
     mark = rd_top;
-    if (rd_apply(s, e)) st = 1;
-    else if (fi >= 0) st = fn_call(fi, argv, n);
+    if (rd_apply(s, e)) {
+        rd_undo(mark);
+        if (fi < 0 && !nofn && bi_special(argv[0]) && !interactive) { sh_exiting = 1; sh_status = 2; }
+        return fi < 0 && bi_special(argv[0]) ? 2 : 1;
+    }
+    svm = sv_top;
+    if (sh_assigns(s, e, 1)) { sv_pop(svm); rd_undo(mark); return 1; }
+    svm2 = sv_top;
+    if (nofn) ++cmd_soft;
+    if (fi >= 0) st = fn_call(fi, argv, n);
     else st = bi_run(bi, argv, n);
+    if (nofn) --cmd_soft;
     rd_undo(mark);
     if (svm2 > svm) sv_drop(svm, svm2);
     return st;

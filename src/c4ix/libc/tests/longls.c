@@ -5,7 +5,10 @@
 // the RAM, beside a Busybox built before M2 against the same libc.
 // "+cwd": the working directory by getcwd ("W LENGTH PATH"), listed by that
 // whole path; "@LINK": readlink's target ("L LENGTH TARGET", or "L errno
-// N") -- paths up to PATH_MAX (M3).
+// N") -- paths up to PATH_MAX (M3). And as programs built before M2 list:
+// "-o DIR" by the kernel's SYS_READDIR, 64 bytes a name ("O KIND LENGTH
+// NAME"), "-O DIR" by libc's readdir as those programs call it, its old
+// 64-byte dirent ("Q TYPE LENGTH NAME").
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -32,6 +35,16 @@ static void list(char *path) {
     free((char *)v);
 }
 
+int ureaddir(char *path, int index, char *name);   // libc's sys.h: SYS_READDIR
+static void list_old(char *path) {
+    char name[64];
+    int i, k;
+    printf("D %s\n", path);
+    i = 0;
+    while ((k = ureaddir(path, i | 0x40000000, name)) >= 0) { printf("O %d %d %s\n", k, (int)strlen(name), name); ++i; }
+}
+static void list_old64(char *path);
+
 int main(int argc, char **argv) {
     char buf[PATH_MAX];
     int i, n;
@@ -45,8 +58,24 @@ int main(int argc, char **argv) {
             if ((n = readlink(argv[i] + 1, buf, PATH_MAX - 1)) < 0) { printf("L errno %d\n", errno); continue; }
             buf[n] = 0;
             printf("L %d %s\n", n, buf);
-        } else list(argv[i]);
+        } else if (!strcmp(argv[i], "-o") && i + 1 < argc) list_old(argv[++i]);
+        else if (!strcmp(argv[i], "-O") && i + 1 < argc) list_old64(argv[++i]);
+        else list(argv[i]);
     }
     printf("longls: done\n");
     return 0;
+}
+
+// libc's readdir by its old name, the one a program built before M2 binds
+// in /lib/libc.c4s, with the dirent it was built for
+#undef readdir
+struct __dirent64 { char d_name[64]; int d_type; ino_t d_ino; };
+struct __dirent64 *readdir(DIR *d);
+static void list_old64(char *path) {
+    DIR *d;
+    struct __dirent64 *e;
+    printf("D %s\n", path);
+    if (!(d = opendir(path))) { printf("longls: %s: cannot open it\n", path); return; }
+    while ((e = readdir(d))) printf("Q %d %d %s\n", e->d_type, (int)strlen(e->d_name), e->d_name);
+    closedir(d);
 }

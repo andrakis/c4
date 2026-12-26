@@ -195,7 +195,7 @@
 
 enum { C4I_MMU = 0x80000, C4I_HV = 0x400000, C4I_HVG = 0x800000, C4I_LM = 0x8000000, DISK_COUNT = 0x188, DISK_EJECT = 0x190 };
 enum { SYS_MOUNT = 248, SYS_UMOUNT = 249, SYS_MKFS = 250, SYS_STATFS = 251, SYS_SYNC = 252, SYS_CHMOD = 253, SYS_BLKIO = 255 };
-enum { RUN = 64, BUFSZ = 262144, CORE_MAX = 2047 * 512, PATHW = 256, START = 2048, NAMEW = 64 };
+enum { RUN = 64, BUFSZ = 262144, CORE_MAX = 2047 * 512, PATHW = C4IX_PATH_MAX, START = 2048, NAMEW = UNAME_BUF };
 enum { MAXC = 48, MAXV = 24, MAXAPP = 256, COMPTXT = 32768, VERTXT = 16384, CFGMAX = 24576, RECMAX = 2097152 };
 enum { M_INSTALL = 0, M_UPGRADE = 1, M_REINSTALL = 2 };
 
@@ -884,7 +884,7 @@ static void size_tree(char *dir, int top) {
     char name[NAMEW], sub[PATHW];
     int i, k, c, st[4];
     i = 0;
-    while ((k = ureaddir(dir, i, name)) >= 0) {
+    while ((k = udirent(dir, i, name)) >= 0) {
         ++i;
         if (top && skip_top(name)) continue;
         if (ustrlen(dir) + ustrlen(name) + 2 >= PATHW) continue;
@@ -907,7 +907,7 @@ static int size_need(char *from, char *to, int top) {
     int i, k, kb, st[4], ot[4];
     kb = 0;
     i = 0;
-    while ((k = ureaddir(from, i, name)) >= 0) {
+    while ((k = udirent(from, i, name)) >= 0) {
         ++i;
         if (top && skip_top(name)) continue;
         if (ustrlen(from) + ustrlen(name) + 2 >= PATHW || ustrlen(to) + ustrlen(name) + 2 >= PATHW) continue;
@@ -963,7 +963,7 @@ static int copy_tree(char *from, char *to, int top) {
     char name[NAMEW], a[PATHW], b[PATHW];
     int i, k, c, made, st[ST_WORDS], ot[4];
     i = 0;
-    while ((k = ureaddir(from, i | UREADDIR_KINDS, name)) >= 0) {     // 2 a symbolic link
+    while ((k = udirent(from, i | UREADDIR_KINDS, name)) >= 0) {     // 2 a symbolic link
         ++i;
         if (top && skip_top(name)) continue;
         if (ustrlen(from) + ustrlen(name) + 2 >= PATHW || ustrlen(to) + ustrlen(name) + 2 >= PATHW) {
@@ -1608,7 +1608,7 @@ static int put_other(char *disk, int d) {
         }
         umkdir("/mnt/other/home");
         i = 0;
-        while ((k = ureaddir("/mnt/install/home", i, name)) >= 0) {
+        while ((k = udirent("/mnt/install/home", i, name)) >= 0) {
             ++i;
             if (k != 1) continue;
             join(a, "/mnt/install/home", name); join(b, "/mnt/other/home", name);
@@ -1934,7 +1934,7 @@ static void rec_tree(char *dir, int top) {
     char name[NAMEW], sub[PATHW], *rel, t[16];
     int i, k, c, st[4], n;
     i = 0;
-    while ((k = ureaddir(dir, i, name)) >= 0) {
+    while ((k = udirent(dir, i, name)) >= 0) {
         ++i;
         if (top && (skip_top(name) || !ustrcmp(name, "boot"))) continue;
         if (ustrlen(dir) + ustrlen(name) + 2 >= PATHW) continue;

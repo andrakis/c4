@@ -75,11 +75,11 @@ static int running(int port, char *line) {
 
 // each port with a pid file in /tmp, FN(port) for it; how many
 static int each_server(int (*fn)(int)) {
-    char name[64];
+    char name[UNAME_BUF];
     int i, n, k, port;
     i = 0;
     n = 0;
-    while ((k = ureaddir("/tmp", i, name)) >= 0) {
+    while ((k = udirent("/tmp", i, name)) >= 0) {
         ++i;
         if (k || !ustarts(name, "ftpserver-") || ustrlen(name) < 15) continue;
         if (ustrcmp(name + ustrlen(name) - 4, ".pid")) continue;

@@ -14,7 +14,7 @@
 
 #include "c4ix_user.h"
 
-enum { PATHW = 256 };
+enum { PATHW = C4IX_PATH_MAX };
 
 static int sym, force, nodir;
 

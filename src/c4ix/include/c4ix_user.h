@@ -213,9 +213,11 @@ int  ureaddir(char *path, int index, char *name);   // 1 dir, 0 file, -1 end; NA
 // entries from number INDEX packed into BUF (LEN bytes) while they fit,
 // each a kind byte (0 a file, 1 a directory, 2 a symbolic link), its name
 // and a 0: how many, 0 past the end, or -errno (-36: BUF holds not even
-// the next). udirent: entry INDEX alone, its name into NAME (UNAME_BUF
-// bytes): its kind, or below 0 past the end (-1) or for an error (-errno).
-// Their numbering is ureaddir's with the long names in their places.
+// the next). udirent: ureaddir with whole names -- entry INDEX alone,
+// UREADDIR_KINDS as ureaddir takes it, its name into NAME (UNAME_BUF
+// bytes): 1 a directory, 0 a file (2 a link with UREADDIR_KINDS), -13 no
+// r on it, -1 past the end or anything else. Its numbering is ureaddir's
+// with the long names in their places.
 enum { UNAME_BUF = 256 };
 // the longest name and path, as libc's NAME_MAX and PATH_MAX (c4ix.h: a
 // path's 0 counted, a name's not), for the programs built on this header

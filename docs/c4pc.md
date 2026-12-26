@@ -374,6 +374,21 @@ system's, as on libjs, and is not saved.
 To give a VMware VM one: add a hard disk on an IDE controller (a SATA or
 NVMe one is not spoken to yet), new and blank, of 256 MB or more.
 
+### The disks' queue
+
+C4IX's reads and writes that do not wait (a write's 128 KB steps, a read's,
+read-ahead) go into dev.c's queue, which does them in order, one command
+at a time on a disk (`--blk-ncq 8`: up to 8 in flight on a SATA disk, NCQ;
+off by default, as QEMU gained nothing from it). Writes queued that go on
+from each other on a disk become one command of up to 1 MB. A write at the
+queue's head that more could join is held up to 5 ms for them to come
+(`--blk-plug MS`; `--blk-plug 0` holds none): in QEMU, whose disk is done
+with a command before the next arrives, nothing would merge otherwise
+(32 MB of 1 MB writes, 32 bits: 63 -> 95 MB/s IDE, 91 -> 121 MB/s SATA,
+held 20 ms). Nothing that waits is held: a FLUSH, `sync`'s commands, swap
+and a look that waits empty the queue first, and a read queued behind the
+held write lets it go. `--blk-merge 0` merges none.
+
 ### Several processors
 
 C4IX runs on several CPUs (docs/c4ix-smp.md): an idle task and a run

@@ -345,15 +345,20 @@ canvas the page draws from a WebSocket, `/ws?id=N`:
   code, Shift 1, Ctrl 2, Alt 4, and the character), the mouse at a point (in
   the machine's pixels, whatever the canvas is scaled to) with its buttons, the
   wheel, and the locked pointer's motion. Click the screen to type at it.
-- **Scale:** the menu beside Full screen: Fit (the default), 1x, 2x, 3x or 4x.
-  Fit is the largest whole step at which the screen fits the window. Every
-  step is a whole number of the display's own pixels to one of the machine's,
-  drawn without smoothing, so text and pixel art stay sharp and never warp
-  (on a display at 150 %, 1x is 2 device pixels to a pixel, as near 1x as
-  whole pixels go). When even 1x does not fit, the page scrolls rather than
-  shrink the screen by a fraction. The mouse goes through the scale to the
-  machine's pixel under it. The choice is kept by the browser (localStorage).
-  A text screen's font grows the same way, in whole steps of 16 px.
+- **Scale:** the menu beside Full screen: Fit (the default), then the steps
+  as percentages of the screen's size, up to 400 %. A step is a whole number
+  of the display's own pixels to one of the machine's, drawn without
+  smoothing, so text and pixel art stay sharp and never warp; each entry says
+  the size it really draws at. On a display at 100 % the steps are 100 %,
+  200 %, 300 %, 400 %; at 125 % (Windows) 80 %, 160 %, 240 % ...; at 150 %
+  67 %, 133 %, 200 % ... Fit is the largest step that fits the window, and
+  says which (`Fit (160%)`); steps that do not fit say `(scrolls)`. When even
+  the smallest does not fit, the page scrolls rather than shrink the screen
+  by a fraction. The mouse goes through the scale to the machine's pixel
+  under it. The choice is kept by the browser (localStorage) as a
+  percentage, and comes back as the nearest step there is, the smaller of
+  two as near. A text screen's font grows the same way, in whole steps of
+  16 px (100 %, 200 % ...).
 - **Buttons** for the keys the browser keeps: Ctrl+Alt+Del, Alt+Tab, Ctrl+W, Esc.
   **Lock pointer** for programs that hold the pointer; **Full screen**, which
   shows the screen centred at the largest whole step that fits the display

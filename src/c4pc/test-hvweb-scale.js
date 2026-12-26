@@ -21,13 +21,17 @@ s = HV.scaleFor('fit', 1024, 768, 1000, 700, 1);
 ok(s.k === 1 && s.cw === 1024, `Fit: 1024x768 in 1000x700 stays 1x, never shrunk by a fraction (${s.k}, ${s.cw})`);
 s = HV.scaleFor('fit', 640, 400, 1280, 700, 2);
 ok(s.k === 3 && s.cw === 960, `Fit at a DPR of 2: whole device pixels, 3 to a pixel, 960 CSS wide (${s.k}, ${s.cw})`);
-s = HV.scaleFor('1', 640, 400, 100, 100, 1.5);
-ok(s.k === 2, `1x at a DPR of 1.5: 2 device pixels to a pixel, not 1.5 (${s.k})`);
-s = HV.scaleFor('2', 640, 400, 100, 100, 1.5);
-ok(s.k === 3 && s.cw === 1280, `2x at a DPR of 1.5: 3 device pixels, 1280 CSS wide (${s.k}, ${s.cw})`);
+s = HV.scaleFor('100', 640, 400, 100, 100, 1.5);
+ok(s.k === 1 && s.pct === 67, `100% at a DPR of 1.5: 1.5 device pixels is no step; the nearer smaller one, 1 (67%) (${s.k}, ${s.pct}%)`);
+s = HV.scaleFor('200', 640, 400, 100, 100, 1.5);
+ok(s.k === 3 && s.cw === 1280 && s.pct === 200, `200% at a DPR of 1.5: 3 device pixels, 1280 CSS wide (${s.k}, ${s.cw})`);
+s = HV.scaleFor('200', 1024, 768, 100, 100, 1.25);
+ok(s.k === 2 && s.pct === 160, `200% at a DPR of 1.25 (the user's "2x" that came out 240%): the smaller step, 160% (${s.k}, ${s.pct}%)`);
+ok(HV.choiceOf('2') === '200' && HV.choiceOf('160') === '160' && HV.choiceOf('fit') === 'fit' && HV.choiceOf('x') === 'fit' && HV.choiceOf('') === 'fit',
+   'a kept choice: 2 from the old menu is 200%, 160 stays, anything else Fit');
 let whole = true, best = true;
 for (const dpr of [1, 1.25, 1.5, 2, 3])
-  for (const c of HV.SCALES)
+  for (const c of ['fit', '67', '80', '100', '133', '160', '200', '240', '300', '400'])
     for (const [w, h] of [[640, 400], [640, 480], [720, 400], [800, 600], [1024, 768], [1280, 1024]])
       for (const [aw, ah] of [[800, 500], [1366, 640], [1896, 980], [2536, 1300], [3816, 2000]]) {
         const r = HV.scaleFor(c, w, h, aw, ah, dpr);
@@ -37,8 +41,23 @@ for (const dpr of [1, 1.25, 1.5, 2, 3])
       }
 ok(whole, 'every choice at DPRs 1 to 3 gives whole device pixels to a pixel');
 ok(best, 'Fit is always the largest whole step that fits (or 1)');
-ok(HV.textStep('fit', 650, 470, 1896, 980) === 2 && HV.textStep('3', 650, 470, 10, 10) === 3 && HV.textStep('fit', 650, 470, 600, 400) === 1,
-   'a text screen\'s font: Fit 2 steps in 1896x980, 3x 3, 1 when nothing bigger fits');
+ok(HV.textStep('fit', 650, 470, 1896, 980) === 2 && HV.textStep('300', 650, 470, 10, 10) === 3 && HV.textStep('fit', 650, 470, 600, 400) === 1,
+   'a text screen\'s font: Fit 2 steps in 1896x980, 300% 3, 1 when nothing bigger fits');
+// the menu: every step's label is the size it draws at, at DPRs 1.25 (Windows at 125 %) and 1.5
+for (const [dpr, want] of [[1.25, 'Fit (160%),80%,160%,240% (scrolls),320% (scrolls),400% (scrolls)'],
+                           [1.5, 'Fit (133%),67%,133%,200% (scrolls),267% (scrolls),333% (scrolls),400% (scrolls)']]) {
+  // 1024x768 in the user's window: about 2000 x 1250 CSS pixels of room
+  const m = HV.scaleMenu(1024, 768, 2000, 1250, dpr), got = m.map((o) => o.label).join(',');
+  ok(got === want, `the menu at a DPR of ${dpr} for 1024x768 in 2000x1250: ${got}`);
+  let match = true;
+  for (const o of m) {
+    const r2 = HV.scaleFor(o.value, 1024, 768, 2000, 1250, dpr), drawn = Math.round(100 * r2.cw / 1024);
+    if (drawn !== parseInt(o.label.replace(/^Fit \(/, ''), 10) || r2.k !== o.k || !Number.isInteger(r2.k)) match = false;
+  }
+  ok(match, `... each label is what that entry draws at (${m.map((o) => HV.scaleFor(o.value, 1024, 768, 2000, 1250, dpr).cw).join(', ')} CSS px wide)`);
+}
+const tm = HV.textMenu(650, 470, 1896, 980).map((o) => o.label).join(',');
+ok(tm === 'Fit (200%),100%,200%,300% (scrolls),400% (scrolls)', `a text screen's menu: ${tm}`);
 const r = { left: 10, top: 20, width: 1280, height: 800 };
 const g = [HV.toGuest(10, 20, r, 640, 400), HV.toGuest(1289, 819, r, 640, 400), HV.toGuest(651, 421, r, 640, 400), HV.toGuest(-50, 5000, r, 640, 400)];
 ok(JSON.stringify(g) === '[[0,0],[639,399],[320,200],[0,399]]', `the mouse through 2x: ${JSON.stringify(g)}`);
@@ -118,13 +137,15 @@ const textMsg = (cols, rows) => new Uint8Array([0x48, 0x56, 0x54, 0x31, cols, 0,
   ok(cv.width === 640 && cv.style.width === '1280px' && cv.style.height === '800px',
      `a 640x400 screen in a 1920x1080 window at Fit: 2x, ${cv.style.width} x ${cv.style.height}`);
   ok(ws.sent.some((b) => b.length === 1 && b[0] === 7), 'the frame taken (TAKEN sent)');
-  sel.value = '1'; fire(sel, 'change');
-  ok(cv.style.width === '640px' && store['hvweb.scale'] === '1', `Scale 1x: ${cv.style.width}, kept as ${store['hvweb.scale']}`);
-  sel.value = '3'; fire(sel, 'change');
-  ok(cv.style.width === '1920px', `Scale 3x: ${cv.style.width} (wider than the window: the page scrolls)`);
+  const labels = () => sel.children.map((o) => o.textContent).join(',');
+  ok(labels() === 'Fit (200%),100%,200%,300% (scrolls),400% (scrolls)' && sel.value === 'fit', `the page's menu at a DPR of 1: ${labels()}, Fit selected`);
+  sel.value = '100'; fire(sel, 'change');
+  ok(cv.style.width === '640px' && store['hvweb.scale'] === '100' && sel.value === '100', `Scale 100%: ${cv.style.width}, kept as ${store['hvweb.scale']}`);
+  sel.value = '300'; fire(sel, 'change');
+  ok(cv.style.width === '1920px', `Scale 300%: ${cv.style.width} (wider than the window: the page scrolls)`);
   sel.value = 'bogus'; fire(sel, 'change');
   ok(cv.style.width === '1280px' && store['hvweb.scale'] === 'fit', `a choice not in the menu is Fit (${cv.style.width}, ${store['hvweb.scale']})`);
-  sel.value = '2'; fire(sel, 'change');
+  sel.value = '200'; fire(sel, 'change');
   // the mouse through 2x: CSS (12 + 2*100 + 1, 52 + 2*50) is pixel (100, 50)
   fire(cv, 'mousemove', { clientX: 12 + 201, clientY: 52 + 100, buttons: 0 });
   frame();
@@ -140,26 +161,39 @@ const textMsg = (cols, rows) => new Uint8Array([0x48, 0x56, 0x54, 0x31, cols, 0,
 
   // a new load keeps the choice
   load();
-  ok(sel.value === '2', `the page loaded again: the choice kept (${sel.value})`);
+  ok(sel.value === '200', `the page loaded again: the choice kept (${sel.value})`);
   ws = sockets[0]; ws.onopen(); ws.onmessage({ data: screenMsg(640, 400, 1).buffer });
   ok(cv.style.width === '1280px', `... and used: ${cv.style.width}`);
   // full screen: the largest whole step for the screen, whatever the menu says
-  sel.value = '1'; fire(sel, 'change');
+  sel.value = '100'; fire(sel, 'change');
   W.innerWidth = 2560; W.innerHeight = 1440;
   doc.getElementById('full').onclick();
   ok(doc.fullscreenElement === stage && cv.style.width === '1920px' && cv.style.height === '1200px',
      `full screen on a 2560x1440 display: the stage, the screen at 3x, ${cv.style.width} x ${cv.style.height}`);
   doc.fullscreenElement = null; W.innerWidth = 1920; W.innerHeight = 1080; fire(doc, 'fullscreenchange');
-  ok(cv.style.width === '640px', `out of full screen: the menu's 1x again (${cv.style.width})`);
+  ok(cv.style.width === '640px', `out of full screen: the menu's 100% again (${cv.style.width})`);
   // a text screen: its font in whole steps
   sel.value = 'fit'; fire(sel, 'change');
   ws.onmessage({ data: textMsg(80, 25).buffer });
   ok(!tx.hidden && cv.hidden && tx.style.fontSize === '32px', `a text screen at Fit: the text shown, its font 2 steps, ${tx.style.fontSize}`);
-  sel.value = '1'; fire(sel, 'change');
-  ok(tx.style.fontSize === '16px', `... at 1x: ${tx.style.fontSize}`);
+  sel.value = '100'; fire(sel, 'change');
+  ok(tx.style.fontSize === '16px', `... at 100%: ${tx.style.fontSize}`);
   ws.onmessage({ data: screenMsg(640, 400, 1).buffer });
   ok(tx.hidden && !cv.hidden && cv.style.width === '640px', `pixels again: the canvas, ${cv.style.width}`);
 
+  // the user's display: Windows at 125 % (DPR 1.25), a 1024x768 guest, "2x" kept from the old menu
+  store['hvweb.scale'] = '2'; W.devicePixelRatio = 1.25; W.innerWidth = 2024; W.innerHeight = 1330;
+  load();
+  sockets[0].onopen(); sockets[0].onmessage({ data: screenMsg(1024, 768, 1).buffer });
+  ok(cv.style.width === '1638.4px' && sel.value === '160', `DPR 1.25, the old "2x": 160% (2 device pixels), ${cv.style.width}, the menu at ${sel.value}`);
+  ok(labels() === 'Fit (160%),80%,160%,240% (scrolls),320% (scrolls),400% (scrolls)', `... its menu: ${labels()}`);
+  sel.value = 'fit'; fire(sel, 'change');
+  ok(cv.style.width === '1638.4px', `... Fit is 160% there too, not 80% or 100% (${cv.style.width})`);
+  W.devicePixelRatio = 1; W.innerWidth = 1920; W.innerHeight = 1080;
+  load(); ws = sockets[0]; ws.onopen(); ws.onmessage({ data: screenMsg(640, 400, 1).buffer });
+  sel.value = '100'; fire(sel, 'change');
+  ws.onmessage({ data: textMsg(80, 25).buffer });
+  ws.onmessage({ data: screenMsg(640, 400, 1).buffer });
   // the connection goes (the machine restarted): tried again by itself
   ws.onclose();
   const st = doc.getElementById('status');

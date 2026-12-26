@@ -105,6 +105,11 @@
 //                                      disc (vm create and vm up do, a word's
 //                                      the first time one is wanted; c4si
 //                                      does onto a disk)
+//   vm games                           machine games, a 32-bit C4DOS (grin and
+//                                      the games), made the first time (vm
+//                                      create games 0 0 c4dos bits=32), started
+//                                      if it is not running, and shown in
+//                                      Machines' view (the desktop's Games icon)
 //   vm up NAME                         make and start the machine /vm/NAME/vm.cfg
 //                                      says; `vmd` (or vm autostart) every one
 //                                      whose vm.cfg says "autostart yes"
@@ -1230,6 +1235,24 @@ static int vm_images_w(char *dir, int mask) {
 }
 int vm_images(char *dir) { return vm_images_w(dir, word_bit(hv_bits())); }
 static int images() { return vm_images("/vm/images"); }
+static int up(char *name);
+static int create(char *name, int mb, int dmb, char *system, int cpus, int autostart, char *net, int bits);
+static int find(char *s);
+// the desktop's Games icon (plan-mixedword X6): machine games, a 32-bit
+// C4DOS -- grin and the games, which are 32-bit -- made the first time,
+// started (or resumed) if it is not running, and shown in Machines' view
+// with the keys (VIEWREQ, which Machines takes at its next second)
+static int games() {
+    int id, st;
+    if (!(hv_words() & 1)) { ufprintf(STDERR, "vm: games: this hypervisor runs no 32-bit machines, and the games are 32-bit\n"); return 1; }
+    if (file_size("/vm/games/vm.cfg") <= 0 && create("games", 0, 0, "c4dos", 1, 0, 0, 32)) return 1;
+    st = (id = find("games")) >= 0 ? hv(C_STATE, id, 0, 0, 0) : 0 - 1;
+    if (st == S_PAUSE) hv(C_RESUME, id, 0, 0, 0);
+    else if (st != S_RUN && up("games")) return 1;
+    hv(C_VIEWREQ, (int)"games", 1, 0, 0);
+    uprintf("vm: games: Machines shows it\n");
+    return 0;
+}
 // /vm/images' systems of the word of its file NAME, which a machine wants
 static int images_for(char *name) { return vm_images_w("/vm/images", word_bit(img_word(name) ? img_word(name) : hv_bits())); }
 // Linux on OpenRISC's files (the disc's /boot/or1k), for c4pc's hypervisor
@@ -2347,6 +2370,7 @@ int main(int argc, char **argv) {
     if (!ustrcmp(cmd, "net")) return net(argc, argv);
     if (!ustrcmp(cmd, "network") || !ustrcmp(cmd, "networks")) return network(argc, argv);
     if (!ustrcmp(cmd, "ssh")) return ssh_cmd(argc, argv);
+    if (!ustrcmp(cmd, "games") && argc == 2) return games();
     if (argc < 3) return usage();
     if (!ustrcmp(cmd, "place") && argc == 3 && (!ustrcmp(argv[2], "auto") || !ustrcmp(argv[2], "off"))) {
         hv(C_PLACE, 0, argv[2][0] == 'a', 0, 0);

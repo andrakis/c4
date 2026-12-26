@@ -1181,6 +1181,26 @@ static int n_running(struct machines *t) {
     return n;
 }
 
+// the desktop's Games icon (shell.c; plan-mixedword X6): there where the
+// hypervisor runs 32-bit machines (the games are 32-bit: c4pc.elf's and
+// c4pc64.elf's, and c4pcw64.elf's that says "words 32 64")
+int machines_games_ok() {
+    char w[40];
+    if (!(__c4_info() & C4I_HV_BIT)) return 0;
+    if (sizeof(int) == 4) return 1;
+    if (__c4_info() & 0x80000) uioperm(UIOPERM_DEV);
+    if (hv(C_HOST, (int)host_buf, sizeof host_buf, 0, 0) < 0) return 0;
+    return line_get(host_buf, "words", w, 40) && w[0] == '3' && w[1] == '2';
+}
+// ... its click: `vm games` in the background (it makes, starts and asks
+// for the view of machine games), and Machines, which shows it
+int machines_games() {
+    char *av[3];
+    if (!vmpath[0] && !desk_which("vm", vmpath)) ui_cpy(vmpath, "/bin/vm");
+    av[0] = "vm"; av[1] = "games"; av[2] = 0;
+    if (spawn(vmpath, 2, av) < 0) return 0 - 1;
+    return machines_open();
+}
 int machines_open() {
     int i, k;
     struct win *w;

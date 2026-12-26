@@ -306,6 +306,14 @@ machine's `bits`, and HOST's `words 32 64` says the hypervisor runs both.
   moved with helios's load more than with the build: a closer number wants
   a quiet machine. The second engine adds 340 KB of code (c4pcw64.elf's
   text 978 KB -> 1318 KB) and nothing to a machine.
+- **Games** (X6): where the hypervisor runs 32-bit machines, the control
+  C4IX's desktop has a **Games** icon, after Machines: `vm games` makes
+  machine `games` the first time (a 32-bit C4DOS: grin, and the games in
+  \GAMES; `vm create games 0 0 c4dos bits=32`), starts it (or resumes it)
+  if it is not running, and Machines shows it in its view, holding the keys
+  -- play there, or Full Screen. A guest is heard while its view holds the
+  keys, as an attached one is (hv.c hv_snd_fill). The games are not VM 0's
+  own: a 64-bit C4IX runs 64-bit programs alone, and they are 32-bit.
 - **Tested** by `make test-c4pc-mixed` (QEMU/KVM, 3 minutes): b, 64-bit,
   and a, 32-bit (vm create ... bits=32, the 32-bit systems copied from the
   disc), up together, INFO's bits 32 and 64; a's disk written and read back

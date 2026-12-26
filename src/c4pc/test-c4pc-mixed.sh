@@ -15,6 +15,9 @@
 #     are the 32-bit engine's): its frames a second from the 30 s reports
 #   - two of 2 CPUs at once, p 32-bit and q 64-bit: both started, both
 #     answer
+#   - vm games (the desktop's Games icon): machine games made, a 32-bit
+#     C4DOS, started, and Machines asked for its view; again: shown, not
+#     made again
 # Needs c4pcw64.elf (with the 32-bit engine), c4pc.iso, .c4pc/disk64/c4ix.c4r
 # and .c4pc/disk64.tar (make c4pc.iso), and QEMU with KVM.
 #   QEMU=path    the emulator
@@ -64,6 +67,9 @@ QSER_T=120 QSER_MON=$W/mon.sock python3 src/c4pc/qser.py $W/ser.sock $W/s.txt "e
   "send:vm send p cat /proc/cpuinfo\\n" "sleep:2" "send:vm send q cat /proc/cpuinfo\\n" "sleep:2" \
   "send:vm send p echo p-answers\\n" "expect:p: p-answers" "send:vm send q echo q-answers\\n" "expect:q: q-answers" \
   "send:vm stop p\\n" "expect:p halted" "send:vm stop q\\n" "expect:q halted" "sleep:1" \
+  "send:vm games\\n" "expect:vm: games: Machines shows it" "expect:games: Welcome to C4DOS" "sleep:2" \
+  "send:vm info games\\n" "expect:bits " "sleep:1" "send:vm games\\n" "expect:vm: games: Machines shows it" "sleep:1" \
+  "send:vm stop games -f\\n" "expect:games halted" "sleep:1" \
   "send:shutdown\\n" "sleep:30" > $W/qser.out
 st=$?
 kill $q 2> /dev/null; wait $q 2> /dev/null
@@ -94,6 +100,10 @@ has "q, 64-bit, of 2 CPUs" "q: c4ix-sh"
 has "p answers" "p: p-answers"
 has "q answers" "q: q-answers"
 grep -qaE "vm[0-9]+ p started, [0-9]+ MB" $L && grep -qaE "vm[0-9]+ q started, [0-9]+ MB" $L && ok "p and q started" || bad "p or q did not start"
+has "vm games: made, started, shown" "vm: games: Machines shows it"
+has "games: C4DOS at its console" "games: Welcome to C4DOS"
+[ "$(grep -a -A40 "vm info games" $L | grep -am1 "^bits ")" = "bits 32" ] && ok "INFO: games is 32-bit" || bad "INFO: games's word ($(grep -a -A40 "vm info games" $L | grep -am1 "^bits "))"
+[ "$(grep -ac "c4pc: hv: vm[0-9]* games made" $L)" = 1 ] && [ "$(grep -ac "vm: games: Machines shows it" $L)" -ge 2 ] && ok "vm games again: shown, not made again" || bad "vm games again ($(grep -ac "games made" $L) made)"
 grep -aqE "panic|c4ix: task [0-9]+ .*(fault|killing)|did not boot|not 64-bit|not 32-bit" $L && { bad "a panic, a fault or a refusal:"; grep -aE "panic|fault|killing|did not boot|not 64-bit|not 32-bit" $L | head -5; }
 [ $fail = 0 ] && [ -z "${C4_KEEP_SCRATCH:-}" ] && rm -rf "$W"   # passed: its scratch goes (failed, or C4_KEEP_SCRATCH=1: kept, for a look)
 [ $fail = 0 ] && echo "test-c4pc-mixed: passed" || echo "test-c4pc-mixed: FAILED (the serial log: $L)"

@@ -1417,7 +1417,8 @@ void pc_main(u32 magic, struct mb_info *mb) {
     }
   }
   /* the IDE disks but the store's, as block devices (ata.c), then the
-   * SATA ones (ahci.c), for C4IX's own filesystem (docs/c4ix-ext2.md) */
+   * SATA ones (ahci.c), the virtio ones (virtio.c) and Hyper-V's
+   * (storvsc.c), for C4IX's own filesystem (docs/c4ix-ext2.md) */
   static blkdev *blks[8]; int nblk = 0;
   {
     extern int ata_find(blkdev **, int *, int, u32, int);
@@ -1425,6 +1426,7 @@ void pc_main(u32 magic, struct mb_info *mb) {
     extern u32 store_io; extern int store_slave;
     ata_find(blks, &nblk, 8, store_io, store_slave);
     ahci_find(blks, &nblk, 8, con_puts);
+    { extern int virtio_find(blkdev **, int *, int, void (*)(const char *)); virtio_find(blks, &nblk, 8, con_puts); }
     { extern void storvsc_disks(blkdev **, int *, int); storvsc_disks(blks, &nblk, 8); }
     for (int i = 0; i < nblk; i++) {
       con_puts("c4pc: block device "); con_dec(i); con_puts(": "); con_puts(blks[i]->what);
@@ -1482,7 +1484,7 @@ void pc_main(u32 magic, struct mb_info *mb) {
   if (mmu_on) mmu_new(m);
   for (int i = 0; i < nblk; i++) m->blk[m->nblk++] = blks[i];
   host_blks = blks; host_nblk = nblk;
-  /* swap: the first IDE disk's partition of type 82h (c4si makes one),
+  /* swap: the first block device's partition of type 82h (c4si makes one; any disk: IDE, SATA, virtio),
    * else the host's memory, 256 MB of it, or with all the memory
    * C4IX's, as much as c4pc can spare */
   {

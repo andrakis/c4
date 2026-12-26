@@ -48,6 +48,7 @@ static int tf_pr[256], tf_pg[256], tf_pb[256];
 static unsigned char tf_pq[256];            // each palette colour's nearest
 static int *tf_sizes;
 static int tf_nframes;
+static char tf_hud[256], tf_hudsent[256];   // the HUD row's text, and what the terminal shows
 static int tf_kb, tf_rem;                   // total bytes: tf_kb KB and tf_rem (no long long in every compiler)
 
 // ---- colours ----
@@ -276,6 +277,18 @@ static void encode(void) {
         }
         ++r;
     }
+    // the HUD row, when its text has changed: all but the last column (no wrap there)
+    if (tf_whole || strcmp(tf_hud, tf_hudsent)) {
+        move_to(tf_grows, 0);
+        if (tf_fg != 252 && tf_bg != 16) sgr_both(252, 16);
+        else if (tf_fg != 252) sgr_fg(252);
+        else if (tf_bg != 16) sgr_bg(16);
+        i = 0;
+        while (i < tf_cols - 1 && tf_hud[i]) { tf_buf[tf_n++] = tf_hud[i]; ++i; }
+        while (i < tf_cols - 1) { tf_buf[tf_n++] = ' '; ++i; }
+        tf_cr = 0 - 1; tf_cc = 0 - 1;
+        strcpy(tf_hudsent, tf_hud);
+    }
     tf_whole = 0;
     if (!(tf_flags & TF_NOSYNC)) { csi(); put("?2026l", 6); }
 }
@@ -291,7 +304,7 @@ static int alloc_grid(void) {
     tf_grid = (unsigned char *)malloc(2 * n + 2);
     tf_want = (unsigned char *)malloc(2 * n + 2);
     // a cell's worst: ESC [ rrrr ; cccc H, both colours (20), a block (3)
-    tf_cap = n * 36 + 64;
+    tf_cap = n * 36 + tf_cols + 96;
     tf_buf = (char *)malloc(tf_cap);
     if (!tf_grid || !tf_want || !tf_buf) return 0;
     memset(tf_grid, 0, 2 * n);
@@ -317,6 +330,16 @@ int termfb_resize(int cols, int rows) {
 }
 
 void termfb_out(char *buf, int cap) { tf_ext = buf; tf_extcap = cap; }
+
+void termfb_hud(char *text) {
+    int i;
+    i = 0;
+    while (text[i] && i < 255) {
+        tf_hud[i] = (text[i] >= 32 && text[i] < 127) ? text[i] : ' ';
+        ++i;
+    }
+    tf_hud[i] = 0;
+}
 
 unsigned char *termfb_grid(void) { return tf_grid; }
 

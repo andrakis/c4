@@ -3,7 +3,8 @@
 // (ROWS - 1) cells of two bytes, top and bottom colour, a frame after another).
 //
 // A small terminal: ESC [ ... H, C, m (0, 38;5;N, 48;5;N), 2J, ? 2026 h/l and ? 25 h/l;
-// U+2580, U+2584, U+2588 and the space as cells; anything else is an error, as is
+// U+2580, U+2584, U+2588 and the space as cells, and printable ASCII on the HUD row
+// (the last; termfb_hud) only; anything else is an error, as is
 // a cell drawn with a colour never set or past the last column. Each ESC [ ? 2026 l
 // ends a frame, and the screen must then hold that frame's grid exactly.
 import { readFileSync } from 'node:fs';
@@ -13,7 +14,8 @@ const cols = +colsArg, grows = +rowsArg - 1;
 const s = readFileSync(stream), g = readFileSync(gridFile);
 const fsize = cols * grows * 2;
 const screen = new Uint8Array(fsize);
-let fg = -1, bg = -1, r = 0, c = 0, frame = 0, i = 0, cells = 0, sgrs = 0, moves = 0;
+let fg = -1, bg = -1, r = 0, c = 0, frame = 0, i = 0, cells = 0, sgrs = 0, moves = 0, hud = 0;
+let hudText = '';
 
 function fail(msg) {
   console.log(`termfb-decode: FAIL: ${msg} (frame ${frame}, byte ${i}, row ${r}, col ${c})`);
@@ -67,6 +69,10 @@ while (i < s.length) {
         } else fail(`SGR ${v}`);
       }
     } else fail(`ESC [ ${p} ${f}`);
+  } else if (r === grows && b >= 0x20 && b < 0x7f) {
+    if (c < 0 || c >= cols - 1) fail('HUD text past its last column');
+    hudText = hudText.slice(0, c) + String.fromCharCode(b) + hudText.slice(c + 1);
+    ++c; ++i; ++hud;
   } else if (b === 0x20) { put(bg, bg); ++i; }
   else if (b === 0xe2 && s[i + 1] === 0x96) {
     const k = s[i + 2];
@@ -78,4 +84,5 @@ while (i < s.length) {
   } else fail(`byte ${b}`);
 }
 if (frame * fsize !== g.length) fail(`${frame} frames decoded, the grid file has ${g.length / fsize}`);
-console.log(`termfb-decode: ok: ${frame} frames, ${s.length} bytes, ${cells} cells drawn, ${sgrs} SGRs, ${moves} moves, ${cols}x${grows + 1}`);
+console.log(`termfb-decode: ok: ${frame} frames, ${s.length} bytes, ${cells} cells drawn, ${sgrs} SGRs, ${moves} moves, ${hud} HUD characters, ${cols}x${grows + 1}`);
+if (process.env.TERMFB_HUD) console.log(`termfb-decode: the HUD at the end: "${hudText.trimEnd()}"`);

@@ -35,6 +35,9 @@ int  termfb_nearest(int r, int g, int b);
 // One line to stdout: frames, bytes, and a frame's mean, median, 99th
 // percentile and largest. Needs TF_STATS.
 void termfb_report(char *name);
+// The HUD row's text from the next frame on (ASCII, cut to the width):
+// sent with a frame when it has changed, light grey on black.
+void termfb_hud(char *text);
 // The terminal as it was: colours, the cursor shown.
 void termfb_close(void);
 

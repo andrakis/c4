@@ -2257,7 +2257,7 @@ static int put_system1(char *disk, int d, int p1, char *dev1, int guest) {
         uprintf("  the VM's BIOS settings) and reboot. / is %s's: every change is kept.\n", dev1);
     }
     if (repo == 1) uprintf("  Packages: pkg asks %s first (/etc/pkg.conf).\n", repo_at);
-    if (repo == 3) uprintf("  Packages: pkg asks the CD first, where it is in, then %s\n  (/etc/pkg.conf; pkg repo --http makes that plain http, faster).\n", repo_at);
+    if (repo == 3) uprintf("  Packages: pkg asks this disk's and the CD's packages first, then %s\n  (/etc/pkg.conf; pkg repo --http makes that plain http, faster).\n", repo_at);
     uprintf("\n");
     return 0;
 }

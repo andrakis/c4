@@ -205,15 +205,15 @@ dfs "stat /etc/alias" | grep -q "Type: symlink" && dfs "stat /etc/alias" | grep 
 dfs "cat /etc/desktop.apps" | grep -q 'Games/Quake' && bad "1: the Go menu still has Quake" || ok "1: the Go menu has not Quake"
 [ "$(mode /etc/inst.txt) $(mode /etc/instdir) $(mode /etc/instdir/sub)" = "0750 0755 0711" ] && [ -n "$(dfs 'cat /etc/inst.txt')" ] \
   && ok "1: /bin/install is Busybox's, as on Linux: install -m copies with a mode, install -d makes directories" || bad "1: install -m / -d: /etc/inst.txt, instdir, instdir/sub are $(mode /etc/inst.txt) $(mode /etc/instdir) $(mode /etc/instdir/sub)"
-# a PC's disk asks the public repository too, after the CD (2026-12-26:
+# a PC's disk asks the public repository too, after its own copy and the CD (2026-12-26:
 # "default to the HTTPS source"): CONF's repo lines end NAME's, and say it once
 pubconf () {
   local f=$1 last=$2
   [ "$(grep '^repo ' $f | tail -1)" = "repo $last" ] && grep -qx 'repo /mnt/c4pc/pkgs' $f && [ "$(grep -c '^repo https\?://pkgs.jaithe.dev' $f)" = 1 ]
 }
 dfs "cat /etc/pkg.conf" > $W/pkgconf1.txt
-pubconf $W/pkgconf1.txt https://pkgs.jaithe.dev/ && [ "$(grep '^repo ' $W/pkgconf1.txt | head -1)" = "repo /mnt/c4pc/pkgs" ] && grep -aqx "@repo-after https://pkgs.jaithe.dev/" $W/i32.lf \
-  && ok "1: /etc/pkg.conf: the CD's line, then the public repository over https (@repo-after)" || bad "1: /etc/pkg.conf's repo lines: '$(grep '^repo ' $W/pkgconf1.txt | tr '\n' '|')', c4si: '$(grep -a '^@repo' $W/i32.lf)'"
+pubconf $W/pkgconf1.txt https://pkgs.jaithe.dev/ && grep -aqx "@repo-after https://pkgs.jaithe.dev/" $W/i32.lf \
+  && ok "1: /etc/pkg.conf: the disk's and the CD's lines, then the public repository over https (@repo-after)" || bad "1: /etc/pkg.conf's repo lines: '$(grep '^repo ' $W/pkgconf1.txt | tr '\n' '|')', c4si: '$(grep -a '^@repo' $W/i32.lf)'"
 
 # ---- 2: hd1 alone, the first disk now ----
 boot d32 disk "expect:c4ix-sh" "sleep:5" \

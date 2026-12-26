@@ -1334,7 +1334,7 @@ static char *guest_done() {
     else if (booted_disk == 2) o = ustpcpy(o, "That disk is not this machine's own: the hypervisor boots its hd0. Give it to a machine as its disk (Machines' Hardware) to boot it.");
     else o = ustpcpy(o, "Shut this machine down. In the control's Machines, its Options: Boots from, disk. It starts from the disk then.");
     if (repo_pub == 1) { o = ustpcpy(o, " Packages: pkg asks "); o = ustpcpy(o, repo_said); o = ustpcpy(o, " first (/etc/pkg.conf)."); }
-    if (repo_pub == 2) { o = ustpcpy(o, " Packages: the CD first, then "); o = ustpcpy(o, repo_said); o = ustpcpy(o, " (/etc/pkg.conf)."); }
+    if (repo_pub == 2) { o = ustpcpy(o, " Packages: this disk's and the CD's first, then "); o = ustpcpy(o, repo_said); o = ustpcpy(o, " (/etc/pkg.conf)."); }
     *o = 0;
     return gdone;
 }
@@ -1499,7 +1499,7 @@ static int screen_done() {
             o = ustpcpy(o, done_disk); o = ustpcpy(o, " first in the BIOS's (the VM's) boot order.");
             *o = 0;
             wrap(3, 8, 72, 4, msg, A_WIN);
-            if (repo_pub) { o = msg; if (repo_pub == 2) { o = ustpcpy(o, "Packages: the CD first, then "); o = ustpcpy(o, repo_said); o = ustpcpy(o, " for pkg upgrade (pkg repo --http: plain http, faster)."); } else { o = ustpcpy(o, "Packages: pkg asks "); o = ustpcpy(o, repo_said); o = ustpcpy(o, " first (/etc/pkg.conf), so pkg upgrade brings what is newer there."); } *o = 0; wrap(3, 13, 72, 2, msg, A_WIN); }
+            if (repo_pub) { o = msg; if (repo_pub == 2) { o = ustpcpy(o, "Packages: this disk's and the CD's first, then "); o = ustpcpy(o, repo_said); o = ustpcpy(o, " for pkg upgrade (pkg repo --http: plain http, faster)."); } else { o = ustpcpy(o, "Packages: pkg asks "); o = ustpcpy(o, repo_said); o = ustpcpy(o, " first (/etc/pkg.conf), so pkg upgrade brings what is newer there."); } *o = 0; wrap(3, 13, 72, 2, msg, A_WIN); }
         } else if (!dry) wrap(3, 6, 72, 6, guest_done(), A_WIN);
         buttons(SH - 4, names, dry || p_guest ? 1 : 2, sel, 0);
         tui_flush();

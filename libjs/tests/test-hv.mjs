@@ -214,7 +214,7 @@ try {
 console.log(`(VM 0's session: ${at()})`);
 // the PC disk afterwards: opened again (packed), little kept -- the guest's
 // image zeroed before it went
-const s = await nodeStore(dir, 2048);
+const s = await nodeStore(dir, 8192);
 const kept = s.usage().bytes;
 ok(kept < 8 * 1024 * 1024, `the PC disk keeps ${(kept / 1048576).toFixed(1)} MB after the deletes (its ext2 and /vm)`);
 if (process.exitCode) console.log(text.split('\n').slice(-150).join('\n'));

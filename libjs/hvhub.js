@@ -39,7 +39,7 @@ const domButtons = b => (b & 1) | (b & 2 ? 4 : 0) | (b & 4 ? 2 : 0);
 // there is none, in memory for this visit. { sab, sectors, kind, usage,
 // worker } once it is open. The browser is asked once to keep the storage
 // (navigator.storage.persist), so it is not cleared under pressure.
-export async function openPcDisk(mb = 2048, dir = 'c4pc-hv') {
+export async function openPcDisk(mb = 8192, dir = 'c4pc-hv') {
   const { makeDiskSab } = await import('./pcdisk.js');
   const sab = makeDiskSab();
   const worker = new Worker(new URL('./diskworker.js', import.meta.url), { type: 'module' });

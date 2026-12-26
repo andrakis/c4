@@ -745,7 +745,7 @@ a cap on each machine's; the switch and the way out.
   the PC (BOOTMAP reads it by extents). Machines' Options take `host:`
   names.
 - **The PC's disk is the browser's storage** (`libjs/pcdisk.js`): VM 0's
-  hd0, 2 GB, in
+  hd0, 8 GB (2 GB before 2026-12-26; a disk made then keeps its size), in
   the origin's private file system (OPFS). `vm pcdisk`,
   which VM 0's arguments run (`-e 'vm pcdisk'`), mounts its ext2 at /vm
   -- making it the first time -- and starts what says autostart. Guests'
@@ -757,9 +757,9 @@ a cap on each machine's; the switch and the way out.
   before it removes them, and the store's file is packed at the next
   start. One thread has the files (OPFS lets one handle a file); every
   machine reaches it through a channel of a SharedArrayBuffer, a
-  synchronous request as blk.js's commands are. Its ext2 costs the store
-  1 MB and VM 0's first `vm pcdisk` 0.3 s (?pcdisk=8192: 4 MB, 0.8 s, and
-  the server 512 KB of memory for its map; 16384: 8 MB, 1.5 s, 1 MB).
+  synchronous request as blk.js's commands are. 8 GB costs the store 4 MB
+  (its ext2) and VM 0's first `vm pcdisk` 0.8 s (2 GB: 1 MB, 0.3 s; 16 GB:
+  8 MB, 1.5 s), and the server 512 KB of memory for its map.
 - **Sparse images** (C_SPARSE and calls 40-44, hv.js spCall, as on the PC):
   `vm create`'s image is sparse here too, and `vm up` starts the same `vm
   sparse` helper in VM 0. A guest's disk runs on its own threads, so a

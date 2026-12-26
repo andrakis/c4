@@ -2823,6 +2823,7 @@ static void x_cmdsub(char *text, int n, int q) {
     snap = sv_snapshot();
     rm = rd_top;
     otr = tr_enter();
+    tr_outer = otr;
     ows = x_wsplit;
     x_wsplit = 0;
     ++sh_sub;
@@ -4315,11 +4316,19 @@ static int sh_exittrap(int st) {
     return st;
 }
 
+// The outer traps while a $(...) has set none of its own: what trap with
+// no operands lists there, so that old=$(trap) keeps the shell's to eval
+// later (POSIX; ash). A ( ... ) lists its own alone, as ash's. 0 once one
+// is set, or outside.
+static char **tr_outer;
+
 // into a ( ... ) or $(...): the outer traps kept, the inner ones started
 static char **tr_enter() {
     char **o;
     int i;
-    if (!(o = (char **)ualloc(TR_N * sizeof(char *)))) return 0;
+    if (!(o = (char **)ualloc((TR_N + 1) * sizeof(char *)))) return 0;
+    o[TR_N] = (char *)tr_outer;
+    tr_outer = 0;
     i = 0;
     while (i < TR_N) {
         o[i] = tr_act[i];
@@ -4343,15 +4352,18 @@ static int tr_leave(char **o, int st) {
         tr_pend[i] = 0;
         ++i;
     }
+    tr_outer = (char **)o[TR_N];
     free(o);
     return st;
 }
 
 static void tr_list() {
+    char **t;
     int i;
+    t = tr_outer ? tr_outer : tr_act;
     i = 0;
     while (i < TR_N) {
-        if (tr_act[i]) { uputs("trap -- "); sh_putq(tr_act[i]); uprintf(" %s\n", sig_name(i)); }
+        if (t[i]) { uputs("trap -- "); sh_putq(t[i]); uprintf(" %s\n", sig_name(i)); }
         ++i;
     }
 }
@@ -4374,6 +4386,7 @@ static int bi_trap(char **argv, int argc) {
         if (s < 0) { ufprintf(STDERR, "trap: %s: no such signal\n", argv[k]); bad = 1; }
         else if (s == 9 || s == 19) { ufprintf(STDERR, "trap: %s: cannot be caught\n", argv[k]); bad = 1; }
         else {
+            tr_outer = 0;    // the subshell's own from now on
             if (tr_act[s]) free(tr_act[s]);
             tr_act[s] = !ustrcmp(act, "-") ? 0 : sh_dup(act, ustrlen(act));
             if (!tr_ignored_at_entry(s)) tr_install(s);
@@ -4785,13 +4798,15 @@ static int bi_getopts(char **argv, int argc) {
     char **av;
     char *os, *name, *a, *o, *ov;
     char one[2];
-    int nav, ind, c, silent;
+    int nav, ind, c, silent, quiet;
     if (argc < 3) { ufprintf(STDERR, "getopts: OPTSTRING NAME [ARG...]\n"); return 2; }
     os = argv[1];
     name = argv[2];
     if (argc > 3) { av = argv + 3; nav = argc - 3; } else { av = sh_pos; nav = sh_npos; }
     silent = os[0] == ':';
     if (silent) ++os;
+    // OPTERR=0: no message of its own, though the answers are as without it (POSIX)
+    quiet = (ov = v_get("OPTERR", 6)) && ov[0] == '0' && !ov[1];
     ov = v_get("OPTIND", 6);
     ind = ov ? sh_atoi(ov) : 1;
     if (ind < 1) ind = 1;
@@ -4810,7 +4825,7 @@ static int bi_getopts(char **argv, int argc) {
     while (*o && (*o != c || c == ':')) ++o;
     if (!*o) {
         if (silent) sh_setvar("OPTARG", 6, one);
-        else { ufprintf(STDERR, "Illegal option -%c\n", c); v_unset_name("OPTARG"); }
+        else { if (!quiet) ufprintf(STDERR, "Illegal option -%c\n", c); v_unset_name("OPTARG"); }
         sh_setvar(name, ustrlen(name), "?");
     }
     else if (o[1] == ':') {
@@ -4818,7 +4833,7 @@ static int bi_getopts(char **argv, int argc) {
         else if (ind < nav) { sh_setvar("OPTARG", 6, av[ind]); ind = ind + 2; go_pos = 1; }
         else {
             if (silent) { sh_setvar("OPTARG", 6, one); sh_setvar(name, ustrlen(name), ":"); }
-            else { ufprintf(STDERR, "No arg for -%c option\n", c); v_unset_name("OPTARG"); sh_setvar(name, ustrlen(name), "?"); }
+            else { if (!quiet) ufprintf(STDERR, "No arg for -%c option\n", c); v_unset_name("OPTARG"); sh_setvar(name, ustrlen(name), "?"); }
             ++ind;
             go_pos = 1;
             go_last = ind;
@@ -5579,7 +5594,8 @@ static int sh_external(int s, int e, int mine, int bg, char **argv, int n) {
     if (pid < 0) {
         sh_ep();
         if (err == SPAWN_NOMEM) ufprintf(STDERR, "%s: out of memory to start it\n", argv[0]);
-        else if (err == SPAWN_NOENT && !argv[0][0]) { ufprintf(STDERR, ": Permission denied\n"); err = SPAWN_ACCES; }
+        // an empty name: ash's words, and 127 as ash and bash, the name being none
+        else if (err == SPAWN_NOENT && !argv[0][0]) ufprintf(STDERR, ": Permission denied\n");
         else if (err == SPAWN_NOENT) ufprintf(STDERR, "%s: not found\n", argv[0]);
         else if (err == SPAWN_ACCES) ufprintf(STDERR, "%s: Permission denied\n", argv[0]);
         else { ufprintf(STDERR, "%s: cannot run it\n", argv[0]); sh_why(argv[0]); }

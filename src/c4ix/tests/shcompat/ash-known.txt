@@ -4,7 +4,6 @@ ash-alias/alias  < quux > bar
 ash-alias/alias_brace  < Ok > ./alias_brace.tests: line 5: syntax error: unexpected end of file 
 ash-alias/alias_case  < Ok > ./alias_case.tests: line 5: syntax error: unexpected end of file 
 ash-arith/arith-bash1  < 1 < 0 
-ash-getopts/getopt_simple  > Illegal option -c 
 ash-glob/glob2  < Z\*    : Z\* > Z\*    : Z\f 
 ash-glob/glob_bkslash_in_var  < Unquoted matching glob in var:    'testdir.TMP/name' > Unquoted matching glob in var:   
 ash-heredoc/heredoc_and_cmd  < Y > sh: a here-document could not be written 
@@ -14,7 +13,6 @@ ash-heredoc/heredoc_empty  < OK > ./heredoc_empty.tests: line 6: OK: not found
 ash-heredoc/heredoc_empty2  < OK1 < Ok:0 
 ash-misc/command2  < ./command2.tests: ./test1.sh: line 1: ./test2.sh: Permission denied > ./command2.tests: 
 ash-misc/echo_write_error  < ash: write error: Broken pipe < Ok: 1 
-ash-misc/empty_args  < ./empty_args.tests: line 2: : Permission denied > ./empty_args.tests: line 2: : not foun
 ash-misc/exec  < ./exec.tests: exec: line 2: ./test1.sh: not found > ./exec.tests: line 2: ./test1.sh: no
 ash-misc/shift1  < 0: shift: line 0: Illegal number: -1 > 0: shift: line 1: Illegal number: -1 
 ash-misc/tickquote1  < ./tickquote1.tests: line 0: syntax error: unterminated quoted string > ./tickquote1.test
@@ -35,7 +33,6 @@ ash-redir/redir_exec1  > First > One:1
 ash-redir/redir_expand  < Ok4 < Now with variable refs 
 ash-redir/redir_to_bad_fd  < ./redir_to_bad_fd.tests: line 2: 10: Bad file descriptor > ./redir_to_bad_fd.tests: line
 ash-redir/redir_to_bad_fd3  < ./redir_to_bad_fd3.tests: line 2: dup2(3,1): Bad file descriptor > LOST 
-ash-signals/savetrap  < trap -- 'echo Exiting' EXIT < trap -- 'echo WINCH!' WINCH 
 ash-vars/param_expand_alt2  < Unquoted: H H < Quoted: H 
 ash-vars/param_expand_assign  < SHELL: line 0: syntax error: bad substitution < SHELL: line 0: syntax error: bad substit
 ash-vars/param_expand_bash_substring  < SHELL: line 0: syntax error: bad substitution < SHELL: line 0: syntax error: bad substit

@@ -726,3 +726,5 @@ cd /tmp; : > shc_ng1; x=1; echo "${x:+"shc_ng*"}" ${x:+"shc_ng*"} ${x:+shc_ng*};
 a=1; b=2; c=3; b=$a c=$b /bin/sh -c 'echo $b $c'; echo $b $c
 ### assign_tilde_after_colon
 HOME=/h; a=~/x:~/y; echo $a; b=x~:~:"~"; echo $b; echo ${a#~} ${u-~}; c=~ /bin/sh -c 'echo $c'; echo > ~/../shc_t 2>/dev/null; echo r=$?
+### trap_saved_by_cmdsub
+trap 'echo bye' EXIT; old=$(trap); trap - EXIT; echo "[$(trap)]"; eval "$old"; ( trap 'echo in' INT; trap ); echo sub; (trap)

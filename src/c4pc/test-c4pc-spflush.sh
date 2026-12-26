@@ -49,7 +49,7 @@ QSER_T=300 python3 src/c4pc/qser.py $W/ser.sock $W/s.txt "expect:c4ix-sh" "sleep
   "send:vm up sp\\n" "expect:vm1 sp: c4ix-sh" "sleep:3" \
   "send:vm send sp mkfs hd0\\n" "sleep:5" "send:vm send sp mount hd0 /mnt/a\\n" "sleep:2" \
   "send:vm send sp 'sync; echo s0-''done'\\n" "expect:vm1 sp: s0-done" "sleep:2" \
-  "send:ash -c 'kill -9 \$(cat /vm/sp/sparse.pid) && echo helper-''killed'\\n" "expect:helper-killed" "sleep:2" \
+  "send:kill -9 \$(cat /vm/sp/sparse.pid) && echo helper-''killed\\n" "expect:helper-killed" "sleep:2" \
   "send:vm send sp 'cp /bin/busybox /mnt/a/h1; sync; echo s1-''done'\\n" "expect:vm1 sp: s1-done" \
   "send:vm send sp echo alive-''ok\\n" "expect:vm1 sp: alive-ok" \
   "send:ash -c 'vm sparse 1 sp /vm/sp/disk0.img > /dev/null 2>&1 & echo \$! > /vm/sp/sparse.pid; echo helper-''again'\\n" "expect:helper-again" "sleep:3" \

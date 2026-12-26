@@ -2424,6 +2424,10 @@ costs about 60-80 ms at 20 MHz and 25-30 ms more per MB the shell holds
 (helios `~/gate/plans/plan-shell.md`, 2.1), so the shell keeps its pools
 small between commands and forks nothing else: a plain `( ... )` and
 `$(...)` still run in it.
+What `$(...)` prints goes into the command's words in pieces, the runs
+between IFS characters, not a character at a time (2026-12-27): 1.3 MB of
+it costs about 62 million cycles at 32 bits, where it cost 376
+(test-c4ix-cmdsub).
 
 **`exec`** (2026-12-23), as POSIX has it, for autoconf's configure above all
 (`exec 5>>config.log`, `exec 6>&1`, `exec 7<&0 </dev/null`, and `exec

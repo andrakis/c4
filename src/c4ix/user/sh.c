@@ -798,7 +798,7 @@ static int v_room() {
 // NAME (N characters) set to VALUE, its flags kept. 1 if it could not be.
 static int sh_setvar(char *name, int n, char *value) {
     char *s;
-    int i;
+    int i, vl;
     // readonly: refused, and a script ends (2), as POSIX's shell does
     if (!v_force && (i = v_find(name, n)) >= 0 && (sh_vfl[i] & V_RO)) {
         sh_ep(); ufprintf(STDERR, "%.*s: is read only\n", n, name);
@@ -807,11 +807,11 @@ static int sh_setvar(char *name, int n, char *value) {
     }
     if (n == 4 && name[0] == 'P' && name[1] == 'A' && name[2] == 'T' && name[3] == 'H') hs_clear();
     if (n == 3 && name[0] == 'P' && name[1] == 'S' && !ps_def) { if (name[2] == '1') ps1_user = 1; if (name[2] == '2') ps2_user = 1; }
-    if (!(s = (char *)ualloc(n + ustrlen(value) + 2))) { ufprintf(STDERR, "sh: no memory for a variable\n"); return 1; }
-    i = 0;
-    while (i < n) { s[i] = name[i]; ++i; }
+    vl = ustrlen(value);
+    if (!(s = (char *)ualloc(n + vl + 2))) { ufprintf(STDERR, "sh: no memory for a variable\n"); return 1; }
+    memcpy(s, name, n);
     s[n] = '=';
-    ustrcpy(s + n + 1, value);
+    memcpy(s + n + 1, value, vl + 1);
     if ((i = v_find(name, n)) >= 0) {
         sj_var(name, n, i);
         free(sh_vars[i]);
@@ -2090,7 +2090,7 @@ static void x_rebase(char *o, int n, char *nb) {
 static int xcap;
 static int x_grow(int need) {
     char *nb, *nm;
-    int c, i;
+    int c;
     c = xcap * 2;
     while (xused + need >= c) c = c * 2;
     nb = (char *)ualloc(c);
@@ -2102,8 +2102,8 @@ static int x_grow(int need) {
         xerr = 1;
         return 0 - 1;
     }
-    i = 0;
-    while (i < xused) { nb[i] = xbuf[i]; nm[i] = xmask[i]; ++i; }
+    memcpy(nb, xbuf, xused);
+    memcpy(nm, xmask, xused);
     x_rebase(xbuf, xcap, nb);
     free(xbuf);
     free(xmask);
@@ -2120,6 +2120,23 @@ static void x_put(int c, int quoted) {
     ++xused;
     xhave = 1;
     if (!quoted && (c == '*' || c == '?' || c == '[')) xwild = 1;
+}
+
+// N characters at V, as x_put each, in one copy: the pool grown once, not
+// a character at a time (a $(...) of a megabyte, plan-shell 2026-12-27)
+static void x_puts(char *v, int n, int quoted) {
+    int i;
+    if (n <= 0 || xerr) return;
+    if (xused + n > xcap - 1 && x_grow(n + 1) < 0) return;
+    memcpy(xbuf + xused, v, n);
+    memset(xmask + xused, quoted, n);
+    if (!quoted && !xwild && !(xflags & XF_ONE)) {
+        i = 0;
+        while (i < n && v[i] != '*' && v[i] != '?' && v[i] != '[') ++i;
+        if (i < n) xwild = 1;
+    }
+    xused = xused + n;
+    xhave = 1;
 }
 
 // the word made so far, if it is one, onto xargv
@@ -2177,18 +2194,25 @@ static int x_ws(int c) {
 // never a wildcard outside a pattern)
 static void x_value(char *v, int q) {
     char *ifs;
-    int i, c, quoted, nonws;
+    int i, j, c, quoted, nonws;
     if (!v) return;
     quoted = q ? 1 : 0;
     if (q || (xflags & XF_ONE)) {
-        while (*v && !xerr) { x_put(*v, quoted); ++v; }
+        x_puts(v, ustrlen(v), quoted);
         return;
     }
     ifs = x_ifs();
     i = 0;
     while (v[i] && !xerr) {
         c = v[i];
-        if (!x_in(ifs, c)) { x_put(c, quoted); ++i; continue; }
+        if (!x_in(ifs, c)) {
+            // the run up to the next IFS character, in one copy
+            j = i + 1;
+            while (v[j] && !x_in(ifs, v[j])) ++j;
+            x_puts(v + i, j - i, quoted);
+            i = j;
+            continue;
+        }
         // IFS white space runs together, and around one other IFS character
         nonws = 0;
         while (v[i] && x_in(ifs, v[i]) && x_ws(v[i])) ++i;
@@ -2804,8 +2828,7 @@ static void x_cmdsub(char *text, int n, int q) {
             if (got < cap) continue;
             // all of it, however much: the block twice as big
             if (!(nout = (char *)ualloc(2 * cap + 1))) { ufprintf(STDERR, "sh: no memory for what $(...) printed (%d characters)\n", got); xerr = 1; break; }
-            i = 0;
-            while (i < got) { nout[i] = out[i]; ++i; }
+            memcpy(nout, out, got);
             free(out);
             out = nout;
             cap = 2 * cap;

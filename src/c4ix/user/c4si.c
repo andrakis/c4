@@ -661,7 +661,7 @@ static int read_answers(char *path) {
 // A line to say so -- @warn for a front end; on stderr where none reads it,
 // but not in a dry run, whose "c4si: " lines setup and the desktop's
 // installer take for its refusal
-static void left_out(int c) {
+static void no_package(int c) {
     if (progress) uprintf("@warn %s: %s is not among the packages here, so it is left out\n", c_name[c], c_package[c]);
     else if (!dry) ufprintf(STDERR, "c4si: %s: %s is not among the packages here, so it is left out\n", c_name[c], c_package[c]);
 }
@@ -682,7 +682,7 @@ static int choose(char *list) {
         nm[k] = 0;
         p = p + k;
         if (!k) continue;
-        if ((c = comp_of(nm)) >= 0 && c_nopkg[c]) { left_out(c); continue; }
+        if ((c = comp_of(nm)) >= 0 && c_nopkg[c]) { no_package(c); continue; }
         if (c < 0 || is_yes(c_hidden[c])) { ustrcpy(line, "no such component: "); ustrcat(line, nm); return fail(line); }
         c_sel[c] = 1;
     }
@@ -1252,7 +1252,7 @@ static int net_check() {
 // not required, whose package the source has not (make: pkgs/make.txt
 // publish: no, so neither the CD nor the public repository has make-32),
 // is left out -- not offered, not installed; where it was asked for,
-// left_out says so -- and the rest still goes in from the packages. Before 2026-12-27 it made a
+// no_package says so -- and the rest still goes in from the packages. Before 2026-12-27 it made a
 // CD install copy the whole system instead (records of base alone, at
 // version 0, none of the kernel: pkg upgrade then had no kernel-32 to
 // upgrade) and a repository unusable
@@ -1265,7 +1265,7 @@ static int use_packages() {
     c = 0;
     while (c < ncomp) {
         if (!is_yes(c_hidden[c]) && c_package[c][0] && pkg_of(c_package[c]) < 0 && c != cbase && !is_yes(c_required[c])) {
-            if (c_sel[c]) left_out(c);
+            if (c_sel[c]) no_package(c);
             c_hidden[c] = "yes"; c_sel[c] = 0; c_nopkg[c] = 1;
         }
         if (!is_yes(c_hidden[c]) && (!c_package[c][0] || pkg_of(c_package[c]) < 0)) {

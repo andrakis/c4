@@ -1896,7 +1896,7 @@ static int sys_cred(struct task *t, int op, int a, int b) {
 // 0, go on; or what the program gets instead: -1 for a pointer that is not
 // its own, -36 (ENAMETOOLONG) for a path that does not fit, -14 (EFAULT) from
 // the calls that say why.
-enum { UPATH_MAX = 1024 };
+enum { UPATH_MAX = PATH_MAX };    // c4ix.h: 1024, the 0 too (plan-longnames M3)
 static char sys_ustr[2 * UPATH_MAX];   // a call's paths (one call at a time: the kernel lock)
 static int sys_urec[CR_NGROUPS];       // ... its record of words
 static int sys_urecat;                 // ... where that came from, for what is written back

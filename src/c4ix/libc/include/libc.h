@@ -43,10 +43,10 @@
 #define offsetof(T, m) ((int)&((T *)0)->m)
 #define EOF (-1)
 #define BUFSIZ 1024
-#define FILENAME_MAX 256
+#define FILENAME_MAX 1024   // PATH_MAX
 #define L_tmpnam 20         // tmpnam's names: tmp<pid>.<n>
 #define TMP_MAX 10000
-#define PATH_MAX 256
+#define PATH_MAX 1024       // a path's longest, its 0 too: the kernel's (c4ix.h; plan-longnames M3)
 #define NAME_MAX 255        // a file name's longest, ext2's and Linux's (the kernel's VN_NAME_MAX, its 0 too)
 #define P_tmpdir "/tmp"     // where tmpnam's and mkstemp's names may go
 #define IOV_MAX 1024     // limits.h's: an iovec array's longest, as Linux's
@@ -874,7 +874,7 @@ struct dirent {
 typedef struct __c4ix_dir {
     struct dirent *ent;     // what readdir returns, refilled each call
     int index;              // the next of them to give
-    char path[256];
+    char path[PATH_MAX];
     char *names;            // the entries' names, one after another, each with its 0
     char *dirs;             // ... each one's kind: 1 a directory, 2 a symbolic link, 0 a file
     int n;

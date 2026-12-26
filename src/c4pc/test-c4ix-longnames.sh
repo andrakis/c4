@@ -20,6 +20,10 @@
 # calling the old readdir by its old name, gets only the names that fit
 # 64 bytes, none cut. Then debugfs finds every name where it should be,
 # with its bytes, and e2fsck finds nothing wrong.
+# Paths up to 1023 bytes (M3): four levels of 250-byte names in the RAM,
+# a file read by its whole path and one past 1023 refused; getcwd's whole
+# path; a disk mounted that deep, by its whole path in /proc/mounts; a
+# disk's 600-byte link read, its 2000-byte one ENAMETOOLONG.
 #
 # Paths stay under 256 bytes (PATH_MAX until M3): the long names are used
 # from their own directory.
@@ -63,6 +67,11 @@ if [ -f $LIBC ] && [ -f $LONGLS ]; then
   LIBCRUN=1
 fi
 mke2fs -q -t ext2 -b 1024 -d $W/src $W/disk.img 8M
+# the disk mounted deep (M3), with Linux's symbolic links: a target of 600
+# bytes, and one of 2000 (Linux's go to 4095, a block's less one), longer
+# than C4IX's PATH_MAX: ENAMETOOLONG
+mkdir -p $W/src2 && ln -s $(rep t 600) $W/src2/lk600 && ln -s $(rep u 2000) $W/src2/lk2000
+mke2fs -q -t ext2 -b 4096 -d $W/src2 $W/deep.img 2M
 printf '%s\n' \
   'cd /tmp' 'mkdir ln' 'cd ln' \
   "echo r31 > $R31" "echo r32 > $R32" "echo r63 > $R63" "echo r64 > $R64" \
@@ -86,8 +95,22 @@ printf '%s\n' \
   'cp /mnt/a/x/libc.c4s /lib/libc.c4s' \
   'echo LL-LIST' '/mnt/a/x/longls.c4r /mnt/a /tmp/ln' 'echo LL-END' \
   'echo BB-LIST' 'busybox ls -1 /mnt/a' 'echo BB-MID' 'busybox ls -1 /tmp/ln' 'echo BB-END' >> $W/in.txt
-printf '%s\n' 'cd /' 'umount /mnt/a' 'exit' >> $W/in.txt
-timeout 600 $HOST $HARGS -m 64 -d $DISK --disk $W/disk.img $KERNEL < $W/in.txt > $W/out.txt 2>&1
+# paths up to 1023 bytes (M3): four levels of 250-byte names in the RAM,
+# made and entered one at a time; a file read by its whole path, and one
+# whose path is past 1023 by its name in its directory but not by its path;
+# the working directory's whole path (getcwd), and a disk mounted there,
+# as /proc/mounts says
+D1=$(rep q 250); D2=$(rep r 250); D3=$(rep s 250); D4=$(rep v 250); F30=$(rep y 30)
+DEEP=/tmp/dp/$D1/$D2/$D3/$D4
+printf '%s\n' 'cd /tmp' 'mkdir dp' 'cd dp' "mkdir $D1" "cd $D1" "mkdir $D2" "cd $D2" "mkdir $D3" "cd $D3" "mkdir $D4" "cd $D4" \
+  'echo deepfile > f.txt' "echo deep30 > $F30" 'mkdir m' "cat $F30" >> $W/in.txt
+[ -n "$LIBCRUN" ] && printf '%s\n' 'echo LD-LIST' '/mnt/a/x/longls.c4r +cwd' 'echo LD-END' >> $W/in.txt
+printf '%s\n' 'cd /' 'echo DEEP-CAT' "cat $DEEP/f.txt" "cat $DEEP/$F30" 'echo DEEP-MOUNT' "mount hd1 $DEEP/m" \
+  "echo inside > $DEEP/m/in.txt" 'cat /proc/mounts' 'echo DEEP-MEND' >> $W/in.txt
+[ -n "$LIBCRUN" ] && printf '%s\n' 'echo LK-LIST' "/mnt/a/x/longls.c4r @$DEEP/m/lk600 @$DEEP/m/lk2000" 'echo LK-END' >> $W/in.txt
+printf '%s\n' "umount $DEEP/m" \
+  'cd /' 'umount /mnt/a' 'exit' >> $W/in.txt
+timeout 600 $HOST $HARGS -m 64 -d $DISK --disk $W/disk.img --disk $W/deep.img $KERNEL < $W/in.txt > $W/out.txt 2>&1
 o=$W/out.txt
 part () { sed -n "/^$1\$/,/^$2\$/p" $o; }
 # ls -l's lines end in the name
@@ -117,7 +140,7 @@ gone /${R256:0:255} && gone /${R256:0:63} && gone /$B63 && ok "debugfs: no 256-b
 if [ -n "$LIBCRUN" ]; then
   ll=$(part LL-LIST LL-END); bbd=$(part BB-LIST BB-MID); bbr=$(part BB-MID BB-END)
   lld=$(sed -n '\|^D /mnt/a$|,\|^D /tmp/ln$|p' <<< "$ll"); llr=$(sed -n '\|^D /tmp/ln$|,$p' <<< "$ll")
-  grep -qx "longls: NAME_MAX 255" <<< "$ll" && grep -qx "longls: done" <<< "$ll" && ok "libc: NAME_MAX 255, and longls ran with this tree's libc" || bad "libc: longls did not run ($(grep -m1 -i 'longls\|cannot\|symbol' $o))"
+  grep -qx "longls: NAME_MAX 255 PATH_MAX 1024" <<< "$ll" && grep -qx "longls: done" <<< "$ll" && ok "libc: NAME_MAX 255, PATH_MAX 1024, and longls ran with this tree's libc" || bad "libc: longls did not run ($(grep -m1 -i 'longls\|cannot\|symbol' $o))"
   grep -qx "R 8 255 $L255" <<< "$lld" && grep -qx "R 8 210 $LMV" <<< "$lld" && grep -qx "R 8 63 $N63" <<< "$lld" && grep -qx "R 4 4 only" <<< "$lld" && \
     [ "$(grep -c '^R ' <<< "$lld")" = 7 ] && ok "libc: readdir gives a disk's names whole (255, 210, 63 bytes), with their types" || bad "libc: readdir on the disk: $(grep -c '^R ' <<< "$lld") entries"
   grep -qx "R 8 255 $R255" <<< "$llr" && grep -qx "R 8 230 $RL" <<< "$llr" && grep -qx "R 8 64 $R64" <<< "$llr" && grep -qx "R 8 8 back.txt" <<< "$llr" && \
@@ -128,6 +151,19 @@ if [ -n "$LIBCRUN" ]; then
     [ "$(grep -cx "$R63" <<< "$bbr")" = 1 ] && [ "$(grep -cx back.txt <<< "$bbr")" = 1 ] && ! grep -q "^${R255:0:63}\|^${RL:0:63}\|^${R64:0:63}" <<< "$bbr" && \
     ok "libc: Busybox built before M2 lists only the names that fit 64 bytes, none cut" || bad "libc: Busybox's listing: $(echo "$bbd" "$bbr" | wc -l) lines"
 fi
+# paths (M3)
+dc=$(part DEEP-CAT DEEP-MOUNT); dm=$(part DEEP-MOUNT DEEP-MEND)
+grep -qx deepfile <<< "$dc" && ok "paths: a file read by its whole path, ${#DEEP} bytes and more" || bad "paths: the ${#DEEP}-byte path"
+[ "$(grep -cx deep30 $o)" = 1 ] && ! grep -qx deep30 <<< "$dc" && ok "paths: one past 1023 bytes refused; its file read from its directory" || bad "paths: the path past 1023 bytes"
+grep -qx "hd1 $DEEP/m ext2 rw\(,nosuid\)\?" <<< "$dm" && grep -q "^hd0 /mnt/a ext2 rw" <<< "$dm" && ok "paths: /proc/mounts gives a disk mounted ${#DEEP} bytes deep by its whole path" || bad "paths: /proc/mounts: $(grep -c '^hd' <<< "$dm") lines"
+[ "$(debugfs -R 'cat /in.txt' $W/deep.img 2> /dev/null)" = inside ] && ok "paths: a file written on that disk" || bad "paths: the deep disk's file"
+if [ -n "$LIBCRUN" ]; then
+  ld=$(part LD-LIST LD-END)
+  grep -qx "W ${#DEEP} $DEEP" <<< "$ld" && grep -qx "R 8 30 $F30" <<< "$ld" && [ "$(grep -c '^R ' <<< "$ld")" = 3 ] && ok "paths: getcwd gives the whole ${#DEEP}-byte path, and opendir lists it" || bad "paths: getcwd, or its listing"
+  lk=$(part LK-LIST LK-END)
+  grep -qx "L 600 $(rep t 600)" <<< "$lk" && grep -qx "L errno 36" <<< "$lk" && ok "paths: a disk's link to 600 bytes read whole; one to 2000, ENAMETOOLONG" || bad "paths: readlink of Linux's long links"
+fi
+if e2fsck -fn $W/deep.img > $W/fsck2.txt 2>&1; then ok "e2fsck: the deep mount's disk, nothing wrong"; else bad "e2fsck (deep): $(grep -v '^Pass\|^e2fsck\|blocks$' $W/fsck2.txt | head -3 | tr '\n' ' ')"; fi
 if e2fsck -fn $W/disk.img > $W/fsck.txt 2>&1; then ok "e2fsck: nothing wrong"; else bad "e2fsck: $(grep -v '^Pass\|^e2fsck\|blocks$' $W/fsck.txt | head -3 | tr '\n' ' ')"; fi
 [ $fail = 0 ] && rm -rf $W
 exit $fail

@@ -217,6 +217,9 @@ int  ureaddir(char *path, int index, char *name);   // 1 dir, 0 file, -1 end; NA
 // bytes): its kind, or below 0 past the end (-1) or for an error (-errno).
 // Their numbering is ureaddir's with the long names in their places.
 enum { UNAME_BUF = 256 };
+// the longest name and path, as libc's NAME_MAX and PATH_MAX (c4ix.h: a
+// path's 0 counted, a name's not), for the programs built on this header
+enum { C4IX_NAME_MAX = 255, C4IX_PATH_MAX = 1024 };
 int  ureaddir2(char *path, int index, char *buf, int len);
 int  udirent(char *path, int index, char *name);
 int  ukill(int pid, int sig);   // SIGTERM/SIGINT/SIGKILL end a task

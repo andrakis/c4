@@ -321,8 +321,9 @@ static void vfs_proc(struct vnode *vn) {
     }
     // /proc/mounts: the disks mounted, "hd0 /mnt/disk ext2 rw" a line
     if (vn->name[0] == 'm' && vn->name[1] == 'o') {
-        if (!vn_grow(vn, VFS_MOUNTS * (PATH_MAX + 40) + 1)) return;
-        vn->size = vfs_mounts_text(vn->data, VFS_MOUNTS * (PATH_MAX + 40));
+        n = vfs_mounts_text(0, 0);
+        if (!vn_grow(vn, n + 1)) return;
+        vn->size = vfs_mounts_text(vn->data, n);
         return;
     }
     if (vn->name[0] == 'm') {
@@ -818,6 +819,13 @@ static struct vnode *vfs_walk3(char *path, int create, int mkdir, int follow, in
     char *buf, *nb;
     int i, start, len, ino, links, tl, rl, e, k, chk, md, sg;
 
+    // a path of PATH_MAX bytes or more, its 0 too, names nothing: what the
+    // MMU's copy of a call's path refuses (sys.c UPATH_MAX), refused where
+    // a task's path is read in place too (plan-longnames M3)
+    k = 0;
+    while (path[k]) {
+        if (++k >= PATH_MAX) { vfs_werr = VE_NAMETOOLONG; if (err) *err = VE_NAMETOOLONG; return 0; }
+    }
     // checked (U2): x on every directory looked in, w too on the one an
     // entry is made in. Root is never refused either, so its walk skips them
     c = vfs_cred();
@@ -894,7 +902,9 @@ static struct vnode *vfs_walk3(char *path, int create, int mkdir, int follow, in
             // the link's target, then what was left after it
             if (++links > VFS_MAXLINKS) { e = VE_LOOP; break; }
             tl = vn->size;
-            if (tl <= 0 || !vn->data) break;      // an empty target names nothing
+            // an empty target names nothing; a disk's link to more than PATH_MAX
+            // holds (one Linux made: its targets go to 4095) is too long
+            if (tl <= 0 || !vn->data) { if (vn->e2 && vn->e2size >= PATH_MAX) e = VE_NAMETOOLONG; break; }
             rl = 0;
             while (path[i + rl]) ++rl;
             if (tl + 1 + rl >= PATH_MAX) { e = VE_NAMETOOLONG; break; }
@@ -1543,6 +1553,7 @@ static void e2_backed(struct vnode *vn, struct e2fs *fs, int ino) {
     if ((st[0] & 61440) == 40960) {
         vn->type = VN_SYMLINK;
         vn->mode = 0;
+        vn->e2size = st[1];              // its target's length: past PATH_MAX, ENAMETOOLONG (vfs_readlink)
         if (st[1] > 0 && st[1] < PATH_MAX && (vn->data = vfs_malloc(st[1]))) {
             if (ext2_read(fs, ino, vn->data, 0, st[1]) == st[1]) { vn->size = st[1]; vn->cap = st[1]; }
             else { free(vn->data); vn->data = 0; }
@@ -2648,7 +2659,7 @@ int vfs_readlink(char *path, char *buf, int len) {
         if (!proc_linkok(vfs_cred(), vn)) { sched_unlock(); return 0 - VE_ACCES; }
         proc_link_fill(vn);
     }
-    if (vn->size <= 0) { sched_unlock(); return 0 - VE_NOENT; }
+    if (vn->size <= 0) { sched_unlock(); return 0 - (vn->e2 && vn->e2size >= PATH_MAX ? VE_NAMETOOLONG : VE_NOENT); }
     n = vn->size < len ? vn->size : len;
     memcpy(buf, vn->data, n);
     sched_unlock();
@@ -3303,33 +3314,58 @@ int vfs_umount(char *path) {
     sched_unlock();
     return 0;
 }
-// what is mounted, for /proc/mounts: "hd0 /mnt/disk ext2 rw\n" a line
-static int vfs_mounts_text(char *out, int max) {
-    struct vnode *up[32];
+// mount I's line of /proc/mounts, "hd0 /mnt/disk ext2 rw\n", into OUT;
+// its length, and with OUT 0 only that. Its path is the directories from
+// the root down to it, however deep and long their names
+static int vfs_mount_line(int i, char *out) {
+    char dev[8];
     struct vnode *vn;
-    int i, n, k, depth;
+    int n, k, pl, dl, at, depth;
+    blk_name(ext2_dev(vfs_mfs[i]), dev);
+    dl = 0; while (dev[dl]) ++dl;
+    pl = 0; depth = 0;
+    vn = vfs_mpt[i];
+    while (vn && vn != rootdir && vn->parent != vn && depth < 100000) {
+        k = 0; while (vn->name[k]) ++k;
+        pl = pl + 1 + k;
+        vn = vn->parent;
+        ++depth;
+    }
+    n = dl + 1 + (pl ? pl : 1) + 8 + (vfs_mnosuid[i] ? 7 : 0) + 1;
+    if (!out) return n;
+    memcpy(out, dev, dl);
+    out[dl] = ' ';
+    if (!pl) out[dl + 1] = '/';                  // / itself (--root)
+    // the path written from its end back to the root
+    at = dl + 1 + pl;
+    vn = vfs_mpt[i];
+    while (pl && at > dl + 1) {
+        k = 0; while (vn->name[k]) ++k;
+        at = at - k;
+        memcpy(out + at, vn->name, k);
+        out[--at] = '/';
+        vn = vn->parent;
+    }
+    at = dl + 1 + (pl ? pl : 1);
+    memcpy(out + at, " ext2 ", 6); at = at + 6;
+    if (ext2_ro(vfs_mfs[i])) memcpy(out + at, "ro", 2); else memcpy(out + at, "rw", 2);
+    at = at + 2;
+    if (vfs_mnosuid[i]) { memcpy(out + at, ",nosuid", 7); at = at + 7; }
+    out[at++] = '\n';
+    return at;
+}
+// what is mounted, for /proc/mounts: a line each (vfs_mount_line), into
+// OUT, which holds MAX bytes: what fits, and how many bytes that is. With
+// OUT 0, how many bytes the whole of it needs
+static int vfs_mounts_text(char *out, int max) {
+    int i, n, l;
     n = 0;
     i = 0;
     while (i < VFS_MOUNTS) {
-        if (vfs_mpt[i] && n + PATH_MAX + 32 < max) {
-            blk_name(ext2_dev(vfs_mfs[i]), out + n);
-            while (out[n]) ++n;
-            out[n++] = ' ';
-            // its path, from the root: the directories up to it, then down
-            depth = 0;
-            vn = vfs_mpt[i];
-            while (vn && vn != rootdir && depth < 32) { up[depth] = vn; ++depth; vn = vn->parent; }
-            if (!depth) out[n++] = '/';           // / itself (--root)
-            while (depth > 0) {
-                --depth;
-                out[n++] = '/';
-                k = 0; while (up[depth]->name[k]) { out[n++] = up[depth]->name[k]; ++k; }
-            }
-            memcpy(out + n, " ext2 ", 6); n = n + 6;
-            if (ext2_ro(vfs_mfs[i])) { memcpy(out + n, "ro", 2); } else { memcpy(out + n, "rw", 2); }
-            n = n + 2;
-            if (vfs_mnosuid[i]) { memcpy(out + n, ",nosuid", 7); n = n + 7; }
-            out[n++] = '\n';
+        if (vfs_mpt[i]) {
+            l = vfs_mount_line(i, 0);
+            if (out) { if (n + l > max) break; vfs_mount_line(i, out + n); }
+            n = n + l;
         }
         ++i;
     }

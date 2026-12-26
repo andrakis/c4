@@ -552,8 +552,11 @@ made the first time a walk meets a link, so a walk with no links costs
 nothing more.
 - **Limit:** 40 links in one walk, as Linux allows. Past that the walk
   fails with `ELOOP`.
-- **Length:** a path longer than `PATH_MAX` (256) after a target is put
-  in fails with `ENAMETOOLONG`.
+- **Length:** a path of `PATH_MAX` (1024, its 0 too; plan-longnames M3)
+  bytes or more fails with `ENAMETOOLONG`, as given and after a target is
+  put in. A link's target is as long at most: a disk's link to a longer
+  one (Linux's go to 4095) reads as `ENAMETOOLONG`, and so does a walk
+  through it.
 - **Not a directory:** a name looked up in a file now fails with
   `ENOTDIR`. Before, a create there made an entry under the file.
 

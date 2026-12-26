@@ -470,8 +470,8 @@ DIR *opendir(char *path) {
     d->fd = -1;
     buf = 0;
     if (!(d->ent = (struct dirent *)malloc(sizeof(struct dirent))) || !(buf = malloc(RD2_BUF))) { closedir(d); errno = ENOMEM; return 0; }
-    strncpy(d->path, path, 255);
-    d->path[255] = 0;
+    strncpy(d->path, path, PATH_MAX - 1);
+    d->path[PATH_MAX - 1] = 0;
     while ((r = ureaddir2(d->path, d->n, buf, RD2_BUF)) > 0) {
         p = buf;
         while (r > 0) {

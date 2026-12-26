@@ -546,8 +546,13 @@ enum {
 // one in a block of its own (vfs.c vn_setname; plan-longnames M1): the
 // root archive's names are 15 bytes or fewer, nearly all, and none is
 // past 51. SYS_READDIR's buffer is VN_OLDNAME bytes, as it always was
-// (64): it numbers only the names that fit there.
-enum { VN_NAME_MAX = 256, VN_SNAME = 32, VN_OLDNAME = 64, PATH_MAX = 256 };
+// (64): it numbers only the names that fit there. A path: up to PATH_MAX
+// - 1 bytes (1023, plan-longnames M3), four levels of the longest names;
+// a symbolic link's target too. The kernel's buffers of one are on the
+// stack a call runs on -- a CPU's trap stack (MMU_KSTACK, 256 KB), the
+// task's own without the MMU, the kernel task's (KMEM_STACK_BYTES, 64
+// KB) -- two or three at most on any call's way.
+enum { VN_NAME_MAX = 256, VN_SNAME = 32, VN_OLDNAME = 64, PATH_MAX = 1024 };
 // open() flags. The low two bits match the host's O_RDONLY/WRONLY/
 // RDWR so they can be passed straight through for host files.
 enum {

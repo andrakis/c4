@@ -190,7 +190,9 @@ the VFS's machinery for those carries over:
   program built before that calls `readdir`, `scandir` and `alphasort` in
   /lib/libc.c4s by those names and gets the 64-byte dirent it was built
   for, with the names that fit it; libc.h names the new ones
-  `__readdir_l`, `__scandir_l`, `__alphasort_l`. Before M0 such names were cut to 63 bytes: two that began alike became
+  `__readdir_l`, `__scandir_l`, `__alphasort_l`. A path is up to 1023
+  bytes (`PATH_MAX`, M3): four levels of the longest names; /proc/mounts
+  is as long as its mount points' paths. Before M0 such names were cut to 63 bytes: two that began alike became
   one, and the cut name matched neither on the disk
   (src/c4pc/test-c4ix-longnames.sh).
 - stat gives the inode's mode, size, links and number, and a device of

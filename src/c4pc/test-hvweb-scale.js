@@ -1,9 +1,10 @@
 // test-hvweb-scale.js -- the view's Scale menu (view.js, docs/c4pc-hvweb.md "The view")
 // under node, no browser: HV.scaleFor, HV.textStep, HV.toGuest and HV.again on
 // their own, then the page itself (view.js's part for view.html) in a small DOM
-// of its own: the screen at Fit and at a chosen scale, the choice kept, the mouse
-// through the scale, pointer lock, full screen at the largest whole step, a text
-// screen's font, and the view connecting again by itself after its connection goes.
+// of its own: the screen at Fit (filling the space, smoothed), 100 % and the sharp
+// steps, the choice kept (an old one too), the mouse through whole and fractional
+// scales, pointer lock, full screen, a text screen's font, and the view
+// connecting again by itself after its connection goes.
 // Prints "  ok    ..." and "  FAIL  ..." lines; exit 1 on a failure.
 'use strict';
 const path = require('path');
@@ -13,51 +14,65 @@ const ok = (c, m) => { console.log((c ? '  ok    ' : '  FAIL  ') + m); if (!c) f
 const HV = require(VIEW);
 
 // ---- the functions ----
-let s = HV.scaleFor('fit', 640, 480, 1896, 980, 1);
-ok(s.k === 2 && s.cw === 1280 && s.ch === 960, `Fit: 640x480 in 1896x980 is 2x, 1280x960 (${s.k}, ${s.cw}x${s.ch})`);
-s = HV.scaleFor('fit', 640, 400, 1920, 1200, 1);
-ok(s.k === 3, `Fit: 640x400 in 1920x1200 is 3x, the edges included (${s.k})`);
-s = HV.scaleFor('fit', 1024, 768, 1000, 700, 1);
-ok(s.k === 1 && s.cw === 1024, `Fit: 1024x768 in 1000x700 stays 1x, never shrunk by a fraction (${s.k}, ${s.cw})`);
-s = HV.scaleFor('fit', 640, 400, 1280, 700, 2);
-ok(s.k === 3 && s.cw === 960, `Fit at a DPR of 2: whole device pixels, 3 to a pixel, 960 CSS wide (${s.k}, ${s.cw})`);
-s = HV.scaleFor('100', 640, 400, 100, 100, 1.5);
-ok(s.k === 1 && s.pct === 67, `100% at a DPR of 1.5: 1.5 device pixels is no step; the nearer smaller one, 1 (67%) (${s.k}, ${s.pct}%)`);
-s = HV.scaleFor('200', 640, 400, 100, 100, 1.5);
-ok(s.k === 3 && s.cw === 1280 && s.pct === 200, `200% at a DPR of 1.5: 3 device pixels, 1280 CSS wide (${s.k}, ${s.cw})`);
-s = HV.scaleFor('200', 1024, 768, 100, 100, 1.25);
-ok(s.k === 2 && s.pct === 160, `200% at a DPR of 1.25 (the user's "2x" that came out 240%): the smaller step, 160% (${s.k}, ${s.pct}%)`);
-ok(HV.choiceOf('2') === '200' && HV.choiceOf('160') === '160' && HV.choiceOf('fit') === 'fit' && HV.choiceOf('x') === 'fit' && HV.choiceOf('') === 'fit',
-   'a kept choice: 2 from the old menu is 200%, 160 stays, anything else Fit');
-let whole = true, best = true;
+const near = (x, y) => Math.abs(x - y) < 0.01;
+// Fit fills the space, smoothed, its shape kept
+let s = HV.scaleFor('fit', 640, 400, 1896, 980, 1);
+ok(s.smooth && near(s.cw, 1568) && near(s.ch, 980) && s.pct === 245, `Fit: 640x400 in 1896x980 fills its height, smoothed: ${s.cw}x${s.ch}, ${s.pct}%`);
+s = HV.scaleFor('fit', 1024, 768, 2000, 1000, 1.25);
+ok(s.smooth && near(s.cw, 1024 * 1000 / 768) && near(s.ch, 1000) && s.pct === 130,
+   `Fit at a DPR of 1.25, 1024x768 in 2000x1000 (the user's window): ${s.cw.toFixed(1)}x${s.ch}, ${s.pct}%, not the sharp 80%`);
+s = HV.scaleFor('fit', 1024, 768, 900, 600, 1);
+ok(s.smooth && near(s.cw, 800) && near(s.ch, 600), `Fit in a space smaller than the screen: smaller, its shape kept (${s.cw}x${s.ch})`);
+s = HV.scaleFor('css100', 1024, 768, 2000, 1000, 1.25);
+ok(s.smooth && s.cw === 1024 && s.ch === 768 && s.pct === 100, `100%: a pixel to a CSS pixel at a DPR of 1.25, smoothed by the browser (${s.cw}x${s.ch})`);
+// the sharp kind: whole device pixels, unsmoothed
+s = HV.scaleFor('fitsharp', 1024, 768, 2000, 1000, 1.25);
+ok(!s.smooth && s.k === 1 && s.pct === 80, `Fit, sharp at a DPR of 1.25 in 2000x1000: 160% does not fit, so 80% (${s.k}, ${s.pct}%)`);
+s = HV.scaleFor('fitsharp', 640, 400, 1280, 700, 2);
+ok(!s.smooth && s.k === 3 && s.cw === 960, `Fit, sharp at a DPR of 2: 3 device pixels to a pixel, 960 CSS wide (${s.k}, ${s.cw})`);
+s = HV.scaleFor('s100', 640, 400, 100, 100, 1.5);
+ok(!s.smooth && s.k === 1 && s.pct === 67, `100% (sharp) at a DPR of 1.5: 1.5 device pixels is no step; the nearer smaller one, 67% (${s.k}, ${s.pct}%)`);
+s = HV.scaleFor('s200', 1024, 768, 100, 100, 1.25);
+ok(s.k === 2 && s.pct === 160, `200% (sharp) at a DPR of 1.25: the smaller step, 160% (${s.k}, ${s.pct}%)`);
+const kept = [['fit', 'fit'], ['fitsharp', 'fitsharp'], ['css100', 'css100'], ['s240', 's240'], ['160', 's160'], ['2', 's200'], ['100', 's100'], ['x', 'fit'], ['', 'fit'], ['s0', 'fit']];
+ok(kept.every(([c, w]) => HV.choiceOf(c) === w), `a kept choice: ${kept.map(([c]) => (c || "''") + '->' + HV.choiceOf(c)).join(', ')} (an old "fit" is the new Fit; old percentages and 1x .. 8x are sharp steps)`);
+let whole = true, best = true, fills = true;
 for (const dpr of [1, 1.25, 1.5, 2, 3])
-  for (const c of ['fit', '67', '80', '100', '133', '160', '200', '240', '300', '400'])
-    for (const [w, h] of [[640, 400], [640, 480], [720, 400], [800, 600], [1024, 768], [1280, 1024]])
-      for (const [aw, ah] of [[800, 500], [1366, 640], [1896, 980], [2536, 1300], [3816, 2000]]) {
+  for (const [w, h] of [[640, 400], [640, 480], [720, 400], [800, 600], [1024, 768], [1280, 1024]])
+    for (const [aw, ah] of [[800, 500], [1366, 640], [1896, 980], [2000, 1000], [2536, 1300], [3816, 2000]]) {
+      for (const c of ['fitsharp', 's67', 's80', 's100', 's133', 's160', 's200', 's240', 's300', 's400']) {
         const r = HV.scaleFor(c, w, h, aw, ah, dpr);
-        if (!Number.isInteger(r.k) || r.k < 1) whole = false;
-        if (c === 'fit' && r.k > 1 && (r.cw > aw || r.ch > ah)) best = false;
-        if (c === 'fit' && r.k < Math.round(HV.FIT_MAX * dpr) && w * (r.k + 1) / dpr <= aw && h * (r.k + 1) / dpr <= ah) best = false;
+        if (r.smooth || !Number.isInteger(r.k) || r.k < 1 || !near(r.cw, w * r.k / dpr)) whole = false;
+        if (c === 'fitsharp' && r.k > 1 && (r.cw > aw || r.ch > ah)) best = false;
+        if (c === 'fitsharp' && r.k < Math.round(HV.FIT_MAX * dpr) && w * (r.k + 1) / dpr <= aw && h * (r.k + 1) / dpr <= ah) best = false;
       }
-ok(whole, 'every choice at DPRs 1 to 3 gives whole device pixels to a pixel');
-ok(best, 'Fit is always the largest whole step that fits (or 1)');
-ok(HV.textStep('fit', 650, 470, 1896, 980) === 2 && HV.textStep('300', 650, 470, 10, 10) === 3 && HV.textStep('fit', 650, 470, 600, 400) === 1,
-   'a text screen\'s font: Fit 2 steps in 1896x980, 300% 3, 1 when nothing bigger fits');
-// the menu: every step's label is the size it draws at, at DPRs 1.25 (Windows at 125 %) and 1.5
-for (const [dpr, want] of [[1.25, 'Fit (160%),80%,160%,240% (scrolls),320% (scrolls),400% (scrolls)'],
-                           [1.5, 'Fit (133%),67%,133%,200% (scrolls),267% (scrolls),333% (scrolls),400% (scrolls)']]) {
-  // 1024x768 in the user's window: about 2000 x 1250 CSS pixels of room
-  const m = HV.scaleMenu(1024, 768, 2000, 1250, dpr), got = m.map((o) => o.label).join(',');
-  ok(got === want, `the menu at a DPR of ${dpr} for 1024x768 in 2000x1250: ${got}`);
+      const f = HV.scaleFor('fit', w, h, aw, ah, dpr);
+      if (f.cw > aw + 0.01 || f.ch > ah + 0.01 || !(near(f.cw, aw) || near(f.ch, ah)) || !near(f.cw / f.ch, w / h)) fills = false;
+    }
+ok(whole, 'every sharp choice at DPRs 1 to 3 gives whole device pixels to a pixel, unsmoothed');
+ok(best, 'Fit, sharp is always the largest whole step that fits (or 1)');
+ok(fills, 'Fit always fills the space one way, never past it, its shape kept');
+ok(HV.textStep('fit', 650, 470, 1896, 980) === 2 && HV.textStep('s300', 650, 470, 10, 10) === 3 && HV.textStep('fit', 650, 470, 600, 400) === 1 && HV.textStep('css100', 650, 470, 1896, 980) === 1,
+   'a text screen\'s font: Fit 2 steps in 1896x980, 300% 3, 1 when nothing bigger fits, 100% 1');
+// the menu: every entry's label is the size it draws at, at DPRs 1.25 (Windows at 125 %) and 1.5
+for (const [dpr, want] of [[1.25, 'Fit (130%),100%,Fit, sharp (80%),80% (sharp),160% (sharp) (scrolls),240% (sharp) (scrolls),320% (sharp) (scrolls),400% (sharp) (scrolls)'],
+                           [1.5, 'Fit (130%),100%,Fit, sharp (67%),67% (sharp),133% (sharp) (scrolls),200% (sharp) (scrolls),267% (sharp) (scrolls),333% (sharp) (scrolls),400% (sharp) (scrolls)']]) {
+  // 1024x768 in the user's window: about 2000 x 1000 CSS pixels of room
+  const m = HV.scaleMenu(1024, 768, 2000, 1000, dpr), got = m.map((o) => o.label).join(',');
+  ok(got === want, `the menu at a DPR of ${dpr} for 1024x768 in 2000x1000: ${got}`);
   let match = true;
   for (const o of m) {
-    const r2 = HV.scaleFor(o.value, 1024, 768, 2000, 1250, dpr), drawn = Math.round(100 * r2.cw / 1024);
-    if (drawn !== parseInt(o.label.replace(/^Fit \(/, ''), 10) || r2.k !== o.k || !Number.isInteger(r2.k)) match = false;
+    const r2 = HV.scaleFor(o.value, 1024, 768, 2000, 1000, dpr), drawn = Math.round(100 * r2.cw / 1024);
+    if (drawn !== parseInt(o.label.replace(/^Fit(, sharp)? \(/, ''), 10) || r2.smooth !== !HV.sharp(o.value)) match = false;
   }
-  ok(match, `... each label is what that entry draws at (${m.map((o) => HV.scaleFor(o.value, 1024, 768, 2000, 1250, dpr).cw).join(', ')} CSS px wide)`);
+  ok(match, `... each label is what that entry draws at (${m.map((o) => HV.scaleFor(o.value, 1024, 768, 2000, 1000, dpr).cw.toFixed(1)).join(', ')} CSS px wide)`);
 }
 const tm = HV.textMenu(650, 470, 1896, 980).map((o) => o.label).join(',');
 ok(tm === 'Fit (200%),100%,200%,300% (scrolls),400% (scrolls)', `a text screen's menu: ${tm}`);
+// the mouse at a fractional scale: 1024x768 at Fit's 1333.3 x 1000
+const rf = { left: 0, top: 0, width: 1024 * 1000 / 768, height: 1000 };
+const gf = [HV.toGuest(0, 0, rf, 1024, 768), HV.toGuest(667.3, 500.4, rf, 1024, 768), HV.toGuest(1333.32, 999.9, rf, 1024, 768), HV.toGuest(1.29, 1.29, rf, 1024, 768), HV.toGuest(1.31, 1.31, rf, 1024, 768)];
+ok(JSON.stringify(gf) === '[[0,0],[512,384],[1023,767],[0,0],[1,1]]', `the mouse through 130.2%: ${JSON.stringify(gf)} (each CSS point to the pixel under it)`);
 const r = { left: 10, top: 20, width: 1280, height: 800 };
 const g = [HV.toGuest(10, 20, r, 640, 400), HV.toGuest(1289, 819, r, 640, 400), HV.toGuest(651, 421, r, 640, 400), HV.toGuest(-50, 5000, r, 640, 400)];
 ok(JSON.stringify(g) === '[[0,0],[639,399],[320,200],[0,399]]', `the mouse through 2x: ${JSON.stringify(g)}`);
@@ -134,18 +149,21 @@ const textMsg = (cols, rows) => new Uint8Array([0x48, 0x56, 0x54, 0x31, cols, 0,
   ok(sel.value === 'fit', `no choice kept yet: the menu says Fit (${sel.value})`);
   ws.onopen();
   ws.onmessage({ data: screenMsg(640, 400, 1).buffer });
-  ok(cv.width === 640 && cv.style.width === '1280px' && cv.style.height === '800px',
-     `a 640x400 screen in a 1920x1080 window at Fit: 2x, ${cv.style.width} x ${cv.style.height}`);
+  ok(cv.width === 640 && cv.style.width === '1568px' && cv.style.height === '980px' && cv.style.imageRendering === 'auto',
+     `a 640x400 screen in a 1920x1080 window at Fit: filling the height, smoothed, ${cv.style.width} x ${cv.style.height} (${cv.style.imageRendering})`);
   ok(ws.sent.some((b) => b.length === 1 && b[0] === 7), 'the frame taken (TAKEN sent)');
   const labels = () => sel.children.map((o) => o.textContent).join(',');
-  ok(labels() === 'Fit (200%),100%,200%,300% (scrolls),400% (scrolls)' && sel.value === 'fit', `the page's menu at a DPR of 1: ${labels()}, Fit selected`);
-  sel.value = '100'; fire(sel, 'change');
-  ok(cv.style.width === '640px' && store['hvweb.scale'] === '100' && sel.value === '100', `Scale 100%: ${cv.style.width}, kept as ${store['hvweb.scale']}`);
-  sel.value = '300'; fire(sel, 'change');
-  ok(cv.style.width === '1920px', `Scale 300%: ${cv.style.width} (wider than the window: the page scrolls)`);
+  ok(labels() === 'Fit (245%),100%,Fit, sharp (200%),100% (sharp),200% (sharp),300% (sharp) (scrolls),400% (sharp) (scrolls)' && sel.value === 'fit',
+     `the page's menu at a DPR of 1: ${labels()}, Fit selected`);
+  sel.value = 'css100'; fire(sel, 'change');
+  ok(cv.style.width === '640px' && cv.style.imageRendering === 'auto' && store['hvweb.scale'] === 'css100' && sel.value === 'css100', `100%: ${cv.style.width}, smoothed, kept as ${store['hvweb.scale']}`);
+  sel.value = 's100'; fire(sel, 'change');
+  ok(cv.style.width === '640px' && cv.style.imageRendering === 'pixelated' && sel.value === 's100', `100% (sharp): ${cv.style.width}, ${cv.style.imageRendering}`);
+  sel.value = 's300'; fire(sel, 'change');
+  ok(cv.style.width === '1920px', `300% (sharp): ${cv.style.width} (wider than the window: the page scrolls)`);
   sel.value = 'bogus'; fire(sel, 'change');
-  ok(cv.style.width === '1280px' && store['hvweb.scale'] === 'fit', `a choice not in the menu is Fit (${cv.style.width}, ${store['hvweb.scale']})`);
-  sel.value = '200'; fire(sel, 'change');
+  ok(cv.style.width === '1568px' && store['hvweb.scale'] === 'fit', `a choice not in the menu is Fit (${cv.style.width}, ${store['hvweb.scale']})`);
+  sel.value = 's200'; fire(sel, 'change');
   // the mouse through 2x: CSS (12 + 2*100 + 1, 52 + 2*50) is pixel (100, 50)
   fire(cv, 'mousemove', { clientX: 12 + 201, clientY: 52 + 100, buttons: 0 });
   frame();
@@ -161,23 +179,29 @@ const textMsg = (cols, rows) => new Uint8Array([0x48, 0x56, 0x54, 0x31, cols, 0,
 
   // a new load keeps the choice
   load();
-  ok(sel.value === '200', `the page loaded again: the choice kept (${sel.value})`);
+  ok(sel.value === 's200', `the page loaded again: the choice kept (${sel.value})`);
   ws = sockets[0]; ws.onopen(); ws.onmessage({ data: screenMsg(640, 400, 1).buffer });
   ok(cv.style.width === '1280px', `... and used: ${cv.style.width}`);
-  // full screen: the largest whole step for the screen, whatever the menu says
-  sel.value = '100'; fire(sel, 'change');
+  // full screen: the display filled, sharp or smoothed as the choice is
+  sel.value = 's100'; fire(sel, 'change');
   W.innerWidth = 2560; W.innerHeight = 1440;
   doc.getElementById('full').onclick();
-  ok(doc.fullscreenElement === stage && cv.style.width === '1920px' && cv.style.height === '1200px',
-     `full screen on a 2560x1440 display: the stage, the screen at 3x, ${cv.style.width} x ${cv.style.height}`);
+  ok(doc.fullscreenElement === stage && cv.style.width === '1920px' && cv.style.height === '1200px' && cv.style.imageRendering === 'pixelated',
+     `full screen on a 2560x1440 display, a sharp choice: the stage, the largest sharp step, 3x, ${cv.style.width} x ${cv.style.height}`);
   doc.fullscreenElement = null; W.innerWidth = 1920; W.innerHeight = 1080; fire(doc, 'fullscreenchange');
-  ok(cv.style.width === '640px', `out of full screen: the menu's 100% again (${cv.style.width})`);
+  ok(cv.style.width === '640px', `out of full screen: the menu's 100% (sharp) again (${cv.style.width})`);
+  sel.value = 'css100'; fire(sel, 'change');
+  W.innerWidth = 2560; W.innerHeight = 1440; doc.fullscreenElement = stage; fire(doc, 'fullscreenchange');
+  ok(cv.style.width === '2304px' && cv.style.height === '1440px' && cv.style.imageRendering === 'auto',
+     `full screen, a smoothed choice: the display filled, ${cv.style.width} x ${cv.style.height}`);
+  doc.fullscreenElement = null; W.innerWidth = 1920; W.innerHeight = 1080; fire(doc, 'fullscreenchange');
   // a text screen: its font in whole steps
   sel.value = 'fit'; fire(sel, 'change');
   ws.onmessage({ data: textMsg(80, 25).buffer });
   ok(!tx.hidden && cv.hidden && tx.style.fontSize === '32px', `a text screen at Fit: the text shown, its font 2 steps, ${tx.style.fontSize}`);
-  sel.value = '100'; fire(sel, 'change');
+  sel.value = 's100'; fire(sel, 'change');
   ok(tx.style.fontSize === '16px', `... at 100%: ${tx.style.fontSize}`);
+  sel.value = 's100'; fire(sel, 'change');
   ws.onmessage({ data: screenMsg(640, 400, 1).buffer });
   ok(tx.hidden && !cv.hidden && cv.style.width === '640px', `pixels again: the canvas, ${cv.style.width}`);
 
@@ -185,13 +209,26 @@ const textMsg = (cols, rows) => new Uint8Array([0x48, 0x56, 0x54, 0x31, cols, 0,
   store['hvweb.scale'] = '2'; W.devicePixelRatio = 1.25; W.innerWidth = 2024; W.innerHeight = 1330;
   load();
   sockets[0].onopen(); sockets[0].onmessage({ data: screenMsg(1024, 768, 1).buffer });
-  ok(cv.style.width === '1638.4px' && sel.value === '160', `DPR 1.25, the old "2x": 160% (2 device pixels), ${cv.style.width}, the menu at ${sel.value}`);
-  ok(labels() === 'Fit (160%),80%,160%,240% (scrolls),320% (scrolls),400% (scrolls)', `... its menu: ${labels()}`);
-  sel.value = 'fit'; fire(sel, 'change');
-  ok(cv.style.width === '1638.4px', `... Fit is 160% there too, not 80% or 100% (${cv.style.width})`);
+  ok(cv.style.width === '1638.4px' && sel.value === 's160' && cv.style.imageRendering === 'pixelated', `DPR 1.25, the old "2x": 160% (sharp, 2 device pixels), ${cv.style.width}, the menu at ${sel.value}`);
+  // the user's window now: about 2000 x 1070, the old choice Fit
+  store['hvweb.scale'] = 'fit'; W.innerWidth = 2024; W.innerHeight = 1070;
+  load();
+  sockets[0].onopen(); sockets[0].onmessage({ data: screenMsg(1024, 768, 1).buffer });
+  const fw = parseFloat(cv.style.width), fh = parseFloat(cv.style.height);
+  ok(near(fh, 970) && near(fw, 1024 * 970 / 768) && cv.style.imageRendering === 'auto' && sel.value === 'fit',
+     `DPR 1.25 in 2024x1070, the old "fit": the new Fit fills the height, ${fw.toFixed(1)} x ${fh}, smoothed, not 80%`);
+  ok(labels() === 'Fit (126%),100%,Fit, sharp (80%),80% (sharp),160% (sharp) (scrolls),240% (sharp) (scrolls),320% (sharp) (scrolls),400% (sharp) (scrolls)', `... its menu: ${labels()}`);
+  // the mouse at that fractional size: the middle of pixel (512, 384) is CSS (12 + 512.5 f, 52 + 384.5 f)
+  const f = fw / 1024;
+  fire(cv, 'mousemove', { clientX: 12 + 512.5 * f, clientY: 52 + 384.5 * f, buttons: 0 });
+  frame();
+  const last = sockets[0].sent[sockets[0].sent.length - 1];
+  ok(JSON.stringify(last) === JSON.stringify(Array.from(HV.mouse(512, 384, 0))), `... the mouse at ${(100 * f).toFixed(1)}%: pixel (512, 384) (${last})`);
+  sel.value = 'css100'; fire(sel, 'change');
+  ok(cv.style.width === '1024px' && cv.style.height === '768px' && sel.value === 'css100', `... 100%: ${cv.style.width} x ${cv.style.height}, as a page shows a picture`);
   W.devicePixelRatio = 1; W.innerWidth = 1920; W.innerHeight = 1080;
   load(); ws = sockets[0]; ws.onopen(); ws.onmessage({ data: screenMsg(640, 400, 1).buffer });
-  sel.value = '100'; fire(sel, 'change');
+  sel.value = 'css100'; fire(sel, 'change');
   ws.onmessage({ data: textMsg(80, 25).buffer });
   ws.onmessage({ data: screenMsg(640, 400, 1).buffer });
   // the connection goes (the machine restarted): tried again by itself

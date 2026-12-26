@@ -9,8 +9,8 @@ button:hover { background: #434c5e; }
 #status { color: #8a93a6; font-size: 12px; min-width: 14em; text-align: right; }
 main { padding: 12px; }
 .view main { display: flex; justify-content: center; align-items: flex-start; overflow: auto; }
-/* the view's size is set by view.js in whole steps (the Scale menu); drawn pixel for pixel */
-canvas { image-rendering: pixelated; outline: 1px solid #3b4252; background: #000; cursor: default; flex: none; }
+/* the view's size and its smoothing are set by view.js (the Scale menu) */
+canvas { outline: 1px solid #3b4252; background: #000; cursor: default; flex: none; }
 .view main:fullscreen { background: #000; align-items: center; padding: 0; }
 .view main:fullscreen canvas, .view main:fullscreen .text { outline: none; }
 label.scale { color: #8a93a6; font-size: 12px; }

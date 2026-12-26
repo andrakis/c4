@@ -31,7 +31,7 @@
 #include "mntent.h"
 
 // c4ix.h's numbers
-enum { KS_YIELD = 205, KS_TASKINFO = 214, KS_KILL = 219, KS_CHMOD = 253, KS_ALARM = 271, KS_READLINK = 272, KS_SYNC = 252, KS_NOCLDWAIT = 274, KS_FCHDIR = 275, KS_CHROOT = 276 };
+enum { KS_YIELD = 205, KS_TASKINFO = 214, KS_KILL = 219, KS_CHMOD = 253, KS_ALARM = 271, KS_READLINK = 272, KS_SYNC = 252, KS_NOCLDWAIT = 274, KS_FCHDIR = 275, KS_CHROOT = 276, KS_SIGIGN = 310 };
 
 int __libc_sigh(int sig, int h);     // opcodes.c: the kernel's handler for SIG
 
@@ -46,6 +46,7 @@ int __libc_sigh(int sig, int h);     // opcodes.c: the kernel's handler for SIG
 // through, and runs then.
 static int sig_handler[NSIG];        // the program's: SIG_DFL 0, SIG_IGN 1, or a function
 static int sig_flags[NSIG];          // its sa_flags (SA_RESETHAND)
+static int sig_asked[NSIG];          // the kernel asked whether it came ignored (exec, spawn)
 static unsigned int sig_blocked[2];
 static unsigned int sig_pend[2];
 static int sig_count;                // handlers run so far: sigsuspend waits for it to move
@@ -129,12 +130,17 @@ int sigismember(sigset_t *s, int sig) {
 int sigisemptyset(sigset_t *s) { return !s->__bits[0] && !s->__bits[1]; }
 
 int sigaction(int sig, struct sigaction *act, struct sigaction *old) {
-    int h;
+    int h, oh, of, k;
     if (sig < 1 || sig >= NSIG || (act && (sig == SIGKILL || sig == SIGSTOP))) { errno = EINVAL; return -1; }
-    if (old) {
-        old->sa_handler = (sighandler_t)sig_handler[sig];
-        old->sa_flags = sig_flags[sig];
-        sigemptyset(&old->sa_mask);
+    oh = sig_handler[sig];
+    of = sig_flags[sig];
+    // A signal ignored when this program started (its spawner's or the
+    // image before execve's SIG_IGN) is SIG_IGN until changed: the kernel
+    // knows (SYS_SIGIGN). Asked once, by the call that sets a handler
+    // (its old one is 1 then), or by a query
+    if (!sig_asked[sig] && !act && old && sig != SIGKILL && sig != SIGSTOP) {
+        if (__c4ix_sys(KS_SIGIGN, sig, -1, 0) == 1) { oh = (int)SIG_IGN; sig_handler[sig] = oh; }
+        sig_asked[sig] = 1;
     }
     if (act) {
         h = (int)act->sa_handler;
@@ -142,11 +148,21 @@ int sigaction(int sig, struct sigaction *act, struct sigaction *old) {
         sig_flags[sig] = act->sa_flags;
         // SIG_DFL is the kernel's own: SIGINT, SIGTERM and SIGKILL end the
         // task, the rest do nothing. SIG_IGN and a handler are the
-        // trampoline's, which knows which.
-        __libc_sigh(sig, h ? (int)&sig_tramp : 0);
+        // trampoline's, which knows which; SIG_IGN is the kernel's mark
+        // too (SYS_SIGIGN), which drops the signal as it is sent and
+        // stays across execve and spawn. Setting the handler ends the mark
+        k = __libc_sigh(sig, h ? (int)&sig_tramp : 0);
+        if (!sig_asked[sig] && k == 1) oh = (int)SIG_IGN;
+        sig_asked[sig] = 1;
+        if (h == (int)SIG_IGN) __c4ix_sys(KS_SIGIGN, sig, 1, 0);
         // SIGCHLD ignored, or SA_NOCLDWAIT: the kernel releases a child
         // that ends, no zombie left (POSIX), which only it can do
         if (sig == SIGCHLD) __c4ix_sys(KS_NOCLDWAIT, h == (int)SIG_IGN || (act->sa_flags & SA_NOCLDWAIT) != 0, 0, 0);
+    }
+    if (old) {
+        old->sa_handler = (sighandler_t)oh;
+        old->sa_flags = of;
+        sigemptyset(&old->sa_mask);
     }
     return 0;
 }

@@ -1952,6 +1952,7 @@ static int sys_argsin(int num, int *u, int *k) {
     case SYS_THREAD: case SYS_AFFINITY: case SYS_NICE: case SYS_IOPERM: case SYS_MAPFROM: case SYS_FDGIVE:
     case SYS_SYNC: case SYS_SHUTDOWN: case SYS_SOCKET: case SYS_BIND: case SYS_CONNECT: case SYS_LISTEN:
     case SYS_SHUTSOCK: case SYS_FORK: case SYS_NOCLDWAIT: case SYS_FCHDIR: case SYS_WINSZ: case SYS_UMASK:
+    case SYS_SIGIGN:
         return 0;
     // a read or write's first step only: each step is checked as it comes
     // (sys_steps), and one served whole has the rest checked there. Checked
@@ -2358,6 +2359,8 @@ int sys_dispatch(int num, int *u) {
         if (!(args[2] & 1)) return vfs_utime(0, (char *)args[0], (int *)args[1], args[2] & 2);
         if (!t || !(f = fd_get(t, args[0]))) return -9;      // EBADF
         return vfs_utime(f->vn, 0, (int *)args[1], 0);
+    // a signal ignored, or not, or asked (c4ix.h; ck_sigign)
+    case SYS_SIGIGN:   return ck_sigign(t, args[0], args[1]);
     // SIGCHLD ignored, or not (task_zombify): a thread's is its program's
     case SYS_NOCLDWAIT:
         if (!t) return -1;

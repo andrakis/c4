@@ -87,6 +87,16 @@ printf '%q\n' 'a b' 2>/dev/null || echo no-q
 echo -n abc; echo def
 ### echo_e
 echo 'a\tb'; echo -e 'c\td' 2>/dev/null
+### stdin_read_after_compound
+printf 'if true; then\n  echo in\nfi\nread x\nDATA1\necho "x=$x"\ncase if in\n  if) echo pat;;\n  fi|done) echo no;;\nesac\nread y\nDATA2\necho "y=$y"\nfor w in if fi do\ndo echo "w=$w"; done\nread z\nDATA3\necho "z=$z"\n' > /tmp/rsc.sh; $SH_T < /tmp/rsc.sh 2>&1 | grep -E '^([a-z]=|[a-z] |in$|pat$|sub$|inner$|body |if then$)'
+### stdin_read_after_function
+printf 'f() {\n  echo "f $1"\n  { echo inner; }\n}\nread a\nDATA1\nf "$a"\nwhile false\ndo :\ndone\nread b\nDATA2\necho "b=$b"\n(\n  echo sub\n)\nread c\nDATA3\necho "c=$c"\n' > /tmp/rsf.sh; $SH_T < /tmp/rsf.sh 2>&1 | grep -E '^([a-z]=|[a-z] |in$|pat$|sub$|inner$|body |if then$)'
+### stdin_read_after_heredoc_in_if
+printf 'if :; then\n  cat <<E\nbody fi done\nE\n  echo "if then"\nfi\nread x\nDATA1\necho "x=$x"\nv=fi; echo $v\nread y\nDATA2\necho "y=$y"\n' > /tmp/rsh.sh; $SH_T < /tmp/rsh.sh 2>&1 | grep -E '^([a-z]=|[a-z] |in$|pat$|sub$|inner$|body |if then$)'
+### long_if_block
+{ echo 'if true; then'; i=0; while [ $i -lt 300 ]; do echo "  n=$i"; i=$((i+1)); done; echo '  echo "n=$n"'; echo 'fi'; echo 'echo after'; } > /tmp/rsl.sh; $SH_T /tmp/rsl.sh
+### wait_not_child
+wait 99999; echo "rc $?"
 ### wait_status
 $SH_T -c 'exit 7' & p=$!; wait $p; echo rc=$?
 ### wait_all
@@ -694,3 +704,13 @@ a=b; b=c; c=5; echo $((a*2))
 x=$(case b in a) echo A;; b|c) echo BC;; esac); echo "x=$x"
 ### function_kw_paren
 function g() { echo kw-paren; }; g
+### subshell_undo_nested
+a=1; b=2; ( a=x; unset b; c=3; ( a=y; b=z; echo "in2 $a $b $c" ); echo "in1 $a ${b-unset} $c" ); echo "out $a $b ${c-unset}"
+### subshell_undo_funcs
+f() { echo f1; }; ( f() { echo f2; }; g() { echo g; }; f; g; unset -f f ); f; g 2>/dev/null || echo no-g
+### subshell_undo_flags
+x=1; ( export x; readonly x; $SH_T -c 'echo "child sees ${x-none}"' ); x=2; echo "x=$x"; $SH_T -c 'echo "now ${x-unexported}"'
+### subshell_undo_path
+( PATH=/nowhere; command -v cat >/dev/null || echo "no cat inside" ); command -v cat >/dev/null && echo "cat outside"
+### cmdsub_undo_loop
+i=0; x=$(while [ $i -lt 50 ]; do i=$((i+1)); v=$i; done; echo $v); echo "x=$x i=$i v=${v-unset}"

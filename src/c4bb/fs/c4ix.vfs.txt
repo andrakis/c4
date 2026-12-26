@@ -39,6 +39,18 @@ BUSYBOX = addgroup adduser cat chgrp chmod chown chpasswd cp cryptpw delgroup de
 # C4IX's own. ash is /bin/ash too, and /bin/ksh, where autoconf looks for
 # a POSIX shell: /bin/sh stays C4IX's
 BUSYBOX_MMU = ar ash awk basename cmp comm cut diff dirname egrep env expr fgrep find install mktemp od printf rmdir sed sleep sort tee tr uniq xargs
+# ... and on the default PATH (plan-shell D11), in /usr/bin, after /bin:
+# the names C4IX has no program of its own for, so a script finds grep,
+# sed, sort and sleep without naming Busybox's folders, and /bin's names
+# stay C4IX's. USR_BIN are the NOMMU build's (/bin/busybox), which runs
+# with the MMU or without; USR_BIN_MMU what only busybox-mmu has. Those
+# run without the MMU too, all but what forks -- none of these do; ash
+# and install, the MMU ones in /bin already, are not here again. Not
+# here: the servers (ftpd, tcpsvd, udpsvd: ftpserver picks the build)
+# and hush. The shell's rm, mv and printf are its own builtins; these
+# are for what a program runs (xargs rm, find -exec)
+USR_BIN = chgrp chown cryptpw flock ftpget ftpput grep head mv pgrep pidof pkill readlink realpath rm stat tail telnet wget
+USR_BIN_MMU = ar awk basename cmp comm cut diff dirname egrep env expr fgrep find mktemp od printf rmdir sed sleep sort tee tr uniq xargs
 # Unpacked over / after everything above, by c4ix-persist (which then
 # lays the last session's saved changes over it): in the background
 # at the console's boot (vfsload prints the task; "wait ID" blocks on it),
@@ -170,6 +182,13 @@ DEV_ARCHIVES = c4ix-root.tgz c4ix-dev.tar
 		# c4m.c and load-c4r.c, so cd /usr; c4m load-c4r.c -- c4ke.c4r
 		# works here as it does on the host
 		c4ke.c4r: ilink(/usr/lib/c4ke.c4r)
+		# Busybox's tools C4IX has none of its own for, on the default
+		# PATH after /bin (USR_BIN and USR_BIN_MMU, above)
+		bin/:
+			each($USR_BIN):
+				$1: ilink(/bin/busybox)
+			each($USR_BIN_MMU):
+				$1: ilink(/bin/busybox-mmu)
 		# Busybox's applets by name: PATH=/usr/busybox/bin:$PATH puts
 		# them first (BUSYBOX, above)
 		busybox/:

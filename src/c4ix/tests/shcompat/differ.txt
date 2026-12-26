@@ -10,6 +10,7 @@ status_signal        ash on C4IX has no kill
 trap_int_kill        ash on C4IX has no kill
 trap_term            ash on C4IX has no kill
 trap_ignore          ash on C4IX has no kill
+wait_not_child       a task not the shell's child is waited for, and said, as C4IX's sh always did (init's unpacker: wait 4)
 ulimit_builtin       ash's ulimit has no -n here
 set_o_posix          (set -o posix) is taken, as bash; ash has no posix option
 run_lines            --run LINE is C4IX sh's (init's lines); ash has none
@@ -25,3 +26,6 @@ arith_bases          BASE#N (2#101) as bash and ksh have it; ash on C4IX refuses
 pe_replace           ${x/#P/R} and ${x/%P/R} as bash; ash on C4IX leaves the value as it is
 here_string          <<< WORD, as bash and ksh have it; ash on C4IX has none
 pe_replace_empty     ${x//} is x, as bash; ash on C4IX drops the closing ]
+stdin_read_after_compound  sh reads a script on fd 0 a line at a time, so its read gets the next line (ash reads ahead: its read gets the end)
+stdin_read_after_function  as stdin_read_after_compound: a function, an empty while, a subshell
+stdin_read_after_heredoc_in_if  as stdin_read_after_compound: a here-document with fi and done in it, inside an if

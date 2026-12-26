@@ -4,10 +4,6 @@ ash-alias/alias  < quux > bar
 ash-alias/alias_brace  < Ok > ./alias_brace.tests: line 5: syntax error: unexpected end of file 
 ash-alias/alias_case  < Ok > ./alias_case.tests: line 5: syntax error: unexpected end of file 
 ash-arith/arith-bash1  < 1 < 0 
-ash-arith/arith-precedence1  < 4:4 < 4:4 
-ash-arith/arith-ternary-comma  < 42:42 > ./arith-ternary-comma.tests: line 3: arithmetic syntax error: a number or a name
-ash-arith/arith-ternary-preincr  < 42:42 > ./arith-ternary-preincr.tests: line 3: arithmetic syntax error: a number or a na
-ash-arith/arith-ternary2  < 6:6 < a=b=+err+ 
 ash-getopts/getopt_simple  > Illegal option -c 
 ash-glob/glob2  < Z\*    : Z\* > Z\*    : Z\f 
 ash-glob/glob_altvalue1  < 3q: glob_altvalue1.t* > 3q: glob_altvalue1.tests 
@@ -30,8 +26,6 @@ ash-parsing/groups_and_keywords2  < ./groups_and_keywords2.tests: eval: line 2: 
 ash-parsing/nodone1  < ./nodone1.tests: line 2: syntax error: unexpected end of file (expecting "done") > ./nod
 ash-parsing/starquoted2  < Would not be printed by bash < Would not be printed by bash 
 ash-quoting/bkslash_in_varexp  < Nothing: < Nothing: 
-ash-quoting/dollar_altvalue1  < |b| < |c| 
-ash-quoting/dollar_altvalue2  < || > | | 
 ash-quoting/dollar_altvalue9  < |a| < |x y| 
 ash-quoting/dollar_repl_bash1  < |y zx| < |y zx| 
 ash-quoting/dollar_squote_bash2  < strstrstrstrstrstrstrstrstrstrstrstrstrstrstrstrstr < strstrstrstrstrstrstrstrstrstrstrs
@@ -45,23 +39,16 @@ ash-redir/redir_expand  < Ok4 < Now with variable refs
 ash-redir/redir_to_bad_fd  < ./redir_to_bad_fd.tests: line 2: 10: Bad file descriptor > ./redir_to_bad_fd.tests: line
 ash-redir/redir_to_bad_fd3  < ./redir_to_bad_fd3.tests: line 2: dup2(3,1): Bad file descriptor > LOST 
 ash-signals/savetrap  < trap -- 'echo Exiting' EXIT < trap -- 'echo WINCH!' WINCH 
-ash-vars/param_expand_alt  < SHELL: line 0: syntax error: bad substitution < SHELL: line 0: syntax error: bad substit
 ash-vars/param_expand_alt2  < Unquoted: H H < Quoted: H 
 ash-vars/param_expand_assign  < SHELL: line 0: syntax error: bad substitution < SHELL: line 0: syntax error: bad substit
 ash-vars/param_expand_bash_substring  < SHELL: line 0: syntax error: bad substitution < SHELL: line 0: syntax error: bad substit
-ash-vars/param_expand_default  < SHELL: line 0: syntax error: bad substitution > SHELL: line 1: syntax error: bad substit
-ash-vars/param_expand_indicate_error  < SHELL: line 0: syntax error: bad substitution > SHELL: line 1: syntax error: bad substit
 ash-vars/readonly0  < Ok:0 > export: -n: not a name 
 ash-vars/readonly1  < Fail:2 
 ash-vars/unset  < ./unset.tests: unset: line 3: -: bad variable name < 2 
 ash-vars/var-expand-tilde-in-parameter-expansion  < :/root > /root:~root 
-ash-vars/var3  < 1 >  
-ash-vars/var6  < SHELL: line 0: syntax error: bad substitution < SHELL: line 0: syntax error: bad substit
-ash-vars/var_bash1b  < -8:    | < -9:    | 
 ash-vars/var_bash3  < 3 a041#c > 3 a\041#c 
 ash-vars/var_bash5  < 4 a\ < 5 a\d 
 ash-vars/var_bash6  < a*z    : a*z < z      : z 
-ash-vars/var_bash_pattern_starting_with_slash  < -dev-ram < /dev-am 
 ash-vars/var_bash_repl_empty_var  <  > w 
 ash-vars/var_serial  < Assignments and a command: c=a > Assignments and a command: c=b 
 ash-vars/var_unbackslash1  < Ok < Ok 

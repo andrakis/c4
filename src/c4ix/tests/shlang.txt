@@ -47,7 +47,7 @@ in inner
 out outer
 in fr arg
 uf
-shlang.sh: line 74: uf: not found
+src/c4ix/tests/shlang.sh: line 74: uf: not found
 == $(...) and backquotes
 [hi there]
 [back quoted]

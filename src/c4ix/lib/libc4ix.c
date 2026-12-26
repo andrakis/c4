@@ -179,6 +179,7 @@ int vfork() { return __c4_opcode(0, 0, 0, SYS_VFORK); }
 // (libc's fork), which has a copy of all its memory; the parent gets the
 // child's id, or -errno (sched_fork)
 int ufork() { return __c4_opcode(0, 0, 0, SYS_FORK); }
+int usigign(int sig, int how) { return __c4ix_syscall(SYS_SIGIGN, sig, how, 0); }
 int uexecve(char *p, char **v, char **e) { return __c4ix_syscall(SYS_EXECVE, (int)p, (int)v, (int)e); }
 int uwaitpid(int pid, int *st, int o)  { return __c4ix_syscall(SYS_WAITPID, pid, (int)st, o); }
 int ulseek(int fd, int off, int whence) { return __c4ix_syscall(SYS_LSEEK, fd, off, whence); }

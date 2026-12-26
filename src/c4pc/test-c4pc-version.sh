@@ -6,8 +6,8 @@
 # c4pc-host --version and c4pc-host64w --version say version.h's; c4pc.elf,
 # c4pc64.elf and c4pcw64.elf say it in their first line on COM1, with their
 # word and build, and ", hypervisor" with --hv. C4IX's boot names the
-# program that is the machine (WHOST): "host: c4m (c4pc-host 1.0.0)" on
-# c4pc-host, "(c4pc 1.0.0)" on c4pc.elf, "(libjs)" on libjs and on c4pc
+# program that is the machine (WHOST): "host: c4m (c4pc-host 1.1.0)" on
+# c4pc-host, "(c4pc 1.1.0)" on c4pc.elf, "(libjs)" on libjs and on c4pc
 # --as-libjs; /proc/version's last line and /proc/cpuinfo's model name too.
 #   NO_QEMU=1   only c4pc-host and libjs
 set -u

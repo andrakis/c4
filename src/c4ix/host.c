@@ -64,8 +64,8 @@ static int host_putdec(char *b, int n, int v) {
     return n;
 }
 
-// The program's name, and its version where it gives one: "c4pc 1.0.0",
-// "c4pc-host 1.0.0", "libjs". A host from before WHOST that is libjs's or
+// The program's name, and its version where it gives one: "c4pc 1.1.0",
+// "c4pc-host 1.1.0", "libjs". A host from before WHOST that is libjs's or
 // c4pc's kind (C4IX_I_C4MJS) is "libjs", as the kernel said of both
 // before; 0 under native c4m.
 char *host_program() {

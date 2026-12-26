@@ -9,20 +9,23 @@
  * carry both (tools/mkpkg.py: kernel-version, machine-version).
  *
  * It is said in c4pc's first line on a PC, on the screen and COM1
- * ("c4pc: version 1.0.0 (64-bit, hypervisor)"), by c4pc-host --version, and to the
+ * ("c4pc: version 1.1.0 (64-bit, hypervisor)"), by c4pc-host --version, and to the
  * machine in the world window's WHOST (dev.c world_rd), where C4IX reads
- * it: its boot's "host: c4m (c4pc 1.0.0), ..." line, /proc/cpuinfo's model
+ * it: its boot's "host: c4m (c4pc 1.1.0), ..." line, /proc/cpuinfo's model
  * name and /proc/version's host line.
  *
  * C4PC_COMMIT, the git commit it was built from, is added to that first
  * line only by a build that asks for it (make C4PC_COMMIT=...: Makefile,
  * "c4pc's version"); by default it is not, so that the same sources make
- * the same bytes whichever commit they are at. */
+ * the same bytes whichever commit they are at.
+ *
+ * 1.1.0 is the first (2026-12-26), the number C4IX had then: the two are
+ * kept apart from here on. */
 #ifndef C4PC_VERSION_H
 #define C4PC_VERSION_H
 
 #define C4PC_VERSION_MAJOR 1
-#define C4PC_VERSION_MINOR 0
+#define C4PC_VERSION_MINOR 1
 #define C4PC_VERSION_PATCH 0
 #define C4PC_VERSION_S2(x) #x
 #define C4PC_VERSION_S(x) C4PC_VERSION_S2(x)

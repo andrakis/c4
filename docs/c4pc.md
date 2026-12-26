@@ -964,7 +964,8 @@ docs/c4ix-install.md has the layout and how GRUB is set up.
 
 c4pc has a version of its own, apart from C4IX's (`C4IX_VERSION`, 1.1.0 in
 src/c4ix/c4ix.h): MAJOR.MINOR.PATCH in `src/c4pc/version.h`, kept by hand
-there and nowhere else. It is bumped in the commit that changes a c4pc
+there and nowhere else, starting at 1.1.0 (2026-12-26), the number C4IX
+had then; from there the two move apart. It is bumped in the commit that changes a c4pc
 that is published (the kernel packages' /boot, the ISO): PATCH for a fix,
 MINOR when what a machine can see or use grows (a device, a window's
 register, a hypervisor command), MAJOR when something a C4IX or a guest
@@ -973,24 +974,24 @@ relied on goes or changes.
 Where it is said:
 
 - **c4pc's first line**, on the screen and COM1, before anything else:
-  `c4pc: version 1.0.0 (32-bit)` from c4pc.elf, `c4pc: version 1.0.0
+  `c4pc: version 1.1.0 (32-bit)` from c4pc.elf, `c4pc: version 1.1.0
   (32-bit, x86-64)` from c4pc64.elf (the 32-bit machine built for long
-  mode), `c4pc: version 1.0.0 (64-bit)` from c4pcw64.elf, with
+  mode), `c4pc: version 1.1.0 (64-bit)` from c4pcw64.elf, with
   `, hypervisor` after the word when the command line has `--hv`. It
   starts `c4pc: ` as c4pc's other lines do, which the tests take out of a
   serial log before they hold it to libjs's console. The line that said
   what it was before (`c4pc: the c4 machine on a PC`) follows it, as it
   was.
-- **`c4pc-host --version`**: `c4pc-host 1.0.0 (32-bit)`, or `(64-bit)`
+- **`c4pc-host --version`**: `c4pc-host 1.1.0 (32-bit)`, or `(64-bit)`
   from c4pc-host64w.
 - **To the machine**, in the world window's `WHOST` (0x5B0,
   [c4ix-tls.md](c4ix-tls.md), "The world window"): the program that is
   the machine, its kind in bits 24-31 (1 libjs, 2 c4pc on a PC, 3
   c4pc-host) and its version a byte each below. C4IX names it (host.c
-  `host_program`) in its boot's host line, `host: c4m (c4pc 1.0.0), 64-bit
+  `host_program`) in its boot's host line, `host: c4m (c4pc 1.1.0), 64-bit
   words, ...`, where it said `(libjs)` for both before; in
   /proc/cpuinfo's `model name`; and in /proc/version's last line, `host
-  c4pc 1.0.0`. libjs says `libjs` with no version; under native c4m, and
+  c4pc 1.1.0`. libjs says `libjs` with no version; under native c4m, and
   `c4pc-host --c4m`, there is no world window and the line says `host:
   c4m` alone, as before. A kernel before WHOST on a c4pc says `(libjs)`
   still, and a c4pc before it reads 0 there, which C4IX takes as libjs.
@@ -1009,7 +1010,7 @@ Where it is said:
 
     make C4PC_COMMIT=$(git rev-parse --short=8 HEAD) c4pc.elf c4pc64.elf c4pcw64.elf
 
-gives `c4pc: version 1.0.0 (64-bit) 1a2b3c4d`. By default there is none, so that
+gives `c4pc: version 1.1.0 (64-bit) 1a2b3c4d`. By default there is none, so that
 the same sources make the same bytes at whatever commit they are: with a
 commit in every build, every commit would change c4pc.elf, and with it
 the ISO, the images that carry /boot and the kernel packages, even where

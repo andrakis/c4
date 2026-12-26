@@ -196,7 +196,7 @@ static void vfs_proc(struct vnode *vn) {
         return;
     }
     // /proc/version: what this kernel is. First a line as Linux's says it,
-    // "C4IX version 1.0.0 (64-bit, 302 calls)", then "name value" a line:
+    // "C4IX version 1.1.0 (64-bit, 302 calls)", then "name value" a line:
     // C4IX, its release (1, as since 2026-12-17, which setup, the desktop's
     // installer, c4exporter and the tests read), its word size, its image's
     // size and id (vfs_imgsum), its version (C4IX_VERSION: libc's uname -r)
@@ -221,7 +221,7 @@ static void vfs_proc(struct vnode *vn) {
         n = vfs_puts(vn->data, n, "\ncalls ");
         n = n + vfs_dec(vn->data + n, SYS_TOP);
         // the program that is the machine, and its version where it says
-        // one (host.c host_program): "host c4pc 1.0.0"; none on native c4m
+        // one (host.c host_program): "host c4pc 1.1.0"; none on native c4m
         if (host_program()) {
             n = vfs_puts(vn->data, n, "\nhost ");
             n = vfs_puts(vn->data, n, host_program());

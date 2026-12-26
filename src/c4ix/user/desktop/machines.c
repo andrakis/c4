@@ -66,7 +66,7 @@
 enum { R_A0 = 0x564, R_A1 = 0x568, R_A2 = 0x56c, R_A3 = 0x570, R_CMD = 0x574, R_RES = 0x578, R_COUNT = 0x57c };
 enum { C_START = 5, C_STOP = 6, C_ATTACH = 7, C_STATE = 9, C_INFO = 10, C_DELETE = 11, C_ATTACHED = 13, C_THUMB = 16, C_LOG = 17,
        C_PAUSE = 18, C_RESUME = 19, C_HOST = 21, C_NETINFO = 28, C_INPUT = 33, C_VIEW = 34, C_VIEWREQ = 35,
-       C_BOOTDEV = 36 };
+       C_BOOTDEV = 36, C_SPARSE = 39 };
 enum { S_FREE = 0, S_MADE = 1, S_RUN = 2, S_HALT = 3, S_PAUSE = 4, S_NONE = 9 };
 // the toolbar: Create VM, then seven buttons 74 wide, 78 apart, to the right
 enum { N_TB = 7, TB = 78, TBW = 74 };
@@ -123,6 +123,7 @@ struct machines {
     int ccaret[N_CF], cfocus;
     struct ui_drop csys, ccpus, cnet;
     int cauto, cmb_said;                 // Start at boot; the memory typed (not the system's)
+    int cdisk_said;                      // the disk's size typed (not the system's default: cdisk_default)
     int dk, dn; char duse[64];           // Status's disk use: whose, its age in draws, what it says
     int csparse;                         // its disk image sparse (vm create's default; off: --full)
     // the look (View): 0 Proxmox's tree and tabs, 1 VMware's library and machine;
@@ -1040,6 +1041,7 @@ static void form_apply(struct machines *t) {
 enum { CF_NET = 8, CF_SPARSE = 9, N_CROWS = 10, CF_W = 120, CF_X = 230 };
 static int cf_order[N_CROWS] = { CF_NAME, CF_SYS, CF_ISO, CF_MB, CF_CPUS, CF_DISK, CF_SPARSE, CF_SWAP, CF_NET, CF_AUTO };
 static int csys_or1k(struct machines *t);
+static int cdisk_default(struct machines *t);
 // row F shown: the ISO file's for an ISO
 static int cf_shown(struct machines *t, int f) {
     if (f == CF_ISO) return t->csys.sel == sysv_iso;
@@ -1066,12 +1068,12 @@ static int name_taken(struct machines *t, char *s) {
 static void create_open(struct machines *t) {
     int i;
     sys_pick();
-    t->create = 1; t->cfocus = CF_NAME; t->cauto = 0; t->cmb_said = 0; t->csparse = 1;
+    t->create = 1; t->cfocus = CF_NAME; t->cauto = 0; t->cmb_said = 0; t->cdisk_said = 0; t->csparse = 1;
     i = 0; while (i < N_CF) { cv(t, i)[0] = 0; t->ccaret[i] = 0; ++i; }
     drop_of(&t->csys, "", sysv_items, sysv_n); t->csys.sel = 0;
     drop_of(&t->ccpus, "1", cpu_items, 4);
     drop_of(&t->cnet, "nat", net_items, net_list("nat"));
-    ui_cpy(cv(t, CF_MB), "256"); ui_cpy(cv(t, CF_DISK), "0"); ui_cpy(cv(t, CF_SWAP), "0");
+    ui_cpy(cv(t, CF_MB), "256"); ui_num(cv(t, CF_DISK), cdisk_default(t)); ui_cpy(cv(t, CF_SWAP), "0");
     i = 0; while (i < N_CF) { t->ccaret[i] = ui_len(cv(t, i)); ++i; }
 }
 static int cfield_ok(struct machines *t, int f) {
@@ -2680,14 +2682,24 @@ static int form_mouse(struct win *w, struct machines *t, int ev, int x, int y, i
 }
 // Create VM's System: Linux on OpenRISC 1000, whose disk is its /home
 static int csys_or1k(struct machines *t) { return !ustrcmp(sysv_names[t->csys.sel], "linux-openrisc1000"); }
-// Create VM's System chosen: its memory, unless one was typed. Its network
-// stays as chosen (nat at first, Linux on OpenRISC too). Linux on
-// OpenRISC's disk is its /home (plan B, B7): 128 MB filled in, and 0 again
-// for another system if that was left
+// Create VM's disk for its System, as vm create's when not told: C4IX's
+// (its desktop, its text console, an ISO) 2048 MB where the hypervisor
+// holds a sparse disk's writes (C_SPARSE: VM 0, which has no map of its
+// own, gets -2; libjs's and an older c4pc's know no C_SPARSE), so it costs
+// nothing until written; else 0, none. Linux on OpenRISC's is its /home
+// (plan B, B7): 128 MB
+static int cdisk_default(struct machines *t) {
+    char *s;
+    if (csys_or1k(t)) return 128;
+    s = sysv_names[t->csys.sel];
+    if (ustrcmp(s, "c4ix") && ustrcmp(s, "c4ix-text") && ustrcmp(s, "iso")) return 0;
+    return hv(C_SPARSE, 0, 0, 0, 0) == 0 - 2 ? 2048 : 0;
+}
+// Create VM's System chosen: its memory and its disk, unless one was typed.
+// Its network stays as chosen (nat at first, Linux on OpenRISC too)
 static void csys_chosen(struct machines *t) {
     if (!t->cmb_said) { ui_num(cv(t, CF_MB), sysv_mb[t->csys.sel]); t->ccaret[CF_MB] = ui_len(cv(t, CF_MB)); }
-    if (csys_or1k(t) && !ustrcmp(cv(t, CF_DISK), "0")) ui_cpy(cv(t, CF_DISK), "128");
-    else if (!csys_or1k(t) && !ustrcmp(cv(t, CF_DISK), "128")) ui_cpy(cv(t, CF_DISK), "0");
+    if (!t->cdisk_said) ui_num(cv(t, CF_DISK), cdisk_default(t));
     t->ccaret[CF_DISK] = ui_len(cv(t, CF_DISK));
 }
 // Create VM's mouse
@@ -2845,7 +2857,10 @@ void machines_key(struct win *w, int code, int ch, int mods) {
             while (1) { f = (f + 1) % N_CF; if (f == CF_NAME || f == CF_MB || f == CF_DISK || f == CF_SWAP || (f == CF_ISO && t->csys.sel == sysv_iso)) break; }
             t->cfocus = f;
         } else if (t->cfocus == CF_MB || t->cfocus == CF_DISK || t->cfocus == CF_SWAP) {
-            if (ui_numfield_key(cv(t, t->cfocus), 9, t->ccaret + t->cfocus, code, ch, mods) && t->cfocus == CF_MB) t->cmb_said = 1;
+            if (ui_numfield_key(cv(t, t->cfocus), 9, t->ccaret + t->cfocus, code, ch, mods)) {
+                if (t->cfocus == CF_MB) t->cmb_said = 1;
+                if (t->cfocus == CF_DISK) t->cdisk_said = 1;
+            }
         } else if (t->cfocus >= 0) ui_field_key(cv(t, t->cfocus), 127, t->ccaret + t->cfocus, code, ch, mods);
         mark_win_dirty(w);
         return;

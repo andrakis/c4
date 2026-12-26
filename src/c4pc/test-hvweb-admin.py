@@ -110,6 +110,10 @@ check(s == 200 and "api/vm" in b, "/admin.js, built in (%d)" % s)
 if mode == "host":
     s, st, out = vm("create", "x", "64", "0", "c4ix-text", "cpus=2", "net=10.3.0.0/24")
     check(s == 200 and st not in (None, 400), "vm create x 64 0 c4ix-text cpus=2 net=10.3.0.0/24: the page may (status %s)" % st)
+    # DISK_MB left out (the form's Disk empty): vm create's default disk
+    s, st, out = vm("create", "x", "64", "c4ix-text")
+    check(s == 200 and st not in (None, 400), "vm create x 64 c4ix-text, no DISK_MB: the page may (status %s)" % st)
+    s, st, out = vm("create", "x"); check(s == 400, "vm create x, no MB: 400 (%d)" % s)
     s, st, out = vm("list")
     check(s == 200 and st not in (None, 0), "no vm here: vm list's job runs and fails, and says so (status %s)" % st)
     s, h, b = req("GET", "/api/host", cookie=ck)

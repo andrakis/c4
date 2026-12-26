@@ -256,8 +256,14 @@ are the plan.
 
 ## The systems, and installing the hypervisor
 
-`vm create NAME MB DISK_MB [SYSTEM]` makes a machine of one of four
-systems, their kernels and boot archives in /vm/images. A NAME a machine
+`vm create NAME MB [DISK_MB] [SYSTEM]` makes a machine of one of four
+systems, their kernels and boot archives in /vm/images. MB 0 is the
+system's memory (below). DISK_MB is its disk image's size, 0 for none;
+left out, a C4IX machine (its desktop, its text console, an ISO) gets
+2048 MB, sparse (Sparse images, below: it costs VM 0's disk only what
+its guest writes), and C4KE and C4DOS none. Where the hypervisor holds
+no sparse disk's writes (an older c4pc, and libjs's in the browser)
+the default is none, as it was. A NAME a machine
 has already is refused ("there is a machine NAME already"), and so is
 one another `vm create` is making at the same moment: /vm/NAME is made
 first, by the kernel's mkdir, which fails on one that is there, so of two
@@ -379,6 +385,7 @@ e2fsck clean.
 vm create dos 0 0 c4dos   # /vm/dos: C4DOS (the systems copied to /vm/images from the CD, once)
 vm up dos                 # made and started; vm lists the machines
 vm create one 256 1024    # /vm/one: C4IX's desktop, and disk0.img of 1 GB
+                          # (vm create one 256: 2048 MB, sparse; 256 0: no disk)
 vm up one
 vm attach one             # its screen: Install C4IX onto its hd0, then shut it down
                           # (Ctrl+Alt+Home: back to VM 0's)
@@ -404,8 +411,13 @@ sparse: its size set and no block written (SYS_FTRUNC64), so a 200 GB
 machine costs VM 0's disk what its guest has written. It may be as long
 as a file on VM 0's disk can be: 4 TB with 4 KB blocks (mkfs's from 512
 MB), 16 GB with 1 KB blocks (smaller disks); past that `vm create` says
-so. `--full` (Machines: Sparse image unticked) writes it whole as before;
-swap images are always whole. A Linux on OpenRISC's /home is sparse too
+so. `--full` (Machines: Sparse image unticked) writes it whole as before,
+and is as long as a file on VM 0's disk can be with its blocks (16448 MB
+at 1 KB blocks; at 4 KB, what VM 0's disk has room for: past that, the
+zeros stop with "the disk is full" and the machine is not made); on a
+kernel without 64-bit file positions, 2047 MB at most. With no DISK_MB a
+C4IX machine's image is 2048 MB, sparse (`--full` with no DISK_MB: 2048
+MB written whole); swap images are always whole. A Linux on OpenRISC's /home is sparse too
 (plan or1k-sparse, 2026-12-26), and is paused for as a C4IX machine is.
 
 - A guest's write into a 64 KB piece of its image that VM 0's file has no
@@ -440,7 +452,8 @@ swap images are always whole. A Linux on OpenRISC's /home is sparse too
   in the browser's).
 - test-c4pc-sparse, on VM 0 disks of 512 and 448 MB: filled, paused,
   stopped, started, VM 0 shut down with the guest writing, read back and
-  checked by e2fsck. tools/vbox-big's t6.ps1: 200 GB on an 8 GB VM 0 in
+  checked by e2fsck; vm create with no DISK_MB (2048 MB, sparse) and with
+  0 (none). tools/vbox-big's t6.ps1: 200 GB on an 8 GB VM 0 in
   VirtualBox. Not yet: giving space back (TRIM) or compacting an image.
 
 **Names** (2026-12-07). A C4IX guest takes its machine's name as its
@@ -667,7 +680,9 @@ and disk images (`vm delete NAME`, which asks too, or -y; `vm pause ID`,
 `vm resume ID`). **Create VM** is one form: a name, the system (a
 dropdown: C4IX's desktop or text console, C4KE, C4DOS, C4IX with an ISO
 file as its CD), the memory, the CPUs, a disk image's and a swap image's
-size, the network (nat or lan, each said what it is beside the list, or
+size (the disk 2048 MB and sparse for C4IX where the hypervisor holds
+a sparse disk's writes, as vm create's default, else 0; 128 MB for Linux
+on OpenRISC's /home), the network (nat or lan, each said what it is beside the list, or
 another of Networks'), start at boot -- each field with what it takes
 beside it, and under the buttons how to install C4IX on the machine's
 disk once it is made (install in it, then Options, Boots from: its
@@ -743,7 +758,9 @@ a cap on each machine's; the switch and the way out.
   synchronous request as blk.js's commands are.
 - **Caps**: an image (a disk or a swap) is 512 MB at most (HOST's
   `diskcap`, which `vm mkdisk`, `vm create` and `vm mkswap` read first,
-  and DISK and SWAP refuse past); the machines' memory is 3 GB in all
+  and DISK and SWAP refuse past), and with no C_SPARSE here an image is
+  written whole, so `vm create` with no DISK_MB (and Machines' Create
+  VM) makes no disk; the machines' memory is 3 GB in all
   (`?hvmem=`). When the browser's storage refuses a write the guest sees a
   disk error and the page says the disk is full; the page asks the browser
   to keep its storage (`navigator.storage.persist`). `?pcdisk=erase`

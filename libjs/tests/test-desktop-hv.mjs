@@ -162,6 +162,9 @@ check(one(/^letters, digits, - and _/) && !has(/there is a machine of that name 
 // a disk of 16 MB, for Status's line of what it takes of VM 0's disk
 const diskF = () => { const h = one(/^0 to 1048575 MB \(1 TB\)/) || one(/^0 to \d+ MB/); return h && frame.filter(t => /^\d+$/.test(t.s.trimEnd()) && Math.abs(t.y - h.y) < 6 && t.x < h.x).pop(); };
 const d0 = diskF();
+// libjs's hypervisor holds no sparse disk's writes (no C_SPARSE): no disk
+// unless one is asked for (c4pc's starts at 2048 MB, sparse)
+check(d0 && d0.s.trimEnd() === '0', 'the Hard disk field starts at 0 here (no sparse disks in the browser)', JSON.stringify(d0));
 check(d0 && (click(d0.x + 2, d0.y + 5), ev({ kind: 'keydown', code: 35, char: 0, mods: 0 }), ev({ kind: 'keydown', code: 8, char: 127, mods: 0 }),
   type('16'), settle(), diskF() && diskF().s.trimEnd() === '16'), 'the Hard disk field: 16 typed', JSON.stringify(diskF()));
 clickText('Create');

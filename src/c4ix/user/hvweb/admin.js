@@ -73,7 +73,8 @@
   };
   $('#cform').onsubmit = function (e) {
     e.preventDefault();
-    var f = e.target, a = ['create', f.name.value, f.mb.value, f.disk.value, f.sys.value];
+    // Disk left empty: vm create's own default (C4IX's: 2048 MB, sparse)
+    var f = e.target, a = ['create', f.name.value, f.mb.value].concat(f.disk.value === '' ? [] : [f.disk.value], [f.sys.value]);
     if (+f.cpus.value > 1) a.push('cpus=' + f.cpus.value);
     if (+f.swap.value) a.push('swap=' + f.swap.value);
     if (f.net.value && f.net.value !== 'nat') a.push('net=' + f.net.value);

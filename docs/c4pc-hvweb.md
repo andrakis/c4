@@ -179,7 +179,9 @@ The root half checks each argument again, whatever the web half sent: a
 machine's name is letters, digits, `-` and `_`; numbers are digits; a file is
 under `/vm` with no `..`; a line for send or keys is printable and has no
 newline. A network's words (nat, lan, `A.B.C.D/N`) may have a `/` but never
-`..`. create's words after NAME MB DISK_MB are a system's name (`c4ix-text`),
+`..`. create's DISK_MB may be left out (the form's Disk left empty: vm
+create's default, 2048 MB and sparse for C4IX); its words after NAME MB
+[DISK_MB] are a system's name (`c4ix-text`),
 `key=value` (`cpus=2`, `net=lab`) or an ISO under `/vm`: no other path, so a
 relative one (`etc/hvweb/password`) cannot make a file root can read a guest's
 CD. Anything else is a 400, and nothing is run. A job may run 5 minutes; four

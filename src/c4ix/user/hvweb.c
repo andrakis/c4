@@ -542,7 +542,7 @@ static int is_word(char *a) {
     for (k = 0; a[k]; k++) if (!((a[k] >= 'a' && a[k] <= 'z') || (a[k] >= 'A' && a[k] <= 'Z') || (a[k] >= '0' && a[k] <= '9') || a[k] == '-' || a[k] == '_' || a[k] == '.' || a[k] == '/' || a[k] == ',' || a[k] == '=' || a[k] == ':')) return 0;
     return k > 0 && k < 64 && a[0] != '-' && a[0] != '/' && !strstr(a, "..");
 }
-// what vm create takes after NAME MB DISK_MB: a system's name (c4ix-text),
+// what vm create takes after NAME MB [DISK_MB]: a system's name (c4ix-text),
 // key=value (cpus=2, net=lab), autostart, or an ISO under /vm. No other path:
 // a relative one (etc/hvweb/password) would be any file root can read, as a
 // guest's CD. A word with a '.' must be key=value (a file's name has one)
@@ -571,8 +571,9 @@ static int vm_ok(int n, char **a) {
     if (!strcmp(v, "rename")) return n == 3 && is_name(a[1]) && is_name(a[2]);
     if (!strcmp(v, "keys") || !strcmp(v, "send")) return n == 3 && is_name(a[1]) && is_text(a[2]);
     if (!strcmp(v, "create")) {
-        if (n < 4 || n > 10 || !is_name(a[1]) || !is_num(a[2]) || !is_num(a[3])) return 0;
-        for (k = 4; k < n; k++) if (!is_create_word(a[k]) && !is_vmfile(a[k])) return 0;
+        // NAME MB, then DISK_MB (left out: vm create's default, 2048 MB sparse) and the words
+        if (n < 3 || n > 10 || !is_name(a[1]) || !is_num(a[2])) return 0;
+        for (k = 3; k < n; k++) if (!(k == 3 && is_num(a[k])) && !is_create_word(a[k]) && !is_vmfile(a[k])) return 0;
         return 1;
     }
     if (!strcmp(v, "net")) return n == 1 || (n == 3 && is_name(a[1]) && is_word(a[2]));

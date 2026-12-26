@@ -1042,14 +1042,20 @@ static void hv_attach_(int id) {
   hv_out("c4pc: hv: the screen is vm"); outn(id); hv_out("'s"); if (id) { hv_out(" ("); hv_out(vms[id].name); hv_out(")"); }
   hv_out(id ? "; Ctrl+Alt+Home returns to Machines\n" : "\n");
 }
+/* the guest whose view in Machines holds the keys (INPUT 6), or 0: heard as
+ * an attached one is (plan-mixedword X6: a game played in the view) */
+static int keys_id;
 /* the card's next n frames (pc/aring.h): the attached guest's mix while
- * one is attached, VM 0's (s0) else. The mixes not heard are made too,
- * into nothing, so that their events are applied and their clocks kept,
- * and none piles up to be heard late */
+ * one is attached, else the one whose view holds the keys, VM 0's (s0)
+ * else. The mixes not heard are made too, into nothing, so that their
+ * events are applied and their clocks kept, and none piles up to be heard
+ * late */
 void hv_snd_fill(snd *s0, int16_t *out, u32 n, u32 ahead) {
   static int16_t junk[2 * 1024];
   snd *heard = s0;
+  int k = keys_id;
   if (attached && vms[attached].state == S_RUN && vms[attached].m && vms[attached].m->snd) heard = vms[attached].m->snd;
+  else if (k > 0 && k < HV_MAX && vms[k].state == S_RUN && vms[k].m && vms[k].m->snd) heard = vms[k].m->snd;
   for (int id = 0; id < HV_MAX; id++) {
     snd *s = id ? (vms[id].state == S_RUN && vms[id].m ? vms[id].m->snd : 0) : s0;
     if (!s || s == heard) continue;
@@ -1999,7 +2005,7 @@ static i32 command_a(machine *m, i32 c, const i32 *args) {
       else if (a[1] == 3) gui_mouse_at(gg, a[2] & 0xffff, (a[2] >> 16) & 0xffff, a[3] & 7);
       else if (a[1] == 4) gui_mouse(gg, 0, 0, a[3] & 7, a[2] > 0 ? 1 : -1);
       else if (a[1] == 5) gui_mouse(gg, (int)(int16_t)(a[2] & 0xffff) * 256, (int)(int16_t)((u32)a[2] >> 16) * 256, a[3] & 7, 0);
-      else if (a[1] == 6) { if (!a[2]) gui_let_go(gg); gui_focus(gg, a[2] != 0); }
+      else if (a[1] == 6) { if (!a[2]) gui_let_go(gg); gui_focus(gg, a[2] != 0); keys_id = a[2] ? (int)a[0] : keys_id == a[0] ? 0 : keys_id; }
       else return -1;
       g->nap_until = 0;
       wake(g->cpu);

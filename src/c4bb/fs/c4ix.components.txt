@@ -53,8 +53,8 @@ description: Busybox's tools beside C4IX's own: grep, head, tail, mv, rm,
  wget, telnet, passwd and the rest (in /usr/busybox/bin), and the FTP
  server the FTP component runs; with the MMU, ash (/bin/ash), install
  (/bin/install, as on Linux) and the tools a ./configure script runs (sed,
- awk, sort, find and the rest).
-paths: /bin/busybox /bin/busybox-mmu /usr/busybox/ /bin/ash /bin/ksh /bin/install /bin/uname /bin/addgroup /bin/adduser /bin/chpasswd /bin/delgroup /bin/deluser /bin/false /bin/groups /bin/id /bin/login /bin/true /bin/whoami
+ awk, sort, find and the rest), on PATH in /usr/bin.
+paths: /bin/busybox /bin/busybox-mmu /usr/busybox/ /usr/bin/ /bin/ash /bin/ksh /bin/install /bin/uname /bin/addgroup /bin/adduser /bin/chpasswd /bin/delgroup /bin/deluser /bin/false /bin/groups /bin/id /bin/login /bin/true /bin/whoami
 
 name: desktop
 group: desktop
@@ -219,6 +219,14 @@ description: The C compilers (c4cc, cc, c4sc, and c99: cc driven as gcc
  c4m and C4KE's kernel, with the headers and libraries to build C4IX's
  programs on C4IX.
 paths: /bin/c4cc /bin/c4rlink /bin/ld /bin/c4rdump /bin/cpp /bin/c4sp /bin/c4th /bin/c4sc /bin/cc /bin/c99 /bin/c4configure /usr/share/misc/ /bin/c4m /usr/include/ /usr/lib/ /usr/c4ke.c4r
+
+name: make
+group: development
+summary: make (pdpmake)
+description: POSIX make, with GNU make's common extensions (ifeq, :=,
+ include), as /bin/make: it builds programs from their makefiles with cc.
+port: pdpmake
+depends: devel
 
 name: src
 group: development

@@ -102,9 +102,9 @@ printf '%s\n' "uname $V" "a /mnt/a/a.sh 2 x y z" "rc 1" "bye world" "bye" "bye h
   "a /mnt/a/a.sh 2 s1 s 2" "rc 1" "bye there" \
   "e /mnt/a/e.sh e2" "a /mnt/a/a.sh 1 from-e" "e: a.sh rc 1" "bye from e" \
   "g /mnt/a/g.sh f-arg /mnt/a/f.sh y" \
-  "sh: cannot load /mnt/a/c.sh" "sh: the kernel says: /mnt/a/c.sh: its interpreter /no/such/interp is not there" "rc 126" \
-  "sh: cannot load /mnt/a/d.sh" "sh: the kernel says: /mnt/a/d.sh: scripts more than 4 deep" "rc 126" \
-  "sh: /mnt/a/h.sh: permission denied" "rc 126" > $W/want.txt
+  "/mnt/a/t2.sh: line 6: /mnt/a/c.sh: cannot run it" "sh: the kernel says: /mnt/a/c.sh: its interpreter /no/such/interp is not there" "rc 126" \
+  "/mnt/a/t2.sh: line 8: /mnt/a/d.sh: cannot run it" "sh: the kernel says: /mnt/a/d.sh: scripts more than 4 deep" "rc 126" \
+  "/mnt/a/t2.sh: line 10: /mnt/a/h.sh: Permission denied" "rc 126" > $W/want.txt
 
 run () {   # run BITS: the session, then its lines against what they must be
   local bits=$1 o=$W/out$1.txt n

@@ -22,7 +22,8 @@
 #     still, no forward into it, and `vm network` says so
 #   - the date from the network (sntp, docs/c4ix-files.md F2): an SNTP
 #     server on the host that answers 2030-01-01; sntp says it, sntp -s sets
-#     it, and sntp -b, with /etc/ntp.conf's server and "always", sets it
+#     it, sntp -p 10 sets it at once and again 10 s on, nothing once pkill
+#     has stopped it, and sntp -b, with /etc/ntp.conf's server and "always", sets it
 #     again after date -s moved it
 #   - the e1000e (82574L) and e1000-82545em cards: the lease, ping and the
 #     file, VM 0 alone
@@ -161,6 +162,10 @@ run $m "expect:c4ix-sh" "sleep:2" \
   "send:sntp -s 10.0.2.2:$NP\\n" "expect:sntp: the date set from" "send:date +%s\\n" "sleep:1" \
   "send:echo server 10.0.2.2:$NP > /etc/ntp.conf\\n" "send:echo always >> /etc/ntp.conf\\n" \
   "send:date -s @1000000000\\n" "sleep:1" "send:sntp -b\\n" "sleep:4" "send:date +%s\\n" "sleep:1" \
+  "send:date -s @1000000000\\n" "sleep:1" "send:sntp -p 10\\n" "expect:sntp: the date every 10 s" "sleep:4" "send:date +%s\\n" "sleep:1" \
+  "send:date -s @1000000000\\n" "sleep:14" "send:date +%s\\n" "sleep:1" \
+  "send:busybox pkill sntp\\n" "sleep:1" "send:date -s @1000000000\\n" "sleep:13" "send:date +%s\\n" "sleep:1" \
+  "send:sntp -s\\n" "sleep:3" \
   "send:busybox wget -q -O /get3 http://10.0.2.2:$HP/hello.txt\\n" "sleep:3" "cmd:crc32 /get3" \
   "send:mount cdrom\\n" "sleep:1" "send:mkfs hd0\\n" "sleep:2" "send:mkdir /vm\\n" "send:mount hd0 /vm\\n" "sleep:1" \
   "send:vm create b 0 0 c4ix-text\\n" "expect:vm up b starts it" \
@@ -211,6 +216,13 @@ has "$m: VM 0's fetch refuses a name the certificate has not" "certificate refus
 own "$m: VM 0's sntp: the host's SNTP server's date" "sntp: 2030-01-01 00:00:0"
 n=$(grep -acE "^18934560[0-9][0-9]$" $L); [ "$n" -ge 2 ] && ok "$m: sntp -s sets the date, and sntp -b with /etc/ntp.conf's always sets it again ($n dates)" \
   || bad "$m: sntp -s and -b: $(grep -aE "^1[0-9]{9}$" $L | tr '\n' ' ')"
+# sntp -p 10: the date at once, and again 10 s on after it was set wrong; once
+# pkill has stopped it, a wrong date stays wrong (2001-09-09, 12 s on)
+d=$(grep -aE "^1[0-9]{9}$" $L | tr '\n' ' ')
+[ "$n" -eq 4 ] && ok "$m: sntp -p 10 sets the date at once and again within its period (2030's dates: $n)" \
+  || bad "$m: sntp -p 10: 2030's dates $n, not 4 ($d)"
+grep -aqE "^10000000(1[0-9]|2[0-9])$" $L && ok "$m: ... and once stopped (busybox pkill sntp) it sets nothing more" \
+  || bad "$m: sntp -p after pkill: no 2001 date of 12 s on ($d)"
 has "b given the router" "vm1 b: net0: gateway and DNS 10.4.0.254 (the switch's router)"
 has "b pings the host through NAT: 3 replies" "vm1 b: 3 packets transmitted, 3 received, 0% packet loss"
 has "b looks up localhost" "vm1 b: Address: 127.0.0.1"

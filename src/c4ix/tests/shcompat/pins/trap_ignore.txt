@@ -1,0 +1,3 @@
+survived
+@@stderr none
+@@rc 0

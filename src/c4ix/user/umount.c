@@ -17,7 +17,7 @@
 
 enum { C4I_C4MJS = 8, C4I_MMU = 0x80000 };
 enum { DISK_EJECT = 0x190 };
-enum { BUF = 4096, NAME_MAX = 64, PATHW = 256, SYS_UMOUNT = 249 };
+enum { BUF = 4096, NAME_MAX = UNAME_BUF, PATHW = C4IX_PATH_MAX, SYS_UMOUNT = 249 };
 
 static char tab[BUF];
 static char proc[BUF];
@@ -62,7 +62,7 @@ static int rmtree(char *dir) {
     int i, r, bad, n;
     bad = 0;
     i = 0;
-    while ((r = ureaddir(dir, i, name)) >= 0) {
+    while ((r = udirent(dir, i, name)) >= 0) {
         n = ustrlen(dir);
         if (n + ustrlen(name) + 2 > PATHW) { ++bad; ++i; continue; }
         ustrcpy(sub, dir);

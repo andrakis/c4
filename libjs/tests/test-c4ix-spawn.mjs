@@ -1,9 +1,10 @@
 // test-c4ix-spawn.mjs - the shell says why a program did not start.
 //
 // spawn's three failures (include/c4ix_user.h): the program is not there
-// ("sh: cannot find"), there was not the memory for it ("sh: out of
-// memory starting", the kernel saying how much), or it is there and will
-// not load ("sh: cannot load", the kernel saying why). Without the MMU,
+// ("sh: NAME: not found", ash's words since plan-shell M6), there was not
+// the memory for it ("sh: NAME: out of memory to start it", the kernel
+// saying how much), or it is there and will not load ("sh: NAME: cannot
+// run it", the kernel saying why). Without the MMU,
 // where nothing makes room: the heap taken from outside but for a little,
 // c4rlink.c4r (370 KB) does not fit; given back, it runs.
 //
@@ -48,11 +49,11 @@ check(until(() => text().includes('c4ix@c4ix:/$')), 'C4IX boots to its shell, wi
 let t = sh('wait 4\necho @@1@@', /^@@1@@$/m);
 
 t = sh('nosuchprog\necho @@2@@', /^@@2@@$/m);
-check(/^sh: cannot find nosuchprog$/m.test(t), 'a program that is not there: "sh: cannot find nosuchprog"', t);
+check(/^sh: nosuchprog: not found$/m.test(t), 'a program that is not there: "sh: nosuchprog: not found"', t);
 
 t = sh('echo hello > /tmp/notprog.c4r\n/tmp/notprog.c4r\necho @@3@@', /^@@3@@$/m);
-check(/^sh: cannot load \/tmp\/notprog\.c4r$/m.test(t) && /^sh: the kernel says: .*not a \.c4r/m.test(t),
-  'a file that is not a program: "sh: cannot load", the kernel saying why', t);
+check(/^sh: \/tmp\/notprog\.c4r: cannot run it$/m.test(t) && /^sh: the kernel says: .*not a \.c4r/m.test(t),
+  'a file that is not a program: "sh: NAME: cannot run it", the kernel saying why', t);
 
 // all but 160 KB of the heap, held from outside: a MB at a time, then
 // 16 KB (the heap is in pieces; no one block is all that is free)
@@ -62,8 +63,8 @@ for (const step of [1 << 20, 16 << 10])
 const left = room();
 t = sh('c4rlink.c4r', /^sh: [^\n]*c4rlink[^\n]*$/m);
 for (const p of hog) h.free(p);
-check(/^sh: out of memory starting c4rlink\.c4r$/m.test(t) && /out of memory loading c4rlink\.c4r \(\d+ KB\)/.test(t) &&
-  !/cannot find|cannot load/.test(t), 'a program there is not the memory for: "sh: out of memory starting", the kernel saying how much',
+check(/^sh: c4rlink\.c4r: out of memory to start it$/m.test(t) && /out of memory loading c4rlink\.c4r \(\d+ KB\)/.test(t) &&
+  !/not found|cannot run it/.test(t), 'a program there is not the memory for: "sh: NAME: out of memory to start it", the kernel saying how much',
   `${t}\n(${left} bytes of the heap left)`);
 
 t = sh('c4rlink.c4r\necho @@4@@', /^@@4@@$/m);

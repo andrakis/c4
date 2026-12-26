@@ -51,10 +51,14 @@ static void boot_frac(char *buf, int num, int den) {
 }
 
 // The host's capability bits, by name: what the VM does (the devices
-// fitted to it have lines of their own, below)
+// fitted to it have lines of their own, below). The machine is c4m; the
+// program running it, in brackets, is the one it names (host_program:
+// c4pc, c4pc-host or libjs), none under native c4m
 static void boot_caps(int info) {
-    klog("host: c4m%s, %d-bit words%s%s%s%s%s%s%s\n",
-        (info & C4IX_I_C4MJS) ? " (libjs)" : "",
+    char *prog;
+    prog = host_program();
+    klog("host: c4m%s%s%s, %d-bit words%s%s%s%s%s%s%s\n",
+        prog ? " (" : "", prog ? prog : "", prog ? ")" : "",
         (int)sizeof(int) * 8,
         (info & C4IX_I_HRT) ? ", high-resolution timer" : "",
         (info & C4IX_I_SIG) ? ", signals" : "",

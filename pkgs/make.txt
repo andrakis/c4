@@ -1,0 +1,13 @@
+from: ports/pdpmake
+package: make
+arch: ix32 ix64
+files: *
+version: 2.0.4
+group: tools
+summary: make (pdpmake), POSIX make with GNU make's common extensions
+description: Ron Yorston's pdpmake as /bin/make, and /bin/pdpmake, the same
+ program: POSIX make (2024's too) with the extensions GNU make's makefiles
+ most use -- ifeq and ifdef, :=, include, chained inference rules -- for
+ building programs on C4IX with its cc.
+licence: Unlicense
+publish: no

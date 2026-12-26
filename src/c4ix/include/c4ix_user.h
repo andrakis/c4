@@ -30,7 +30,7 @@ enum {
     SYS_READLINK = 272, SYS_SYMLINK = 284, SYS_LSTAT = 285, SYS_REALPATH = 286, SYS_UTIME = 287,
     SYS_UMASK = 288, SYS_CHOWN = 289, SYS_FDPATH = 290, SYS_MKNOD = 291,
     SYS_CRED = 300, SYS_ACCESS = 301, SYS_MMAN = 302, SYS_FTRUNC64 = 304, SYS_FALLOC = 305, SYS_FHOLE = 306, SYS_HALTHOLD = 307,
-    SYS_FSTRIM = 308, SYS_FPUNCH = 309
+    SYS_FSTRIM = 308, SYS_FPUNCH = 309, SYS_SIGIGN = 310, SYS_READDIR2 = 312
 };
 // SYS_MMAN's operations (c4ix.h; plan-mmap.md)
 enum { MM_MAP = 0, MM_UNMAP = 1, MM_PROTECT = 2, MM_SYNC = 3, MM_ADVISE = 4 };
@@ -208,7 +208,22 @@ int  uconraw(int fd);
 // SYS_TTY), else a desktop Terminal's (uwinsize), into ARG, a struct
 // winsize: 0, or -1 for none or another request
 int  uioctl(int fd, int req, void *arg);
-int  ureaddir(char *path, int index, char *name);   // 1 dir, 0 file, -1 end
+int  ureaddir(char *path, int index, char *name);   // 1 dir, 0 file, -1 end; NAME 64 bytes, longer names not there
+// Names up to 255 bytes (plan-longnames M2; c4ix.h SYS_READDIR2): PATH's
+// entries from number INDEX packed into BUF (LEN bytes) while they fit,
+// each a kind byte (0 a file, 1 a directory, 2 a symbolic link), its name
+// and a 0: how many, 0 past the end, or -errno (-36: BUF holds not even
+// the next). udirent: ureaddir with whole names -- entry INDEX alone,
+// UREADDIR_KINDS as ureaddir takes it, its name into NAME (UNAME_BUF
+// bytes): 1 a directory, 0 a file (2 a link with UREADDIR_KINDS), -13 no
+// r on it, -1 past the end or anything else. Its numbering is ureaddir's
+// with the long names in their places.
+enum { UNAME_BUF = 256 };
+// the longest name and path, as libc's NAME_MAX and PATH_MAX (c4ix.h: a
+// path's 0 counted, a name's not), for the programs built on this header
+enum { C4IX_NAME_MAX = 255, C4IX_PATH_MAX = 1024 };
+int  ureaddir2(char *path, int index, char *buf, int len);
+int  udirent(char *path, int index, char *name);
 int  ukill(int pid, int sig);   // SIGTERM/SIGINT/SIGKILL end a task
 int  umsleep(int ms);            // sleep; other tasks run meanwhile
 int  uavail(int fd);             // bytes waiting; 0 empty (never blocks), -1 end of file
@@ -235,6 +250,11 @@ int  ustack(int bytes);           // stack size for tasks this one spawns from n
 // never by returning from the function that called vfork; the parent
 // waits until it has.
 int  vfork();
+// fork: the child a copy of all this task's memory, under the MMU only
+// (docs/c4ix-mmu.md, fork); 0 in the child, its id in the parent, or -errno
+// (-38 ENOSYS without the MMU)
+int  ufork();
+int  usigign(int sig, int how);   // SYS_SIGIGN: 1 ignore, 0 not, -1 ask; the old state, or -errno
 int  uexecve(char *path, char **argv, char **envp);   // -1 if it would not load
 int  uwaitpid(int pid, int *st, int opts);  // st[0] exit code, st[1] signal; 0 none yet with UWNOHANG
 int  ulseek(int fd, int off, int whence);  // RAM files only; the new position

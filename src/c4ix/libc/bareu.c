@@ -99,3 +99,11 @@ int isatty(int fd) {
     return 0;
 }
 int __libc_tty_in(int fd, char *buf, int n) { return n; }
+
+// system: no shell here (C4IX's libc runs /bin/sh, posix.c): system(0)
+// says there is none, and anything else fails
+int system(char *cmd) {
+    if (!cmd) return 0;
+    errno = ENOSYS;
+    return -1;
+}

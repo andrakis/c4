@@ -2159,3 +2159,26 @@ listed only Games' lines.
       mouse; test-mc starts it from there. A prompt written by a program under
       the Terminal's shell (mc's own shell's) no longer ends that program's
       hold on the keys.
+
+## Part thirty-three: the shell edits the Terminal's line, Tab too (asked for 2026-12-26)
+
+Tab completed a name at an ssh login and at the console, and not in the
+Terminal: there the line was the Terminal's own (part seven), sent down
+the pipe whole, so the shell's line editor (sh.c's `ed_*`), which starts
+only on a pty or the console, never saw a key.
+
+- [x] **The shell's editor in the Terminal.** The shell the Terminal
+      starts (`-p`, on pipes it has given a size) edits the line itself, as
+      at the console: ESC _ T e ESC \ while it reads one, ESC _ T c ESC \
+      before it runs it. The Terminal (`term.c`) sends the keys as typed
+      then, Ctrl-C among them (the editor drops the line), and takes a
+      prompt followed by ESC _ T e for the prompt. Tab completes a command
+      or a file, and the arrows, Home/End, the history (100 lines) and the
+      Ctrl keys are the editor's -- the same as over ssh. PgUp and PgDn
+      still scroll, the mouse selects, Copy and Paste are as before (a
+      pasted line ends with a newline, which the editor takes for Enter),
+      and a command started from Run or Files is typed for the editor to
+      show. Ctrl-D on an empty line ends the shell, as over ssh.
+- [x] While a program runs, the Terminal edits lines for it as before.
+- [x] test-desktop.mjs: Tab completes a file's name and a command's in the
+      Terminal, and a second Tab lists the choices.

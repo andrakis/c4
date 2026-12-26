@@ -22,7 +22,7 @@
 
 #include "c4ix_user.h"
 
-enum { BUF = 1048576, BUF_MID = 131072, BUF_SMALL = 32768, NAME_MAX = 64, PATHW = 256 };
+enum { BUF = 1048576, BUF_MID = 131072, BUF_SMALL = 32768, NAME_MAX = UNAME_BUF, PATHW = C4IX_PATH_MAX };
 
 static char *buf;
 static int bufn;
@@ -92,7 +92,7 @@ static int copy_dir(char *src, char *dst) {
     if (!isdir(dst) && umkdir(dst) < 0) { ufprintf(STDERR, "cp: cannot make %s\n", dst); return 1; }
     bad = 0;
     i = 0;
-    while (ureaddir(src, i, name) >= 0) {
+    while (udirent(src, i, name) >= 0) {
         if (join(s, src, name) < 0 || join(d, dst, name) < 0) { ++bad; ++i; continue; }
         bad = bad + copy(s, d);
         ++i;

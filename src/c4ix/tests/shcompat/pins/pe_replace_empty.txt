@@ -1,0 +1,3 @@
+[ac] [abc] []
+@@stderr none
+@@rc 0

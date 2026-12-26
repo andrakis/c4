@@ -17,6 +17,12 @@
 //   0x5AC WCAPS    r: what it has: WC_CLOCK, WC_RANDOM, and WC_STRONG
 //                     when those numbers are a cryptographic source's
 //                     (crypto.getRandomValues), as TLS needs
+//   0x5B0 WHOST    r: the program that is the machine: its kind in bits
+//                     24-31 -- 1 libjs, 2 c4pc on a PC, 3 c4pc-host
+//                     (src/c4pc/version.h) -- and its version below,
+//                     MAJOR, MINOR, PATCH a byte each; libjs's is 0, as it
+//                     has none of its own. C4IX names it (host.c
+//                     host_program): its boot's host line, /proc/cpuinfo
 //
 // Every CPU reads it in its own thread (ap.js), not through CPU 0: the
 // clock and the numbers are the host's either way.
@@ -27,7 +33,8 @@
 // wallNow and wallRandom).
 
 export const WORLD_BASE = 0x5a0, WORLD_END = 0x5c0;
-export const WALL_S = 0x5a0, WALL_MS = 0x5a4, RANDOM = 0x5a8, WCAPS = 0x5ac;
+export const WALL_S = 0x5a0, WALL_MS = 0x5a4, RANDOM = 0x5a8, WCAPS = 0x5ac, WHOST = 0x5b0;
+export const WHOST_LIBJS = 1 << 24;
 export const C4I_WORLD = 0x2000000;
 export const WC_CLOCK = 1, WC_RANDOM = 2, WC_STRONG = 4;
 
@@ -59,6 +66,7 @@ export class World {
         if (this.left === 0) { this.fill(this.pool); this.left = this.pool.length; }
         return this.pool[--this.left] | 0;
       case WCAPS: return WC_CLOCK | (this.fill ? WC_RANDOM : 0) | (this.strong ? WC_STRONG : 0);
+      case WHOST: return WHOST_LIBJS;
       default: return 0;
     }
   }

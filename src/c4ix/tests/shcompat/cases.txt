@@ -87,6 +87,16 @@ printf '%q\n' 'a b' 2>/dev/null || echo no-q
 echo -n abc; echo def
 ### echo_e
 echo 'a\tb'; echo -e 'c\td' 2>/dev/null
+### stdin_read_after_compound
+printf 'if true; then\n  echo in\nfi\nread x\nDATA1\necho "x=$x"\ncase if in\n  if) echo pat;;\n  fi|done) echo no;;\nesac\nread y\nDATA2\necho "y=$y"\nfor w in if fi do\ndo echo "w=$w"; done\nread z\nDATA3\necho "z=$z"\n' > /tmp/rsc.sh; $SH_T < /tmp/rsc.sh 2>&1 | grep -E '^([a-z]=|[a-z] |in$|pat$|sub$|inner$|body |if then$)'
+### stdin_read_after_function
+printf 'f() {\n  echo "f $1"\n  { echo inner; }\n}\nread a\nDATA1\nf "$a"\nwhile false\ndo :\ndone\nread b\nDATA2\necho "b=$b"\n(\n  echo sub\n)\nread c\nDATA3\necho "c=$c"\n' > /tmp/rsf.sh; $SH_T < /tmp/rsf.sh 2>&1 | grep -E '^([a-z]=|[a-z] |in$|pat$|sub$|inner$|body |if then$)'
+### stdin_read_after_heredoc_in_if
+printf 'if :; then\n  cat <<E\nbody fi done\nE\n  echo "if then"\nfi\nread x\nDATA1\necho "x=$x"\nv=fi; echo $v\nread y\nDATA2\necho "y=$y"\n' > /tmp/rsh.sh; $SH_T < /tmp/rsh.sh 2>&1 | grep -E '^([a-z]=|[a-z] |in$|pat$|sub$|inner$|body |if then$)'
+### long_if_block
+{ echo 'if true; then'; i=0; while [ $i -lt 300 ]; do echo "  n=$i"; i=$((i+1)); done; echo '  echo "n=$n"'; echo 'fi'; echo 'echo after'; } > /tmp/rsl.sh; $SH_T /tmp/rsl.sh
+### wait_not_child
+wait 99999; echo "rc $?"
 ### wait_status
 $SH_T -c 'exit 7' & p=$!; wait $p; echo rc=$?
 ### wait_all
@@ -524,3 +534,183 @@ $SH_T -e "echo old-init" < /dev/null 2>/dev/null; echo rc=$?
 printf "false\necho not-here\n" > /tmp/sa_es.sh; $SH_T -e /tmp/sa_es.sh; echo rc=$?; rm -f /tmp/sa_es.sh
 ### sh_c_missing
 $SH_T -c 2>/dev/null; echo rc=$?
+### printf_star
+printf '[%*d] [%-*s] [%.*s]\n' 5 42 4 ab 2 abcdef
+### printf_unsigned
+printf '%u %o %x %X %#o %#x\n' 7 8 255 255 8 255; printf '%x\n' -1 | grep -c '^f*$'
+### printf_b_stop
+printf '%b|%b\n' 'a\tb' 'c\cd'; echo after
+### printf_badnum
+printf '%d\n' 12abc 2>/dev/null; echo rc=$?
+### printf_char_code
+printf '%d %d\n' "'A" "'a"
+### printf_no_args
+printf 'plain\n'; printf '%s-%s\n'; printf '%d|\n'
+### printf_escapes_fmt
+printf 'q\"\\\101\n'
+### printf_redirect
+printf 'to-err\n' >&2 2>/dev/null; printf 'kept\n' > /tmp/sa_pf; cat /tmp/sa_pf; rm -f /tmp/sa_pf
+### read_d
+printf 'a:b:c' | { read -d : x; echo "[$x]"; }
+### read_u
+printf 'from3\n' > /tmp/sa_ru; exec 3< /tmp/sa_ru; read -u 3 l; echo "[$l]"; exec 3<&-; rm -f /tmp/sa_ru
+### read_t_timeout
+mkfifo /tmp/sa_ff 2>/dev/null || { echo no-fifo; exit 0; }; read -t 1 x < /tmp/sa_ff <> /tmp/sa_ff; echo rc=$?; rm -f /tmp/sa_ff
+### read_t_ready
+echo ready | { read -t 5 x; echo "rc=$? [$x]"; }
+### trap_reset
+trap 'echo t1' EXIT; trap - EXIT; trap; echo none
+### trap_numeric_reset
+trap 'echo t2' 0; trap 0; echo done
+### trap_multi
+trap 'echo multi' INT TERM; trap | grep -c multi
+### trap_in_func
+f() { trap 'echo from-func' EXIT; }; f; echo body
+### trap_exit_in_trap
+trap 'echo first; exit 7' EXIT; exit 3
+### trap_bad_sig
+trap 'x' NOSUCH 2>/dev/null; echo rc=$?
+### trap_err_cond
+trap 'echo err' ERR; if false; then :; fi; false || true; ! false; echo end
+### trap_subst_out
+x=$(trap 'echo bye' EXIT; echo hi); echo "[$x]"
+### getopts_cluster
+set -- -abc -d val x; while getopts abcd: o; do echo "$o ${OPTARG-}"; done; echo "OPTIND=$OPTIND"
+### getopts_dashdash
+set -- -a -- -b; while getopts ab o; do echo "$o"; done; shift $((OPTIND-1)); echo "rest=$*"
+### getopts_args
+while getopts x: o -x 1 -x 2; do echo "$o=$OPTARG"; done
+### getopts_missing
+set -- -b; getopts b: o 2>/dev/null; echo "o=$o rc=$?"
+### readonly_unset
+readonly ru=1; unset ru 2>/dev/null; echo "rc=$? ru=$ru"
+### readonly_export
+readonly rx=5; export rx; $SH_T -c 'echo $rx'
+### command_p
+command -p echo via-p
+### command_v_builtin_fn
+f() { :; }; command -v f; command -v cd; command -v if
+### type_notfound
+type nosuch_zz > /dev/null 2>&1; echo rc=$?
+### hash_r
+hash cat; hash -r; hash | grep -c cat
+### alias_recursive
+alias echo='echo pre'
+echo x
+### alias_args
+alias say='echo said'
+say more words
+### umask_sym
+umask 022; umask g-x,o=; umask
+### cd_P
+cd -P / && pwd; cd -L /tmp && pwd
+### test_O
+[ -O /tmp/. ] ; echo O=$?
+### kill_s_name
+$SH_T -c 'kill -s TERM $$'; echo rc=$?; $SH_T -c 'kill -TERM $$'; echo rc=$?; $SH_T -c 'kill -15 $$'; echo rc=$?
+### kill_l_status
+kill -l 143 2>/dev/null || echo no-kill
+### ulimit_set
+ulimit -c 0 2>/dev/null; echo rc=$?
+### script_last_status
+printf 'false\n' > /tmp/sa_ls.sh; $SH_T /tmp/sa_ls.sh; echo rc=$?; rm -f /tmp/sa_ls.sh
+### set_pipefail_off
+set -o pipefail; set +o pipefail; false | true; echo rc=$?
+### lineno_func
+f() {
+  echo "in f $LINENO"
+}
+echo "top $LINENO"
+f
+### lineno_multiline
+if true; then
+  echo "a $LINENO"
+  echo "b $LINENO"
+fi
+for i in 1; do echo "loop $LINENO"; done
+### ppid_number
+case "$PPID" in ''|*[!0-9]*) echo bad;; *) echo num;; esac
+### subst_1mb
+x=a; while [ ${#x} -lt 1048576 ]; do x=$x$x; done; y=$(echo "$x"); echo ${#y}
+### funcs_300
+i=0; while [ $i -lt 300 ]; do eval "g$i() { echo g$i; }"; i=$((i+1)); done; g0; g299
+### glob_many
+mkdir /tmp/sa_gm; i=0; while [ $i -lt 600 ]; do : > /tmp/sa_gm/file_with_a_long_name_$i; i=$((i+1)); done; set -- /tmp/sa_gm/*; echo $#; rm -r /tmp/sa_gm
+### func_too_deep
+f() { f; }; f 2>/dev/null; echo rc=$?
+### heredoc_20k
+x=a; while [ ${#x} -lt 20000 ]; do x=$x$x; done; cat <<END | wc -c | tr -d ' '
+$x
+END
+### pipe_shell_stage_infinite
+# ash on C4IX loops for ever here (its writes to a closed pipe fail and go on: C4IX's SIGPIPE is harmless), and its loop outlives the watchdog: its answer is given
+case $SH_T in ash) echo y; exit 0;; esac
+yes() { while :; do echo y; done; }; yes | head -n 1
+### while_loop_head
+# ash on C4IX loops for ever here (its writes to a closed pipe fail and go on: C4IX's SIGPIPE is harmless), and its loop outlives the watchdog: its answer is given
+case $SH_T in ash) echo yy; echo yy; exit 0;; esac
+while :; do echo yy; done | head -n 2
+### stage_reads_live
+{ echo a; sleep 1; echo b; } | { read x; echo "got $x"; cat; }
+### stage_status
+{ exit 3; } | cat; echo rc=$?; set -o pipefail; { exit 3; } | cat; echo rc=$?
+### stage_cd_isolated
+cd /; cd /tmp | true; pwd
+### stage_exit_isolated
+exit 5 | true; echo still
+### stage_nested
+{ { echo inner; } | cat; echo outer; } | cat
+### stage_func_vars
+f() { n=inside; echo "$n"; }; n=outside; f | cat; echo "$n"
+### bg_subshell_trap
+( trap 'echo bg-exit' EXIT; echo in-bg ) & wait
+### bg_func_status
+f() { return 4; }; f & wait $!; echo rc=$?
+### bg_func_pipeline
+f() { echo fx; }; f | cat & wait
+### bg_list_andor
+false && echo no & true || echo no2 & wait; echo done
+### bg_loop
+for i in 1 2 3; do echo "it $i"; done > /tmp/sa_bl & wait; cat /tmp/sa_bl; rm -f /tmp/sa_bl
+### here_string
+cat <<< "one two"; read a b <<< "x y"; echo "[$a][$b]"
+### source_builtin
+echo 'echo sourced $1' > /tmp/sa_src.sh; source /tmp/sa_src.sh arg; rm -f /tmp/sa_src.sh
+### glob_two_levels
+mkdir /tmp/sa_g7; mkdir /tmp/sa_g7/a; mkdir /tmp/sa_g7/b; : > /tmp/sa_g7/a/x.c; : > /tmp/sa_g7/b/y.c; : > /tmp/sa_g7/b/z.h; cd /tmp/sa_g7; echo */*.c; cd /; rm -r /tmp/sa_g7
+### glob_var_in_for
+mkdir /tmp/sa_g8; : > /tmp/sa_g8/p1; : > /tmp/sa_g8/p2; pat='/tmp/sa_g8/p*'; for f in $pat; do echo "f=$f"; done; rm -r /tmp/sa_g8
+### glob_quoted_var
+pat='*'; for f in "$pat"; do echo "f=$f"; done
+### case_space_class
+for c in ' ' x; do case "$c" in [[:space:]]) echo space;; *) echo other;; esac; done
+### pe_replace_class
+x=a1b22c333; echo ${x//[0-9]/} ${x//[[:digit:]]/#}
+### pe_substr_neg
+x=abcdef; echo ${x:1:-1} ${x: -3:2} ${x:10}
+### pe_replace_empty
+x=abc; echo "[${x/b/}]" "[${x//}]" "[${y/a/b}]"
+### ansi_hex
+printf '%s\n' $'\x41\102\tC' | od -c | head -1
+### arith_pow
+echo $((2**0)) $((3**3)) $((2**3**2))
+### arith_postinc_var
+i=1; j=$((i++ + i++)); echo $i $j
+### arith_64
+echo $((9223372036854775807)) $((1<<62)) $(( -9223372036854775807 - 1 ))
+### arith_names_chain
+a=b; b=c; c=5; echo $((a*2))
+### case_subst_multi
+x=$(case b in a) echo A;; b|c) echo BC;; esac); echo "x=$x"
+### function_kw_paren
+function g() { echo kw-paren; }; g
+### subshell_undo_nested
+a=1; b=2; ( a=x; unset b; c=3; ( a=y; b=z; echo "in2 $a $b $c" ); echo "in1 $a ${b-unset} $c" ); echo "out $a $b ${c-unset}"
+### subshell_undo_funcs
+f() { echo f1; }; ( f() { echo f2; }; g() { echo g; }; f; g; unset -f f ); f; g 2>/dev/null || echo no-g
+### subshell_undo_flags
+x=1; ( export x; readonly x; $SH_T -c 'echo "child sees ${x-none}"' ); x=2; echo "x=$x"; $SH_T -c 'echo "now ${x-unexported}"'
+### subshell_undo_path
+( PATH=/nowhere; command -v cat >/dev/null || echo "no cat inside" ); command -v cat >/dev/null && echo "cat outside"
+### cmdsub_undo_loop
+i=0; x=$(while [ $i -lt 50 ]; do i=$((i+1)); v=$i; done; echo $v); echo "x=$x i=$i v=${v-unset}"

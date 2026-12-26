@@ -13,9 +13,9 @@
 #   word (the script ends there);
 # - sh -c (and a script) keeps the PATH it is given;
 # - pcre2's own ./configure (autoconf 2.72, "#! /bin/sh"), run by sh with no
-#   ash named: its first lines run in sh and exec a better shell
-#   (CONFIG_SHELL, which autoconf finds: /bin/ksh), and it goes to the end,
-#   config.status making the Makefile. As c4configure would, the package
+#   ash named: it stays in sh (since plan-shell M6, 2026-12-26, sh passes
+#   autoconf's POSIX check; before, it ran itself again in /bin/ksh), and
+#   goes to the end, config.status making the Makefile. As c4configure would, the package
 #   gets C4IX's config.guess and config.sub, PATH has Busybox first and CC
 #   is c99 (SX_CFG=0: not this part; SX_CFG64=1: at 64 bits too).
 #
@@ -82,10 +82,10 @@ printf 'exec /no/such/prog\necho not-reached\n' > $S/t3.sh
   echo 'cat /tmp/o'
   echo 'echo "== end"'
 } > $W/in.txt
-printf '%s\n' "to-five" "more" "via-six" "read to-five" "sh: 8: not an open descriptor" "in-sub" "fd 0 open" \
-  "cmdsub out" "cs" "sh: 5: not an open descriptor" "sub-exec" "rc 0" "y cmdsub-exec" \
-  "sh: cannot find /no/such/prog" "rc 127" "sh: cannot load /tmp/five" "sh: the kernel says: /tmp/five is not a .c4r" "rc 126" "rc 0" "sh -c path /x:/bin" \
-  "t2 /mnt/a/t2.sh 2 one two FOO=bar" "fd six" "rc 0" "sh: exec: /no/such/prog: not found" "rc3 127" > $W/want.txt
+printf '%s\n' "to-five" "more" "via-six" "read to-five" "/mnt/a/t.sh: line 13: dup2(8,1): Bad file descriptor" "in-sub" "fd 0 open" \
+  "cmdsub out" "cs" "/mnt/a/t.sh: line 19: dup2(5,1): Bad file descriptor" "sub-exec" "rc 0" "y cmdsub-exec" \
+  "/mnt/a/t.sh: line 24: /no/such/prog: not found" "rc 127" "/mnt/a/t.sh: line 26: /tmp/five: cannot run it" "sh: the kernel says: /tmp/five is not a .c4r" "rc 126" "rc 0" "sh -c path /x:/bin" \
+  "t2 /mnt/a/t2.sh 2 one two FOO=bar" "fd six" "rc 0" "/mnt/a/t3.sh: exec: line 1: /no/such/prog: not found" "rc3 127" > $W/want.txt
 # pcre2's configure, as it comes (less its tests, documents and other builds)
 if [ $CFG = 1 ]; then
   rsync -a --exclude .git --exclude doc --exclude testdata --exclude deps --exclude maint --exclude c4 \
@@ -99,13 +99,16 @@ echo "configure rc $?"
 grep -c '^config.status: creating Makefile$' /tmp/cfg
 grep "^SHELL='" config.log | head -1
 EOF
-  printf '%s\n' "configure rc 0" "1" "SHELL='/bin/ksh'" > $W/wantcfg.txt
+  printf '%s\n' "configure rc 0" "1" "SHELL='/bin/sh'" > $W/wantcfg.txt
 fi
 mke2fs -q -t ext2 -b 1024 -d $W/src $W/disk.img 64M
 
 run () {   # run BITS CFG: the session, then its lines against what they must be
   local bits=$1 cfg=$2 o=$W/out$1.txt n
   cp $W/in.txt $W/in$bits.txt
+  # wait for a task that is no child of the shell: init's root-archive
+  # unpacker, task 4 (vfsload), as a boot's scripts and the tests wait for it
+  printf '%s\n' 'echo "== w"' 'wait 4' 'echo "wait rc $?"' 'echo "== wend"' >> $W/in$bits.txt
   if [ $cfg = 1 ]; then
     { echo 'echo "== c"'; echo 'sh /mnt/a/cfg.sh > /tmp/c 2>&1'; echo 'cat /tmp/c'; echo 'echo "== cend"'; } >> $W/in$bits.txt
   fi
@@ -127,11 +130,19 @@ run () {   # run BITS CFG: the session, then its lines against what they must be
     diff $W/want.txt $W/got$bits.txt | grep '^[<>]' | head -20
     fail=1
   fi
+  sed -n '/^== w$/,/^== wend$/p' $o | sed -e '1d' -e '$d' | grep -v -e '^[a-z0-9]*@[a-z0-9-]*:[^ ]*[$#] *$' > $W/gotw$bits.txt
+  if printf '%s\n' "[4] done (0)" "wait rc 0" | cmp -s - $W/gotw$bits.txt; then
+    echo "  ok    ($bits-bit) wait 4: init's root-archive unpacker, no child of the shell, waited for and said"
+  else
+    echo "  FAIL  ($bits-bit) wait 4 (init's unpacker): not [4] done (0), wait rc 0"
+    head -5 $W/gotw$bits.txt
+    fail=1
+  fi
   [ $cfg = 1 ] || return
   sed -n '/^== c$/,/^== cend$/p' $o | sed -e '1d' -e '$d' | grep -v -e '^[a-z0-9]*@[a-z0-9-]*:[^ ]*[$#] *$' \
     -e '^c4ix: task [0-9]* exited via EXIT opcode, status [0-9]*$' -e '^c4ix: loader: ' > $W/gotcfg$bits.txt
   if cmp -s $W/wantcfg.txt $W/gotcfg$bits.txt; then
-    echo "  ok    ($bits-bit) pcre2's ./configure run by sh: re-run in /bin/ksh, to the end"
+    echo "  ok    ($bits-bit) pcre2's ./configure run by sh: in sh, to the end"
   else
     echo "  FAIL  ($bits-bit) pcre2's ./configure run by sh (<: wanted, >: C4IX)"
     diff $W/wantcfg.txt $W/gotcfg$bits.txt | grep '^[<>]' | head -20

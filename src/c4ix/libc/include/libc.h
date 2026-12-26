@@ -43,11 +43,11 @@
 #define offsetof(T, m) ((int)&((T *)0)->m)
 #define EOF (-1)
 #define BUFSIZ 1024
-#define FILENAME_MAX 256
+#define FILENAME_MAX 1024   // PATH_MAX
 #define L_tmpnam 20         // tmpnam's names: tmp<pid>.<n>
 #define TMP_MAX 10000
-#define PATH_MAX 256
-#define NAME_MAX 63         // a file name's longest: the VFS keeps 64 bytes, its 0 too (VN_NAME_MAX)
+#define PATH_MAX 1024       // a path's longest, its 0 too: the kernel's (c4ix.h; plan-longnames M3)
+#define NAME_MAX 255        // a file name's longest, ext2's and Linux's (the kernel's VN_NAME_MAX, its 0 too)
 #define P_tmpdir "/tmp"     // where tmpnam's and mkstemp's names may go
 #define IOV_MAX 1024     // limits.h's: an iovec array's longest, as Linux's
 #define _POSIX_HOST_NAME_MAX 255
@@ -426,6 +426,12 @@ int  killpg(int pg, int sig);       // kill(-PG): PG's every task
 long sysconf(int name);
 long pathconf(char *path, int name);
 long fpathconf(int fd, int name);
+// confstr: _CS_PATH alone (glibc's number), the folders the standard
+// tools are in, "/bin:/usr/bin" (paths.h's _PATH_DEFPATH): make finds its
+// sh by it. The string's size with its 0, of which LEN bytes at most go
+// into BUF, cut and ended; 0 and EINVAL for any other name
+#define _CS_PATH              0
+size_t confstr(int name, char *buf, size_t len);
 
 // ---- processes: vfork and exec, as a machine without an MMU has them ----
 // vfork's child shares the parent's memory until it calls execve or
@@ -840,12 +846,19 @@ struct option {
 int getopt_long(int argc, char **argv, char *opts, struct option *lo, int *idx);
 
 // ---- dirent ----
+// A name whole, up to NAME_MAX (plan-longnames M2), and last, as Linux's,
+// so that scandir's copies are as long as their names. Programs built
+// before M2 had a 64-byte d_name first: they call readdir, scandir and
+// alphasort by those names in /lib/libc.c4s, and still get that dirent,
+// with the entries whose names fit it (libc unix.c). These names are new:
+#define readdir __readdir_l
+#define scandir __scandir_l
+#define alphasort __alphasort_l
 struct dirent {
-    char d_name[64];
-    int d_type;         // DT_DIR, DT_LNK or DT_REG
     ino_t d_ino;        // POSIX's serial number: no inode numbers reach libc, so the
-                        // entry's place in the directory from 1, never 0 (last, so
-                        // programs built before it read the others where they were)
+                        // entry's place in the directory from 1, never 0
+    int d_type;         // DT_DIR, DT_LNK or DT_REG
+    char d_name[NAME_MAX + 1];
 };
 #define DT_UNKNOWN   0
 #define DT_FIFO      1
@@ -861,11 +874,14 @@ struct dirent {
 typedef struct __c4ix_dir {
     struct dirent *ent;     // what readdir returns, refilled each call
     int index;              // the next of them to give
-    char path[256];
-    char *names;            // each entry's name, 64 bytes each
-    char *dirs;             // ... and whether it is a directory
+    char path[PATH_MAX];
+    char *names;            // the entries' names, one after another, each with its 0
+    char *dirs;             // ... each one's kind: 1 a directory, 2 a symbolic link, 0 a file
     int n;
     int fd;                 // dirfd's, opened when asked for (or fdopendir's); else -1
+    int *at;                // where the i'th name starts in NAMES
+    int used, cap, ncap;    // NAMES's bytes used and got; AT's and DIRS's room
+    char *oent;             // the old readdir's entry (64-byte names), once asked for
 } DIR;
 DIR *opendir(char *path);
 struct dirent *readdir(DIR *d);

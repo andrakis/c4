@@ -25,6 +25,7 @@
 #include "../clib.h"
 #include "../snd.h"
 #include "hvor1k.h"
+#include "../version.h"                 /* c4pc's version: its first line */
 #include "mb2.h"                        /* multiboot2's information as v1's (UEFI's GRUB, W10.1) */
 const char *sb16_init(snd *s);
 void sb16_poll(void);
@@ -1129,6 +1130,36 @@ static void or1k_solo_run(or1kg_cfg *c, u32 mb) {
   }
 }
 
+/* c4pc's first line (version.h): its version, the machine's word and the
+ * build's ("32-bit", "32-bit, x86-64": c4pc64.elf, "64-bit": c4pcw64.elf),
+ * ", hypervisor" with --hv (read from the command line here, before it is
+ * parsed), and the commit where the build was given one */
+static int cmd_has_word(const char *s, const char *w) {
+  while (*s) {
+    while (*s == ' ') s++;
+    const char *a = s, *b = w;
+    while (*a && *a != ' ' && *a == *b) a++, b++;
+    if (!*b && (!*a || *a == ' ')) return 1;
+    while (*s && *s != ' ') s++;
+  }
+  return 0;
+}
+static void say_version(u32 magic, struct mb_info *mb) {
+  int hvarg = magic == 0x2BADB002 && (mb->flags & 4) && cmd_has_word((const char *)(uintptr_t)mb->cmdline, "--hv");
+  con_puts("c4pc: version " C4PC_VERSION " (");
+#ifdef C4PC_W64
+  con_puts("64-bit");
+#elif defined(__x86_64__)
+  con_puts("32-bit, x86-64");
+#else
+  con_puts("32-bit");
+#endif
+  if (hvarg) con_puts(", hypervisor");
+  con_puts(")");
+  if (C4PC_COMMIT[0]) { con_puts(" "); con_puts(C4PC_COMMIT); }
+  con_puts("\n");
+}
+
 void pc_main(u32 magic, struct mb_info *mb) {
   /* multiboot2 (a UEFI machine's GRUB): its information read into v1's
    * form at once, into c4pc's own buffers (the heap is made over the
@@ -1142,6 +1173,7 @@ void pc_main(u32 magic, struct mb_info *mb) {
   com1_init();
   vt_clear(&pcv, 0, 2000);
   cpu_init();
+  say_version(magic, mb);
   con_puts(WB == 8 ? "c4pc: the 64-bit c4 machine on a PC\n" : "c4pc: the c4 machine on a PC\n");
   if (magic != 0x2BADB002) { con_puts("c4pc: not started by a multiboot loader\n"); power_off(72); }
   if (by_mb2) {
@@ -1265,6 +1297,7 @@ void pc_main(u32 magic, struct mb_info *mb) {
       else if (k == 4) ahci_fail_ncq = v; else blk_merge_most = v;
     }
     else if (!strcmp(args[a], "--no-cdrom")) cdrom = 0;      /* the CD drives left be (cdrom.c): a session libjs can match */
+    else if (!strcmp(args[a], "--as-libjs")) world_as_libjs = 1; /* WHOST says libjs (dev.c): a C4IX session libjs's byte for byte */
     else if (!strcmp(args[a], "--hv")) hv = 1;                  /* the hypervisor: this machine VM 0 (hv.c) */
     else if (!strcmp(args[a], "--or1k")) or1k_solo = 1;         /* (hidden) Linux on OpenRISC, the modules' or1k-* */
     else if (!strcmp(args[a], "--no-nic")) no_nic = 1;          /* the PC's network card left alone (e1000.c) */

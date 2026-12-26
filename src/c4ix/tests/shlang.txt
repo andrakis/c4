@@ -47,7 +47,7 @@ in inner
 out outer
 in fr arg
 uf
-sh: cannot find uf
+src/c4ix/tests/shlang.sh: line 74: uf: not found
 == $(...) and backquotes
 [hi there]
 [back quoted]
@@ -60,7 +60,7 @@ assignment 0
 assignment 1
 == $((...))
 7 9 3 1 16 1 5 5 16 -2 7
-sh: $((1/0)): division by zero
+sh: line 0: arithmetic syntax error: division by zero ($((1/0)))
 status 2
 == ${...}
 dflt dflt2 set []
@@ -135,18 +135,18 @@ or
 or-is-no-failure
 one
 status 1
-sh: UNDEF: not set
+sh: line 0: UNDEF: parameter not set
 status 2
 + echo traced
 traced
-sh: NO: missing
+sh: line 0: NO: missing
 status 2
 == syntax errors
-sh: -c: syntax error: the text ended where fi was wanted
+sh: line 0: syntax error: unexpected end of file (expecting "fi")
 status 2
-sh: -c: syntax error: fi unexpected
-sh: -c: syntax error: ) unexpected
-sh: -c: syntax error: echo where do was wanted
+sh: line 0: syntax error: unexpected "fi"
+sh: line 0: syntax error: unexpected ")"
+sh: line 0: syntax error: unexpected "echo" (expecting "do")
 == in the background
 group
 subshell

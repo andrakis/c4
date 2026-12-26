@@ -2942,7 +2942,7 @@ BSD_HOST_CC := $(subst -m32 , ,$(BSD_HOST_CC))
 PDC_HOST_CC := $(subst -m32 , ,$(PDC_HOST_CC))
 endif
 GAMES_ALL  :=wolf3d doom tyrian rott quake duke3d sw blood frotz advent puzzles ace sbk pdcurses bsdgames
-PORTS_ALL  :=neatvi nano vim glib mc zlib netsurf
+PORTS_ALL  :=neatvi nano vim glib mc zlib netsurf pdpmake
 c4bb-images: libc-bare-objs grin-objs grin-apps grin-netapps dosnet32 $(GAME_OBJS) $(PORT_OBJS)
 $(filter-out $(GAME_TESTS),$(GAMES_ALL:%=test-%)):
 	@echo "$@: skipped, games/$(@:test-%=%) is not here (games/README.md)"
@@ -3792,7 +3792,7 @@ test-c4mp: c4m c4mp c4mp.c4r c4mp-smp0.c4r c4mp-smp1.c4r c4mp-deadlock.c4r $(TES
 C4PC_SRC  := src/c4pc
 C4PC_MODS := engine engops dbg mmu smp par accel cxcrypt cxpub dev cdrom gui font heap fmt fpu drive util inflate snd opl net nat dhcp \
 	games/blood games/doom games/duke3d games/quake games/rott games/sbk games/sw games/tyrian games/wolf3d
-C4PC_HDRS := $(C4PC_SRC)/pc/mb2.h $(C4PC_SRC)/c4pc.h $(C4PC_SRC)/clib.h $(C4PC_SRC)/font.h $(C4PC_SRC)/accel.h $(C4PC_SRC)/snd.h $(C4PC_SRC)/pc/vterm.h $(C4PC_SRC)/pc/tiles.h $(C4PC_SRC)/pc/hyperv.h $(C4PC_SRC)/pc/vmbus.h
+C4PC_HDRS := $(C4PC_SRC)/version.h .c4pc/c4pc-commit $(C4PC_SRC)/pc/mb2.h $(C4PC_SRC)/c4pc.h $(C4PC_SRC)/clib.h $(C4PC_SRC)/font.h $(C4PC_SRC)/accel.h $(C4PC_SRC)/snd.h $(C4PC_SRC)/pc/vterm.h $(C4PC_SRC)/pc/tiles.h $(C4PC_SRC)/pc/hyperv.h $(C4PC_SRC)/pc/vmbus.h
 # The display's faces (font.c), as tables mkfont.py makes from the system's
 # free fonts (fonttools): DejaVu and Liberation, in gui.c's FONTMAP order
 C4PC_FONTDIR ?= /usr/share/fonts/truetype
@@ -3829,6 +3829,19 @@ C4PC_IMAGES_ABS := $(abspath $(C4PC_IMAGES))
 # SSE register for their saves, spilling the rest; the MMU's user loop ran at
 # half the speed for it (126M against 226M instructions a second on helios)
 C4PC_CFLAGS := -O2 -g -Wall -Wno-unused-parameter -fwrapv -fno-strict-aliasing -fno-math-errno -fno-tree-slp-vectorize
+# c4pc's version (src/c4pc/version.h, docs/c4pc.md "Version"): the commit is
+# in c4pc's first line only when a build is given one, as
+#   make C4PC_COMMIT=$(git rev-parse --short=8 HEAD) c4pc.elf
+# By default it is not: the same sources make the same bytes at any commit,
+# so the images, the ISO and the kernel packages do not change with every
+# commit. .c4pc/c4pc-commit holds the value the programs were built with,
+# rewritten only when it changes, so that a new one rebuilds them.
+C4PC_COMMIT ?=
+ifneq ($(C4PC_COMMIT),)
+C4PC_CFLAGS += -DC4PC_COMMIT='"$(C4PC_COMMIT)"'
+endif
+.c4pc/c4pc-commit: FORCE
+	@mkdir -p .c4pc; [ -f $@ ] && [ "$$(cat $@)" = "$(C4PC_COMMIT)" ] || echo "$(C4PC_COMMIT)" > $@
 # i486: what DOSBox's cores and every emulator here run; the x87 for floats
 C4PC_BARE_CFLAGS := -m32 -march=i486 -fcf-protection=none -ffreestanding -U_FORTIFY_SOURCE -fno-pic -fno-pie -fno-stack-protector -DC4PC_BARE $(C4PC_CFLAGS)
 c4pc-host: $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS) host) $(C4PC_HDRS) .c4pc/fontdata.c .c4pc/opltables.c
@@ -4101,7 +4114,7 @@ CA_ROOTS := third_party/ca-certificates/ca-certificates.crt
 BR_SRCS := third_party/bearssl/FILES $(shell find third_party/bearssl/src third_party/bearssl/inc -name "*.[ch]") \
 	$(wildcard $(SRCS)/c4ix/tls/*.[ch]) $(SRCS)/c4ix/include/c4ix_accel.h tools/br-build.sh
 .c4pc/disk64.tar: c4ix.c4r c4sc.c4r c4cc cpp.c4r c4ke.c4r $(LC64_BIN) $(C4RLINK) $(C4LC_LISP) $(C4PC_SRC)/disk64.sh $(C4PC_D64_SRCS) $(DB_SRCS) tools/db-build.sh \
-                  $(SFTP_SRCS) tools/sftp-build.sh $(BR_SRCS) $(CA_ROOTS) $(wildcard ports/*/c4-images.sh ports/*/*.[ch]) \
+                  $(SFTP_SRCS) tools/sftp-build.sh $(BR_SRCS) $(CA_ROOTS) $(wildcard ports/*/c4-images.sh ports/*/*.[ch] ports/*/c4/headers.txt ports/*/c4/include/*.h) tools/port-headers.sh \
                   third_party/busybox/FILES $(wildcard third_party/busybox/*/*.[ch] third_party/busybox/*/*/*.[ch])
 	bash $(C4PC_SRC)/disk64.sh
 	@# not c4ix-dev.tar, /usr for init --dev, as .c4pc/disk.tar has not
@@ -4175,6 +4188,12 @@ C4PC_LIBC := string stdlib stdio unix fp math net netdb posix wchar regcomp rege
 	./c4sc-host32 -c 400000 compile -O -fpic -c $(SRCS)/c4ix/libc/opcodes.c .c4pc/lib/c_opcodes.c4o > /dev/null
 	./c4sc-host32 -c 400000 compile -O -fpic -c -I $(SRCS)/c4ix/include $(SRCS)/c4ix/lib/libc4ix.c .c4pc/lib/c_u.c4o > /dev/null
 	./c4rlink32 -r $(patsubst %,.c4pc/lib/c_%.c4o,$(C4PC_LIBC) opcodes u) -o $@ > /dev/null
+# ... and longls (test-c4ix-longnames): libc's dirent, names whole (plan-longnames M2)
+.c4pc/bin/c4ix-longls.c4r: $(SRCS)/c4ix/libc/tests/longls.c .c4pc/cc32.id .c4pc/lib/libc.c4s
+	mkdir -p .c4pc/bin
+	./c4sc-host32 -c 400000 compile -O -fno-builtin -c -I $(SRCS)/c4ix/libc/include $< .c4pc/u_longls.c4o > /dev/null
+	./c4rlink32 .c4pc/u_longls.c4o -l .c4pc/lib/libc.c4s -o $@ > /dev/null
+	rm -f .c4pc/u_longls.c4o
 .c4pc/bin/c4ix-nettest.c4r: $(SRCS)/c4ix/libc/tests/nettest.c .c4pc/cc32.id .c4pc/lib/libc.c4s
 	mkdir -p .c4pc/bin
 	./c4sc-host32 -c 400000 compile -O -fno-builtin -c -I $(SRCS)/c4ix/libc/include $< .c4pc/u_nettest.c4o > /dev/null
@@ -4506,7 +4525,7 @@ PHONY += c4pc-dos
 # each output byte for byte the others'. Not in the gate yet.
 # ... and the 64-bit machine (test-c4pc64.sh: c4pc-host64w, c4pcw64.elf, the
 # 64-bit disk; NO_W64=1 leaves it out)
-test-c4pc: c4pc-host c4pc.elf .c4pc/disk.tar .c4pc/kernel/c4ix32.c4r $(C4PC_IMAGES_DEP) $(if $(NO_W64),,c4pc64-test-deps)
+test-c4pc: c4pc-host c4pc.elf .c4pc/disk.tar .c4pc/kernel/c4ix32.c4r .c4pc/bin/c4ix-longls.c4r $(C4PC_IMAGES_DEP) $(if $(NO_W64),,c4pc64-test-deps)
 	IMAGES=$(C4PC_IMAGES) C4IX_PROGS="$(C4IX_PROGS)" bash $(C4PC_SRC)/test-c4pc.sh
 PHONY += test-c4pc
 # a processor's posted device writes applied before the request after them
@@ -4670,6 +4689,14 @@ PHONY += test-c4pc-sftp
 test-c4ix-mv: c4pc-host c4bb-images
 	bash $(C4PC_SRC)/test-c4ix-mv.sh
 PHONY += test-c4ix-mv
+# file names up to 255 bytes (test-c4ix-longnames.sh, which test-c4pc
+# runs too; plan-longnames): in the RAM and on a disk, 256 refused, never cut;
+# the old readdir lists only those that fit 64 bytes; this tree's libc
+# (longls) every name whole, Busybox from before M2 the ones that fit;
+# e2fsck checks the disk
+test-c4ix-longnames: c4pc-host c4bb-images .c4pc/lib/libc.c4s .c4pc/bin/c4ix-longls.c4r
+	bash $(C4PC_SRC)/test-c4ix-longnames.sh
+PHONY += test-c4ix-longnames
 # symbolic links (test-c4ix-links.sh, which test-c4pc runs too;
 # docs/c4ix-files.md): on an ext2 disk with Linux's own links and in the RAM,
 # at 32 bits and 64; ln, ls -l, cp, rm, Busybox's ln/readlink/realpath;
@@ -4718,18 +4745,43 @@ PHONY += test-c4ix-ash
 test-c4ix-shcompat: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-c4ix-shcompat.sh
 PHONY += test-c4ix-shcompat
+# C4IX's sh through Busybox's own ash tests (test-c4ix-ashtests.sh, which
+# test-c4pc runs too): the 294 ash passes on C4IX, in
+# src/c4ix/tests/shcompat/ash; those sh does not pass yet in ash-known.txt
+test-c4ix-ashtests: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-c4ix-ashtests.sh
+PHONY += test-c4ix-ashtests
 # c99, cc driven as gcc is, with ar and ld (test-c4ix-c99.sh, which
 # test-c4pc runs too; configure-investigation 3.2): autoconf's compiler
 # probes, run with c99 on C4IX and gcc here, the same lines; 32 and 64 bits
 test-c4ix-c99: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-c4ix-c99.sh
 PHONY += test-c4ix-c99
+# BSD games built inside C4IX (test-c4ix-bsdbuild.sh, helios
+# ~/gate/plans/plan-bsdbuild.md): so far c99 -lncurses with ncurses's
+# headers, its program's screen and report gcc's; 32 and 64 bits
+test-c4ix-bsdbuild: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar $(if $(wildcard ports/ncurses/c4.mk),ncurses-host ncurses-terminfo)
+	bash $(C4PC_SRC)/test-c4ix-bsdbuild.sh
+PHONY += test-c4ix-bsdbuild
 # configure step 4 (test-c4ix-configure.sh, which test-c4pc runs too):
 # uname, config.guess and config.sub saying c4m32/c4m64-unknown-c4ix, and
 # c4configure putting them in a package and running its configure under ash
 test-c4ix-configure: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-c4ix-configure.sh
 PHONY += test-c4ix-configure
+# Busybox's tools on the default PATH (test-c4ix-usrbin.sh, which test-c4pc
+# runs too; plan-shell D11): /usr/bin's links found and run, 32 and 64
+# bits, with the MMU and without
+test-c4ix-usrbin: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-c4ix-usrbin.sh
+PHONY += test-c4ix-usrbin
+# a signal ignored stays so across spawn, exec and fork (SYS_SIGIGN;
+# test-c4ix-sigign.sh, which test-c4pc runs too): trap '' INT; prog, and
+# ash and sh not trapping what was ignored on entry, 32 and 64 bits,
+# with the MMU and without
+test-c4ix-sigign: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-c4ix-sigign.sh
+PHONY += test-c4ix-sigign
 # #! scripts, kernel 1.1.0 (test-c4ix-shebang.sh, which test-c4pc runs too):
 # an interpreter and its argument, from ash's execve and sh's spawn; a missing
 # interpreter, a loop, no x bit and no interpreter refused; 32 and 64 bits
@@ -4907,6 +4959,13 @@ PHONY += test-c4ix-locks
 test-c4ix-procpid: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-c4ix-procpid.sh
 PHONY += test-c4ix-procpid
+# c4pc's version (src/c4pc/version.h, docs/c4pc.md "Version"): --version, the
+# ELFs' first line, and the host C4IX's boot, /proc/version and /proc/cpuinfo
+# name -- c4pc-host, c4pc, libjs (test-c4pc-version.sh, which test-c4pc runs
+# too; a few minutes)
+test-c4pc-version: c4pc-host c4pc-host64w c4pc.elf c4pc64.elf c4pcw64.elf $(C4PC_IMAGES_DEP) .c4pc/disk64.tar
+	IMAGES=$(C4PC_IMAGES) bash $(C4PC_SRC)/test-c4pc-version.sh < /dev/null
+PHONY += test-c4pc-version
 
 # test-vt (docs/c4ix-terminal.md): one script of escape sequences
 # (src/tests/vt/script.mjs), every one the c4ix terminfo entry names, fed to
@@ -5229,6 +5288,12 @@ libc.c4s: $(LC64_BIN) $(C4RLINK) $(C4LC_LISP) $(C4IX_LIBC:%=$(C4IX_SRC)/libc/%.c
 	$(C4RLINK) -r $(C4IX_LIBC:%=.c4ix_libc_%.c4o) .c4ix_libc_opcodes.c4o .c4ix_libc_u.c4o -o $@
 	rm -f .c4ix_libc_*
 
+# longls at 64 bits (test-c4ix-longnames with LN_LONGLS; .c4pc/bin's is 32)
+c4ix-longls.c4r: $(LC64_BIN) $(C4RLINK) $(C4LC_LISP) libc.c4s $(C4IX_SRC)/libc/tests/longls.c
+	$(call lc64,) -O -fno-builtin -c -I $(C4IX_SRC)/libc/include $(C4IX_SRC)/libc/tests/longls.c .c4ix_lls.c4o > /dev/null
+	$(C4RLINK) .c4ix_lls.c4o -l libc.c4s -o $@
+	rm -f .c4ix_lls.pp.c .c4ix_lls.c4o
+
 c4ix-libctest.c4r: $(LC64_BIN) $(C4RLINK) $(C4LC_LISP) libc.c4s $(C4IX_SRC)/libc/tests/libctest.c
 	$(call lc64,) -O -fno-builtin -c -I $(C4IX_SRC)/libc/include $(C4IX_SRC)/libc/tests/libctest.c .c4ix_lct.c4o > /dev/null
 	$(C4RLINK) .c4ix_lct.c4o -l libc.c4s -o $@
@@ -5331,7 +5396,7 @@ C4IX_ARGS := --demo c4ix-hello.c4r c4ix-uhello.c4r c4ix-echo.c4r c4ix-wc.c4r \
 # The line below it says in words what actually matters.
 # (the boot's version line: c4ix.h's C4IX_VERSION and SYS_TOP masked, so
 # that a bump of either changes no transcript)
-C4IX_MASK := sed -E -e 's/[0-9]+ cycles/N cycles/g' -e 's/info 0x[0-9a-f]+/info 0xHH/' -e 's/^(c4ix: C4IX )[0-9]+\.[0-9]+\.[0-9]+, [0-9]+-bit, [0-9]+ calls/\1V, N-bit, N calls/'
+C4IX_MASK := sed -E -e 's/[0-9]+ cycles/N cycles/g' -e 's/info 0x[0-9a-f]+/info 0xHH/' -e 's/^(c4ix: C4IX )[0-9]+\.[0-9]+\.[0-9]+, [0-9]+-bit, [0-9]+ calls/\1V, N-bit, N calls/' -e 's/after [0-9]+ syscalls/after N syscalls/'
 # C4IX targets c4m. It is not a plain-c4 program and does not try to
 # be: its images use the extended opcodes (C4CY, PUTC) and indirect
 # calls (JSRI/JSRS) that the base VM does not have. c4m is the layer

@@ -191,6 +191,8 @@ sed -e 's/^BIN_ALL = .*/BIN_ALL = '"$(echo $C4IX_USER $C4IX_ARC_USER vmd cedb ce
     src/c4bb/fs/c4ix.vfs.txt > $T/c4ix.vfs.in
 C4IX_WORD=64 python3 -I src/c4bb/tests/vfs-games.py $T/c4ix.vfs.in "$OUT/c4ix.vfs.txt" \
     $(for p in $PORTS; do if ls "$OUT"/c4ix-$(basename $p)*.c4r > /dev/null 2>&1; then echo $p; fi; done)
+# ... and far enough from vfsload's MAX_ENTRIES (tools/vfs-count.py)
+python3 -I tools/vfs-count.py "$OUT/c4ix.vfs.txt" src/c4ix/user/vfsload.c
 # the installer's GRUB entries (/usr/share/install/versions.txt: plan-installer.md)
 cp src/c4pc/pc/versions.txt "$OUT/c4ix-versions.txt"
 cp src/c4ix/art/c4ix.c4p.gz "$OUT/c4ix-splash.c4p.gz"

@@ -742,6 +742,9 @@ say "C4IX's sources on the disk, and c4m as a C4IX program (c4lc)"
 # ports/NAME/c4ix.vfs.txt)
 python3 -I src/c4bb/tests/vfs-games.py src/c4bb/fs/c4ix.vfs.txt $DISK/c4ix.vfs.txt \
     $(for g in $GAMES $PORTS; do if ls $DISK/c4ix-$(basename $g)*.c4r > /dev/null 2>&1; then echo $g; fi; done)
+# ... and far enough from vfsload's MAX_ENTRIES: past it the boot drops
+# files without a word to the build (tools/vfs-count.py: 80% stops it)
+python3 -I tools/vfs-count.py $DISK/c4ix.vfs.txt src/c4ix/user/vfsload.c
 # the installer's GRUB entries (/usr/share/install/versions.txt: plan-installer.md)
 cp src/c4pc/pc/versions.txt $DISK/c4ix-versions.txt
 # the boot logo, for splash (src/c4ix/art/mkc4p.py made it from Kiln's PNG),

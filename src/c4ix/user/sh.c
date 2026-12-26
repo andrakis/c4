@@ -66,9 +66,13 @@ enum { RDBUF = 512, GLOB_POOL = 32768, NAME_MAX = 64, PATHW = 256, JOB_MAX = 256
 // pipeline stages, likewise. XPOOL: the characters they expand to, at
 // first: the pool grows as they need (x_grow), as does what $(...) prints
 // and the functions' table. (Until plan-shell M4, 2026-12-26: 64 KB,
-// 1,023 words, 16 KB, 64 functions 50 deep, 8 jobs.)
-enum { SRC_MAX = 4194304, ARG_MAX = 16384, STAGE_MAX = 8192, XPOOL = 16384 };
-enum { RD_MAX = 256, HD_MAX = 128, FN_MIN = 64, SV_MAX = 2048, TMP_MAX = 256, FN_DEEP = 1000 };
+// 1,023 words, 16 KB, 64 functions 50 deep, 8 jobs.) The tables of
+// ARG_MAX, STAGE_MAX and SV_MAX are in sh's own data (sh_tables): as one
+// heap block, M4's, they left a boot's free memory in two pieces
+// (test-c4ix-free, 2026-12-27), and STAGE_MAX and SV_MAX, 8,192 and
+// 2,048 then, are 1,024 each: more than any script nests
+enum { SRC_MAX = 4194304, ARG_MAX = 16384, STAGE_MAX = 1024, XPOOL = 16384 };
+enum { RD_MAX = 256, HD_MAX = 128, FN_MIN = 64, SV_MAX = 1024, TMP_MAX = 256, FN_DEEP = 1000 };
 // characters written as numbers: c4lc without -conforming reads some
 // escapes its own way (a tab is 9 everywhere here)
 enum { C_TAB = 9, C_NL = 10, C_DQ = 34, C_SQ = 39, C_BS = 92, C_BQ = 96 };
@@ -7394,21 +7398,28 @@ static void sh_desktop_login() {
     if (!notop) sh_text("top", "-desktop");
 }
 
-// the big tables, from the heap rather than the image (every shell started
-// reads its image whole): 0, or -1
+// the big tables, zeroed data, which the image's file does not hold (a
+// shell's .c4r is no bigger for them): 0
+static char *st_args[ARG_MAX];
+static char *st_sv_name[SV_MAX];
+static char *st_sv_old[SV_MAX];
+static int st_sv_flg[SV_MAX];
+static int st_pl_stk[STAGE_MAX];
+static int st_pid_stk[STAGE_MAX];
+static int st_pid_stg[STAGE_MAX];
+
 static int sh_tables() {
-    char *b;
-    int i, w;
-    w = sizeof(int);
-    // one block for all of them: each block asked for may be a syscall
-    if (!(b = (char *)ualloc((ARG_MAX + 2 * SV_MAX) * sizeof(char *) + (SV_MAX + 3 * STAGE_MAX) * w))) return 0 - 1;
-    sh_args = (char **)b;                    b = b + ARG_MAX * sizeof(char *);
-    sv_name = (char **)b;                    b = b + SV_MAX * sizeof(char *);
-    sv_old = (char **)b;                     b = b + SV_MAX * sizeof(char *);
-    sv_flg = (int *)b;                       b = b + SV_MAX * w;
-    pl_stk = (int *)b;                       b = b + STAGE_MAX * w;
-    pid_stk = (int *)b;                      b = b + STAGE_MAX * w;
-    pid_stg = (int *)b;
+    int i;
+    // in the shell's own data, not the heap: from the heap, in one block
+    // or in seven, they left a boot's free memory in two pieces
+    // (test-c4ix-free, 2026-12-27)
+    sh_args = st_args;
+    sv_name = st_sv_name;
+    sv_old = st_sv_old;
+    sv_flg = st_sv_flg;
+    pl_stk = st_pl_stk;
+    pid_stk = st_pid_stk;
+    pid_stg = st_pid_stg;
     i = 0;
     while (i < ARG_MAX) { sh_args[i] = 0; ++i; }
     pl_rd = 0 - 1;

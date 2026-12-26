@@ -13,6 +13,8 @@
 #   env, expr, basename, dirname, cmp, diff, od, mktemp, tee, rmdir, comm,
 #   printf, sleep, stat, readlink, realpath, mv, flock and pidof run, with
 #   the MMU and without it: none of these fork;
+# - the boot drops no manifest entry ("vfsload: too many entries", which
+#   lost the games' names to MAX_ENTRIES);
 # - the re-vendored Busybox's (2026-12-27): seq; timeout ending what runs
 #   too long (143) and not what does not; uptime; clear's escapes; less and
 #   more copying where stdout is a pipe; reset doing nothing there.
@@ -67,6 +69,13 @@ run () {   # run BITS MMU: the session, then its lines against what they must be
   # what C4IX printed between the markers, less sh's prompts
   sed -n '/^== t$/,/^== end$/p' $o | sed -e '1d' -e '$d' | grep -v -e '^[a-z0-9]*@[a-z0-9-]*:[^ ]*[$#] *$' -e '^c4ix: task [0-9]* exited via EXIT opcode, status [0-9]*$' > $g
   n=$(wc -l < $W/want.txt)
+  # a manifest past vfsload's MAX_ENTRIES loses files at boot, and says
+  # only this: never again unseen (2026-12-27, the games' names)
+  if grep -a "vfsload: too many" $o > /dev/null; then
+    echo "  FAIL  ($bits-bit, $how) the boot dropped manifest entries: $(grep -ac 'vfsload: too many' $o) of them"
+    grep -a "vfsload: too many" $o | head -3
+    fail=1
+  fi
   if cmp -s $W/want.txt $g; then
     echo "  ok    ($bits-bit, $how) /usr/bin: the names on PATH, and they run, $n lines"
   else

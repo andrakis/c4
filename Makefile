@@ -4265,6 +4265,8 @@ C4PC_IX_MODS := boot console va host sl4b task sched vfs sys c4ke loader mmu mma
 	grep -q 'ca-certificates.crt: c4ix-ca-certificates.crt' .c4pc/add/c4ix.vfs.txt || { \
 	  awk '{print} /^\t\tshadow: c4ix-shadow( mode\(0600\))?$$/{print "\t\tssl/:"; print "\t\t\tcerts/:"; print "\t\t\t\tca-certificates.crt: c4ix-ca-certificates.crt"; print "\t\t\t\tlocal/:"}' \
 	    .c4pc/add/c4ix.vfs.txt > .c4pc/add/c4ix.vfs.txt.new && mv .c4pc/add/c4ix.vfs.txt.new .c4pc/add/c4ix.vfs.txt; }
+	@# far enough from vfsload's MAX_ENTRIES, with what was added (tools/vfs-count.py)
+	python3 -I tools/vfs-count.py .c4pc/add/c4ix.vfs.txt $(SRCS)/c4ix/user/vfsload.c
 	@# and the sizes C4IX's VFS believes until it reads a file: the new ones'
 	python3 $(C4PC_SRC)/pc/disksizes.py $(C4PC_IMAGES)/disk/c4ix.sizes .c4pc/add > .c4pc/add/c4ix.sizes.new
 	mv .c4pc/add/c4ix.sizes.new .c4pc/add/c4ix.sizes

@@ -735,9 +735,15 @@ void task_shed_later(struct task *t) {
     sched_unlock();
 }
 
-// 1 when T is done with (shed, or never to be), 0 to try again later
+// 1 when T is done with (shed, or never to be), 0 to try again later.
+// Never a task whose memory was lent (TF_LENT, SYS_MAPFROM): the desktop
+// draws a program's frames from its pages until it sees the program has
+// gone, by its pipe, and freeing them takes them out of the desktop's
+// space too (mmu_release) -- the display's next read of them faulted and
+// the desktop was killed (2026-12-27, test-desktop after net &). Such a
+// task's memory goes when it is reaped, as all of it did before.
 static int task_shed(struct task *t) {
-    if (t->state != TS_ZOMBIE || (t->tflags & (TF_THREAD | TF_SHED)) || t->nthreads) return 1;
+    if (t->state != TS_ZOMBIE || (t->tflags & (TF_THREAD | TF_SHED | TF_LENT)) || t->nthreads) return 1;
     if (task_busy(t)) return 0;
     ck_task_free(t);
     task_drop_image(t);

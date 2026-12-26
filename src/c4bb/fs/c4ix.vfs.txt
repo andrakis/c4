@@ -32,7 +32,7 @@ TOOLS = c4cc c4rlink c4rdump cpp c4sp c4th c4sc
 # setuid program (docs/c4ix-users.md, U4): its names are in /bin, and in
 # /usr/busybox/bin. USERS' names are in /bin too: C4IX has none of its own.
 USERS = addgroup adduser chpasswd delgroup deluser false groups id login true whoami
-BUSYBOX = addgroup adduser cat chgrp chmod chown chpasswd cp cryptpw delgroup deluser echo false flock ftpd ftpget ftpput grep groups head httpd hush id ln login ls mkdir mkfifo mv nc nslookup pgrep pidof ping pkill ps readlink realpath rm stat tail tcpsvd telnet touch true udpsvd uname wc wget whoami
+BUSYBOX = addgroup adduser cat chgrp chmod chown chpasswd clear cp cryptpw delgroup deluser echo false flock ftpd ftpget ftpput grep groups head httpd hush id less ln login ls mkdir mkfifo mv nc nslookup pgrep pidof ping pkill ps readlink realpath reset rm seq stat stty tail tcpsvd telnet timeout touch true udpsvd uname uptime wc wget whoami
 # ... and busybox-mmu's alone: ash, which forks, and the tools a
 # ./configure script runs (docs/busybox-port.md). With
 # PATH=/usr/busybox/mmu/bin:$PATH first, configure finds them before

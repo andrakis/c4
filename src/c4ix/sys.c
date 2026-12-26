@@ -220,6 +220,31 @@ static int sys_pipewrite(struct task *t, int fd, struct file *f, char *buf, int 
     }
 }
 
+// A terminal's write: it waits while the reader has TTY_QMAX unread, a ms
+// at a time, and when the queue had no memory for all of it (tty_write).
+// Waiting again once a part is in would put that part twice on the trap
+// path, where the call runs again from its start: there what went is said
+static int sys_ttywrite(struct task *t, int fd, struct file *f, char *buf, int len) {
+    int r, done;
+    done = 0;
+    while (1) {
+        while (!tty_room(f->vn)) {
+            if (f->flags & C4IX_O_NONBLOCK) return done ? done : 0 - 1;
+            if (done && sched_in_trap()) return done;
+            if (sys_nap(1)) return 0;             // trap path: restarting
+            if (!(f = fd_get(t, fd)) || (f->vn->type != VN_PTM && f->vn->type != VN_PTS)) return done ? done : 0 - 1;
+        }
+        r = vfs_write(f, buf + done, len - done);
+        if (r < 0) return done ? done : 0 - 1;
+        done = done + r;
+        if (done >= len) return done;
+        if (f->flags & C4IX_O_NONBLOCK) return done ? done : 0 - 1;
+        if (done && sched_in_trap()) return done;
+        if (sys_nap(1)) return 0;                 // trap path: nothing went, restarting
+        if (!(f = fd_get(t, fd)) || (f->vn->type != VN_PTM && f->vn->type != VN_PTS)) return done ? done : 0 - 1;
+    }
+}
+
 int sys_write(int fd, char *buf, int len) {
     struct file *f;
     struct task *t;
@@ -228,11 +253,7 @@ int sys_write(int fd, char *buf, int len) {
     if (!(f = fd_get(t, fd)) || !vfs_fmay(f, 1)) return -1;
     if (f->vn->type == VN_PIPE) return sys_pipewrite(t, fd, f, buf, len);
     // a terminal's reader that has TTY_QMAX unread: the writer waits, a ms at a time
-    while ((f->vn->type == VN_PTM || f->vn->type == VN_PTS) && !tty_room(f->vn)) {
-        if (f->flags & C4IX_O_NONBLOCK) return -1;
-        if (sys_nap(1)) return 0;                 // trap path: restarting
-        if (!(f = fd_get(t, fd))) return -1;
-    }
+    if (f->vn->type == VN_PTM || f->vn->type == VN_PTS) return sys_ttywrite(t, fd, f, buf, len);
     if (f->vn->type != VN_SOCK) return vfs_write(f, buf, len);
     // a TCP connection's send ring full: the writer waits for room, a ms at a time
     while ((r = net_write(f->vn->host, buf, len)) == NET_AGAIN) {

@@ -74,6 +74,7 @@ typedef struct vm {
   int bootdisk;                        /* BOOTDEV: from its next start its disk's (--root BOOTROOT, no archive) */
   volatile int sp_req;                 /* its sparse disk's MBs held: pause it at its slice's end (sp_tick) */
   int sp_pause;                        /* paused so: 1 until they are fewer, 2 VM 0's disk full (vm resume) */
+  i64 sp_said;                         /* its sparse pause last told of (sp_tick, past 30 s) */
   char bootroot[16];                   /* ... the partition c4si put it on: hd0p1 where it said none */
   int cpu;                             /* the PC processor it runs on: one of the pool's, or 0 (hv_run) */
   volatile int on;                     /* the processor running its slice now, or -1: a move (hv_move)
@@ -224,7 +225,8 @@ struct xmap { u32 n, sectors; u32 *e;                 /* e: 4 words an extent */
   struct spend *pend; volatile int held; int flushing;      /* sparse: its MBs held (SP_HARD) */
   u32 gen;                                            /* C_DISK's: a helper of another image's is told no */
   u32 tspb; struct sppunch *pq; int npq;              /* discards (above): VM 0's sectors a block, the punches */
-  unsigned long long trimmed; };                      /* sectors cut out of the map by discards */
+  unsigned long long trimmed;                         /* sectors cut out of the map by discards */
+  u32 ndisc, nfreed, nzeroed; };                      /* discards, held pieces they freed, and zeroed part of */
 static struct xmap *sp_map(int id);
 static struct xmap *xmap_new(u32 table, u32 n, u32 sectors) {
   if (n > (1u << 20) || (!n && !sectors)) return 0;   /* none: a sparse image not yet written */
@@ -393,6 +395,7 @@ static int xblk_discard(blkdev *b, u32 lba, u32 n) {
   u32 spb = x->tspb;
   if (!spb || !x->pq || !x->pend) return 0;
   if (!n || lba >= x->sectors || n > x->sectors - lba) return -1;   /* (dev.c's check, again: nothing past the image) */
+  x->ndisc++;
   /* whole blocks of VM 0's file only */
   u64 lo = ((u64)lba + spb - 1) / spb * spb, hi = ((u64)lba + n) / spb * spb;
   if (hi > x->sectors) hi = x->sectors;
@@ -405,9 +408,10 @@ static int xblk_discard(blkdev *b, u32 lba, u32 n) {
     if (ph <= lo || pl >= hi) continue;
     if (pl >= lo && ph <= hi && p->st != SP_ASKED) {
       xfree(p->buf); p->buf = 0; p->st = SP_FREE;
-      x->held--; sp_all--;
+      x->held--; sp_all--; x->nfreed++;
       continue;
     }
+    x->nzeroed++;
     u64 zl = pl > lo ? pl : lo, zh = ph < hi ? ph : hi;
     memset(p->buf + (size_t)(zl - pl) * 512, 0, (size_t)(zh - zl) * 512);
   }
@@ -2379,11 +2383,34 @@ static void report(void) {
 }
 /* sparse disks (plan-2gb A5): a guest that asked (sp_req) paused, and one
  * paused so until its MBs are fewer (or none, after a flush) resumed */
+/* a sparse pause past 30 s, told every 30 s: what is held and how, and the
+ * discards' punches (plan-trim's soak: a flush that never ended) */
+static void sp_tell(int id, vm *v, struct xmap *x) {
+  i64 now = plat_now_ms();
+  if (v->state != S_PAUSE || now - v->paused_at < 30000 || now - v->sp_said < 30000) return;
+  v->sp_said = now;
+  int st[4] = { 0 }, pq[3] = { 0 };
+  for (int k = 0; k < SP_HARD; k++) if (x->pend[k].st >= 0 && x->pend[k].st < 4) st[x->pend[k].st]++;
+  for (int k = 0; x->pq && k < SP_PQ; k++) if (x->pq[k].st >= 0 && x->pq[k].st < 3) pq[x->pq[k].st]++;
+  hv_out("c4pc: hv: vm"); outn(id); hv_out(" sparse pause "); outn((now - v->paused_at) / 1000);
+  hv_out(" s: sp_pause "); outn(v->sp_pause); hv_out(" flushing "); outn(x->flushing); hv_out(" held "); outn(x->held);
+  hv_out(" (want "); outn(st[SP_WANT]); hv_out(" asked "); outn(st[SP_ASKED]); hv_out(" full "); outn(st[SP_FULL]);
+  hv_out(") all "); outn(sp_all); hv_out("; punches "); outn(x->npq); hv_out(" (queued "); outn(pq[PQ_QUEUED]);
+  hv_out(" asked "); outn(pq[PQ_ASKED]); hv_out("); discards "); outn(x->ndisc); hv_out(", pieces freed "); outn(x->nfreed);
+  hv_out(", zeroed "); outn(x->nzeroed); hv_out(", trimmed "); outn((i64)x->trimmed); hv_out(" sectors\n");
+  for (int k = 0, said = 0; k < SP_HARD && said < 4; k++)
+    if (x->pend[k].st != SP_FREE) {
+      hv_out("c4pc: hv:   piece "); outn(x->pend[k].mb); hv_out(" st "); outn(x->pend[k].st);
+      hv_out(" under a punch "); outn(sp_punching(x, x->pend[k].mb * SP_SECT, x->pend[k].mb * SP_SECT + SP_SECT)); hv_out("\n");
+      said++;
+    }
+}
 static void sp_tick(void) {
   for (int id = 1; id < HV_MAX; id++) {
     vm *v = &vms[id];
     struct xmap *x = v->sp_req || v->sp_pause ? sp_map(id) : 0;
     if (!x) { v->sp_req = 0; continue; }
+    if (x->pend) sp_tell(id, v, x);
     if (v->sp_req && sp_live(v) && pause_run(v) && !v->sp_pause) v->sp_pause = 1;
     v->sp_req = 0;
     if (v->sp_pause == 1 && v->state == S_PAUSE && (x->flushing ? !x->held : x->held < SP_SOFT / 2 && sp_all < SP_ALL_SOFT / 2)) {

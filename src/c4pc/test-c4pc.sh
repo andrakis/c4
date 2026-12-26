@@ -284,6 +284,8 @@ bash src/c4pc/test-c4ix-ashtests.sh || fail=1
 bash src/c4pc/test-c4ix-c99.sh || fail=1
 # uname, config.guess, config.sub and c4configure (test-c4ix-configure.sh)
 bash src/c4pc/test-c4ix-configure.sh || fail=1
+# Busybox's tools in /usr/bin, on the default PATH (test-c4ix-usrbin.sh)
+bash src/c4pc/test-c4ix-usrbin.sh || fail=1
 # #! scripts: interpreters, from execve and spawn (test-c4ix-shebang.sh)
 bash src/c4pc/test-c4ix-shebang.sh || fail=1
 # sh's exec, and a ./configure that sh runs (test-c4ix-shexec.sh)

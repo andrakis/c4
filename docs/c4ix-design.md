@@ -2350,7 +2350,10 @@ first on `PATH` still has them in the shell it runs itself again in; one
 given no `PATH` starts at the default too. So `ssh host 'cmd'`, which
 Dropbear runs as `sh -c cmd`, has Dropbear's `PATH`: `/usr/bin:/bin`, or
 `/usr/sbin:/usr/bin:/sbin:/bin` for root. `/usr/games/bin` is not on it,
-while an `ssh host` login's prompt has it.
+while an `ssh host` login's prompt has it. `/usr/bin` holds Busybox's
+tools that C4IX has none of its own for (`grep`, `sed`, `sort`, `sleep` ...:
+docs/busybox-port.md, plan-shell D11), so neither order of the two
+shadows a C4IX program.
 
 **`PROMPT_COMMAND`** (2026-12-17), when it is set, is run before each prompt,
 as bash does, and `$?` is afterwards what it was. Midnight Commander's

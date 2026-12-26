@@ -58,6 +58,23 @@ typedef uint32_t uword;
 #define WBITS 32
 #define C4PC_HAS_MMU 1
 #endif
+/* ---- two words in one c4pc (plan-mixedword) ----
+ * c4pcw64.elf's hypervisor runs 32-bit machines beside its 64-bit ones:
+ * the engine's modules (engine, mmu, smp, par, accel, the crypto, the FPU,
+ * PRTF, the debugger, the games) are built a second time at the 32-bit
+ * word, C4PC_WSECOND, their names w32_... (pc/w32names.h, made from the
+ * first copy's), and linked beside the first. The devices, the platform
+ * and the hypervisor are one copy, every machine's: a machine is laid out
+ * the same at either word (wfield, below), and what of it is its word's
+ * the devices reach through its engine's table (struct engops, eng_of).
+ * wfield: a word kept in struct machine, which hv.c and the devices read
+ * at either word -- the word itself, but 8 bytes in the second copy, as
+ * the first's; the CPU-local window stays words, padded to the first's */
+#ifdef C4PC_WSECOND
+typedef int64_t wfield;
+#else
+typedef word wfield;
+#endif
 /* a word's bytes, low first, at p */
 static inline word word_le(const uint8_t *p) {
   uword v = 0;
@@ -426,14 +443,14 @@ struct machine {
    * (libjs's typed arrays read 0 past the end instead) */
   u8 *u8; word *w; u32 size, wmask, stack_top;
   /* registers */
-  word pc, sp, bp, a, mode;
+  wfield pc, sp, bp, a, mode;
   i64 cycle, skipped;
-  word trap_handler, cycle_interval, cycle_handler, trap_pc, trap_restores_interval;
+  wfield trap_handler, cycle_interval, cycle_handler, trap_pc, trap_restores_interval;
   int b_fired; i64 b_next_irq;
-  word sigh[64];                   /* signal handlers, 0..63 */
-  word pending_signal;
+  wfield sigh[64];                 /* signal handlers, 0..63 */
+  wfield pending_signal;
   i64 missed_traps;
-  word tt, tp, hnd, jmode, jinterval;
+  wfield tt, tp, hnd, jmode, jinterval;
   i32 irq_hold;
   int no_fpu;
   /* the accelerators' loader (INFO's C4I_ACCEL; --no-accel) and the OS
@@ -522,9 +539,12 @@ struct machine {
   int cpu_id, cpu_state;               /* CPU_OFF ... (smp.c) */
   int acc_k;                           /* the accelerators' hold and scratch: the PC processor's it runs on (accel.h) */
   word local[64];                      /* the CPU-local window, 64 words from 0x800 */
+#ifdef C4PC_WSECOND
+  word local_pad[64];                  /* (the first copy's 64 words of 8 bytes) */
+#endif
   volatile int ipi_pending;
   int ipi_at_trap;                     /* for tests: an IPI only as a trap enters its handler */
-  word wait_addr, wait_val; i32 cpu_status;
+  wfield wait_addr, wait_val; i32 cpu_status;
   i64 wake_at;
   /* the parallel engine's (par.c): a CPU other than 0, which asks CPU 0
    * for the devices and takes none of their interrupts; and serving,
@@ -534,7 +554,7 @@ struct machine {
    * breakpoints' page table (a byte a 4 KB page), and the pc this CPU
    * runs once without looking (the breakpoint it stopped at). Last, so
    * that no field the loops use moves */
-  struct dbgst *dbgp; const u8 *dbg_bpk, *dbg_bpu; word dbg_skip; int dbg_skip_on;
+  struct dbgst *dbgp; const u8 *dbg_bpk, *dbg_bpu; wfield dbg_skip; int dbg_skip_on;
   /* its watchpoints (plan D5): the page tables of the pages watched for
    * writes and for reads while there are any (else 0: the slow paths'
    * one test), the same always (the debug loops'), a byte that says an
@@ -542,7 +562,7 @@ struct machine {
    * an instruction (DBG_HOW_*), and the branch ring (DBG_RING words) */
   const u8 *dbg_wpw, *dbg_wpr, *dbg_wtw, *dbg_wtr;
   volatile u8 dbg_wst;
-  int dbg_how; word dbg_howarg;
+  int dbg_how; wfield dbg_howarg;
   word *dbg_ring;
 };
 
@@ -841,6 +861,38 @@ u32 dev_dma_write(machine *m, u32 addr, const u8 *b, u32 len);
 int dev_dma_probe(machine *m, u32 addr, u32 len, int write);   /* a user task's: its page fault now */
 i64 mmu_dma_space(machine *m, u32 ptbr, u32 addr, i32 len, int write);
 word mmu_ptbr(mmu *u);
+/* ---- a machine's engine (engops.c; plan-mixedword) ----
+ * what the devices, the platform and the hypervisor ask of a machine's
+ * own engine, its word's: the first copy's (eng_ops), or in c4pcw64.elf
+ * the 32-bit copy's (w32_eng_ops) for a 32-bit guest. Every type here is
+ * the same at either word: a word as i64, an address as u32 */
+struct engops {
+  int wb, wsh, wbits;                  /* the word's bytes, their log2, its bits */
+  machine *(*machine_new)(u32 arena_bytes, drive **drives, int ndrives, double mhz);
+  int (*machine_boot)(machine *m, const u8 *image, u32 len, int argc, char **argv);
+  int (*machine_run)(machine *m, i64 max_cycles);
+  mmu *(*mmu_new)(machine *m);
+  smp *(*smp_new)(machine *m0, int n, i32 quantum);
+  int (*par_start_on)(smp *s, const int *procs);
+  int (*par_aps)(smp *s);
+  void (*par_pause)(smp *s, int on);
+  void (*par_wait0)(smp *s, int ms);
+  int (*par_ap_take)(int pk);
+  int (*par_after)(smp *s, int r, i32 *status);
+  void (*par_shutdown)(smp *s);
+  i64 (*machine_clock)(machine *m);
+  i64 (*kernel_phys)(machine *m, u32 udir, u32 x, int pin);
+  i64 (*kernel_pte)(machine *m, u32 udir, u32 x);
+  i64 (*mmu_dma_check)(mmu *u, u32 addr, i32 len, int write, int pin);
+  i64 (*mmu_dma_space)(machine *m, u32 ptbr, u32 addr, i32 len, int write);
+  i64 (*mmu_ptbr)(mmu *u);
+  void (*dbg_wacc)(machine *m, uint64_t pa, u32 n, int acc, int how);
+  void (*dbg_wrange)(machine *m, uint64_t pa, uint64_t n, int acc, int how);
+};
+extern const struct engops eng_ops;    /* this copy's */
+/* M's engine: its word's. engops.c's own (weak) is eng_ops; the
+ * hypervisor's (pc/hv.c) is its guest's */
+const struct engops *eng_of(machine *m);
 void plat_fatal(const char *msg);      /* never returns */
 /* CD drives (cdrom.c): the PC's, from base on (pc.c); and an ISO image's (c4pc-host --cdrom) */
 int cdrom_find(drive **drives, int *nd, int max, int base, void (*log)(const char *));

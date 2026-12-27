@@ -78,7 +78,7 @@ part boot1 > $W/b1.txt; part boot2 > $W/b2.txt
 grep -qaF "vm: d: its home drive B: is /vm/d/home.tar (0 KB)" $W/b1.txt && ok "vm up: d given /vm/d/home.tar as B: (none yet: empty)" || bad "vm up said no home drive ($(grep -a 'home' $W/b1.txt | head -2))"
 grep -qaF "files are written to B: (HOME=B:)" $W/b1.txt && ok "DRIVES.SYS: files are written to B:" || bad "DRIVES.SYS's home ($(grep -a 'HOME=' $W/b1.txt | head -1))"
 ! grep -qaF "d: boot-mark" $W/b1.txt && ok "the first boot: no SEEN.TXT to type yet" || bad "the first boot typed boot-mark"
-grep -qaE "vm[0-9]+ d's home drive B:, 1 files" $W/b2.txt && ok "the second start: its home given with 1 file" || bad "the second start's home ($(grep -a "home drive" $W/b2.txt | head -2))"
+grep -qaE "vm[0-9]+ d's home drive B:, [1-9][0-9]* files" $W/b2.txt && ok "the second start: its home given with what the first wrote (SEEN.TXT and DOS's directory list)" || bad "the second start's home ($(grep -a "home drive" $W/b2.txt | head -2))"
 grep -qaF "d: boot-mark" $W/b2.txt && ok "the second boot typed B:SEEN.TXT: boot-mark" || bad "the second boot did not type boot-mark"
 debugfs -R "dump /d/home.tar $W/home.tar" $W/hd.img > /dev/null 2>&1
 if [ -s $W/home.tar ] && python3 -I -c "

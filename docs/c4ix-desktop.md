@@ -2340,3 +2340,62 @@ need no rebuild at all.
   window.c. It checks bounce in a window of its own, in the background, and
   in the Terminal's canvas with WIN_CANVAS=1; and a `window` game from
   Run..., handed over and reaped.
+
+### Widgets, scroll bars, and the pane (plan-native-windows N4)
+
+An app window may have rows of the kit's widgets above and below its
+surface, and scroll bars beside it. The desktop draws them in the look,
+scheme and font in use, and tells the program only what they did.
+
+- **WA_WIDGET** (win, id, kind, row, flags, value, weight; text) adds a
+  widget, changes it when its id comes again, or takes it away (kind 0).
+  - Rows 0 and 1 are above the surface, rows 2 and 3 below; each is as
+    tall as its tallest widget.
+  - Fixed widgets keep their width, and the stretching ones (fields, the
+    status line, tabs) share the rest by weight.
+  - The kinds:
+    - a button, with a stock icon (back, forward, reload, stop, home, new,
+      menu, go) or a label;
+    - an edit field;
+    - a throbber, turning while its value is 1 (the window's timer, ten
+      times a second);
+    - tabs, with a + and an x beside them;
+    - a status line, a progress bar (0 to 1000), a label.
+  - Flags: greyed, pressed, and WWF_KEYS, which gives a field the keys.
+- **A field is the desktop's to edit** (ui_field_key: the caret, the
+  clipboard keys).
+  - A click in it, or WWF_KEYS, gives it the keys.
+  - Enter and Esc give them back and tell the program (WE_WIDGET,
+    WV_ENTER or WV_ESCAPE, with the text).
+  - Keys typed there never reach the program. A field being typed in
+    keeps what was typed, unless the program gives it the keys anew.
+- **WE_WIDGET** (win, id, what, value; text):
+  - WV_PRESS: a button pressed and let go over it; a greyed one gives
+    nothing.
+  - WV_ENTER, WV_ESCAPE: from a field.
+  - WV_FOCUS: a field given the keys by a click.
+  - WV_TAB: a tab picked. WV_TABCLOSE: the x, or a middle click on a tab.
+    WV_TABNEW: the +.
+- **WA_SCROLL** (win, which, total, visible, position) puts a bar down the
+  pane's side (0) or along its foot (1); total 0 takes it away.
+  - Its arrows, track and thumb move it, the held ones repeating as the
+    kit's do, and the program hears WE_SCROLL with the new position.
+  - The program scrolls its own pixels, and sends WA_SCROLL again when what
+    it shows changes.
+- **The pane** is what the rows and bars leave of the client area.
+  - The surface is drawn there.
+  - WE_SIZE, the mouse and the damage rectangles are in its coordinates.
+  - A frame of the surface's alone draws only the pane, not the rows.
+  - With no widgets and no bars the pane is the whole client area, as
+    before, so window.h's programs see nothing new.
+- Tests: test-desktop-appwin.mjs gives appdemo a toolbar, tabs, a status
+  row and both bars. It checks:
+  - the pane's size (304x112 of 320x200), with the surface drawn under
+    the rows;
+  - Back pressed, a greyed Forward silent;
+  - the field edited by the desktop, Enter and Esc with its text, the
+    program hearing none of those keys;
+  - a tab picked, and +;
+  - both bars' arrows;
+  - a click in the pane in its own coordinates;
+  - the throbber turning by itself.

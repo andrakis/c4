@@ -9,6 +9,9 @@
 //   p  the hand pointer over it   f / g  the whole screen, and back
 //   c  "appdemo-clip" to the clipboard   v  the clipboard asked for
 //   n  a second window   q  the end
+//   w  widgets (plan-native-windows N4): a toolbar (Back, Forward greyed, Reload, an
+//      address field, a throbber), tabs, a status line and a progress bar, and
+//      scroll bars beside the pane   l  the address field given the keys
 // A right click opens a pop-up menu (One, Two). Closing its window asks it
 // first (WM_CLOSE): it says so, and ends.
 //
@@ -108,6 +111,8 @@ int main(int argc, char **argv) {
             uprintf("appdemo: %d menu %d %d %d\n", ++seq, ev[0], ev[1], ev[2]);
             if (ev[1] == 0 && ev[2] == 5) done = 1;
         } else if (k == WE_PASTE) uprintf("appdemo: %d paste %s\n", ++seq, text);
+        else if (k == WE_WIDGET) uprintf("appdemo: %d widget %d %d %d [%s]\n", ++seq, ev[1], ev[2], ev[3], text);
+        else if (k == WE_SCROLL) uprintf("appdemo: %d scroll %d %d\n", ++seq, ev[1], ev[2]);
         else if (k == WE_GONE) uprintf("appdemo: %d gone %d\n", ++seq, ev[0]);
         else if (k == WE_CLOSE) {
             uprintf("appdemo: %d close asked %d\n", ++seq, ev[0]);
@@ -129,6 +134,20 @@ int main(int argc, char **argv) {
                 wkapp_surface(win2, 1, p8, 160, 100, 160, 8, pal);
                 wkapp_present(win2, 1, WP_SCALED, 0, 0);
             }
+            else if (ev[3] == 'w') {
+                wkapp_widget(win1, 1, WW_BUTTON, 0, 0, WIC_BACK, 0, "Back");
+                wkapp_widget(win1, 2, WW_BUTTON, 0, WWF_GREY, WIC_FORWARD, 0, "Forward");
+                wkapp_widget(win1, 3, WW_BUTTON, 0, 0, WIC_RELOAD, 0, "Reload");
+                wkapp_widget(win1, 10, WW_FIELD, 0, 0, 0, 1, "about:blank");
+                wkapp_widget(win1, 11, WW_THROBBER, 0, 0, 1, 0, "");
+                wkapp_widget(win1, 12, WW_TABS, 1, 0, 0, 1, "One\nTwo");
+                wkapp_widget(win1, 13, WW_STATUS, 2, 0, 0, 1, "Ready");
+                wkapp_widget(win1, 14, WW_PROGRESS, 2, 0, 500, 0, "");
+                wkapp_scroll(win1, 0, 1000, 100, 0);
+                wkapp_scroll(win1, 1, 640, 200, 0);
+                wkapp_flush();
+            }
+            else if (ev[3] == 'l') { wkapp_widget(win1, 10, WW_FIELD, 0, WWF_KEYS, 0, 1, "about:blank"); wkapp_flush(); }
             else if (ev[3] == 'q') done = 1;
         }
     }

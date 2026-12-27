@@ -61,7 +61,12 @@ struct appw {
     char ptext[AW_POPTEXT];
     char *dl;                     // window.h's drawing ops (WA_DRAW): the record's words, as they came
     int dlen;
+    // widgets in rows above and below the pane (WA_WIDGET), and the pane's scroll bars (WA_SCROLL)
+    struct awidget { int id, kind, row, flags, value, weight, caret; char text[256]; } wd[24];
+    int nwd, kfocus, down_id, throbbing;
+    int sb[2][3];                 // [which] total, visible, position
 };
+enum { AW_WIDGETS = 24, AW_WTEXT = 256, AW_TABS = 16, AW_SB = 16 };
 
 static struct appw *A(struct win *w) { return (struct appw *)w->st; }
 static struct aconn *conn(int c) { return c > 0 && c <= CONNS && conns[c - 1].used ? &conns[c - 1] : 0; }
@@ -153,6 +158,180 @@ static struct win *find(int c, int wid) {
     return 0;
 }
 
+// ---- rows, widgets and the pane ------------------------------------------------------
+//
+// Rows 0 and 1 above the pane, 2 and 3 below it, each as tall as its
+// tallest widget; the scroll bars down the pane's right and along its
+// foot. The pane is the rest: the program's surface is drawn there, and
+// its mouse, sizes and damage are in its coordinates. With no widgets and
+// no bars the pane is the whole client area, as it was.
+struct alay { int px, py, pw, ph, ry[4], rh[4], vb, hb; };
+static int wkind_h(int k) {
+    if (k == WW_BUTTON || k == WW_FIELD || k == WW_THROBBER) return 28;
+    if (k == WW_TABS) return 24;
+    return 20;
+}
+static void layout(struct appw *a, int cw, int ch, struct alay *L) {
+    int r, k, h, y, bh;
+    r = 0;
+    while (r < 4) {
+        h = 0; k = 0;
+        while (k < a->nwd) { if (a->wd[k].row == r && wkind_h(a->wd[k].kind) > h) h = wkind_h(a->wd[k].kind); ++k; }
+        L->rh[r] = h;
+        ++r;
+    }
+    L->vb = a->sb[0][0] > 0; L->hb = a->sb[1][0] > 0;
+    y = 0;
+    L->ry[0] = 0; y = L->rh[0]; L->ry[1] = y; y = y + L->rh[1];
+    bh = L->rh[2] + L->rh[3];
+    L->px = 0; L->py = y;
+    L->pw = cw - (L->vb ? AW_SB : 0);
+    L->ph = ch - y - bh - (L->hb ? AW_SB : 0);
+    if (L->pw < 1) L->pw = 1;
+    if (L->ph < 1) L->ph = 1;
+    L->ry[2] = L->py + L->ph + (L->hb ? AW_SB : 0); L->ry[3] = L->ry[2] + L->rh[2];
+}
+static void win_layout(struct win *w, struct alay *L) { int cw, ch; wk_size(w->id, &cw, &ch); layout(A(w), cw, ch, L); }
+
+// the tabs' labels, a line each, into LABELS (their text is cut where each ends)
+static char tabbuf[AW_WTEXT];
+static char *tablabels[AW_TABS + 1];
+static int tabs_of(struct awidget *d) {
+    int n, k;
+    ui_ncpy(tabbuf, d->text, AW_WTEXT);
+    n = 0; k = 0;
+    if (tabbuf[0]) { tablabels[0] = tabbuf; n = 1; }
+    while (tabbuf[k] && n < AW_TABS) {
+        if (tabbuf[k] == 10) { tabbuf[k] = 0; if (tabbuf[k + 1]) { tablabels[n] = tabbuf + k + 1; ++n; } }
+        ++k;
+    }
+    tablabels[n] = 0;
+    return n;
+}
+// widget I's place in its row: fixed widths first, the rest shared by weight
+static int wfixed(struct awidget *d) {
+    if (d->kind == WW_BUTTON) return d->value ? 26 : ui_len(d->text) * 6 + 16;
+    if (d->kind == WW_THROBBER) return 24;
+    if (d->kind == WW_PROGRESS) return 120;
+    if (d->kind == WW_LABEL) return ui_len(d->text) * 6 + 8;
+    return 0;
+}
+static int wweight(struct awidget *d) {
+    if (d->kind == WW_FIELD || d->kind == WW_STATUS || d->kind == WW_TABS) return d->weight > 0 ? d->weight : 1;
+    return 0;
+}
+static void wplace(struct appw *a, int cw, int i, int *x, int *wd) {
+    int k, r, fixed, weights, left, at, share;
+    r = a->wd[i].row;
+    fixed = 4; weights = 0;
+    k = 0;
+    while (k < a->nwd) { if (a->wd[k].row == r) { fixed = fixed + wfixed(&a->wd[k]) + 4; weights = weights + wweight(&a->wd[k]); } ++k; }
+    left = cw - fixed;
+    if (left < 0) left = 0;
+    at = 4;
+    k = 0;
+    while (k < a->nwd) {
+        if (a->wd[k].row == r) {
+            share = wfixed(&a->wd[k]);
+            if (wweight(&a->wd[k])) share = weights ? left * wweight(&a->wd[k]) / weights : 0;
+            if (k == i) { *x = at; *wd = share; return; }
+            at = at + share + 4;
+        }
+        ++k;
+    }
+    *x = 0; *wd = 0;
+}
+// the widget at (X, Y) in the client area, or -1
+static int widget_at(struct appw *a, int cw, struct alay *L, int x, int y) {
+    int k, wx, ww, r;
+    k = 0;
+    while (k < a->nwd) {
+        r = a->wd[k].row;
+        if (y >= L->ry[r] && y < L->ry[r] + L->rh[r]) {
+            wplace(a, cw, k, &wx, &ww);
+            if (x >= wx && x < wx + ww) return k;
+        }
+        ++k;
+    }
+    return 0 - 1;
+}
+
+// the stock icons (WIC_*), 16x16, in RGB
+static void wicon(int ic, int x, int y, int rgb) {
+    if (ic == WIC_BACK || ic == WIC_FORWARD || ic == WIC_GO) {
+        if (ic == WIC_BACK) { d_line(x + 3, y + 8, x + 8, y + 3, rgb); d_line(x + 3, y + 8, x + 8, y + 13, rgb); d_rect(x + 3, y + 7, 10, 2, rgb); }
+        else { d_line(x + 12, y + 8, x + 7, y + 3, rgb); d_line(x + 12, y + 8, x + 7, y + 13, rgb); d_rect(x + 3, y + 7, 10, 2, rgb); }
+    } else if (ic == WIC_RELOAD) {
+        d_disc(x + 8, y + 8, 6, rgb); d_disc(x + 8, y + 8, 4, C_FACE);
+        d_rect(x + 9, y + 1, 5, 5, C_FACE); d_line(x + 9, y + 1, x + 13, y + 3, rgb); d_line(x + 9, y + 5, x + 13, y + 3, rgb);
+    } else if (ic == WIC_STOP) {
+        d_line(x + 3, y + 3, x + 12, y + 12, rgb); d_line(x + 4, y + 3, x + 13, y + 12, rgb);
+        d_line(x + 12, y + 3, x + 3, y + 12, rgb); d_line(x + 13, y + 3, x + 4, y + 12, rgb);
+    } else if (ic == WIC_HOME) {
+        d_line(x + 2, y + 8, x + 8, y + 2, rgb); d_line(x + 8, y + 2, x + 14, y + 8, rgb);
+        d_recto(x + 4, y + 8, 8, 6, rgb); d_rect(x + 7, y + 10, 2, 4, rgb);
+    } else if (ic == WIC_NEW) { d_rect(x + 7, y + 3, 2, 10, rgb); d_rect(x + 3, y + 7, 10, 2, rgb); }
+    else if (ic == WIC_MENU) { d_rect(x + 3, y + 4, 10, 2, rgb); d_rect(x + 3, y + 7, 10, 2, rgb); d_rect(x + 3, y + 10, 10, 2, rgb); }
+}
+
+static void draw_widget(struct appw *a, int cw, struct alay *L, int i, int ox, int oy, int focused) {
+    struct awidget *d;
+    int x, y, wd, h, n, k, cx, cy, ph, grey;
+    d = &a->wd[i];
+    wplace(a, cw, i, &x, &wd);
+    if (wd <= 0) return;
+    x = ox + x;
+    y = oy + L->ry[d->row];
+    h = L->rh[d->row];
+    grey = (d->flags & WWF_GREY) != 0;
+    if (d->kind == WW_BUTTON) {
+        ui_button(x, y + (h - 24) / 2, wd, 24, d->value ? "" : grey ? "" : d->text, a->down_id == d->id || (d->flags & WWF_PRESSED), 0);
+        if (d->value) wicon(d->value, x + (wd - 16) / 2, y + (h - 16) / 2, grey ? C_SHADOW : C_DARK);
+        else if (grey) d_text(x + (wd - ui_len(d->text) * 6) / 2, y + (h - 12) / 2, C_SHADOW, F_SANS, d->text);
+    } else if (d->kind == WW_FIELD) ui_field(x, y + (h - 22) / 2, wd, d->text, d->caret, focused && a->kfocus == d->id);
+    else if (d->kind == WW_THROBBER) {
+        if (!d->value) return;
+        ph = (wk_now() / 100) & 7;
+        // eight dots round a ring, one of them bright, moving round
+        k = 0;
+        while (k < 8) {
+            cx = x + 12 + (k == 1 || k == 3 ? 4 : k == 2 ? 6 : k == 5 || k == 7 ? 0 - 4 : k == 6 ? 0 - 6 : 0);
+            cy = y + h / 2 + (k == 0 ? 0 - 6 : k == 1 || k == 7 ? 0 - 4 : k == 3 || k == 5 ? 4 : k == 4 ? 6 : 0);
+            d_disc(cx, cy, k == ph ? 2 : 1, k == ph ? C_TITLE : C_SHADOW);
+            ++k;
+        }
+    } else if (d->kind == WW_TABS) {
+        n = tabs_of(d);
+        d_clip(x - ox, y - oy, wd - 52, h);
+        ui_tabs(x, y + 1, tablabels, n, d->value);
+        d_clip_end();
+        ui_button(x + wd - 50, y + 1, 22, 22, "+", 0, 0);
+        ui_button(x + wd - 25, y + 1, 22, 22, "x", 0, 0);
+    } else if (d->kind == WW_STATUS) {
+        n = (wd - 8) / 6;
+        d_textn(x + 4, y + (h - 12) / 2, grey ? C_SHADOW : C_DARK, 11, F_SANS, 0, d->text, ui_len(d->text) < n ? ui_len(d->text) : n);
+    } else if (d->kind == WW_PROGRESS) ui_progress(x, y + (h - 14) / 2, wd, 14, d->value, 1000);
+    else if (d->kind == WW_LABEL) d_text(x + 4, y + (h - 12) / 2, grey ? C_SHADOW : C_DARK, F_SANS, d->text);
+}
+
+static void draw_rows(struct appw *a, int cw, int ch, struct alay *L, int ox, int oy, int focused) {
+    int r, k;
+    r = 0;
+    while (r < 4) {
+        if (L->rh[r]) {
+            d_rect(ox, oy + L->ry[r], cw, L->rh[r], C_FACE);
+            if (r < 2) d_rect(ox, oy + L->ry[r] + L->rh[r] - 1, cw, 1, C_SHADOW);
+            else d_rect(ox, oy + L->ry[r], cw, 1, C_SHADOW);
+        }
+        ++r;
+    }
+    k = 0;
+    while (k < a->nwd) { draw_widget(a, cw, L, k, ox, oy, focused); ++k; }
+    if (L->vb) ui_scrollbar(ox + L->px + L->pw, oy + L->py, L->ph, a->sb[0][0], a->sb[0][1], a->sb[0][2]);
+    if (L->hb) ui_hscrollbar(ox + L->px, oy + L->py + L->ph, L->pw, a->sb[1][0], a->sb[1][1], a->sb[1][2]);
+    if (L->vb && L->hb) d_rect(ox + L->px + L->pw, oy + L->py + L->ph, AW_SB, AW_SB, C_FACE);
+}
+
 // the client area's size, and the window's frame around it
 static void chrome(struct win *w, int *fw, int *fh) {
     *fw = w->w - wk_client_w(w);
@@ -161,8 +340,10 @@ static void chrome(struct win *w, int *fw, int *fh) {
 
 static void tell_size(struct win *w) {
     struct appw *a;
+    struct alay L;
     a = A(w);
-    a->cw = wk_client_w(w); a->ch = wk_client_h(w);
+    win_layout(w, &L);
+    a->cw = L.pw; a->ch = L.ph;
     if (a->cw < 1) a->cw = 1;
     if (a->ch < 1) a->ch = 1;
     ev[1] = a->cw; ev[2] = a->ch;
@@ -281,7 +462,9 @@ static void rec_present(struct win *w, char *r, int len) {
     struct appw *a;
     struct asurf *s;
     int sid, n, i, x, y, rw, rh, first, nv, v[4];
+    struct alay PL;
     a = A(w);
+    win_layout(w, &PL);
     nv = (len - 8) / 4;
     i = 0;
     while (i < 4) { v[i] = i < nv ? get32(r + 8 + 4 * i) : 0; ++i; }
@@ -305,8 +488,8 @@ static void rec_present(struct win *w, char *r, int len) {
     if (n < 0 || 4 + 4 * n > nv) n = 0;
     if (first || a->how == WP_SCALED || n == 0) {
         if (first) wk_invalidate(a->win, 0, 0, 0, 0);
-        else if (a->how == WP_SCALED) wk_invalidate_covered(a->win, 0, 0, a->cw, a->ch);
-        else wk_invalidate_covered(a->win, 0, 0, s->w < a->cw ? s->w : a->cw, s->h < a->ch ? s->h : a->ch);
+        else if (a->how == WP_SCALED) wk_invalidate_covered(a->win, PL.px, PL.py, PL.pw, PL.ph);
+        else wk_invalidate_covered(a->win, PL.px, PL.py, s->w < PL.pw ? s->w : PL.pw, s->h < PL.ph ? s->h : PL.ph);
     } else {
         i = 0;
         while (i < n) {
@@ -316,8 +499,8 @@ static void rec_present(struct win *w, char *r, int len) {
             if (x + rw > s->w) rw = s->w - x;
             if (y + rh > s->h) rh = s->h - y;
             if (rw > 0 && rh > 0) {
-                if (n == 1) wk_invalidate_covered(a->win, x, y, rw, rh);
-                else wk_invalidate(a->win, x, y, rw, rh);
+                if (n == 1) wk_invalidate_covered(a->win, PL.px + x, PL.py + y, rw, rh);
+                else wk_invalidate(a->win, PL.px + x, PL.py + y, rw, rh);
             }
             ++i;
         }
@@ -407,6 +590,54 @@ static void draw_list(struct appw *a, int ox, int oy, int cw, int ch) {
     }
 }
 
+// WA_WIDGET: widget ID added, changed, or (kind 0) taken away
+static void rec_widget(struct win *w, char *r, int len) {
+    struct appw *a;
+    struct awidget *d;
+    int v[7], i, k, nv;
+    char *text;
+    a = A(w);
+    nv = (len - 8) / 4;
+    i = 0;
+    while (i < 7) { v[i] = i < nv ? get32(r + 8 + 4 * i) : 0; ++i; }
+    text = len > 36 ? r + 36 : "";
+    k = 0;
+    while (k < a->nwd && a->wd[k].id != v[1]) ++k;
+    if (v[2] == 0) {
+        if (k >= a->nwd) return;
+        if (a->kfocus == v[1]) a->kfocus = 0;
+        while (k + 1 < a->nwd) { a->wd[k] = a->wd[k + 1]; ++k; }
+        --a->nwd;
+    } else {
+        if (v[1] <= 0 || v[2] < WW_BUTTON || v[2] > WW_LABEL || v[3] < 0 || v[3] > 3) return;
+        if (k >= a->nwd) {
+            if (a->nwd >= AW_WIDGETS) return;
+            k = a->nwd; ++a->nwd;
+            a->wd[k].text[0] = 0; a->wd[k].caret = 0;
+        }
+        d = &a->wd[k];
+        d->id = v[1]; d->kind = v[2]; d->row = v[3]; d->flags = v[4]; d->value = v[5]; d->weight = v[6];
+        // a field being typed in keeps what is typed, unless it is given the keys anew
+        if (!(d->kind == WW_FIELD && a->kfocus == d->id && !(d->flags & WWF_KEYS))) {
+            ui_ncpy(d->text, text, AW_WTEXT);
+            d->caret = ui_len(d->text);
+        }
+        if (d->kind == WW_FIELD && (d->flags & WWF_KEYS)) { a->kfocus = d->id; d->caret = ui_len(d->text); d->flags = d->flags & ~WWF_KEYS; }
+    }
+    // a throbber turning: the window's timer, ten times a second
+    k = 0; i = 0;
+    while (k < a->nwd) { if (a->wd[k].kind == WW_THROBBER && a->wd[k].value) i = 1; ++k; }
+    if (i != a->throbbing) { a->throbbing = i; wk_timer(a->win, 2, i ? 100 : 0); }
+    wk_invalidate(a->win, 0, 0, 0, 0);
+}
+static void rec_scroll(struct win *w, int *v) {
+    struct appw *a;
+    a = A(w);
+    if (v[1] != 0 && v[1] != 1) return;
+    a->sb[v[1]][0] = v[2] > 0 ? v[2] : 0; a->sb[v[1]][1] = v[3] > 0 ? v[3] : 0; a->sb[v[1]][2] = v[4] > 0 ? v[4] : 0;
+    wk_invalidate(a->win, 0, 0, 0, 0);
+}
+
 // one whole record of connection C's
 static void record(int c, char *r, int len) {
     struct aconn *k;
@@ -441,6 +672,8 @@ static void record(int c, char *r, int len) {
     else if (op == WA_SURFACE) rec_surface(k, w, v);
     else if (op == WA_PRESENT) rec_present(w, r, len);
     else if (op == WA_DRAW) rec_draw(w, r, len);
+    else if (op == WA_WIDGET) rec_widget(w, r, len);
+    else if (op == WA_SCROLL) rec_scroll(w, v);
     else if (op == WA_FLAGS) {
         a->resizable = (v[1] & WF_RESIZABLE) != 0;
         w->resizable = a->resizable;
@@ -547,6 +780,7 @@ void app_tick() {
     struct win *w;
     struct appw *a;
     int c, n, got, f, now, nw, nh;
+    struct alay L;
     c = 1;
     while (c <= CONNS) {
         if ((k = conn(c))) {
@@ -586,7 +820,8 @@ void app_tick() {
             }
             // a full-screen window stays the screen's size
             if (a->full && (w->w != wk.sw || w->h != wk.sh)) wk_place(w->id, 0, 0, wk.sw, wk.sh);
-            nw = wk_client_w(w); nh = wk_client_h(w);
+            win_layout(w, &L);
+            nw = L.pw; nh = L.ph;
             if (nw != a->nw || nh != a->nh) { a->nw = nw; a->nh = nh; a->nat = now; }
             else if ((nw != a->cw || nh != a->ch) && now - a->nat >= AW_FOLLOW_MS) tell_size(w);
         }
@@ -599,7 +834,19 @@ void app_tick() {
 // Draw what is damaged of the surface shown: a pixel a pixel, only the part
 // inside the damage (the display reads no more of it than it draws), or the
 // whole surface scaled to the client area. Outside the surface, black.
+static void pane_draw(struct win *w, int ox, int oy, int cw, int ch, int sx, int sy);
 void app_draw(struct win *w, int ox, int oy, int cw, int ch, int focused) {
+    struct alay L;
+    struct appw *a;
+    a = A(w);
+    layout(a, cw, ch, &L);
+    // a frame of the program's alone: only the pane (a game's every frame)
+    if (!d_damage_within(ox + L.px, oy + L.py, L.pw, L.ph)) draw_rows(a, cw, ch, &L, ox, oy, focused);
+    pane_draw(w, ox + L.px, oy + L.py, L.pw, L.ph, wk_client_x(w) + L.px, wk_client_y(w) + L.py);
+}
+
+// the surface in the pane at (OX, OY), CW x CH; (SX, SY) the pane's place on the screen
+static void pane_draw(struct win *w, int ox, int oy, int cw, int ch, int sx, int sy) {
     struct appw *a;
     struct asurf *s;
     int x0, y0, x1, y1, cx, cy;
@@ -616,7 +863,7 @@ void app_draw(struct win *w, int ox, int oy, int cw, int ch, int focused) {
     x1 = s->w < cw ? s->w : cw; y1 = s->h < ch ? s->h : ch;
     // only the damage, where only the damage is drawn
     if (wk_part) {
-        cx = wk_client_x(w); cy = wk_client_y(w);
+        cx = sx; cy = sy;
         if (wk_dmg_x0 - cx > x0) x0 = wk_dmg_x0 - cx;
         if (wk_dmg_y0 - cy > y0) y0 = wk_dmg_y0 - cy;
         if (wk_dmg_x1 - cx < x1) x1 = wk_dmg_x1 - cx;
@@ -640,12 +887,78 @@ void app_drawn(struct win *w) {
     wsend(a, WE_READ, 2);
 }
 
+static void wsend_widget(struct appw *a, int id, int what, int value, char *text) {
+    ev[0] = a->wid; ev[1] = id; ev[2] = what; ev[3] = value;
+    csend(conn(a->c), WE_WIDGET, ev, 4, text ? text : "", text ? ui_len(text) : 0);
+}
+static void set_scroll(struct appw *a, int which, int pos) {
+    if (pos < 0 || pos == a->sb[which][2]) return;
+    a->sb[which][2] = pos;
+    ev[1] = which; ev[2] = pos;
+    wsend(a, WE_SCROLL, 3);
+    wk_invalidate(a->win, 0, 0, 0, 0);
+}
+// a press on the rows or the bars: 1 if it was theirs
+static int rows_mouse(struct appw *a, int ev_, int x, int y, int cw, int ch, struct alay *L, int b) {
+    struct awidget *d;
+    int k, wx, ww, n, vx, hy, had;
+    vx = L->px + L->pw; hy = L->py + L->ph;
+    // a press held in the pane goes on being the pane's, wherever the pointer goes
+    if (a->buttons && !ui_scroll_active() && ev_ != E_DOWN) return 0;
+    // a scroll bar's thumb dragged, its arrow or track pressed (held: the kit presses again)
+    if (ev_ == E_MOVE && ui_scroll_active()) {
+        if (L->vb && (k = ui_scroll_drag(vx, L->py, y)) >= 0) { set_scroll(a, 0, k); return 1; }
+        if (L->hb && (k = ui_scroll_drag(L->px, hy, x)) >= 0) { set_scroll(a, 1, k); return 1; }
+        return 1;
+    }
+    if (ev_ == E_DOWN && L->vb && (k = ui_scroll_click(x, y, vx, L->py, L->ph, a->sb[0][0], a->sb[0][1], a->sb[0][2])) >= 0) { set_scroll(a, 0, k); return 1; }
+    if (ev_ == E_DOWN && L->hb && (k = ui_hscroll_click(x, y, L->px, hy, L->pw, a->sb[1][0], a->sb[1][1], a->sb[1][2])) >= 0) { set_scroll(a, 1, k); return 1; }
+    if (ev_ == E_UP && a->down_id) {
+        k = widget_at(a, cw, L, x, y);
+        if (k >= 0 && a->wd[k].id == a->down_id && !(a->wd[k].flags & WWF_GREY)) wsend_widget(a, a->down_id, WV_PRESS, 0, 0);
+        a->down_id = 0;
+        wk_invalidate(a->win, 0, 0, 0, 0);
+        return 1;
+    }
+    if (x >= L->px && x < L->px + L->pw && y >= L->py && y < L->py + L->ph) return 0;
+    if (ev_ != E_DOWN) return ev_ != E_MOVE;
+    if ((k = widget_at(a, cw, L, x, y)) < 0) return 1;
+    d = &a->wd[k];
+    had = a->kfocus;
+    if (d->kind != WW_FIELD) a->kfocus = 0;
+    wplace(a, cw, k, &wx, &ww);
+    if (d->kind == WW_BUTTON && !(d->flags & WWF_GREY)) a->down_id = d->id;
+    else if (d->kind == WW_FIELD) {
+        a->kfocus = d->id;
+        d->caret = ui_field_hit(x, wx, ww, d->text, d->caret);
+        if (had != d->id) wsend_widget(a, d->id, WV_FOCUS, 0, 0);
+    } else if (d->kind == WW_TABS) {
+        if (x >= wx + ww - 50 && x < wx + ww - 28) wsend_widget(a, d->id, WV_TABNEW, 0, 0);
+        else if (x >= wx + ww - 25) wsend_widget(a, d->id, WV_TABCLOSE, d->value, 0);
+        else {
+            n = tabs_of(d);
+            k = ui_tab_hit(x, y, wx, L->ry[d->row] + 1, tablabels, n);
+            if (k >= 0 && b == 1) wsend_widget(a, d->id, WV_TABCLOSE, k, 0);
+            else if (k >= 0) { d->value = k; wsend_widget(a, d->id, WV_TAB, k, 0); }
+        }
+    }
+    wk_invalidate(a->win, 0, 0, 0, 0);
+    return 1;
+}
+
 void app_mouse(struct win *w, int ev_, int x, int y, int cw, int ch) {
     struct appw *a;
+    struct alay L;
     int b;
     a = A(w);
     if (!a->c) return;
     b = wm_button & 7;
+    layout(a, cw, ch, &L);
+    if (ev_ != E_WHEEL && rows_mouse(a, ev_, x, y, cw, ch, &L, b)) return;
+    // the pane: a press there takes the keys back from a field
+    if (ev_ == E_DOWN && a->kfocus) { a->kfocus = 0; wk_invalidate(a->win, 0, 0, 0, 0); }
+    if (ev_ != E_WHEEL) { x = x - L.px; y = y - L.py; }
+    cw = L.pw; ch = L.ph;
     if (ev_ == E_WHEEL) {
         if (wants(a, WM_WHEEL)) { ev[1] = a->mx; ev[2] = a->my; ev[3] = y; ev[4] = wk.mods; wsend(a, WE_WHEEL, 5); }
         return;
@@ -668,15 +981,32 @@ void app_mouse(struct win *w, int ev_, int x, int y, int cw, int ch) {
 
 void app_key(struct win *w, int code, int ch, int mods) {
     struct appw *a;
+    struct awidget *d;
+    int k;
     a = A(w);
-    if (!a->c || !wants(a, WM_KEYS)) return;
+    if (!a->c) return;
+    if (a->kfocus) {
+        k = 0;
+        while (k < a->nwd && a->wd[k].id != a->kfocus) ++k;
+        if (k >= a->nwd) a->kfocus = 0;
+        else {
+            d = &a->wd[k];
+            if (code == KEY_ENTER || ch == 13 || ch == 10) { a->kfocus = 0; wsend_widget(a, d->id, WV_ENTER, 0, d->text); }
+            else if (code == KEY_ESC) { a->kfocus = 0; wsend_widget(a, d->id, WV_ESCAPE, 0, d->text); }
+            else if (code == KEY_TAB) a->kfocus = 0;
+            else ui_field_key(d->text, AW_WTEXT - 1, &d->caret, code, ch, mods);
+            wk_invalidate(a->win, 0, 0, 0, 0);
+            return;
+        }
+    }
+    if (!wants(a, WM_KEYS)) return;
     ev[1] = 1; ev[2] = code; ev[3] = ch; ev[4] = mods;
     wsend(a, WE_KEY, 5);
 }
 void app_keyup(struct win *w, int code, int ch, int mods) {
     struct appw *a;
     a = A(w);
-    if (!a->c || !wants(a, WM_KEYUP)) return;
+    if (!a->c || a->kfocus || !wants(a, WM_KEYUP)) return;
     ev[1] = 0; ev[2] = code; ev[3] = ch; ev[4] = mods;
     wsend(a, WE_KEY, 5);
 }
@@ -707,11 +1037,25 @@ void app_close(struct win *w) {
     if (a->c && !a->byprog) wsend(a, WE_GONE, 1);
     a->c = 0;
 }
+// its timer (id 2): a throbber turns
+void app_fast(struct win *w) {
+    struct alay L;
+    win_layout(w, &L);
+    if (L.rh[0] + L.rh[1]) wk_invalidate(w->id, 0, 0, wk_client_w(w), L.rh[0] + L.rh[1]);
+    if (L.rh[2] + L.rh[3]) wk_invalidate(w->id, 0, L.ry[2], wk_client_w(w), L.rh[2] + L.rh[3]);
+}
+
 int app_pointer(struct win *w, int x, int y, int cw, int ch) {
     struct appw *a;
+    struct alay L;
+    int k;
     a = A(w);
     if (a->lock && a->c) return PTR_LOCK;
-    return a->pointer;
+    layout(a, cw, ch, &L);
+    if (x >= L.px && x < L.px + L.pw && y >= L.py && y < L.py + L.ph) return a->pointer;
+    k = widget_at(a, cw, &L, x, y);
+    if (k >= 0 && a->wd[k].kind == WW_FIELD) return PTR_TEXT;
+    return PTR_ARROW;
 }
 
 // ---- the mouse locked to a window (term.c's lock: term_lock_event) -------------------
@@ -739,7 +1083,7 @@ void app_lock_ev(struct win *w, int type, int dx, int dy, int button) {
     int cw, ch;
     a = A(w);
     if (type == GUI_EV_REL) {
-        wk_size(w->id, &cw, &ch);
+        cw = a->cw; ch = a->ch;
         a->mx = a->mx + dx; a->my = a->my + dy;
         if (a->mx < 0) a->mx = 0;
         if (a->my < 0) a->my = 0;

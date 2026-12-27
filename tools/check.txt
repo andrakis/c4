@@ -135,6 +135,10 @@ known test-libjs /^test-libjs: FAILURES$/ the sum of the above
 skip test-libjs /test-or1k: no sysroot/ Linux on OpenRISC needs its sysroot, from another repository (jorconsole): OR1K_SYSROOT=it to run it
 test-libjs-ladder    full
 test-desktop-appwin  full   app windows: appdemo on the 32-bit desktop in node (plan-native-windows N2), some minutes
+test-c4f             full   needs=m32  the faces' core, c4f.c: gcc 64 and 32, c4lc in C4IX, C4F1 and C4F2 fill alike (plan-fonts F1); a minute
+test-c4pc-fonts      full   needs=m32  c4pc's faces (font.c): the fallback compiled in, c4fonts.tar's 20 by name, gcc 64 = 32, the boot module in QEMU (plan-fonts F3); a minute
+test-desktop-netsurf full   NetSurf in its app window on the 32-bit desktop in node (plan-native-windows N7), some minutes
+test-desktop-adopt   full   a window's pipes only for its own processes (term_adopt), a few minutes in node
 test-libjs-switch    quick  the page's switch (net.js, hvnet.js): node alone, seconds
 test-libjs-or1k-nat  full   needs=here  Linux on OpenRISC on the page's nat under node (or1k.js on the switch): its sysroot is ~/git/c4-or1k-sysroot, outside the tree
 test-c4pc-or1k       full   needs=kvm,here  Linux on OpenRISC in c4pc.elf's hidden --or1k, in QEMU (plan-or1k-c4pc.md B1-B7): its kernel is make or1k-kernel's (src/c4pc/or1k/kernel), its gcc make or1k-gcc's (src/c4pc/or1k/gcc), the files ~/git/c4-or1k-sysroot

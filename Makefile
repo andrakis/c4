@@ -3811,18 +3811,18 @@ C4PC_SRC  := src/c4pc
 C4PC_TESTS := $(C4PC_SRC)/tests
 C4PC_MODS := engine engops dbg mmu smp par accel cxcrypt cxpub dev cdrom gui font heap fmt fpu drive util inflate snd opl net nat dhcp \
 	games/blood games/doom games/duke3d games/quake games/rott games/sbk games/sw games/tyrian games/wolf3d
-C4PC_HDRS := $(C4PC_SRC)/version.h .c4pc/c4pc-commit $(C4PC_SRC)/pc/mb2.h $(C4PC_SRC)/c4pc.h $(C4PC_SRC)/clib.h $(C4PC_SRC)/font.h $(C4PC_SRC)/accel.h $(C4PC_SRC)/snd.h $(C4PC_SRC)/pc/vterm.h $(C4PC_SRC)/pc/tiles.h $(C4PC_SRC)/pc/hyperv.h $(C4PC_SRC)/pc/vmbus.h
-# The display's faces (font.c), as tables mkfont.py makes from the system's
-# free fonts (fonttools): DejaVu and Liberation, in gui.c's FONTMAP order
-C4PC_FONTDIR ?= /usr/share/fonts/truetype
-C4PC_FONTS := $(addprefix $(C4PC_FONTDIR)/,dejavu/DejaVuSansMono.ttf liberation/LiberationSans-Regular.ttf \
-	liberation/LiberationSans-Bold.ttf liberation/LiberationMono-Regular.ttf dejavu/DejaVuSans.ttf dejavu/DejaVuSans-Bold.ttf \
-	liberation/LiberationSerif-Regular.ttf liberation/LiberationSerif-Bold.ttf)
+C4PC_HDRS := $(C4PC_SRC)/version.h .c4pc/c4pc-commit $(C4PC_SRC)/pc/mb2.h $(C4PC_SRC)/c4pc.h $(C4PC_SRC)/clib.h $(C4PC_SRC)/font.h $(C4PC_SRC)/c4f.h $(C4PC_SRC)/c4f.c $(C4PC_SRC)/accel.h $(C4PC_SRC)/snd.h $(C4PC_SRC)/pc/vterm.h $(C4PC_SRC)/pc/tiles.h $(C4PC_SRC)/pc/hyperv.h $(C4PC_SRC)/pc/vmbus.h
+# The display's fallback face (font.c: the one it draws in when it was given
+# none), compiled in: DejaVu Sans Mono, 0-255, as a .c4f in a C array. Its
+# faces are .c4f files (plan-fonts): ports/fonts makes them (.fonts/c4pc,
+# c4fonts.tar), the boot module the ISO's GRUB loads, c4pc-host's --fonts.
+# From ports/fonts' TrueType file, else the system's (fonts-dejavu-core).
+C4PC_FALLBACK_TTF ?= $(firstword $(wildcard ports/fonts/dejavu/DejaVuSansMono.ttf) /usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf)
+.c4pc/fontfallback.c: $(C4PC_SRC)/mkfont.py
+	mkdir -p .c4pc && python3 -I $(C4PC_SRC)/mkfont.py --fallback $@ $(C4PC_FALLBACK_TTF)
 # The OPL's tables (opl.c), as libjs's: one source for both machines
 .c4pc/opltables.c: $(C4PC_SRC)/mkopl.py libjs/opl-tables.js
 	mkdir -p .c4pc && python3 -I $(C4PC_SRC)/mkopl.py $@ libjs/opl-tables.js
-.c4pc/fontdata.c: $(C4PC_SRC)/mkfont.py
-	mkdir -p .c4pc && python3 -I $(C4PC_SRC)/mkfont.py $@ $(C4PC_FONTS)
 # The images it runs, and what makes them. To build from another tree
 # whose images are made: C4PC_IMAGES=../c4/src/c4bb/images C4PC_IMAGES_DEP=
 C4PC_IMAGES ?= src/c4bb/images
@@ -3863,8 +3863,8 @@ endif
 	@mkdir -p .c4pc; [ -f $@ ] && [ "$$(cat $@)" = "$(C4PC_COMMIT)" ] || echo "$(C4PC_COMMIT)" > $@
 # i486: what DOSBox's cores and every emulator here run; the x87 for floats
 C4PC_BARE_CFLAGS := -m32 -march=i486 -fcf-protection=none -ffreestanding -U_FORTIFY_SOURCE -fno-pic -fno-pie -fno-stack-protector -DC4PC_BARE $(C4PC_CFLAGS)
-c4pc-host: $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS) host) $(C4PC_HDRS) .c4pc/fontdata.c .c4pc/opltables.c
-	$(NATIVE_CC) $(C4PC_CFLAGS) -I$(C4PC_SRC) $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS) host) .c4pc/fontdata.c .c4pc/opltables.c -o $@ -lm -pthread
+c4pc-host: $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS) host) $(C4PC_HDRS) .c4pc/fontfallback.c .c4pc/opltables.c
+	$(NATIVE_CC) $(C4PC_CFLAGS) -I$(C4PC_SRC) $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS) host) .c4pc/fontfallback.c .c4pc/opltables.c -o $@ -lm -pthread
 # The same engine and devices under ASan and UBSan, fed what no guest of ours
 # would give them (fuzz.c, which has host.c in it): every c4pc source, so a
 # change to any is fuzzed. Alignment and shifts are not asked about: x86 and
@@ -3874,10 +3874,10 @@ c4pc-host: $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS) host) $(C4PC_HDRS) .c4pc/fo
 C4PC_FUZZ_CC = $(NATIVE_CC) -O1 -g -fno-omit-frame-pointer -Wall -Wno-unused-parameter -Wno-unused-function -fwrapv -fno-strict-aliasing \
 	-fno-math-errno -fsanitize=address,undefined -fno-sanitize=alignment,shift,float-cast-overflow -fno-sanitize-recover=undefined -DACC_LEFT=32768
 C4PC_FUZZ_SRCS := $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS)) $(C4PC_TESTS)/fuzz.c
-.c4pc/fuzz32: $(C4PC_FUZZ_SRCS) $(C4PC_SRC)/host.c $(C4PC_HDRS) .c4pc/fontdata.c .c4pc/opltables.c
-	$(C4PC_FUZZ_CC) -I$(C4PC_SRC) $(C4PC_FUZZ_SRCS) .c4pc/fontdata.c .c4pc/opltables.c -o $@ -lm -pthread
-.c4pc/fuzz64: $(C4PC_FUZZ_SRCS) $(C4PC_SRC)/host.c $(C4PC_HDRS) .c4pc/fontdata.c .c4pc/opltables.c
-	$(C4PC_FUZZ_CC) -DC4PC_W64 -I$(C4PC_SRC) $(C4PC_FUZZ_SRCS) .c4pc/fontdata.c .c4pc/opltables.c -o $@ -lm -pthread
+.c4pc/fuzz32: $(C4PC_FUZZ_SRCS) $(C4PC_SRC)/host.c $(C4PC_HDRS) .c4pc/fontfallback.c .c4pc/opltables.c
+	$(C4PC_FUZZ_CC) -I$(C4PC_SRC) $(C4PC_FUZZ_SRCS) .c4pc/fontfallback.c .c4pc/opltables.c -o $@ -lm -pthread
+.c4pc/fuzz64: $(C4PC_FUZZ_SRCS) $(C4PC_SRC)/host.c $(C4PC_HDRS) .c4pc/fontfallback.c .c4pc/opltables.c
+	$(C4PC_FUZZ_CC) -DC4PC_W64 -I$(C4PC_SRC) $(C4PC_FUZZ_SRCS) .c4pc/fontfallback.c .c4pc/opltables.c -o $@ -lm -pthread
 test-c4pc-fuzz: .c4pc/fuzz32 .c4pc/fuzz64 c4sc-host32 c4sc-host
 	bash $(C4PC_TESTS)/test-c4pc-fuzz.sh
 PHONY += test-c4pc-fuzz
@@ -3885,9 +3885,9 @@ PHONY += test-c4pc-fuzz
 # docs/c4ix-pi.md), cross-built: PI_CC is a gcc for armv6 hard float, the
 # raspberry-pi-cross-compilers project's "Bullseye GCC 10.2.0 for Pi 1/Zero"
 PI_CC ?= $(HOME)/opt/pi-cross/cross-pi-gcc-10.2.0-0/bin/arm-linux-gnueabihf-gcc
-c4pc-host-pi: $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS) host) $(C4PC_HDRS) .c4pc/fontdata.c .c4pc/opltables.c
+c4pc-host-pi: $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS) host) $(C4PC_HDRS) .c4pc/fontfallback.c .c4pc/opltables.c
 	@test -x "$(PI_CC)" || { echo "c4pc-host-pi: no cross compiler $(PI_CC) (PI_CC=...; docs/c4ix-pi.md says where to get one)"; exit 1; }
-	$(PI_CC) $(C4PC_CFLAGS) -I$(C4PC_SRC) $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS) host) .c4pc/fontdata.c .c4pc/opltables.c -o $@ -lm -pthread
+	$(PI_CC) $(C4PC_CFLAGS) -I$(C4PC_SRC) $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS) host) .c4pc/fontfallback.c .c4pc/opltables.c -o $@ -lm -pthread
 # The Pi's root disk: C4IX's install, run in c4pc-host here, onto a blank
 # sparse 1 GB image, from the 32-bit disk without the games and the
 # desktop (src/c4pc/pi/mkroot.sh)
@@ -4068,10 +4068,10 @@ endef
 .c4pc/or1k64.o: $(C4OR1K_PC_DEPS)
 	$(call c4or1k_pc_obj,.c4pc/or1k64,$(C4PC_BARE64_CFLAGS),-m elf_x86_64)
 c4pc.elf: .c4pc/or1k32.o $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS)) $(C4PC_SRC)/pc/pc.c $(C4PC_SRC)/pc/screen.c $(C4PC_SRC)/pc/sb16.c $(C4PC_SRC)/pc/hda.c $(C4PC_SRC)/pc/es137x.c $(C4PC_SRC)/pc/e1000.c $(C4PC_SRC)/pc/tulip.c $(C4PC_SRC)/pc/hyperv.c $(C4PC_SRC)/pc/vmbus.c $(C4PC_SRC)/pc/netvsc.c $(C4PC_SRC)/pc/storvsc.c $(C4PC_SRC)/pc/hvkbd.c $(C4PC_SRC)/pc/hvmouse.c $(C4PC_SRC)/pc/store.c $(C4PC_SRC)/pc/ata.c $(C4PC_SRC)/pc/ahci.c $(C4PC_SRC)/pc/virtio.c $(C4PC_SRC)/pc/acpi.c $(C4PC_SRC)/pc/ap.c $(C4PC_SRC)/pc/vmware.c $(C4PC_SRC)/pc/vbox.c $(C4PC_SRC)/pc/hv.c $(C4PC_SRC)/pc/hvor1k.c $(C4PC_SRC)/pc/aptramp.S $(C4PC_SRC)/pc/libc.c \
-		$(C4PC_SRC)/pc/boot.S $(C4PC_SRC)/pc/link.ld $(C4PC_HDRS) .c4pc/fontdata.c .c4pc/opltables.c
+		$(C4PC_SRC)/pc/boot.S $(C4PC_SRC)/pc/link.ld $(C4PC_HDRS) .c4pc/fontfallback.c .c4pc/opltables.c
 	gcc $(C4PC_BARE_CFLAGS) -nostdlib -no-pie -Wl,-T,$(C4PC_SRC)/pc/link.ld -Wl,--build-id=none \
 		-Wl,--no-warn-rwx-segments -o $@ .c4pc/or1k32.o $(C4PC_SRC)/pc/boot.S $(C4PC_SRC)/pc/pc.c $(C4PC_SRC)/pc/screen.c $(C4PC_SRC)/pc/sb16.c $(C4PC_SRC)/pc/hda.c $(C4PC_SRC)/pc/es137x.c $(C4PC_SRC)/pc/e1000.c $(C4PC_SRC)/pc/tulip.c $(C4PC_SRC)/pc/hyperv.c $(C4PC_SRC)/pc/vmbus.c $(C4PC_SRC)/pc/netvsc.c $(C4PC_SRC)/pc/storvsc.c $(C4PC_SRC)/pc/hvkbd.c $(C4PC_SRC)/pc/hvmouse.c $(C4PC_SRC)/pc/store.c $(C4PC_SRC)/pc/ata.c $(C4PC_SRC)/pc/ahci.c $(C4PC_SRC)/pc/virtio.c $(C4PC_SRC)/pc/acpi.c $(C4PC_SRC)/pc/ap.c $(C4PC_SRC)/pc/vmware.c $(C4PC_SRC)/pc/vbox.c $(C4PC_SRC)/pc/hv.c $(C4PC_SRC)/pc/hvor1k.c $(C4PC_SRC)/pc/aptramp.S $(C4PC_SRC)/pc/libc.c \
-		$(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS)) -I$(C4PC_SRC) .c4pc/fontdata.c .c4pc/opltables.c
+		$(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS)) -I$(C4PC_SRC) .c4pc/fontfallback.c .c4pc/opltables.c
 # c4pc64.elf (M8): the same machine built for x86-64, its twice as many
 # registers and 64-bit arithmetic; pc/boot64.S enters long mode from the
 # multiboot loader's 32-bit protected mode. Linked for x86-64, then made an
@@ -4079,18 +4079,18 @@ c4pc.elf: .c4pc/or1k32.o $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS)) $(C4PC_SRC)/
 # -mno-red-zone: an interrupt pushes its frame where the code is.
 C4PC_BARE64_CFLAGS := -m64 -mno-red-zone -fcf-protection=none -ffreestanding -U_FORTIFY_SOURCE -fno-pic -fno-pie -fno-stack-protector -DC4PC_BARE $(C4PC_CFLAGS)
 c4pc64.elf: .c4pc/or1k64.o $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS)) $(C4PC_SRC)/pc/pc.c $(C4PC_SRC)/pc/screen.c $(C4PC_SRC)/pc/sb16.c $(C4PC_SRC)/pc/hda.c $(C4PC_SRC)/pc/es137x.c $(C4PC_SRC)/pc/e1000.c $(C4PC_SRC)/pc/tulip.c $(C4PC_SRC)/pc/hyperv.c $(C4PC_SRC)/pc/vmbus.c $(C4PC_SRC)/pc/netvsc.c $(C4PC_SRC)/pc/storvsc.c $(C4PC_SRC)/pc/hvkbd.c $(C4PC_SRC)/pc/hvmouse.c $(C4PC_SRC)/pc/store.c $(C4PC_SRC)/pc/ata.c $(C4PC_SRC)/pc/ahci.c $(C4PC_SRC)/pc/virtio.c $(C4PC_SRC)/pc/acpi.c $(C4PC_SRC)/pc/ap.c $(C4PC_SRC)/pc/vmware.c $(C4PC_SRC)/pc/vbox.c $(C4PC_SRC)/pc/hv.c $(C4PC_SRC)/pc/hvor1k.c $(C4PC_SRC)/pc/aptramp.S $(C4PC_SRC)/pc/libc.c \
-	$(C4PC_SRC)/pc/boot64.S $(C4PC_SRC)/pc/link.ld $(C4PC_HDRS) .c4pc/fontdata.c .c4pc/opltables.c
+	$(C4PC_SRC)/pc/boot64.S $(C4PC_SRC)/pc/link.ld $(C4PC_HDRS) .c4pc/fontfallback.c .c4pc/opltables.c
 	gcc $(C4PC_BARE64_CFLAGS) -nostdlib -no-pie -Wl,-T,$(C4PC_SRC)/pc/link.ld -Wl,--build-id=none \
 		-Wl,--no-warn-rwx-segments -o .c4pc/c4pc64.elf64 .c4pc/or1k64.o $(C4PC_SRC)/pc/boot64.S $(C4PC_SRC)/pc/pc.c $(C4PC_SRC)/pc/screen.c \
-		$(C4PC_SRC)/pc/sb16.c $(C4PC_SRC)/pc/hda.c $(C4PC_SRC)/pc/es137x.c $(C4PC_SRC)/pc/e1000.c $(C4PC_SRC)/pc/tulip.c $(C4PC_SRC)/pc/hyperv.c $(C4PC_SRC)/pc/vmbus.c $(C4PC_SRC)/pc/netvsc.c $(C4PC_SRC)/pc/storvsc.c $(C4PC_SRC)/pc/hvkbd.c $(C4PC_SRC)/pc/hvmouse.c $(C4PC_SRC)/pc/store.c $(C4PC_SRC)/pc/ata.c $(C4PC_SRC)/pc/ahci.c $(C4PC_SRC)/pc/virtio.c $(C4PC_SRC)/pc/acpi.c $(C4PC_SRC)/pc/ap.c $(C4PC_SRC)/pc/vmware.c $(C4PC_SRC)/pc/vbox.c $(C4PC_SRC)/pc/hv.c $(C4PC_SRC)/pc/hvor1k.c $(C4PC_SRC)/pc/aptramp.S $(C4PC_SRC)/pc/libc.c $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS)) -I$(C4PC_SRC) .c4pc/fontdata.c .c4pc/opltables.c
+		$(C4PC_SRC)/pc/sb16.c $(C4PC_SRC)/pc/hda.c $(C4PC_SRC)/pc/es137x.c $(C4PC_SRC)/pc/e1000.c $(C4PC_SRC)/pc/tulip.c $(C4PC_SRC)/pc/hyperv.c $(C4PC_SRC)/pc/vmbus.c $(C4PC_SRC)/pc/netvsc.c $(C4PC_SRC)/pc/storvsc.c $(C4PC_SRC)/pc/hvkbd.c $(C4PC_SRC)/pc/hvmouse.c $(C4PC_SRC)/pc/store.c $(C4PC_SRC)/pc/ata.c $(C4PC_SRC)/pc/ahci.c $(C4PC_SRC)/pc/virtio.c $(C4PC_SRC)/pc/acpi.c $(C4PC_SRC)/pc/ap.c $(C4PC_SRC)/pc/vmware.c $(C4PC_SRC)/pc/vbox.c $(C4PC_SRC)/pc/hv.c $(C4PC_SRC)/pc/hvor1k.c $(C4PC_SRC)/pc/aptramp.S $(C4PC_SRC)/pc/libc.c $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS)) -I$(C4PC_SRC) .c4pc/fontfallback.c .c4pc/opltables.c
 	objcopy -I elf64-x86-64 -O elf32-i386 .c4pc/c4pc64.elf64 $@
 # The 64-bit machine (docs/c4pc-64.md): the same source built with
 # C4PC_W64, its word native c4m's, for the 64-bit C4IX (c4ix.c4r, lc64).
 # c4pc-host64w is its Linux front end, held against native c4m; c4pcw64.elf
 # the PC's, an x86-64 kernel as c4pc64.elf is (that one is the 32-bit
 # machine built for x86-64).
-c4pc-host64w: $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS) host) $(C4PC_HDRS) .c4pc/fontdata.c .c4pc/opltables.c .c4pc/w32h.o
-	$(NATIVE_CC) $(C4PC_CFLAGS) -DC4PC_W64 -DC4PC_MIXED -I$(C4PC_SRC) $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS) host) .c4pc/fontdata.c .c4pc/opltables.c .c4pc/w32h.o -o $@ -lm -pthread
+c4pc-host64w: $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS) host) $(C4PC_HDRS) .c4pc/fontfallback.c .c4pc/opltables.c .c4pc/w32h.o
+	$(NATIVE_CC) $(C4PC_CFLAGS) -DC4PC_W64 -DC4PC_MIXED -I$(C4PC_SRC) $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS) host) .c4pc/fontfallback.c .c4pc/opltables.c .c4pc/w32h.o -o $@ -lm -pthread
 # ... and in it the 32-bit machine too (plan-mixedword; docs/c4pc-hypervisor.md
 # "Two words"): its hypervisor runs 32-bit guests beside 64-bit ones. The
 # engine's modules again at the 32-bit word (C4PC_WSECOND), their names
@@ -4109,8 +4109,8 @@ C4PC_W32_CFLAGS := $(C4PC_BARE64_CFLAGS) -Werror=incompatible-pointer-types -Wer
 # a 32-bit task on the 64-bit engine's MMU with no C4IX (plan-compat32 C1,
 # compat-test.c): hand-made tables, a trap handler and a page of code, run
 # at each word; seconds, and nothing but the engine built
-.c4pc/compat-test: $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS)) $(C4PC_TESTS)/compat-test.c $(C4PC_SRC)/host.c $(C4PC_HDRS) .c4pc/fontdata.c .c4pc/opltables.c .c4pc/w32h.o
-	$(NATIVE_CC) $(C4PC_CFLAGS) -DC4PC_W64 -DC4PC_MIXED -I$(C4PC_SRC) $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS)) $(C4PC_TESTS)/compat-test.c .c4pc/fontdata.c .c4pc/opltables.c .c4pc/w32h.o -o $@ -lm -pthread
+.c4pc/compat-test: $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS)) $(C4PC_TESTS)/compat-test.c $(C4PC_SRC)/host.c $(C4PC_HDRS) .c4pc/fontfallback.c .c4pc/opltables.c .c4pc/w32h.o
+	$(NATIVE_CC) $(C4PC_CFLAGS) -DC4PC_W64 -DC4PC_MIXED -I$(C4PC_SRC) $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS)) $(C4PC_TESTS)/compat-test.c .c4pc/fontfallback.c .c4pc/opltables.c .c4pc/w32h.o -o $@ -lm -pthread
 test-c4pc-compat-engine: .c4pc/compat-test
 	.c4pc/compat-test < /dev/null
 PHONY += test-c4pc-compat-engine
@@ -4125,10 +4125,10 @@ test-c4ix-compat32-doom: c4pc-host64w c4ix.c4r .c4pc/disk64.tar
 	bash $(C4PC_TESTS)/test-c4ix-compat32-doom.sh < /dev/null
 PHONY += test-c4ix-compat32-doom
 c4pcw64.elf: .c4pc/w32.o .c4pc/or1k64.o $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS)) $(C4PC_SRC)/pc/pc.c $(C4PC_SRC)/pc/screen.c $(C4PC_SRC)/pc/sb16.c $(C4PC_SRC)/pc/hda.c $(C4PC_SRC)/pc/es137x.c $(C4PC_SRC)/pc/e1000.c $(C4PC_SRC)/pc/tulip.c $(C4PC_SRC)/pc/hyperv.c $(C4PC_SRC)/pc/vmbus.c $(C4PC_SRC)/pc/netvsc.c $(C4PC_SRC)/pc/storvsc.c $(C4PC_SRC)/pc/hvkbd.c $(C4PC_SRC)/pc/hvmouse.c $(C4PC_SRC)/pc/store.c $(C4PC_SRC)/pc/ata.c $(C4PC_SRC)/pc/ahci.c $(C4PC_SRC)/pc/virtio.c $(C4PC_SRC)/pc/acpi.c $(C4PC_SRC)/pc/ap.c $(C4PC_SRC)/pc/vmware.c $(C4PC_SRC)/pc/vbox.c $(C4PC_SRC)/pc/hv.c $(C4PC_SRC)/pc/hvor1k.c $(C4PC_SRC)/pc/aptramp.S $(C4PC_SRC)/pc/libc.c \
-	$(C4PC_SRC)/pc/boot64.S $(C4PC_SRC)/pc/link.ld $(C4PC_HDRS) .c4pc/fontdata.c .c4pc/opltables.c
+	$(C4PC_SRC)/pc/boot64.S $(C4PC_SRC)/pc/link.ld $(C4PC_HDRS) .c4pc/fontfallback.c .c4pc/opltables.c
 	gcc $(C4PC_BARE64_CFLAGS) -DC4PC_W64 -DC4PC_MIXED -nostdlib -no-pie -Wl,-T,$(C4PC_SRC)/pc/link.ld -Wl,--build-id=none \
 		-Wl,--no-warn-rwx-segments -o .c4pc/c4pcw64.elf64 .c4pc/w32.o .c4pc/or1k64.o $(C4PC_SRC)/pc/boot64.S $(C4PC_SRC)/pc/pc.c $(C4PC_SRC)/pc/screen.c \
-		$(C4PC_SRC)/pc/sb16.c $(C4PC_SRC)/pc/hda.c $(C4PC_SRC)/pc/es137x.c $(C4PC_SRC)/pc/e1000.c $(C4PC_SRC)/pc/tulip.c $(C4PC_SRC)/pc/hyperv.c $(C4PC_SRC)/pc/vmbus.c $(C4PC_SRC)/pc/netvsc.c $(C4PC_SRC)/pc/storvsc.c $(C4PC_SRC)/pc/hvkbd.c $(C4PC_SRC)/pc/hvmouse.c $(C4PC_SRC)/pc/store.c $(C4PC_SRC)/pc/ata.c $(C4PC_SRC)/pc/ahci.c $(C4PC_SRC)/pc/virtio.c $(C4PC_SRC)/pc/acpi.c $(C4PC_SRC)/pc/ap.c $(C4PC_SRC)/pc/vmware.c $(C4PC_SRC)/pc/vbox.c $(C4PC_SRC)/pc/hv.c $(C4PC_SRC)/pc/hvor1k.c $(C4PC_SRC)/pc/aptramp.S $(C4PC_SRC)/pc/libc.c $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS)) -I$(C4PC_SRC) .c4pc/fontdata.c .c4pc/opltables.c
+		$(C4PC_SRC)/pc/sb16.c $(C4PC_SRC)/pc/hda.c $(C4PC_SRC)/pc/es137x.c $(C4PC_SRC)/pc/e1000.c $(C4PC_SRC)/pc/tulip.c $(C4PC_SRC)/pc/hyperv.c $(C4PC_SRC)/pc/vmbus.c $(C4PC_SRC)/pc/netvsc.c $(C4PC_SRC)/pc/storvsc.c $(C4PC_SRC)/pc/hvkbd.c $(C4PC_SRC)/pc/hvmouse.c $(C4PC_SRC)/pc/store.c $(C4PC_SRC)/pc/ata.c $(C4PC_SRC)/pc/ahci.c $(C4PC_SRC)/pc/virtio.c $(C4PC_SRC)/pc/acpi.c $(C4PC_SRC)/pc/ap.c $(C4PC_SRC)/pc/vmware.c $(C4PC_SRC)/pc/vbox.c $(C4PC_SRC)/pc/hv.c $(C4PC_SRC)/pc/hvor1k.c $(C4PC_SRC)/pc/aptramp.S $(C4PC_SRC)/pc/libc.c $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS)) -I$(C4PC_SRC) .c4pc/fontfallback.c .c4pc/opltables.c
 	objcopy -I elf64-x86-64 -O elf32-i386 .c4pc/c4pcw64.elf64 $@
 # ... the ISO's 64-bit system
 C4PC_ISO64 := c4pcw64.elf .c4pc/disk64.tar $(C4PC_SRC)/pc/grub-disk64.cfg
@@ -4480,10 +4480,14 @@ or1k-user: .c4pc/or1kuser/root.stamp
 PHONY += or1k-user
 c4pc.iso: $(wildcard .c4pc/efi/efiboot.img) c4pc.elf c4pc64.elf .c4pc/diskz.tar .c4pc/kernel/c4ix32.c4r $(C4PC_IMAGES_DEP) $(C4PC_SRC)/pc/grub.cfg tools/mkpkg.py $(wildcard pkgs/*.txt) \
           .c4pc/grub/c4pc-core.img $(C4PC_SRC)/pc/grub-disk.cfg $(C4PC_ISO64) .c4pc/c4dos.tar \
-          c4ke.c4r c4dos-clock.c4r .c4pc/c4ke64.tar .c4pc/c4dos64.tar $(C4PC_OR1K_DEP) | c4ix-pkgs
+          c4ke.c4r c4dos-clock.c4r .c4pc/c4ke64.tar .c4pc/c4dos64.tar $(C4PC_OR1K_DEP) $(C4PC_FONTS_DEP) | c4ix-pkgs
 	rm -rf .c4pc/iso && mkdir -p .c4pc/iso/boot/grub .c4pc/iso/boot/images
 	cp c4pc.elf c4pc64.elf .c4pc/kernel/c4ix32.c4r .c4pc/iso/boot/
 	cp .c4pc/diskz.tar .c4pc/iso/boot/disk.tar
+	@# the display's faces (plan-fonts): GRUB's module "fonts"; c4si copies it
+	@# to an installed disk. Without ports/fonts there is none, and c4pc draws
+	@# in its fallback face
+	[ ! -f .fonts/c4fonts.tar ] || cp .fonts/c4fonts.tar .c4pc/iso/boot/
 	@# the packages that may be passed on (docs/c4ix-packages.md): /pkgs, which
 	@# /etc/pkg.conf names as /mnt/c4pc/pkgs and the installer installs from.
 	@# c4ix-pkgs makes them, order-only above: a $(MAKE) c4ix-pkgs here was a
@@ -4497,10 +4501,11 @@ c4pc.iso: $(wildcard .c4pc/efi/efiboot.img) c4pc.elf c4pc64.elf .c4pc/diskz.tar 
 	@# ... and the menu c4si writes for it where the word is 64 bits (c4si.c)
 	cp $(C4PC_SRC)/pc/grub-disk64.cfg .c4pc/iso/boot/grub/disk64.cfg
 	cp $(C4PC_SRC)/pc/grub.cfg .c4pc/iso/boot/grub/
+	[ -f .c4pc/iso/boot/c4fonts.tar ] || sed -i '/c4fonts.tar/d' .c4pc/iso/boot/grub/grub.cfg
 	@# UEFI's boot (make c4pc-efi, plan-hvweb W10.1): its image, and the menu
 	@# with multiboot2's commands (GRUB's x86_64-efi takes c4pc by multiboot2)
 	@if [ -f .c4pc/efi/efiboot.img ]; then cp .c4pc/efi/efiboot.img .c4pc/iso/boot/efi.img; \
-	  sed -e 's/^\([[:space:]]*\)multiboot /\1multiboot2 /' -e 's/^\([[:space:]]*\)module /\1module2 /' $(C4PC_SRC)/pc/grub.cfg > .c4pc/iso/boot/grub/grub-efi.cfg; \
+	  sed -e 's/^\([[:space:]]*\)multiboot /\1multiboot2 /' -e 's/^\([[:space:]]*\)module /\1module2 /' .c4pc/iso/boot/grub/grub.cfg > .c4pc/iso/boot/grub/grub-efi.cfg; \
 	  echo "c4pc.iso: BIOS and UEFI (.c4pc/efi/efiboot.img)"; \
 	else echo "c4pc.iso: BIOS alone (no .c4pc/efi/efiboot.img: make c4pc-efi where GRUB's x86_64-efi modules are)"; fi
 	cp .c4pc/grub/c4pc-boot.img .c4pc/grub/c4pc-core.img .c4pc/iso/boot/grub/
@@ -4610,7 +4615,8 @@ PHONY += test-dropbear
 # (TLS_KAT=all: every one libtls uses, hours at 32 bits); libtls's
 # accelerators against BearSSL's C (tlskat). Needs openssl, python3, node,
 # nc and qemu-system-x86_64 (on PATH)
-test-tls: c4pc-host c4pc-host64w .c4pc/disk64.tar $(C4PC_IMAGES_DEP) c4sc-host32 c4sc-host c4rlink32 c4rlink $(CURL_TLS_DEPS)
+test-tls: c4pc-host c4pc-host64w .c4pc/disk64.tar $(C4PC_IMAGES_DEP) c4sc-host32 c4sc-host c4rlink32 c4rlink $(CURL_TLS_DEPS) \
+          $(if $(wildcard ports/netsurf/c4.mk),.netsurf/host/netsurf)
 	IMAGES=$(C4PC_IMAGES) CURL_CFLAGS='$(if $(CURL_TLS_DEPS),$(CURL_CFLAGS))' bash $(C4PC_TESTS)/test-tls.sh
 PHONY += test-tls
 # ... and from real servers, by hand: never in the gate
@@ -4861,7 +4867,21 @@ PHONY += test-c4ix-lent
 test-desktop-appwin: c4bb-images c4sc-host32 c4rlink32
 	node libjs/tests/test-desktop-appwin.mjs < /dev/null
 PHONY += test-desktop-appwin
-test-c4ix-appwin: c4pc-host64w c4sc-host32 c4sc-host c4rlink32 c4rlink c4bb-images .c4pc/disk64.tar
+# NetSurf in its app window on the 32-bit desktop, in node
+# (plan-native-windows N7; ports/netsurf/c4/README.md)
+# the faces' shared core (src/c4pc/c4f.c, plan-fonts F1): gcc at 64 and 32
+# bits and c4lc in C4IX fill every glyph alike, and C4F1 as C4F2
+test-c4f: c4pc-host c4sc-host32 c4rlink32 c4bb-images
+	bash $(C4PC_TESTS)/test-c4f.sh < /dev/null
+PHONY += test-c4f
+test-c4pc-fonts: .c4pc/fontfallback.c $(C4PC_FONTS_DEP) c4pc-host c4pc.elf c4pcw64.elf
+	bash $(C4PC_TESTS)/test-c4pc-fonts.sh < /dev/null
+PHONY += test-c4pc-fonts
+test-desktop-netsurf: c4bb-images
+	node libjs/tests/test-desktop-netsurf.mjs < /dev/null
+PHONY += test-desktop-netsurf
+test-c4ix-appwin: c4pc-host64w c4sc-host32 c4sc-host c4rlink32 c4rlink c4bb-images .c4pc/disk64.tar \
+                  $(if $(wildcard ports/netsurf/c4.mk),.fonts/c4ix/stamp)
 	bash $(C4PC_TESTS)/test-c4ix-appwin.sh
 PHONY += test-c4ix-appwin
 # GUI_BLIT32 from a program's memory, at 32 and 64 bits and through compat32
@@ -4869,6 +4889,10 @@ PHONY += test-c4ix-appwin
 test-c4ix-blit32: c4pc-host c4pc-host64w c4sc-host32 c4sc-host c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_TESTS)/test-c4ix-blit32.sh
 PHONY += test-c4ix-blit32
+# a window's pipes go only to its own processes (term.c, term_adopt; test-desktop-adopt.mjs)
+test-desktop-adopt: c4bb-images c4sc-host32 c4rlink32
+	node libjs/tests/test-desktop-adopt.mjs < /dev/null
+PHONY += test-desktop-adopt
 # #! scripts, kernel 1.1.0 (test-c4ix-shebang.sh, which test-c4pc runs too):
 # an interpreter and its argument, from ash's execve and sh's spawn; a missing
 # interpreter, a loop, no x bit and no interpreter refused; 32 and 64 bits

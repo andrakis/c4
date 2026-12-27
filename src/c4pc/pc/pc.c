@@ -23,6 +23,7 @@
  */
 #include "../c4pc.h"
 #include "../clib.h"
+#include "../font.h"                     /* the boot module of faces, c4fonts.tar */
 #include "../snd.h"
 #include "hvor1k.h"
 #include "../version.h"                 /* c4pc's version: its first line */
@@ -1337,7 +1338,8 @@ void pc_main(u32 magic, struct mb_info *mb) {
     con_puts("\n"); }
   wall_init();                         /* the date, from the RTC (plat_wall) */
 
-  /* the modules: the program, the drives, the input */
+  /* the modules: the program, the drives, the input, the faces (c4fonts.tar:
+   * font.c; with none the display draws in the one compiled in) */
   drive *drives[16]; int nd = 0;
   u8 *img = 0; u32 img_len = 0;
   const char *img_name = "c4pc.c4r", *img_path = img_name;   /* ... and as the loader named it: the debugger's client reads it */
@@ -1361,6 +1363,10 @@ void pc_main(u32 magic, struct mb_info *mb) {
       con_dec(n >> 10); con_puts(" KB\n");
       drives[nd++] = d;
     } else if (!strcmp(kind, "stdin")) { in = p; in_len = n; have_in = 1; }
+    else if (!strcmp(kind, "fonts")) {
+      int k = font_add_tar(p, n);
+      con_puts("c4pc: fonts: "); con_dec(k); con_puts(" faces, "); con_dec(n >> 10); con_puts(" KB\n");
+    }
     else if (!strcmp(kind, "or1k-kernel")) { ocfg.kernel = p; ocfg.kernel_len = n; }
     else if (!strcmp(kind, "or1k-idx")) { ocfg.idx = p; ocfg.idx_len = n; }
     else if (!strcmp(kind, "or1k-blob")) { ocfg.blob = p; ocfg.blob_len = n; }

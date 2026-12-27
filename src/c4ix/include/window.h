@@ -4,8 +4,9 @@
 // Where the desktop has app windows (wkapp.h), win_open() opens one: a
 // window of the program's own, beside the Terminal that ran it, which stays
 // a terminal; its frames (win_fb) are borrowed once and drawn from where
-// they lie, its events come as records on pipes of its own. WIN_CANVAS=1 in
-// the environment, or an older desktop, keeps what follows: the Terminal's
+// they lie, its events come as records on pipes of its own; Ctrl-C there
+// ends the program, as in the Terminal (SIGINT). WIN_CANVAS=1 in the
+// environment, or an older desktop, keeps what follows: the Terminal's
 // canvas, over escape sequences. The calls are the same either way.
 //
 // Run from a Terminal, a program that calls win_open() turns that

@@ -57,6 +57,20 @@ enum {
     WA_DRAW = 19,      // win, then window.h's drawing ops as words, the window's list from now on:
                        // [len, op, numbers...], 't' as [len, 't', x, y, rgb, size, n, bytes 4 a word] (window.c)
     WA_FLAGS = 20,     // win, flags (WF_*): resizable from now on, or not
+    WA_WIDGET = 21,    // win, id, kind (WW_*; 0 takes it away), row (0, 1 above the pane, 2, 3 below),
+                       // flags (WWF_*), value, weight (a stretching one's share of its row); text:
+                       // a button's label, a field's text, a status's, the tabs' labels a line each
+    WA_SCROLL = 22,    // win, which (0 the bar down the pane's side, 1 the one across), total, visible,
+                       // position (total 0: no bar)
+    WA_DIALOG = 23,    // win, id, kind (WD_*), flags; text, its parts a line each:
+                       //   WD_MSG    title, the message (flags: WK_OK 0, WK_YESNO 1, WK_OKCANCEL 2)
+                       //   WD_INPUT  title, the prompt, the text to start with
+                       //   WD_FILE   the patterns ("*", "C (*.c)|*.c|All (*)|*"), the folder or path to start at
+                       //             (flags: WDF_SAVE)
+                       //   WD_FORM   title, then a control a line: KIND|ID|LABEL|VALUE|MORE, KIND one of
+                       //             tab (a page, LABEL its name), field, number (MORE lo-hi), check (VALUE
+                       //             0 or 1), drop and radio (VALUE the one chosen, MORE the choices, ;
+                       //             between them), label (a heading) (flags: WDF_APPLY, an Apply button)
     // the desktop's records
     WE_WELCOME = 101,  // version, caps (WC_*), screen w, h
     WE_SIZE = 102,     // win, client w, h: after it opened, and once it has held still at a new size
@@ -70,6 +84,23 @@ enum {
     WE_REL = 110,      // win, dx, dy, buttons: the mouse locked, moving
     WE_PASTE = 111,    // win; the clipboard's text
     WE_GONE = 112,     // win: the desktop closed it
+    WE_WIDGET = 113,   // win, id, what (WV_*), value; text (a field's, for WV_ENTER and WV_ESCAPE)
+    WE_SCROLL = 114,   // win, which, position: a scroll bar moved
+    WE_DIALOG = 115,   // win, id, result (WK_NO 0, WK_YES 1 -- Cancel and OK -- or 2 for Apply); text:
+                       // an input box's text, the file box's path, a form's values ID=VALUE a line each
+    WD_MSG = 1, WD_INPUT = 2, WD_FILE = 3, WD_FORM = 4,
+    WDF_SAVE = 1, WDF_APPLY = 1,
+    // widgets (WA_WIDGET): kinds, flags, and what they say
+    WW_BUTTON = 1,     // value: a stock icon (WI_*; 0, the text as its label)
+    WW_FIELD = 2,      // an edit field, edited by the desktop
+    WW_THROBBER = 3,   // value 1: turning
+    WW_TABS = 4,       // value: the tab chosen; a + and an x beside them
+    WW_STATUS = 5,     // a status line's text
+    WW_PROGRESS = 6,   // value: 0 to 1000
+    WW_LABEL = 7,
+    WWF_GREY = 1, WWF_PRESSED = 2, WWF_KEYS = 4,   // KEYS: a field given the keys, its caret at its end
+    WIC_BACK = 1, WIC_FORWARD = 2, WIC_RELOAD = 3, WIC_STOP = 4, WIC_HOME = 5, WIC_NEW = 6, WIC_MENU = 7, WIC_GO = 8,
+    WV_PRESS = 1, WV_ENTER = 2, WV_ESCAPE = 3, WV_TAB = 4, WV_TABCLOSE = 5, WV_TABNEW = 6, WV_FOCUS = 7,
     // events a program asks for (WA_EVENTS); sizes, frames read, menus and
     // a window gone come always
     WM_MOVE = 1, WM_BUTTONS = 2, WM_KEYS = 4, WM_KEYUP = 8, WM_WHEEL = 16, WM_FOCUS = 32,
@@ -93,6 +124,7 @@ enum {
 // the functions (wkapp.c)
 int  wkapp_open();                    // 1: connected (a desktop answered)
 int  wkapp_caps();                    // WE_WELCOME's caps (WC_*)
+void wkapp_screen(int *w, int *h);    // ... and the screen's size
 int  wkapp_fd();                      // the pipe the desktop's records come on (poll(), uevwait)
 int  wkapp_window(int w, int h, int flags, char *title);   // a new window's number (1 up), or 0
 void wkapp_close(int win);
@@ -117,9 +149,13 @@ void wkapp_copy(char *text, int n);
 void wkapp_paste(int win);
 void wkapp_draw(int win, int *ops, int n);   // window.h's drawing ops (window.c)
 void wkapp_flags(int win, int flags);   // WF_RESIZABLE now, or not
+// a widget of a row: added, or changed when its ID is sent again (KIND 0: taken away)
+void wkapp_widget(int win, int id, int kind, int row, int flags, int value, int weight, char *text);
+void wkapp_scroll(int win, int which, int total, int visible, int pos);
+void wkapp_dialog(int win, int id, int kind, int flags, char *text);   // its answer: WE_DIALOG
 void wkapp_flush();                   // what was asked, sent (a present sends it too)
 // The next event: its kind (WE_*), its numbers in EV[0..7] (EV[0] the
-// window), its text (WE_PASTE) in TEXT, at most MAX bytes with its 0; 0 for
+// window), its text (WE_PASTE, WE_WIDGET, WE_DIALOG) in TEXT, at most MAX bytes with its 0; 0 for
 // none yet; -1 once the desktop has gone. Never waits.
 int  wkapp_poll(int *ev, char *text, int max);
 // sleep until the desktop says something, or MS milliseconds have gone

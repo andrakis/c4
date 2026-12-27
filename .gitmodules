@@ -133,3 +133,8 @@
 	url = git@github.com:andrakis/c4-pdpmake.git
 	branch = c4
 	update = none
+[submodule "fonts"]
+	path = ports/fonts
+	url = git@github.com:andrakis/c4-fonts.git
+	branch = c4
+	update = none

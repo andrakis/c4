@@ -38,6 +38,9 @@
 #     fetches that use each primitive: BearSSL's C does the same.
 # And the page's operations (src/c4ix/accel.mjs): cxcrypt.mjs against node's
 # crypto, and tlskat in C4IX on libjs.
+# And NetSurf (ports/netsurf; the 32-bit disk's): a page over https drawn with
+# -s, the same picture as gcc's build of NetSurf draws of the file
+# (.netsurf/host/netsurf); an unknown issuer's server: not that page.
 # And on the 32-bit machine booted again with no date (--date 0), with a
 # date before the CA bundle's (the floor), and with no random numbers
 # (--no-random): fetch refuses, and fetch -T works without the date.
@@ -48,6 +51,7 @@
 #                      The X.509 suite (a minute and a half) has a boot of its
 #                      own beside the others: quick runs it at 64 bits
 #   TLS_KEEP=1         leave everything in .c4pc/tls
+#   TLS_NETSURF=FILE   a NetSurf to run in place of the disk's
 # Each check's seconds are in .c4pc/tls/NAME.secs.
 set -u
 IMAGES=${IMAGES:-src/c4bb/images}
@@ -114,6 +118,18 @@ python3 -c 'import sys; open(sys.argv[1], "wb").write(bytes(97 + i % 26 for i in
 CHCRC=$(crc $W/chunked.ref)
 python3 -c 'import sys; open(sys.argv[1], "wb").write(bytes(97 + i % 26 for i in range(100000)))' $W/gzip.ref
 GZCRC=$(crc $W/gzip.ref)
+# NetSurf's page, and gcc's NetSurf's picture of it (the file)
+NSOK=
+if [ -f $IMAGES/disk/c4ix-netsurf.c4r ] || [ -n "${TLS_NETSURF:-}" ]; then
+  printf '<html><head><title>tls</title></head><body style="margin:0;background:#ffffff">%s%s</body></html>\n' \
+    '<div style="height:60px;background:#2040c0"></div>' '<p>Over https, from the test server.</p>' > $W/www/page.html
+  mkdir -p $W/nshome
+  HOME=$W/nshome NETSURFRES=$PWD/ports/netsurf/frontends/framebuffer/res/ timeout 300 .netsurf/host/netsurf -w 320 -h 240 \
+    -s $W/ns-host.ppm "file://$(realpath $W/www/page.html)" > $W/ns-host.log 2>&1 < /dev/null
+  if [ -f $W/ns-host.ppm ]; then NSOK=1 NSCRC=$(crc $W/ns-host.ppm); ok "NetSurf (gcc's) draws the page: $NSCRC"
+  else bad "gcc's NetSurf drew no page (make .netsurf/host/netsurf): $(tail -2 $W/ns-host.log | tr '\n' ' ')"; fi
+  [ -z "${TLS_NETSURF:-}" ] || cp $TLS_NETSURF $W/out32/c4ix-nstls.c4r
+fi
 
 # the servers: NAME GUESTPORT, each on a port of its own here (ports.sh)
 SERVERS="rsa:443 ec:8443 wild:8444 expired:8445 future:8446 untrusted:8447 selfsigned:8448 badsig:8449 http:80 tls11:8450 cbc:8451 gcm:8452 hello:8453"
@@ -410,7 +426,7 @@ case " ${TLS_BITS:-32 64} " in *" 32 "*)
   timeout 900 node libjs/cli.js -s --mmu -m 64 -d $W/disk32 $IMAGES/c4ix32.c4r < $W/inpage.txt 2> $W/page.err | tr -d '\r' > $W/page.out
   expect page tlskat 0 "tlskat: 0 of "
   part page tlskat | grep -q "no accelerators on" && bad "page: the accelerators were off"
-  echo "  ---   no date, a date before the floor, no random numbers (32-bit)"
+  echo "  ---   no date, a date before the floor, no random numbers (32-bit); NetSurf"
   { echo "cd /"
     c nodate "$F $U/hello.txt"
     c nodateT "$F -T $U/hello.txt"
@@ -419,11 +435,26 @@ case " ${TLS_BITS:-32 64} " in *" 32 "*)
   run nodate ./c4pc-host $IMAGES/c4ix32.c4r $W/disk32 $W/in-date.txt --date 0 & mp=$!
   run floor ./c4pc-host $IMAGES/c4ix32.c4r $W/disk32 $W/in-date.txt --date 1000000000 & mp="$mp $!"
   run norandom ./c4pc-host $IMAGES/c4ix32.c4r $W/disk32 $W/in-rand.txt --no-random & mp="$mp $!"
+  if [ "$NSOK" ]; then
+    NS=netsurf; [ -z "${TLS_NETSURF:-}" ] || NS=c4ix-nstls.c4r
+    { echo "cd /"
+      c ns_https "$NS -w 320 -h 240 -s /tmp/ns1.ppm $U/page.html; crc32 /tmp/ns1.ppm"
+      c ns_untrusted "$NS -w 320 -h 240 -s /tmp/ns2.ppm $U:8447/page.html; crc32 /tmp/ns2.ppm"
+      echo exit; } > $W/in-ns.txt
+    run ns ./c4pc-host $IMAGES/c4ix32.c4r $W/disk32 $W/in-ns.txt -m 192 & mp="$mp $!"
+  fi
   wait $mp
   expect nodate nodate 3 "no date on this machine"
   expect nodate nodateT 0 "hello from the test server"
   expect floor nodate 3 "no date on this machine"
   expect norandom norandom 1 "no source of random numbers"
+  if [ "$NSOK" ]; then
+    echo "  ---   NetSurf over https (32-bit)"
+    expect ns ns_https 0 "$NSCRC 230415 /tmp/ns1.ppm"
+    s2=$(part ns ns_untrusted | grep -o '^[0-9a-f]\{8\} [0-9]* /tmp/ns2.ppm')
+    if [ -n "$s2" ] && [ "${s2%% *}" != "$NSCRC" ]; then ok "ns: ns_untrusted: an unknown issuer's: not the page ($s2)"
+    else bad "ns: ns_untrusted: $(part ns ns_untrusted | tail -3 | tr '\n' ' ')"; fi
+  fi
 esac
 
 kill $pids 2> /dev/null; wait 2> /dev/null

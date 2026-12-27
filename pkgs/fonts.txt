@@ -1,0 +1,29 @@
+from: ports/fonts
+package: fonts-liberation
+arch: all
+files: /usr/share/fonts/c4ix/liberation*
+version: 2.1.5
+group: desktop
+summary: Liberation Sans, Serif and Mono, the faces C4IX draws text in
+description: Liberation Sans, Serif and Mono 2.1.5, each regular, bold,
+ italic and bold italic, as .c4f faces in /usr/share/fonts/c4ix, with their
+ font list (liberation.map: Arial, Helvetica, Times New Roman and Courier
+ New are drawn in them, as they are made to those fonts' measures): what
+ NetSurf draws a page's text in. Latin, Greek and Cyrillic, punctuation,
+ arrows and symbols. liberation.README has their copyright and licence.
+licence: OFL-1.1
+publish: yes
+
+package: fonts-dejavu
+arch: all
+files: /usr/share/fonts/c4ix/dejavu*
+version: 2.37
+group: desktop
+summary: DejaVu Sans, Serif and Sans Mono, for what Liberation has not got
+description: DejaVu Sans and Serif, regular and bold, and DejaVu Sans Mono,
+ regular, bold, oblique and bold oblique, 2.37, as .c4f faces in
+ /usr/share/fonts/c4ix, with their font list (dejavu.map): pages that name
+ them, and the characters Liberation has not got -- more symbols, arrows,
+ shapes and dingbats. dejavu.README has their copyright and licence.
+licence: Bitstream-Vera AND LicenseRef-Public-Domain
+publish: yes

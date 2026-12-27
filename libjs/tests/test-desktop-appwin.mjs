@@ -18,6 +18,10 @@
 // new window.c, in a window of its own, in the background too, and with
 // WIN_CANVAS=1 in the Terminal's canvas; and a `window` game from Run...,
 // whose bare window hands over to its app window, reaped when it quits.
+// Then widgets (N4): a toolbar, a field the desktop edits, tabs, a status
+// line, scroll bars, and the pane left for the surface, in its own coordinates.
+// Then dialogs (N5): the kit's message, input and file boxes, and a form
+// dialog of two pages, modal to its window alone.
 //
 // APPWIN_BUILD: a folder with c4ix-desktop.c4r, libc4ix.c4s, libgui.c4s and
 // appdemo.c4r built from this tree (as ~/gate/natwin/n2build.sh makes them),
@@ -157,7 +161,8 @@ const sh = cmd => {
 };
 const ev = e => { gui.event(e); vm.run(3e5); pump(); };
 const key = (ch, mods = 0, code) => {
-  const named = { '\n': 13, ESC: 27 };
+  // as a browser's keydown has them: . , - / are 190 188 189 191 (their ASCII codes are Delete and the like)
+  const named = { '\n': 13, ESC: 27, '.': 190, ',': 188, '-': 189, '/': 191 };
   const c = code ?? named[ch] ?? ch.toUpperCase().charCodeAt(0);
   ev({ kind: 'keydown', code: c, char: ch === '\n' ? 10 : ch.length === 1 ? ch.charCodeAt(0) : 0, mods });
   ev({ kind: 'keyup', code: c, char: ch === '\n' ? 10 : ch.length === 1 ? ch.charCodeAt(0) : 0, mods });
@@ -372,6 +377,86 @@ check(until(() => !has(/^AppDemo$/), 1500) && !bad(), 'File > Quit ends it, and 
 { const pr = frame.filter(t => /^c4ix@c4ix:\/\$/.test(t.s)).pop(); if (pr) click(pr.x + 5, pr.y + 5); settle(); }
 type('ps\n');
 check(until(() => has(/^\s*\d+.*(sleep|wait|run|ready).*desktop/) || has(/tasks,/), 900) && !has(/zombie.*appdemo/), 'it was reaped: no zombie left', screenText());
+
+// ---- widgets (plan-native-windows N4): rows, a field, tabs, scroll bars ----
+// a fresh appdemo, its lines read anew (Ctrl-L: the old ones are not drawn again)
+key('l', 2, 76); settle();
+log.clear();
+const w0 = rgbs.length;
+type('/tmp/appdemo.c4r\n');
+check(until(() => said(/^connected/) && rgbs.slice(w0).some(r => r.w === 320 && r.h === 200), 3000), 'appdemo again, for its widgets', logText());
+const ws = rgbs.slice(w0).find(r => r.w === 320 && r.h === 200);
+const wx = ws.x, wy = ws.y;            // its client area's corner
+settle();
+const w1 = rgbs.length;
+key('w');
+check(until(() => has(/^about:blank/) && has(/^Ready/) && has(/^One$/) && has(/^Two$/), 900), 'a toolbar with a field, tabs and a status line', screenText());
+// the pane: 320 less the bar down its side, 200 less two rows above (28, 24), one below (20) and the bar across
+check(until(() => said(/^size 1 304 112/), 900), 'the pane is what is left: its size told (304x112)', logText());
+check(until(() => rgbs.slice(w1).some(r => r.x === wx && r.y === wy + 52 && r.w === 304 && r.h === 112), 900), 'and its surface is drawn there, under the rows', JSON.stringify(rgbs.slice(w1)));
+settle();
+click(wx + 4 + 13, wy + 14);
+check(until(() => said(/^widget 1 1 0/), 600), 'Back pressed: its widget, WV_PRESS', logText());
+let m4 = mark();
+click(wx + 34 + 13, wy + 14);
+settle(30);
+check(!said(/^widget 2 /, m4), 'a greyed button gives nothing', logText());
+key('l');                              // appdemo gives its field the keys
+settle(20);
+m4 = mark();
+type('xyz\n');
+check(until(() => said(/^widget 10 2 0 \[about:blankxyz\]/, m4), 600), 'the field, given the keys, is edited by the desktop; Enter sends its text', logText());
+check(!said(/^key /, m4), 'and the program heard none of those keys', logText());
+key('l'); settle(20);
+m4 = mark();
+key('q'); key('ESC');
+check(until(() => said(/^widget 10 3 0 \[about:blankq\]/, m4), 600) && !said(/^done/), 'Esc gives the keys back, with the text; q went to the field, not the program', logText());
+clickText('Two');
+check(until(() => said(/^widget 12 4 1/), 600), 'a tab picked: WV_TAB, its number', logText());
+{ const plus = frame.filter(t => t.s.trimEnd() === '+').pop(); if (plus) click(plus.x + 3, plus.y + 4); }
+check(until(() => said(/^widget 12 6 0/), 600), 'the tabs\' + : WV_TABNEW', logText());
+click(wx + 304 + 8, wy + 52 + 112 - 8);
+check(until(() => said(/^scroll 0 1/), 600), 'the bar down the side, its arrow: scroll 0 to 1', logText());
+click(wx + 304 - 8, wy + 52 + 112 + 8);
+check(until(() => said(/^scroll 1 1/), 600), 'the bar across, its arrow: scroll 1 to 1', logText());
+click(wx + 10, wy + 52 + 10);
+check(until(() => said(/^mouse 1 10 10 0 1/), 600), 'a click in the pane, in the pane\'s own coordinates', logText());
+const g0 = gen;
+settle(200);
+check(gen - g0 > 5, `the throbber turns, drawn again by itself (${gen - g0} frames)`);
+// ---- dialogs (plan-native-windows N5) ----
+key('m');
+check(until(() => has(/^Really\?/) && has(/^Yes$/), 900), 'a message box it asked for, Yes and No', screenText());
+clickText('Yes');
+check(until(() => said(/^dialog 30 1 \[\]/), 600), 'Yes: its answer, WE_DIALOG result 1', logText());
+key('i');
+check(until(() => has(/^Your name:/), 900), 'an input box', screenText());
+type('def\n');
+check(until(() => said(/^dialog 31 1 \[abcdef\]/), 600), 'its text comes back with the answer', logText());
+key('o');
+check(until(() => has(/^Open$/), 900), 'the file box', screenText());
+type('appdemo.c4r\n');
+check(until(() => said(/^dialog 32 1 \[\/tmp\/appdemo\.c4r\]/), 900), 'a name typed in it: the path chosen comes back', logText());
+key('k');
+check(until(() => has(/^Settings$/) && has(/^Home page$/) && has(/^about:welcome/) && has(/^Load images$/) && has(/^General$/) && has(/^Content$/), 900),
+  'a form dialog: its pages, a field and a check box', screenText());
+let m5 = mark();
+click(wx + 10, wy + 52 + 10);
+settle(30);
+check(!said(/^mouse /, m5), 'modal to its window: a click in the window under it reaches nobody', logText());
+clickText('Load images');
+clickText('Content');
+check(until(() => has(/^Font size$/) && has(/^Normal$/) && has(/^Minimum size$/) && has(/^Desktop$/), 600), 'its second page: a drop, a number field, radios', screenText());
+clickText('Desktop');
+clickText('OK');
+check(until(() => said(/^dialog 33 1 \[1=about:welcome;2=0;3=1;4=9;5=1;\]/), 900), 'OK: every value, the check box and the radio as changed', logText());
+key('k');
+until(() => has(/^Home page$/), 900);
+key('ESC');
+check(until(() => said(/^dialog 33 0 /, m5), 600) && !has(/^Home page$/), 'Esc: Cancel, and the form is gone', logText());
+
+key('q');
+check(until(() => said(/^done/), 900) && !bad(), 'q ends it; nothing killed or faulted', logText());
 
 console.log(fail ? 'test-desktop-appwin: FAILED' : 'test-desktop-appwin: passed');
 process.exit(fail);

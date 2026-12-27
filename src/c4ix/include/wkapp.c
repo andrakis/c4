@@ -188,6 +188,8 @@ void wkapp_draw(int win, int *ops, int n) {
     wa_end();
 }
 
+void wkapp_flags(int win, int flags) { wa_begin(WA_FLAGS); wa_w(win); wa_w(flags); wa_end(); wkapp_flush(); }
+
 int wkapp_poll(int *ev, char *text, int max) {
     int n, kind, k, nw, t;
     if (wa_fin < 0) return 0 - 1;

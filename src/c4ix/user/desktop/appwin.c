@@ -59,6 +59,8 @@ struct appw {
     char mtext[AW_MTEXT];
     char *pop[AW_POP + 1];
     char ptext[AW_POPTEXT];
+    char *dl;                     // window.h's drawing ops (WA_DRAW): the record's words, as they came
+    int dlen;
 };
 
 static struct appw *A(struct win *w) { return (struct appw *)w->st; }
@@ -293,7 +295,10 @@ static void rec_present(struct win *w, char *r, int len) {
         return;
     }
     s = &a->s[sid];
-    first = a->shown != sid || a->how != v[2];
+    // drawn whole the first time, or when it is shown another way or at
+    // another size; a game's two buffers taking turns are only its frames
+    first = a->shown < 0 || a->how != (v[2] == WP_SCALED ? WP_SCALED : WP_ASIS) ||
+            !a->s[a->shown].ok || a->s[a->shown].w != s->w || a->s[a->shown].h != s->h;
     a->shown = sid;
     a->how = v[2] == WP_SCALED ? WP_SCALED : WP_ASIS;
     n = v[3];
@@ -353,6 +358,55 @@ static void rec_open(int c, int *v, char *title) {
     a->nw = a->cw; a->nh = a->ch;
 }
 
+// WA_DRAW: window.h's ops, the window's list from now on (window.c's
+// canvas); drawn over its surface, or over black, at the next redraw
+enum { AW_DLMAX = 24000 };
+static void rec_draw(struct win *w, char *r, int len) {
+    struct appw *a;
+    int n;
+    a = A(w);
+    n = len - 12;
+    if (n > AW_DLMAX) n = AW_DLMAX;
+    if (n < 0) n = 0;
+    if (n && !a->dl && !(a->dl = wk_alloc(AW_DLMAX))) return;
+    if (n) memcpy(a->dl, r + 12, n);
+    a->dlen = n;
+    wk_invalidate(a->win, 0, 0, 0, 0);
+    mark_frame();
+}
+
+// ... and drawing them, a 4-byte word each number, as term.c's gfx_draw
+static char dltext[208];
+static void draw_list(struct appw *a, int ox, int oy, int cw, int ch) {
+    int at, len, op, k, n, v[6];
+    char *p;
+    at = 0;
+    while (at + 8 <= a->dlen) {
+        p = a->dl + at;
+        len = get32(p);
+        if (len < 2 || at + 4 * len > a->dlen) return;
+        op = get32(p + 4);
+        k = 0;
+        while (k < 6) { v[k] = k + 2 < len ? get32(p + 8 + 4 * k) : 0; ++k; }
+        if (op == 'c' && len >= 3) d_rect(ox, oy, cw, ch, v[0]);
+        else if (op == 'r' && len >= 7) d_rect(ox + v[0], oy + v[1], v[2], v[3], v[4]);
+        else if (op == 'R' && len >= 7) d_recto(ox + v[0], oy + v[1], v[2], v[3], v[4]);
+        else if (op == 'l' && len >= 7) d_line(ox + v[0], oy + v[1], ox + v[2], oy + v[3], v[4]);
+        else if (op == 'd' && len >= 6) d_disc(ox + v[0], oy + v[1], v[2], v[3]);
+        else if (op == 't' && len >= 7) {
+            n = v[4];
+            if (n < 0) n = 0;
+            if (n > 200) n = 200;
+            if (7 + (n + 3) / 4 > len) n = 4 * (len - 7);
+            k = 0;
+            while (k < n) { dltext[k] = p[28 + k]; ++k; }
+            dltext[n] = 0;
+            d_textn(ox + v[0], oy + v[1], v[2], v[3], F_SANS, 0, dltext, n);
+        }
+        at = at + 4 * len;
+    }
+}
+
 // one whole record of connection C's
 static void record(int c, char *r, int len) {
     struct aconn *k;
@@ -386,6 +440,11 @@ static void record(int c, char *r, int len) {
     else if (op == WA_TITLE) { if (ui_len(text) > 44) text[44] = 0; win_title(w, text); }
     else if (op == WA_SURFACE) rec_surface(k, w, v);
     else if (op == WA_PRESENT) rec_present(w, r, len);
+    else if (op == WA_DRAW) rec_draw(w, r, len);
+    else if (op == WA_FLAGS) {
+        a->resizable = (v[1] & WF_RESIZABLE) != 0;
+        w->resizable = a->resizable;
+    }
     else if (op == WA_MENU) rec_menu(w, op, v[1], 0, text);
     else if (op == WA_ITEM) rec_menu(w, op, v[1], v[2], text);
     else if (op == WA_ITEMSET) { menu_item_flags(a, v[1], v[2], v[3]); mark_dirty(); }
@@ -545,11 +604,12 @@ void app_draw(struct win *w, int ox, int oy, int cw, int ch, int focused) {
     struct asurf *s;
     int x0, y0, x1, y1, cx, cy;
     a = A(w);
-    if (a->shown < 0 || !a->s[a->shown].ok) { d_rect(ox, oy, cw, ch, 0x000000); return; }
+    if (a->shown < 0 || !a->s[a->shown].ok) { d_rect(ox, oy, cw, ch, 0x000000); if (a->dlen) draw_list(a, ox, oy, cw, ch); return; }
     s = &a->s[a->shown];
     if (a->how == WP_SCALED) {
         if (s->fmt == 32) d_blit32(ox, oy, s->w, s->h, (char *)s->addr, s->pitch, cw, ch);
         else d_blit8(ox, oy, s->w, s->h, (char *)s->addr, s->pitch, (int *)s->pal, cw, ch);
+        if (a->dlen) draw_list(a, ox, oy, cw, ch);
         return;
     }
     x0 = 0; y0 = 0;
@@ -568,6 +628,7 @@ void app_draw(struct win *w, int ox, int oy, int cw, int ch, int focused) {
     }
     if (s->w < cw) d_rect(ox + s->w, oy, cw - s->w, ch, 0x000000);
     if (s->h < ch) d_rect(ox, oy + s->h, s->w < cw ? s->w : cw, ch - s->h, 0x000000);
+    if (a->dlen) draw_list(a, ox, oy, cw, ch);
 }
 
 void app_drawn(struct win *w) {
@@ -641,6 +702,7 @@ void app_close(struct win *w) {
     struct appw *a;
     a = A(w);
     app_unlock(w);
+    if (a->dl) { wk_free(a->dl); a->dl = 0; a->dlen = 0; }
     if (wins_open > 0) --wins_open;
     if (a->c && !a->byprog) wsend(a, WE_GONE, 1);
     a->c = 0;

@@ -7,7 +7,7 @@
 # hears its size and that its frame was read, and a key, and ends by q; the
 # display's picture holds its surface, pixel for pixel. Only the records
 # cross between the words: they are 4-byte words either way. test-desktop-appwin.mjs
-# is the 32-bit desktop's test, in full.
+# is the 32-bit desktop's test, in full. AW_KEEP=1 keeps .c4pc/appwin64.
 set -u
 D64=${AW_D64:-.c4pc/disk64}
 IMAGES=${AW_IMAGES:-src/c4bb/images}
@@ -87,5 +87,6 @@ run() {   # run NAME PROGRAM WHAT
 }
 run p64 /awtest/appdemo64.c4r "a 64-bit program"
 run p32 /awtest/appdemo32.c4r "a 32-bit program, compat32"
-[ $fail = 0 ] && rm -rf $W
+# AW_KEEP=1: the disk and pictures kept, for a look by hand
+[ $fail = 0 ] && [ -z "${AW_KEEP:-}" ] && rm -rf $W
 exit $fail

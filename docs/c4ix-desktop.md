@@ -2300,3 +2300,43 @@ program's own windows, as many as it opens, drawn from its own memory.
   - test-c4ix-appwin.sh (test-c4pc's) runs appdemo on the 64-bit desktop,
     built 64-bit and built 32-bit (compat32), and finds its surface on the
     display pixel for pixel.
+
+### window.h's programs on app windows (plan-native-windows N3)
+
+window.c, which every game links, opens an app window where the desktop
+has them. The calls are the same, so a game moves with a rebuild and no
+change to its code. Programs that take window.c from the shared libc4ix
+need no rebuild at all.
+
+- `win_open` connects (op A) and opens a window of the canvas's size,
+  WIN_W by WIN_H.
+  - From a Terminal, in the foreground or the background, the Terminal
+    stays a terminal and the program's printf still reaches it.
+  - From Go or Files (a `window` line in /etc/desktop.apps), the bare
+    window it starts in hands over: it closes, and its pipes are kept and
+    drained. The program, the desktop's child, is reaped when it ends.
+- `win_fb` lends each framebuffer it is given once: up to four, matched by
+  address and size. `win_present` presents it scaled to the window, and
+  WE_READ comes back as WIN_FRAME. A game's two buffers taking turns are
+  only its frames, never a whole-window redraw.
+- The drawing calls (`win_rect`, `win_text`, ...) go as one WA_DRAW list a
+  present, which the desktop draws over the framebuffer or over black.
+- `win_menu` and `win_item` become WA_MENU and WA_ITEM; `win_resizable`
+  becomes WA_FLAGS; `win_lock` becomes WA_LOCK. `win_poll` gives the same
+  events as before.
+- A windowed program is not pinned to CPU 0 any more (DISP_PIN). On a
+  machine with 2 or more CPUs it runs beside the desktop.
+- **WIN_CANVAS=1** in the environment, an older desktop, or no desktop
+  pipe on stdout keeps the canvas, over escape sequences, as before.
+  window.c stays in c4cc's subset, with its own record code (it cannot
+  include wkapp.c), so bounce.c and mouselock.c still build with c4cc.
+- Measured (Doom's demo3 timedemo, c4pc-host, -hz 200, against the whole
+  display's 242.4 and 239.9 fps):
+  - on 1 CPU the window costs 4.6% (5.3% on the canvas);
+  - on 2 CPUs it costs 1.0% (6.2%);
+  - 7.2 display commands a frame (10.6), and 2.5% of frames dropped (2.9%).
+  - The desktop's own share is 30.4k cycles a frame (35.6k).
+- Tests: test-desktop-appwin.mjs builds bounce with c4cc from the tree's
+  window.c. It checks bounce in a window of its own, in the background, and
+  in the Terminal's canvas with WIN_CANVAS=1; and a `window` game from
+  Run..., handed over and reaped.

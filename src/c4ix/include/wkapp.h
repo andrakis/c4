@@ -54,7 +54,9 @@ enum {
     WA_RAISE = 16,     // win
     WA_COPY = 17,      // the clipboard: the text
     WA_PASTE = 18,     // win: send the clipboard (WE_PASTE)
-    WA_DRAW = 19,      // win, then window.h's drawing ops as words: [len, op, numbers..., text] (window.c)
+    WA_DRAW = 19,      // win, then window.h's drawing ops as words, the window's list from now on:
+                       // [len, op, numbers...], 't' as [len, 't', x, y, rgb, size, n, bytes 4 a word] (window.c)
+    WA_FLAGS = 20,     // win, flags (WF_*): resizable from now on, or not
     // the desktop's records
     WE_WELCOME = 101,  // version, caps (WC_*), screen w, h
     WE_SIZE = 102,     // win, client w, h: after it opened, and once it has held still at a new size
@@ -114,6 +116,7 @@ void wkapp_raise(int win);
 void wkapp_copy(char *text, int n);
 void wkapp_paste(int win);
 void wkapp_draw(int win, int *ops, int n);   // window.h's drawing ops (window.c)
+void wkapp_flags(int win, int flags);   // WF_RESIZABLE now, or not
 void wkapp_flush();                   // what was asked, sent (a present sends it too)
 // The next event: its kind (WE_*), its numbers in EV[0..7] (EV[0] the
 // window), its text (WE_PASTE) in TEXT, at most MAX bytes with its 0; 0 for

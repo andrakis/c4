@@ -14,7 +14,10 @@
 // clipboard both ways; a second window; a resize, told once it holds still;
 // the whole screen and back; focus; its close box asked of it; and a program
 // ended by Ctrl-C has its windows closed, the desktop alive and nothing
-// killed or faulted.
+// killed or faulted. Then window.h's programs (N3): bounce, built by c4cc from the
+// new window.c, in a window of its own, in the background too, and with
+// WIN_CANVAS=1 in the Terminal's canvas; and a `window` game from Run...,
+// whose bare window hands over to its app window, reaped when it quits.
 //
 // APPWIN_BUILD: a folder with c4ix-desktop.c4r, libc4ix.c4s, libgui.c4s and
 // appdemo.c4r built from this tree (as ~/gate/natwin/n2build.sh makes them),
@@ -72,11 +75,22 @@ if (BUILD) {
   files.set('appdemo.c4r', new Uint8Array(readFileSync(join(BUILD, 'appdemo.c4r'))));
   // the sizes the VFS takes lazy files at (c4ix.sizes), these with theirs
   const lines = new TextDecoder().decode(files.get('c4ix.sizes')).split('\n');
-  for (const n of ['c4ix-desktop.c4r', 'c4ix-libc4ix.c4s', 'c4ix-libgui.c4s']) {
+  for (const [n, f] of [['c4ix-window.h', 'src/c4ix/include/window.h'], ['usr/src/c4ix/include/window.h', 'src/c4ix/include/window.h'],
+                        ['usr/src/c4ix/include/window.c', 'src/c4ix/include/window.c']])
+    files.put(n, new Uint8Array(readFileSync(join(TREE, f))));
+  for (const n of ['c4ix-desktop.c4r', 'c4ix-libc4ix.c4s', 'c4ix-libgui.c4s', 'c4ix-window.h', 'usr/src/c4ix/include/window.h', 'usr/src/c4ix/include/window.c']) {
     const k = lines.findIndex(l => l.endsWith(' ' + n));
     if (k >= 0) lines[k] = `${files.get(n).length} ${n}`;
   }
   files.put('c4ix.sizes', new TextEncoder().encode(lines.join('\n')));
+  // ... and /usr's, which its directories list with their sizes (vfsload's hostdir: .c4ix-dir)
+  const dir = 'usr/src/c4ix/include/.c4ix-dir';
+  const dl = new TextDecoder().decode(files.get(dir)).split('\n');
+  for (const n of ['window.c', 'window.h']) {
+    const k = dl.findIndex(l => l.endsWith(' ' + n));
+    if (k >= 0) dl[k] = `${files.get('usr/src/c4ix/include/' + n).length} ${n}`;
+  }
+  files.put(dir, new TextEncoder().encode(dl.join('\n')));
 } else {
   const T = join(TREE, '.c4pc/appwin'), cc = join(TREE, 'c4sc-host32'), ld = join(TREE, 'c4rlink32');
   if (!existsSync(cc) || !existsSync(ld)) { console.log('test-desktop-appwin: no c4sc-host32 or c4rlink32 (make c4sc-host32 c4rlink32)'); process.exit(1); }
@@ -152,7 +166,7 @@ const type = s => { for (const ch of s) key(ch); };
 const move = (x, y) => ev({ kind: 'move', x, y, buttons: 0 });
 const click = (x, y, button = 0) => { move(x, y); ev({ kind: 'down', x, y, button }); ev({ kind: 'up', x, y, button }); };
 const clickText = (s, first) => { const all = frame.filter(t => t.s.trimEnd() === s); const t = first ? all[0] : all.pop(); if (t) click(t.x + 5, t.y + 5); return !!t; };
-const has = re => frame.some(t => re.test(t.s));
+const has = re => frame.some(t => typeof re === 'string' ? t.s.trimEnd() === re : re.test(t.s));
 const taskBtn = re => { const t = frame.filter(x => x.y >= SH - TASK_H && re.test(x.s.trimEnd())).pop(); if (t) click(t.x + 5, t.y + 5); return !!t; };
 // what appdemo said: anything, or since MARK (its last number then)
 const mark = () => Math.max(0, ...log.keys());
@@ -170,6 +184,11 @@ sh('mkdir /etc');
 sh('echo scheme 0 bg -1 wall 1 saver 0 wait 5 > /etc/desktop.cfg');
 sh('cp appdemo.c4r /tmp/appdemo.c4r');
 sh('chmod 755 /tmp/appdemo.c4r');
+// appdemo as a game whose desktop.apps line says `window` (Run... starts it in a bare window)
+sh('mkdir -p /usr/games/bin');
+sh('cp appdemo.c4r /usr/games/bin/appdemo.c4r');
+sh('chmod 755 /usr/games/bin/appdemo.c4r');
+sh("echo 'Tools|AppDemo|appdemo|window' >> /etc/desktop.apps");
 typeBytes(vm, new TextEncoder().encode('desktop\n'));
 check(until(() => consoleText().includes('desktop: running on the display'), 3000), 'the desktop starts', consoleText().slice(-600));
 check(until(() => has(/c4ix@c4ix:\/\$/), 1500), 'its Terminal has a prompt', screenText());
@@ -305,6 +324,54 @@ key('c', 2, 67);
 check(until(() => !has(/^AppDemo$/), 1500), 'Ctrl-C in its Terminal ends it, and its window closes', screenText());
 type('echo still-here\n');
 check(until(() => has(/^still-here/), 1500) && !bad(), 'the desktop goes on; nothing was killed or faulted', badLines());
+
+// ---- window.h's programs (window.c, plan-native-windows N3) ----
+// bounce, built inside C4IX by c4cc from the disk's window.c: a window of its
+// own beside the Terminal; with WIN_CANVAS=1 the Terminal's canvas, as before
+const bounceBtn = () => frame.some(t => t.y >= SH - TASK_H && /^Bounce/.test(t.s.trimEnd()));
+// the Terminal's own button, under its own title: not while it is bounce's canvas
+const termBtn = () => frame.some(t => t.y >= SH - TASK_H && /^Terminal - task/.test(t.s.trimEnd()));
+// (the Terminal has the keys: a click on its taskbar button would minimise it)
+settle();
+// (from /usr/src's copies, the tree's: /usr/include's are the root archive's, the images')
+type('c4cc -o /tmp/bounce.c4r /usr/src/c4ix/include/window.h /usr/src/c4ix/include/window.c /usr/src/c4ix/examples/bounce.c\n');
+check(until(() => has(/c4cc: wrote \d+ bytes to ramfs:\/tmp\/bounce.c4r/), 3000), 'c4cc compiles bounce.c against the new window.c', screenText());
+type('/tmp/bounce.c4r\n');
+check(until(() => has(/Bounce - compiled inside C4IX/) && has('Click me') && bounceBtn() && termBtn(), 1500),
+  'bounce (window.h) opens a window of its own, a button on the taskbar, the Terminal a terminal', screenText());
+clickText('Click me');
+const sameRow = (label, value) => { const l = frame.filter(t => t.s === label)[0]; return !!l && frame.some(t => t.s === value && Math.abs(t.y - l.y) < 3 && t.x > l.x); };
+check(until(() => sameRow('Button clicks:', '1'), 400), 'its button counts a click', screenText());
+key('q');
+check(until(() => !bounceBtn() && has(/bounce: \d+ frames, 1 clicks/), 900), 'q ends it, its window and button gone', screenText());
+type('WIN_CANVAS=1 /tmp/bounce.c4r\n');
+check(until(() => has(/Bounce - compiled inside C4IX/) && has('Click me') && bounceBtn(), 1500) && !termBtn(), 'WIN_CANVAS=1: the Terminal is its canvas, as before (no window of its own)', screenText());
+key('q');
+check(until(() => !has('Click me') && termBtn(), 900), 'q gives the Terminal back', screenText());
+type('/tmp/bounce.c4r &\n');
+check(until(() => bounceBtn() && has('Click me'), 1500), 'run in the background, a window of its own too', screenText());
+settle();                                // (a new window has the keys)
+key('q');
+check(until(() => !bounceBtn(), 900), 'and q ends it', screenText());
+
+// ---- a game in a window of its own (desktop.apps `window`): the bare window hands over ----
+settle();
+click(20, SH - TASK_H + 12);
+check(until(() => has(/^Run\.\.\./), 400), 'Go opens', screenText());
+clickText('Run...');
+until(() => has(/^Run$/) || has(/Open:/), 400);
+type('appdemo\n');
+check(until(() => has(/^AppDemo$/), 3000), 'Run... appdemo, a `window` game: its app window opens', screenText());
+settle(60);
+check(!frame.some(t => t.y >= SH - TASK_H && /^appdemo/.test(t.s.trimEnd())), 'and the bare window it was started in has gone', screenText());
+settle();
+clickText('File', true); until(() => has(/^Quit$/), 600);
+clickText('Quit');
+check(until(() => !has(/^AppDemo$/), 1500) && !bad(), 'File > Quit ends it, and its window goes', screenText());
+// into the Terminal, by its prompt, so that it has the keys
+{ const pr = frame.filter(t => /^c4ix@c4ix:\/\$/.test(t.s)).pop(); if (pr) click(pr.x + 5, pr.y + 5); settle(); }
+type('ps\n');
+check(until(() => has(/^\s*\d+.*(sleep|wait|run|ready).*desktop/) || has(/tasks,/), 900) && !has(/zombie.*appdemo/), 'it was reaped: no zombie left', screenText());
 
 console.log(fail ? 'test-desktop-appwin: FAILED' : 'test-desktop-appwin: passed');
 process.exit(fail);

@@ -12,7 +12,16 @@
 // and says where it is; this task maps it (umapfrom), waits until the
 // child has ended but does not reap it, waits more (the kernel gives a
 // zombie's memory back at its next safe point), and reads the pattern back
-// from it. Then it reaps the child. "lent: ok" if every byte is as it was.
+// from it -- under the MMU the read faulted when the block had gone; without
+// it, the parent first fills memory enough to be given the block, if it was
+// freed -- and checks that the machine's memory in use did not drop by
+// the zombie's (/proc/meminfo's used; the root archive's unpacking done). Then it reaps the child.
+// At once it reads the block again, as the display reads a blit the desktop
+// queued before the shell reaped its game: under the MMU a lent block is the
+// borrower's a second past its owner's reap (mmu.c, mmu_lent_keep), and
+// taken out at once that read faulted (gate g4, 2026-12-27). With "mmu"
+// (lenttest mmu) it checks too that a second on the block is given back.
+// "lent: ok" if all of that is so.
 #include "c4ix_user.h"
 
 enum { N = 65536 };
@@ -42,12 +51,38 @@ static int state_of(int pid) {
     return 0 - 1;
 }
 
+// /proc/meminfo's line NAME, kB, -1 if it cannot be read: "used", the
+// heap's (a zombie that gave its memory back takes its size off it), or
+// under the MMU "inuse", the frames in use (a region's frames go back to
+// their block, which the heap may keep)
+static int meminfo_kb(char *name) {
+    char b[2048];
+    int fd, n, i, k;
+    if ((fd = uopen("/proc/meminfo", O_RD)) < 0) return 0 - 1;
+    n = uread(fd, b, 2047);
+    uclose(fd);
+    if (n <= 0) return 0 - 1;
+    b[n] = 0;
+    i = 0;
+    while (i < n) {
+        if (i == 0 || b[i - 1] == 10) {
+            k = 0;
+            while (name[k] && b[i + k] == name[k]) ++k;
+            if (!name[k] && b[i + k] == ' ') return uatoi(b + i + k + 1);
+        }
+        ++i;
+    }
+    return 0 - 1;
+}
+static int used_kb() { return meminfo_kb("used"); }
+
 int main(int argc, char **argv) {
     char buf[32];
     char *av[3];
-    char *p;
-    int fd[2], s0, pid, n, k, i, bad, st[2];
+    char *p, *q;
+    int fd[2], s0, pid, n, k, i, bad, st[2], v1, v2, v3, v4, sum, mmu;
     if (argc > 1 && !ustrcmp(argv[1], "child")) return child();
+    mmu = argc > 1 && !ustrcmp(argv[1], "mmu");
     if (upipe(fd) < 0) { uprintf("lent: no pipe\n"); return 1; }
     s0 = 9;      // stdout kept here while the child is started with the pipe as its
     udup2(1, s0);
@@ -68,17 +103,40 @@ int main(int argc, char **argv) {
     buf[n] = 0;
     p = (char *)uatoi(buf);
     if (!p || umapfrom((int)p, N) < 0) { uprintf("lent: could not map the child's block (%s)\n", buf); return 1; }
+    v1 = used_kb();
     // ended, not reaped; then its next safe points come and go
     k = 0;
     while (state_of(pid) != TS_ZOMBIE && k < 500) { umsleep(10); ++k; }
     if (state_of(pid) != TS_ZOMBIE) { uprintf("lent: the child did not end\n"); return 1; }
     umsleep(300);
+    v2 = used_kb();
+    // Without the MMU there is no mapping to lose: what was freed is read all
+    // the same, and is another's once it is given out again. Ask for memory
+    // enough to be given the child's, if it was freed, and fill it
+    k = 0;
+    while (k < 16) {
+        if ((q = (char *)ualloc(N + 4096))) { i = 0; while (i < N + 4096) { q[i] = 0x5a; ++i; } }
+        ++k;
+    }
     bad = 0;
     i = 0;
     while (i < N) { if ((p[i] & 255) != ((i * 7 + 3) & 255)) ++bad; ++i; }
     st[0] = 0; st[1] = 0;
     uwaitpid(pid, st, 0);
+    // Reaped: a draw the borrower had queued is read after this, as the
+    // desktop's blit of a game the shell has just reaped is. Under the MMU
+    // the block is the borrower's a second more (mmu.c, mmu_lent_keep);
+    // taken out of its space at once, this read was a page fault
+    sum = 0;
+    i = 0;
+    while (i < N) { sum = sum + (p[i] & 255); ++i; }
+    v4 = meminfo_kb("inuse");
     if (bad) { uprintf("lent: %d bytes of the zombie's block changed\n", bad); return 1; }
+    if (v1 <= 0 || v2 <= 0 || v1 - v2 >= 120) { uprintf("lent: the zombie gave its memory back before it was reaped (%d kB in use while it ran, %d kB as a zombie)\n", v1, v2); return 1; }
+    // ... and a second on it is given back (without the MMU it was, at the reap)
+    umsleep(1500);
+    v3 = meminfo_kb("inuse");
+    if (mmu && (v4 <= 0 || v3 <= 0 || v4 - v3 < 32)) { uprintf("lent: the reaped child's lent block was not given back (frames in use: %d kB once reaped, %d kB a second on; read %d)\n", v4, v3, sum); return 1; }
     uprintf("lent: ok\n");
     return 0;
 }

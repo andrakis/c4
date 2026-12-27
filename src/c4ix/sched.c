@@ -1612,8 +1612,9 @@ static void sched_trap(int interval, int trap, int param, int mode, int a, int b
     // -- is the kernel's, not this task's: charged to whoever trapped next,
     // a program that never stopped showed in ps as using three or four
     // slices more for each one beside it that ended (test-c4ix-smp's nice).
+    // Lent memory whose owner gave it up waits here too (mmu.c, mmu_lent_keep).
     rc = 0;
-    if (task_reaplist || task_nshed) {
+    if (task_reaplist || task_nshed || mmu_nlent) {
         rc = __c4_cycles();
         task_reap();
         rc = __c4_cycles() - rc;

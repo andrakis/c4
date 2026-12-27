@@ -12,6 +12,9 @@
 //   w  widgets (plan-native-windows N4): a toolbar (Back, Forward greyed, Reload, an
 //      address field, a throbber), tabs, a status line and a progress bar, and
 //      scroll bars beside the pane   l  the address field given the keys
+//   m  a message box (Yes, No)   i  an input box   o  the file box   k  a form
+//      dialog of two pages (plan-native-windows N5); each answer said with its
+//      text, the form's lines joined by ;
 // A right click opens a pop-up menu (One, Two). Closing its window asks it
 // first (WM_CLOSE): it says so, and ends.
 //
@@ -113,6 +116,11 @@ int main(int argc, char **argv) {
         } else if (k == WE_PASTE) uprintf("appdemo: %d paste %s\n", ++seq, text);
         else if (k == WE_WIDGET) uprintf("appdemo: %d widget %d %d %d [%s]\n", ++seq, ev[1], ev[2], ev[3], text);
         else if (k == WE_SCROLL) uprintf("appdemo: %d scroll %d %d\n", ++seq, ev[1], ev[2]);
+        else if (k == WE_DIALOG) {
+            i = 0;
+            while (text[i]) { if (text[i] == 10) text[i] = ';'; ++i; }
+            uprintf("appdemo: %d dialog %d %d [%s]\n", ++seq, ev[1], ev[2], text);
+        }
         else if (k == WE_GONE) uprintf("appdemo: %d gone %d\n", ++seq, ev[0]);
         else if (k == WE_CLOSE) {
             uprintf("appdemo: %d close asked %d\n", ++seq, ev[0]);
@@ -148,6 +156,19 @@ int main(int argc, char **argv) {
                 wkapp_flush();
             }
             else if (ev[3] == 'l') { wkapp_widget(win1, 10, WW_FIELD, 0, WWF_KEYS, 0, 1, "about:blank"); wkapp_flush(); }
+            else if (ev[3] == 'm') wkapp_dialog(win1, 30, WD_MSG, 1, "AppDemo\nReally?");
+            else if (ev[3] == 'i') wkapp_dialog(win1, 31, WD_INPUT, 0, "AppDemo\nYour name:\nabc");
+            else if (ev[3] == 'o') wkapp_dialog(win1, 32, WD_FILE, 0, "*\n/tmp/");
+            else if (ev[3] == 'k')
+                wkapp_dialog(win1, 33, WD_FORM, 0,
+                    "Settings\n"
+                    "tab||General\n"
+                    "field|1|Home page|about:welcome\n"
+                    "check|2|Load images|1\n"
+                    "tab||Content\n"
+                    "drop|3|Font size|1|Small;Normal;Large\n"
+                    "number|4|Minimum size|9|6-24\n"
+                    "radio|5|Colours|0|Page;Desktop\n");
             else if (ev[3] == 'q') done = 1;
         }
     }

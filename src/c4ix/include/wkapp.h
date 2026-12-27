@@ -62,6 +62,15 @@ enum {
                        // a button's label, a field's text, a status's, the tabs' labels a line each
     WA_SCROLL = 22,    // win, which (0 the bar down the pane's side, 1 the one across), total, visible,
                        // position (total 0: no bar)
+    WA_DIALOG = 23,    // win, id, kind (WD_*), flags; text, its parts a line each:
+                       //   WD_MSG    title, the message (flags: WK_OK 0, WK_YESNO 1, WK_OKCANCEL 2)
+                       //   WD_INPUT  title, the prompt, the text to start with
+                       //   WD_FILE   the patterns ("*", "C (*.c)|*.c|All (*)|*"), the folder or path to start at
+                       //             (flags: WDF_SAVE)
+                       //   WD_FORM   title, then a control a line: KIND|ID|LABEL|VALUE|MORE, KIND one of
+                       //             tab (a page, LABEL its name), field, number (MORE lo-hi), check (VALUE
+                       //             0 or 1), drop and radio (VALUE the one chosen, MORE the choices, ;
+                       //             between them), label (a heading) (flags: WDF_APPLY, an Apply button)
     // the desktop's records
     WE_WELCOME = 101,  // version, caps (WC_*), screen w, h
     WE_SIZE = 102,     // win, client w, h: after it opened, and once it has held still at a new size
@@ -77,6 +86,10 @@ enum {
     WE_GONE = 112,     // win: the desktop closed it
     WE_WIDGET = 113,   // win, id, what (WV_*), value; text (a field's, for WV_ENTER and WV_ESCAPE)
     WE_SCROLL = 114,   // win, which, position: a scroll bar moved
+    WE_DIALOG = 115,   // win, id, result (WK_NO 0, WK_YES 1 -- Cancel and OK -- or 2 for Apply); text:
+                       // an input box's text, the file box's path, a form's values ID=VALUE a line each
+    WD_MSG = 1, WD_INPUT = 2, WD_FILE = 3, WD_FORM = 4,
+    WDF_SAVE = 1, WDF_APPLY = 1,
     // widgets (WA_WIDGET): kinds, flags, and what they say
     WW_BUTTON = 1,     // value: a stock icon (WI_*; 0, the text as its label)
     WW_FIELD = 2,      // an edit field, edited by the desktop
@@ -138,9 +151,10 @@ void wkapp_flags(int win, int flags);   // WF_RESIZABLE now, or not
 // a widget of a row: added, or changed when its ID is sent again (KIND 0: taken away)
 void wkapp_widget(int win, int id, int kind, int row, int flags, int value, int weight, char *text);
 void wkapp_scroll(int win, int which, int total, int visible, int pos);
+void wkapp_dialog(int win, int id, int kind, int flags, char *text);   // its answer: WE_DIALOG
 void wkapp_flush();                   // what was asked, sent (a present sends it too)
 // The next event: its kind (WE_*), its numbers in EV[0..7] (EV[0] the
-// window), its text (WE_PASTE, WE_WIDGET) in TEXT, at most MAX bytes with its 0; 0 for
+// window), its text (WE_PASTE, WE_WIDGET, WE_DIALOG) in TEXT, at most MAX bytes with its 0; 0 for
 // none yet; -1 once the desktop has gone. Never waits.
 int  wkapp_poll(int *ev, char *text, int max);
 // sleep until the desktop says something, or MS milliseconds have gone

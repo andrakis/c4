@@ -2399,3 +2399,49 @@ scheme and font in use, and tells the program only what they did.
   - both bars' arrows;
   - a click in the pane in its own coordinates;
   - the throbber turning by itself.
+
+### Dialogs (plan-native-windows N5)
+
+**WA_DIALOG** (win, id, kind, flags; text, its parts a line each) asks the
+desktop for a dialog. Its answer comes back as **WE_DIALOG** (win, id,
+result; text). The result is WK_NO (0, Cancel), WK_YES (1, OK) or 2
+(Apply).
+
+- **The kit's own boxes**, as the desktop's tools ask for them, and modal
+  to the whole desktop as theirs are:
+  - WD_MSG: title and message; the buttons are WK_OK, WK_YESNO or
+    WK_OKCANCEL.
+  - WD_INPUT: title, prompt and the text to start with. The answer brings
+    the text.
+  - WD_FILE: the patterns (`*`, or `C Source (*.c)|*.c|All (*)|*`), and
+    where to start. A folder there ends with a `/`; without one the last
+    part is the name offered. WDF_SAVE makes it Save As. The answer brings
+    the path chosen.
+  - Their strings are kept in the window's own buffers while they are
+    open.
+- **A form dialog** (WD_FORM), the desktop's own: a window modal to its
+  program's window alone. That window's clicks and keys go nowhere and
+  raise the form, while the rest of the desktop goes on.
+  - Its text is a title, then a control a line: `KIND|ID|LABEL|VALUE|MORE`.
+  - KIND is one of:
+    - `tab`: a page, LABEL its name;
+    - `field`;
+    - `number`: MORE is `lo-hi`, and a value outside it is edged in red;
+    - `check`: VALUE 0 or 1;
+    - `drop` and `radio`: VALUE the one chosen, MORE the choices with `;`
+      between them;
+    - `label`: a heading.
+  - Each control is a row, its label to the left and the control at the
+    right. The window is as tall as its tallest page, and centred.
+  - Tab moves between fields, Enter is OK and Esc is Cancel, and its close
+    box is Cancel too. WDF_APPLY adds Apply, which answers 2 and leaves the
+    form open.
+  - The values come back with each answer as `ID=VALUE`, a line each: a
+    check box 0 or 1, a drop's or radio's choice by its number, a field's
+    text.
+- Tests: test-desktop-appwin.mjs has appdemo ask for each:
+  - Yes in a message box;
+  - an input box's text, with what was typed added;
+  - the file box's path for a name typed;
+  - a form of two pages. Its window under it hears no click; a check box
+    and a radio are changed, and OK brings every value; Esc cancels it.

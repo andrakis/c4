@@ -149,6 +149,7 @@ void app_keyup(struct win *w, int code, int ch, int mods);
 void app_command(struct win *w, int menu, int item);
 void app_drawn(struct win *w);
 void app_fast(struct win *w);             // its timer: a throbber turning
+void app_answer(struct win *w, int dialog, int result);   // a kit dialog it asked for, answered
 void app_close(struct win *w);
 int  app_ask(struct win *w);
 int  app_pointer(struct win *w, int x, int y, int cw, int ch);

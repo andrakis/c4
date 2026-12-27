@@ -65,6 +65,10 @@ struct appw {
     struct awidget { int id, kind, row, flags, value, weight, caret; char text[256]; } wd[24];
     int nwd, kfocus, down_id, throbbing;
     int sb[2][3];                 // [which] total, visible, position
+    // a dialog it asked for: the kit's (its kind, and the text the answer
+    // is kept in), and its form dialog's window, which holds its input
+    int dkind, form;
+    char dbuf[WK_PATH], dtitle[48], dtext[512];
 };
 enum { AW_WIDGETS = 24, AW_WTEXT = 256, AW_TABS = 16, AW_SB = 16 };
 
@@ -125,6 +129,7 @@ static void cput(struct aconn *k, char *s, int n) {
 }
 
 static char ebuf[WKAPP_REC_MAX];
+static char dlgval[8192];              // a form's values, as they go
 // a record of the desktop's: KIND, N numbers, and TEXT (TN bytes) after them, if any
 static void csend(struct aconn *k, int kind, int *v, int n, char *text, int tn) {
     int len, i;
@@ -638,6 +643,326 @@ static void rec_scroll(struct win *w, int *v) {
     wk_invalidate(a->win, 0, 0, 0, 0);
 }
 
+// ---- dialogs (WA_DIALOG) ---------------------------------------------------------------
+//
+// The kit's message, input and file boxes, as the desktop's own tools ask
+// for them (modal to the whole desktop, as theirs are), their answers to
+// the window (app_answer); and a form dialog of the desktop's own, a window
+// of its own modal to its program's window alone: pages of labelled
+// fields, number fields, check boxes, drops and radios, and OK, Cancel and
+// (WDF_APPLY) Apply. Its values go back as ID=VALUE, a line each.
+enum { FM_CTL = 32, FM_ITEMS = 12, FM_TABS = 8, FM_W = 440, FM_ROW = 30, FM_X = 180 };
+enum { FK_TAB = 1, FK_FIELD = 2, FK_NUMBER = 3, FK_CHECK = 4, FK_DROP = 5, FK_RADIO = 6, FK_LABEL = 7 };
+struct fctl {
+    int kind, id, tab, lo, hi, caret, on, row;
+    char label[64], val[128], itext[200];
+    char *items[FM_ITEMS + 1];
+    struct ui_drop drop;
+};
+struct form {
+    int c, owner, wid, id, apply, nctl, ntab, cur, focus, answered, pressed, rows;
+    char *tabs[FM_TABS + 1];
+    char tabtext[FM_TABS * 32];
+    struct fctl k[FM_CTL];
+};
+static struct form *F(int w) { return (struct form *)wk_state(w); }
+static struct wk_class form_class;
+
+// one field of a control's line, up to '|' or its end, into OUT (N bytes)
+static char *fpart(char *s, char *out, int n) {
+    int k;
+    k = 0;
+    while (*s && *s != '|' && *s != 10) { if (k < n - 1) { out[k] = *s; ++k; } ++s; }
+    out[k] = 0;
+    if (*s == '|') ++s;
+    return s;
+}
+static int fnum(char *s) {
+    int v, neg;
+    v = 0; neg = 0;
+    if (*s == '-') { neg = 1; ++s; }
+    while (*s >= '0' && *s <= '9') { v = v * 10 + (*s - '0'); ++s; }
+    return neg ? 0 - v : v;
+}
+// the choices of a drop or radio, ';' between them
+static int fitems(struct fctl *k) {
+    int n, i;
+    n = 0; i = 0;
+    if (k->itext[0]) { k->items[0] = k->itext; n = 1; }
+    while (k->itext[i] && n < FM_ITEMS) {
+        if (k->itext[i] == ';') { k->itext[i] = 0; if (k->itext[i + 1]) { k->items[n] = k->itext + i + 1; ++n; } }
+        ++i;
+    }
+    k->items[n] = 0;
+    return n;
+}
+
+static void form_answer(int w, int result) {
+    struct form *f;
+    struct fctl *k;
+    struct aconn *cn;
+    char *t;
+    int i, n, j;
+    f = F(w);
+    if (!f || !(cn = conn(f->c))) return;
+    t = dlgval;
+    n = 0;
+    i = 0;
+    while (i < f->nctl && n < 8000) {
+        k = &f->k[i];
+        if (k->kind != FK_TAB && k->kind != FK_LABEL) {
+            ui_num(t + n, k->id); n = n + ui_len(t + n);
+            t[n] = '='; ++n;
+            if (k->kind == FK_CHECK || k->kind == FK_RADIO) { ui_num(t + n, k->on); n = n + ui_len(t + n); }
+            else if (k->kind == FK_DROP) { ui_num(t + n, k->drop.sel); n = n + ui_len(t + n); }
+            else { j = 0; while (k->val[j] && n < 8100) { t[n] = k->val[j]; ++n; ++j; } }
+            t[n] = 10; ++n;
+        }
+        ++i;
+    }
+    t[n] = 0;
+    ev[0] = f->wid; ev[1] = f->id; ev[2] = result;
+    csend(cn, WE_DIALOG, ev, 3, dlgval, n);
+}
+
+static void form_close_with(int w, int result) {
+    struct form *f;
+    f = F(w);
+    if (!f) return;
+    if (!f->answered) { f->answered = 1; form_answer(w, result); }
+    wk_close(w);
+}
+
+static void form_draw(int w, int cw, int ch, int focused) {
+    struct form *f;
+    struct fctl *k;
+    int i, j, y0, y, fw;
+    f = F(w);
+    d_rect(0, 0, cw, ch, C_FACE);
+    y0 = 12;
+    if (f->ntab) { ui_tabs(8, 8, f->tabs, f->ntab, f->cur); d_rect(8, 30, cw - 16, 1, C_SHADOW); y0 = 42; }
+    fw = cw - FM_X - 16;
+    i = 0;
+    while (i < f->nctl) {
+        k = &f->k[i];
+        if (k->kind != FK_TAB && k->tab == f->cur) {
+            y = y0 + k->row * FM_ROW;
+            if (k->kind == FK_LABEL) d_text(12, y + 6, C_DARK, F_BOLD, k->label);
+            else if (k->kind == FK_CHECK) ui_check(12, y + 6, k->label, k->on);
+            else {
+                d_text(12, y + 6, C_DARK, F_SANS, k->label);
+                if (k->kind == FK_FIELD || k->kind == FK_NUMBER) {
+                    ui_field(FM_X, y, fw, k->val, k->caret, focused && f->focus == i);
+                    if (k->kind == FK_NUMBER && !ui_num_ok(k->val, k->lo, k->hi)) ui_field_bad(FM_X, y, fw);
+                } else if (k->kind == FK_DROP) ui_drop(FM_X, y, fw, &k->drop);
+                else if (k->kind == FK_RADIO) { j = 0; while (k->items[j]) { ui_radio(FM_X + j * 84, y + 6, k->items[j], k->on == j); ++j; } }
+            }
+        }
+        ++i;
+    }
+    ui_button(cw - 182, ch - 36, 80, 26, "OK", f->pressed == 1, 1);
+    ui_button(cw - 92, ch - 36, 80, 26, "Cancel", f->pressed == 2, 0);
+    if (f->apply) ui_button(cw - 272, ch - 36, 80, 26, "Apply", f->pressed == 3, 0);
+    // an open drop's list, over everything else
+    i = 0;
+    while (i < f->nctl) {
+        k = &f->k[i];
+        if (k->kind == FK_DROP && k->tab == f->cur && k->drop.open) ui_drop_list(FM_X, y0 + k->row * FM_ROW, fw, &k->drop);
+        ++i;
+    }
+}
+
+static int form_y0(struct form *f) { return f->ntab ? 42 : 12; }
+
+static void form_mouse(int w, int ev_, int x, int y, int b) {
+    struct form *f;
+    struct fctl *k;
+    int i, cw, ch, fw, y0, ky, r, j;
+    f = F(w);
+    wk_size(w, &cw, &ch);
+    fw = cw - FM_X - 16;
+    y0 = form_y0(f);
+    // an open drop has the mouse first
+    i = 0;
+    while (i < f->nctl) {
+        k = &f->k[i];
+        if (k->kind == FK_DROP && k->tab == f->cur && k->drop.open) {
+            if (ui_drop_mouse(ev_, x, y, FM_X, y0 + k->row * FM_ROW, fw, &k->drop)) { wk_invalidate(w, 0, 0, 0, 0); return; }
+        }
+        ++i;
+    }
+    if (ev_ == E_UP && f->pressed) {
+        r = f->pressed; f->pressed = 0;
+        wk_invalidate(w, 0, 0, 0, 0);
+        if (r == 1 && ui_hit(x, y, cw - 182, ch - 36, 80, 26)) form_close_with(w, WK_YES);
+        else if (r == 2 && ui_hit(x, y, cw - 92, ch - 36, 80, 26)) form_close_with(w, WK_NO);
+        else if (r == 3 && ui_hit(x, y, cw - 272, ch - 36, 80, 26)) form_answer(w, 2);
+        return;
+    }
+    if (ev_ != E_DOWN) return;
+    if (ui_hit(x, y, cw - 182, ch - 36, 80, 26)) { f->pressed = 1; wk_invalidate(w, 0, 0, 0, 0); return; }
+    if (ui_hit(x, y, cw - 92, ch - 36, 80, 26)) { f->pressed = 2; wk_invalidate(w, 0, 0, 0, 0); return; }
+    if (f->apply && ui_hit(x, y, cw - 272, ch - 36, 80, 26)) { f->pressed = 3; wk_invalidate(w, 0, 0, 0, 0); return; }
+    if (f->ntab && (j = ui_tab_hit(x, y, 8, 8, f->tabs, f->ntab)) >= 0) { f->cur = j; f->focus = 0 - 1; wk_invalidate(w, 0, 0, 0, 0); return; }
+    if (y < y0) return;
+    r = (y - y0) / FM_ROW;
+    i = 0;
+    while (i < f->nctl) {
+        k = &f->k[i];
+        if (k->kind != FK_TAB && k->tab == f->cur && k->row == r) {
+            ky = y0 + r * FM_ROW;
+            if (k->kind == FK_CHECK && x < FM_X + fw) k->on = !k->on;
+            else if ((k->kind == FK_FIELD || k->kind == FK_NUMBER) && x >= FM_X) { f->focus = i; k->caret = ui_field_hit(x, FM_X, fw, k->val, k->caret); }
+            else if (k->kind == FK_DROP) ui_drop_mouse(ev_, x, y, FM_X, ky, fw, &k->drop);
+            else if (k->kind == FK_RADIO && x >= FM_X) { j = (x - FM_X) / 84; if (j >= 0 && j < k->drop.n) k->on = j; }
+            wk_invalidate(w, 0, 0, 0, 0);
+            return;
+        }
+        ++i;
+    }
+}
+
+static void form_key(int w, int down, int code, int ch, int mods) {
+    struct form *f;
+    struct fctl *k;
+    int i;
+    f = F(w);
+    if (!down) return;
+    i = 0;
+    while (i < f->nctl) {
+        k = &f->k[i];
+        if (k->kind == FK_DROP && k->drop.open) { ui_drop_key(&k->drop, code); wk_invalidate(w, 0, 0, 0, 0); return; }
+        ++i;
+    }
+    if (code == KEY_ESC) { form_close_with(w, WK_NO); return; }
+    if (code == KEY_ENTER || ch == 13 || ch == 10) { form_close_with(w, WK_YES); return; }
+    if (code == KEY_TAB) {
+        // the next field of this page
+        i = f->focus;
+        while (1) {
+            i = i + 1;
+            if (i >= f->nctl) i = 0;
+            if (i == f->focus || (f->focus < 0 && i == f->nctl - 1)) break;
+            if ((f->k[i].kind == FK_FIELD || f->k[i].kind == FK_NUMBER) && f->k[i].tab == f->cur) { f->focus = i; break; }
+        }
+        wk_invalidate(w, 0, 0, 0, 0);
+        return;
+    }
+    if (f->focus >= 0 && f->focus < f->nctl) {
+        k = &f->k[f->focus];
+        if (k->kind == FK_NUMBER) ui_numfield_key(k->val, 120, &k->caret, code, ch, mods);
+        else if (k->kind == FK_FIELD) ui_field_key(k->val, 120, &k->caret, code, ch, mods);
+        wk_invalidate(w, 0, 0, 0, 0);
+    }
+}
+
+static int form_close(int w) { struct form *f; f = F(w); if (f && !f->answered) { f->answered = 1; form_answer(w, WK_NO); } return 1; }
+static void form_destroy(int w) {
+    struct form *f;
+    struct win *o;
+    f = F(w);
+    if (!f) return;
+    if (!f->answered) { f->answered = 1; form_answer(w, WK_NO); }
+    if ((o = win_get(f->owner)) && o->kind == K_APP && A(o)->form == w) A(o)->form = 0;
+}
+
+// WD_FORM: the form's window, from its text
+static void open_form(struct win *w, int id, int flags, char *text) {
+    struct appw *a;
+    struct form *f;
+    struct fctl *k;
+    char part[200], *s, title[48];
+    int i, rows[FM_TABS + 1], tab, h, most, n, fwin;
+    a = A(w);
+    if (a->form && wk_alive(a->form)) return;
+    form_class.size = sizeof(struct form);
+    form_class.kind = 0;
+    form_class.draw = form_draw; form_class.mouse = form_mouse; form_class.key = form_key;
+    form_class.close = form_close; form_class.destroy = form_destroy;
+    s = fpart(text, title, 48);
+    while (*s && *s != 10) ++s;
+    if (*s == 10) ++s;
+    fwin = wk_open(&form_class, title[0] ? title : "Settings", FM_W, 200, WK_FIXED | WK_CENTER, 0);
+    i = fwin;
+    if (i < 0) { ev[0] = a->wid; ev[1] = id; ev[2] = WK_NO; csend(conn(a->c), WE_DIALOG, ev, 3, "", 0); return; }
+    f = F(i);
+    f->c = a->c; f->owner = a->win; f->wid = a->wid; f->id = id; f->apply = flags & WDF_APPLY;
+    f->focus = 0 - 1;
+    tab = 0;
+    i = 0; while (i <= FM_TABS) { rows[i] = 0; ++i; }
+    n = 0;
+    while (*s && f->nctl < FM_CTL) {
+        k = &f->k[f->nctl];
+        s = fpart(s, part, 200);
+        k->kind = ui_eq(part, "tab") ? FK_TAB : ui_eq(part, "field") ? FK_FIELD : ui_eq(part, "number") ? FK_NUMBER :
+                  ui_eq(part, "check") ? FK_CHECK : ui_eq(part, "drop") ? FK_DROP : ui_eq(part, "radio") ? FK_RADIO :
+                  ui_eq(part, "label") ? FK_LABEL : 0;
+        s = fpart(s, part, 200); k->id = fnum(part);
+        s = fpart(s, k->label, 64);
+        s = fpart(s, part, 200);
+        ui_ncpy(k->val, part, 128); k->on = fnum(part);
+        s = fpart(s, k->itext, 200);
+        while (*s && *s != 10) ++s;
+        if (*s == 10) ++s;
+        if (!k->kind) continue;
+        if (k->kind == FK_TAB) {
+            if (f->ntab < FM_TABS) {
+                ui_ncpy(f->tabtext + 32 * f->ntab, k->label, 32);
+                f->tabs[f->ntab] = f->tabtext + 32 * f->ntab;
+                ++f->ntab;
+                f->tabs[f->ntab] = 0;
+                tab = f->ntab - 1;
+            }
+            ++f->nctl;
+            continue;
+        }
+        k->tab = tab;
+        k->row = rows[tab]; rows[tab] = rows[tab] + 1;
+        k->caret = ui_len(k->val);
+        if (k->kind == FK_NUMBER) {
+            // MORE lo-hi
+            k->lo = fnum(k->itext);
+            i = 1; while (k->itext[0] && k->itext[i] && k->itext[i] != '-') ++i;
+            k->hi = k->itext[0] && k->itext[i] ? fnum(k->itext + i + 1) : 1000000000;
+        }
+        if (k->kind == FK_DROP || k->kind == FK_RADIO) {
+            k->drop.n = fitems(k); k->drop.items = k->items;
+            k->drop.sel = k->on >= 0 && k->on < k->drop.n ? k->on : 0; k->drop.open = 0; k->drop.hover = 0 - 1; k->drop.up = 0;
+        }
+        if (f->focus < 0 && (k->kind == FK_FIELD || k->kind == FK_NUMBER) && k->tab == 0) f->focus = f->nctl;
+        ++f->nctl;
+    }
+    most = 0; i = 0;
+    while (i <= FM_TABS) { if (rows[i] > most) most = rows[i]; ++i; }
+    // as tall as its tallest page, centred
+    h = form_y0(f) + most * FM_ROW + 52 + 2 * BORDER + TITLE_H + 1;
+    wk_place(fwin, (wk.sw - FM_W) / 2, (wk.sh - h) / 2 - 20, FM_W, h);
+    a->form = fwin;
+}
+
+static void rec_dialog(struct win *w, char *r, int len) {
+    struct appw *a;
+    char *text, *p2, *p3;
+    int v[4], i, nv;
+    a = A(w);
+    nv = (len - 8) / 4;
+    i = 0;
+    while (i < 4) { v[i] = i < nv ? get32(r + 8 + 4 * i) : 0; ++i; }
+    text = len > 24 ? r + 24 : "";
+    if (v[2] == WD_FORM) { open_form(w, v[1], v[3], text); return; }
+    // the kit's: its parts a line each, kept here while it is open
+    ui_ncpy(a->dtext, text, 512);
+    p2 = a->dtext; while (*p2 && *p2 != 10) ++p2;
+    if (*p2) { *p2 = 0; ++p2; }
+    p3 = p2; while (*p3 && *p3 != 10) ++p3;
+    if (*p3) { *p3 = 0; ++p3; }
+    a->dkind = v[2];
+    if (v[2] == WD_MSG) { ui_ncpy(a->dtitle, a->dtext, 48); wk_msgbox(a->win, v[1], a->dtitle, p2, v[3] >= 0 && v[3] <= 2 ? v[3] : WK_OK); }
+    else if (v[2] == WD_INPUT) { ui_ncpy(a->dtitle, a->dtext, 48); ui_ncpy(a->dbuf, p3, 256); wk_inputbox(a->win, v[1], a->dtitle, p2, a->dbuf, 255); }
+    else if (v[2] == WD_FILE) { ui_ncpy(a->dbuf, *p2 ? p2 : "/", WK_PATH); wk_filebox(a->win, v[1], v[3] & WDF_SAVE, a->dtext[0] ? a->dtext : "*", a->dbuf, WK_PATH - 1); }
+    else { ev[0] = a->wid; ev[1] = v[1]; ev[2] = WK_NO; csend(conn(a->c), WE_DIALOG, ev, 3, "", 0); }
+}
+
 // one whole record of connection C's
 static void record(int c, char *r, int len) {
     struct aconn *k;
@@ -674,6 +999,7 @@ static void record(int c, char *r, int len) {
     else if (op == WA_DRAW) rec_draw(w, r, len);
     else if (op == WA_WIDGET) rec_widget(w, r, len);
     else if (op == WA_SCROLL) rec_scroll(w, v);
+    else if (op == WA_DIALOG) rec_dialog(w, r, len);
     else if (op == WA_FLAGS) {
         a->resizable = (v[1] & WF_RESIZABLE) != 0;
         w->resizable = a->resizable;
@@ -952,6 +1278,8 @@ void app_mouse(struct win *w, int ev_, int x, int y, int cw, int ch) {
     int b;
     a = A(w);
     if (!a->c) return;
+    // its form dialog is open: the input is the form's
+    if (a->form && wk_alive(a->form)) { if (ev_ == E_DOWN) win_raise(a->form); return; }
     b = wm_button & 7;
     layout(a, cw, ch, &L);
     if (ev_ != E_WHEEL && rows_mouse(a, ev_, x, y, cw, ch, &L, b)) return;
@@ -985,6 +1313,7 @@ void app_key(struct win *w, int code, int ch, int mods) {
     int k;
     a = A(w);
     if (!a->c) return;
+    if (a->form && wk_alive(a->form)) { win_raise(a->form); return; }
     if (a->kfocus) {
         k = 0;
         while (k < a->nwd && a->wd[k].id != a->kfocus) ++k;
@@ -1032,11 +1361,24 @@ void app_close(struct win *w) {
     struct appw *a;
     a = A(w);
     app_unlock(w);
+    if (a->form && wk_alive(a->form)) { wk_close(a->form); a->form = 0; }
     if (a->dl) { wk_free(a->dl); a->dl = 0; a->dlen = 0; }
     if (wins_open > 0) --wins_open;
     if (a->c && !a->byprog) wsend(a, WE_GONE, 1);
     a->c = 0;
 }
+// a kit dialog it asked for, answered: its text with it (an input box's, the file box's path)
+void app_answer(struct win *w, int dialog, int result) {
+    struct appw *a;
+    char *t;
+    a = A(w);
+    if (!a->c) return;
+    t = a->dkind == WD_INPUT || a->dkind == WD_FILE ? (result ? a->dbuf : "") : "";
+    ev[0] = a->wid; ev[1] = dialog; ev[2] = result;
+    csend(conn(a->c), WE_DIALOG, ev, 3, t, ui_len(t));
+    a->dkind = 0;
+}
+
 // its timer (id 2): a throbber turns
 void app_fast(struct win *w) {
     struct alay L;

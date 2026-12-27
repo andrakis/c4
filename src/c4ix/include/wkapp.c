@@ -193,6 +193,9 @@ void wkapp_widget(int win, int id, int kind, int row, int flags, int value, int 
     wa_begin(WA_WIDGET); wa_w(win); wa_w(id); wa_w(kind); wa_w(row); wa_w(flags); wa_w(value); wa_w(weight);
     wa_str(text, 0 - 1); wa_end();
 }
+void wkapp_dialog(int win, int id, int kind, int flags, char *text) {
+    wa_begin(WA_DIALOG); wa_w(win); wa_w(id); wa_w(kind); wa_w(flags); wa_str(text, 0 - 1); wa_end(); wkapp_flush();
+}
 void wkapp_scroll(int win, int which, int total, int visible, int pos) {
     wa_begin(WA_SCROLL); wa_w(win); wa_w(which); wa_w(total); wa_w(visible); wa_w(pos); wa_end();
 }
@@ -210,12 +213,13 @@ int wkapp_poll(int *ev, char *text, int max) {
     nw = (n - 8) / 4;
     if (kind == WE_PASTE) nw = 1;
     if (kind == WE_WIDGET) nw = 4;
+    if (kind == WE_DIALOG) nw = 3;
     if (nw > 8) nw = 8;
     k = 0;
     while (k < 8) { ev[k] = k < nw ? wa_get32(wa_in + 8 + 4 * k) : 0; ++k; }
     if (text && max > 0) {
         text[0] = 0;
-        if (kind == WE_PASTE || kind == WE_WIDGET) {
+        if (kind == WE_PASTE || kind == WE_WIDGET || kind == WE_DIALOG) {
             k = 8 + 4 * nw;
             t = 0;
             while (k + t < n && wa_in[k + t] && t < max - 1) { text[t] = wa_in[k + t]; ++t; }

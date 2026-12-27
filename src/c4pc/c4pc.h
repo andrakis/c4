@@ -436,13 +436,28 @@ typedef struct mmu {
   i32 cwins[12]; int ncwins;           /* lo, len, off of each code window kept */
   i32 misses, faults;
   int on, general;
-  word ptbr, ksp, iopm, faddr, finfo, fpc;
-  word s_lo, s_len, s_off, c_lo, c_len, c_off;   /* the stack and code windows */
-  word pte_at;                         /* probe's: the word the entry was read from */
-  word fpu_v;
+  /* words, laid out as the first copy lays them out in the second copy too
+   * (wfield): c4pcw64.elf's 32-bit engine runs a 32-bit task on the 64-bit
+   * engine's MMU (plan-compat32) */
+  wfield ptbr, ksp, iopm, faddr, finfo, fpc;
+  wfield s_lo, s_len, s_off, c_lo, c_len, c_off;   /* the stack and code windows */
+  wfield pte_at;                       /* probe's: the word the entry was read from */
+  wfield fpu_v;
   /* a block opcode a fault stopped part way (block) */
-  struct { int has; word op, pc, sp, ptbr, d, s, n, k; } part;
+  struct { int has; wfield op, pc, sp, ptbr, d, s, n, k; } part;
   void *jb;                            /* where a fault goes (a c4_jmp_buf), or 0 */
+  /* 32-bit tasks on the 64-bit word (plan-compat32; last, so that nothing
+   * above moves): w32, the running task's words are 4 bytes (MMU_WMODE),
+   * so user mode is the 32-bit engine's loop (mmu_run); pte64 and levels,
+   * the shape of the tables that loop walks -- the 64-bit kernel's 8-byte
+   * entries, two levels -- where its own are the 32-bit machine's; limit,
+   * the pages the arrays above cache (each copy's LIMIT); ktrap, the
+   * engine whose frame the kernel reads: a trap from the 32-bit loop is the
+   * 64-bit engine's (engine.c trap) */
+#if WB == 8 || defined(C4PC_WSECOND)
+  int w32, pte64, levels; u32 limit;
+  int (*ktrap)(machine *m, int64_t type, int64_t param, int64_t handler);
+#endif
 } mmu;
 
 struct machine {
@@ -574,6 +589,15 @@ struct machine {
   volatile u8 dbg_wst;
   int dbg_how; wfield dbg_howarg;
   word *dbg_ring;
+  /* wmask for 4-byte words: what the 32-bit engine indexes the arena by.
+   * The same as wmask on a 32-bit machine; on a 64-bit one twice its words
+   * and one, so that c4pcw64.elf's 32-bit engine reaches all of a 64-bit
+   * machine's arena when it runs a 32-bit task there (plan-compat32). Last,
+   * as the debugger's are, so that nothing above moves. Only where there
+   * are two words (the 32-bit machine's own builds have it not) */
+#if WB == 8 || defined(C4PC_WSECOND)
+  u32 wmask4;
+#endif
 };
 
 /* the swap's lock: its pages, and its registers, are every CPU's own to
@@ -677,6 +701,16 @@ mmu *mmu_new(machine *m);              /* fitted, off until the guest turns it o
 void mmu_reset(mmu *u);
 void mmu_rethrow(mmu *u);              /* the fault u has recorded, raised (par.c) */
 int mmu_run(mmu *u, i64 max_cycles);
+/* plan-compat32: the 32-bit engine's user loop on a 64-bit machine's MMU,
+ * in c4pcw64.elf and c4pc-host64w (its name there w32_mmu_run_compat;
+ * where there is no 32-bit copy, none, and MMU_WMODE stays 0) */
+int mmu_run_compat(mmu *u, i64 max_cycles);
+/* the arena by 4-byte words in the 32-bit copy (wmask4); by words else */
+#ifdef C4PC_WSECOND
+#define ENG_WMASK(m) ((m)->wmask4)
+#else
+#define ENG_WMASK(m) ((m)->wmask)
+#endif
 word mmu_read32(mmu *u, word x);       /* its registers, kernel mode's */
 void mmu_write32(mmu *u, word x, word v);
 /* user mode's loads and stores for sys(), the FPU, OPCD: a fault goes to

@@ -18,7 +18,7 @@ int RUN_NAME(machine *m, i64 max_cycles) {
   if (m->dv->halted) return STOP_HALT;
   word *const mw = m->w;
   u8 *const mu = m->u8;
-  const uword wm = m->wmask;
+  const uword wm = ENG_WMASK(m);
 #define MW(x) mw[((uword)(x) >> WSH) & wm]
   word pc = m->pc, sp = m->sp, bp = m->bp, a = m->a;
   i64 cycle = m->cycle;

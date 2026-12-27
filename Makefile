@@ -5192,7 +5192,7 @@ PHONY += test-c4pc-tulip
 # hvweb's server and login (plan-hvweb W1, test-hvweb.sh and test-hvweb.py):
 # built for Linux and driven there first (test-hvweb-host, seconds), then in
 # VM 0 under QEMU, through hvweb's own vm forward of the PC's 8080
-test-hvweb-host: $(SRCS)/c4ix/user/hvweb.c .c4pc/hvweb-www.h $(C4PC_TESTS)/test-hvweb.py $(C4PC_TESTS)/test-hvweb-proxy.py $(C4PC_TESTS)/test-hvweb-scale.js $(C4PC_TESTS)/test-hvweb.sh
+test-hvweb-host: $(SRCS)/c4ix/user/hvweb.c .c4pc/hvweb-www.h $(C4PC_TESTS)/test-hvweb.py $(C4PC_TESTS)/test-hvweb-proxy.py $(C4PC_TESTS)/test-hvweb-scale.js $(C4PC_TESTS)/test-hvweb-split.js $(C4PC_TESTS)/test-hvweb.sh
 	mkdir -p .c4pc
 	gcc -O2 -Wall -Wno-pointer-sign -Wno-unused-result -D HVWEB_HOST -D _GNU_SOURCE -I .c4pc -o .c4pc/hvweb-host $(SRCS)/c4ix/user/hvweb.c -lcrypt
 	bash $(C4PC_TESTS)/test-hvweb.sh host

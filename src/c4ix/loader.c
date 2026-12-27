@@ -403,7 +403,7 @@ static int mod_read32(int fd, struct vnode *vn, char *path, struct c4r_mod *m, i
     if (memsz >= 0 && memsz < datalen) memsz = datalen;
     rest = 0 - 1;
     if (codelen >= 0 && codelen <= (total - hlen) / 4) rest = total - hlen - codelen * 4;
-    if (rest < 4 || datalen < 0 || datalen > rest - 4 || memsz < 0 || memsz > C4R_MEM_MAX || entry < 0 || entry >= codelen) {
+    if (rest < 4 || datalen < 0 || datalen > rest - 4 || memsz < 0 || memsz > loader_memmax || entry < 0 || entry >= codelen) {
         if (fd >= 0) close(fd);
         kprintf("c4ix: loader: %s is cut short\n", path);
         return 0;

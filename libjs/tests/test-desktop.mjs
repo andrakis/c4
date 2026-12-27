@@ -21,7 +21,7 @@ import { readC4r, analyse, insnText } from '../c4r.js';
 import { OPNAMES } from '../../src/c4bb/sim/devices.js';
 import { fileURLToPath } from 'node:url';
 
-const ROOT = fileURLToPath(new URL('../../src/c4bb/images/', import.meta.url));
+const ROOT = process.env.IMAGES || fileURLToPath(new URL('../../src/c4bb/images/', import.meta.url));
 // the screen's size: the desktop's own, until the test tells it another
 let SW = 800, SH = 600;
 const TASK_H = 30;
@@ -1443,7 +1443,7 @@ until(() => has('Untitled - IDE'));
 txt(':e /usr/src/c4ix/user/desktop/edit.c\n');
 check(until(() => has('edit.c - IDE')), 'the IDE opens edit.c', screen());
 {
-  const src = readFileSync(join(ROOT, '../../../src/c4ix/user/desktop/edit.c'), 'latin1').split('\n');
+  const src = readFileSync(fileURLToPath(new URL('../../src/c4ix/user/desktop/edit.c', import.meta.url)), 'latin1').split('\n');
   const LINES = src.length - 1;
   const e = ed();
   // the line numbers in the gutter, right of a file pane FW wide
@@ -1666,8 +1666,10 @@ if (/^\s*wolf3d: (?:ilink|symlink)/m.test(readFileSync(join(ROOT, 'disk/c4ix.vfs
     key(' ', 0, 32);
     check(until(() => rgbFrames > n + 2 && rgbLast.sum !== before, 1500), 'a key goes to the game, which moves on', `frames ${rgbFrames}`);
   }
+  // (in a window of its own, beside the Terminal: window.c's app window;
+  // WIN_CANVAS=1 would make the Terminal its canvas)
   key('c', 2, 67);
-  check(until(() => has(/^Terminal - task/), 800), 'Ctrl-C stops it, and the window is a Terminal again', screen().slice(-300));
+  check(until(() => !has('Wolfenstein 3D') && has(/^Terminal - task/), 800), 'Ctrl-C stops it, its window goes, and the Terminal is there', screen().slice(-300));
 } else console.log('test-desktop: Wolfenstein 3D is not on the disk (games/README.md): its checks skipped');
 
 // ---- the whole display: a program asks, the desktop gives way, and has it back ----------------
@@ -1843,12 +1845,19 @@ check(until(() => gui.w === SW && has(/^Terminal - task/) && has(/gui: done afte
     check(until(() => rgbFrames > f0 && has('Net'), 3000) && terms() === t0, 'so is net typed in Run...', screen().slice(-300));
     key('c', 2, 67);
     check(until(() => !has('Net'), 1500) && terms() === t0, 'Ctrl-C ends it, and the window with it', screen().slice(-300));
-    // typed in a Terminal, it makes that Terminal its canvas, as --window did, and q
-    // gives the Terminal back
+    // typed in a Terminal, it plays in a window of its own beside it (window.c's
+    // app window), and q ends it; with WIN_CANVAS=1 it makes that Terminal
+    // its canvas, as --window did, and q gives the Terminal back
     clickText(/^Terminal - task/, 'first');
     f0 = rgbFrames;
     type('net\n');
-    check(until(() => rgbFrames > f0 && has('Net'), 3000) && terms() < t0, 'net in a Terminal plays in that Terminal', screen().slice(-300));
+    check(until(() => rgbFrames > f0 && has('Net'), 3000) && terms() === t0, 'net in a Terminal plays in a window of its own, beside it', screen().slice(-300));
+    type('q');
+    check(until(() => !has('Net'), 1500) && terms() === t0 && has(/c4ix@c4ix:\/\$ *$/), 'and q ends it, the Terminal at its prompt', screen().slice(-300));
+    clickText(/^Terminal - task/, 'first');
+    f0 = rgbFrames;
+    type('WIN_CANVAS=1 net\n');
+    check(until(() => rgbFrames > f0 && has('Net'), 3000) && terms() < t0, 'WIN_CANVAS=1 net plays in that Terminal', screen().slice(-300));
     type('q');
     check(until(() => terms() === t0, 1500) && !has('Net'), 'and q gives it back', screen().slice(-300));
     // What the Terminal sent Net that Net did not read (a key let go, a frame

@@ -3873,7 +3873,7 @@ c4pc-host: $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS) host) $(C4PC_HDRS) .c4pc/fo
 # for one that never ends
 C4PC_FUZZ_CC = $(NATIVE_CC) -O1 -g -fno-omit-frame-pointer -Wall -Wno-unused-parameter -Wno-unused-function -fwrapv -fno-strict-aliasing \
 	-fno-math-errno -fsanitize=address,undefined -fno-sanitize=alignment,shift,float-cast-overflow -fno-sanitize-recover=undefined -DACC_LEFT=32768
-C4PC_FUZZ_SRCS := $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS) fuzz)
+C4PC_FUZZ_SRCS := $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS)) $(C4PC_TESTS)/fuzz.c
 .c4pc/fuzz32: $(C4PC_FUZZ_SRCS) $(C4PC_SRC)/host.c $(C4PC_HDRS) .c4pc/fontdata.c .c4pc/opltables.c
 	$(C4PC_FUZZ_CC) -I$(C4PC_SRC) $(C4PC_FUZZ_SRCS) .c4pc/fontdata.c .c4pc/opltables.c -o $@ -lm -pthread
 .c4pc/fuzz64: $(C4PC_FUZZ_SRCS) $(C4PC_SRC)/host.c $(C4PC_HDRS) .c4pc/fontdata.c .c4pc/opltables.c

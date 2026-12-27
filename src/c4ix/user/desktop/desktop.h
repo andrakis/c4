@@ -189,6 +189,7 @@ void settings_key(struct win *w, int code, int ch, int mods);
 int  theme_count();
 char *theme_name(int i);
 int  theme_scheme();               // the scheme in use
+int  theme_default();              // the scheme the desktop starts in (Modern, or Hypervisor's)
 int  theme_bg();                   // the desktop's own colour, or -1 for the scheme's
 void theme_set(int scheme, int bg); // the picture off
 void theme_set_wall(int on);        // the picture (wall.c) on or off

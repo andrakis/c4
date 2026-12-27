@@ -164,6 +164,7 @@
 // starts the guest on them -- nothing is copied out of this machine.
 
 #include "c4ix_user.h"
+#include "hvcall.h"
 
 enum { R_ID = 0x560, R_A0 = 0x564, R_A1 = 0x568, R_A2 = 0x56c, R_A3 = 0x570, R_CMD = 0x574, R_RES = 0x578, R_COUNT = 0x57c };
 enum { C_NAME = 1, C_MB = 2, C_ARGS = 3, C_NEW = 4, C_START = 5, C_STOP = 6, C_ATTACH = 7, C_DETACH = 8,
@@ -172,7 +173,7 @@ enum { C_NAME = 1, C_MB = 2, C_ARGS = 3, C_NEW = 4, C_START = 5, C_STOP = 6, C_A
        C_FORWARD = 23, C_NETMODE = 24, C_BOOTMAP = 25, C_NETDEF = 26, C_NETDEL = 27, C_NETINFO = 28,
        C_HOSTSYS = 29, C_RENAME = 31, C_INPUT = 33, C_VIEWREQ = 35, C_BOOTDEV = 36, C_OR1KMAP = 37,
        C_SPARSE = 39, C_ALLOC_ASK = 40, C_ALLOC_DONE = 41, C_SPHELD = 42, C_SPRESET = 43, C_SPGEN = 44,
-       C_TRIMON = 45, C_PUNCH_ASK = 46, C_PUNCH_DONE = 47 };   // (38: C_SCREEN, hvweb's; 45-47 plan-trim)
+       C_TRIMON = 45, C_PUNCH_ASK = 46, C_PUNCH_DONE = 47, C_SETUP = 48 };   // (38: C_SCREEN, hvweb's; 45-47 plan-trim)
 enum { NET_NONE = 255 };
 enum { S_RUN = 2, S_PAUSE = 4 };
 enum { DISK_COUNT = 0x188, N_SYS = 5, N_IMG = 11, LOGW = 32768 };
@@ -238,10 +239,24 @@ static int or1k_map(int id, char *set);
 static int has_text(char *s, char *t) { int n; n = ustrlen(t); while (*s) { if (!ustrncmp(s, t, n)) return 1; ++s; } return 0; }
 static int is_image(char *name);
 
-static int hv(int c, int a0, int a1, int a2, int a3) {
-    *(int *)R_A0 = a0; *(int *)R_A1 = a1; *(int *)R_A2 = a2; *(int *)R_A3 = a3;
-    *(int *)R_CMD = c;
-    return *(int *)R_RES;
+// in one store (hvcall.h: nothing comes between, plan-spflush)
+static int hv(int c, int a0, int a1, int a2, int a3) { return hv_call(c, a0, a1, a2, a3); }
+// A machine made: NAME, MB, MMU, CPUS, ARGS, the host's systems for its
+// kernel HOSTK and its boot archive HOSTB (0: none; WANT 1 if one is asked
+// for), the image ILEN bytes at IMG, the boot archive TLEN at TAR. One call (C_SETUP: plan-spflush), so two vm's making
+// machines at once cannot mix them; an older c4pc (-1) has it staged by
+// C_NAME, C_MB, C_ARGS, C_HOSTSYS and C_NEW, as before. Its id; -1 no slot,
+// -2 no memory for its files, -4 no such host system
+static int vm_new(char *name, int mb, int mmu, int cpus, char *args, char *hostk, char *hostb, int want, char *img, int ilen, char *tar, int tlen) {
+    int rec[12], id;
+    rec[0] = (int)name; rec[1] = mb; rec[2] = mmu; rec[3] = cpus; rec[4] = (int)args; rec[5] = (int)hostk;
+    rec[6] = (int)img; rec[7] = ilen; rec[8] = (int)tar; rec[9] = tlen; rec[10] = want; rec[11] = (int)hostb;
+    if ((id = hv(C_SETUP, (int)rec, 0, 0, 0)) != 0 - 1) return id == 0 - 3 ? 0 - 1 : id;
+    hv(C_NAME, (int)name, 0, 0, 0);
+    hv(C_MB, mb, mmu, cpus, 0);
+    hv(C_ARGS, (int)args, 0, 0, 0);
+    if (want && hv(C_HOSTSYS, (int)hostk, (int)hostb, 0, 0) < 0) return 0 - 4;
+    return hv(C_NEW, (int)img, ilen, (int)tar, tlen);
 }
 static int there() { return (__c4_info() & C4I_HV) != 0; }
 // HOST's line KEY (what the hypervisor says of its host): its value, or 0
@@ -482,6 +497,7 @@ static int sparse_ok() { return there() && hv(C_SPARSE, 0, 0, 0, 0) == 0 - 2; }
 // image's blocks, SPB sectors each. How many served, or -1: no such disk
 enum { SP_EXT = 1024 };                 // an MB's blocks at most (1 KB blocks), so its extents
 static int sp_t[4 * SP_EXT];
+static int sp_why;                      // the call sp_serve was told -2 by ("not your disk")
 static int sp_serve(int id, int fd, int nb, int spb, int unit, int gen) {
     int mb, bpm, lbn, k, b, r, run, ne, n, out[3], pk[2];
     n = 0;
@@ -494,7 +510,7 @@ static int sp_serve(int id, int fd, int nb, int spb, int unit, int gen) {
         r = pk[0] % spb || pk[1] % spb ? 0 - 1 : ksys(SYS_FPUNCH, fd, pk[0] / spb, pk[1] / spb);
         hv(C_PUNCH_DONE, id, pk[0], r, 0);
     }
-    if (r == 0 - 2) return 0 - 1;
+    if (r == 0 - 2) { sp_why = C_PUNCH_ASK; return 0 - 1; }
     bpm = unit / spb;                      // the hypervisor's piece (C_SPARSE), in VM 0's blocks
     if (bpm < 1) bpm = 1;
     while ((mb = hv(C_ALLOC_ASK, id, gen, 0, 0)) >= 0) {
@@ -520,7 +536,8 @@ static int sp_serve(int id, int fd, int nb, int spb, int unit, int gen) {
     }
     // the blocks' map on the disk once the hypervisor has written them
     if (n) ksys(SYS_SYNC, 0, 0, 0);
-    return mb == 0 - 2 ? 0 - 1 : n;
+    if (mb == 0 - 2) { sp_why = C_ALLOC_ASK; return 0 - 1; }
+    return n;
 }
 // IMAGE's block count and size in sectors (*NB, *SPB) on FD: 0, or -1
 static int sp_geom(int fd, char *image, int *nb, int *spb) {
@@ -585,7 +602,7 @@ static int sp_stop(int id, char *name, char *image) {
 // for people): it serves ID's asks every 10 ms while the machine is NAME's
 // and runs, is paused, or holds MBs, and ends 10 s after it does none
 static int sparse_helper(int id, char *name, char *image) {
-    int fd, nb, spb, r, st, unit, gen, down, waited;
+    int fd, nb, spb, r, st, unit, gen, down, waited, k, odd;
     // a session and group of its own (setsid): not its starter's, whose
     // terminal's hang-up (an SSH login's, a desktop terminal's, closed)
     // goes to the whole session -- a helper that dies so leaves its machine
@@ -595,11 +612,27 @@ static int sparse_helper(int id, char *name, char *image) {
     if ((unit = hv(C_SPARSE, id, 0, 0, 0)) < 1) unit = 2048;
     gen = hv(C_SPGEN, id, 0, 0, 0);       // this disk's: another's later in the slot is told no
     ksys(SYS_HALTHOLD, 1, 0, 0);          // VM 0's shutdown waits for this (2 minutes at most)
-    down = 0; waited = 0;
+    down = 0; waited = 0; odd = 0;
     // while the machine has this disk: halted too, as vm start (or
     // Machines) may start it again with no vm up
     while (1) {
-        if ((r = sp_serve(id, fd, nb, spb, unit, gen)) < 0) break;
+        // told "not your disk" (-2): asked again, ten times over a second,
+        // before this ends -- a call can be told what was another's (an
+        // older hypervisor's registers, plan-spflush), and a helper gone
+        // leaves its machine waiting for good. Gone only if the disk is
+        if ((r = sp_serve(id, fd, nb, spb, unit, gen)) < 0) {
+            k = 0;
+            while (k < 10 && hv(C_SPGEN, id, 0, 0, 0) == gen) { umsleep(100); ++k; }
+            if (k == 10) {
+                if (++odd <= 3) ufprintf(STDERR, "vm sparse %d %s: call %d answered -2 (not this disk), but its disk is still gen %d: going on\n", id, name, sp_why, gen);
+                continue;
+            }
+            ufprintf(STDERR, "vm sparse %d %s: ends: call %d answered -2, and the machine's disk is now gen %d, not this helper's %d\n",
+                     id, name, sp_why, hv(C_SPGEN, id, 0, 0, 0), gen);
+            uclose(fd);
+            ksys(SYS_SYNC, 0, 0, 0);
+            return 3;                     // (not 0: the kernel's log says a helper ended so)
+        }
         if (r > 0) continue;
         st = hv(C_STATE, id, 0, 0, 0);
         // VM 0 shutting down: its machine stopped, as by its power button,
@@ -1128,12 +1161,10 @@ static int up(char *name) {
         map_quiet = 0;
         if (!bt && !(tar = read_whole(boot, &tlen))) return 1;
     }
-    hv(C_NAME, (int)name, 0, 0, 0);
-    hv(C_MB, uatoi(mb), mmu, cpus, 0);
-    hv(C_ARGS, (int)args_buf, 0, 0, 0);
     // a host's kernel needs one (its boot archive host: too, or its own file's)
-    if ((hostk || hostb) && hv(C_HOSTSYS, hostk ? (int)(kernel + 5) : 0, hostb ? (int)(boot + 5) : 0, 0, 0) < 0) { ufprintf(STDERR, "vm: %s: the host has no system %s\n", name, hostk ? kernel : boot); return 1; }
-    if ((id = hv(C_NEW, (int)img, ilen, (int)tar, bt ? 0 : tlen)) < 0) { ufprintf(STDERR, "vm: %s was not made (%d: no free slot, or no memory for its files)\n", name, id); return 1; }
+    id = vm_new(name, uatoi(mb), mmu, cpus, args_buf, hostk ? kernel + 5 : 0, hostb ? boot + 5 : 0, hostk || hostb, img, ilen, tar, bt ? 0 : tlen);
+    if (id == 0 - 4) { ufprintf(STDERR, "vm: %s: the host has no system %s\n", name, hostk ? kernel : boot); return 1; }
+    if (id < 0) { ufprintf(STDERR, "vm: %s was not made (%d: no free slot, or no memory for its files)\n", name, id); return 1; }
     // Linux on OpenRISC: its files from /vm/images/or1k, where vm images put them, else the CD's
     if (or1k_kernel(kernel) && !host_images() && or1k_map(id, has_text(args_buf, "fs=base") ? "base" : "full") < 0) { hv(C_DELETE, id, 0, 0, 0); return 1; }
     // the hypervisor refuses what is not a tar: synced and mapped again and
@@ -1144,10 +1175,7 @@ static int up(char *name) {
             uprintf("vm: %s: its boot archive %s did not read whole from the disk: read here instead\n", name, boot);
             hv(C_DELETE, id, 0, 0, 0);
             if (!(tar = read_whole(boot, &tlen))) return 1;
-            hv(C_NAME, (int)name, 0, 0, 0);
-            hv(C_MB, uatoi(mb), mmu, cpus, 0);
-            hv(C_ARGS, (int)args_buf, 0, 0, 0);
-            if ((id = hv(C_NEW, (int)img, ilen, (int)tar, tlen)) < 0) { ufprintf(STDERR, "vm: %s was not made (%d: no free slot, or no memory for its files)\n", name, id); return 1; }
+            if ((id = vm_new(name, uatoi(mb), mmu, cpus, args_buf, hostk ? kernel + 5 : 0, hostb ? boot + 5 : 0, hostk || hostb, img, ilen, tar, tlen)) < 0) { ufprintf(STDERR, "vm: %s was not made (%d: no free slot, or no memory for its files)\n", name, id); return 1; }
         }
     }
     if (cfg_get("disk", disk, 128)) {
@@ -2629,10 +2657,7 @@ int main(int argc, char **argv) {
         k = 6;
         while (k < argc) { if (k > 6) ustrcat(args_buf, " "); if (ustrlen(args_buf) + ustrlen(argv[k]) + 2 < ARGW) ustrcat(args_buf, argv[k]); ++k; }
         if (!args_buf[0]) ustrcpy(args_buf, "--desktop --no-top");
-        hv(C_NAME, (int)argv[2], 0, 0, 0);
-        hv(C_MB, uatoi(argv[5]), 0, 0, 0);
-        hv(C_ARGS, (int)args_buf, 0, 0, 0);
-        id = hv(C_NEW, (int)img, ilen, (int)tar, tlen);
+        id = vm_new(argv[2], uatoi(argv[5]), 0, 0, args_buf, 0, 0, 0, img, ilen, tar, tlen);
         if (id < 0) { ufprintf(STDERR, "vm: the machine was not made (%d: no free slot, or no memory for its files)\n", id); return 1; }
         uprintf("vm %d: %s, %s MB (vm start %d)\n", id, argv[2], argv[5], id);
         return 0;

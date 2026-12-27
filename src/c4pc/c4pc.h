@@ -341,6 +341,13 @@ typedef struct blkdev {
    * machine. 0: the device has none (BLK_FLAGS without BLK_F_DISCARD).
    * Last, so that nothing a driver sets moves */
   int (*discard)(struct blkdev *, u32 lba, u32 n);
+  /* a flush that may say "not yet" (plan-spflush fix 4: dev.c's BLK_CMD
+   * 11): 0 done, 1 not yet -- what it was told is not all on its disks, and
+   * the kernel asks again -- or -1 failed. Never waits on another machine.
+   * 0: the device has none (BLK_FLAGS without BLK_F_FLUSHWAIT; BLK_CMD 3 is
+   * its flush). Set by hv.c's sparse images, whose writes into holes VM 0
+   * makes room for at its own pace */
+  int (*flush_try)(struct blkdev *);
 } blkdev;
 
 /* ---- the MMU's registers, a window at 0x500 (mmu.c, libjs/mmu.js) ---- */

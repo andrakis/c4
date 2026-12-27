@@ -206,6 +206,7 @@
 // its /boot/grub/c4pc-boot.img and c4pc-core.img (Makefile, c4pc.iso).
 
 #include "c4ix_user.h"
+#include "hvcall.h"
 
 enum { C4I_MMU = 0x80000, C4I_HV = 0x400000, C4I_HVG = 0x800000, C4I_LM = 0x8000000, DISK_COUNT = 0x188, DISK_EJECT = 0x190 };
 enum { SYS_MOUNT = 248, SYS_UMOUNT = 249, SYS_MKFS = 250, SYS_STATFS = 251, SYS_SYNC = 252, SYS_CHMOD = 253, SYS_BLKIO = 255 };
@@ -790,14 +791,12 @@ static int read_all(char *name, char *to, int max) {
 // the control's network: 1 when it is on the LAN (bridged: GRUB's bridged
 // entry, --control-bridge, or `vm net control bridge`), from the
 // hypervisor's INFO for machine 0 ("netmode bridge ..."), as vm.c asks it
-enum { R_A0 = 0x564, R_A1 = 0x568, R_A2 = 0x56c, R_A3 = 0x570, R_CMD = 0x574, R_RES = 0x578, C_INFO = 10, C_BOOTDEV = 36 };
+enum { C_INFO = 10, C_BOOTDEV = 36 };
 static char info_buf[1024];
 static int ctl_bridged() {
     char *q;
     if (!(__c4_info() & C4I_HV)) return 0;
-    *(int *)R_A0 = 0; *(int *)R_A1 = (int)info_buf; *(int *)R_A2 = sizeof info_buf - 1; *(int *)R_A3 = 0;
-    *(int *)R_CMD = C_INFO;
-    if (*(int *)R_RES < 0) return 0;
+    if (hv_call(C_INFO, 0, (int)info_buf, sizeof info_buf - 1, 0) < 0) return 0;
     info_buf[sizeof info_buf - 1] = 0;
     q = info_buf;
     while (*q) {
@@ -2269,9 +2268,7 @@ static int put_system1(char *disk, int d, int p1, char *dev1, int guest) {
     // / on DEV1 (the hypervisor asked: its answer says)
     asked = 0;
     if (guest && !ustrcmp(disk, "hd0")) {
-        *(int *)R_A0 = 1; *(int *)R_A1 = (int)dev1; *(int *)R_A2 = ustrlen(dev1); *(int *)R_A3 = 0;
-        *(int *)R_CMD = C_BOOTDEV;
-        asked = *(int *)R_RES >= 0;
+        asked = hv_call(C_BOOTDEV, 1, (int)dev1, ustrlen(dev1), 0) >= 0;
         if (progress) uprintf("@boots %s\n", asked ? "disk" : "ask");
     } else if (guest && progress) uprintf("@boots other\n");
     if (repo && progress) uprintf("@repo%s %s\n", repo == 3 ? "-after" : "", repo_at);

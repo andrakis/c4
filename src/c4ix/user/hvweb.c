@@ -356,8 +356,20 @@ static int plain_password(char *out, int max) {
 #ifndef HVWEB_HOST
 enum { R_A0 = 0x564, R_A1 = 0x568, R_A2 = 0x56c, R_A3 = 0x570, R_CMD = 0x574, R_RES = 0x578,
        C_STATE = 9, C_INFO = 10, C_THUMB = 16, C_LOG = 17, C_HOST = 21, C_INPUT = 33, C_SCREEN = 38 };
-// a command: its arguments, then CMD, then RES (vm.c's way)
+// a command in one store: a record of it, its address to CMD -- nothing
+// comes between, as between the registers' five stores a task preempted
+// may find another's call (c4ix/include/hvcall.h, whose copy this is:
+// hvweb is built on libc's headers); by the registers where the
+// hypervisor takes no records (an older one: the answer word unwritten)
+static int hv_records;                  // 0 not known yet, 1 records, 2 the registers
 static int hv(int c, int a0, int a1, int a2, int a3) {
+    int rec[6];
+    if (hv_records != 2) {
+        rec[0] = c; rec[1] = a0; rec[2] = a1; rec[3] = a2; rec[4] = a3; rec[5] = -1234567890;
+        *(int *)R_CMD = ((int)rec >> 2) | (1 << 31);
+        if (hv_records == 1 || rec[5] != -1234567890) { hv_records = 1; return rec[5]; }
+        hv_records = 2;
+    }
     *(int *)R_A0 = a0; *(int *)R_A1 = a1; *(int *)R_A2 = a2; *(int *)R_A3 = a3;
     *(int *)R_CMD = c;
     return *(int *)R_RES;

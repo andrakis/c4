@@ -474,6 +474,11 @@ enum { C4IX_WNOHANG = 1 };
 // TI_NCPU how many the machine has (docs/c4ix-smp.md S4). At TI_UID and
 // TI_EUID its real and effective user (plan-users.md U1).
 enum { TASKINFO_WORDS = 24, TI_CPU = 20, TI_NCPU = 21, TI_UID = 22, TI_EUID = 23 };
+// ... and at TI_BITS, past the name (16 bytes: words 12 to 19 are free at
+// either word), the task's word: 32 for a 32-bit program on the 64-bit
+// kernel (plan-compat32), else the machine's; an older kernel leaves it
+// as the caller had it
+enum { TI_BITS = 19 };
 enum { FD_STDIN = 0, FD_STDOUT = 1, FD_STDERR = 2, FD_MAX = 64 };
 
 int  sys_dispatch(int num, int *args);   // args[0]=first, args[1]=second...

@@ -126,7 +126,9 @@ void win_lock(int on) { win_begin('L'); win_num(on != 0); win_end(); win_flush()
 
 void win_fb(char *pixels, int w, int h, int pitch, int *pal) {
     win_begin('f'); win_arg((int)pixels, 1); win_arg(w, 1); win_arg(h, 1);
-    win_arg(pitch, 1); win_arg((int)pal, 0); win_end();
+    win_arg(pitch, 1); win_arg((int)pal, 1);
+    win_arg(sizeof(int), 0);             // the palette's words (plan-compat32: a 32-bit program's are 4)
+    win_end();
 }
 
 // Sleep, letting the rest of the machine run.

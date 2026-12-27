@@ -364,6 +364,10 @@ void snd_write32(snd *s, u32 addr, i32 v) {
        * their values in the low 32 bits (the machine's own word: a 32-bit
        * guest's in c4pcw64.elf, plan-mixedword) */
       int wb = eng_of(s->m)->wb;
+#if WB == 8
+      /* ... or the writer's: a 32-bit program's on the 64-bit machine (plan-compat32) */
+      if (s->m->mmu && s->m->mmu->w32) wb = 4;
+#endif
       u8 d[5 * 8];
       if (dev_dma_read(s->m, (u32)v, 5u * (u32)wb, d) != 5u * (u32)wb) return;
       i32 w[5];

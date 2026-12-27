@@ -74,7 +74,9 @@ int main(int argc, char **argv) {
             upadnum(info[5], 9);
             upadcycles2(info[7], info[6], 11);
         }
-        uprintf(" %s\n", (char *)(info + 8));
+        // a 32-bit program on the 64-bit kernel (plan-compat32)
+        if (sizeof(int) == 8 && info[TI_BITS] == 32) uprintf(" %s (32)\n", (char *)(info + 8));
+        else uprintf(" %s\n", (char *)(info + 8));
         total = total + info[6];
         total_hi = total_hi + info[7];
         while (total >= 1000000000) { total = total - 1000000000; ++total_hi; }

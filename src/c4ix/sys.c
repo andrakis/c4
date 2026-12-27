@@ -845,6 +845,7 @@ int sys_taskinfo(int index, int *out) {
     out[TI_NCPU] = smp_ncpu > 1 ? smp_ncpu : 1;
     out[TI_UID] = CRED(t)->ruid;
     out[TI_EUID] = CRED(t)->euid;
+    out[TI_BITS] = t->w32 ? 32 : sizeof(int) * 8;
     return 1;
 }
 

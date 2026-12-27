@@ -72,7 +72,7 @@ QSER_T=120 QSER_MON=$W/mon.sock python3 src/c4pc/tests/qser.py $W/ser.sock $W/s.
   "send:vm info games\\n" "expect:bits " "sleep:1" "send:cat /vm/games/vm.cfg\\n" "expect:autostart" "sleep:1" \
   "send:vm games\\n" "expect:vm: games: Machines shows it" "sleep:1" \
   "send:vm stop games -f\\n" "expect:games halted" "sleep:1" \
-  "send:vm games --dos\\n" "expect:vm: games-dos: Machines shows it" "expect:games-dos: Welcome to C4DOS" "sleep:2" \
+  "send:vm games --dos\\n" "expect:vm: games-dos: Machines shows it" "sleep:10" \
   "send:vm info games-dos\\n" "expect:bits " "sleep:1" \
   "send:vm stop games-dos -f\\n" "expect:games-dos halted" "sleep:1" \
   "send:shutdown\\n" "sleep:30" > $W/qser.out

@@ -3,7 +3,8 @@
 # the desktop's Terminal (src/winkit/textgrid.c) and the c4pc console, also a
 # text guest's screen in Machines (src/c4pc/pc/vterm.h); docs/c4ix-terminal.md
 # describes them, and test-vt holds all three to one script of these
-# sequences. The console and the desktop Terminal set TERM=c4ix.
+# sequences. The console sets TERM=c4ix; the desktop's Terminal draws 256
+# colours, and sets TERM=c4ix-256color (the entry after this one).
 #
 # Written for C4IX. Each capability below is one the emulators were made to
 # carry out; a capability left out is one they do not have (no insert mode,
@@ -55,3 +56,17 @@ c4ix|C4IX console and Terminal,
 	kf1=\EOP, kf2=\EOQ, kf3=\EOR, kf4=\EOS,
 	kf5=\E[15~, kf6=\E[17~, kf7=\E[18~, kf8=\E[19~,
 	kf9=\E[20~, kf10=\E[21~, kf11=\E[23~, kf12=\E[24~,
+#
+# c4ix-256color: the desktop's Terminal (textgrid.c), which draws xterm's 256
+# colours (CSI 38;5;N m: the 16, the 6 x 6 x 6 cube and 24 greys) and the
+# bright eight as CSI 9n m and CSI 10n m; 24-bit colours (CSI 38;2;R;G;B m)
+# it draws as the nearest of the cube, so it says nothing of them. The desktop
+# sets TERM=c4ix-256color for what its Terminals run. Everything else is
+# c4ix's: the page's terminal pane and the c4pc console stay c4ix, 8 colours.
+# pairs is 32767, the most a narrow libncurses reads (as xterm-256color's
+# entry is without its extended numbers).
+c4ix-256color|C4IX desktop Terminal with 256 colours,
+	colors#256, pairs#32767,
+	setaf=\E[%?%p1%{8}%<%t3%p1%d%e%p1%{16}%<%t9%p1%{8}%-%d%e38;5;%p1%d%;m,
+	setab=\E[%?%p1%{8}%<%t4%p1%d%e%p1%{16}%<%t10%p1%{8}%-%d%e48;5;%p1%d%;m,
+	use=c4ix,

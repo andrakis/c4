@@ -493,10 +493,17 @@ static void gfx_draw(struct term *t, int ox, int oy) {
 
 // ---- the shell --------------------------------------------------------------------
 
-// What a Terminal runs is told its terminal type, TERM=c4ix (docs/c4ix-
-// terminal.md), whatever the desktop was given (an ssh login's TERM, say):
-// the desktop's own environment, the kernel's copy that spawn hands on, is
-// set so once, before the first program a Terminal starts.
+// What a Terminal runs is told its terminal type, TERM=c4ix-256color
+// (docs/c4ix-terminal.md): the c4ix entry with the 256 colours textgrid.c
+// draws. Whatever the desktop was given (an ssh login's TERM, say) goes,
+// and so does a COLORTERM: the Terminal draws 24-bit colours as the nearest
+// of its 256, so it claims none. The desktop's own environment, the
+// kernel's copy that spawn hands on, is set so once, before the first
+// program a Terminal starts.
+static int named(char *e, char *name) {
+    while (*name && *e == *name) { ++e; ++name; }
+    return !*name && *e == '=';
+}
 static int term_typed;
 static void term_type() {
     char **e, **v;
@@ -509,10 +516,10 @@ static void term_type() {
     if (!(v = (char **)wk_alloc((n + 2) * sizeof(char *)))) return;
     k = 0; j = 0;
     while (k < n) {
-        if (e[k][0] != 'T' || e[k][1] != 'E' || e[k][2] != 'R' || e[k][3] != 'M' || e[k][4] != '=') { v[j] = e[k]; ++j; }
+        if (!named(e[k], "TERM") && !named(e[k], "COLORTERM")) { v[j] = e[k]; ++j; }
         ++k;
     }
-    v[j] = "TERM=c4ix"; v[j + 1] = 0;
+    v[j] = "TERM=c4ix-256color"; v[j + 1] = 0;
     uenviron_set(v);
     wk_free((char *)v);
 }

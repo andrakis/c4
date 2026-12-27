@@ -68,7 +68,7 @@ try {
   };
   const shot = async name => { writeFileSync(`${outdir}/${name}.png`, await tab.screenshot()); console.log(`web-ix-edit: screenshot ${outdir}/${name}.png`); };
   // the Go menu, and an item on it
-  const go = async item => { const g = await find('Go'); await clickT(g[g.length - 1]); if (!await shownHas('Power Off...', 5000)) return false; return clickText(item); };
+  const go = async item => { const g = await find('Go'); await clickT(g[g.length - 1]); if (!await shownHas('Exit Desktop', 5000)) return false; return clickText(item); };
 
   await tab.goto(`${base}/libjs/web/?persist=0&mmu=1`);
   const up = await tab.waitFor('window.c4m && window.c4m.display', 90000);

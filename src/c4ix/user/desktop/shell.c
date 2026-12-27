@@ -90,9 +90,12 @@ static void mode_apply() {
 static int cur_vol, cur_mute;      // the volume, 0-100 as the tray shows it, and muted
 static int cur_font, cur_fsize;    // the interface's face and size (the kit's, wk_font_use)
 
+// the scheme the desktop starts in, and Settings' Defaults gives back:
+// the hypervisor's control C4IX looks its own (Settings can change it)
+int theme_default() { return (__c4_info() & C4I_HV_BIT) ? T_HV : T_MODERN; }
+
 static void theme_init() {
-    // the hypervisor's control C4IX looks its own (Settings can change it)
-    cur_scheme = (__c4_info() & C4I_HV_BIT) ? T_HV : T_MODERN;
+    cur_scheme = theme_default();
     cur_bg = 0 - 1; cur_wall = 1; cur_saver = 1; cur_wait = 5; wk.style = S_FLAT;
     cur_size = 1; cur_vol = 100; cur_mute = 0; cur_font = 0; cur_fsize = 1;
 }

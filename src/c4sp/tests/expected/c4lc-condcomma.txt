@@ -1,0 +1,6 @@
+counted: 1 1 0, b.info 5, calls 1
+put32 small: 1 65, calls 1
+put32 big: 9, calls 2
+assign in the middle: 3 7
+not taken: 3, calls 2
+nested: 6

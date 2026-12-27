@@ -1615,10 +1615,12 @@
 			(begin
 				(p:advance)
 				(next p:climb (list 'assign lhs (p:expr 1)) lev))
+		;; the middle operand is a full expression, commas and all, as C's
+		;; grammar has it: `c ? f(), 1 : 0` (c4lc-design 14.36)
 		(if (= k 'Cond)
 			(begin
 				(p:advance)
-				(define t (p:expr 1))
+				(define t (p:fullexpr))
 				(p:expect 'Colon "colon in conditional")
 				(next p:climb (list 'cond lhs t (p:expr 2)) lev))
 		;; a call through any expression (M7b): ops[i](x), s->fn(x),

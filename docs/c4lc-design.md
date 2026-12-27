@@ -2841,3 +2841,24 @@ compiled before compiles differently: each such conversion was a stop.
 `src/tests/c4lc_llbool.c` (test-c4lc-vla, gcc's golden): each conversion,
 a mask whose low word is 0, the top bit, -1, and simd.h's function itself.
 
+### 14.36 A comma expression as `?:`'s middle operand (2026-12-28)
+
+C's grammar is `logical-OR-expression ? expression : conditional-expression`:
+the middle operand is a whole expression, commas and all, so `c ? f(), 1 :
+0` is `(f(), 1)` when `c` holds. c4lc read it as an assignment expression
+and stopped at the comma: "expected colon in conditional". PostgreSQL 17's
+`pgstat_should_count_relation` and `INSTR_TIME_SET_CURRENT_LAZY` (13 of its
+units) and SQLite's `putVarint32` are written so (study-mariadb.md, gap F2).
+
+**c4lc** (`c4lc-parse.lisp`): `p:climb` parses the middle operand with
+`p:fullexpr`, which makes a `(comma ...)` node as a statement's would. The
+third operand stays a conditional expression. Only units that stopped at
+such a comma compile differently.
+
+**c4fc** still reads an assignment expression there (`parse.f` defines
+`FULLEXPR` after `EXPR`).
+
+`src/tests/c4lc_condcomma.c` (test-c4lc-vla, gcc's golden): PostgreSQL's
+and SQLite's macro shapes, an assignment in the middle, a middle not taken
+(its calls not made), and a nested one.
+

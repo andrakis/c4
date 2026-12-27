@@ -1422,9 +1422,10 @@ checks each of these, its golden gcc's, at 32 and 64 bits, plain, `-O` and
   which is not `== true`. It converts at an assignment, a compound assignment,
   a `return`, a cast, a local's initializer and a prototyped argument, from a
   float by comparing with 0.0 and from a long long by both its words. An argument
-  through a function pointer does not convert, as it never has. Storing a long
-  long in one with no cast is refused rather than cut to its low word. A global's
-  constant initializer stays as written.
+  through a function pointer does not convert, as it never has. A long long
+  stored in one with no cast converts by both its words too (14.35); it used
+  to be refused rather than cut to its low word. A global's constant
+  initializer stays as written.
 - **Function pointers with floats in their signatures** (`p:FN0`, `p:fnsigs`).
   `float (*anim_length)(...)` used to be refused, and every unit of the
   collection declares it. A pointer that returns or takes a float or a double now
@@ -2817,3 +2818,26 @@ nothing is noted, and with it the image is the same up to the end of S.
 **Still to come**:
 - S4 and S5: c4fc and c4cc;
 - S6: maps on by default.
+
+### 14.35 A long long made a `_Bool` without a cast (2026-12-28)
+
+At 32 bits a long long is two words, and its value in A is where they are.
+A cast to `_Bool` already made it `x != 0LL`; anywhere else C converts (an
+assignment, a compound one, a local's initializer, a `return`, a
+prototyped argument) c4lc stopped: "a long long made a _Bool without a
+cast", refused rather than cut to the low word. PostgreSQL 17's search
+without SIMD (`port/simd.h`, `vector8_has_le`) stores a 64-bit mask in a
+`bool` so, and its JSON lexer and UTF-8 checks use it (study-mariadb.md,
+gap F10).
+
+**c4lc** (`c4lc-gen.lisp`): `g:convert!` and `g:sconv!` make a long long a
+`_Bool` with `g:llbool!`: the value's address pushed and `__c4ll_nz`
+called, as the truth of a condition is (`g:texpr`). At 64 bits a long long
+is the word, and the conversion was the word's already. No unit that
+compiled before compiles differently: each such conversion was a stop.
+
+**c4fc** has no `_Bool`.
+
+`src/tests/c4lc_llbool.c` (test-c4lc-vla, gcc's golden): each conversion,
+a mask whose low word is 0, the top bit, -1, and simd.h's function itself.
+

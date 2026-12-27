@@ -5139,6 +5139,10 @@ PHONY += test-c4pc-place
 test-c4pc-mixed: c4pcw64.elf c4pc.iso .c4pc/disk64.tar
 	bash $(C4PC_TESTS)/test-c4pc-mixed.sh
 PHONY += test-c4pc-mixed
+# the order machines start in at boot (vm order) and forwards kept by name (vm forward --keep), in QEMU/KVM
+test-c4pc-vmorder: c4pcw64.elf c4pc.iso .c4pc/disk64.tar
+	bash $(C4PC_TESTS)/test-c4pc-vmorder.sh
+PHONY += test-c4pc-vmorder
 # C4IX's clock calibration in QEMU/KVM: the boot's rate against a program's run (plan-fastdisk Q5)
 test-c4pc-clock: c4pc.elf c4pc.iso c4pc-host c4sc-host32 c4rlink32
 	bash $(C4PC_TESTS)/test-c4pc-clock.sh

@@ -47,7 +47,13 @@
 //   vm forward tcp|udp PORT ID:PORT2   the PC's outside address's PORT to
 //                                      machine ID's PORT2 (0 the control
 //                                      machine); PORT not one of 40000-59999
-//   vm forward -d tcp|udp PORT         that forward taken away
+//   vm forward tcp|udp PORT NAME:PORT2 --keep
+//                                      the same, and kept in NAME's vm.cfg
+//                                      ("forward tcp PORT PORT2"): vm up puts
+//                                      it back at each start, to the address
+//                                      NAME has then (made now if it runs)
+//   vm forward -d tcp|udp PORT         that forward taken away (and a vm.cfg's
+//                                      kept one with it)
 //   vm net [ID NETWORK]                each machine's network; ID onto NETWORK:
 //                                      nat (the default), none (unplugged), lan
 //                                      [A.B.C.D/N[,GW[,DNS]]] (bridged onto the
@@ -113,7 +119,10 @@
 //                                      Machines' view (the desktop's Games icon)
 //   vm up NAME                         make and start the machine /vm/NAME/vm.cfg
 //                                      says; `vmd` (or vm autostart) every one
-//                                      whose vm.cfg says "autostart yes"
+//                                      whose vm.cfg says "autostart yes", in
+//                                      their "order N" (1 first; none: after
+//                                      those that say), then by name
+//   vm order NAME N|-                  its vm.cfg's order N (1-999), or none
 //   vm helper NAME                     NAME's sparse-disk helper (vm sparse, which
 //                                      makes the pieces its writes into holes
 //                                      need) started again if it is not
@@ -1106,6 +1115,36 @@ static int net_apply(int id, char *spec) {
 }
 
 // the machine NAME's vm.cfg made and started: 0, or 1
+// the forwards vm.cfg keeps ("forward tcp|udp PORT PORT2", vm forward
+// ... --keep), in the text at CFG, made again to machine ID: the router's
+// forward of PORT taken away first, as it may still go to the address the
+// machine had before (another slot, at another boot), and then given to ID
+static void fwd_kept(int id, char *name) {
+    char *p, w[8];
+    int k, proto, port, to;
+    p = cfg;
+    while (*p) {
+        while (*p == ' ' || *p == 9) ++p;
+        if (!ustrncmp(p, "forward ", 8)) {
+            p = p + 8;
+            k = 0; while (*p && *p != ' ' && *p != 10 && k < 7) { w[k] = *p; ++k; ++p; }
+            w[k] = 0;
+            proto = !ustrcmp(w, "tcp") ? 6 : !ustrcmp(w, "udp") ? 17 : 0;
+            while (*p == ' ') ++p;
+            port = 0; while (*p >= '0' && *p <= '9') { port = port * 10 + *p - '0'; ++p; }
+            while (*p == ' ') ++p;
+            to = 0; while (*p >= '0' && *p <= '9') { to = to * 10 + *p - '0'; ++p; }
+            if (proto && port > 0 && port < 65536 && to > 0 && to < 65536) {
+                hv(C_FORWARD, proto + 256, port, 0, 0);
+                if (hv(C_FORWARD, proto, port, id, to) < 0) ufprintf(STDERR, "vm: %s: its kept forward of %s %d was not made (vm forward says why it can be refused)\n", name, w, port);
+                else uprintf("vm: %s: %s %d forwarded to its port %d (kept)\n", name, w, port, to);
+            }
+        }
+        while (*p && *p != 10) ++p;
+        if (*p) ++p;
+    }
+}
+
 static int up(char *name) {
     char kernel[128], boot[128], mb[16], disk[128], cd[128], v[16], *img, *tar, *av[3];
     int ilen, tlen, id, k, n, sectors, *t, mmu, cpus, *bt, bn, bsec, st, hostk, hostb;
@@ -1205,26 +1244,55 @@ static int up(char *name) {
     }
     if (hv(C_START, id, 0, 0, 0) < 0) { ufprintf(STDERR, "vm: %s did not start: not memory enough for its %s MB (vm log says)\n", name, mb); hv(C_DELETE, id, 0, 0, 0); return 1; }
     uprintf("vm %d: %s up, %s MB%s%s\n", id, name, mb, cfg_get("disk", disk, 128) ? ", hd0 " : "", cfg_get("disk", disk, 128) ? disk : "");
+    fwd_kept(id, name);
     return 0;
 }
 
-// every /vm/NAME/vm.cfg that says "autostart yes", up
+// every /vm/NAME/vm.cfg that says "autostart yes", up: in their "order N"
+// (1 first), those that say none after them, each lot by name. The order
+// they are made in is the order of their slots, so of their ids and their
+// addresses inside (10.4.0.ID+1): the directory's own order, which ext2
+// does not keep alphabetical, was the order before (2026-12-27, Cyron)
+enum { AUTO_MAX = 64, AUTO_NONE = 1000000 };
+static char auto_name[AUTO_MAX][32];
+static int auto_ord[AUTO_MAX];
 static int autostart() {
     char name[64], v[16];
-    int i, k, bad;
-    i = 0; bad = 0;
+    int i, k, n, j, o, bad;
+    i = 0; bad = 0; n = 0;
     // the networks first, for the machines that are on them
     if (ninfo()) nets_load();
     while (ureaddir("/vm", i, name) >= 0) {
+        ++i;
         upathjoin(path_buf, 256, "/vm", name);
         upathjoin(path_buf, 256, path_buf, "vm.cfg");
-        if ((k = uslurp(path_buf, cfg, sizeof cfg - 1)) > 0) {
-            cfg[k] = 0;
-            if (cfg_get("autostart", v, 16) && !ustrcmp(v, "yes")) bad = bad + up(name);
+        if (ustrlen(name) > 31 || (k = uslurp(path_buf, cfg, sizeof cfg - 1)) <= 0) continue;
+        cfg[k] = 0;
+        if (!cfg_get("autostart", v, 16) || ustrcmp(v, "yes")) continue;
+        if (n == AUTO_MAX) { ufprintf(STDERR, "vm: more than %d machines say autostart: %s not started\n", AUTO_MAX, name); bad = bad + 1; continue; }
+        o = cfg_get("order", v, 16) && uatoi(v) > 0 ? uatoi(v) : AUTO_NONE;
+        // kept in order as they come: by order, then by name
+        j = n;
+        while (j > 0 && (auto_ord[j - 1] > o || (auto_ord[j - 1] == o && ustrcmp(auto_name[j - 1], name) > 0))) {
+            ustrcpy(auto_name[j], auto_name[j - 1]); auto_ord[j] = auto_ord[j - 1]; --j;
         }
-        ++i;
+        ustrcpy(auto_name[j], name); auto_ord[j] = o;
+        ++n;
     }
+    j = 0;
+    while (j < n) { bad = bad + up(auto_name[j]); ++j; }
     return bad ? 1 : 0;
+}
+
+// vm order NAME N|-: its vm.cfg's order line (1-999), or none
+static int order_set(char *name, char *n) {
+    int k;
+    k = uatoi(n);
+    if (ustrcmp(n, "-") && (k < 1 || k > 999)) { ufprintf(STDERR, "vm: order %s: a number 1-999, or - for none\n", n); return 1; }
+    if (cfg_put(name, "order", ustrcmp(n, "-") ? n : 0)) { ufprintf(STDERR, "vm: no /vm/%s/vm.cfg\n", name); return 1; }
+    if (ustrcmp(n, "-")) uprintf("vm: %s starts at boot in order %d (vm autostart, vmd)\n", name, k);
+    else uprintf("vm: %s has no order: it starts after those that do, by name\n", name);
+    return 0;
 }
 
 // c4pc's boot disc: where it is mounted, mounted at /mnt/c4pc now if it is
@@ -1965,7 +2033,7 @@ static int usage_to(int fd) {
     ufprintf(fd, "          start ID | stop ID [-f] | pause ID | resume ID | attach ID | detach | view NAME | delete NAME [-y] |\n");
     ufprintf(fd, "          rename OLD NEW | boot NAME disk [ROOT] | boot NAME archive | boots |\n");
     ufprintf(fd, "          info ID | send ID TEXT | keys ID TEXT | place ID PROCESSOR | place auto|off |\n");
-    ufprintf(fd, "          forward [tcp|udp PORT ID:PORT2] | forward -d tcp|udp PORT |\n");
+    ufprintf(fd, "          forward [tcp|udp PORT ID:PORT2 [--keep]] | forward -d tcp|udp PORT | order NAME N|- |\n");
     ufprintf(fd, "          net [ID nat|none|NETWORK | ID lan [A.B.C.D/N[,GW[,DNS]]]] |\n");
     ufprintf(fd, "          network [add NAME A.B.C.D/N [outside|hostonly] | set NAME [A.B.C.D/N] [outside|hostonly] | del NAME] |\n");
     ufprintf(fd, "          mkdisk FILE MB | create NAME MB [DISK_MB] [c4ix|c4ix-text|c4ke|c4dos|ISO] [cpus=N] [swap=MB] [net=NET] [bits=32|64] [autostart] [--full] |\n");
@@ -2035,9 +2103,26 @@ static int network(int argc, char **argv) {
 // "nat", "forward"); or a forward made (tcp|udp PORT ID:PORT2) or taken
 // away (-d tcp|udp PORT)
 static char fwd_buf[3072];
+// every vm.cfg's kept forward of PROTO's PORT (KEY "forward tcp PORT")
+// taken out, but NAME's (0: all of them); how many
+static int fwd_unkeep(char *key, char *name) {
+    char m[64], v[16];
+    int i, k, n;
+    i = 0; n = 0;
+    while (ureaddir("/vm", i, m) >= 0) {
+        ++i;
+        if (name && !ustrcmp(m, name)) continue;
+        upathjoin(path_buf, 256, "/vm", m);
+        upathjoin(path_buf, 256, path_buf, "vm.cfg");
+        if ((k = uslurp(path_buf, cfg, sizeof cfg - 1)) <= 0) continue;
+        cfg[k] = 0;
+        if (cfg_get(key, v, 16) && !cfg_put(m, key, 0)) { uprintf("vm: %s's kept forward of%s taken out\n", m, key + 7); ++n; }
+    }
+    return n;
+}
 static int forward(int argc, char **argv) {
-    char *p, *q;
-    int del, proto, id, port, k, c;
+    char *p, *q, key[32], num[12];
+    int del, proto, id, port, k, c, keep;
     if (argc == 2) {
         if (hv(C_INFO, 0, (int)fwd_buf, sizeof fwd_buf, 0) < 0) return 1;
         p = fwd_buf;
@@ -2056,12 +2141,18 @@ static int forward(int argc, char **argv) {
     }
     del = !ustrcmp(argv[2], "-d");
     k = del ? 3 : 2;
-    if (argc != 5) return usage();                          // -d tcp PORT, or tcp PORT ID:PORT2
+    keep = !del && argc == 6 && !ustrcmp(argv[5], "--keep");
+    if (argc != 5 && !keep) return usage();                 // -d tcp PORT, or tcp PORT ID:PORT2 [--keep]
     proto = !ustrcmp(argv[k], "tcp") ? 6 : !ustrcmp(argv[k], "udp") ? 17 : 0;
     port = uatoi(argv[k + 1]);
     if (!proto || port <= 0 || port > 65535) return usage();
+    ustrcpy(key, "forward "); ustrcat(key, argv[k]); ustrcat(key, " "); uitoa(port, num); ustrcat(key, num);
     if (del) {
-        if (hv(C_FORWARD, proto + 256, port, 0, 0) < 0) { ufprintf(STDERR, "vm: no forward of %s %d\n", argv[k], port); return 1; }
+        c = fwd_unkeep(key, 0);
+        if (hv(C_FORWARD, proto + 256, port, 0, 0) < 0) {
+            if (c) return 0;
+            ufprintf(STDERR, "vm: no forward of %s %d\n", argv[k], port); return 1;
+        }
         uprintf("vm: %s %d no longer forwarded\n", argv[k], port);
         return 0;
     }
@@ -2070,8 +2161,21 @@ static int forward(int argc, char **argv) {
     while (*q && *q != ':') ++q;
     if (*q != ':' || q == p || !q[1]) return usage();
     *q = 0;
+    // --keep: into NAME's vm.cfg (a name, not a number: a number is a slot,
+    // which another machine may have at the next boot), out of any other's
+    if (keep) {
+        if ((p[0] >= '0' && p[0] <= '9') || !ustrcmp(p, "control")) { ufprintf(STDERR, "vm: forward --keep: a machine's name, not %s\n", p); return 1; }
+        c = uatoi(q + 1);
+        if (c <= 0 || c > 65535) return usage();
+        uitoa(c, num);
+        if (cfg_put(p, key, num)) { ufprintf(STDERR, "vm: no /vm/%s/vm.cfg\n", p); return 1; }
+        fwd_unkeep(key, p);
+        uprintf("vm: %s %d to %s port %d kept in /vm/%s/vm.cfg: vm up puts it back at each start\n", argv[k], port, p, c, p);
+    }
     id = find(p);
+    if (id < 0 && keep) { uprintf("vm: %s is not made now: forwarded when it starts\n", p); return 0; }
     if (id < 0) { ufprintf(STDERR, "vm: no machine %s\n", p); return 1; }
+    if (keep) hv(C_FORWARD, proto + 256, port, 0, 0);       // the one it may have had to another
     if (hv(C_FORWARD, proto, port, id, uatoi(q + 1)) < 0) {
         ufprintf(STDERR, "vm: forward %s %d: no -- no router (the PC's own card), %s on a host-only network or none, a port the router uses (40000-59999), already forwarded, or no room\n", argv[k], port, p);
         return 1;
@@ -2100,7 +2204,8 @@ static void info_line(char *t, char *key, char *out, int max) {
     ustrcpy(out, "?");
 }
 
-// /vm/NAME/vm.cfg's KEY line VALUE (the others kept): 0; 1 no such file
+// /vm/NAME/vm.cfg's KEY line VALUE (the others kept), or none with VALUE
+// 0: 0; 1 no such file
 static int cfg_put(char *name, char *key, char *value) {
     char *out, *p, *q;
     int k, n, fd;
@@ -2118,7 +2223,7 @@ static int cfg_put(char *name, char *key, char *value) {
     }
     *q = 0;
     if (q > out && q[-1] != 10) ustrcat(out, "\n");
-    ustrcat(out, key); ustrcat(out, " "); ustrcat(out, value); ustrcat(out, "\n");
+    if (value) { ustrcat(out, key); ustrcat(out, " "); ustrcat(out, value); ustrcat(out, "\n"); }
     if ((fd = uopen(path_buf, O_WR + O_CREATE + O_TRUNCATE)) < 0) return 1;
     write(fd, out, ustrlen(out));
     uclose(fd);
@@ -2675,6 +2780,7 @@ int main(int argc, char **argv) {
     }
     if (!ustrcmp(cmd, "delete")) return delete(argv[2], argc > 3 && !ustrcmp(argv[3], "-y"));
     if (!ustrcmp(cmd, "rename")) return argc == 4 ? rename_machine(argv[2], argv[3]) : usage();
+    if (!ustrcmp(cmd, "order")) return argc == 4 ? order_set(argv[2], argv[3]) : usage();
     // Machines takes the ask at its next second (VIEWREQ)
     if (!ustrcmp(cmd, "view")) {
         if (ustrlen(argv[2]) > 31 || hv(C_VIEWREQ, (int)argv[2], 1, 0, 0) < 0) { ufprintf(STDERR, "vm: view %s: no\n", argv[2]); return 1; }

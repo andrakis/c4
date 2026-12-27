@@ -108,6 +108,25 @@ static int loader_word(char *p) {
     return *(int *)p;
 }
 
+// a 4-byte word, little-endian, sign-extended to the kernel's word; and stored
+static int rd4(char *p) {
+    int v;
+    v = (p[0] & 255) | ((p[1] & 255) << 8) | ((p[2] & 255) << 16) | ((p[3] & 255) << 24);
+    if (v & 0x80000000) v = v | (0 - 1 - 0xFFFFFFFF);
+    return v;
+}
+static void wr4(char *p, int v) { p[0] = v; p[1] = v >> 8; p[2] = v >> 16; p[3] = v >> 24; }
+
+// The words of the images of one load (plan-compat32 C4): a 32-bit
+// program's and its libraries' symbols, patches and lists are 4 bytes,
+// a 64-bit one's the kernel's. Set by c4r_load and mod_read32
+static int lw = sizeof(int);
+static int lword(char *p) { return lw == 4 ? rd4(p) : *(int *)p; }
+// patch K's word J of M, its code word at index I (stored, and its address)
+static int mpat(struct c4r_mod *m, int k, int j);
+static void mcode_set(struct c4r_mod *m, int i, int v);
+static int mcode_at(struct c4r_mod *m, int i);
+
 static int loader_nameis(char *p, int len, char *want) {
     int i;
     i = 0;
@@ -121,12 +140,13 @@ static int loader_nameis(char *p, int len, char *want) {
 
 // A symbol record (load-c4r.c): id, type, class and attrs as words,
 // then a 1-byte name length, the name, then the value word.
-static int sym_class(char *p) { return loader_word(p + 2 * sizeof(int)); }
-static int sym_attrs(char *p) { return loader_word(p + 3 * sizeof(int)); }
-static int sym_namelen(char *p) { return p[4 * sizeof(int)] & 255; }
-static char *sym_name(char *p) { return p + 4 * sizeof(int) + 1; }
-static int sym_value(char *p) { return loader_word(p + 4 * sizeof(int) + 1 + sym_namelen(p)); }
-static char *sym_next(char *p) { return p + 5 * sizeof(int) + 1 + sym_namelen(p); }
+// (in the load's words, lw: a 32-bit program's are 4 bytes)
+static int sym_class(char *p) { return lword(p + 2 * lw); }
+static int sym_attrs(char *p) { return lword(p + 3 * lw); }
+static int sym_namelen(char *p) { return p[4 * lw] & 255; }
+static char *sym_name(char *p) { return p + 4 * lw + 1; }
+static int sym_value(char *p) { return lword(p + 4 * lw + 1 + sym_namelen(p)); }
+static char *sym_next(char *p) { return p + 5 * lw + 1 + sym_namelen(p); }
 
 static void mod_data_relocate(struct c4r_mod *m, char *d);
 static int *mod_exports(struct c4r_mod *m);
@@ -240,6 +260,11 @@ static void reloc_run(int *b, char *what) {
 // symbol costs a compare or two: vim's 12,600 were looked at three times by
 // name, 3.6 M of its 36 M instructions to load (plan-noreloc R5). No memory for
 // the table: the link makes it, as before.
+// a module's patches, code words and code addresses in its own word
+static int mpat(struct c4r_mod *m, int k, int j) { return m->w32 ? rd4(m->patches + 12 * k + 4 * j) : ((int *)m->patches)[3 * k + j]; }
+static void mcode_set(struct c4r_mod *m, int i, int v) { if (m->w32) wr4((char *)m->code + 4 * i, v); else m->code[i] = v; }
+static int mcode_at(struct c4r_mod *m, int i) { return m->w32 ? (int)m->code + 4 * i : (int)(m->code + i); }
+
 static void mod_symwalk(struct c4r_mod *m) {
     char *p;
     int i, id, len;
@@ -252,7 +277,7 @@ static void mod_symwalk(struct c4r_mod *m) {
     p = m->syms;
     i = 0;
     while (i < m->nsym) {
-        id = loader_word(p);
+        id = lword(p);
         if (t && id >= 0 && id < m->nsym && !t[id]) t[id] = (int)p;
         len = sym_namelen(p);
         if (len == 10 && loader_nameis(sym_name(p), 10, "__c4_dbase")) m->pic = 1;
@@ -329,8 +354,8 @@ static char *mod_sect(char **p, int *left, int n, int size) {
 static int mod_symsok(char *p, int left, int n) {
     int k;
     while (n > 0) {
-        if (left < 4 * sizeof(int) + 1) return 0;
-        k = 5 * sizeof(int) + 1 + sym_namelen(p);
+        if (left < 4 * lw + 1) return 0;
+        k = 5 * lw + 1 + sym_namelen(p);
         if (k > left) return 0;
         p = p + k;
         left = left - k;
@@ -354,14 +379,6 @@ static int mod_bad(char *path, char *what, int *code, char *data, char *buf) {
 // names a symbol (a shared library's) is refused, and so is a program
 // whose data asks for more than its words reach. Relocated in C.
 
-// a 4-byte word, little-endian, sign-extended to the kernel's word; and stored
-static int rd4(char *p) {
-    int v;
-    v = (p[0] & 255) | ((p[1] & 255) << 8) | ((p[2] & 255) << 16) | ((p[3] & 255) << 24);
-    if (v & 0x80000000) v = v | (0 - 1 - 0xFFFFFFFF);
-    return v;
-}
-static void wr4(char *p, int v) { p[0] = v; p[1] = v >> 8; p[2] = v >> 16; p[3] = v >> 24; }
 
 // mod_sect's, with a 4-byte marker
 static char *mod_sect4(char **p, int *left, int n, int size) {
@@ -403,7 +420,7 @@ static int mod_read32(int fd, struct vnode *vn, char *path, struct c4r_mod *m, i
     if (memsz >= 0 && memsz < datalen) memsz = datalen;
     rest = 0 - 1;
     if (codelen >= 0 && codelen <= (total - hlen) / 4) rest = total - hlen - codelen * 4;
-    if (rest < 4 || datalen < 0 || datalen > rest - 4 || memsz < 0 || memsz > loader_memmax || entry < 0 || entry >= codelen) {
+    if (rest < 4 || datalen < 0 || datalen > rest - 4 || memsz < 0 || memsz > loader_memmax || entry >= codelen) {
         if (fd >= 0) close(fd);
         kprintf("c4ix: loader: %s is cut short\n", path);
         return 0;
@@ -426,26 +443,30 @@ static int mod_read32(int fd, struct vnode *vn, char *path, struct c4r_mod *m, i
     m->patches = m->dtmpl ? mod_sect4(&p, &rest, patchlen, 12) : 0;  // 'P'
     m->cons = (int *)(m->patches ? mod_sect4(&p, &rest, conslen, 4) : 0);   // 'c'
     m->des = (int *)(m->cons ? mod_sect4(&p, &rest, deslen, 4) : 0);        // 'd'
-    if (!m->des || symlen < 0) return mod_bad(path, "its sections are not all there", (int *)code, 0, buf);
+    lw = 4;
+    m->syms = m->des ? mod_sect4(&p, &rest, 0, 1) : 0;                       // 'S'
+    if (!m->syms || symlen < 0 || !mod_symsok(m->syms, rest, symlen)) return mod_bad(path, "its sections are not all there", (int *)code, 0, buf);
+    m->nsym = symlen;
+    m->codelen = codelen;
+    m->memsz = memsz;
+    mod_symwalk(m);                // m->pic, its index, its needed libraries
     if (!(data = (char *)umalloc(memsz + 8))) { ufree((int)code); free(buf); return loader_nomem(path, memsz); }
     memset(data, 0, memsz + 8);
     memcpy(data, m->dtmpl, datalen);
     // the patches, in 4-byte words: a code word (its index) or a data word
-    // (its byte offset) given a code address (a word index's) or a data one
+    // (its byte offset) given a code address (a word index's) or a data one;
+    // a symbol's are link_modules' (C4), checked for place here. Under -fpic
+    // a code word into the data holds the offset (__c4_dbase is the base)
     ubase = L((int)code);
     dbase = L((int)data);
     k = 0;
     while (k < patchlen) {
         w = m->patches + 12 * k;
         t = rd4(w); at = rd4(w + 4); v = rd4(w + 8);
-        if (t >= 0) {
-            kprintf("c4ix: loader: %s is a 32-bit program that needs a library: not yet on the 64-bit kernel\n", path);
-            ufree((int)code); ufree((int)data); free(buf);
-            return 0;
-        }
         if (at < 0 || at > (t < 0 - 2 ? memsz + 8 - 4 : codelen - 1)) return mod_bad(path, "a patch outside its code and data", (int *)code, data, buf);
+        if (t >= 0) { ++k; continue; }
         if (t == 0 - 1) wr4(code + 4 * at, ubase + 4 * v);
-        else if (t == 0 - 2) wr4(code + 4 * at, dbase + v);
+        else if (t == 0 - 2) wr4(code + 4 * at, (m->pic ? 0 : dbase) + v);
         else if (t == 0 - 3) wr4(data + at, ubase + 4 * v);
         else if (t == 0 - 4) wr4(data + at, dbase + v);
         else return mod_bad(path, "a patch of no kind there is", (int *)code, data, buf);
@@ -463,33 +484,6 @@ static int mod_read32(int fd, struct vnode *vn, char *path, struct c4r_mod *m, i
     m->npatch = patchlen;
     m->ncons = conslen;
     m->ndes = deslen;
-    m->nsym = 0;
-    return 1;
-}
-
-// c4r_load's end for a 32-bit program: one module, its lists' entries
-// code addresses at its 4-byte words
-static int c4r_load32(struct c4r_mod *m, struct c4r_image *img) {
-    int *cons, *des;
-    int i;
-    cons = 0; des = 0;
-    if (m->ncons && !(cons = (int *)vfs_malloc(m->ncons * sizeof(int)))) { mod_free(m); return 0; }
-    if (m->ndes && !(des = (int *)vfs_malloc(m->ndes * sizeof(int)))) { if (cons) free((char *)cons); mod_free(m); return 0; }
-    i = 0;
-    while (i < m->ncons) { cons[i] = L((int)m->code + 4 * rd4((char *)m->cons + 4 * i)); ++i; }
-    i = 0;
-    while (i < m->ndes) { des[i] = L((int)m->code + 4 * rd4((char *)m->des + 4 * i)); ++i; }
-    img->code = (int)m->code;
-    img->data = (int)m->data;
-    img->entry = L((int)m->code + 4 * m->entry);
-    img->cons = (int)cons;
-    img->ncons = m->ncons;
-    img->des = (int)des;
-    img->ndes = m->ndes;
-    img->w32 = 1;
-    img->bytes = m->codelen * 4 + m->memsz;
-    free(m->buf);
-    m->buf = 0;
     return 1;
 }
 
@@ -627,7 +621,13 @@ static int mod_read(char *path, struct c4r_mod *m) {
         return 0;
     }
     // a 32-bit program, where the 64-bit kernel can run one (plan-compat32)
-    if (sizeof(int) == 8 && p[4] == 32 && mmu_compat && isprog) return mod_read32(fd, vn, path, m, total, hdr);
+    if (sizeof(int) == 8 && p[4] == 32 && mmu_compat && (isprog || lw == 4)) return mod_read32(fd, vn, path, m, total, hdr);
+    // ... whose libraries are 32-bit too
+    if (sizeof(int) == 8 && lw == 4 && p[4] != 32) {
+        if (fd >= 0) close(fd);
+        kprintf("c4ix: loader: %s is a %d-bit library, and the program is 32-bit\n", path, p[4]);
+        return 0;
+    }
     if (p[4] / 8 != sizeof(int)) {
         if (fd >= 0) close(fd);
         kprintf("c4ix: loader: %d-bit image, host is %d-bit\n", p[4], sizeof(int) * 8);
@@ -748,6 +748,23 @@ static int mod_read(char *path, struct c4r_mod *m) {
 // them are looked at for them
 static void mod_data_relocate(struct c4r_mod *m, char *d) {
     int rb[16];
+    int k, n, t, at, v, ub, db;
+    // a 32-bit library's: its data words 4 bytes, its code's word index x 4
+    if (m->w32) {
+        ub = L((int)m->code); db = L((int)d);
+        n = m->dpatch ? m->ndpatch : m->npatch;
+        k = 0;
+        while (k < n) {
+            if (m->dpatch) { t = m->dpatch[3 * k]; at = m->dpatch[3 * k + 1]; v = m->dpatch[3 * k + 2]; }
+            else { t = mpat(m, k, 0); at = mpat(m, k, 1); v = mpat(m, k, 2); }
+            if (at >= 0 && at <= m->memsz + 8 - 4) {
+                if (t == 0 - 3) wr4(d + at, ub + 4 * v);
+                else if (t == 0 - 4) wr4(d + at, db + v);
+            }
+            ++k;
+        }
+        return;
+    }
     memset((char *)rb, 0, sizeof(rb));
     rb[RB_DATA] = (int)d;
     rb[RB_DLAST] = m->memsz + 8 - sizeof(int);
@@ -765,22 +782,22 @@ static void mod_data_relocate(struct c4r_mod *m, char *d) {
 // points at. Without the memory for either, that one is made per load, as
 // before (plan-noreloc R2, R3).
 static void mod_keep(struct c4r_mod *m) {
-    int *w, *end, *d;
-    int n;
+    int *d;
+    int n, k;
     m->xt = mod_exports(m);
     n = 0;
-    w = (int *)m->patches;
-    end = w + m->npatch * 3;
-    while (w < end) { if (w[0] == -3 || w[0] == -4) ++n; w = w + 3; }
+    k = 0;
+    while (k < m->npatch) { if (mpat(m, k, 0) == -3 || mpat(m, k, 0) == -4) ++n; ++k; }
     m->dpatch = 0;
     m->ndpatch = 0;
     if (!n || !(d = (int *)malloc(n * 3 * sizeof(int)))) return;
     m->dpatch = d;
     m->ndpatch = n;
-    w = (int *)m->patches;
-    while (w < end) {
-        if (w[0] == -3 || w[0] == -4) { d[0] = w[0]; d[1] = w[1]; d[2] = w[2]; d = d + 3; }
-        w = w + 3;
+    // (the kernel's words, whatever the module's)
+    k = 0;
+    while (k < m->npatch) {
+        if (mpat(m, k, 0) == -3 || mpat(m, k, 0) == -4) { d[0] = mpat(m, k, 0); d[1] = mpat(m, k, 1); d[2] = mpat(m, k, 2); d = d + 3; }
+        ++k;
     }
 }
 // ... and gives them back when it leaves it for good (shlib_find's stale)
@@ -810,7 +827,7 @@ static char *mod_symbol(struct c4r_mod *m, int id) {
     p = m->syms;
     i = 0;
     while (i < m->nsym) {
-        if (loader_word(p) == id) return p;
+        if (lword(p) == id) return p;
         p = sym_next(p);
         ++i;
     }
@@ -856,7 +873,7 @@ static int mod_export(struct c4r_mod *m, int *t, char *name, int len) {
     while (k) {
         p = (char *)t[EXP_HEADS + (k - 1) * 2];
         if (sym_namelen(p) == len && !memcmp(sym_name(p), name, len))
-            return L(sym_class(p) == SCLASS_FUN ? (int)(m->code + sym_value(p)) : (int)(m->data + sym_value(p)));
+            return L(sym_class(p) == SCLASS_FUN ? mcode_at(m, sym_value(p)) : (int)(m->data + sym_value(p)));
         k = t[EXP_HEADS + (k - 1) * 2 + 1];
     }
     return 0;
@@ -928,6 +945,18 @@ static struct shlib *shlib_find(char *path, int *id, struct shlib **stale) {
 
 // Load every library the modules need, breadth first, each once.
 // Returns the module count, or 0 having said why.
+// "/lib/X" as "/lib32/X", for library N of a 32-bit program's load
+static char loader_l32[10][104];
+static char *loader_lib32(char *lib, int n) {
+    char *d;
+    int i;
+    d = loader_l32[n < 10 ? n : 9];
+    memcpy(d, "/lib32/", 7);
+    i = 0;
+    while (lib[5 + i] && i < 95) { d[7 + i] = lib[5 + i]; ++i; }
+    d[7 + i] = 0;
+    return d;
+}
 static int load_libraries(char *path, struct c4r_mod *mods) {
     int n, k, i, j, have, nn;
     int id[3];
@@ -949,6 +978,8 @@ static int load_libraries(char *path, struct c4r_mod *mods) {
                     return 0;
                 }
                 lib = (mods + k)->data + sym_value(p);
+                // a 32-bit program's libraries are /lib32's (plan-compat32 Q4)
+                if (lw == 4 && lib[0] == '/' && lib[1] == 'l' && lib[2] == 'i' && lib[3] == 'b' && lib[4] == '/') lib = loader_lib32(lib, n);
                 have = 0;
                 j = 1;
                 while (j < n) { if (str_eq((mods + j)->path, lib)) have = 1; ++j; }
@@ -1017,7 +1048,7 @@ static int mod_symid(struct c4r_mod *m, char *name) {
     p = m->syms;
     i = 0;
     while (i < m->nsym) {
-        if (loader_nameis(sym_name(p), sym_namelen(p), name)) return loader_word(p);
+        if (loader_nameis(sym_name(p), sym_namelen(p), name)) return lword(p);
         p = sym_next(p);
         ++i;
     }
@@ -1039,7 +1070,7 @@ static int *mod_index(struct c4r_mod *m) {
     p = m->syms;
     i = 0;
     while (i < m->nsym) {
-        id = loader_word(p);
+        id = lword(p);
         if (id >= 0 && id < m->nsym && !t[id]) t[id] = (int)p;
         p = sym_next(p);
         ++i;
@@ -1057,7 +1088,7 @@ static int link_modules(char *path, struct c4r_mod *mods, int n) {
     int i, useidx;
     char *s;
     char name[128];
-    int k, j, ptype, paddr, pvalu, addr, bad, len, dbid;
+    int k, j, ptype, paddr, pvalu, addr, bad, len, dbid, pk;
     bad = 0;
     j = 0;
     while (j < 10) { exps[j] = 0; own[j] = 0; ++j; }
@@ -1088,22 +1119,20 @@ static int link_modules(char *path, struct c4r_mod *mods, int n) {
         // patch looked at for them, as before (no room was had for the note)
         useidx = m->sidx && m->ns <= m->scap;
         i = 0;
-        w = (int *)m->patches;
-        end = w + m->npatch * 3;
+        pk = 0;
         while (1) {
             if (useidx) {
                 if (i >= m->ns) break;
-                p3 = (int *)m->patches + 3 * m->sidx[i];
+                pk = m->sidx[i];
                 ++i;
             } else {
-                while (w < end && *w < 0) w = w + 3;   // mod_read's
-                if (w >= end) break;
-                p3 = w;
-                w = w + 3;
+                while (pk < m->npatch && mpat(m, pk, 0) < 0) ++pk;   // mod_read's
+                if (pk >= m->npatch) break;
             }
-            ptype = p3[0]; paddr = p3[1]; pvalu = p3[2];
-            if (idx && ptype < m->nsym && idx[m->nsym + ptype]) { m->code[paddr] = idx[m->nsym + ptype] + pvalu; continue; }
-            if (ptype == dbid) { m->code[paddr] = L((int)m->slot + pvalu); continue; }
+            ptype = mpat(m, pk, 0); paddr = mpat(m, pk, 1); pvalu = mpat(m, pk, 2);
+            if (!useidx) ++pk;
+            if (idx && ptype < m->nsym && idx[m->nsym + ptype]) { mcode_set(m, paddr, idx[m->nsym + ptype] + pvalu); continue; }
+            if (ptype == dbid) { mcode_set(m, paddr, L((int)m->slot + pvalu)); continue; }
             s = idx && ptype < m->nsym ? (char *)idx[ptype] : 0;
             if (!s && !(s = mod_symbol(m, ptype))) {
                 kprintf("c4ix: loader: %s: a patch names symbol %d, which is not in its table\n", k > 1 ? m->path : path, ptype);
@@ -1111,7 +1140,7 @@ static int link_modules(char *path, struct c4r_mod *mods, int n) {
                 continue;
             }
             if (m->pic && loader_nameis(sym_name(s), sym_namelen(s), "__c4_dbase")) {
-                m->code[paddr] = L((int)m->slot + pvalu);
+                mcode_set(m, paddr, L((int)m->slot + pvalu));
                 continue;
             }
             addr = 0;
@@ -1146,7 +1175,7 @@ static int link_modules(char *path, struct c4r_mod *mods, int n) {
                 continue;
             }
             // &g + k, folded by c4opt: the patch's value is the k
-            m->code[paddr] = addr + pvalu;
+            mcode_set(m, paddr, addr + pvalu);
             if (idx && ptype < m->nsym) idx[m->nsym + ptype] = addr;
         }
         if (idx && idx != m->idx) free((char *)idx);
@@ -1352,9 +1381,9 @@ int c4r_load(char *path, struct c4r_image *img) {
         return loader_nomem(path, (LIB_MAX + 1) * sizeof(struct c4r_mod));
     memset((char *)mods, 0, (LIB_MAX + 1) * sizeof(struct c4r_mod));
     loader_xmain = 1;
-    if (!mod_read(path, mods)) { loader_xmain = 0; free(mods); return 0; }
+    lw = sizeof(int);
+    if (!mod_read(path, mods)) { loader_xmain = 0; free(mods); lw = sizeof(int); return 0; }
     (mods + 0)->path = path;
-    if (mods->w32) { k = c4r_load32(mods, img); free(mods); return k; }
     n = load_libraries(path, mods);
     if (n == 0 || !link_modules(path, mods, n)) {
         if (n == 0) n = LIB_MAX + 1;
@@ -1391,14 +1420,14 @@ int c4r_load(char *path, struct c4r_image *img) {
     k = n - 1;
     while (k >= 0) {
         i = 0;
-        while (i < (mods + k)->ncons) { cons[total++] = L((int)((mods + k)->code + (mods + k)->cons[i])); ++i; }
+        while (i < (mods + k)->ncons) { cons[total++] = L(mcode_at(mods + k, lw == 4 ? rd4((char *)(mods + k)->cons + 4 * i) : (mods + k)->cons[i])); ++i; }
         --k;
     }
     total = 0;
     k = n - 1;
     while (k >= 0) {
         i = 0;
-        while (i < (mods + k)->ndes) { des[total++] = L((int)((mods + k)->code + (mods + k)->des[i])); ++i; }
+        while (i < (mods + k)->ndes) { des[total++] = L(mcode_at(mods + k, lw == 4 ? rd4((char *)(mods + k)->des + 4 * i) : (mods + k)->des[i])); ++i; }
         --k;
     }
 
@@ -1439,7 +1468,8 @@ int c4r_load(char *path, struct c4r_image *img) {
 
     img->code = (int)(mods + 0)->code;
     img->data = (int)(mods + 0)->data;
-    img->entry = L((int)((mods + 0)->code + (mods + 0)->entry));
+    img->entry = L(mcode_at(mods + 0, (mods + 0)->entry));
+    img->w32 = (mods + 0)->w32;        // a 32-bit program's (plan-compat32)
     img->cons = (int)cons;
     img->ncons = ncons;
     img->des = (int)des;

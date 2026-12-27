@@ -138,6 +138,7 @@ mjs libjs/tests/test-or1k.mjs   || fail=1   # Linux on OpenRISC 1000 (jor1k, lib
 part_hv () {
 mjs libjs/tests/test-hv.mjs "$IMAGES" || fail=1
 IMAGES="$IMAGES" mjs libjs/tests/test-desktop-hv.mjs || fail=1  # Machines' Create VM on VM 0's desktop: its form, a machine made, its name refused again
+IMAGES="$IMAGES" mjs libjs/tests/test-hvsound.mjs || fail=1     # a guest's sound on the page (hvhub.js): its own card, heard attached or holding the view's keys, else VM 0's
 }
 
 # ---- machines booted and driven ------------------------------------------

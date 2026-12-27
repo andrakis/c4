@@ -218,17 +218,27 @@ static int mmu_kpage() {
 #define MMU_PTES (MMU_PAGE / sizeof(int))
 #define MMU_DSHIFT (22 - (sizeof(int) >> 3))
 
-// VA's entry in directory DIR, if it has a table for it: 0 if not. D and VA
-// are plain variables, read more than once.
-#define MMU_PTE0(d, va) (((d)[((va) >> MMU_DSHIFT) & (MMU_PTES - 1)] & PTE_P) ? (int *)((d)[((va) >> MMU_DSHIFT) & (MMU_PTES - 1)] & ~(MMU_PAGE - 1)) + (((va) >> 12) & (MMU_PTES - 1)) : (int *)0)
+// Past what two levels of tables reach: nothing at 32 bits, where they
+// reach every address an int has; at 64 bits, 1 GB and up (512 entries of
+// 2 MB), where the machine maps nothing (c4pc mmu.c VA_OK) and a
+// directory's index would come round again. No user address is there: where
+// memory goes past 768 MB, user addresses are physical, and user memory is
+// kept below 1 GB (mmu_region; plan-bigva B1a). A sizeof c4lc folds.
+#define MMU_PAST(va) (sizeof(int) == 8 && ((va) >> 30) != 0)
+enum { MMU_REACH64 = 1073741824 };
+
+// VA's entry in directory DIR, if it has a table for it: 0 if not, and 0
+// past the tables' reach. D and VA are plain variables, read more than once.
+#define MMU_PTE0(d, va) (!MMU_PAST(va) && ((d)[((va) >> MMU_DSHIFT) & (MMU_PTES - 1)] & PTE_P) ? (int *)((d)[((va) >> MMU_DSHIFT) & (MMU_PTES - 1)] & ~(MMU_PAGE - 1)) + (((va) >> 12) & (MMU_PTES - 1)) : (int *)0)
 
 // ... and the table itself, for a loop over its pages
-#define MMU_TBL(d, va) (((d)[((va) >> MMU_DSHIFT) & (MMU_PTES - 1)] & PTE_P) ? (int *)((d)[((va) >> MMU_DSHIFT) & (MMU_PTES - 1)] & ~(MMU_PAGE - 1)) : (int *)0)
+#define MMU_TBL(d, va) (!MMU_PAST(va) && ((d)[((va) >> MMU_DSHIFT) & (MMU_PTES - 1)] & PTE_P) ? (int *)((d)[((va) >> MMU_DSHIFT) & (MMU_PTES - 1)] & ~(MMU_PAGE - 1)) : (int *)0)
 
 // VA's entry in directory DIR, its table made if MAKE; 0 if there is none
 static int *mmu_pte(int *dir, int va, int make) {
     int *pt;
     int pde;
+    if (MMU_PAST(va)) return 0;
     pde = dir[(va >> MMU_DSHIFT) & (MMU_PTES - 1)];
     if (!(pde & PTE_P)) {
         if (!make || !(pt = (int *)(dir == mmu_kdir ? mmu_kpage() : mmu_page()))) return 0;
@@ -795,6 +805,14 @@ static struct urgn *mmu_region(int n, int kind) {
     r->base = (raw + MMU_PAGE - 1) & ~(MMU_PAGE - 1);
     r->npages = np;
     r->va = r->base;
+    // user addresses that are physical stay where the tables reach: a block
+    // the heap gave past that is not a task's (plan-bigva B1a; plan-bigva's
+    // B3 puts the window above memory instead)
+    if (!mmu_uoff && MMU_PAST(r->base + np * MMU_PAGE - 1)) {
+        free((char *)raw);
+        sl4b_free(mmu_rcache, (char *)r);
+        return 0;
+    }
     klock_take(mmu_ulock);
     if (mmu_uoff && !(r->va = mmu_valloc(np))) {
         klock_drop(mmu_ulock);
@@ -1481,7 +1499,7 @@ int uaccess(int p, int n, int w) {
     if (n <= 0) return n == 0;
     if (!mmu_on || !(t = sched_current()) || t->privs != PRIV_USER) return 1;
     end = p + n;
-    if (p < mmu_uoff + MMU_PAGE || end < p || end > mmu_uoff + (mmu_uoff ? MMU_WINPAGES * MMU_PAGE : mmu_memsize)) return 0;
+    if (p < mmu_uoff + MMU_PAGE || end < p || end > mmu_uoff + (mmu_uoff ? MMU_WINPAGES * MMU_PAGE : mmu_memsize) || MMU_PAST(end - 1)) return 0;
     need = PTE_P | PTE_U | (w ? PTE_W : 0);
     va = p & ~(MMU_PAGE - 1);
     d = MMU_DIR(t);
@@ -1732,6 +1750,7 @@ void mmu_init() {
         mmu_npages);
     if (mmu_uoff) klog("mmu: user addresses are 256 MB from 0x%08x, none of them the kernel's or physical\n", mmu_uoff);
     else klog("mmu: memory reaches past 0x%08x: user addresses are physical ones\n", MMU_UWIN_LAST);
+    if (!mmu_uoff && MMU_PAST(mmu_memsize - 1)) klog("mmu: user memory stays below 0x%08x, where the page tables reach\n", MMU_REACH64);
     mmu_cpu(0);
     mmu_swapinit();
 }
@@ -1786,6 +1805,14 @@ void mmu_fault(struct task *t, int va) {
     int k, n;
     info = *(int *)MMU_FINFO;
     pc = *(int *)MMU_FPC;
+    // past what the tables reach: nothing of anybody's is there
+    if (t && MMU_PAST(va)) {
+        kprintf("c4ix: task %d (%s): an access at 0x%08x, past what its page tables reach; killed\n", t->id, t->name, va);
+        t->killsig = C4IX_SIGSEGV;
+        TF_SET(t, TF_SIG);
+        task_exit(-1);
+        return;
+    }
     // A device's use of a block of its own that is not one run of memory
     // -- a block's pages are frames from anywhere once they have been out
     // or were never touched -- the display's ring, say: the block made one

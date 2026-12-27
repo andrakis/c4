@@ -466,7 +466,12 @@ constructors, destructors, libraries' data and slots; argv and the
 environment's pointers; the forged frame, which `mmu_adopt` rewrites; the
 entry page; a vfork child's stack; what `umem_alloc` gives. A region is
 found by either (`mmu_rgn`). Memory too big for a window above it keeps
-the identity map, and no swap. (Until c4pc gave C4IX all of a PC's memory
+the identity map, and no swap. On the 64-bit word that is memory past
+768 MB, and there user memory stays below 1 GB, as far as two levels of
+tables reach: a block the heap would give past it is refused (malloc
+then returns 0), the tables are never asked for an address past it, and
+an access there is a SIGSEGV (plan-bigva B1a, until the window always
+sits above memory). (Until c4pc gave C4IX all of a PC's memory
 that was anything over 256 MB, and a VM booted with 512 MB showed no
 swap, and System Monitor asked for the MMU to be enabled.)
 

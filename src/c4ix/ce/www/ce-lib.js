@@ -8,9 +8,16 @@ export const hex = n => '0x' + n.toString(16);
 export const bandColour = line => `hsl(${(line * 47) % 360} 70% 60%)`;
 
 // a reference's kind (cedb's REFS and FUNC: docs/codeengine.md "refs")
-export const K = { CALL: 1, TAKEN: 2, GLOBAL: 3, STRING: 4, EXTERN: 5, DATA: 6, CODE: 7, DFUNC: 8, DDATA: 9, DEXTERN: 10 };
+export const K = { CALL: 1, TAKEN: 2, GLOBAL: 3, STRING: 4, EXTERN: 5, DATA: 6, CODE: 7, DFUNC: 8, DDATA: 9, DEXTERN: 10, STUB: 11 };
 export const KIND_NAME = ['', 'call', 'address taken', 'global', 'string', 'extern', 'data', 'into code', 'pointer in data',
-  'data pointer in data', 'extern in data'];
+  'data pointer in data', 'extern in data', 'call left out by c4rlink'];
+
+// what a call c4rlink left out (K.STUB, docs/c4-explorer.md 2.7) says at
+// the ADJ 0 or IMM k it became: the function did nothing, so its JSR went
+export const stubNote = (ins, name) => {
+  const who = name ? `empty ${name}` : 'an empty function';
+  return ins.op === 'IMM' ? `call to ${who} removed by c4rlink: this is its result` : `call to ${who} removed by c4rlink`;
+};
 
 // an instruction's operand, as cedb wrote it: its text after the mnemonic
 // (insnText pads the mnemonic to 5)
@@ -52,6 +59,7 @@ export function operandHtml(ins, ctx) {
     case K.STRING: return `<span class="str">${esc(t)}</span>`;
     case K.EXTERN: return esc(t) + c('unresolved: linked or loaded later');
     case K.DATA: return esc(t);
+    case K.STUB: return `${esc(t)} <span class="c stub">; ${esc(stubNote(ins, ins.name))}</span>`;
   }
   const n = Number(t);
   if (ins.op === 'ENT' && Number.isFinite(n)) return `${esc(t)}${c(`${n} local word${n === 1 ? '' : 's'}`)}`;
@@ -171,6 +179,12 @@ export function refsHtml(r, ctx) {
   if (strs.length) h += list('strings', strs.map(x => { const t = ctx.text(x.at); return t !== undefined ? `<span class="str">${esc(t)}</span>` : `data+${x.target}`; }));
   const ext = uniq(out(K.EXTERN), x => x.target);
   if (ext.length) h += list('unresolved', ext.map(x => { const t = ctx.text(x.at); return esc(t !== undefined ? t : 'extern ' + x.target); }));
+  // calls to empty functions c4rlink left out: each where it was
+  const cut = out(K.STUB);
+  if (cut.length) h += list('calls left out by c4rlink (empty functions)', cut.map(x => {
+    const n = ctx.stub ? ctx.stub(x.at) : undefined;
+    return `<a class="ref" data-fn="${x.from}" data-at="${x.at}">${esc(n || 'a call')}</a> <span class="dim">at ${hex(x.at)}</span>`;
+  }));
   return h;
 }
 

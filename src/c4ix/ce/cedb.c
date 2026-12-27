@@ -492,6 +492,8 @@ static int v_func() {
         c4rx_text(be, &x, k, tx, 1024);
         ks("text", tx);
         if (x.kind[k]) { kn("kind", x.kind[k]); kx("target", x.target[k]); kd("delta", x.delta[k]); }
+        // a call c4rlink left out: the name it called, which no function has now
+        if (x.kind[k] == R_STUB) kstr("name", x.target[k]);
         else if (x.flag[k] & X_LABEL) kn("label", x.target[k]);
         oc('}');
         ++k;

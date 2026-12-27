@@ -1029,6 +1029,9 @@ static int link_svar (int *master, int *c4rs, int count) {
 // glued to the next one, which then stays or goes with it.
 
 int cl_gc;
+// stub_calls' calls left out (below): code address (moved by gc_functions;
+// -1 once its code is gone), the callee's name (malloc'd), its length
+int *cl_stub_at, *cl_stub_nm, *cl_stub_nl, cl_nstub, cl_stubcap;
 
 // Does opcode OP carry an operand word? (c4m.c's c4m_has_operand)
 static int gc_operand (int op) {
@@ -1616,6 +1619,13 @@ static int gc_functions (int *master, int *c4rs, int count) {
 	}
 	free(idmap);
 
+	// the calls stub_calls left out, where their code went (or gone with it)
+	i = 0;
+	while (i < cl_nstub) {
+		r = gc_region(rs, nreg, cl_stub_at[i]);
+		cl_stub_at[i] = gc_live[r] ? newpos[r] + cl_stub_at[i] - rs[r] : -1;
+		++i;
+	}
 	if (master[C4R_SRCMAP] && gc_srcmap(master, rs, newpos, nreg)) {
 		printf("c4rlink: warning: out of memory for the source map; the image has none\n");
 		free((char *)master[C4R_SRCMAP]);
@@ -1648,7 +1658,118 @@ static int gc_functions (int *master, int *c4rs, int count) {
 // whole image, so a call from one object to another's stub goes too (Shadow
 // Warrior's audiolib to sw-snd.c's DPMI_LockMemory). --no-stubs keeps
 // every call. Returns 0, or 1 when out of memory.
+//
+// Each call left out is noted (stub_note): where it was and the name of
+// the function it called, which gc_functions then usually drops. An image
+// with a source map gets them as a STUB chunk (docs/c4-explorer.md 2.7),
+// so an explorer can say at that ADJ 0 or IMM what the call was instead
+// of showing a call with no JSR.
 int cl_stubs;
+
+// The name of the function at code word T: a defined function's symbol,
+// else the source map's function there (c4lc's helpers), else none. Its
+// length into *LEN.
+static char *stub_name (int *master, int t, int *len) {
+	int *mhdr, *sym, i, n, nf, start, l, pl, x, flags, nfiles;
+	char *p;
+	mhdr = (int *)master[C4R_HEADER];
+	sym = (int *)master[C4R_SYMBOLS];
+	n = mhdr[C4R_HDR_SYMBOLSLEN];
+	i = 0;
+	while (i < n) {
+		if (sym[C4R_SYMB_CLASS] == C4R_SCLASS_Fun && !(sym[C4R_SYMB_ATTRS] & ATTR_EXTERN) && sym[C4R_SYMB_VALUE] == t) {
+			*len = sym[C4R_SYMB_NAMELEN];
+			return (char *)sym[C4R_SYMB_NAME];
+		}
+		sym = sym + C4R_SYMB__Sz; ++i;
+	}
+	p = cl_map(master);
+	if (p) {
+		cl_mat = 1;
+		flags = cl_mu(p);
+		nfiles = cl_mu(p);
+		i = 0;
+		while (i < nfiles) { pl = cl_mu(p); cl_mat = cl_mat + pl; cl_mu(p); if (flags & 1) cl_mat = cl_mat + 4; ++i; }
+		nf = cl_mu(p);
+		i = 0; start = 0;
+		while (i < nf) {
+			start = start + cl_mu(p);
+			l = cl_mu(p);
+			pl = cl_mu(p);
+			x = cl_mat;
+			cl_mat = cl_mat + pl;
+			cl_mu(p); cl_mu(p);
+			if (start == t) { *len = pl; return p + x; }
+			++i;
+		}
+	}
+	*len = 0;
+	return "";
+}
+
+// Note that the call at code word A to the function at T was left out
+static int stub_note (int *master, int a, int t) {
+	int *na, *nn, *nl, cap, len, i;
+	char *nm, *s;
+	if (cl_nstub == cl_stubcap) {
+		cap = cl_stubcap ? cl_stubcap * 2 : 64;
+		na = malloc(sizeof(int) * cap); nn = malloc(sizeof(int) * cap); nl = malloc(sizeof(int) * cap);
+		if (!na || !nn || !nl) return 1;
+		i = 0;
+		while (i < cl_nstub) { na[i] = cl_stub_at[i]; nn[i] = cl_stub_nm[i]; nl[i] = cl_stub_nl[i]; ++i; }
+		if (cl_stubcap) { free(cl_stub_at); free(cl_stub_nm); free(cl_stub_nl); }
+		cl_stub_at = na; cl_stub_nm = nn; cl_stub_nl = nl; cl_stubcap = cap;
+	}
+	nm = stub_name(master, t, &len);
+	if (!(s = malloc(len + 1))) return 1;
+	memcpy(s, nm, len);
+	s[len] = 0;
+	cl_stub_at[cl_nstub] = a;
+	cl_stub_nm[cl_nstub] = (int)s;
+	cl_stub_nl[cl_nstub] = len;
+	++cl_nstub;
+	return 0;
+}
+
+// The STUB chunk's payload (docs/c4-explorer.md 2.7): a version (1), the
+// count, then per call by address the address as a delta from the one
+// before, the name's length and the name. 0 when there are none (or out
+// of memory), else an sb whose bytes are the payload.
+static int *stub_chunk () {
+	int *sb, i, j, a, nm, nl, prev;
+	// by address, the calls whose code stayed (insertion sort: few)
+	i = 1;
+	while (i < cl_nstub) {
+		a = cl_stub_at[i]; nm = cl_stub_nm[i]; nl = cl_stub_nl[i];
+		j = i;
+		while (j > 0 && cl_stub_at[j - 1] > a) {
+			cl_stub_at[j] = cl_stub_at[j - 1]; cl_stub_nm[j] = cl_stub_nm[j - 1]; cl_stub_nl[j] = cl_stub_nl[j - 1];
+			--j;
+		}
+		cl_stub_at[j] = a; cl_stub_nm[j] = nm; cl_stub_nl[j] = nl;
+		++i;
+	}
+	j = 0; i = 0;
+	while (i < cl_nstub) { if (cl_stub_at[i] >= 0) ++j; ++i; }
+	if (!j) return 0;
+	cl_oom = 0;
+	sb = sb_new();
+	sb_u(sb, 1);
+	sb_u(sb, j);
+	prev = 0; i = 0;
+	while (i < cl_nstub) {
+		if (cl_stub_at[i] >= 0) {
+			sb_u(sb, cl_stub_at[i] - prev);
+			prev = cl_stub_at[i];
+			sb_u(sb, cl_stub_nl[i]);
+			sb_mem(sb, (char *)cl_stub_nm[i], cl_stub_nl[i]);
+		}
+		++i;
+	}
+	if (cl_oom) { sb_free(sb); return 0; }
+	return sb;
+}
+
 static int stub_calls (int *master, int *c4rs, int count) {
 	int *mhdr, *code, *sym, *patch, *q, *w;
 	int  codelen, n, np, i, k, a, t, op, pc, kept, done;
@@ -1657,6 +1778,7 @@ static int stub_calls (int *master, int *c4rs, int count) {
 	mhdr = (int *)master[C4R_HEADER];
 	code = (int *)master[C4R_CODE];
 	codelen = mhdr[C4R_HDR_CODELEN];
+	cl_nstub = 0;
 	if (!codelen) return 0;
 	start = malloc(codelen + 1);
 	ins = malloc(codelen + 1);
@@ -1718,6 +1840,7 @@ static int stub_calls (int *master, int *c4rs, int count) {
 		}
 		if (k) {
 			if (cl_debug) printf("c4rlink: stub: the call at %d to %d left out\n", a - 1, t);
+			if (stub_note(master, a - 1, t)) { free(start); free(ins); free(pat); return 1; }
 			++done;
 		} else {
 			if (w != q) {
@@ -1737,7 +1860,7 @@ static int stub_calls (int *master, int *c4rs, int count) {
 
 static int c4r_write (int *c4r, char *file) {
 	int  fd, i, n, tmp, vfsput;
-	int *hdr, *p, *sym;
+	int *hdr, *p, *sym, *stub;
 	char version, wordbits, tmpc;
 
 	// Writing under the VM. There is no write() syscall on c4/c4m, which
@@ -1854,10 +1977,12 @@ static int c4r_write (int *c4r, char *file) {
 		++i;
 	}
 	// The extension trailer (docs/c4-explorer.md 2.1): 'X', the SVAR
-	// chunk's tag, length and payload padded to a word, the SMAP chunk's
-	// the same way (the last, as c4lc writes it), then a 0 tag. link_svar
-	// made the variables and link_srcmap the map, or there are none and
-	// nothing follows S.
+	// chunk's tag, length and payload padded to a word, the STUB chunk's
+	// (the calls stub_calls left out: only beside a map, so an image
+	// without one is the bytes it was), the SMAP chunk's the same way (the
+	// last, as c4lc writes it), then a 0 tag. link_svar made the variables
+	// and link_srcmap the map, or there are none and nothing follows S.
+	stub = c4r[C4R_SRCMAP] && cl_nstub ? stub_chunk() : 0;
 	if (c4r[C4R_SRCMAP] || c4r[C4R_SVARS]) {
 		writechecked(fd, "X\0\0\0\0\0\0\0", sizeof(int));
 		if (c4r[C4R_SVARS]) {
@@ -1866,6 +1991,14 @@ static int c4r_write (int *c4r, char *file) {
 			writechecked(fd, (char *)c4r[C4R_SVARS], n);
 			n = (sizeof(int) - n % sizeof(int)) % sizeof(int);
 			if (n) writechecked(fd, "\0\0\0\0\0\0\0\0", n);
+		}
+		if (stub) {
+			tmp = c4r__charword('S', 'T', 'U', 'B'); writechecked(fd, &tmp, sizeof(int));
+			n = stub[SB_LEN];                      writechecked(fd, &n, sizeof(int));
+			writechecked(fd, (char *)stub[SB_BYTES], n);
+			n = (sizeof(int) - n % sizeof(int)) % sizeof(int);
+			if (n) writechecked(fd, "\0\0\0\0\0\0\0\0", n);
+			sb_free(stub);
 		}
 		if (c4r[C4R_SRCMAP]) {
 			tmp = c4r__charword('S', 'M', 'A', 'P'); writechecked(fd, &tmp, sizeof(int));

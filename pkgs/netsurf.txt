@@ -1,7 +1,7 @@
 from: ports/netsurf
 package: netsurf
 arch: ix32
-files: *
+files: netsurf /usr/share/netsurf/*
 version: 3.11
 group: desktop
 summary: NetSurf, the web browser
@@ -11,4 +11,19 @@ description: NetSurf 3.11 as /bin/netsurf, in a window of its own on the
  /usr/share/netsurf. curl, zlib and TLS (BearSSL) are built into it, and
  the certificates it trusts are the system's.
 licence: GPL-2.0-only; its libraries MIT; curl under the curl licence; zlib under Zlib; BearSSL under MIT
+publish: yes
+depends: netsurf-fonts
+
+package: netsurf-fonts
+arch: all
+files: /usr/share/fonts/c4ix/*
+version: 2.1.5
+group: desktop
+summary: Liberation Sans, Serif and Mono, as NetSurf draws them
+description: The outlines of Liberation Sans, Serif and Mono 2.1.5, each
+ regular, bold, italic and bold italic, for Latin, Greek and Cyrillic text,
+ punctuation, arrows and symbols, in /usr/share/fonts/c4ix: what NetSurf
+ draws a page's text in (its internal bitmap font where they have no
+ character). Its README has the fonts' copyright and licence.
+licence: OFL-1.1
 publish: yes

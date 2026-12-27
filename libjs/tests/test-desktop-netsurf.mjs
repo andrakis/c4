@@ -26,7 +26,9 @@
 //
 // NS_BUILD: a folder with c4ix-netsurf.c4r built from this tree (as
 // ~/gate/natwin/n7/n7build.sh makes it), put on the disk over the images'
-// own; without it the images' is used. MB (default 160), DBASE.
+// own; without it the images' is used. NS_DESKTOP: a folder with this
+// tree's c4ix-desktop.c4r, libc4ix.c4s and libgui.c4s (n2build.sh), the
+// same. MB (default 160), DBASE.
 //
 //   node libjs/tests/test-desktop-netsurf.mjs
 
@@ -79,6 +81,16 @@ if (BUILD) {
   const lines = new TextDecoder().decode(files.get('c4ix.sizes')).split('\n');
   const k = lines.findIndex(l => l.endsWith(' c4ix-netsurf.c4r'));
   if (k >= 0) lines[k] = `${files.get('c4ix-netsurf.c4r').length} c4ix-netsurf.c4r`;
+  files.put('c4ix.sizes', new TextEncoder().encode(lines.join('\n')));
+}
+if (process.env.NS_DESKTOP) {
+  const D = process.env.NS_DESKTOP;
+  const lines = new TextDecoder().decode(files.get('c4ix.sizes')).split('\n');
+  for (const [n, f] of [['c4ix-desktop.c4r', 'c4ix-desktop.c4r'], ['c4ix-libc4ix.c4s', 'libc4ix.c4s'], ['c4ix-libgui.c4s', 'libgui.c4s']]) {
+    files.put(n, new Uint8Array(readFileSync(join(D, f))));
+    const k = lines.findIndex(l => l.endsWith(' ' + n));
+    if (k >= 0) lines[k] = `${files.get(n).length} ${n}`;
+  }
   files.put('c4ix.sizes', new TextEncoder().encode(lines.join('\n')));
 }
 // the pages: A, a red block and a blue link to B; B, yellow for 400 rows, then green
@@ -456,6 +468,23 @@ type('ps > /tmp/ps.txt\n');
 settle(60);
 type('grep -q netsurf /tmp/ps.txt || echo NS-GONE-2\n');
 check(until(() => has('NS-GONE-2'), 900), 'and no task is left', screenText());
+
+// ---- Files: a web page opens in NetSurf (N9) ----
+click(20, SH - TASK_H + 12);
+until(() => has('Exit Desktop'), 300);
+clickText('Files');
+check(until(() => has(/^Files - \/$/), 900), 'Files opens', screenText());
+const dbl = s => { const t = textOf(s).pop(); if (t) { click(t.x + 5, t.y + 5); click(t.x + 5, t.y + 5); } return !!t; };
+until(() => has('tmp'), 300);
+dbl('tmp');
+check(until(() => has(/^Files - \/tmp$/) && has('nstest-a.html'), 900), 'its /tmp lists the page', screenText());
+check(has('Web Page'), 'as a Web Page', screenText());
+dbl('nstest-a.html');
+check(until(() => has(/^Page A - NetSurf$/) && has(/^Navigate$/), 6000), 'a double click on it: NetSurf shows it, in its own window', screenText());
+key('q', 2);
+check(until(() => !has(/^Page A - NetSurf$/), 3000), 'Ctrl+Q', screenText());
+settle(30);
+
 check(!bad(), 'nothing killed or faulted', badLines());
 check(!has(/netsurf_lwc_iterator/), 'and nothing of the core\'s left over when it ended (its leak warnings)', screenText());
 

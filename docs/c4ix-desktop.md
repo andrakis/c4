@@ -146,8 +146,9 @@ tabs); a message box; resizable windows (drag the bottom-right corner).
 
 - **Explorer**: a folder tree next to a file list (Name, Size, Type), a
   menu bar, an address box with Up, a status bar. Double-click opens a
-  folder, runs a program in a new Terminal, or opens anything else
-  in Text Editor. New Folder, Delete (confirmed), Rename. Several items
+  folder, runs a program in a new Terminal, opens a web page (.html, .htm)
+  in NetSurf where it is installed (its source: Open in IDE), or opens
+  anything else in Text Editor. New Folder, Delete (confirmed), Rename. Several items
   can be selected: Ctrl-click adds or removes one, Shift-click or
   Shift with the arrows takes a range, Ctrl+A takes them all. Delete
   takes everything selected, a folder with all that is in it. (A click

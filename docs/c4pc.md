@@ -38,7 +38,7 @@ run there unchanged. It is in `src/c4pc/`.
 | done | the 64-bit system (docs/c4pc-64.md): the engine at either word size from one source (`C4PC_W64`: c4pc-host64w, c4pcw64.elf), and C4IX compiled 64-bit -- kernel, libraries, programs, desktop, compilers -- on a disk of its own (disk64.sh); three ISO entries beside the 32-bit ones; the MMU at 64 bits (512 eight-byte entries a table). The games stay on the 32-bit system |
 | *measured* | test-c4ix's session and 18 test programs byte for byte native c4m's (`c4pc-host64w --c4m`), c4mp's SMP transcripts on 4 CPUs; c4pcw64.elf in QEMU byte and cycle for cycle c4pc-host64w; the 64-bit desktop, a CD, ext2, 4 CPUs; from the ISO under KVM, the desktop (on 1 and 4 processors) and the text entry; `cc` and `c4cc` compile and run a program inside |
 | done | SATA disks (pc/ahci.c): an AHCI controller's ATA disks by DMA, beside the IDE ones -- the default controller of QEMU's q35 and of new VirtualBox and VMware VMs; test-c4pc-ahci installs onto one and boots it on q35 |
-| not yet | General MIDI (no synth: games play the AdLib), an NVMe or virtio disk, a SATA CD drive, persist's store on a SATA disk |
+| not yet | General MIDI (no synth: games play the AdLib), an NVMe disk, a SATA CD drive, persist's store on a SATA disk |
 
 ## One engine, two front ends
 

@@ -59,6 +59,9 @@ are the plan.
 | 26 NETDEF | NAT network A0's byte 0 (255 a new one, or the one named) called the string at A2, A1/A0's byte 1, its way out on (A0's byte 2: 1) or host-only; its index, -1 bad, -2 full, -3 overlapping; `vm network add`, `set` | VM 0 |
 | 27 NETDEL | network A0 (2-7, with no machine on it); `vm network del` | VM 0 |
 | 28 NETINFO | a line for every network and every port (their counts) into A0, A1 bytes; `vm network`, Networks | VM 0 |
+| 49 HOME | machine A0's home drive, B: (made, not started): a tar of A2 bytes at A1 (0: empty), a drive of files the guest writes; vm up gives a C4DOS machine /vm/NAME/home.tar | VM 0 |
+| 50 HOMEGET | machine A0's home drive as a tar into A1, A2 bytes there: its size (A2 0: the size alone), -2 more than A2 | VM 0 |
+| 51 HOMEGEN | how many times machine A0's home files changed since HOME: `vm home` writes home.tar when it moves; -1 no home | VM 0 |
 
 - **Every processor**: under `--hv` c4pc starts all the PC's processors.
   VM 0's CPUs have the first (`--cpus N`; 2 of 4 or more when it does
@@ -361,6 +364,23 @@ default; lan; none; or one of `vm network`'s), as `vm net` would:
 | c4ix-text | C4IX at its text console | c4ix32.c4r, c4ix.tar | 128 MB |
 | c4ke | C4KE, at c4sh | c4ke32.c4r, c4ix.tar | 128 MB |
 | c4dos | C4DOS: grin, and the games in \GAMES | c4dos32.c4r, c4dos.tar | 256 MB |
+
+**C4DOS's home drive, B:** (2026-12-27). C4DOS's disk says `DRIVES.SYS
+HOME=B:`; the page keeps B: in the browser, and a hypervisor guest had A:
+(its archive) and the CD alone, so DOS said `HOME=B: cannot be written` and
+put what it saved on its RAM disk, gone at its next start. vm up gives a
+C4DOS machine `/vm/NAME/home.tar` as B: (HOME: none there yet, an empty
+one; vm.cfg's `home FILE` another file, `home none` none), and starts `vm
+home NAME` beside it, which writes the file again two seconds after its
+files change (HOMEGEN, HOMEGET), as the machine halts, and as VM 0 shuts
+down (which waits for it). The file is written whole as home.tar.new and
+renamed over the old, so a power cut leaves one or the other. vm up takes
+the files once more before it makes a halted machine again. Its memory is
+what the guest writes (64 MB at most), held by c4pc while the machine is
+made. An older c4pc knows no HOME: vm says so, and DOS has no B: there.
+`make test-c4pc-doshome` (QEMU/KVM) boots a C4DOS whose AUTOEXEC types
+B:SEEN.TXT and then writes it: nothing the first time, boot-mark the
+second, and home.tar on VM 0's disk read back holding it.
 
 On the 64-bit hypervisor (c4pcw64.elf), the same systems of 64-bit
 words:

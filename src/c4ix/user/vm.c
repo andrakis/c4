@@ -189,7 +189,8 @@ enum { C_NAME = 1, C_MB = 2, C_ARGS = 3, C_NEW = 4, C_START = 5, C_STOP = 6, C_A
        C_FORWARD = 23, C_NETMODE = 24, C_BOOTMAP = 25, C_NETDEF = 26, C_NETDEL = 27, C_NETINFO = 28,
        C_HOSTSYS = 29, C_RENAME = 31, C_INPUT = 33, C_VIEWREQ = 35, C_BOOTDEV = 36, C_OR1KMAP = 37,
        C_SPARSE = 39, C_ALLOC_ASK = 40, C_ALLOC_DONE = 41, C_SPHELD = 42, C_SPRESET = 43, C_SPGEN = 44,
-       C_TRIMON = 45, C_PUNCH_ASK = 46, C_PUNCH_DONE = 47, C_SETUP = 48 };   // (38: C_SCREEN, hvweb's; 45-47 plan-trim)
+       C_TRIMON = 45, C_PUNCH_ASK = 46, C_PUNCH_DONE = 47, C_SETUP = 48,
+       C_HOME = 49, C_HOMEGET = 50, C_HOMEGEN = 51 };   // (38: C_SCREEN, hvweb's; 45-47 plan-trim)
 enum { NET_NONE = 255 };
 enum { S_RUN = 2, S_PAUSE = 4 };
 enum { DISK_COUNT = 0x188, N_SYS = 5, N_IMG = 11, LOGW = 32768 };
@@ -674,6 +675,113 @@ static int helper_spawn(int id, char *name, char *image) {
     if ((fd = uopen(pf, O_WR + O_CREATE + O_TRUNCATE)) >= 0) { write(fd, b, ustrlen(b)); write(fd, "\n", 1); uclose(fd); }
     return k;
 }
+// ---- a C4DOS machine's home drive, B: (2026-12-27). C4DOS's disk says
+// DRIVES.SYS HOME=B: (the page's B: is the browser's store); a hypervisor
+// guest had none, and DOS said so. vm up gives it /vm/NAME/home.tar (its
+// vm.cfg's "home FILE", or "home none" for none) as a drive the guest
+// writes (C_HOME); `vm home NAME`, started with it, writes the file again
+// whenever its files changed (C_HOMEGEN, C_HOMEGET): two seconds after,
+// when the machine halts, and when VM 0 shuts down. vm up takes them once
+// more before a halted machine is made again ----
+// the home file for the vm.cfg read into CFG, into OUT (128): 1, or 0 none
+// (not C4DOS, or "home none")
+static int home_path(char *name, char *out) {
+    char sys[24];
+    if (!cfg_get("system", sys, 24) || ustrcmp(sys, "c4dos")) return 0;
+    if (cfg_get("home", out, 128)) return ustrcmp(out, "none") && out[0] == '/';
+    upathjoin(out, 128, "/vm", name);
+    upathjoin(out, 128, out, "home.tar");
+    return 1;
+}
+// machine ID's home files into PATH (PATH.new first, then renamed over it,
+// so that a power cut leaves the old one or the new, never half): 0, or 1
+static char *home_buf;
+static int home_cap;
+static int home_save(int id, char *path) {
+    char tmp[140];
+    int n, fd, k;
+    if ((n = hv(C_HOMEGET, id, 0, 0, 0)) < 0) return 1;
+    if (n > home_cap) {
+        if (!(home_buf = (char *)ualloc(n + 65536))) { home_cap = 0; ufprintf(STDERR, "vm: no memory for a home drive of %d KB\n", n / 1024); return 1; }
+        home_cap = n + 65536;
+    }
+    if ((n = hv(C_HOMEGET, id, (int)home_buf, home_cap, 0)) < 0) return 1;
+    ustrcpy(tmp, path); ustrcat(tmp, ".new");
+    if ((fd = uopen(tmp, O_WR + O_CREATE + O_TRUNCATE)) < 0) { ufprintf(STDERR, "vm: cannot write %s\n", tmp); return 1; }
+    k = write(fd, home_buf, n);
+    uclose(fd);
+    if (k != n || urename(tmp, path) < 0) { uunlink(tmp); ufprintf(STDERR, "vm: %s not written\n", path); return 1; }
+    ksys(SYS_SYNC, 0, 0, 0);
+    return 0;
+}
+// /vm/NAME/home.pid: its home helper's process
+static void home_pidfile(char *name, char *out) {
+    upathjoin(out, 128, "/vm", name);
+    upathjoin(out, 128, out, "home.pid");
+}
+// NAME's home helper stopped, if it runs (its command line "... home NAME")
+static void home_stop(char *name) {
+    char pf[128], b[16], want[64], *p;
+    int k, pid;
+    home_pidfile(name, pf);
+    if ((k = uslurp(pf, b, 15)) > 0) {
+        b[k] = 0;
+        if ((pid = uatoi(b)) > 1 && ksys(SYS_TASKARGS, pid, (int)hp_line, sizeof hp_line) >= 0) {
+            ustrcpy(want, " home "); ustrcat(want, name);
+            k = ustrlen(want);
+            p = hp_line;
+            while (*p) { if (!ustrncmp(p, want, k) && (!p[k] || p[k] == ' ')) { ukill(pid, 9); umsleep(100); break; } ++p; }
+        }
+    }
+    uunlink(pf);
+}
+// machine ID (NAME) given its home drive, from PATH (none there yet: empty)
+static int home_give(int id, char *name, char *path) {
+    char *t;
+    int n, k;
+    n = 0; t = 0;
+    if (file_size(path) > 0 && !(t = read_whole(path, &n))) return 1;
+    // -1 for a machine just made is an older c4pc's, which knows no C_HOME
+    k = hv(C_HOME, id, (int)t, n, 0);
+    if (k == 0 - 1) { uprintf("vm: %s: this hypervisor keeps no home drive (an older c4pc): DOS has no B:\n", name); return 0; }
+    if (k < 0) { ufprintf(STDERR, "vm: %s: its home drive %s was not given (%d)\n", name, path, k); return 1; }
+    uprintf("vm: %s: its home drive B: is %s (%d KB)\n", name, path, n / 1024);
+    return 0;
+}
+static int home_spawn(char *name) {
+    char pf[128], b[16], *av[4];
+    int k, fd;
+    av[0] = "vm"; av[1] = "home"; av[2] = name; av[3] = 0;
+    if ((k = spawn("/bin/vm", 3, av)) < 0) { ufprintf(STDERR, "vm: %s: no helper for its home drive: what DOS writes to B: is not kept\n", name); return 0 - 1; }
+    home_pidfile(name, pf);
+    uitoa(k, b);
+    if ((fd = uopen(pf, O_WR + O_CREATE + O_TRUNCATE)) >= 0) { write(fd, b, ustrlen(b)); write(fd, "\n", 1); uclose(fd); }
+    return k;
+}
+// vm home NAME: the helper. Its machine's home written whenever it changed,
+// while the machine has it and is NAME's; once more as it halts, or as VM 0
+// shuts down (which waits for this: SYS_HALTHOLD)
+static int home_helper(char *name) {
+    char path[128];
+    int id, gen, saved, st, down, k;
+    upathjoin(path_buf, 256, "/vm", name);
+    upathjoin(path_buf, 256, path_buf, "vm.cfg");
+    if ((k = uslurp(path_buf, cfg, sizeof cfg - 1)) <= 0) return 1;
+    cfg[k] = 0;
+    if (!home_path(name, path) || (id = find(name)) <= 0) return 1;
+    ksys(SYS_HALTHOLD, 1, 0, 0);
+    saved = 0; down = 0;
+    while (1) {
+        if (find(name) != id || (gen = hv(C_HOMEGEN, id, 0, 0, 0)) < 0) break;   // taken out: vm up took its files first
+        if (gen != saved && !home_save(id, path)) saved = gen;
+        st = hv(C_STATE, id, 0, 0, 0);
+        if (!down && ksys(SYS_HALTHOLD, 0, 0, 0) == 1) down = 1;
+        if ((down || (st != S_RUN && st != S_PAUSE)) && gen == saved) break;
+        umsleep(down ? 200 : 2000);
+    }
+    return 0;
+}
+
 // vm info NAME's line for a sparse disk's helper (a sparse.pid, or a disk
 // with holes): running, and in a session of its own, or none
 static void helper_info(int id, char *name, int sparse) {
@@ -1167,7 +1275,7 @@ static void fwd_kept(int id, char *name) {
 
 static int up(char *name) {
     char kernel[128], boot[128], mb[16], disk[128], cd[128], v[16], *img, *tar, *av[3];
-    int ilen, tlen, id, k, n, sectors, *t, mmu, cpus, *bt, bn, bsec, st, hostk, hostb;
+    int ilen, tlen, id, k, n, sectors, *t, mmu, cpus, *bt, bn, bsec, st, hostk, hostb, hk;
     upathjoin(path_buf, 256, "/vm", name);
     upathjoin(path_buf, 256, path_buf, "vm.cfg");
     if ((k = uslurp(path_buf, cfg, sizeof cfg - 1)) <= 0) { ufprintf(STDERR, "vm: no %s\n", path_buf); return 1; }
@@ -1179,6 +1287,9 @@ static int up(char *name) {
         if (st == S_RUN || st == S_PAUSE) { ufprintf(STDERR, "vm: %s is %s (vm stop %s, then vm up)\n", name, st == S_RUN ? "running" : "paused", name); return 1; }
         if (!cfg_get("disk", disk, 128)) disk[0] = 0;
         if (sp_stop(id, name, disk)) { ufprintf(STDERR, "vm: %s: what it wrote is not all on VM 0's disk yet: try again\n", name); return 1; }
+        // its home drive's files kept first (its helper may have stopped already)
+        home_stop(name);
+        if (home_path(name, cd) && hv(C_HOMEGEN, id, 0, 0, 0) >= 0 && home_save(id, cd)) { ufprintf(STDERR, "vm: %s: its home drive could not be written to %s: not made again\n", name, cd); return 1; }
         if (hv(C_DELETE, id, 0, 0, 0) < 0) { ufprintf(STDERR, "vm: %s could not be taken out of the hypervisor\n", name); return 1; }
         uprintf("vm: %s made again from its files\n", name);
     }
@@ -1262,9 +1373,13 @@ static int up(char *name) {
             hv(C_NETMODE, id | (NET_NONE << 8), 0, 0, 0);
         } else if (k < 0) uprintf("vm: %s: net %s not taken (no card of the PC's?): inside, behind the router\n", name, cd);
     }
+    // a C4DOS machine's home drive, B: (home_path: /vm/NAME/home.tar)
+    hk = home_path(name, cd);
+    if (hk && home_give(id, name, cd)) { hv(C_DELETE, id, 0, 0, 0); return 1; }
     if (hv(C_START, id, 0, 0, 0) < 0) { ufprintf(STDERR, "vm: %s did not start: not memory enough for its %s MB (vm log says)\n", name, mb); hv(C_DELETE, id, 0, 0, 0); return 1; }
     uprintf("vm %d: %s up, %s MB%s%s\n", id, name, mb, cfg_get("disk", disk, 128) ? ", hd0 " : "", cfg_get("disk", disk, 128) ? disk : "");
     fwd_kept(id, name);
+    if (hk && hv(C_HOMEGEN, id, 0, 0, 0) >= 0) { home_stop(name); home_spawn(name); }
     return 0;
 }
 
@@ -2711,6 +2826,7 @@ int main(int argc, char **argv) {
     if (argc > 1 && !ustrcmp(argv[1], "mkdisk")) return argc == 4 || (argc == 5 && !ustrcmp(argv[4], "--sparse")) ? mkdisk_cmd(argv[2], uatoi(argv[3]), argc == 5) : usage();
     if (argc == 2 && !ustrcmp(argv[1], "pcdisk")) return pcdisk();
     if (argc == 5 && !ustrcmp(argv[1], "sparse")) return sparse_helper(uatoi(argv[2]), argv[3], argv[4]);
+    if (argc == 3 && !ustrcmp(argv[1], "home")) return home_helper(argv[2]);
     // vmd: vm autostart, at the control machine's boot (GRUB's hypervisor entry: -e vmd)
     k = ustrlen(argv[0]);
     if (k >= 3 && !ustrcmp(argv[0] + k - 3, "vmd")) return there() ? autostart() : 0;

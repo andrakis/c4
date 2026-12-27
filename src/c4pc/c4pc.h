@@ -403,6 +403,7 @@ smap *smap_new(void);
 void *smap_get(smap *m, const char *k);
 void smap_set(smap *m, const char *k, void *v);   /* v replaces; the old one is the caller's */
 void *smap_del(smap *m, const char *k);           /* the old value, or 0 */
+int smap_next(smap *m, u32 *i, const char **k, void **v);   /* from *I on (0 first): 1 a key, 0 no more */
 
 /* u32 -> pointer */
 typedef struct imap imap;

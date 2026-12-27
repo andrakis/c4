@@ -1145,6 +1145,8 @@ static void draw_taskbar() {
 
 // over the windows: the taskbar, and the Go menu while it is open
 static void front() {
+    // a window on the whole screen (an app window's WA_FULL) has it all
+    if (wk_fullscreen_top()) { draw_alttab(); return; }
     if (wk_in_damage(0, wk.sh - TASK_H, wk.sw, TASK_H)) draw_taskbar();
     if (go_depth) draw_start();
     if (vol_open) draw_volume();
@@ -1158,6 +1160,7 @@ static int popup() { return go_depth || vol_open; }
 static int mouse_front(int ev, int x, int y, int b) {
     int k, bw, ty, n, id;
     struct win *w;
+    if (wk_fullscreen_top() && !go_depth && !vol_open) return 0;
     ty = wk.sh - TASK_H;
     if (vol_open) {
         if (ev == E_MOVE) {
@@ -1450,6 +1453,7 @@ int main(int argc, char **argv) {
         if (!second_draw && now_ms() - start_ms >= 500) { second_draw = 1; wk_redraw_all(); }
         // the windows closed meanwhile freed; the terminals' pipes read; the timers due
         wk_tick();
+        app_tick();
         term_lock_tick();
         // the CPU meter, every other MACHINE second, and a redraw only when
         // it moved: machine time is what its numbers count (cpustat's ms)

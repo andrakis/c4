@@ -2213,3 +2213,90 @@ old readdir, which leaves a longer name out.
       path): Files lists and enters them, renames the file, the Text Editor
       opens it; the IDE opens it from its file box by the whole path, its
       pane shows the folders, and the box lists the folder.
+
+## Part thirty-five: app windows, a program's own (plan-native-windows N2, 2026-12-27)
+
+A separate program had one way to a window: window.h's canvas, escape
+sequences on its stdout to the Terminal that ran it or a bare window of its
+own (part three). Its pixels already went by address, never through the
+pipe, but each frame cost the desktop a whole pass and the program a copy,
+and it had no wheel, focus, close or pointer of its own. App windows are a
+program's own windows, as many as it opens, drawn from its own memory.
+
+- **The connection** (`include/wkapp.h`, `wkapp.c`; libc4ix has them).
+  - `wkapp_open()` writes `ESC _ G A pid,in,out ESC \` on the program's
+    stdout, which is a desktop pipe: a Terminal's, or a window of its own.
+    `in` and `out` are two descriptors it holds open on /dev/null.
+  - The desktop (term.c's apc, then `appwin.c`'s `app_adopt`) makes two
+    pipes and gives them to it as those descriptors (SYS_FDGIVE). It does
+    so only for the window's own program or a task under it: a program at
+    the far end of an ssh asks with a number that is not one of ours.
+  - It welcomes it (WE_WELCOME: the version, whether the display has
+    BLIT32, the screen's size).
+  - A window of a program's own that showed nothing yet (Go, Files) closes.
+    Its pipes are kept and drained, and the app windows take its place.
+  - Over ssh or on the console nobody answers, and `wkapp_open()` says 0.
+- **Records**, both ways: 4-byte little-endian words (length, kind,
+  numbers), then text with its 0. They are the same bytes from a 32-bit
+  program on the 64-bit desktop (compat32) as from a 64-bit one. An
+  address is two words.
+  - The program's (WA_*): open, close, title, events, surface, present,
+    menu, item, item state, pop-up, pointer, lock, full screen, size,
+    raise, copy, paste.
+  - The desktop's (WE_*): welcome, size, mouse, wheel, key, focus, close
+    asked, read, menu, relative motion, paste, gone.
+- **Surfaces.**
+  - WA_SURFACE names memory of the program's: W x H pixels, 8-bit with a
+    palette in its own words, or 32-bit 0x00RRGGBB.
+  - The desktop borrows it once (SYS_MAPFROM, through `app_lend`, the one
+    place that will change for per-process spaces).
+  - WA_PRESENT names a surface and the rectangles of it that changed (all,
+    with none named), as it is (WP_ASIS) or scaled to the window
+    (WP_SCALED, a game's frame).
+  - The next redraw draws just those: GUI_BLIT32 or GUI_BLIT8 of the part
+    inside the damage, which is all the display reads.
+  - Once that frame has been shown the program hears WE_READ, and may draw
+    there again.
+  - A window moved off it, a menu closed over it, is drawn from the same
+    memory with no word to the program.
+  - A surface it could not lend (an address not its own, or misaligned)
+    shows black, and is read at once.
+- **Events** a program asks for (WA_EVENTS): moves, buttons, keys, keys let
+  go (WM_DEFAULT, as window.h's), the wheel, focus, double clicks, and its
+  close box. Without WM_CLOSE the close box ends the program (SIGTERM).
+  Sizes come once a window has held still at one (100 ms), as a canvas's
+  do.
+- **Menus** of up to 8 menus of 64 items. An item may be checked
+  (WK_CHECKED), greyed (WK_GREY, the kit's new first byte: drawn grey,
+  never picked) or have a shortcut after a tab, drawn at the drop-down's
+  right. Its state can change alone (WA_ITEMSET). A pop-up menu can open
+  at a point; its pick comes back as menu 200.
+- **Full screen** (WA_FULL; the kit's `wk_fullscreen`): the window covers
+  the screen with no frame, title or menu bar, and the taskbar is not
+  drawn while it has the focus. It goes back where it was.
+- **The mouse locked** (WA_LOCK) as a canvas's (part twenty-nine): the
+  motion comes as WE_REL, the buttons at the place kept.
+- **Tests:**
+  - test-desktop-appwin.mjs (node, the 32-bit desktop) drives
+    src/c4ix/examples/appdemo.c, which says what it hears on its Terminal,
+    numbered. It checks:
+    - its window, menus and 320x200 surface (BLIT32);
+    - one rectangle presented draws only that rectangle;
+    - a menu closed over the window draws it again with no word to the
+      program;
+    - picks, and a greyed item that cannot be picked;
+    - a click, a double click, the wheel, and a pop-up;
+    - the pointer it asked for;
+    - an 8-bit surface scaled;
+    - a refused surface, black;
+    - the clipboard both ways;
+    - a second window;
+    - a resize, told once it holds still;
+    - full screen and back, the taskbar hidden then shown;
+    - focus;
+    - the close box asked of it;
+    - Ctrl-C ending it and its windows;
+    - nothing killed or faulted.
+  - test-c4ix-appwin.sh (test-c4pc's) runs appdemo on the 64-bit desktop,
+    built 64-bit and built 32-bit (compat32), and finds its surface on the
+    display pixel for pixel.

@@ -33,7 +33,7 @@ enum { TASK_H = 30, SIGINT = 2, SIGTERM = 15 };
 // window kinds (the kit's icons have the same numbers)
 enum { K_TERM = 1, K_ABOUT = 2, K_FILES = 3, K_TASKS = 4, K_NOTE = 5, K_CALC = 6,
        K_MSG = 7, K_INPUT = 8, K_EDIT = 9, K_SETTINGS = 10, K_CLOCK = 11, K_VMS = 13, K_NETS = 14,
-       K_INST = 15, N_KINDS = 16 };
+       K_INST = 15, K_APP = 16, N_KINDS = 17 };
 // __c4_info's bit for c4pc's hypervisor (Machines; docs/c4pc-hypervisor.md)
 enum { C4I_HV_BIT = 0x400000 };       // the hypervisor's control C4IX (a guest's is 0x800000: c4pc's C4I_HVG)
 
@@ -138,6 +138,24 @@ int  installer_ask_close(struct win *w);
 void installer_close(struct win *w);
 
 int  note_open(char *path);       // the kit's Notepad, as the Text Editor
+
+// ---- appwin.c: app windows, a program's own (include/wkapp.h) ----
+int  app_adopt(int pid, int fin, int fout, int aux_in, int aux_out, int child);   // term.c's op A
+void app_tick();                  // each pass (shell.c): the connections' records
+void app_draw(struct win *w, int ox, int oy, int cw, int ch, int focused);
+void app_mouse(struct win *w, int ev, int x, int y, int cw, int ch);
+void app_key(struct win *w, int code, int ch, int mods);
+void app_keyup(struct win *w, int code, int ch, int mods);
+void app_command(struct win *w, int menu, int item);
+void app_drawn(struct win *w);
+void app_close(struct win *w);
+int  app_ask(struct win *w);
+int  app_pointer(struct win *w, int x, int y, int cw, int ch);
+int  app_lock_ok(struct win *w);  // the mouse may be locked to it (term.c's lock)
+void app_lock_take(struct win *w);
+int  app_locked();                // the window it is locked to, or 0
+void app_unlock(struct win *w);
+void app_lock_ev(struct win *w, int type, int dx, int dy, int button);
 
 int  edit_pointer(struct win *w, int x, int y, int cw, int ch);   // PTR_* for the pointer there
 int  edit_open(char *path);

@@ -4201,7 +4201,7 @@ C4IX_UHDRS := $(wildcard $(SRCS)/c4ix/include/*.h)
 # the desktop as this tree has it (its Install C4IX), built as
 # build-images.sh builds it: its modules and the window kit's, libc's fp.c,
 # against the images' libgui and libarc and this tree's libc4ix
-C4PC_DESK_MODS := shell tools host term files taskmgr apps edit hl explore wall machines netmgr installer draw ui wmcore dialog look95 look31 textgrid savers calc notepad clock
+C4PC_DESK_MODS := shell tools host term files taskmgr apps edit hl explore wall machines netmgr installer appwin draw ui wmcore dialog look95 look31 textgrid savers calc notepad clock
 .c4pc/bin/c4ix-desktop.c4r: $(wildcard $(SRCS)/c4ix/user/desktop/*.c $(SRCS)/c4ix/user/desktop/*.h $(SRCS)/winkit/*.c $(SRCS)/winkit/*.h) $(C4IX_UHDRS) .c4pc/cc32.id .c4pc/lib/libc4ix.c4s $(C4PC_IMAGES_DEP) .c4pc/images.from
 	mkdir -p .c4pc/bin .c4pc/desk
 	for m in $(C4PC_DESK_MODS); do src=$(SRCS)/c4ix/user/desktop/$$m.c; [ -f $$src ] || src=$(SRCS)/winkit/$$m.c; \
@@ -4212,10 +4212,10 @@ C4PC_DESK_MODS := shell tools host term files taskmgr apps edit hl explore wall 
 # call is there (ustrncmp, upathjoin, uslurp ...) -- built as build-images.sh
 # builds the shared one, and on the boot disk over the images' own: a
 # program finds it at run time as /lib/libc4ix.c4s
-.c4pc/lib/libc4ix.c4s: $(SRCS)/c4ix/lib/libc4ix.c $(C4IX_UHDRS) .c4pc/cc32.id $(SRCS)/c4ix/include/window.c $(SRCS)/c4ix/include/cpustat.c
+.c4pc/lib/libc4ix.c4s: $(SRCS)/c4ix/lib/libc4ix.c $(C4IX_UHDRS) .c4pc/cc32.id $(SRCS)/c4ix/include/window.c $(SRCS)/c4ix/include/wkapp.c $(SRCS)/c4ix/include/cpustat.c
 	mkdir -p .c4pc/lib
-	for m in lib/libc4ix include/window include/cpustat; do ./c4sc-host32 -c 400000 compile -O -fpic -c -D C4IX_SHARED -I $(SRCS)/c4ix/include $(SRCS)/c4ix/$$m.c .c4pc/lib/s_$${m#*/}.c4o > /dev/null || exit 1; done
-	./c4rlink32 -r .c4pc/lib/s_libc4ix.c4o .c4pc/lib/s_window.c4o .c4pc/lib/s_cpustat.c4o -o $@ > /dev/null
+	for m in lib/libc4ix include/window include/wkapp include/cpustat; do ./c4sc-host32 -c 400000 compile -O -fpic -c -D C4IX_SHARED -I $(SRCS)/c4ix/include $(SRCS)/c4ix/$$m.c .c4pc/lib/s_$${m#*/}.c4o > /dev/null || exit 1; done
+	./c4rlink32 -r .c4pc/lib/s_libc4ix.c4o .c4pc/lib/s_window.c4o .c4pc/lib/s_wkapp.c4o .c4pc/lib/s_cpustat.c4o -o $@ > /dev/null
 # libc as this tree has it -- its sockets (N5) are in no other tree's
 # images -- built as build-images.sh builds the shared one, and on the boot
 # disk over the images' own: what is linked against either finds its
@@ -4855,6 +4855,15 @@ PHONY += test-c4ix-cmdsub
 test-c4ix-lent: c4pc-host c4pc-host64w c4sc-host32 c4sc-host c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_TESTS)/test-c4ix-lent.sh
 PHONY += test-c4ix-lent
+# app windows (plan-native-windows N2): the 32-bit desktop's, in node
+# (test-desktop-appwin.mjs), and the 64-bit desktop's with a 64-bit and a
+# 32-bit program (test-c4ix-appwin.sh, which test-c4pc runs too)
+test-desktop-appwin: c4bb-images c4sc-host32 c4rlink32
+	node libjs/tests/test-desktop-appwin.mjs < /dev/null
+PHONY += test-desktop-appwin
+test-c4ix-appwin: c4pc-host64w c4sc-host32 c4sc-host c4rlink32 c4rlink c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_TESTS)/test-c4ix-appwin.sh
+PHONY += test-c4ix-appwin
 # GUI_BLIT32 from a program's memory, at 32 and 64 bits and through compat32
 # (test-c4ix-blit32.sh, which test-c4pc runs too; plan-native-windows N1)
 test-c4ix-blit32: c4pc-host c4pc-host64w c4sc-host32 c4sc-host c4bb-images .c4pc/disk64.tar
@@ -5435,7 +5444,7 @@ $(C4IX_ARC_PROGS): c4ix-%.c4r: $(LC64_BIN) $(C4RLINK) $(C4LC_LISP) libarc.c4l li
 # The desktop is several modules (docs/c4ix-desktop.md): each is compiled
 # on its own, then all are linked with libc4ix, like the kernel. WINKIT's
 # are the window kit's (src/winkit), which grin shares.
-C4IX_DESKTOP := shell tools host term files taskmgr apps edit hl explore wall machines netmgr installer
+C4IX_DESKTOP := shell tools host term files taskmgr apps edit hl explore wall machines netmgr installer appwin
 WINKIT := draw ui wmcore dialog look95 look31 textgrid savers calc notepad clock
 C4IX_DESKTOP_SRC := $(C4IX_DESKTOP:%=$(C4IX_SRC)/user/desktop/%.c) $(C4IX_SRC)/user/desktop/*.h libjs/guest/gui.h \
                     $(WINKIT:%=src/winkit/%.c) $(wildcard src/winkit/*.h) $(C4IX_SRC)/include/cpustat.h $(C4IX_SRC)/include/c4ix_accel.h $(C4IX_SRC)/libc/fp.c

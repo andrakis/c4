@@ -30,6 +30,7 @@
 #include "../c4pc.h"
 #include "../clib.h"
 #include "../font.h"
+#include "cp437.h"
 
 static inline void outb(u32 p, u8 v) { __asm__ volatile("outb %0,%w1" : : "a"(v), "Nd"(p)); }
 static inline u8 inb(u32 p) { u8 v; __asm__ volatile("inb %w1,%0" : "=a"(v) : "Nd"(p)); return v; }
@@ -566,21 +567,7 @@ static void con_row(const u16 *cells, int r, int cur) {
     u32 *cell = strip + c * tw;
     for (int y = 0; y < th; y++) for (int x = 0; x < tw; x++) cell[y * W + x] = bg;
     if ((v & 255) == 0xff) for (int x = 0; x < tw; x++) cell[(th - 1 - th / 12) * W + x] = fg;   /* vterm.h's VT_UL: a blank underlined */
-    const glyph *gl = (v & 255) > 32 && (v & 255) != 0xff ? font_glyph(0, tsize16, v & 255) : 0;
-    if (gl) for (int j = 0; j < gl->h; j++) {
-      int y = tbase + gl->y0 + j;
-      if (y < 0 || y >= th) continue;
-      for (int i = 0; i < gl->w; i++) {
-        int x = gl->x0 + i, a = gl->a[j * gl->w + i];
-        if (x < 0 || x >= tw || !a) continue;
-        u32 o = 0;
-        for (int sh8 = 0; sh8 < 24; sh8 += 8) {
-          u32 f = (fg >> sh8) & 255, b = (bg >> sh8) & 255;
-          o |= ((b * (255 - (u32)a) + f * (u32)a + 127) / 255) << sh8;
-        }
-        cell[y * W + x] = o;
-      }
-    }
+    if ((v & 255) != 0xff) cp437_cell(cell, W, tw, th, v & 255, fg, bg, tsize16, tbase);   /* CP437, as the cells keep it (cp437.h) */
     if (r * 80 + c == cur) for (int y = th - 2 - th / 12; y < th - th / 12; y++) for (int x = 0; x < tw; x++) cell[y * W + x] = fg;
   }
   int nat = native();
@@ -633,21 +620,7 @@ void screen_text_pixels(const u16 *cells, int cur, u32 *out) {
     u32 *cell = out + (i / 80) * H * 640 + (i % 80) * W;
     for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) cell[y * 640 + x] = bg;
     if ((v & 255) == 0xff) for (int x = 0; x < W; x++) cell[(H - 2) * 640 + x] = fg;   /* vterm.h's VT_UL: a blank underlined */
-    const glyph *gl = (v & 255) > 32 && (v & 255) != 0xff ? font_glyph(0, size16, v & 255) : 0;
-    if (gl) for (int j = 0; j < gl->h; j++) {
-      int y = base + gl->y0 + j;
-      if (y < 0 || y >= H) continue;
-      for (int k = 0; k < gl->w; k++) {
-        int x = gl->x0 + k, a = gl->a[j * gl->w + k];
-        if (x < 0 || x >= W || !a) continue;
-        u32 o = 0;
-        for (int sh8 = 0; sh8 < 24; sh8 += 8) {
-          u32 f = (fg >> sh8) & 255, b = (bg >> sh8) & 255;
-          o |= ((b * (255 - (u32)a) + f * (u32)a + 127) / 255) << sh8;
-        }
-        cell[y * 640 + x] = o;
-      }
-    }
+    if ((v & 255) != 0xff) cp437_cell(cell, 640, W, H, v & 255, fg, bg, size16, base);   /* CP437, as the cells keep it (cp437.h) */
     if (i == cur) for (int y = H - 3; y < H - 1; y++) for (int x = 0; x < W; x++) cell[y * 640 + x] = fg;
   }
 }

@@ -432,6 +432,7 @@ int init_main(int argc, int argv) {
     char *vav[4];
     char *cmds[4];
     char *home, *root, *au, *dau;
+    int gdesk;
     int i, desktop, notop, devtree, single, nv, shargc, ncmd, k, vrc, hd, dm;
 
     av = (char **)argv;
@@ -598,10 +599,9 @@ int init_main(int argc, int argv) {
         if (sched_halting) return 0;
         // U7: `login on` (/etc/c4ix.conf) -> console logins. init runs
         // Busybox's login on the console and respawns it at each logout,
-        // as getty does, in place of the root shell. On a desktop boot a
-        // marker in /tmp (root's, 0644; /tmp is never kept, so it is fresh
-        // each boot) tells the login shell to start the desktop -- but only
-        // after a root login on the console (sh.c reads it).
+        // as getty does, in place of the root shell. A desktop boot's
+        // display has the graphical login (NR4, below); U7's marker in /tmp,
+        // which had a root console login start the desktop, is gone.
         // NR2: `autologin NAME`: the console's first login is NAME's. Not
         // root's (root's console is `console login off`), and not without
         // the MMU, where no user but root may log in (plan-users decision
@@ -621,45 +621,44 @@ int init_main(int argc, int argv) {
         // through /bin/session (the seat its, as a console login's is), and
         // on the console today's top, then logins that do not take the
         // seat (login -S): the person at the display keeps it
+        // NR4: a desktop boot that logs in at all (`login on`, or
+        // autologin) has the graphical login on the display: /bin/session -g
+        // runs it (desktop --greeter) and each session it lets in, for good;
+        // with autologin the first is DAU's, asked nothing
         dau = 0;
         if (desktop && au) { dau = au; au = 0; }
-        if (dau) {
-            char *hav[6];
+        gdesk = desktop && (dau || login_on());
+        if (gdesk) {
+            char *hav[8];
+            int hn;
             hav[0] = "/bin/persist"; hav[1] = "-d"; hav[2] = "60"; hav[3] = 0;
             if ((rct = task_spawn(hav[0], 3, (int)hav))) rct->parent = 0 - 1;
-            hav[0] = "/bin/session"; hav[1] = "-d"; hav[2] = dau; hav[3] = "/bin/desktop"; hav[4] = 0;
-            if ((rct = task_spawn(hav[0], 4, (int)hav))) rct->parent = 0 - 1;
-            else kprintf("init: cannot start /bin/session for %s's desktop\n", dau);
+            hav[0] = "/bin/session"; hav[1] = "-g"; hn = 2;
+            if (dau) { hav[hn++] = "-a"; hav[hn++] = dau; }
+            hav[hn++] = "/bin/desktop"; hav[hn] = 0;
+            if ((rct = task_spawn(hav[0], hn, (int)hav))) rct->parent = 0 - 1;
+            else kprintf("init: cannot start /bin/session for the display's logins\n");
             if (!notop) {
                 hav[0] = "/bin/top"; hav[1] = 0;
                 if ((a = task_spawn(hav[0], 1, (int)hav))) task_wait(a);
             }
         }
-        if (login_on() || au || dau) {
+        if (login_on() || au || gdesk) {
             char *lav[4];
-            int mfd, first;
-            // O_NOFOLLOW: never write through a symbolic link left at this
-            // name. init runs before any user process in a fresh /tmp, so this
-            // is defence-in-depth -- the read side (sh_desktop_login) opens the
-            // same marker O_NOFOLLOW too.
-            if (desktop && !dau && (mfd = sys_open2("/tmp/c4ix-desktop",
-                    C4IX_O_WRONLY + C4IX_O_CREAT + C4IX_O_TRUNC + C4IX_O_NOFOLLOW, 420)) >= 0) {
-                if (notop) sys_write(mfd, "notop\n", 6);
-                sys_close(mfd);
-            }
+            int first;
             first = 1;
             for (;;) {
                 if (sched_halting) return 0;
                 // the seat back to root before each login (3.5): a user who
                 // has logged out does not keep the display -- but for the
                 // display's own session (NR3), whose it stays
-                if (!dau) seat_uid = 0;
+                if (!gdesk) seat_uid = 0;
                 // the first: autologin's (login -f NAME: no password asked),
                 // once a boot; after it ends, login: as with login on
                 lav[0] = "/bin/login";
                 lav[1] = 0;
                 k = 1;
-                if (dau) { lav[1] = "-S"; lav[2] = 0; k = 2; }
+                if (gdesk) { lav[1] = "-S"; lav[2] = 0; k = 2; }
                 else if (first && au) { lav[1] = "-f"; lav[2] = au; lav[3] = 0; k = 3; }
                 first = 0;
                 if (!(a = task_spawn(lav[0], k, (int)lav))) {

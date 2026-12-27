@@ -226,14 +226,15 @@ if what != 'nommu':
     # ---- a --desktop login boot writes the marker; a non-root login does
     # not start the desktop (only root's on the console does, sh.c).
     # --desktop is the kernel's (init.c), not the host's: after the image.
-    pd, od = boot([ld_on], ['--desktop'])
+    # (--no-top: on a desktop boot that logs in, the console runs top first, NR4)
+    pd, od = boot([ld_on], ['--desktop', '--no-top'])
     if waitfor(od, r'login: $', 150):
         n = len(od['s']); pw_login(pd, od, 'alice', 'Wonder1')
         if waitfor(od, r'alice@', 45):
             m = len(od['s']); typ(pd, 'ls -l /tmp/c4ix-desktop\n'); time.sleep(3)
             r = od['s'][m:]
-            check(re.search(r'-rw-r--r-- +\d+ root +root ', r) is not None,
-                  '--desktop login on: init leaves a root-owned marker', r[:200])
+            check('o such file' in r,
+                  '--desktop login on: no /tmp/c4ix-desktop marker (NR4: the display has the graphical login)', r[:200])
             check('desktop &' not in od['s'][n:] and 'Starting desktop' not in od['s'][n:],
                   "alice's login does not start the desktop (root only)", od['s'][n:][:300])
         else:

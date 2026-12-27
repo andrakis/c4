@@ -7536,38 +7536,6 @@ static int sh_kernel_behind() {
     return want && sh_numof("/proc/version", "calls ") < want;
 }
 
-// U7: a desktop boot with `login on` cannot pass "desktop &" to the login
-// shell (Busybox's login execs it), so init leaves a marker (/tmp/c4ix-desktop,
-// root's, 0644; /tmp is never kept, so it is this boot's) and the shell starts
-// the desktop itself -- but only for a ROOT login on the CONSOLE (3.9, decision
-// 5): not a non-root user, and not an SSH or su pty. It then does what init's
-// own --desktop boot does (init.c): persist, the desktop behind, top in front.
-static void sh_desktop_login() {
-    int st[ST_WORDS];
-    int notop, fd, n;
-    char buf[16];
-    if (!interactive) return;
-    if (ugeteuid() != 0) return;                   // a root login only
-    if (uptykind(0) != 0) return;                  // the console, not a pty (SSH/su is 1 or 2)
-    // The marker init leaves is a real root-owned file. /tmp is world-
-    // writable, so a user could drop a symbolic link of this name to a
-    // root-owned file and have the root login follow it. Open it with
-    // O_NOFOLLOW -- the kernel refuses a trailing symbolic link with ELOOP
-    // in one atomic step, with no lstat-then-open race -- then judge the
-    // marker by the opened descriptor's own stat (ufstat), never a name
-    // looked up a second time.
-    if ((fd = uopen("/tmp/c4ix-desktop", O_RD | O_NOFOLLOW)) < 0) return;   // no marker, or a link
-    if (ufstat(fd, st, ST_WORDS) < 0 || st[ST_TYPE] != 2 ||
-        st[ST_UID] != 0 || (st[ST_MODE] & 18)) { uclose(fd); return; }   // root's real file, not others' to write (0022)
-    notop = 0;
-    n = uread(fd, buf, 15);
-    uclose(fd);
-    if (n > 0) { buf[n] = 0; if (ustarts(buf, "notop")) notop = 1; }
-    sh_text("persist -d 60 &", "-desktop");
-    sh_text("desktop &", "-desktop");
-    if (!notop) sh_text("top", "-desktop");
-}
-
 // the big tables, zeroed data, which the image's file does not hold (a
 // shell's .c4r is no bigger for them): 0
 static char *st_args[ARG_MAX];
@@ -7684,7 +7652,6 @@ int main(int argc, char **argv) {
         ++i;
     }
     sh_startfiles(argc, argv);
-    sh_desktop_login();
     sh_loop();
     // a script that ends without exit: the last command's status
     if (!sh_exiting && !sh_synerr) sh_status = sh_last;

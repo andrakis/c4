@@ -205,14 +205,25 @@ context, and SSH encrypts it.
 
 The home page has four tabs:
 
-- **Machines**: each machine's id, name, state, memory and CPUs (from INFO,
-  each 2 s). Pick one for Start (`vm up`), Shut down (`vm stop`), Stop (`vm stop
-  -f`), Pause, Resume, View, Rename and Delete (asked first; its vm.cfg and disk
-  images go too), its Settings (memory 16-1024 MB, CPUs, swap, MMU, start at
-  boot, written into its vm.cfg as Machines' Hardware and Options write them,
-  from its next start; its network through `vm net`), a line sent to its
-  console or typed as keys, and its INFO. **Create a machine**: name, system,
-  memory, disk, CPUs, swap, network, start at boot (`vm create`).
+- **Machines**, laid out as the desktop's Machines window (2026-12-27): the
+  machines down the left (name, state, memory and CPUs from INFO, each 2 s;
+  the one chosen highlighted), and on the right the one chosen: its screen,
+  live, with the view's bar above it (Ctrl+Alt+Del, Alt+Tab, Ctrl+W, Esc,
+  Lock pointer, Scale, Full screen, its frames and KB a second), its keys and
+  mouse; Start (`vm up`), Shut down (`vm stop`), Stop (`vm stop -f`),
+  Restart (stop, then up), Pause, Resume, Rename and Delete (asked first; its
+  vm.cfg and disk images go too); and its tabs: **Display**, **Summary** (its
+  INFO), **Hardware and options** (memory 16-1024 MB, CPUs, swap, MMU, start
+  at boot, written into its vm.cfg as Machines' Hardware and Options write
+  them, from its next start; its network through `vm net`) and **Log** (its
+  console, cleaned). A click on another machine shows it instead, with no
+  page load: the stream of the one shown is closed and one opened for the
+  new one, so one is open at a time, and the keys and mouse go to it from
+  then on. A line can be sent to its console or typed as keys. The control
+  machine (VM 0's own display) has no buttons: its are its GRUB entry's.
+  **Create a machine**, below the list: name, system, memory, disk, CPUs,
+  swap, network, start at boot (`vm create`). `/view?id=N` is this page with
+  N chosen (a link of the old view page still opens its machine).
 - **Networks**: `vm network` (add one), `vm net` (each machine's), and `vm
   forward` (the PC's card, its router and the forwards; add one).
 - **Logs**: c4pc's log, the control machine's console, or a machine's console
@@ -342,9 +353,11 @@ what comes, and checks the screen against THUMB's 160 x 120; `hvweb screen ID
 
 ## The view
 
-The home page lists the machines (`/api/machines`): each running one has a
-**View**, `/view?id=N` (0 is the control machine's own display). The view is a
-canvas the page draws from a WebSocket, `/ws?id=N`:
+The home page lists the machines (`/api/machines`) and shows the one chosen
+beside them (0 is the control machine's own display; `/view?id=N` opens the
+page with N chosen). The view is a canvas the page draws from a WebSocket,
+`/ws?id=N`, one at a time (view.js's HV.select closes the one shown before
+it opens another):
 
 - **Frames:** the server asks SCREEN (above) for the view every 50 ms, once the
   page has drawn the last frame it was sent: one frame in flight, 20 a second
@@ -403,7 +416,7 @@ Messages from the page (all little-endian): 1 key down / 2 up (u16 code, u8
 mods, u32 character), 3 the mouse (u16 x, u16 y, u8 buttons), 4 the wheel (s8
 direction, u8 buttons), 5 the locked motion (s16 dx, s16 dy, u8 buttons), 6
 focus (u8), 7 the last frame drawn, 8 everything again. The page's files are
-`src/c4ix/user/hvweb/` (`index.html`, `view.html`, `view.js`, `hvweb.css`), built
+`src/c4ix/user/hvweb/` (`index.html`, `admin.js`, `view.js`, `hvweb.css`), built
 into hvweb (`tools/hvweb-www.py`); `/usr/share/hvweb`'s files, where there are
 any, are served instead.
 
@@ -446,6 +459,11 @@ it, or only nginx's.
   `services=hvweb`: `/bin/hvweb` there, and `hvweb -d` in its `/etc/rc`.
 - `make test-hvweb-host`: hvweb built for Linux (`gcc -D HVWEB_HOST`, its files
   under `.c4pc/hvweb-host-root`), driven by `src/c4pc/tests/test-hvweb.py`. Seconds.
+  It runs the page under node too, with a DOM of its own (never a browser):
+  test-hvweb-scale.js (the view's Scale menu, the mouse through it, connecting
+  again) and test-hvweb-split.js (the list, the one chosen highlighted, a click
+  switching the screen: the old stream closed, one opened for the new id, keys
+  to it, one open at a time; /view?id=N).
 - `make test-hvweb-auth`: the same checks against hvweb in VM 0 under QEMU, at
   the PC's 8080 through hvweb's own forward; then the log (the web half is
   nobody and was refused the window) and the console (the password only where

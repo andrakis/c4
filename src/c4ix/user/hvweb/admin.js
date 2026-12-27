@@ -1,6 +1,7 @@
 // admin.js -- hvweb's admin pages (plan-hvweb W5, docs/c4pc-hvweb.md): the
-// machines (vm's verbs through /api/vm, vm.cfg through /api/set), networks
-// and forwards, logs, and the PC's own numbers (/api/host)
+// machines (vm's verbs through /api/vm, vm.cfg through /api/set) as the
+// desktop's Machines window has them, the one chosen shown beside the list
+// (view.js), networks and forwards, logs, and the PC's own numbers (/api/host)
 'use strict';
 // New disk image (a machine's detail): /vm/NAME/diskN.img, the first N that
 // vm mkdisk takes (it will not write over a file that is there: disk0.img is
@@ -25,6 +26,7 @@ var HVNEWDISK = function (name, mb, sparse, vm, set) {
 };
 if (typeof module !== 'undefined') module.exports = { newDisk: HVNEWDISK };
 // the page (not under node, where the function above is tested alone)
+// (view.js first: its HV.select shows the machine chosen here)
 typeof document === 'undefined' || (function () {
   var $ = function (s) { return document.querySelector(s); };
   var sel = null, machines = [];
@@ -48,37 +50,66 @@ typeof document === 'undefined' || (function () {
       if (b.dataset.tab === 'logs') logs();
     };
   });
-  // the machines, each 2 s
+  // the machines, each 2 s: down the left, as Machines' tree; the one chosen
+  // (sel, its id selId) on the right, its screen through view.js (HV.select:
+  // its stream, keys and mouse; one stream open at a time). /view?id=N, and
+  // this page with ?id=N, choose N at first (the control machine when none)
+  var selId = +(new URLSearchParams(location.search).get('id') || 0), first = true, mtab = 'display';
   function refresh() {
-    fetch('/api/machines').then(function (r) { return r.json(); }).then(function (l) {
+    return fetch('/api/machines').then(function (r) { return r.json(); }).then(function (l) {
       machines = l;
+      if (first) { first = false; var w = l.filter(function (m) { return m.id === selId; })[0] || l[0]; if (w) pick(w, true); }
       var tb = $('#mlist tbody');
       tb.textContent = '';
       l.forEach(function (m) {
         var r = tb.insertRow(-1);
         r.className = sel === m.name ? 'sel' : '';
-        [m.id, m.name, m.state, '', ''].forEach(function (v) { r.insertCell(-1).textContent = v; });
-        var c = r.insertCell(-1);
-        if (m.state === 'running' || m.state === 'paused') { var a = document.createElement('a'); a.href = '/view?id=' + m.id; a.textContent = 'View'; c.appendChild(a); }
-        r.onclick = function (e) { if (e.target.tagName !== 'A') pick(m.name); };
+        r.dataset.id = m.id;
+        [m.name, m.state, '', ''].forEach(function (v) { r.insertCell(-1).textContent = v; });
+        r.onclick = function () { pick(m); };
         fetch('/api/info?id=' + m.id).then(function (x) { return x.json(); }).then(function (x) {
-          var kv = infoKV(x.output || ''); r.cells[3].textContent = kv.mb || ''; r.cells[4].textContent = kv.cpus || '';
+          var kv = infoKV(x.output || ''); r.cells[2].textContent = kv.mb || ''; r.cells[3].textContent = kv.cpus || '';
           if (sel === m.name) $('#info').textContent = x.output;
         });
         var o = $('#which');
         if (m.id && !o.querySelector('option[value="' + (m.id + 1) + '"]')) { var op = document.createElement('option'); op.value = m.id + 1; op.textContent = m.name + "'s console"; o.appendChild(op); }
+        if (m.name === sel) $('#name').textContent = m.name + ' (' + m.state + ')';
       });
     });
   }
-  function pick(name) { sel = name; $('#detail').hidden = name === 'control'; $('#dname').textContent = name; refresh(); }
-  setInterval(function () { if (!$('#machines').hidden) refresh(); }, 2000);
+  // machine M chosen: its name, its buttons (none for the control machine, whose
+  // are its GRUB entry's), its screen in place of the one shown
+  function pick(m, quiet) {
+    sel = m.name; selId = m.id;
+    $('#dname').textContent = m.name;
+    $('#mbtns').hidden = m.name === 'control';
+    if (typeof HV !== 'undefined' && HV.select) HV.select(m.id, m.name + ' (' + m.state + ')');
+    if (mtab === 'mlogs') mlogs();
+    if (!quiet) refresh();
+  }
+  // the right side's tabs: Display, Summary, Hardware and options, Log
+  document.querySelectorAll('#mtabs button').forEach(function (b) {
+    b.onclick = function () {
+      mtab = b.dataset.mtab;
+      document.querySelectorAll('#mtabs button').forEach(function (x) { x.classList.toggle('on', x === b); });
+      ['display', 'summary', 'settings', 'mlogs'].forEach(function (t) { $('#' + t).hidden = t !== mtab; });
+      if (mtab === 'mlogs') mlogs();
+    };
+  });
+  function mlogs() {
+    fetch('/api/log?which=' + (selId + 1) + '&max=16384').then(function (r) { return r.json(); }).then(function (r) { $('#mlog').textContent = r.output; });
+  }
+  setInterval(function () { if (!$('#machines').hidden) { refresh(); if (mtab === 'mlogs') mlogs(); } }, 2000);
   refresh();
-  document.querySelectorAll('#detail button[data-v]').forEach(function (b) {
+  document.querySelectorAll('#mbtns button[data-v]').forEach(function (b) {
     b.onclick = function () { var v = b.dataset.v.split(' '); run([v[0], sel].concat(v.slice(1))); };
   });
-  $('#detail button[data-a="view"]').onclick = function () { var m = machines.filter(function (m) { return m.name === sel; })[0]; if (m) location.href = '/view?id=' + m.id; };
-  $('#detail button[data-a="rename"]').onclick = function () { var n = prompt('New name for ' + sel); if (n) run(['rename', sel, n], function (r) { if (!r.status) sel = n; }); };
-  $('#detail button[data-a="delete"]').onclick = function () { if (confirm('Delete ' + sel + ', its vm.cfg and its disk images?')) run(['delete', sel], function () { sel = null; $('#detail').hidden = true; }); };
+  // Restart: stopped at once, then started (vm up makes it again from its vm.cfg)
+  $('#mbtns button[data-a="restart"]').onclick = function () { var n = sel; run(['stop', n, '-f'], function () { run(['up', n]); }); };
+  $('#mbtns button[data-a="rename"]').onclick = function () { var n = prompt('New name for ' + sel); if (n) run(['rename', sel, n], function (r) { if (!r.status) sel = n; }); };
+  $('#mbtns button[data-a="delete"]').onclick = function () {
+    if (confirm('Delete ' + sel + ', its vm.cfg and its disk images?')) run(['delete', sel], function () { var c = machines.filter(function (m) { return m.id === 0; })[0]; if (c) pick(c); });
+  };
   $('#send').onclick = function () { if ($('#line').value) run(['send', sel, $('#line').value]); };
   $('#keys').onclick = function () { if ($('#line').value) run(['keys', sel, $('#line').value]); };
   $('#sform').onsubmit = function (e) {

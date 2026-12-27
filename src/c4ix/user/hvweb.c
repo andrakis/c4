@@ -1668,8 +1668,10 @@ static void request(int k) {
     }
     if (starts(path, "/api/")) { answer_json(k, "404 Not Found", "{\"error\":\"no such call\"}\n"); return; }
     if (!get) { answer_text(k, "405 Method Not Allowed", "Allow: GET\r\n", "GET\n"); return; }
-    // /view is view.html's, from /usr/share/hvweb as from the built-in pages
-    if (!strcmp(path, "/view")) strcpy(path, "/view.html");
+    // /view?id=N is the home page with N chosen (2026-12-27: the machines and
+    // the one chosen's screen side by side, as Machines; view.js reads the id),
+    // from /usr/share/hvweb as from the built-in pages
+    if (!strcmp(path, "/view")) strcpy(path, "/index.html");
     if (page_file(k, path)) return;
     if (!strcmp(path, "/")) strcpy(path, "/index.html");
     if (page_www(k, path)) return;

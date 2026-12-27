@@ -63,7 +63,7 @@ try {
     await sleep(150);
   };
   const shot = async name => { await sleep(800); writeFileSync(`${outdir}/${name}.png`, await tab.screenshot()); console.log(`web-ix-fonts: screenshot ${outdir}/${name}.png`); };
-  const go = async item => { const g = await find('Go'); await clickT(g[g.length - 1]); if (!await shownHas('Power Off...', 5000)) return false; return clickText(item); };
+  const go = async item => { const g = await find('Go'); await clickT(g[g.length - 1]); if (!await shownHas('Exit Desktop', 5000)) return false; return clickText(item); };
   const H = () => tab.eval("document.getElementById('display').height");
   // a window raised by a click on its taskbar button (its title may be under another)
   const raise = async re => { const h = await H(); return clickT((await find(re)).filter(t => t.y >= h - 30).pop()); };

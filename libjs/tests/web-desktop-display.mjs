@@ -70,7 +70,7 @@ try {
   const go = async item => {
     const [, h] = await size();
     await clickAt(20, h - 18);
-    if (!await shownHas('Power Off...', 5000)) return false;
+    if (!await shownHas('Exit Desktop', 5000)) return false;
     return clickText(item);
   };
   // the screen laid out at w x h: the canvas that size, the taskbar's Go

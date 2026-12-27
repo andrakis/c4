@@ -311,9 +311,20 @@ pkg repo --https | --http | --off   the public repository's line (below, "The pu
 - `--no-recommends`: install only what is depended on.
 
 **Names.** `pkg install doom` installs `doom-32` on the 32-bit system,
-because it provides `doom`. There is no `doom-64`, so the 64-bit system
-says no repository has it. `doom-shareware`, arch `all`, installs on
+because it provides `doom`. There is no `doom-64`. A 64-bit system whose
+kernel runs 32-bit programs (`/proc/cpuinfo` says `compat32`) takes
+`doom-32` instead, and says so. `doom-shareware`, arch `all`, installs on
 either.
+
+**32-bit packages on the 64-bit system.** Where a name has no ix64
+package and the kernel says `compat32`, pkg installs the ix32 one. Its
+dependencies are found at ix32 too. It brings `lib32-32` with it, the
+32-bit base's shared libraries, in place of base. Any path under `/lib/`
+in a 32-bit package goes to `/lib32/`, in the files it installs and in
+its records. A 32-bit program's loader looks for its libraries there.
+`name:ix32` asks for the 32-bit package outright. `lib32-32` is not for
+the 32-bit system, whose base has the same files. mkpkg makes `lib32-32`
+from base-32's libraries.
 
 **Repositories.** Without `--repo`, pkg reads `/etc/pkg.conf`: one
 `repo DIR` line each, searched in order. For one name, the newest version

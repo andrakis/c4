@@ -84,7 +84,9 @@ extern struct wk_class wk_file_class;
 
 // ---- the file box: dialog.c's, drawn by the look in use (Windows 3.1's
 // there, Windows 95's in look95.c) ----
-enum { FB_MAX = 256, FB_ROWS = 12, FB_ROW = 16 };
+// FB_MAX entries at most, their names in a pool of FB_POOL bytes, each
+// after the last, by where each starts: a folder past either lists what fits
+enum { FB_MAX = 256, FB_POOL = 16384, FB_ROWS = 12, FB_ROW = 16 };
 struct fdlg {
     char *buf;                    // as a message box's (dialog.c)
     int max;
@@ -100,7 +102,9 @@ struct fdlg {
     int up;                       // the look has an Up button: no ".." among the entries
     int isdir[FB_MAX];
     int order[FB_MAX];
-    char names[FB_MAX * WK_NAME];
+    int at[FB_MAX];               // where entry i's name starts in names
+    int used;                     // how much of names the entries take
+    char names[FB_POOL];
 };
 char *wk_fb_name(struct fdlg *f, int k);        // the k'th entry shown, folders first
 void wk_fb_list(struct fdlg *f);                // the folder's entries read again

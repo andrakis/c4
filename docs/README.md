@@ -22,7 +22,8 @@ detail behind it. Each doc is one of three kinds:
 |---|---|---|
 | [quake-performance.md](quake-performance.md) | results | What each compiler and interpreter change gained Quake, by instructions and by the wall |
 | [duke3d-port.md](duke3d-port.md) | design, results | Duke Nukem 3D's port: which source and why, the plan, what happened, and its speed work (2026-11-10 to 17) |
-| [accel.md](accel.md) | reference, results | Accelerators: a game's heaviest loops run by the host in the game's own JavaScript (`games/NAME/c4/accel.mjs`), loaded by libjs behind INFO's `C4I_ACCEL`; Duke's, Quake's, ROTT's, Doom's, Wolf3D's, Tyrian's and Super Blit Kart's, their menu switches, what they do to the frame rates; and C4IX's own (`src/c4ix/accel.mjs`: libarc's CRC-32 and inflater) |
+| [sw-port.md](sw-port.md) | design, results | Shadow Warrior's port, the way Duke's was done, and why Blood went its own way (c4cxx) |
+| [accel.md](accel.md) | reference, results | Accelerators: a game's heaviest loops run by the host in the game's own JavaScript (`games/NAME/c4/accel.mjs`), loaded by libjs behind INFO's `C4I_ACCEL`; the games' (Duke's, Quake's, ROTT's, Doom's, Wolf3D's, Tyrian's, Super Blit Kart's and the Build games' after them), their menu switches, what they do to the frame rates; and C4IX's own (`src/c4ix/accel.mjs`: libarc's CRC-32 and inflater) |
 | [framebench.md](framebench.md) | reference, results | `tools/framebench.mjs`: the games' frame rates, lows and instructions a frame; where the heavy frames go; hand-written code against a drawing opcode; input lag |
 | [fused-opcodes.md](fused-opcodes.md) | reference | The ten fused opcodes (79–88), which host runs which, and `-mfuse` |
 | [c4-16bit.md](c4-16bit.md) | reference | Opcodes 90–94: 16-bit loads and stores, a logical shift right and an unsigned byte load, in place of c4lc's and c4fc's helpers (2026-11-13) |
@@ -33,10 +34,21 @@ detail behind it. Each doc is one of three kinds:
 | [c4bb-uart-block.md](c4bb-uart-block.md) | reference | The UART block write |
 | [c4bb-port.md](c4bb-port.md) | history | 2026-08-26: porting the c4m and c4mp opcode changes to the breadboard |
 | [libjs-design.md](libjs-design.md) | tracker | libjs, c4m in JavaScript (a performance pass and a media panel open) |
-| [c4pc.md](c4pc.md) | reference | c4pc: libjs's engine in C on a bare PC (2026-11-22). C4IX boots in QEMU, DOSBox-X and Bochs, byte for byte as on libjs; the DOS loader, the tools, the speeds, what is next |
+| [c4pc.md](c4pc.md) | reference | c4pc: libjs's engine in C on a bare PC and on Linux, byte for byte as libjs: the MMU, several processors, the display, sound, disks, CDs, the ISO, the DOS loader, the speeds. The rest of C4PC is in its own section below |
 | [c4or1k-design.md](c4or1k-design.md) | reference | c4or1k, jor1k ported to C, M0–M18 |
 | [c4gpu-design.md](c4gpu-design.md) | investigation | A GPU-hosted VM: design and predictions only, no code |
 | [c4gpu-bench-prompt.md](c4gpu-bench-prompt.md) | investigation | The benchmark brief that goes with it |
+
+## C4PC and the hypervisor
+
+| Doc | Kind | What it is |
+|---|---|---|
+| [c4pc-64.md](c4pc-64.md) | tracker, reference | The 64-bit machine (`C4PC_W64`, c4pc-host64w, c4pcw64.elf) and the 64-bit C4IX on it |
+| [c4pc-hypervisor.md](c4pc-hypervisor.md) | reference | c4pc as a hypervisor: VM 0 and its guests, the machine manager's commands, `vm` and Machines, both words at once, Linux on OpenRISC, sparse images, and the hypervisor in the browser |
+| [c4pc-network.md](c4pc-network.md) | design, reference | The network: the card, the switch, C4IX's TCP/IP and sockets, the router and NAT, bridged guests, named networks, FTP, the card under load, long round trips, and trying it from the ISO |
+| [c4pc-hvweb.md](c4pc-hvweb.md) | reference | hvweb: the hypervisor in a browser on the LAN, behind a password: its login, the guests' screens, the admin pages, nginx in front |
+| [c4ix-install.md](c4ix-install.md) | reference | The installer (`c4si`): C4IX or the hypervisor from the ISO onto a PC's disk, with GRUB, and the boot menu it writes |
+| [c4ix-pi.md](c4ix-pi.md) | reference | C4IX headless on a Raspberry Pi, on c4pc-host-pi, bridged onto the LAN |
 
 ## Testing
 
@@ -55,7 +67,15 @@ detail behind it. Each doc is one of three kinds:
 | [c4ix-wolf3d.md](c4ix-wolf3d.md) | design | Wolfenstein 3D on C4IX's whole display (a Terminal window with `--window`): Wolf4SDL by c4lc, the shareware zip unpacked at first run, 8-bit frames through `GUI_BLIT8`, sound through libjs's sound card, and how fast |
 | [c4ix-smp.md](c4ix-smp.md) | tracker (done) | Multiprocessing: libjs running several CPUs (simulated, and on workers sharing memory with `Atomics`), a CPU-local window for shared libraries' data, and C4IX on them under one kernel lock (S1–S4) |
 | [c4ix-mmu.md](c4ix-mmu.md) | reference, results | C4IX's MMU in libjs (`?mmu=1`): paged virtual memory, a space per task, swap, and what it costs |
-| [c4ix-users.md](c4ix-users.md) | tracker, reference | real users (plan U): each task's user and group ids (U1, SYS_CRED), libc's setuid family, and the steps still to come (permissions, su, doas, non-root logins) |
+| [c4ix-users.md](c4ix-users.md) | tracker, reference | Real users (plan U): each task's user and group ids, libc's setuid family, permissions, the kernel's boundary, su, doas and logins |
+| [c4ix-files.md](c4ix-files.md) | reference | C4IX's Unix file features: symbolic links, file times, modes and owners, descriptors and the `*at` calls, `/dev`, FIFOs, pipes, socket pairs, locks, `/proc/N` |
+| [c4ix-ext2.md](c4ix-ext2.md) | reference | C4IX on a disk: block devices, ext2 in the kernel, devices as files, modes, the system installed on a disk, files mapped into memory |
+| [c4ix-lfs.md](c4ix-lfs.md) | reference | 64-bit file positions: files past 2 and 4 GB on a 32-bit C4IX |
+| [c4ix-ssh.md](c4ix-ssh.md) | tracker, reference | SSH into C4IX: Dropbear, `sshd`, host keys, logins by password and key, scp, port forwarding, sftp |
+| [c4ix-tls.md](c4ix-tls.md) | tracker, reference | TLS: BearSSL and libtls, the CA roots, the date and random numbers under them, `/bin/fetch` |
+| [c4ix-packages.md](c4ix-packages.md) | reference | C4IX's packages: what one is, how the build makes them, the `pkg` command and its repositories, the kernel as a package |
+| [c4ix-metrics.md](c4ix-metrics.md) | reference | c4exporter: a C4IX machine's numbers for Prometheus |
+| [codeengine.md](codeengine.md) | reference | The code engine: the Code Explorer's data in a database behind a JSON API, served by C4IX machines on the hypervisor |
 | [c4ix-threads.md](c4ix-threads.md) | design, reference | threads: tasks in one program's memory (SYS_THREAD), a futex, TLS, libc4ix's uthread_*, umutex_*, ucond_* and pthread.h |
 | [c4ix-terminal.md](c4ix-terminal.md) | reference | C4IX's three terminal emulators (the page's pane, the desktop's Terminal, the c4pc console): the escape sequences and keys they share, the `c4ix` terminfo entry, `TERM`, the console's size, and test-vt |
 | [c4ix-i386-port.md](c4ix-i386-port.md) | investigation | C4IX on a real PC (2026-11-21): a native host that runs C4IX unchanged, a native kernel built by gcc, and translated images compared; milestones, testing in DOSBox and QEMU, x86-64, and a Linux-like layout for the kernel source |
@@ -87,6 +107,7 @@ detail behind it. Each doc is one of three kinds:
 | [c4th-design.md](c4th-design.md) | reference | c4th, Forth-2012 CORE, and its B-stages |
 | [c4th-selfhost.md](c4th-selfhost.md) | tracker (done) | c4th's self-hosting fixed point |
 | [c4fc-design.md](c4fc-design.md) | reference | c4fc, the C99 compiler in Forth, and its DSL |
+| [c4cxx-plan.md](c4cxx-plan.md) | tracker | c4cxx, the C++-subset front end for Blood: its subset, milestones, and what is built |
 | [c4tui-design.md](c4tui-design.md) | reference | c4tui, the character-cell UI library |
 
 ## History only

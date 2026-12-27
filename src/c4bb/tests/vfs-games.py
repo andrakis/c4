@@ -90,13 +90,20 @@ open(os.path.join(disk, 'c4ix-doas.conf'), 'w').write(
     '# act as anyone, after giving their own password (U5).\n'
     'permit :wheel\n')
 # /etc/pkg.conf: pkg's repositories (docs/c4ix-packages.md), the install
-# CD's packages, which pkg mounts at /mnt/c4pc when it is not
+# CD's packages, which pkg mounts at /mnt/c4pc when it is not, then the
+# public repository over https (since 2026-12-26, the user: "default to
+# the HTTPS source"): base's pkg.conf is this file, so an installed disk's
+# is as base wrote it and pkg verify finds it so. Its comment is c4si's
+# and pkg repo's (MARK_PUB in c4si.c and pkg.c); with no network pkg says
+# one line for it and goes on with the others'
 open(os.path.join(disk, 'c4ix-pkg.conf'), 'w').write(
     '# /etc/pkg.conf: where pkg finds packages, a "repo DIR|URL" line each, in order\n'
     '# (docs/c4ix-packages.md). The boot disk\'s own (the page\'s, cli.js\'s: make disk-pkgs):\n'
     'repo /usr/share/pkgs\n'
     '# the install CD\'s, mounted at /mnt/c4pc when it is not:\n'
     'repo /mnt/c4pc/pkgs\n'
+    '# the public repository, https (pkg repo --http: plain http, faster; --off: none)\n'
+    'repo https://pkgs.jaithe.dev/\n'
     '# a repository over HTTP, as: repo http://HOST:PORT\n')
 # /etc/pkg/keys/c4pkg.pub: the key a repository's INDEX.sig is checked with
 # (src/c4ix/pkg-keys, docs/c4ix-packages.md)

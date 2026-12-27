@@ -10,7 +10,15 @@
 <header id="bar">
   <span id="brand">c4<span class="dim"> code engine</span></span>
   <label>build <select id="builds"><option value="">loading&hellip;</option></select></label>
-  <label>image <select id="images"></select></label>
+  <span class="pick" id="imgpick">image
+    <button id="images" type="button" aria-haspopup="tree" title="choose an image">loading&hellip;</button>
+    <div id="imgpanel" class="pickpanel" hidden>
+      <input id="imgq" type="text" spellcheck="false" placeholder="filter: words of a path (duke, bsdgames tetris)"
+             title="the images whose paths have each word; Up, Down, Enter; Escape shuts">
+      <div id="imgtree" class="picktree" role="tree"></div>
+      <div id="imgcount" class="foot dim"></div>
+    </div>
+  </span>
   <input id="goto" type="text" spellcheck="false" placeholder="go to: a name, or 0x1f4 (a code word)"
          title="a function of this image by name (or a part of one), or an offset in its code, in words">
   <span id="status">&nbsp;</span>

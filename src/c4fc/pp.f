@@ -831,6 +831,10 @@ CREATE FDIRA FDIR-MAX CELLS ALLOT
 CREATE FDIRU FDIR-MAX CELLS ALLOT
 CREATE FNAMEA FDIR-MAX CELLS ALLOT
 CREATE FNAMEU FDIR-MAX CELLS ALLOT
+\ ... and, for #include_next, the -I path after the one each file was found
+\ in, -1 when it was not found through the -I list (c4lc's pp:curnext)
+CREATE FNEXT FDIR-MAX CELLS ALLOT
+VARIABLE LAST-NEXT   -1 LAST-NEXT !
 VARIABLE CURFILE   0 CURFILE !
 : FDIR! ( a u serial -- ) {: a u s -- :}
    s FDIR-MAX < IF a s CELLS FDIRA + !  u s CELLS FDIRU + ! THEN ;
@@ -843,6 +847,10 @@ VARIABLE CURFILE   0 CURFILE !
 \ line number names almost nothing.
 : FNAME@ ( serial -- a u ) {: s -- a u :}
    s FDIR-MAX < IF s CELLS FNAMEA + @  s CELLS FNAMEU + @ ELSE 0 0 THEN ;
+: FNEXT! ( i serial -- ) {: i s -- :}
+   s FDIR-MAX < IF i s CELLS FNEXT + ! THEN ;
+: FNEXT@ ( serial -- i ) {: s -- i :}
+   s FDIR-MAX < IF s CELLS FNEXT + @ ELSE -1 THEN ;
 : (PP-BUILTIN) ( t -- t' ) {: t | n -- n :}
    t t.val @ t t.len @ S" __LINE__" BYTES2= IF
       t TOK-COPY TO n  Num n t.kind !  t t.line @ n t.val !  0 n t.len !  n EXIT THEN
@@ -875,7 +883,9 @@ CREATE IPATH 1024 ALLOT
 \ ANGLE is the <...> form: the -I list only, never the including file's
 \ own directory. The lexer marks it in t.adj, which a Str token has
 \ spare.
+\ A file found in the -I list leaves in LAST-NEXT the index after its path's.
 : PP-RESOLVE ( a u angle -- a' u' ) {: a u ang | r -- a u :}
+   -1 LAST-NEXT !
    u 0> IF a C@ 47 = IF a u FILE-THERE? IF a u EXIT THEN THEN THEN  \ absolute
    ang 0= IF
       CURFILE @ FDIR@ a u JOIN-PATH TO r
@@ -883,14 +893,27 @@ CREATE IPATH 1024 ALLOT
    THEN
    #PATHS @ 0 ?DO
       I CELLS PPATHA + @  I CELLS PPATHU + @  a u TRY-PATH TO r
-      IPATH r FILE-THERE? IF IPATH r UNLOOP EXIT THEN
+      IPATH r FILE-THERE? IF I 1+ LAST-NEXT !  IPATH r UNLOOP EXIT THEN
    LOOP
    ." c4fc: cannot find include: " a u TYPE .AT CR ABORT ;
+\ #include_next (gcc's): the -I paths after the one the file it is in was
+\ found in, so a header can wrap the one of the same name it hides; in a
+\ file not found through the list, the whole list, as <...>.
+: PP-RESOLVE-NEXT ( a u -- a' u' ) {: a u | st r -- a u :}
+   CURFILE @ FNEXT@ TO st
+   st 0< IF a u -1 PP-RESOLVE EXIT THEN
+   -1 LAST-NEXT !
+   #PATHS @ st ?DO
+      I CELLS PPATHA + @  I CELLS PPATHU + @  a u TRY-PATH TO r
+      IPATH r FILE-THERE? IF I 1+ LAST-NEXT !  IPATH r UNLOOP EXIT THEN
+   LOOP
+   ." c4fc: cannot find include_next: " a u TYPE .AT CR ABORT ;
 : PP-LEX-INCLUDE ( a u -- v ) {: a u | v -- v :}
    a u PP-STR TO u TO a                       \ the path must outlive the read
    a u LEX-FILE>V TO v
    a u DIRNAME LEXF @ FDIR!
    a u LEXF @ FNAME!
+   LAST-NEXT @ LEXF @ FNEXT!  -1 LAST-NEXT !
    v ;
 : D-INCLUDE ( v -- ) {: v | ex n -- :}
    1 #INCL +!
@@ -900,6 +923,14 @@ CREATE IPATH 1024 ALLOT
    0 ex V@ TO n
    n t.kind @ Str <> IF ." c4fc: #include needs a quoted name or a bracketed one" .AT CR ABORT THEN
    n t.val @ n t.len @ n t.adj @ ADJ-PAREN AND PP-RESOLVE PP-LEX-INCLUDE V-NOEOF PP-PUSHV ;
+: D-INCLUDE-NEXT ( v -- ) {: v | ex n -- :}
+   1 #INCL +!
+   #INCL @ 4096 > IF ." c4fc: #include runaway" .AT CR ABORT THEN
+   v EXPANDV TO ex
+   ex V# 0= IF ." c4fc: #include_next needs a file" .AT CR ABORT THEN
+   0 ex V@ TO n
+   n t.kind @ Str <> IF ." c4fc: #include_next needs a quoted name or a bracketed one" .AT CR ABORT THEN
+   n t.val @ n t.len @ PP-RESOLVE-NEXT PP-LEX-INCLUDE V-NOEOF PP-PUSHV ;
 
 CDIRECTIVE ifdef   D-IFDEF
 CDIRECTIVE ifndef  D-IFNDEF
@@ -910,6 +941,7 @@ CDIRECTIVE endif   D-ENDIF
 DIRECTIVE  define  D-DEFINE
 DIRECTIVE  undef   D-UNDEF
 DIRECTIVE  include D-INCLUDE
+DIRECTIVE  include_next D-INCLUDE-NEXT
 DIRECTIVE  pragma  D-PRAGMA
 DIRECTIVE  line    D-NOP
 DIRECTIVE  warning D-NOP

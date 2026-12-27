@@ -40,8 +40,14 @@ are in `codeengine-investigation.md` beside it.
   will run there. Two 64-bit guests are made with `vm create ... bits=64`
   on the 64-bit hypervisor, installed with the `ce` component, and given
   the roles. They are reached through `vm forward`. `make test-c4pc-ce`.
+- **R1** is built: **a deployment checked from this host**
+  (`tools/ce/ce-remote-check.mjs`): the page and every request of the quick
+  list asked at its address, each answer the oracle's, with `make
+  test-ce-remote`. "Deploying" is the recipe for a lasting hypervisor,
+  first done on 2026-12-26.
 
-M3 comes next: several API machines, and the libjs page's hypervisor.
+M3 comes next (plan-cedist.md beside the plan): several API machines,
+and the libjs page's hypervisor.
 
 ## The parts
 
@@ -82,20 +88,51 @@ and then each is skipped with a line:
 - an image whose map names a path under `games/`;
 - a private game's image (registered Blood and ROTT, by name).
 
+**`--games`** imports the games too, and build.txt says `games: yes`. A
+private game's image is still skipped, with a line, so a games folder can
+be given whole. `--games` and `--skip-games` together are refused.
+ce-check allows `games/` paths only in a build whose build.txt says
+`games: yes`. Nothing private is allowed in any build.
+
 No private game's data is ever stored.
+
+**`--label TEXT`** says what the build is, for people: build.txt's
+`label` line, which the page's build picker shows ("32-bit programs").
+It is 1 to 80 printable ASCII characters.
+
+**Laid out by source** (`tools/ce/ce-stage.mjs OUT DIR...`). An image's
+path in the store is its path below `--images`. ce-stage links (or
+copies) every image below each DIR to `OUT/GROUP/NAME`, so that the page's
+image picker shows a tree:
+- `games/X` if the image's map names a file under `games/X/`;
+- else `ports/X`, `third_party/X` or `src/X`, from its map's first file;
+- `lib` for a library (`.c4s`, `.c4l`);
+- `other` when the map names no file.
+
+The 32-bit programs and every game, as on the lasting hypervisor
+(2026-12-26). One build of all the games needed more than node's default
+heap and a 3 GB cap, so the games are two builds:
+
+```
+node tools/ce/ce-stage.mjs STAGE src/c4bb/images/disk src/c4bb/images/games
+# STAGE/games/* to G/ (c4ix-* names: C4IX's) and D/ (C4DOS's); the rest to P/
+node tools/ce/ce-import.mjs --images P --db DB --id 2 --label '32-bit programs'
+node tools/ce/ce-import.mjs --images G --db DB --id 3 --games --label "C4IX's games (32-bit)"
+node tools/ce/ce-import.mjs --images D --db DB --id 4 --games --label "C4DOS's games"
+```
 
 **Build ids** are given (`--id`) and never reused. A build already in
 `MANIFEST` is refused.
 
 **What `build.txt` records.** The tree's git commit and its time,
-`.img_g` and the word sizes. Nothing reads a clock, so the same images
+`.img_g` and the word sizes, and `label` and `games` when given. Nothing reads a clock, so the same images
 and tree always give the same bytes.
 
 ### In C4IX: ceimport
 
 ```
-ceimport --images DIR --db DB --id N [--src TREE] [--skip-games]
-         [--rev REV] [--made TIME] [--img-g FLAG] [-q]
+ceimport --images DIR --db DB --id N [--src TREE] [--skip-games | --games]
+         [--label TEXT] [--rev REV] [--made TIME] [--img-g FLAG] [-q]
 ceimport --gc --db DB
 ce import --images DIR --id N ...      (ceimport --db /var/ce/db ...)
 ```
@@ -103,7 +140,7 @@ ce import --images DIR --id N ...      (ceimport --db /var/ce/db ...)
 `/bin/ceimport` (`src/c4ix/ce/ceimport.c`, on the 64-bit disk) is the
 host importer in C. It reads, analyses and stores as `c4r.js` and
 `ce-tables.mjs` do, in the same order and with the same ids. Given the
-same images, sources, `--rev`, `--made` and `--img-g`, it writes the same
+same images, sources, flags, `--rev`, `--made` and `--img-g`, it writes the same
 files byte for byte. Only `build.txt`'s `source` line (the directory
 given) and `tool` line (`ceimport 1`) differ.
 - **`--src`** defaults to `/usr`, where the root archive keeps the repo's
@@ -502,7 +539,8 @@ store's tar sent over the switch (test-c4pc-ce: `nc -l 9000 >
 /var/ce/s.tar` there, `cat store.tar | nc db 9000` at VM 0, then `tar x -C
 /var/ce/db`). In web, `ce on --roles api,web --cedb db:7070`: db by its
 name on the hypervisor's switch. Both start so again at their next boot
-(`/etc/rc`'s `ce start`, ce.conf's roles).
+(`/etc/rc`'s `ce start`, ce.conf's roles). That is test-c4pc-ce's way; a
+lasting install, step by step, is "Deploying" below.
 
 ## The page
 
@@ -510,7 +548,17 @@ name on the hypervisor's switch. Both start so again at their next boot
 served at `/ce/`, on `/api/` of the same server (or `?api=URL`). It shows
 what libjs's Code Explorer (`libjs/web/explore.html`) shows, from the API
 alone:
-- **a build and an image** (`/api/builds`, `/api/images`);
+- **a build and an image** (`/api/builds`, `/api/images`). The build
+  picker shows each build's label, word and whether it has games
+  (build.txt's `label` and `games`). The image picker is a tree of the
+  build's folders, as `tools/ce/ce-stage.mjs` lays them out (games/duke3d,
+  ports/vim, src/c4ix, lib, ...). A folder clicked opens or shuts and
+  the picker stays open; only an image clicked, or a click outside it,
+  shuts it. Its filter keeps the images whose paths have each of its
+  words. Up and Down move along the rows; Enter or Space on a folder opens
+  or shuts it (Right opens, Left shuts), Enter on an image picks it and
+  shuts the picker, and Escape shuts it. A build with no folders is one
+  list;
 - **the image's functions** (all of them, 500 a request, then filtered and
   sorted in the page), **its source files**, and **a search** of the
   build's names (`/api/search`): functions, globals, files and images;
@@ -533,6 +581,222 @@ alone:
 `ce-lib.js` makes the HTML and nothing else, so `tools/ce/ce-page.mjs`
 checks it in Node (test-ce-lisp). How it looks is checked by hand, in a
 browser.
+
+## Deploying
+
+The code engine on a lasting C4PC hypervisor, as two guests: **db** (cedb
+and the store) and **web** (httpd, the page and ceapi). It is the
+counterpart of test-c4pc-ce for a real install; the table at the end says
+what that test does that an install should not. It was first done on
+2026-12-26 on an installed, bridged 64-bit hypervisor, with c4pc
+e4060f2c's store (one build, 106 images, 150 MB). The section gives that
+run's times.
+
+```
+ LAN ── PC_ADDR:8081 ──> VM 0's router (vm forward) ──> web:80   httpd: /ce/ (the page), /api/ (ceapi, c4sp)
+                                                          │
+                                                          │ CE1 over TCP, "db:7070" by name on the switch
+                                                          v
+                                                        db:7070  cedb + the store, /var/ce/db
+ hvweb stays on 8080.   Both guests: nat (the hypervisor's switch), 64-bit C4IX installed on a 2 GB sparse disk.
+```
+
+**What it needs.**
+- **64-bit only.** VM 0 must run the 64-bit hypervisor (c4pcw64.elf
+  `--hv`). The 32-bit system's archive has cedb but not ce, ceimport,
+  ceapi or the page. An installed disk cannot change its word, since
+  `c4si` refuses to upgrade across words. A 32-bit VM 0 is installed
+  again from the CD's 64-bit entry.
+- **The addresses.** `PC_ADDR` is where a `vm forward` arrives: the
+  router's outside card, the `nic A.B.C.D/N` line of `vm forward`. On a
+  NAT control that is also VM 0's own address. On a bridged control
+  (`--control-bridge`; `vm info 0` says `netmode bridge`) VM 0 has an
+  address of its own, `HV_ADDR`, where SSH and hvweb are, and `PC_ADDR`
+  is a second address.
+- **The build tree.** `BUILD` is a checkout of c4pc built at the commit of
+  the ISO that VM 0 was installed from (`make .c4pc/disk64.tar`).
+
+**1. The store**, made in the build tree by the host importer. `ce
+import` in a guest gives the same bytes, but an installed guest has
+neither the `.c4r` images nor the ports' sources.
+
+```
+cd BUILD
+node tools/ce/ce-import.mjs --images .c4pc/disk64 --db STORE --id 1 --skip-games     # 14 s
+node tools/ce/ce-check.mjs STORE --images .c4pc/disk64       # its rules, and c4r.js's view of each image
+node tools/ce/ce-import.mjs --images src/c4bb/images/disk --db STORE --id 2 --skip-games   # optional: the 32-bit programs
+tar --format=ustar -cf STORE.tar -C STORE MANIFEST snap      # 150 MB for build 1
+```
+
+- **Images and sources from the same tree.** A source changed after its
+  image was compiled is stored without its text, and ce-check says
+  "changed".
+- **No games.** A private game's image is never stored, whatever the
+  flags.
+- **Make STORE under your home.** A small `/tmp` with a quota will not
+  hold it.
+
+**2. The two guests**, at VM 0's shell (its console, `vm attach 0`, or
+SSH):
+
+```
+vm create db  256 2048 c4ix-text autostart
+vm create web 384 2048 c4ix-text autostart
+vm up db
+vm up web
+vm list                         # both running, their addresses on nat
+```
+
+- **The systems.** The first `vm create` copies them into `/vm/images`
+  from VM 0's CD, unless they are there already (c4ix64.c4r and
+  c4ix64.tar). An installed VM 0 often has them and no CD drive.
+- **The disks and network.** Each guest gets a sparse 2 GB `disk0.img`,
+  `net nat` and `autostart yes`, so vmd starts both at every boot of VM 0.
+- **web's memory.** It gets 384 MB, not the test's 256, for a whole
+  build's answers.
+
+**Install C4IX onto each disk** with the unattended installer.
+- **Typing at a console.** `vm send` types a line and says nothing back,
+  and the typed line is not echoed. To read the answer, send `echo START ;
+  LINE ; echo END` and read between the two markers, or watch `vm attach
+  NAME` or Machines.
+- **`vm log` shows only c4pc's own lines** on an installed VM 0 with its
+  desktop. The hypervisor keeps each guest's console, its last 16 KB
+  (C_LOG with A2 = id + 1, what `vm ssh` and Machines read), but no `vm`
+  command prints it.
+- **Wait for the archive.** A guest booted from its archive unpacks its
+  root in the background ("unpacking ... as task 4"). `vm send NAME 'wait
+  4'` waits for that task before `c4si`. sh's `wait N` waits for task N,
+  not N seconds.
+
+```
+vm send db 'echo mode=install > /tmp/a'
+vm send db 'echo disk=hd0 >> /tmp/a'
+vm send db 'echo components=base ce ssh >> /tmp/a'
+vm send db 'echo services=ce sshd >> /tmp/a'
+vm send db 'echo hostname=db >> /tmp/a'
+vm send db 'c4si -a /tmp/a --progress'      # ~25 s: "@done ... hd0", "@boots disk"
+vm send db reboot                           # up from its own disk: "--root hd0p1"
+```
+
+Then the same for web, with `components=base ce`, `services=ce` and
+`hostname=web`; both may be installed at once.
+- **What `ce` brings.** It pulls in `httpd` and `devel`, which has
+  `/bin/c4sp`.
+- **db's `ssh`** is only there for copying the store in.
+- **Swap** is the installer's default.
+
+Afterwards `cat /vm/db/vm.cfg` says `boot -`, `args --root hd0p1`,
+`autostart yes`.
+
+**3. The store onto db**, by sftp through a forward that is there only
+for the copy:
+
+```
+vm ssh db on -s                             # db's sshd, keys only, VM 0's keys given to it
+vm ssh db add -u root 'ssh-ed25519 AAAA... you@build'    # the build machine's key
+vm forward tcp 2222 db:22
+# on the build machine (96 s for 150 MB):
+#   sftp -P 2222 root@PC_ADDR, put STORE.tar /var/ce/s.tar
+vm send db 'ce init ; tar x -C /var/ce/db /var/ce/s.tar > /dev/null ; rm /var/ce/s.tar ; cat /var/ce/db/MANIFEST'
+vm forward -d tcp 2222                      # closed again
+```
+
+- **Check the copy.** Compare `crc32` (or the size) of the tar at both
+  ends before the `tar x`. `MANIFEST` lists `build 1 snap/1`.
+- **Without SSH, as the test does:** put the tar on VM 0, `vm send db
+  'nc -l 9000 > /var/ce/s.tar'`, then `cat STORE.tar | nc db 9000` at VM
+  0. nc checks nothing.
+
+**4. The roles.** The install's `services=ce` runs `ce start` at boot
+with all three roles. These pick each machine's and keep them (ce.conf,
+`/etc/rc`):
+
+```
+vm send db  'ce on --roles db'                          # "cedb on port 7070 (roles db)"
+vm send web 'ce on --roles api,web --cedb db:7070'      # "... asks the cedb at db:7070"
+```
+
+- **"Port is taken."** Each `ce on` said this once, then served: the
+  httpd it stopped was still letting go of the port.
+- **web finds db by its name** on the hypervisor's switch, through
+  uresolve. It needs no `/etc/hosts` line and no fixed address, and the
+  name holds across restarts.
+- **To check the name from web:** `vm send web 'ping -c 1 db'`.
+
+**5. The page on the LAN.**
+
+```
+vm forward tcp 8081 web:80          # "vm: tcp 8081 forwarded to web port 80"
+vm forward                          # the router's address, flows and forwards
+```
+
+- **Where it is.** The page is at `http://PC_ADDR:8081/ce/`, and the API
+  at `/api/` beside it.
+- **Ports to leave alone.** 8080 is hvweb's. On a NAT control hvweb makes
+  its own forward; on a bridged control it listens on HV_ADDR itself. The
+  router keeps 40000-59999 for itself.
+- **A forward is not kept across a restart of VM 0.** `vm forward` needs
+  web made, and vmd makes it from the console's shell (GRUB's `-e vmd`),
+  while `/etc/rc` runs at the same time. So VM 0's `/etc/rc` tries again
+  until web is there. VM 0 has no `sleep` in its PATH, but
+  `busybox-mmu` has one:
+
+  ```
+  i=0; while [ $i -lt 30 ]; do vm forward tcp 8081 web:80 && break; busybox-mmu sleep 2; i=$((i+1)); done
+  ```
+
+  This line was added on 2026-12-26 and has not yet been tried across a
+  reboot of VM 0. A forward to web holds when web is stopped and started
+  again.
+
+**6. Checking it**, from this host:
+
+```
+node tools/ce/ce-remote-check.mjs PC_ADDR:8081 STORE.tar     # or STORE, the folder
+```
+
+- **What it asks.**
+  - `/api/ping`: a 200 with the store's newest build.
+  - `/api/builds`: the store's builds, each one's commit and time.
+  - The page: `/ce/` and each of its files, the bytes of
+    `src/c4ix/ce/www`.
+  - Every build's quick list (test-c4pc-ce's requests as endpoints), each
+    answer the oracle's: status, JSON type and value.
+- **The result.** It prints ok/FAIL lines, the slowest request, and exits
+  0 or 1.
+- **The first run:** 459 requests in 42 s, every answer the oracle's; the
+  slowest a 500-instruction page of the largest function, 1.6 s.
+- **Options.** `--every K` asks a sample, `--build N` one build only, and
+  `--no-www` skips the page (a deployment from another tree).
+
+At VM 0, `vm send db ce` and `vm send web ce` show each machine's roles,
+what runs, and db's builds.
+
+**What a failure looks like:**
+- **`vm stop db`:** `/api/` answers 504, "the upstream did not answer in
+  time", after httpd's 5 s. The machine is gone, so nothing refuses web's
+  connection. A 502, refused at once, is a cedb that stopped in a running
+  machine. `/ce/` still answers 200.
+- **`vm up db`:** answers again within 3 s, since db boots from its disk
+  and `ce start` runs from `/etc/rc`.
+- **Both guests stopped and started:** ping, builds and a sample of the
+  quick list are as before. The store is on db's disk.
+
+**What test-c4pc-ce does that an install should not:**
+
+| the test | why | an install |
+|---|---|---|
+| a store of a dozen programs (`CE_IMAGES`) | crosses the switch in seconds | the whole build (step 1) |
+| `nc` + `tar x` from VM 0, unchecked | its guests have no SSH | sftp into db, the CRC compared |
+| `swap=0` in c4si's answers | saves writing the swap file | the installer's default |
+| vm.cfg rewritten by hand (`args --no-top`, `autostart no`) | checks that the boot-device changes keep a machine's own argument | `vm create ... autostart`; never edit vm.cfg while the machine runs |
+| hvprobe, `vm boot web archive/disk` | tests of the hypervisor's guest calls | nothing |
+| C4KE and C4DOS machines, `bits=32` refused | tests of `vm create`'s word | nothing |
+| `/vm/images` from a staged hd1 | the test PC has no CD of the build | `vm create` copies from VM 0's CD, or they are there |
+| `vm forward tcp 8080 web:80` | the test PC has no hvweb | 8081; 8080 is hvweb's |
+| 256 MB each | measured with the dozen programs | db 256, web 384 |
+| `autostart no` | the test starts each guest itself | `autostart yes` |
 
 ## The backend interface
 
@@ -568,11 +832,12 @@ stores them (`ce-write-ces1.mjs`; `ces1_write.c`).
 
 | test | tier | what |
 |---|---|---|
-| test-ce-import | full | 64-bit disk's programs imported twice, byte-identical; ce-check's rules and every image against c4r.js; games, private games and rewrites refused |
-| test-ce-importc | full | ceimport in 64-bit C4IX (c4pc-host64w, 256 MB): the 64-bit disk's programs and the sources the host's import read, on an ext2 hd0, imported by ceimport, and by the host importer here with the same `--rev`, `--made` and `--img-g`; the machine's snapshot, read back with debugfs, the host's file for file (`build.txt` but its source and tool lines), and its `MANIFEST`. In the machine: a build again refused, a game refused, a private game never stored, `--gc` removing a stray build directory, no `LOCK` left (`tools/ce/ce-importc-test.py`) |
+| test-ce-import | full | 64-bit disk's programs imported twice, byte-identical; ce-check's rules and every image against c4r.js; games, private games and rewrites refused; then `--games` (a 32-bit game and a private game's name): the game in, build.txt's `games: yes` and `--label`'s line, the private one skipped; ce-check passes it, and fails the same build without the games line; `--games` with `--skip-games` refused |
+| test-ce-importc | full | ceimport in 64-bit C4IX (c4pc-host64w, 256 MB): the 64-bit disk's programs and the sources the host's import read, on an ext2 hd0, imported by ceimport, and by the host importer here with the same `--rev`, `--made` and `--img-g`; the machine's snapshot, read back with debugfs, the host's file for file (`build.txt` but its source and tool lines), and its `MANIFEST`. In the machine: a build again refused, a game refused, a private game never stored, `--gc` removing a stray build directory, no `LOCK` left (`tools/ce/ce-importc-test.py`). Then `--games --label` with a game and a private game's name, here and in the machine: the private one skipped, the two snapshots file for file again; `--games` with `--skip-games` refused |
 | test-ce-db | full | `ce_ops.h` against the machine's opcodes. The store on an ext2 disk in 64-bit C4IX (c4pc-host64w), with cedb serving it. Every answer is compared with `tools/ce/ce-oracle.mjs`'s, which works it out from the store in JavaScript with c4r.js: every image's files and functions in every order; 2,000 functions decoded (`CE_ALL=1`: all) and the largest, and pages of listings; source, lines, offsets, references, names and counts; the requests that must fail. Then booted again: `cedb on`, the quick comparison, `cedb off`. In the first boot, `/bin/c4sp` also runs test-ce-lisp's probe against cedb, to the same `probe-ce.txt`. Then ceapi: about 450 requests (`tools/ce/ce-requests.mjs`'s quick list, as endpoints) by this host's c4sp through the forwarded port, every answer the oracle's; by `/bin/c4sp` in the machine, the same bytes (crc32); and timed there in the machine's cycles (`cycles`) |
 | test-c4ix-apidispatch | full | httpd in 64-bit C4IX with two upstreams, `tools/ce/ce1-echo.lisp` (a CE1 echo in c4sp) as a pipe child and on a TCP port, asked from this host (`tools/ce/apidispatch-test.py`): static files still served; pipe and TCP; one connection kept across both and a file; an upstream's type and a 200 KB answer; HEAD 405; 502 when the pipe's child ends, and a new child; 503 past `-Q 1`; 504 after 5 s, and a new child; 502 when the TCP upstream ends, and at once after; two fewer connections for two upstreams |
 | test-codeengine | full | M1's gate: the 64-bit disk's store on hd0, the machine booted from the root archive in 64-bit C4IX (c4pc-host64w), asked from this host (`tools/ce/codeengine-test.py`). `ce on --disk hd0` and `/etc/rc`'s line; the page's files through `/var/www/ce`; every request of `tools/ce/ce-requests.mjs`'s quick list as an endpoint through httpd, each answer the oracle's (`ce-apitest.mjs http`); the machine's memory after 500 and after 3,000 requests, under 1 MB more; `hload` 8 at once from 4 threads on a list and a function, and a sample again. `/etc/rc` made longer than 4 KB first, and every other line of it still there after `ce on` and `ce off`. Build 2 (the 32-bit disk's programs, none a private game's, and the sources the host's import of them read, staged on hd0) imported in the machine with `ce import`, build 1's files the same CRCs before and after; the oracle has build 2 as the host imported it. The quick list asked of build 2 and a third of it of build 1 (`--build 1`). The machine has 256 MB. Booted again: `ce start` from `/etc/rc`, a sample of each build; `ce off` and nothing on port 80 |
-| test-c4pc-ce | full | The code engine on c4pc's hypervisor, in QEMU with KVM: c4pcw64.elf `--hv` (VM 0 the 64-bit C4IX, driven over COM1), its hd1 the 64-bit kernel and disk and a store of a dozen programs (the oracle's). `vm create` on it: 64-bit unless `bits=` says, `bits=32` refused; C4KE and C4DOS of 64-bit words made and up, hello run at C4KE's shell and mandel at C4DOS's prompt. Two guests, db and web, made with `vm create ... bits=64` (each boots saying "64-bit words"), `c4si -a` in each (base and ce, ce on at boot) and booted from their disks; the store sent to db with nc; db `ce on --roles db`, web `--roles api,web --cedb db:7070`; `vm forward tcp 8080 web:80`, and from this host the page and every request of the quick list, each answer the oracle's. Both stopped and started again: ce from `/etc/rc`, the answers again (`tools/ce/c4pc-ce-test.py`) |
+| test-c4pc-ce | full | The code engine on c4pc's hypervisor, in QEMU with KVM: c4pcw64.elf `--hv` (VM 0 the 64-bit C4IX, driven over COM1), its hd1 the 64-bit kernel and disk and a store of a dozen programs (the oracle's). `vm create` on it: 64-bit unless `bits=` says, `bits=32` refused; C4KE and C4DOS of 64-bit words made and up, hello run at C4KE's shell and mandel at C4DOS's prompt. Two guests, db and web, made with `vm create ... bits=64` (each boots saying "64-bit words"), `c4si -a` in each (base and ce, ce on at boot) and booted from their disks; the store sent to db with nc; db `ce on --roles db`, web `--roles api,web --cedb db:7070`; `vm forward tcp 8080 web:80`, and from this host the page and every request of the quick list of each build (build 2 a game of the 32-bit disk's, imported with `--games`), each answer the oracle's. Both stopped and started again: ce from `/etc/rc`, the answers again (`tools/ce/c4pc-ce-test.py`) |
 | test-ce-hostnet | full | Two 64-bit machines (c4pc-host64w) on UDP cables to a learning switch in the test, whose third port is a QEMU with no machine (`-M none`) for its user network (QEMU's hub alone gives slirp every frame, and slirp reset web's connections to db): db (`ce on --disk hd0 --roles db`, cedb alone) and web (`ce on --roles api,web --cedb vm2:7070`). From this host through web: the page, and a third of the quick list, each answer the oracle's. db's cedb stopped: `/api/` answers 502 and the page 200. Started again: answers again, a sample compared. `ce off` on both (`tools/ce/ce-hostnet-test.py`) |
-| test-ce-lisp | quick | `tools/ce/probe-ce.lisp` with the native c4sp, talking CE1 to `tools/ce/fake-cedb.mjs`, prints `probe-ce.txt` exactly: every escape, `io:`, `net:` and `json:`. Its written form (`c4sp -p`) is a fixed point and runs the same. ceapi's routes: each request of `tools/ce/api-cases.txt` to `fake-cedb.mjs --echo`, the request it made of cedb or the status it answered itself, and 502 with no cedb (`tools/ce/ce-apitest.mjs`). The page: its HTML from answers shaped as cedb's, every kind of operand, a listing in pages, source and references, and ce.js against ce-lib.js and index.html (`tools/ce/ce-page.mjs`) |
+| test-ce-remote | full | `tools/ce/ce-remote-check.mjs` ("Deploying", step 6) against `tools/ce/ce-serve.mjs` on this host: the page and ceapi (the native c4sp) over a store of the 64-bit disk's programs. Given the store as a folder, every check and request ok; as a tar, unpacked under `--work` and removed after. What it must catch: another store's build (its `rev`), `/api/builds` FAILED even with `--every 25`; a page file not the tree's, that file FAILED; nothing at the address, FAILED at once; no store named, or a folder that is no store, exit 2 |
+| test-ce-lisp | quick | `tools/ce/probe-ce.lisp` with the native c4sp, talking CE1 to `tools/ce/fake-cedb.mjs`, prints `probe-ce.txt` exactly: every escape, `io:`, `net:` and `json:`. Its written form (`c4sp -p`) is a fixed point and runs the same. ceapi's routes: each request of `tools/ce/api-cases.txt` to `fake-cedb.mjs --echo`, the request it made of cedb or the status it answered itself, and 502 with no cedb (`tools/ce/ce-apitest.mjs`). The page: its HTML from answers shaped as cedb's, every kind of operand, a listing in pages, source and references; the image picker's tree of a build's folders, and the picker driven on stand-in elements (folders opened and shut, a filter typed, Up, Down, Enter and Escape); and ce.js against ce-lib.js and index.html (`tools/ce/ce-page.mjs`) |

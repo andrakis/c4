@@ -129,7 +129,7 @@ NODE: n_wstr   NFIELD: >off  NFIELD: >slen     ;NODE
 : N2 ( a b tag -- n ) 3 CELLS NEW {: a b n -- n :}
    a n 1 CELLS + !  b n 2 CELLS + !  n ;
 
-GENERIC: GEN                            \ an expression, as a value
+HOOKED-GENERIC: GEN                     \ an expression, as a value
 GENERIC: GEN-ADDR                       \ an expression, as an address
 GENERIC: STMT                           \ a statement
 GENERIC: CT                             \ an expression's C type

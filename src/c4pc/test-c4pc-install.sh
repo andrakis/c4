@@ -11,10 +11,13 @@
 #      the running system, not the CD's packages), two versions, the
 #      SSH server on at boot, a hostname, the CD ejected; modes, a link and a FIFO as they
 #      are in the running system; /bin/install is Busybox's (install -m,
-#      install -d), as on Linux
+#      install -d), as on Linux; its /etc/pkg.conf asks the CD, then the
+#      public repository over https (@repo-after)
 #   2. hd1 booted ALONE (its number hd0 now: the root found by its uuid):
 #      the text entry its menu starts, the hostname, the components; a file
 #      of the person's in /home and root's password are kept by ...
+#      pkg repo --off, --https, --http: its public line out, back, then
+#      plain http
 #   2u. hd1 booted alone by UEFI (OVMF), as Hyper-V's Generation 2 boots
 #      it: its partition 4 the EFI system partition (0xEF, the disc's
 #      /boot/efi.img), GRUB's x86_64-efi build finding grub-efi.cfg on
@@ -26,13 +29,16 @@
 #      menu's entries and default, and adds nothing left out before; /etc/shadow and
 #      /root left open by an older install are closed
 #      From the CD's packages: a disk that was copied gets their records, and
-#      an account, a file in a game's directory and one in /vm stay
+#      an account, a file in a game's directory and one in /vm stay; the
+#      plain http pkg repo chose stays too
 #   4. the CD's 64-bit system installs onto hd1 (reinstall: erased), menu=all:
 #      every 64-bit entry offered, the text one first, the 64-bit hypervisor
-#      both NAT and bridged; booted alone it is the 64-bit system
-#   4b. hd1 reinstalled with the 64-bit bridged hypervisor its default; the
-#      64-bit CD's c4si -u -y -m short hd1 takes it for the hypervisor's and
-#      keeps it first
+#      both NAT and bridged; booted alone it is the 64-bit system; the CD,
+#      then https in its pkg.conf
+#   4b. hd1 reinstalled with the 64-bit bridged hypervisor its default
+#      (repo=http://pkgs.jaithe.dev/: its pkg.conf's public line plain
+#      http); the 64-bit CD's c4si -u -y -m short hd1 takes it for the
+#      hypervisor's and keeps it first, and the plain http
 #   5. setup, the text installer, its keys typed over COM1: hd1 (the
 #      64-bit C4IX: Reinstall), nothing but SSH (on at boot), vi and Doom,
 #      the short menu (the text entry, the desktop not ticked, and recovery),
@@ -209,6 +215,15 @@ dfs "stat /etc/alias" | grep -q "Type: symlink" && dfs "stat /etc/alias" | grep 
 dfs "cat /etc/desktop.apps" | grep -q 'Games/Quake' && bad "1: the Go menu still has Quake" || ok "1: the Go menu has not Quake"
 [ "$(mode /etc/inst.txt) $(mode /etc/instdir) $(mode /etc/instdir/sub)" = "0750 0755 0711" ] && [ -n "$(dfs 'cat /etc/inst.txt')" ] \
   && ok "1: /bin/install is Busybox's, as on Linux: install -m copies with a mode, install -d makes directories" || bad "1: install -m / -d: /etc/inst.txt, instdir, instdir/sub are $(mode /etc/inst.txt) $(mode /etc/instdir) $(mode /etc/instdir/sub)"
+# a PC's disk asks the public repository too, after its own copy and the CD (2026-12-26:
+# "default to the HTTPS source"): CONF's repo lines end NAME's, and say it once
+pubconf () {
+  local f=$1 last=$2
+  [ "$(grep '^repo ' $f | tail -1)" = "repo $last" ] && grep -qx 'repo /mnt/c4pc/pkgs' $f && [ "$(grep -c '^repo https\?://pkgs.jaithe.dev' $f)" = 1 ]
+}
+dfs "cat /etc/pkg.conf" > $W/pkgconf1.txt
+pubconf $W/pkgconf1.txt https://pkgs.jaithe.dev/ && grep -aqx "@repo-after https://pkgs.jaithe.dev/" $W/i32.lf \
+  && ok "1: /etc/pkg.conf: the disk's and the CD's lines, then the public repository over https (@repo-after)" || bad "1: /etc/pkg.conf's repo lines: '$(grep '^repo ' $W/pkgconf1.txt | tr '\n' '|')', c4si: '$(grep -a '^@repo' $W/i32.lf)'"
 
 # ---- 2: hd1 alone, the first disk now ----
 boot d32 disk "expect:c4ix-sh" "sleep:5" \
@@ -218,9 +233,16 @@ boot d32 disk "expect:c4ix-sh" "sleep:5" \
   "send:echo wad > /usr/games/doom/mine.wad\\n" "sleep:1" "send:mkdir /vm\\n" "sleep:1" "send:echo m > /vm/mine\\n" "sleep:1" \
   "send:echo /vm/mine 2 - >> /usr/lib/pkg/records/base-32.files\\n" "sleep:1" "send:echo /usr/games/doom/mine.wad 4 - >> /usr/lib/pkg/records/doom-32.files\\n" "sleep:1" \
   "send:echo mine > /home/mine.txt\\n" "sleep:1" "send:chmod 600 /home/mine.txt\\n" "sleep:1" \
-  "send:chmod 644 /etc/shadow\\n" "sleep:1" "send:chmod 755 /root\\n" "sleep:1" "send:sync\\n" "sleep:3" \
+  "send:chmod 644 /etc/shadow\\n" "sleep:1" "send:chmod 755 /root\\n" "sleep:1" \
+  "send:pkg repo --off\\n" "expect:is not asked" "sleep:1" "send:pkg repo\\n" "expect:--https adds it" "sleep:1" \
+  "send:pkg repo --https\\n" "expect:over https" "sleep:1" "send:pkg repo --http\\n" "expect:over plain http" "sleep:1" \
+  "send:pkg repo\\n" "expect:(the public repository, plain http)" "sleep:1" "send:sync\\n" "sleep:3" \
   "send:shutdown\\n" "sleep:15"
 [ "$(cat $W/d32.st)" = 0 ] && ok "2: hd1, booted alone as hd0, is its root (found by its uuid), with its hostname" || bad "2: a step's answer never came ($(tail -2 $W/d32-qser.out))"
+dfs "cat /etc/pkg.conf" > $W/pkgconf2.txt
+pubconf $W/pkgconf2.txt http://pkgs.jaithe.dev/ && grep -aqx "repo http://pkgs.jaithe.dev/   (the public repository, plain http)" $W/d32.lf \
+  && grep -qx '# the public repository, plain http: chosen for speed (pkg repo --https: back to https)' $W/pkgconf2.txt && ! grep -q ': off' $W/pkgconf2.txt \
+  && ok "2: pkg repo --off, --https, --http: the public line out, back, then plain http (after the CD's)" || bad "2: pkg repo: '$(tr '\n' '|' < $W/pkgconf2.txt)'"
 
 # ---- 2u: hd1 alone by UEFI (OVMF): partition 4, GRUB's EFI build ----
 t4=$(python3 -c 'import sys,struct; b=open(sys.argv[1],"rb").read(512); e=b[494:510]; print("%02x %d %d" % (e[4], struct.unpack("<I", e[8:12])[0], struct.unpack("<I", e[12:16])[0]))' $B)
@@ -288,6 +310,8 @@ dfs "cat /usr/lib/pkg/records/doom-32.files" | grep -qE '^/usr/games/doom/doom.c
 has /usr/games/quake && bad "3: the upgrade added Quake, left out before" || ok "3: nothing left out before was added"
 doomlink /usr/games/bin/doom && doomlink /usr/games/bin/tdoom && ok "3: /usr/games/bin/doom and tdoom are still links to doom.c4r (not copies)" \
   || bad "3: /usr/games/bin/doom, tdoom: $(dfs 'stat /usr/games/bin/doom' | head -2 | tr '\n' ' ') / doom.c4r inode $(ino /usr/games/doom/doom.c4r)"
+dfs "cat /etc/pkg.conf" > $W/pkgconf3.txt
+cmp -s $W/pkgconf2.txt $W/pkgconf3.txt && ok "3: /etc/pkg.conf kept: the plain http pkg repo --http chose" || bad "3: /etc/pkg.conf: '$(tr '\n' '|' < $W/pkgconf3.txt)'"
 [ "$(md5sum < $A)" = "$sum0" ] && ok "3: hd0 is as it was" || bad "3: hd0 was written to"
 
 # ---- 4: the 64-bit system over it ----
@@ -306,6 +330,9 @@ boot d64 disk "expect:c4ix-sh" "sleep:5" "send:cat /proc/cpuinfo\\n" "expect:wor
 grep -aqE "word size[^:]*: 64" $W/d64.lf && ok "4: hd1 boots the 64-bit system" || bad "4: '$(grep -a 'word size' $W/d64.lf | head -1)'"
 dfs "cat /usr/lib/pkg/records/base-64.files" | grep -qE '^/bin/sh [0-9]+ [0-9a-f]{64}$' && ok "4: from the 64-bit packages" || bad "4: /usr/lib/pkg/records/base-64.files is not a package's"
 has /home/mine.txt && bad "4: the reinstall kept /home (it erases)" || ok "4: the reinstall erased what was there"
+dfs "cat /etc/pkg.conf" > $W/pkgconf4.txt
+pubconf $W/pkgconf4.txt https://pkgs.jaithe.dev/ && grep -aqx "@repo-after https://pkgs.jaithe.dev/" $W/i64.lf \
+  && ok "4: /etc/pkg.conf: the CD's line, then the public repository over https" || bad "4: /etc/pkg.conf's repo lines: '$(grep '^repo ' $W/pkgconf4.txt | tr '\n' '|')', c4si: '$(grep -a '^@repo' $W/i64.lf)'"
 [ "$(md5sum < $A)" = "$sum0" ] && ok "4: hd0 is as it was" || bad "4: hd0 was written to"
 
 # ---- 4b: an upgrade keeps a 64-bit hypervisor default ----
@@ -313,7 +340,7 @@ has /home/mine.txt && bad "4: the reinstall kept /home (it erases)" || ok "4: th
 # c4si -u from the CD's plain 64-bit system: the disk's default is the
 # hypervisor's by its version (hv: yes), not by its title's start
 HV64B=$(vers title 64 bridged yes)
-mapfile -t ANSHV < <(answers /tmp/h "mode=reinstall" "disk=hd1" "components=all" "services=hvweb" "versions=hv64-bridged recovery64" "default=hv64-bridged" "swap=0")
+mapfile -t ANSHV < <(answers /tmp/h "mode=reinstall" "disk=hd1" "components=all" "services=hvweb" "versions=hv64-bridged recovery64" "default=hv64-bridged" "swap=0" "repo=http://pkgs.jaithe.dev/")
 boot u64hv cd64 "expect:c4ix-sh" "sleep:2" "send:mount cdrom\\n" "sleep:2" \
   "${ANSHV[@]}" "send:c4si -a /tmp/h --progress\\n" "expect:@done" "sleep:2" \
   "send:c4si -u -y -m short hd1\\n" "expect:c4si: upgraded" "sleep:2" \
@@ -325,6 +352,9 @@ dfs "cat /boot/grub/grub.cfg" > $W/menu4b.cfg
   && ok "4b: the 64-bit bridged hypervisor kept first, and recovery" || bad "4b: the menu: '$(head -1 $W/menu4b.cfg)', '$(entries $W/menu4b.cfg | tr '\n' '|')'"
 # the web interface on at boot (plan-hvweb W6): c4si's line, hvweb -d, which makes its password at its first start
 has /bin/hvweb && dfs "cat /etc/rc" | grep -qx "hvweb -d" && ok "4b: services=hvweb: /bin/hvweb, and hvweb -d in /etc/rc" || bad "4b: hvweb on at boot: '$(dfs "cat /etc/rc" | grep hvweb)'"
+dfs "cat /etc/pkg.conf" > $W/pkgconf4b.txt
+pubconf $W/pkgconf4b.txt http://pkgs.jaithe.dev/ && grep -aqx "@repo-after http://pkgs.jaithe.dev/" $W/u64hv.lf \
+  && ok "4b: repo=http://pkgs.jaithe.dev/: the public line plain http, and the upgrade kept it" || bad "4b: /etc/pkg.conf's repo lines: '$(grep '^repo ' $W/pkgconf4b.txt | tr '\n' '|')', c4si: '$(grep -a '^@repo' $W/u64hv.lf | tr '\n' '|')'"
 
 # ---- 5: setup, the keys typed over COM1 (c4tui's raw keys) ----
 # The keys go ahead of the screens: setup reads them as each one asks

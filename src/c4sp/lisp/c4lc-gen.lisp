@@ -119,7 +119,13 @@
 (define g:nlabel 0)       ;; next label id
 (define g:ty 0)           ;; c4cc's ty: type of the value in the accumulator
 
-(define g:emit (lambda (i) (set! g:code (g:cons i g:code))))
+;; g:nemit counts what is emitted, past -g's zero-size line and func
+;; items, so that g:reuse can tell that nothing ran since a branch
+(define g:nemit 0)
+(define g:emit (lambda (i)
+	(begin
+		(if (if (= (head i) 'line) true (= (head i) 'func)) nil (set! g:nemit (+ g:nemit 1)))
+		(set! g:code (g:cons i g:code)))))
 ;; the last instruction emitted, past -g's zero-size line and func items
 (define g:lastreal (lambda (c)
 	(if (empty? c) (list 'none)
@@ -3135,7 +3141,8 @@
 		(define d (list 'deref (list 'ltempv off pt)))
 		(list 'assign d (list (head rhs) d (g:third rhs))))))
 (define g:expr (lambda (e)
-	(if g:fpon (if (g:fpnode? e) (g:fpexpr e) (g:expr/0 e)) (g:expr/0 e))))
+	(if (if g:reuse (g:rhit? e) false) (g:rtake)
+	(if g:fpon (if (g:fpnode? e) (g:fpexpr e) (g:expr/0 e)) (g:expr/0 e)))))
 (define g:expr/0 (lambda (e)
 	(if (= (head e) 'opassign) (if (g:bfinfo (g:second e)) (g:bfopassign e) (g:expr (g:oplower e)))
 	(if (= (head e) 'bftemp) (g:bfget e)
@@ -3296,9 +3303,12 @@
 		(if (= h 'land)
 			(begin
 				(g:texpr (g:second e))
+				(define rm (g:rmark (g:second e)))
 				(define l (g:newlabel))
 				(g:emit (list 'BZ (list 'code l)))
+				(g:rarm! rm)
 				(g:texpr (g:third e))
+				(set! g:reuse nil)
 				(g:label! l)
 				(set! g:ty g:INT))
 		(if (= h 'lor)
@@ -3350,6 +3360,74 @@
 				(g:load! g:ty))
 		(set! g:lastarray true)))))
 
+;; ---- a tested value still in A (docs/c4lc-design.md 14.33) ----
+;;
+;; BZ (and BNZ) leave A as it was, so where the code after a test that
+;; falls through reads the tested lvalue again before it emits anything,
+;; the value is already there: `p ? p->x : 0`, `p && p->x`,
+;; `if (p) return *p;`, `while (n) n = n->next;`. The test marks it
+;; (g:rmark, after g:texpr), the branch arms it (g:rarm!), and g:expr
+;; takes it (g:rtake) for an expression equal to the tested one, while
+;; g:nemit says nothing has been emitted since the branch -- no call, no
+;; store, no label to arrive from somewhere else -- and its names still
+;; mean the same objects (a block may have declared one again). Only a
+;; read of a non-volatile object counts: a variable, *, ->, . and [] of
+;; such, subscripts of a number or such a variable; nothing that is a
+;; long long or a float (g:texpr's test is a call or a comparison then),
+;; a struct or an array. A volatile is read again, as C asks.
+(define g:reuse nil)      ;; (X SYMS TY LASTARRAY NEMIT) armed, or nil
+(define g:nreuse 0)       ;; how often a value was taken
+;; nothing volatile at any level, so an array's elements too, whichever
+;; level its declaration gave them (g:dropvar?'s rule)
+(define g:rnv? (lambda (e) (= 0 (bit:and (g:qualof e) g:VBITS))))
+(define g:rpure? (lambda (e)
+	(begin
+		(define h (head e))
+		(if (= h 'var)
+			(if (g:member? (g:second (g:find (g:second e))) '(loc glo extg)) (g:rnv? e) false)
+		(if (if (= h 'deref) true (if (= h 'arrow) true (= h 'member)))
+			(if (g:rpure? (g:second e)) (g:rnv? e) false)
+		(if (= h 'index)
+			(if (g:rpure? (g:second e))
+				(if (if (= (head (g:third e)) 'num) true
+						(if (= (head (g:third e)) 'var) (g:rpure? (g:third e)) false))
+					(g:rnv? e) false)
+				false)
+		false))))))
+;; the symbols X's names stand for, in order
+(define g:rsyms (lambda (e)
+	(begin
+		(define h (head e))
+		(if (= h 'var) (list (g:find (g:second e)))
+		(if (= h 'num) (list)
+		(if (= h 'index) (+ (g:rsyms (g:second e)) (g:rsyms (g:third e)))
+		(g:rsyms (g:second e))))))))
+(define g:rok? (lambda (x)
+	(begin
+		(define t (g:typeof x))
+		(if (g:ll? t) false
+		(if (g:fp? t) false
+		(if (g:svalue? t) false
+		(if (g:rowty? t) false
+		(g:rpure? x))))))))
+;; just after g:texpr X: what taking it must give back, or nil
+(define g:rmark (lambda (x)
+	(if g:lastarray nil
+	(if (g:rok? x) (list x (g:rsyms x) g:ty g:lastarray) nil))))
+;; just after the branch
+(define g:rarm! (lambda (m)
+	(set! g:reuse (if m (+ m (list g:nemit)) nil))))
+(define g:rhit? (lambda (e)
+	(if (= g:nemit (index g:reuse 4))
+		(if (= e (head g:reuse)) (= (g:rsyms e) (g:second g:reuse)) false)
+		(begin (set! g:reuse nil) false))))
+(define g:rtake (lambda ()
+	(begin
+		(set! g:ty (index g:reuse 2))
+		(set! g:lastarray (index g:reuse 3))
+		(set! g:reuse nil)
+		(set! g:nreuse (+ g:nreuse 1)))))
+
 ;; c4's ?: has its else-arm's type. With an unsigned arm in it, both
 ;; arms convert to the usual arithmetic type instead, as C says.
 (define g:condexpr (lambda (e)
@@ -3360,10 +3438,13 @@
 		(define u (if ll false (g:unsbin? tt et)))
 		(define rt (g:uac tt et))
 		(g:texpr (g:second e))
+		(define rm (g:rmark (g:second e)))
 		(define l1 (g:newlabel))
 		(define l2 (g:newlabel))
 		(g:emit (list 'BZ (list 'code l1)))
+		(g:rarm! rm)
 		(if ll (g:llval (g:third e)) (g:expr (g:third e)))
+		(set! g:reuse nil)
 		(if u (g:convert! g:ty rt) nil)
 		(g:emit (list 'JMP (list 'code l2)))
 		(g:label! l1)
@@ -3541,10 +3622,13 @@
 		(define sj (if (= g:allocas 0) 0 (if (g:sjcall? (g:second s)) (g:ltempw 1) 0)))
 		(if (= sj 0) nil (g:sjkeep sj))
 		(g:texpr (g:second s))
+		(define rm (g:rmark (g:second s)))
 		(define l1 (g:newlabel))
 		(g:emit (list 'BZ (list 'code l1)))
+		(g:rarm! rm)
 		(g:sjback sj)
 		(g:stmt (g:third s))
+		(set! g:reuse nil)
 		(if (= (index s 3) nil)
 			(begin
 				(if (= sj 0) (g:label! l1)
@@ -3576,10 +3660,13 @@
 		(if tested
 		(begin
 			(g:texpr (g:second s))
-			(g:emit (list 'BZ (list 'code lend))))
+			(define rm (g:rmark (g:second s)))
+			(g:emit (list 'BZ (list 'code lend)))
+			(g:rarm! rm))
 		nil)
 		(define here g:lineloc)
 		(g:stmt (g:third s))
+		(set! g:reuse nil)
 		(g:loopline here)
 		(g:emit (list 'JMP (list 'code lc)))
 		(if tested (g:label! lend) (g:label-jumped! lend))
@@ -3603,10 +3690,13 @@
 		(if tested
 		(begin
 			(g:texpr (g:third s))
-			(g:emit (list 'BZ (list 'code lend))))
+			(define rm (g:rmark (g:third s)))
+			(g:emit (list 'BZ (list 'code lend)))
+			(g:rarm! rm))
 		nil)
 		(define here g:lineloc)
 		(g:stmt (index s 4))
+		(set! g:reuse nil)
 		(g:loopline here)
 		(g:label! lstep)
 		(if (= (index s 3) nil) nil (g:effect/s (index s 3)))
@@ -5241,6 +5331,7 @@
 (define gen:module (lambda (ast)
 	(begin
 		(set! g:code (list))
+		(set! g:reuse nil)
 		(set! g:nlabel 0)
 		(set! g:jumped (list))
 		(set! g:ilabs (list))

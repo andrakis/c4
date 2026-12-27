@@ -573,9 +573,12 @@ static void sp_pidfile(char *name, char *out) {
     upathjoin(out, 128, out, "sparse.pid");
 }
 // NAME's helper for machine ID, if it still runs: the task sparse.pid
-// names, if its command line is "... sparse ID NAME ..." (SYS_TASKARGS),
-// so that an id another task has since been given is never taken for it;
-// 0 if none
+// names, if its command line is "... sparse ID ..." (SYS_TASKARGS), so
+// that an id another task has since been given is never taken for it;
+// 0 if none. By the machine's id alone, not its name: a machine renamed
+// while it ran keeps the helper it had, under its old name, and vm delete
+// left it holding the image, which then could not be removed
+// (test-hvweb-admin, 2026-12-27)
 static char hp_line[200];
 static int helper_task(int id, char *name) {
     char pf[128], b[16], want[96], *p;
@@ -585,7 +588,7 @@ static int helper_task(int id, char *name) {
     b[k] = 0;
     if ((pid = uatoi(b)) <= 1) return 0;
     if (ksys(SYS_TASKARGS, pid, (int)hp_line, sizeof hp_line) < 0) return 0;
-    ustrcpy(want, " sparse "); ustrcat(want, uitoa(id, b)); ustrcat(want, " "); ustrcat(want, name); ustrcat(want, " ");
+    ustrcpy(want, " sparse "); ustrcat(want, uitoa(id, b)); ustrcat(want, " ");
     n = ustrlen(want);
     p = hp_line;
     while (*p) { if (!ustrncmp(p, want, n)) return pid; ++p; }

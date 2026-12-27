@@ -447,7 +447,7 @@ httpd -Q N                               N requests waiting for each PREFIX at m
 - **fds.** Each upstream takes two of httpd's fds, so httpd takes two
   fewer connections at once for each. Its first line says how many:
   `httpd: serving DIR on TCP port P, N connections at once`.
-- Children are started as `nobody`, as httpd runs, and inherit none of
+- Children are started as `www`, as httpd runs, and inherit none of
   httpd's own fds.
 
 ## ce

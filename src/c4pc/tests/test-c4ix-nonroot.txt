@@ -7,11 +7,14 @@
 #   NR1 the servers' users (www, cedb, ftp); httpd as www
 #   NR2 console autologin; NR3 the desktop as a user (persist, ~/.config,
 #   /var/run); NR5 sudo; NR7 the live user; NR9 the games' saves
-user www: none
-user cedb: none
-user ftp: none
+user www: there
+user cedb: there
+user ftp: there
 user live: none
-httpd runs as: nobody
+httpd runs as: www
+cedb runs as: cedb
+c4exporter runs as: nobody
+ftpd's anonymous logins as: ftp
 console autologin (root): usage: console login on|off|status | console seat
 persist save: rc 1: persist: only root may save the changes
 shutdown (not the seat): rc 1: shutdown: only root may stop the machine
@@ -35,7 +38,7 @@ desktop's settings (/etc/desktop.cfg): rc 1: sh: can't create /etc/desktop.cfg: 
 32: a game saves in /usr/games/doom: rc 1: sh: can't create /usr/games/doom/.nonroot: Permission denied
 64: a game saves in /usr/games/doom: rc 1: sh: can't create /usr/games/doom/.nonroot: nonexistent directory
 a new home in /home: rc 1: mkdir: cannot create /home/other
-/var/run: rc 1: sh: can't create /var/run/nonroot: nonexistent directory
+/var/run: rc 1: sh: can't create /var/run/nonroot: Permission denied
 /tmp: works
 her own home: works
 the seat after login -f alice: seat uid N

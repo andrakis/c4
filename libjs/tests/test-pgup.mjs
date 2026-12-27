@@ -4,7 +4,9 @@
 // C4IX keeps the user's changes on drive 1 (src/c4ix/user/persist.c) and
 // lays them over whatever root archive the disk has. Two archives stand in
 // for two publishes: OLD, the disk's c4ix-root.tgz with one file more, and
-// NEW, the disk's own. Checked here, on the console, drive 1 a Map:
+// NEW, the disk's own. NEW's .id is "DIGEST CRC TARSIZE", OLD's "DIGEST
+// TARSIZE", as a publish before the CRC (2026-12-28) wrote it. Checked
+// here, on the console, drive 1 a Map:
 //
 //   - a save on OLD: a file of the user's, a change to a file the system
 //     ships, a deletion of one; the version stamp (1:c4ix-persist.ver)
@@ -19,9 +21,12 @@
 //   - a stale archive: NEW's .id beside OLD's bytes (a browser's cached
 //     copy) is read, said, and not kept as NEW, so the next boot with the
 //     real NEW unpacks it again; and no upgrade is said for it. OLD
-//     always inflates to a size other than NEW's, which is what persist
-//     tells them apart by
-//   - the disk's own .id is "DIGEST TARSIZE" (build-images.sh)
+//     always inflates to a size other than NEW's: persist's first test
+//   - the same with NEW's .id as a publish before the CRC wrote it (no
+//     CRC): the size still tells them apart
+//   - a stale archive that inflates to just NEW's size, other bytes (a
+//     file of NEW's changed): the CRC tells it, the same way
+//   - the disk's own .id is "DIGEST CRC TARSIZE" (build-images.sh)
 //
 // The kernel skew of a publish (the old site's kernel with the new disk)
 // is not here: that kernel stops at vfsload, before persist runs, and
@@ -70,7 +75,11 @@ const entry = (name, text) => {
   h.write(sum.toString(8).padStart(6, '0') + '\0 ', 148);
   return Buffer.concat([h, body, Buffer.alloc((512 - body.length % 512) % 512)]);
 };
-const idOf = (tgz, tar) => Buffer.from(`${createHash('sha256').update(tgz).digest('hex').slice(0, 16)} ${tar.length}\n`);
+// CRC-32 (IEEE, gzip's), as 8 hex digits
+const CRCT = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+const crc32 = b => { let c = 0xFFFFFFFF; for (const x of b) c = CRCT[(c ^ x) & 255] ^ (c >>> 8); return ((c ^ 0xFFFFFFFF) >>> 0).toString(16).padStart(8, '0'); };
+// an archive's .id: "DIGEST CRC TARSIZE"; without CRC, an older publish's "DIGEST TARSIZE"
+const idOf = (tgz, tar, crc = true) => Buffer.from(`${createHash('sha256').update(tgz).digest('hex').slice(0, 16)} ${crc ? crc32(tar) + ' ' : ''}${tar.length}\n`);
 const newTgz = new Uint8Array(readFileSync(join(DISK, 'c4ix-root.tgz')));
 const newTar = gunzipSync(newTgz);
 // OLD: NEW's members, one file more, and the end. tar pads NEW to its 10 KB
@@ -80,24 +89,34 @@ const newTar = gunzipSync(newTgz);
 const oldBody = Buffer.concat([newTar.subarray(0, tarSize(newTar)), entry('etc/pgup-old-base', 'the old system\n'), Buffer.alloc(1024)]);
 const oldTar = oldBody.length === newTar.length ? Buffer.concat([oldBody, Buffer.alloc(512)]) : oldBody;
 const oldTgz = new Uint8Array(gzipSync(oldTar));
-const OLD = { tgz: oldTgz, id: idOf(oldTgz, oldTar) }, NEW = { tgz: newTgz, id: idOf(newTgz, newTar) };
-const STALE = { tgz: oldTgz, id: NEW.id };
+const OLD = { tgz: oldTgz, id: idOf(oldTgz, oldTar, false) }, NEW = { tgz: newTgz, id: idOf(newTgz, newTar) };
+const STALE = { tgz: oldTgz, id: NEW.id }, STALE_NOCRC = { tgz: oldTgz, id: idOf(newTgz, newTar, false) };
 // a file each system ships, which the user changes, and one the user deletes
 const CHANGED = '/usr/include/README.md', DELETED = '/usr/include/ctype.h';
+// SAME: NEW's tar with a byte of CHANGED's changed (the user's copy is laid
+// over it, so the boot reads the same), the size NEW's, under NEW's .id
+const sameTar = Buffer.from(newTar);
+{ let p = 0;
+  while (p + 512 <= sameTar.length && sameTar[p]) { const h = sameTar.subarray(p, p + 512), size = parseInt(h.subarray(124, 136).toString('latin1').replace(/\0.*$/s, '').trim() || '0', 8);
+    if ('/' + h.subarray(0, 100).toString('latin1').replace(/\0.*$/s, '').replace(/^\.\//, '') === CHANGED && size > 0) { sameTar[p + 512] ^= 1; break; }
+    p += 512 + Math.ceil(size / 512) * 512; } }
+const SAME = { tgz: new Uint8Array(gzipSync(sameTar)), id: NEW.id };
 const members = tar => { const m = new Set(); let p = 0;
   while (p + 512 <= tar.length && tar[p]) { const h = tar.subarray(p, p + 512);
     m.add('/' + h.subarray(0, 100).toString('latin1').replace(/\0.*$/s, '').replace(/^\.\//, ''));
     p += 512 + Math.ceil(parseInt(h.subarray(124, 136).toString('latin1').replace(/\0.*$/s, '').trim() || '0', 8) / 512) * 512; }
   return m; };
 if (!check(members(newTar).has(CHANGED) && members(newTar).has(DELETED), `the root archive ships ${CHANGED} and ${DELETED}`)) process.exit(1);
+if (!check(sameTar.length === newTar.length && crc32(sameTar) !== crc32(newTar), 'the same-size stale tar is NEW\'s size, with other bytes')) process.exit(1);
 
 class LazyDisk extends Map {
   constructor(sys) {
     super(); this.sizes = new Map(JSON.parse(readFileSync(join(DISK, 'index.json'), 'utf8')));
     this.set('c4ix-root.tgz', sys.tgz);
     this.set('c4ix-root.tgz.id', sys.id);
-    // c4ix.sizes: the root archive's size as this one has it (and persist's)
-    let sz = Buffer.from(this.get('c4ix.sizes')).toString('latin1').replace(/^\d+ c4ix-root\.tgz$/m, `${sys.tgz.length} c4ix-root.tgz`);
+    // c4ix.sizes: the root archive's size as this one has it, and its .id's (and persist's)
+    let sz = Buffer.from(this.get('c4ix.sizes')).toString('latin1').replace(/^\d+ c4ix-root\.tgz$/m, `${sys.tgz.length} c4ix-root.tgz`)
+      .replace(/^\d+ c4ix-root\.tgz\.id$/m, `${sys.id.length} c4ix-root.tgz.id`);
     if (process.env.PGUP_PERSIST) {
       const p = new Uint8Array(readFileSync(process.env.PGUP_PERSIST));
       this.set('c4ix-persist.c4r', p);
@@ -180,22 +199,29 @@ check(!/upgraded/.test(t) && !store.has('c4ix-upgrade.txt') && /^mine$/m.test(t)
 }
 
 // ---- a stale archive: the new .id beside the old bytes ----
-{
+// SYS's archive is stale beside its .id: read, the way WHY says, not kept
+// as NEW, no upgrade said; and the next boot, with NEW, unpacks it again
+function stale(sys, why, what) {
   const [s3] = oldSave();
-  const t3 = machine(STALE, s3).sh(LOOK);
+  const t3 = machine(sys, s3).sh(LOOK);
   const kid = s3.has('c4ix-base.id') ? Buffer.from(s3.get('c4ix-base.id')).toString('latin1') : '';
-  check(/the root archive inflates to \d+ bytes, and its \.id says \d+: an older copy/.test(t3) && /reload the page in ten minutes/.test(t3) &&
-    kid !== idLine(NEW) && !/system upgraded/.test(t3) && /^mine$/m.test(t3),
-    "an archive older than its .id is read, said, not kept as the new one, and no upgrade is said", said(t3) + ` | kept id ${JSON.stringify(kid)}`);
+  check(why.test(t3) && /reload the page in ten minutes/.test(t3) &&
+    kid !== idLine(NEW) && kid !== idLine(sys) && !/system upgraded/.test(t3) && /^mine$/m.test(t3),
+    what, said(t3) + ` | kept id ${JSON.stringify(kid)}`);
   const t4 = machine(NEW, s3).sh(LOOK);
   check(/files, unpacked onto drive 1/.test(t4) && /system upgraded/.test(t4) && Buffer.from(s3.get('c4ix-base.id')).toString('latin1') === idLine(NEW),
-    'the next boot, with the real archive, unpacks it again and says the upgrade', said(t4));
+    '... the next boot, with the real archive, unpacks it again and says the upgrade', said(t4));
 }
+const BYSIZE = /the root archive inflates to \d+ bytes, and its \.id says \d+: an older copy/;
+stale(STALE, BYSIZE, 'an archive older than its .id is read, said (its size), not kept as the new one, and no upgrade is said');
+stale(STALE_NOCRC, BYSIZE, 'the same where the .id has no CRC (a publish before it): the size tells them apart');
+stale(SAME, /the root archive inflates to a tar of CRC [0-9a-f]{8}, and its \.id says [0-9a-f]{8}: an older copy/,
+  'an archive of the same size as its .id says, other bytes: the CRC tells it, and it is read, said, not kept, no upgrade said');
 
 // ---- the disk's own id ----
 if (!process.env.PGUP_IMAGES) {
   const id = readFileSync(join(DISK, 'c4ix-root.tgz.id'), 'latin1').trim();
-  check(id === idLine(NEW), "the disk's c4ix-root.tgz.id is DIGEST TARSIZE (build-images.sh)", `${id} vs ${idLine(NEW)}`);
+  check(id === idLine(NEW), "the disk's c4ix-root.tgz.id is DIGEST CRC TARSIZE (build-images.sh)", `${id} vs ${idLine(NEW)}`);
 }
 
 console.log(fail ? 'test-pgup: FAILED' : 'test-pgup: all OK');

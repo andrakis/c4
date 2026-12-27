@@ -251,8 +251,8 @@ tar --format=ustar --sort=name --mtime=@$IMAGE_DATE --owner=0 --group=0 --numeri
     -C $ROOT -cf - --no-recursion $MINDIRS --recursion $MINALL | gzip -9n > "$OUT/c4ix-root.tgz"
 for a in c4ix-root; do
     echo $IMAGE_DATE > "$OUT/$a.tgz.date"
-    # "DIGEST TARSIZE", as build-images.sh writes it
-    echo "$(sha256sum "$OUT/$a.tgz" | cut -c1-16) $(gzip -dc "$OUT/$a.tgz" | wc -c)" > "$OUT/$a.tgz.id"
+    # "DIGEST CRC TARSIZE", as build-images.sh writes it
+    echo "$(sha256sum "$OUT/$a.tgz" | cut -c1-16) $(python3 -I -c 'import sys, gzip, zlib; print("%08x" % zlib.crc32(gzip.open(sys.argv[1]).read()))' "$OUT/$a.tgz") $(gzip -dc "$OUT/$a.tgz" | wc -c)" > "$OUT/$a.tgz.id"
 done
 # what a boot of this disk is made of, as packages (pkg.c, provided;
 # build-images.sh's): not src, whose files this disk has not as lazy ones

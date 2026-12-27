@@ -25,6 +25,12 @@ enum { ARC_NOTGZ = -2 };
 // The error text of the last failure, or 0.
 extern char *arc_error;
 
+// The CRC-32 of what the last arc_gunzip, arc_gunzip_to or
+// arc_gunzip_file inflated, where it succeeded: the gzip trailer's, which
+// the inflated data was checked against. Persist holds it against the
+// root archive's .id, at no cost: it is worked out as the data comes.
+extern int arc_crc;
+
 // CRC-32 (IEEE, as gzip uses it) of LEN bytes, continuing from CRC
 // (start at 0). The result is the low 32 bits at either word size.
 int arc_crc32(int crc, char *buf, int len);

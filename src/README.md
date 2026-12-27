@@ -21,8 +21,31 @@ where its own README and design doc are. The top-level
 
 `c4m.c` is c4 plus traps, a cycle interrupt, custom opcodes, protected mode,
 function pointers, `switch`, multi-file loading and library opcodes. It is
-written in the c4 subset, so unmodified c4 can run it. The feature table is
-in the [top-level README](../README.md#c4m-an-extended-c4-that-any-c4-can-run).
+written in the c4 subset, so unmodified c4 can run it:
+
+	$ ./c4 c4m.c load-c4r.c -- src/tests/hello.c4r
+	yello
+
+Compiled natively (`gcc -O2 -o c4m c4m.c`), the same source runs much faster
+and picks up signals, floats and a real clock. What it adds over c4:
+
+| Area | Additions |
+|---|---|
+| Compiler | Reads several `.c` files as one program (the last definition wins). `&func` gives a function's address, and any `int *` can be called (`JSRI`/`JSRS`). `switch`/`case`/`break` compile to a jump table (`JMPA`). `static`, `extern` and `__attribute__((…))` are accepted. |
+| Traps | `install_trap_handler()` runs C code on an unknown opcode, a cycle interrupt, a signal, a segfault, or a protected-mode violation. The handler receives `mode, a, bp, sp, returnpc` as parameters. **Assigning to them changes where execution resumes**, which is all a task switch needs. |
+| Cycle interrupt | `__c4_configure(CONF_CYCLE_INTERRUPT_INTERVAL, n)` gives preemption. `CONF_TRAP_RESTORES_INTERVAL` keeps the interrupt masked for the whole handler. |
+| Custom opcodes | `__c4_opcode(args…, OP)` executes any opcode number. Unknown ones trap, so an OS can define its own system calls as opcodes. |
+| Protected mode | I/O opcodes executed in user mode trap to the kernel. |
+| Library opcodes | `putchar`, `puts`, `memcpy`, `realloc`, `stacktrace`. |
+| Introspection | `__c4_info()` returns capability bits (plain c4 underneath, high-resolution timer, signals, float, protected mode, trap handler installed). `__c4_cycles()`, `__time()` and `__opcode("NAME")` are also available. |
+| Other | `__c4_jmp`, `__c4_adjust`, and `__c4_invoke` (function pointers on a VM with none, by rewriting a stub). Fused `LDL`/`STL`/`POPA`. `FLT` (binary32 float, native builds only). |
+
+**One source, two arms.** Plain c4 skips `#` lines but compiles everything
+between them. c4m.c puts its fallbacks in an `#if C4_ONLY` arm, so plain c4
+compiles the fallbacks. A real preprocessor takes the `#else` arm and binds the
+host's clock, signals and `memcpy` instead. Programs check `__c4_info()`'s bits
+before relying on a feature: C4KE, for example, turns protected mode on only
+when `C4I_PROT` is set.
 
 - `c4m_float.c` is the native-only handler for the `FLT` opcode. Under plain
   c4, `FLT` traps as an illegal opcode, so a guest can emulate floats itself.

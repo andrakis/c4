@@ -5,12 +5,11 @@ c4, over-extended
 C subset compiler and VM in about 500 lines. It was an exercise in minimalism.
 
 This fork is an exercise in over-extending it. Starting from a VM that
-unmodified c4 can still run, it has grown a whole stack. That includes three
-operating systems, a Lisp, a Forth, and three more C compilers, one written in
-that Lisp and one in that Forth. There is a multiprocessor VM, a one-instruction
-computer, and a microcoded breadboard CPU that runs in the browser, plus an
-OpenRISC emulator that boots Linux. Each OS on the ladder can build the next
-from source. On the breadboard, C4DOS builds C4KE, and C4KE builds C4IX.
+unmodified c4 can still run, it has grown a whole stack: compilers, virtual
+machines, several operating systems, and a great deal of software written for
+them or ported to them. The systems run in a browser, on a bare PC or a virtual
+machine, under a hypervisor of their own, and as a Linux program. Each OS on
+the ladder can build the next from source.
 
 [`c4.c`](c4.c) itself is kept as upstream wrote it. The only changes are a
 portability shim and a little more `-d` debug output.
@@ -23,101 +22,141 @@ each on a thread of its own. The [Code Explorer](https://andrakis.github.io/c4/l
 images apart, instruction by instruction and line by line.
 
 
-c4m: an extended c4 that any c4 can run
----------------------------------------
+One stack, many systems
+-----------------------
 
-[`c4m.c`](c4m.c) ("C4 Multiload") is c4's compiler and VM plus the machinery
-an operating system needs. **It is written in the c4 subset, so any unmodified
-c4 can compile and run it:**
+Everything is built from the same few pieces, and every system runs on every
+machine that runs the pieces:
 
-	$ ./c4 c4m.c load-c4r.c -- src/tests/hello.c4r
-	yello
+	   compilers   c4cc · c4lc (Lisp, and compiled: c4sc) · c4fc (Forth) · cpp · c4cxx (C++ to C)
+	                │ write
+	   images      .c4r: relocatable code for the c4 machine, linked by c4rlink
+	                │ run on
+	   machines    c4m (native, or under unmodified c4) · libjs (JavaScript) · c4pc (bare PC, Linux)
+	               c4bb (microcoded breadboard) · c4mp (SMP) · oisc4 (one instruction)
+	                │ boot
+	   systems     C4IX (Unix-like) · C4DOS (single task, grin's windows) · C4KE (multitasking kernel)
 
-That is plain c4 interpreting c4m, which loads and runs a relocatable image
-built by [c4cc](src/c4cc/). Compiled natively (`gcc -O2 -o c4m c4m.c`), the
-same source runs much faster and picks up signals, floats and a real clock.
+- **One instruction set.** The c4 machine is c4's VM, extended by
+  [c4m](c4m.c) with traps, a cycle interrupt, custom opcodes, protected mode
+  and function pointers. Every machine below runs the same images, and is held
+  to the others byte for byte.
+- **One set of compilers.** [c4lc](src/c4sp/) is an optimizing C compiler
+  written in a Lisp written in c4, and [c4sc](src/c4sc/) is the same compiler
+  turned into C. [c4fc](src/c4fc/) is a C99 compiler written in Forth whose
+  output is byte-identical to c4lc's. They build the systems, the libraries and
+  the ported software, on the host and inside the systems.
+- **One set of systems.** C4IX, C4DOS and C4KE run unchanged on libjs, on
+  c4pc, on native c4m and on the breadboard. C4IX and C4KE build in 32-bit
+  and 64-bit versions, and C4DOS has a 64-bit build too.
 
-What c4m adds over c4:
-
-| Area | Additions |
-|---|---|
-| Compiler | Reads several `.c` files as one program (the last definition wins). `&func` gives a function's address, and any `int *` can be called (`JSRI`/`JSRS`). `switch`/`case`/`break` compile to a jump table (`JMPA`). `static`, `extern` and `__attribute__((…))` are accepted. |
-| Traps | `install_trap_handler()` runs C code on an unknown opcode, a cycle interrupt, a signal, a segfault, or a protected-mode violation. The handler receives `mode, a, bp, sp, returnpc` as parameters. **Assigning to them changes where execution resumes**, which is all a task switch needs. |
-| Cycle interrupt | `__c4_configure(CONF_CYCLE_INTERRUPT_INTERVAL, n)` gives preemption. `CONF_TRAP_RESTORES_INTERVAL` keeps the interrupt masked for the whole handler. |
-| Custom opcodes | `__c4_opcode(args…, OP)` executes any opcode number. Unknown ones trap, so an OS can define its own system calls as opcodes. |
-| Protected mode | I/O opcodes executed in user mode trap to the kernel. |
-| Library opcodes | `putchar`, `puts`, `memcpy`, `realloc`, `stacktrace`. |
-| Introspection | `__c4_info()` returns capability bits (plain c4 underneath, high-resolution timer, signals, float, protected mode, trap handler installed). `__c4_cycles()`, `__time()` and `__opcode("NAME")` are also available. |
-| Other | `__c4_jmp`, `__c4_adjust`, and `__c4_invoke` (function pointers on a VM with none, by rewriting a stub). Fused `LDL`/`STL`/`POPA`. `FLT` (binary32 float, native builds only). |
-
-[docs/internals.md](docs/internals.md) explains how each extension works, and
-[src/README.md](src/README.md#c4m-and-its-loaders) lists the related files.
-
-
-Everything degrades gracefully
-------------------------------
-
-Every layer asks what it is running on, then either uses a slower fallback or
-says plainly what it can't do. It does not crash.
-
-- **One source, two arms.** Plain c4 skips `#` lines but compiles everything
-  between them. c4m.c puts its fallbacks in an `#if C4_ONLY` arm, so plain c4
-  compiles the fallbacks. A real preprocessor takes the `#else` arm and binds
-  the host's clock, signals and `memcpy` instead.
-- **Ask before using.** Programs check `__c4_info()` bits before relying on a
-  feature. Tools check `C4I_TRAPH` before probing custom opcodes. For example,
-  C4KE turns protected mode on only when `C4I_PROT` is set, and uses the
-  breadboard's timer only when the board says it has one.
-- **Refuse by name.** [`c4l.c`](c4l.c) loads `.c4r` images under plain c4.
-  Given an image that needs an opcode plain c4 lacks, it names the
-  instruction ("needs JMPA … which plain c4 does not have") and points you
-  at c4m. `make test-c4l` pins this.
-
-| Host | What runs |
-|---|---|
-| native `c4m` | Everything: C4KE and C4IX with preemption, signals, float, real clock |
-| `./c4 c4m.c …` (unmodified c4) | Same programs, slower. No signals or float; the clock is `/proc/uptime` (see below) |
-| `./c4 c4l.c prog.c4r` | Images that use only c4's own opcodes, for example C4DOS's clockless build |
-| 32-bit builds (`c4m32`, `c4cc32`, …) | The images the breadboard and libjs load |
-| [c4bb](src/c4bb/) / [libjs](libjs/) | 32-bit c4m in JavaScript: C4DOS, C4KE and C4IX in a browser |
-
-### Time on Windows
-
-Under unmodified c4, c4m reads the time from `/proc/uptime`, because plain c4
-has no clock of its own. **A Windows build made with MSVC or MinGW has no
-`/proc/uptime`.** There c4m prints `c4m: unable to open uptime file` once,
-and `__time()` returns 0 from then on. Anything that measures or waits on
-time stops working. C4KE, for instance, hangs at boot while measuring
-instructions per second unless it is started with `-m` (skip the
-measurement) or `-c N` (a fixed cycle interval). MSYS2's own gcc
-([docs/windows.md](docs/windows.md)) builds on the Cygwin runtime, which
-has the file.
-
-A natively compiled c4m from this fork has a real clock: `clock_gettime`, or
-`timespec_get` under MSVC. **On Windows, build c4m natively to get working
-time measurement.**
-
-Inside the machine the file exists wherever c4m.c might look for it: C4IX
-makes `/proc/uptime` in its VFS, C4KE in its RAM filesystem, and c4bb's and
-libjs's disk device answers the name too, all from the machine's clock and
-in Linux's format.
+[src/README.md](src/README.md) describes every project, and who compiles whom.
 
 
-The stack
----------
+Where the systems run
+---------------------
 
-	               c4  (unmodified)
-	                │ interprets
-	               c4m ──────────── c4mp (SMP), c4mpg (memory guard), oisc4 (one instruction)
-	                │ runs .c4r images
-	   ┌────────────┼──────────────┬──────────────┐
-	 C4KE          C4IX           C4DOS          c4sp · c4th · c4or1k · …
-	 (multitasking) (Unix-like)    (single task)
+There are three platforms:
 
-	 the same machine, microcoded:  c4bb (breadboard, browser)   libjs (fast JS interpreter)
+| Platform | What it is | Where |
+|---|---|---|
+| [libjs](libjs/) | The c4 machine in JavaScript, in a Web Worker or in Node (`libjs/cli.js`): a terminal, a display, a sound card, a network card, an MMU and several CPUs | Any modern browser, Node |
+| [C4PC](src/c4pc/) | The same engine in C, booted on a PC with nothing under it (`c4pc.elf`, `c4pc64.elf`, `c4pcw64.elf`, the `c4pc.iso` disc). It drives the PC's processors, disks, network card, screen and sound | A PC or a virtual machine |
+| [c4pc-host](src/c4pc/host.c) | C4PC's engine as a Linux program with libjs's flags, so the two can be held to each other | Linux, and a Raspberry Pi (`c4pc-host-pi`) |
 
-**The ladder.** On the breadboard, one power-on can climb from a DOS to a
-Unix-like OS, each system compiled by the one before it:
+They are joined by native `c4m` (and `c4m` under unmodified c4, slowly) and by
+the [breadboard](src/c4bb/), a microcoded CPU simulated and drawn in the
+browser.
+
+### 32 and 64 bits, and both at once
+
+The c4 machine's word is 32 bits on libjs and the breadboard, and 32 or 64
+bits on c4pc and native c4m. C4IX is compiled at both words, with its kernel,
+libraries, programs, desktop and compilers. The games stay 32-bit. `c4pcw64.elf`
+carries both engines, so its hypervisor runs 32-bit and 64-bit machines side by
+side: the 64-bit control C4IX can start C4DOS with grin and the games beside a
+64-bit C4IX ([docs/c4pc-64.md](docs/c4pc-64.md),
+[docs/c4pc-hypervisor.md](docs/c4pc-hypervisor.md#two-words-plan-mixedword-2026-12-26)).
+
+### The C4 Hypervisor
+
+Started from the disc's "C4PC hypervisor" entries, or from a disk it was
+installed on, c4pc runs several c4 machines at once. VM 0 is a control C4IX
+with all of the PC's devices. From its desktop's **Machines** window, or the
+`vm` command, it makes guests and gives them memory, processors (a guest may
+have PC processors to itself), sparse disk images, CDs, and a network. It
+starts them, stops them, pauses them, and attaches to one to give it the
+screen and keyboard. A guest may be C4IX (its desktop or text console), C4KE
+or C4DOS, at either word, or Linux on an emulated OpenRISC 1000.
+[hvweb](docs/c4pc-hvweb.md) serves the same to a browser on the LAN, behind a
+password: the guests' screens, their keys and mouse, and the `vm` commands.
+libjs runs the hypervisor too, with each guest on a thread of its own
+([docs/c4pc-hypervisor.md](docs/c4pc-hypervisor.md)).
+
+### Networking
+
+Every c4 machine has a network card, plugged into a switch. Under c4pc a
+router sits below the switch with one address on the PC's LAN. It gives the
+machines NAT, DNS and port forwards, as a home router does. Machines may
+instead be bridged onto the LAN with addresses of their own, or put on named
+networks of their own. The PC's card is an Intel e1000, a DEC 21140 or
+Hyper-V's synthetic adapter. C4IX has TCP/IP and BSD sockets, and on them
+`ping`, `nc`, `wget` and the rest of Busybox's network tools, an HTTP server,
+FTP, SSH and SFTP (Dropbear), HTTPS (BearSSL), NTP, and `pkg`, which fetches
+packages from a repository. C4DOS has a network too (NET.SYS)
+([docs/c4pc-network.md](docs/c4pc-network.md),
+[docs/c4ix-ssh.md](docs/c4ix-ssh.md), [docs/c4dos-net.md](docs/c4dos-net.md)).
+
+### Real hardware
+
+C4PC is written for real PCs: it boots from GRUB (BIOS or UEFI), finds the
+processors through ACPI, and drives IDE and SATA disks, common network and
+sound cards, and the framebuffer. It has only been tested on different
+virtual machine hosts so far: QEMU (with KVM and without), VirtualBox, VMware,
+Hyper-V (Generation 1 and 2), Bochs, and DOSBox-X through its DOS loader. A
+report from a real PC would be welcome. c4pc-host does run on real hardware:
+Linux PCs, and a Raspberry Pi on a LAN ([docs/c4ix-pi.md](docs/c4ix-pi.md)).
+
+The disc's installer, `c4si`, puts C4IX (32-bit or 64-bit) or the hypervisor
+onto a disk, with GRUB, so that it boots with no CD
+([docs/c4ix-install.md](docs/c4ix-install.md)).
+
+
+The software
+------------
+
+Much has been written for these systems, and much has been ported to them:
+
+- **C4IX** is a Unix-like system: users and permissions, an MMU, several
+  CPUs and threads, `fork`, `mmap`, ptys, ext2 disks, symbolic links, FIFOs,
+  and a shell. It has a windowed desktop with a taskbar, Terminals, Files, a
+  Text Editor, an IDE, a System Monitor and Machines. Its compilers run inside
+  it, and it rebuilds itself from source.
+- **C4DOS** has grin, a graphical shell in the manner of Windows 3.1, on the
+  window kit it shares with C4IX's desktop. **C4KE** has a shell, a RAM
+  filesystem, IPC and its own userland.
+- **Ported to C4IX:** Busybox (with ash), Dropbear, OpenSSH's sftp-server,
+  OpenDoas, BearSSL, and from [ports/](ports/README.md) vim, nano, neatvi,
+  Midnight Commander, btop, pdpmake, and NetSurf, a web browser, with ncurses,
+  glib, PCRE2, zlib and libcurl under them. `configure` scripts run on C4IX.
+- **Games** ([games/](games/README.md)): Wolfenstein 3D, Doom, Rise of the
+  Triad, Quake, Duke Nukem 3D, Shadow Warrior, Blood, OpenTyrian, Super Blit
+  Kart, Frotz with Zork, Open Adventure, Simon Tatham's Puzzles, the Ace of
+  Penguins and the BSD games. c4lc compiles them all. They run in C4IX's
+  desktop, under grin, and on the bare machine, in the browser and on a PC.
+- **Packages:** `pkg` installs, upgrades and reverts C4IX's packages, the
+  kernel among them, from signed repositories
+  ([docs/c4ix-packages.md](docs/c4ix-packages.md)).
+- **Languages:** a Lisp ([c4sp](src/c4sp/)) and a Forth ([c4th](src/c4th/)),
+  each with a C compiler written in it, and an OpenRISC emulator
+  ([c4or1k](src/c4or1k/)) that boots Linux.
+
+
+The ladder
+----------
+
+On the breadboard, one power-on can climb from a DOS to a Unix-like OS, each
+system compiled by the one before it:
 
 1. C4DOS boots and rebuilds its own compiler to a fixed point.
 2. It then compiles C4KE from source and hands its RAM disk to that kernel
@@ -130,6 +169,25 @@ the whole climb runs in one session, games at every rung:
 `?system=c4dos-ladder` ([docs/c4dos-ladder.md](docs/c4dos-ladder.md)).
 
 
+c4m, and lesser hosts
+---------------------
+
+[`c4m.c`](c4m.c) ("C4 Multiload") is c4's compiler and VM plus the machinery
+an operating system needs. **It is written in the c4 subset, so any unmodified
+c4 can compile and run it:**
+
+	$ ./c4 c4m.c load-c4r.c -- src/tests/hello.c4r
+	yello
+
+Every layer asks what it is running on, then uses a slower fallback or says
+plainly what it can't do. Under plain c4 there are no signals or floats, and
+the clock is `/proc/uptime`. [`c4l.c`](c4l.c) loads images under plain c4 and
+names the instruction an image needs that c4 lacks. C4DOS's clockless build
+runs even there. [src/README.md](src/README.md#c4m-and-its-loaders) lists
+what c4m adds and how each host behaves, and
+[docs/internals.md](docs/internals.md) explains how it works.
+
+
 Components
 ----------
 
@@ -140,13 +198,14 @@ Components
 - [c4mp](src/c4mp/): a multiprocessor c4m-compatible VM (SMP, atomics, fused opcodes) with no built-in compiler.
 - [oisc4](src/oisc4/): the whole VM reduced to one instruction. Runs `.c4r` images bit-identically to c4m.
 - [c4bb](src/c4bb/): c4m as a microcoded 32-bit breadboard computer, simulated and drawn in the browser.
-- [libjs](libjs/): c4m as a direct JavaScript interpreter in a Web Worker, with a display the guest draws into.
-- [c4or1k](src/c4or1k/): an OpenRISC emulator (a jor1k port) compiled by c4lc. Boots an unmodified Linux kernel.
+- [libjs](libjs/): c4m as a direct JavaScript interpreter in a Web Worker or Node, with a display, sound, a network, an MMU, several CPUs and the hypervisor.
+- [c4pc](src/c4pc/): libjs's engine in C, on a bare PC (32-bit, x86-64, and the 64-bit machine) and on Linux (`c4pc-host`), with the C4 Hypervisor, its network and router, and the boot disc.
+- [c4or1k](src/c4or1k/): an OpenRISC emulator (a jor1k port) compiled by c4lc. Boots Linux, and is the hypervisor's Linux guest.
 
 **Operating systems**
 
 - [C4KE](src/c4ke/): the C4 Kernel Experiment. A preemptive multitasking kernel written in plain c4, with a shell, ramfs, IPC and a mailbox.
-- [C4IX](src/c4ix/): a Unix-like second OS with a VFS, pipes, redirection and protected-mode syscalls. It runs C4KE's programs unmodified and has a windowed desktop on libjs.
+- [C4IX](src/c4ix/): a Unix-like second OS, at 32 and 64 bits: users, an MMU, SMP, threads, ext2, a network, SSH and packages. It runs C4KE's programs unmodified and has a windowed desktop.
 - [C4DOS](src/c4dos/): a single-tasking DOS that needs no traps at all, and so runs even under plain c4. It is the ladder's first rung. Since 1.1 it has a network: NET.SYS, with PING, FETCH, FTP, FTPD and the rest ([docs/c4dos-net.md](docs/c4dos-net.md)).
 
 **Toolchain**
@@ -158,13 +217,24 @@ Components
 - [c4fp](src/c4fp/): IEEE `float` and `double` in software, which c4lc's floating point compiles to ([docs/c4-float.md](docs/c4-float.md)).
 - [c4th](src/c4th/): Forth-2012 CORE, with a self-hosting metacompiler.
 - [c4fc](src/c4fc/): a C99 compiler written in Forth. Its output is byte-identical to c4lc's.
+- [c4cxx](src/c4cxx/): a translator from a C++ subset to C, for Blood.
+
+**The hypervisor and its tools**
+
+- [`vm`, `vmd` and Machines](docs/c4pc-hypervisor.md): the control C4IX's command, its daemon and its desktop window for the guests.
+- [hvweb](docs/c4pc-hvweb.md): the hypervisor in a browser on the LAN, behind a password.
+- [c4si](docs/c4ix-install.md): the installer, from the disc onto a disk: C4IX at either word, or the hypervisor.
+- [src/c4pc/or1k](src/c4pc/or1k/README.md): the Linux guest's kernel, gcc and files, built from named sources.
 
 **Libraries and programs**
 
 - [c4sh](src/c4sh/): C4KE's shell.
 - [c4tui](src/c4tui/): a character-cell UI library.
 - [grin](src/grin/): C4DOS's graphical shell in the manner of Windows 3.1, on the window kit ([src/winkit](src/winkit/)) it shares with C4IX's desktop, with network windows (Network Status, Ping, Download, File Transfer, FTP Server), at 32 bits and 64.
-- [games/](games/README.md): the ports, each an optional submodule: Wolfenstein 3D, Doom, Rise of the Triad, Quake, Duke Nukem 3D, OpenTyrian, Super Blit Kart, Frotz with Zork, Open Adventure, Simon Tatham's Puzzles, the Ace of Penguins and the BSD games. c4lc compiles them. They run in C4IX's desktop and under C4DOS's grin.
+- [games/](games/README.md): the games, each an optional submodule. c4lc compiles them. They run in C4IX's desktop and under C4DOS's grin.
+- [ports/](ports/README.md): programs and libraries from elsewhere that C4IX runs as its own, each an optional submodule.
+- [third_party/](third_party/): Busybox, Dropbear, OpenSSH's sftp-server, OpenDoas, BearSSL and the CA certificates, with C4IX's changes.
+- [pkgs/](pkgs/README.md): how the games and ports are cut into C4IX's packages.
 - [include/](include/): the headers every build shares, including `u0.h`, the C4KE user runtime.
 - [src/tests](src/tests/) and [src/bench](src/bench/): the test corpus and benchmarks.
 
@@ -193,6 +263,13 @@ Quick start
 	make serve-libjs      # libjs and the C4IX desktop: http://localhost:8472/libjs/web/
 	                      # (both need `make c4bb-images` first)
 
+	make c4pc.iso         # the PC's boot disc: C4IX at 32 and 64 bits, the hypervisor, the installer
+	make test-c4pc        # C4IX on c4pc-host and in QEMU, byte for byte against libjs
+
+Boot `c4pc.iso` in a virtual machine with 2 GB of memory and two or more
+processors. [docs/c4pc-network.md, "Trying it"](docs/c4pc-network.md#trying-it-the-iso)
+walks through the hypervisor and its network.
+
 Each project's README gives its own targets. The [Makefile](Makefile) has the
 rest, with a comment above each rule.
 
@@ -201,6 +278,7 @@ Further reading
 ---------------
 
 - [src/README.md](src/README.md): every project in more detail, and who compiles whom.
+- [src/c4pc/README.md](src/c4pc/README.md): the PC, the hypervisor and its tests.
 - [docs/internals.md](docs/internals.md): how c4m, C4KE and C4IX work inside.
 - [docs/MILESTONES.md](docs/MILESTONES.md): what was built, in order.
 - [docs/README.md](docs/README.md): a map of the design docs, trackers and histories.

@@ -43,6 +43,13 @@
 ;; ... and whether it is a system header (reached by an <...> include, or
 ;; from one): their file numbers go in the lexer's lex:sysfiles
 (define pp:cursys false)
+;; ... and the -I directories after the one it was found in, where an
+;; #include_next in it looks: (list DIRS), DIRS maybe nil; false when it
+;; was not found through the -I list (the file compiled, a "..." beside
+;; its includer, an absolute name). pp:resolve leaves a found file's in
+;; pp:lastnext.
+(define pp:curnext false)
+(define pp:lastnext false)
 (define pp:MAXDEPTH 24)
 (define pp:MAXEXPAND 64)    ;; rescan limit per token position
 
@@ -244,6 +251,14 @@
 		(define full (+ (+ (head paths) "/") name))
 		(if (file:exists (file:path full)) full
 		(next pp:trypaths name (tail paths)))))))
+;; ... and where it was found: (FULL (list REST)), REST the directories
+;; after its own; false when no directory has it
+(define pp:findpath (lambda (name paths)
+	(if (empty? paths) false
+	(begin
+		(define full (+ (+ (head paths) "/") name))
+		(if (file:exists (file:path full)) (list full (list (tail paths)))
+		(next pp:findpath name (tail paths)))))))
 
 ;; Where an #include finds its file, in c4fc's order (PP-RESOLVE):
 ;; an absolute name as it is; a "..." name beside the including file
@@ -253,18 +268,31 @@
 ;; Last, the working directory. c4fc never looks there, but c4lc always
 ;; did, and FIRST: so "x.h" from src/c4ix/sys.c found ./x.h before
 ;; src/c4ix/x.h. Last it can only rescue a name nothing else finds.
+;;
+;; ANGLE 'Next is #include_next (gcc's): the -I directories after the one
+;; the file it is in was found in, so a header can wrap the one of the
+;; same name it hides (bsd-games' include/stdio.h, gnulib's). In a file
+;; not found through the -I list, the whole list, as <...>, as gcc's.
 (define pp:resolve (lambda (name angle)
+	(if (= angle 'Next)
+		(if pp:curnext
+			(begin
+				(define n (pp:findpath name (head pp:curnext)))
+				(if n (begin (set! pp:lastnext (head (tail n))) (head n))
+					(pp:die (+ "cannot find include_next: " name))))
+			(pp:resolve name true))
 	(begin
+		(set! pp:lastnext false)
 		(define local (if angle false (+ pp:curdir name)))
 		(if (if (> (length name) 0) (= (string:byte name 0) 47) false)
 			(if (file:exists (file:path name)) name
 				(pp:die (+ "cannot find include: " name)))
 		(if (if local (file:exists (file:path local)) false) local
 		(begin
-			(define p (pp:trypaths name pp:paths))
-			(if p p
+			(define p (pp:findpath name pp:paths))
+			(if p (begin (set! pp:lastnext (head (tail p))) (head p))
 			(if (file:exists (file:path name)) name
-			(pp:die (+ "cannot find include: " name))))))))))
+			(pp:die (+ "cannot find include: " name)))))))))))
 
 ;; Lex a file and splice its tokens (minus the trailing Eof) in front
 ;; of what is left, so the result is preprocessed by the same walk.
@@ -330,6 +358,7 @@
 	(begin
 		(if (> pp:depth pp:MAXDEPTH) (pp:die "#include nested too deeply") nil)
 		(define path (pp:resolve name angle))
+		(define nxt pp:lastnext)
 		(define src (file:read (file:path path)))
 		(define g (pp:guardof src pp:guards))
 		(define sys (if angle true pp:cursys))
@@ -345,9 +374,9 @@
 				(begin
 					(define gg (pp:guard toks))
 					(if gg (set! pp:guards (pp:cons (list src gg) pp:guards)) nil)))
-			(pp:cons (list 'PPDir (pp:dirname path) -1 path sys)
+			(pp:cons (list 'PPDir (pp:dirname path) -1 path sys nxt)
 				(pp:append (pp:dropeof toks nil)
-					(pp:cons (list 'PPDir pp:curdir -1 pp:curfile pp:cursys) rest))))))))
+					(pp:cons (list 'PPDir pp:curdir -1 pp:curfile pp:cursys pp:curnext) rest))))))))
 
 ;; __LINE__ and __FILE__ (M7b), unless a #define has taken the names: the
 ;; token's line, and the name the file was opened by -- c4fc's PP-BUILTIN
@@ -948,6 +977,15 @@
 					(define hn (head ex))
 					(define angle (pp:flag? hn 1))
 					(list (pp:include (pp:val hn) angle rest) skip))
+			;; #include_next (gcc's): <...>'s search, from the -I directory
+			;; after the one this file was found in (pp:resolve)
+			(if (= name "include_next")
+				(begin
+					(define ex (pp:expandall body nil))
+					(if (empty? ex) (pp:die "#include_next needs a file") nil)
+					(if (= (pp:kind (head ex)) 'Str) nil
+						(pp:die "#include_next needs \"file\" or <file>"))
+					(list (pp:include (pp:val (head ex)) 'Next rest) skip))
 			;; gcc's `# 12 "f"` markers, and #line: honoured where files are
 			;; numbered -- in c4lc always (E1), for its messages and -g's map
 			(if (= name "")
@@ -962,7 +1000,7 @@
 			(if (= name "line")
 				(list (if (if lex:locs (if (empty? body) false (= (pp:kind (head body)) 'Num)) false)
 					(pp:remark (pp:line t) (pp:val (head body)) (tail body) rest) rest) skip)
-			(pp:die (+ "unknown directive: #" name))))))))))))))))))))))
+			(pp:die (+ "unknown directive: #" name)))))))))))))))))))))))
 
 ;; A marker at location D says the next line is line N of FILE (a Str
 ;; token, or the same file): this file's tokens that follow, up to the
@@ -1001,6 +1039,7 @@
 				(set! pp:curdir (pp:val t))
 				(set! pp:curfile (index t 3))
 				(set! pp:cursys (if (= (index t 4) true) true false))
+				(set! pp:curnext (index t 5))
 				(next pp:go (tail toks) skip acc))
 		;; the end of a macro's expansion: it may expand again
 		(if (pp:endmac? t)
@@ -1128,6 +1167,7 @@
 		(set! pp:curdir (pp:dirname (+ "" path)))
 		(set! pp:curfile (+ "" path))
 		(set! pp:cursys false)
+		(set! pp:curnext false)
 		(set! lex:sysfiles nil)
 		(define toks (lex:file path))
 		(pp:kwfix (pp:go toks nil nil) nil))))

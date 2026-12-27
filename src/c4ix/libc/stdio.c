@@ -585,6 +585,12 @@ int scanf(char *fmt, ...) {
 
 int feof(FILE *f) { return (f->flags & __F_EOF) != 0; }
 int ferror(FILE *f) { return (f->flags & __F_ERR) != 0; }
+int getw(FILE *f) {
+    int w;
+    return fread(&w, sizeof(int), 1, f) == 1 ? w : EOF;
+}
+int putw(int w, FILE *f) { return fwrite(&w, sizeof(int), 1, f) == 1 ? 0 : EOF; }
+
 void clearerr(FILE *f) { f->flags = f->flags & ~(__F_EOF | __F_ERR); }
 int fileno(FILE *f) { return f->fd; }
 

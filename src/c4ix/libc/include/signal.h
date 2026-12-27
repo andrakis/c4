@@ -50,6 +50,8 @@
 #define SIGCLD SIGCHLD
 
 typedef void (*sighandler_t)(int);
+// ... and the BSDs' name for it (bsd-games' signal.h asks for it)
+typedef sighandler_t sig_t;
 typedef int sig_atomic_t;
 #define SIG_DFL ((sighandler_t)0)
 #define SIG_IGN ((sighandler_t)1)

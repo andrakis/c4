@@ -112,11 +112,14 @@
 //                                      disc (vm create and vm up do, a word's
 //                                      the first time one is wanted; c4si
 //                                      does onto a disk)
-//   vm games                           machine games, a 32-bit C4DOS (grin and
-//                                      the games), made the first time (vm
-//                                      create games 0 0 c4dos bits=32), started
+//   vm games [--dos]                   machine games, a 32-bit C4IX desktop
+//                                      with the games, made the first time (vm
+//                                      create games 384 0 c4ix bits=32), started
 //                                      if it is not running, and shown in
-//                                      Machines' view (the desktop's Games icon)
+//                                      Machines' view (the desktop's Games
+//                                      icon); --dos: machine games-dos, the
+//                                      32-bit C4DOS (grin and the games in
+//                                      \GAMES), the same way
 //   vm up NAME                         make and start the machine /vm/NAME/vm.cfg
 //                                      says; `vmd` (or vm autostart) every one
 //                                      whose vm.cfg says "autostart yes", in
@@ -1427,18 +1430,27 @@ static int up(char *name);
 static int create(char *name, int mb, int dmb, char *system, int cpus, int autostart, char *net, int bits);
 static int find(char *s);
 // the desktop's Games icon (plan-mixedword X6): machine games, a 32-bit
-// C4DOS -- grin and the games, which are 32-bit -- made the first time,
-// started (or resumed) if it is not running, and shown in Machines' view
-// with the keys (VIEWREQ, which Machines takes at its next second)
-static int games() {
+// C4IX at its desktop with the games (its archive, the disc's 32-bit disk,
+// has them: Doom, Quake, the puzzles...), which are 32-bit; with DOS,
+// machine games-dos, the 32-bit C4DOS (grin and the games in \GAMES), as
+// games was before 2026-12-27 (the person expected C4IX's desktop). Made
+// the first time, started (or resumed) if it is not running, and shown in
+// Machines' view with the keys (VIEWREQ, which Machines takes at its next
+// second). No disk of its own: it runs from its archive, as the CD's
+// desktop does
+enum { GAMES_MB = 384 };
+static int games(int dos) {
+    char *name, cfgp[40];
     int id, st;
+    name = dos ? "games-dos" : "games";
     if (!(hv_words() & 1)) { ufprintf(STDERR, "vm: games: this hypervisor runs no 32-bit machines, and the games are 32-bit\n"); return 1; }
-    if (file_size("/vm/games/vm.cfg") <= 0 && create("games", 0, 0, "c4dos", 1, 0, 0, 32)) return 1;
-    st = (id = find("games")) >= 0 ? hv(C_STATE, id, 0, 0, 0) : 0 - 1;
+    ustrcpy(cfgp, "/vm/"); ustrcat(cfgp, name); ustrcat(cfgp, "/vm.cfg");
+    if (file_size(cfgp) <= 0 && create(name, dos ? 0 : GAMES_MB, 0, dos ? "c4dos" : "c4ix", 1, 0, 0, 32)) return 1;
+    st = (id = find(name)) >= 0 ? hv(C_STATE, id, 0, 0, 0) : 0 - 1;
     if (st == S_PAUSE) hv(C_RESUME, id, 0, 0, 0);
-    else if (st != S_RUN && up("games")) return 1;
-    hv(C_VIEWREQ, (int)"games", 1, 0, 0);
-    uprintf("vm: games: Machines shows it\n");
+    else if (st != S_RUN && up(name)) return 1;
+    hv(C_VIEWREQ, (int)name, 1, 0, 0);
+    uprintf("vm: %s: Machines shows it\n", name);
     return 0;
 }
 // /vm/images' systems of the word of its file NAME, which a machine wants
@@ -2037,7 +2049,7 @@ static int usage_to(int fd) {
     ufprintf(fd, "          net [ID nat|none|NETWORK | ID lan [A.B.C.D/N[,GW[,DNS]]]] |\n");
     ufprintf(fd, "          network [add NAME A.B.C.D/N [outside|hostonly] | set NAME [A.B.C.D/N] [outside|hostonly] | del NAME] |\n");
     ufprintf(fd, "          mkdisk FILE MB | create NAME MB [DISK_MB] [c4ix|c4ix-text|c4ke|c4dos|ISO] [cpus=N] [swap=MB] [net=NET] [bits=32|64] [autostart] [--full] |\n");
-    ufprintf(fd, "          images | mkswap NAME MB | up NAME | helper NAME | autostart | log [NAME] |\n");
+    ufprintf(fd, "          images | mkswap NAME MB | up NAME | helper NAME | autostart | log [NAME] | games [--dos] |\n");
     ufprintf(fd, "          ssh NAME on [-s] | ssh NAME off | ssh NAME key | ssh NAME add | ssh NAME]\n");
     return 2;
 }
@@ -2771,7 +2783,8 @@ int main(int argc, char **argv) {
     if (!ustrcmp(cmd, "net")) return net(argc, argv);
     if (!ustrcmp(cmd, "network") || !ustrcmp(cmd, "networks")) return network(argc, argv);
     if (!ustrcmp(cmd, "ssh")) return ssh_cmd(argc, argv);
-    if (!ustrcmp(cmd, "games") && argc == 2) return games();
+    if (!ustrcmp(cmd, "games") && argc == 2) return games(0);
+    if (!ustrcmp(cmd, "games") && argc == 3 && !ustrcmp(argv[2], "--dos")) return games(1);
     if (argc < 3) return usage();
     if (!ustrcmp(cmd, "place") && argc == 3 && (!ustrcmp(argv[2], "auto") || !ustrcmp(argv[2], "off"))) {
         hv(C_PLACE, 0, argv[2][0] == 'a', 0, 0);

@@ -109,6 +109,31 @@ time.sleep(1)
 r = run('ps')
 httpd = ps_row(r, 'httpd')
 note('httpd runs as', httpd[1] if httpd else ('?' if ' USER ' not in r else 'not seen'))
+# cedb (on an empty store it would not open: a made one), c4exporter, and
+# ftpserver -a: whom each runs as; then all three stopped
+run('mkdir /tmp/cedb')
+run('echo CES1 > /tmp/cedb/MANIFEST')
+run('cedb -d -p 7071 -D /tmp/cedb')
+run('c4exporter -d -p 9101')
+run('ftpserver -a -p 2121 /tmp')
+time.sleep(2)
+r = run('ps')
+cedb = ps_row(r, 'cedb')
+note('cedb runs as', cedb[1] if cedb else 'not seen')
+exp = ps_row(r, 'c4exporter')
+note('c4exporter runs as', exp[1] if exp else 'not seen')
+svd = ps_row(r, 'tcpsvd')
+if svd:
+    n = len(out)
+    run('cat /proc/' + svd[0] + '/cmdline')
+    m = re.search(r'-a\x00(\w+)\x00', out[n:])
+    note("ftpd's anonymous logins as", m.group(1) if m else 'none')
+else:
+    note("ftpd's anonymous logins as", 'tcpsvd not seen')
+for t in (cedb, exp, svd):
+    if t:
+        run('kill ' + t[0])
+time.sleep(1)
 run('adduser -D alice')
 run('echo alice:Wonder1 | chpasswd')
 r = run('console autologin status')

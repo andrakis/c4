@@ -222,8 +222,9 @@ and its group `tty`, which nobody is in; root's, 0600, when nobody has it. `sshd
 logs in. After `su` the terminal is still the first user's by that rule, so a program of the second
 user reaches it as `/dev/tty`, or by the descriptors it has.
 
-**`httpd` is nobody** once it has its port, if root started it: it serves what anyone on the machine
-may read. With no directory given it serves `/var/www`.
+**`httpd` is `www`** once it has its port, if root started it (`nobody` where `/etc/passwd` has no
+`www`, an `/etc` from before plan-nonroot's NR1 kept by upgrades): it serves what anyone on the
+machine may read. With no directory given it serves `/var/www`.
 
 **Without the MMU there is no boundary**, as above: these checks are not made.
 
@@ -312,10 +313,12 @@ as `permtest`.
     deluser alice          # her home stays
 
 **The files**, as Linux has them:
-- `/etc/passwd` has `root` and `nobody` (65534). People start at 1000, each with a group of the
-  same number and name.
-- `/etc/group`: `root` 0, `adm` 4, `tty` 5, `wheel` 10 (root is in it: doas's group, U5), `users`
-  100, `nogroup` 65534.
+- `/etc/passwd` has `root` and `nobody` (65534), and the servers' own users (plan-nonroot NR1): `www`
+  80 (httpd, and the code engine's API it runs), `cedb` 81 (the code engine's database server) and
+  `ftp` 82 (ftpserver's anonymous logins), each with no shell and no password. People start at
+  1000, each with a group of the same number and name.
+- `/etc/group`: `root` 0, `adm` 4, `tty` 5, `wheel` 10 (root is in it: doas's group, U5), `www` 80,
+  `cedb` 81, `ftp` 82, `users` 100, `nogroup` 65534.
 - `/etc/shadow` is 0600 root's, hashes `$5$`. `persist` keeps what changes in all three.
 
 **The tools are Busybox's:**
@@ -422,3 +425,16 @@ tries each thing a person in control does: save the session (`persist save`), sh
 settings, a game's save, `/home`, `/var/run`; then alice takes the seat (`login -f`) and starts the
 desktop. Each comes out as one line, "works" or what it said, held to `test-c4ix-nonroot.txt`.
 That file says what is refused today; each step of plan-nonroot changes its own lines there.
+
+**The servers' own users** (NR1). A server root starts becomes its own user once it has what it
+needed of root's, by `udropto(NAME)` (libc4ix: the user's uid and gid from `/etc/passwd`, no other
+group, all three ids, and root's way back checked gone):
+
+| server | runs as | when it drops |
+|---|---|---|
+| `httpd` (and the API's `c4sp`, its child) | `www` | once it has its port |
+| `cedb` | `cedb` | before it opens the store or takes its port. It only reads the store, which stays root's (`ceimport` writes it, as root): a broken server cannot change it |
+| `c4exporter` | `nobody` | once it has its port: what it reads is anyone's |
+| ftpserver's anonymous logins (`-a`) | `ftp` | Busybox's ftpd becomes it for each anonymous login |
+
+Where an older `/etc/passwd` (kept by an upgrade) has no such user, each is `nobody` instead.

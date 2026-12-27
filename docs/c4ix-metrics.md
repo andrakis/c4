@@ -25,7 +25,8 @@ script, `/etc/rc`, starts the server, and saves the change with `sync`.
 Each program adds or removes only its own line. `-d` starts a copy in
 the background and writes its task id to `/var/run/c4exporter.pid` (`/var/run` is root's, 0755,
 and never kept by `persist`). `-f`
-serves in the foreground.
+serves in the foreground. Started by root, the server is `nobody` once it has its port
+(plan-nonroot NR1): everything it reads is anyone's.
 
 Anyone who can reach the port can read the numbers. Nothing in them is
 secret, but they show what the machine is and what it is doing. Serve

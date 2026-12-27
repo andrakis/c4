@@ -156,16 +156,16 @@ L=$W/s.lf
 has () { grep -qaF -- "$2" $L && ok "$1" || bad "$1 ('$2')"; }
 ip=$(grep -aoE "DHCP for vm0 control: 10\.0\.2\.[0-9]+" $L | head -1 | sed 's/.*: //')
 [ -n "$ip" ] && ok "the control's own lease ($ip)" || bad "the control's lease"
-has "ftpserver serves, and says how" "ftpserver: serving /srv3 on port 2100, uploads allowed, logins as root (Busybox ftpd, the MMU build"
-has "... at the machine's address" "  connect to ftp://$ip:2100/ as root"
+has "ftpserver serves, and says how" "ftpserver: serving /srv3 on port 2100, uploads allowed, logins by password (Busybox ftpd, the MMU build"
+has "... at the machine's address" "  connect to ftp://$ip:2100/ as a user with a password"
 has "... bridged: the LAN reaches it" "(this machine is bridged onto the PC's LAN"
 has "... root with no password: said" "NOTE: root has no password"
 has "a second on its port refused" "ftpserver: already serving on port 2100"
 has "a folder not there refused" "ftpserver: /nowhere: no such folder"
 has "ftpserver status lists it" "ftpserver: port 2100, task "
 has "ftpserver stop stops it" "ftpserver: stopped the one on port 2100"
-has "ftpserver on port 21: ftp://ADDRESS/" "  connect to ftp://$ip/ as root"
-has "ftpserver -r -a: read-only and anonymous, said" "ftpserver: serving /srv3 on port 2200, read-only, logins as root or anonymous"
+has "ftpserver on port 21: ftp://ADDRESS/" "  connect to ftp://$ip/ as a user with a password"
+has "ftpserver -r -a: read-only and anonymous, said" "ftpserver: serving /srv3 on port 2200, read-only, logins by password or anonymous"
 has "ftpserver status: none at the end" "ftpserver: none running"
 for t in nommu mmu ftpserver anon-ro big-ram big-ext2; do
   grep -a "^$t: " $W/client.log | grep -v "^$t: | \|^$t: FEAT\|^$t: SYST\|^$t: the control" | sed 's/^/    /'

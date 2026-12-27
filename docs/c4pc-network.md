@@ -156,7 +156,7 @@ the end; SYS_EVWAIT with pipes set wakes for a socket too.
 - `httpd [-p PORT] [-q] [-d] [-n COUNT] [-A PREFIX=UPSTREAM]... [-Q N] [DIR]`
   -- a directory's files over HTTP/1.0 (GET, HEAD; a directory's
   index.html or a list of it), DIR `/var/www` if it is not given, read as
-  `nobody` whoever starts it, its connections at once in one task through
+  `www` (or `nobody`) whoever starts it, its connections at once in one task through
   poll; `-d` in the background; keep-alive when asked (2026-12). `-A`
   passes a path's requests to a program, through pipes or TCP
   (docs/codeengine.md, "httpd's upstreams").
@@ -1162,8 +1162,8 @@ each connection, and says where to connect:
 
 ```
 c4ix@control:/$ ftpserver
-ftpserver: serving /home on port 21, uploads allowed, logins as root (Busybox ftpd, the MMU build; task 23)
-  connect to ftp://192.168.1.114/ as root -- plain FTP (in WinSCP: FTP, no encryption);
+ftpserver: serving /home on port 21, uploads allowed, logins by password (Busybox ftpd, the MMU build; task 23)
+  connect to ftp://192.168.1.114/ as a user with a password -- plain FTP (in WinSCP: FTP, no encryption);
   passive mode and active mode both work
   (this machine is bridged onto the PC's LAN: any computer there can connect)
   stop it with: ftpserver stop   (log: /tmp/ftpserver-21.log)
@@ -1173,8 +1173,10 @@ ftpserver: serving /home on port 21, uploads allowed, logins as root (Busybox ft
   can be read or written.
 - **-r**: read-only, no uploads, folders, renames or deletes (ftpd without
   `-w`).
-- **-a**: anonymous logins too (any name and password, as root): only on a
-  network you trust. Without it a login is root's, with its password.
+- **-a**: anonymous logins too (any name and password), run as user `ftp`
+  (plan-nonroot NR1; `nobody` where `/etc/passwd` has no `ftp`): they reach
+  what anyone may. Only on a network you trust. Without it a login is a
+  user's, with their password (Busybox's ftpd becomes them).
 - **-p PORT**: another port than 21.
 - **Which Busybox:** the MMU's (`/usr/busybox/mmu/bin`, ftpd forks) when
   the MMU is on, the NOMMU one (`/usr/busybox/bin`) when it is not.
@@ -1190,7 +1192,7 @@ a machine without the MMU):
 
     /usr/busybox/mmu/bin/tcpsvd -vE 0 21 /usr/busybox/mmu/bin/ftpd -w /home &
 
-Any FTP client then logs in as root with that password: WinSCP, FileZilla,
+Any FTP client then logs in as a user, with their password: WinSCP, FileZilla,
 Windows Explorer's `ftp://ADDRESS/`, `curl -T FILE
 ftp://root:PASSWORD@ADDRESS/`, or another machine's `ftpput` and `ftpget`.
 Passive mode (PASV, EPSV) and active mode (PORT) both work.
@@ -1200,8 +1202,8 @@ Passive mode (PASV, EPSV) and active mode (PORT) both work.
   NAT machine's `vm forward` does not open.
 - The folder is the login's `/` (chroot): nothing above it can be read
   or written.
-- `ftpd -a root` takes anonymous logins, as root: only on a network you
-  trust.
+- `ftpd -a ftp` takes anonymous logins, as user `ftp`: only on a network
+  you trust.
 - A login hashes the password: SHA-256's about 3 s at VirtualBox's pace.
 - Every file is dated 1 January 1970: C4IX keeps no time for a file
   (`stat`'s times are 0), though it has the date since TLS0

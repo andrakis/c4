@@ -9,7 +9,7 @@
 import { readFileSync } from 'node:fs';
 import { createMachine, boot } from '../boot.js';
 import { STOP } from '../c4m.js';
-import { GuiDevice, CMD, RGB_ABGR } from '../gui-device.js';
+import { GuiDevice, CMD, GUI, RGB_ABGR } from '../gui-device.js';
 
 const IMG = new URL('../../src/c4bb/images/gui-demo.c4r', import.meta.url);
 let fail = 0;
@@ -163,6 +163,27 @@ check(gui.dropped === 0 && gui.lostCommands === 0, 'nothing dropped either way')
   queue([CMD.RECT, 0, 0, 10, 10, 1]);
   g.blit8([0, 0, 160, 100, src, 160, pal, 320, 200]);
   check(types(g.drain()) === `${CMD.CLIP},${CMD.RECT},${CMD.RGB}`, 'nor one inside a narrower clip');
+}
+
+// ---- a size set just after a screen switch ------------------------------
+// A switch (GUI_SCREEN) queues the new screen's SIZE, the display's size
+// then; a program that sets its own before the queue is drained has that
+// size sent, not the one before it -- the page sized the canvas back to
+// the desktop's 800x600 under gui's 640x480, which was told so (the
+// desktop's test on a busy host, 2026-12-27). Once drained, a size goes
+// as a size asked for (takeSizeRequest), and what was handed out stays.
+{
+  const g = new GuiDevice({ w: 800, h: 600 });
+  const sizes = f => { const s = []; for (let i = 0; f && i < f.length; i += f[i]) if (f[i + 1] === CMD.SIZE) s.push(f[i + 2] + 'x' + f[i + 3]); return s.join(' '); };
+  g.write32(GUI.SCREEN, 1); g.write32(GUI.W, 640); g.write32(GUI.H, 480);
+  check(sizes(g.drain()) === '640x480' && g.w === 640 && g.h === 480, 'a size set after a screen switch is the size it sends');
+  g.write32(GUI.SCREEN, 0);
+  const back = g.drain();
+  g.write32(GUI.W, 1024); g.write32(GUI.H, 768);
+  check(sizes(back) === '800x600' && sizes(g.drain()) === '' && JSON.stringify(g.takeSizeRequest()) === '{"w":1024,"h":768}',
+        'one set after the drain goes as a size asked for, and what was drained stays');
+  g.write32(GUI.SCREEN, 2); g.seal(); g.queue.push(2, CMD.PRESENT); g.write32(GUI.W, 320); g.write32(GUI.H, 200);
+  check(sizes(g.drain()) === '320x200', 'and so with the switch already closed off in a chunk');
 }
 
 // ---- a command over half the ring, with the ring's head in its middle ----

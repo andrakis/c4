@@ -140,6 +140,7 @@ export class GuiDevice {
     this.lut = new Int32Array(256);
     this.coveredDrops = 0;               // frames dropped so
     this.sizeReq = null;
+    this.sizeOut = null;                 // a screen switch's SIZE, not yet drained: [its words, where]
     this.t0 = Date.now();
     this.commands = 0; this.presents = 0; this.events = 0; this.lostCommands = 0;
     this.cursor = 0;                     // the last CURSOR, shown again when the screen comes back
@@ -181,8 +182,8 @@ export class GuiDevice {
 
   write32(addr, v) {
     switch (addr) {
-      case GUI.W: this.w = Math.max(1, Math.min(4096, v | 0)); this.sizeReq = { w: this.w, h: this.h }; return;
-      case GUI.H: this.h = Math.max(1, Math.min(4096, v | 0)); this.sizeReq = { w: this.w, h: this.h }; return;
+      case GUI.W: this.w = Math.max(1, Math.min(4096, v | 0)); this.sizeReq = { w: this.w, h: this.h }; this.resized(); return;
+      case GUI.H: this.h = Math.max(1, Math.min(4096, v | 0)); this.sizeReq = { w: this.w, h: this.h }; this.resized(); return;
       case GUI.RINGLEN: this.ringLen = v | 0; return;
       case GUI.RING: {
         const base = v | 0;
@@ -254,8 +255,22 @@ export class GuiDevice {
     }
     this.screen = n;
     this.switches++;
+    this.sizeOut = [this.queue, this.queue.length];
     this.queue.push(4, CMD.SIZE, this.w, this.h, 3, CMD.CURSOR, this.cursor);
     this.post(EV.FOCUS, [1]);
+  }
+
+  // The guest's own size, written after a screen switch whose SIZE is
+  // still queued: that SIZE says the new size. The page takes the
+  // frames, then the size asked for (worker.js flushDisplay), so the
+  // switch's SIZE, with the size of the screen before it, came after
+  // and put the canvas back to that size, and the guest was told so:
+  // gui at 640x480 drawn at the desktop's 800x600 when it took the
+  // display and set its size between two drains (test-desktop on a
+  // busy host, 2026-12-27)
+  resized() {
+    const s = this.sizeOut;
+    if (s) { s[0][s[1] + 2] = this.w; s[0][s[1] + 3] = this.h; }
   }
 
   // an event into the ring, as event() sends one
@@ -304,6 +319,7 @@ export class GuiDevice {
     let at = 0;
     for (const c of this.chunks) { words.set(c, at); at += c.length; }
     this.chunks = []; this.queued = 0;
+    this.sizeOut = null;
     return words;
   }
 
@@ -320,6 +336,7 @@ export class GuiDevice {
   seal() {
     if (!this.queue.length) return;
     const c = Int32Array.from(this.queue);
+    if (this.sizeOut && this.sizeOut[0] === this.queue) this.sizeOut = [c, this.sizeOut[1]];
     this.queue = [];
     this.chunks.push(c); this.queued += c.length;
   }
@@ -465,16 +482,19 @@ export class GuiDevice {
   dropQueued() {
     this.seal();
     if (!this.chunks.length) return;
-    const keep = [];
+    const keep = [], s = this.sizeOut;
+    let at = -1;
     for (const ch of this.chunks) {
       for (let i = 0; i < ch.length && ch[i] >= 2; i += ch[i]) {
         const t = ch[i + 1];
+        if (s && ch === s[0] && i === s[1]) at = keep.length;
         if (STATE.has(t)) for (let k = 0; k < ch[i]; k++) keep.push(ch[i + k]);
         else if (t === CMD.RGB || t === CMD.FB || t === CMD.FBREF) this.coveredDrops++;
       }
     }
     this.chunks = keep.length ? [Int32Array.from(keep)] : [];
     this.queued = keep.length;
+    this.sizeOut = at >= 0 ? [this.chunks[0], at] : null;
   }
 
   takeSizeRequest() {

@@ -214,6 +214,7 @@ test-c4ix-sigign     in     of=test-c4pc
 test-c4ix-zombie     in     of=test-c4pc
 test-c4ix-cmdsub     in     of=test-c4pc
 test-c4ix-lent       in     of=test-c4pc
+test-c4ix-blit32     in     of=test-c4pc
 test-c4ix-shebang    in     of=test-c4pc
 test-c4ix-shexec     in     of=test-c4pc
 test-c4pc-version    in     of=test-c4pc

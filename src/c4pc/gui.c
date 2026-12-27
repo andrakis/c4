@@ -33,11 +33,11 @@ enum {
 };
 /* CAPS: the command ring, events, a framebuffer, text; screens (SCREEN,
  * SCRDROP, SWITCH); modes of the screen's own (MODE: a platform with them) */
-enum { CAPS_BASE = 1 | 2 | 4 | 8, CAPS_SCREENS = 16, CAPS_MODES = 32, CAPS_GUEST = 64 };
+enum { CAPS_BASE = 1 | 2 | 4 | 8, CAPS_SCREENS = 16, CAPS_MODES = 32, CAPS_GUEST = 64, CAPS_BLIT32 = 128 };
 enum { NSCREENS = 4, NMODES = 32, KEY_TAB = 9, MOD_ALT = 4 };
 enum {
   C_CLEAR = 1, C_RECT = 2, C_RECTO = 3, C_LINE = 4, C_CIRCLE = 5, C_TEXT = 6, C_PIXEL = 7, C_PRESENT = 8,
-  C_SIZE = 9, C_IMGDEF = 10, C_IMG = 11, C_CLIP = 12, C_NOCLIP = 13, C_TEXT2 = 14, C_CURSOR = 15, C_BLIT8 = 16,
+  C_SIZE = 9, C_IMGDEF = 10, C_IMG = 11, C_CLIP = 12, C_NOCLIP = 13, C_TEXT2 = 14, C_CURSOR = 15, C_BLIT8 = 16, C_BLIT32 = 18,
   C_GUEST = 17,
 };
 enum { EV_MOVE = 1, EV_DOWN = 2, EV_UP = 3, EV_KEYDOWN = 4, EV_KEYUP = 5, EV_RESIZE = 6, EV_FOCUS = 7, EV_WHEEL = 8, EV_REL = 9 };
@@ -395,6 +395,47 @@ static void blit8(gui *g, const i32 *p) {
   g->commands++;
 }
 
+/* BLIT32 (x, y, w, h, src, pitch, dw, dh): w x h pixels of 0x00RRGGBB, 4
+ * bytes each in either word (plan-native-windows), scaled to dw x dh by the
+ * nearest pixel as blit8 scales them, or (dw, dh 0 or the size) drawn as
+ * they are. Only the rows and columns the clip leaves are read: a window's
+ * surface is drawn by its damaged rectangles, each a part of it. */
+static void blit32(gui *g, const i32 *p) {
+  i32 x = p[0], y = p[1], w = p[2], h = p[3], src = p[4], pitch = p[5], dw = p[6], dh = p[7];
+  if (w <= 0 || h <= 0 || w > 4096 || h > 4096 || pitch < w * 4 || (src & 3) || (pitch & 3)) return;
+  if (dw <= 0) dw = w;
+  if (dh <= 0) dh = h;
+  int x0 = x < g->cx0 ? g->cx0 : x, y0 = y < g->cy0 ? g->cy0 : y;
+  int x1 = x + dw > g->cx1 ? g->cx1 : x + dw, y1 = y + dh > g->cy1 ? g->cy1 : y + dh;
+  g->commands++;
+  if (x1 <= x0 || y1 <= y0) return;
+  size_t n = (size_t)(x1 - x0);
+  if (dw == w && dh == h) {
+    /* as they are: each row's visible part straight into the back buffer */
+    for (int yy = y0; yy < y1; yy++) {
+      u32 *d = g->back + (size_t)yy * g->cw + x0;
+      if (!guest_read(g, (u32)src + (u32)(yy - y) * (u32)pitch + (u32)(x0 - x) * 4u, (u32)n * 4u, (u8 *)d)) { g->lost++; dirty(g, x0, y0, x1, yy); return; }
+      for (size_t i = 0; i < n; i++) d[i] &= 0xffffff;
+    }
+  } else {
+    int *xs = xmalloc(n * sizeof(int));
+    u32 *row = xmalloc((size_t)w * 4);
+    for (int xx = x0; xx < x1; xx++) xs[xx - x0] = (int)(((i64)(xx - x) * 2 + 1) * w / (2 * (i64)dw));
+    int last = -1; u32 *prev = 0;
+    for (int yy = y0; yy < y1; yy++) {
+      int sy = (int)(((i64)(yy - y) * 2 + 1) * h / (2 * (i64)dh));
+      u32 *d = g->back + (size_t)yy * g->cw + x0;
+      if (sy == last) { memcpy(d, prev, n * 4); continue; }
+      if (!guest_read(g, (u32)src + (u32)sy * (u32)pitch, (u32)w * 4u, (u8 *)row)) { g->lost++; xfree(xs); xfree(row); dirty(g, x0, y0, x1, yy); return; }
+      for (size_t i = 0; i < n; i++) d[i] = row[xs[i]] & 0xffffff;
+      last = sy; prev = d;
+    }
+    xfree(xs);
+    xfree(row);
+  }
+  dirty(g, x0, y0, x1, y1);
+}
+
 /* FBFLIP: w x h pixels from guest memory (rows, or columns), scaled to the
  * whole canvas, then presented */
 static void flip(gui *g, int w, int h) {
@@ -568,6 +609,7 @@ static void pull(gui *g) {
     i32 len = g->frames[i], type = g->frames[i + 1];
     if (len < 2 || i + len > n) break;
     if (type == C_BLIT8) { if (len - 2 >= 9) blit8(g, g->frames + i + 2); }
+    else if (type == C_BLIT32) { if (len - 2 >= 8) blit32(g, g->frames + i + 2); }
     else { draw(g, type, g->frames + i + 2, len); g->commands++; }
     i += len;
   }
@@ -690,7 +732,7 @@ void gui_release(gui *g) {
 
 i32 gui_read32(gui *g, u32 a) {
   switch (a) {
-    case CAPS: return CAPS_BASE | CAPS_SCREENS | (g->nmodes ? CAPS_MODES : 0) | (gui_guest_hook && g->m == gui_guest_ctl ? CAPS_GUEST : 0);
+    case CAPS: return CAPS_BASE | CAPS_SCREENS | CAPS_BLIT32 | (g->nmodes ? CAPS_MODES : 0) | (gui_guest_hook && g->m == gui_guest_ctl ? CAPS_GUEST : 0);
     case FB: return g->fb_base;
     case FBPITCH: return g->fb_pitch;
     case FBMODE: return g->fb_mode;

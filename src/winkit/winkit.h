@@ -231,6 +231,8 @@ void d_image(int id, int x, int y);
 void d_guest(int id, int x, int y, int w, int h);   // a hypervisor machine's screen (gui_guest)
 // w x h 8-bit pixels at src through 256 colours at pal, scaled to dw x dh
 void d_blit8(int x, int y, int w, int h, char *src, int pitch, int *pal, int dw, int dh);
+// w x h 32-bit pixels (0x00RRGGBB, 4 bytes each) at src, scaled to dw x dh (0: as they are)
+void d_blit32(int x, int y, int w, int h, char *src, int pitch, int dw, int dh);
 int  d_damage_within(int x, int y, int w, int h);   // 1 if all that is being redrawn is inside
 int  ui_mix(int a, int b, int t, int n);   // a colour T/N of the way from A to B
 

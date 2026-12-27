@@ -1122,7 +1122,8 @@ PRESENT copies what changed to the front:
 
 - rectangles, outlines and lines on whole pixels, as a canvas strokes
   them at +0.5; circles with coverage; images over what is there by their
-  alpha; BLIT8 and framebuffer frames scaled by the nearest pixel
+  alpha; BLIT8, BLIT32 and framebuffer frames scaled by the nearest pixel
+  (BLIT32 drawn as it is reads only the rows and columns its clip leaves)
   (`imageSmoothingEnabled` false); clips as a canvas's (CLEAR inside one);
 - text in c4pc's own faces, anti-aliased and unhinted, as a browser
   draws a canvas's: `mkfont.py` reads the system's free fonts with

@@ -4855,6 +4855,11 @@ PHONY += test-c4ix-cmdsub
 test-c4ix-lent: c4pc-host c4pc-host64w c4sc-host32 c4sc-host c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_TESTS)/test-c4ix-lent.sh
 PHONY += test-c4ix-lent
+# GUI_BLIT32 from a program's memory, at 32 and 64 bits and through compat32
+# (test-c4ix-blit32.sh, which test-c4pc runs too; plan-native-windows N1)
+test-c4ix-blit32: c4pc-host c4pc-host64w c4sc-host32 c4sc-host c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_TESTS)/test-c4ix-blit32.sh
+PHONY += test-c4ix-blit32
 # #! scripts, kernel 1.1.0 (test-c4ix-shebang.sh, which test-c4pc runs too):
 # an interpreter and its argument, from ash's execve and sh's spawn; a missing
 # interpreter, a loop, no x bit and no interpreter refused; 32 and 64 bits

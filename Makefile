@@ -798,8 +798,21 @@ run-c4dos-build: $(C4M) c4dos-clock.c4r $(C4DOS_BUILD_DISK)
 # image on it has to be one c4bb can load, so all six come from c4cc32.
 # docs/compiler-on-the-board.md is the tracker; the point of this disk is
 # that the machine builds its own kernel in seconds rather than in an hour.
+#
+# As c4dos-build's, the floppy is made by its file c4dos.dir, written
+# last, not by the directory, whose time moves only when a name comes or
+# goes (and c4-lock's copy back from another machine sets it to the time
+# of the copy): with the directory as the target, the recipe ran again in
+# every make that reached it. It also builds ten programs with ./c4cc32
+# from sources of their own, so those are named here too.
 C4DOS_BUILD_DISK32 := c4dos-build32
-$(C4DOS_BUILD_DISK32): c4dos32.c4r dostar32.c4r cpp32.c4r c4cc32.c4r c4ke-src.tar \
+C4DOS_BUILD_STAMP32 := $(C4DOS_BUILD_DISK32)/c4dos.dir
+C4DOS_BUILD32_CC := $(patsubst %,$(BIN_D)/%.c,cat echo kill spin type xxd c4le ps top) \
+                    $(SRCS)/bench/bench.c $(SRCS)/bench/benchtop.c $(SRCS)/bench/innerbench.c
+$(C4DOS_BUILD_DISK32): $(C4DOS_BUILD_STAMP32)
+$(C4DOS_BUILD_STAMP32): c4cc32 $(U0) $(C4DOS_BUILD32_CC) $(SRCS)/c4dos/fs/CONFIG.SYS $(SRCS)/c4dos/fs/AUTOEXEC.BAT \
+                       $(SRCS)/c4ke/c4ke.c load-c4r.c c4m.c c4.c \
+                       c4dos32.c4r dostar32.c4r cpp32.c4r c4cc32.c4r c4ke-src.tar \
                        dosload32.c4r init32.c4r c4sh32.c4r c4ke.vfs32.c4r \
                        tools-src.tar $(SRCS)/c4dos/fs/LADDER.BAT \
                        $(SRCS)/c4dos/fs/BUILD.BAT ls32.c4r ps32.c4r \

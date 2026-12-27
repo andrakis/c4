@@ -66,9 +66,9 @@ src/c4pc/
                         ap.c and aptramp.S (the other processors), libc.c, link.ld;
                         c4pc64.elf: boot64.S in boot.S's place
   dos/                  C4PC.COM: the DOS loader
-  test-c4pc.sh          make test-c4pc: C4IX on libjs, c4pc-host and QEMU, without an MMU and with one
-  test-c4pc-mmu.sh      ... test-c4ix-mmu.mjs's wild programs, on libjs, c4pc-host and QEMU
-  test-c4pc-progs.sh    ... and test-libjs's native-oracle programs on libjs and c4pc-host
+  tests/                the tests (tests/README.md): test-c4pc.sh is make test-c4pc, C4IX on libjs,
+                        c4pc-host and QEMU, without an MMU and with one; test-c4pc-mmu.sh test-c4ix-mmu.mjs's
+                        wild programs; test-c4pc-progs.sh test-libjs's native-oracle programs; and the rest
 ```
 
 **Two things a bare i386 needed that Linux did not.** Ubuntu's libgcc is

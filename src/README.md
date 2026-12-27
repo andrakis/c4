@@ -214,7 +214,8 @@ yet.
 
 **Test:** `make test-c4pc`: C4IX byte for byte against libjs on c4pc-host
 and in QEMU, without an MMU and with one. Then the `test-c4pc-*`,
-`test-c4ix-*` and `test-pkg-*` targets.
+`test-c4ix-*` and `test-pkg-*` targets
+([c4pc/tests/README.md](c4pc/tests/README.md)).
 
 **Docs:** [c4pc/README.md](c4pc/README.md), [docs/c4pc.md](../docs/c4pc.md),
 [docs/c4pc-64.md](../docs/c4pc-64.md),
@@ -296,7 +297,7 @@ compiled), and it rebuilds itself from the repo its disk unpacks at `/usr`
 **Run:** `make run-c4ix`, or `make run-c4ix-c4` under unmodified c4 → c4m.
 
 **Test:** `make test-c4ix`, `test-c4ix-c4ke`, `test-c4ix-rebuild`, and the
-`test-c4ix-*` targets on c4pc.
+`test-c4ix-*` targets on c4pc ([c4pc/tests/README.md](c4pc/tests/README.md)).
 
 **Docs:** [docs/internals.md](../docs/internals.md) Part 10,
 [docs/c4ix-design.md](../docs/c4ix-design.md),

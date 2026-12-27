@@ -4962,6 +4962,13 @@ PHONY += test-c4ix-socketpair
 test-c4ix-socketpair32: c4pc-host c4bb-images
 	SP_BITS=32 bash $(C4PC_SRC)/test-c4ix-socketpair.sh
 PHONY += test-c4ix-socketpair32
+# 32-bit programs on the 64-bit kernel (plan-compat32): the table of what
+# each call's arguments are (src/c4ix/compat32.tab) against sys_argsin, a
+# line a call and no others; --selftest: a table left short, grown and
+# misspelt each refused. Seconds, and nothing built
+test-compat32-table:
+	python3 tools/compat32-check.py --selftest
+PHONY += test-compat32-table
 test-c4ix-socketpairjs: c4bb-images
 	SP_JS=1 bash $(C4PC_SRC)/test-c4ix-socketpair.sh
 PHONY += test-c4ix-socketpairjs

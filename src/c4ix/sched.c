@@ -1486,6 +1486,24 @@ int sched_nice(int id, int nice) {
 // checked when it began -- mmu.c, "checking what a task hands the kernel".)
 #define sched_light(t, trap, param) ((trap) == C4IX_TRAP_PM && (t) && ((param) == C4IX_OP_MALC || ((param) == C4IX_OP_FREE && !(t)->nthreads && !((t)->tflags & (TF_THREAD | TF_LENT)))) && (t)->state == TS_RUNNING && ((t)->tflags & (TF_USER | TF_SIG)) == TF_USER && !mmu_short && !(sched_dying | sched_resched | sched_reload | (int)cpu_self->prev) && (!sched_interval || acct_in - sched_slice0 < sched_turn(t)))
 
+// ---- a 32-bit program's calls (plan-compat32 C2) ----
+//
+// Its gate is C4IX's (OPCD, the number at *sp and the arguments above it),
+// in 4-byte words: sys.c reads them (sys_dispatch32). What it may not do
+// yet -- fork, vfork, a host opcode, an atomic -- ends it, saying so, as a
+// C4KE call always will (Q5); C3 brings the rest of the boundary.
+static void sched_w32refuse(char *what, int n) {
+    kprintf("c4ix: task %d (%s): %s (%d) from a 32-bit program: not on the 64-bit kernel yet; killed\n",
+        sched_cur->id, sched_cur->name, what, n);
+    sched_cur->killsig = C4IX_SIGSEGV;
+    TF_SET(sched_cur, TF_SIG);
+    task_exit(0 - 1);
+}
+static int sched_w32call(int num, int sp) {
+    if (num == SYS_FORK || num == SYS_VFORK) { sched_w32refuse("fork", num); return 0 - 1; }
+    return sys_dispatch32(num, sp + 4);
+}
+
 static void sched_trap(int interval, int trap, int param, int mode, int a, int bp, int sp, int returnpc) {
     struct task *t, *n, *me, *fv;
     int reload, hold, d, rc;
@@ -1551,7 +1569,7 @@ static void sched_trap(int interval, int trap, int param, int mode, int a, int b
         // Whoever moves pages sets mmu_moving and then waits for this word to
         // clear; this sets the word and then reads mmu_moving: one of the two
         // sees the other, whichever went first (mmu_still)
-        hold = sched_light(me, trap, param);
+        hold = me && me->w32 ? 0 : sched_light(me, trap, param);   // a 32-bit program's: the whole way (plan-compat32 C3)
         if (hold) {
             __c4_cas((int)&sched_lightcpu[cpu_self->id], 0, 1);
             if (mmu_moving) { __c4_cas((int)&sched_lightcpu[cpu_self->id], 1, 0); hold = 0; }
@@ -1655,9 +1673,13 @@ static void sched_trap(int interval, int trap, int param, int mode, int a, int b
             // arguments above it. Cast BEFORE the offset: sp is an
             // int parameter, so "sp + 1" would step one byte.
             // vfork needs the trap's frame pointer, so it is served here
-            if (param == SYS_VFORK) a = sched_vfork(bp);
+            if (sched_cur && sched_cur->w32) a = sched_w32call(param, sp);
+            else if (param == SYS_VFORK) a = sched_vfork(bp);
             else if (param == SYS_FORK) a = sched_fork(bp);
             else a = sys_dispatch(param, (int *)sp + 1);
+        } else if (sched_cur && sched_cur->w32 && ((param >= CK_BASE && param < CK_TOP) || (param >= 70 && param <= 72))) {
+            // a C4KE call is never a 32-bit program's (plan-compat32 Q5); the atomics come in C3
+            sched_w32refuse(param >= CK_BASE ? "a C4KE call" : "an atomic", param);
         } else if (param >= CK_BASE && param < CK_TOP) {
             // A C4KE program. Same door, same argument shape --
             // C4KE's ABI puts the opcode at sp[0] too.
@@ -1687,6 +1709,8 @@ static void sched_trap(int interval, int trap, int param, int mode, int a, int b
                 "(an unresolved C4KE symbol?); killing it\n",
             sched_cur ? sched_cur->id : -1, param);
         task_exit(-1);
+    } else if (trap == C4IX_TRAP_PM && sched_cur && sched_cur->w32) {
+        sched_w32refuse("a host opcode", param);
     } else if (trap == C4IX_TRAP_PM) {
         sys_pmviolation(param, (int *)sp, (int *)returnpc, &a);
     } else if (trap == C4IX_TRAP_SIGNAL) {
@@ -1782,7 +1806,7 @@ static void sched_trap(int interval, int trap, int param, int mode, int a, int b
             // past it, exactly where the frame's LEV would have left it.
             a = 0;
             bp = n->sv_bp;
-            sp = n->sv_sp + 2 * sizeof(int);
+            sp = n->sv_sp + 2 * (n->w32 ? 4 : sizeof(int));   // its words' (plan-compat32)
             returnpc = n->sv_pc;
         }
         // the mask travels with the task, not with the machine

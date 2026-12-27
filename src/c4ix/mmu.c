@@ -36,6 +36,8 @@
 #include "c4ix.h"
 
 int mmu_on;                    // user mode is translated
+int mmu_compat;                // 32-bit programs run here (MMU_WMODE takes 32: plan-compat32)
+static int mmu_wmodes[CPU_MAX];   // each CPU's MMU_WMODE as last written
 int mmu_uoff;                  // where user addresses start
 int mmu_short;                 // memory is short: allocations take the kernel lock (sched_light)
 static int *mmu_kdir;          // the kernel's map of every user address (UDIR)
@@ -677,6 +679,11 @@ void mmu_switch(struct task *t) {
     if (mmu_tdirs[cpu_self->id] != d) { mmu_tdirs[cpu_self->id] = d; *(int *)MMU_TDIR = d; }
     if (!d) return;
     mmu_loaded[cpu_self->id] = d;
+    // the task's word: a 32-bit program's user mode is the 32-bit engine's
+    if (mmu_compat && mmu_wmodes[cpu_self->id] != (t->w32 ? 32 : 0)) {
+        mmu_wmodes[cpu_self->id] = t->w32 ? 32 : 0;
+        *(int *)MMU_WMODE = mmu_wmodes[cpu_self->id];
+    }
     if (*(int *)MMU_PTBR != d) *(int *)MMU_PTBR = d;
     // A page went to swap from a space no CPU was running, perhaps this
     // one, which this CPU may still hold translations of: the TLB's
@@ -1405,37 +1412,74 @@ enum {
     OPC_LI = 9, OPC_PSH = 13, OPC_OPCD = 48, OPC_JSRS = 62
 };
 
+static void mmu_ueput(int p, int wb, int v);
 int mmu_user_entry(struct task *t) {
     struct urgn *r;
-    int *w, *c;
-    int i, n;
+    int *c;
+    int i, n, wb, at, base;
     if (!mmu_on || t->privs != PRIV_USER || t->sv != SV_FRAME) return 1;
     n = 24 + 7 * t->img_ncons + 2 * t->img_ndes;
     if (!(r = mmu_region(n * sizeof(int), UR_BLOCK))) return 0;
-    w = (int *)r->base;
-    *w++ = OPC_ENT; *w++ = 0;
+    // in the task's own word: a 32-bit program's are 4 bytes (plan-compat32)
+    wb = t->w32 ? 4 : sizeof(int);
+    base = r->base;
+    at = 0;
+#define UE(v) (mmu_ueput(base + wb * at, wb, v), ++at)
+    UE(OPC_ENT); UE(0);
     c = (int *)t->img_cons;
     i = 0;
     while (i < t->img_ncons) {
-        *w++ = OPC_IMM; *w++ = 0; *w++ = OPC_PSH;
-        *w++ = OPC_JSR; *w++ = c[i]; *w++ = OPC_ADJ; *w++ = 1;
+        UE(OPC_IMM); UE(0); UE(OPC_PSH);
+        UE(OPC_JSR); UE(c[i]); UE(OPC_ADJ); UE(1);
         ++i;
     }
-    *w++ = OPC_LEA; *w++ = 3; *w++ = OPC_LI; *w++ = OPC_PSH;
-    *w++ = OPC_LEA; *w++ = 2; *w++ = OPC_LI; *w++ = OPC_PSH;
-    *w++ = OPC_JSRS; *w++ = 4; *w++ = OPC_ADJ; *w++ = 2;
-    *w++ = OPC_PSH;
+    UE(OPC_LEA); UE(3); UE(OPC_LI); UE(OPC_PSH);
+    UE(OPC_LEA); UE(2); UE(OPC_LI); UE(OPC_PSH);
+    UE(OPC_JSRS); UE(4); UE(OPC_ADJ); UE(2);
+    UE(OPC_PSH);
     c = (int *)t->img_des;
     i = t->img_ndes;
-    while (i) { --i; *w++ = OPC_JSR; *w++ = c[i]; }
-    *w++ = OPC_IMM; *w++ = SYS_EXIT; *w++ = OPC_PSH; *w++ = OPC_OPCD;
-    *w = OPC_JMP; w[1] = mmu_uva((int)w); w = w + 2;
+    while (i) { --i; UE(OPC_JSR); UE(c[i]); }
+    UE(OPC_IMM); UE(SYS_EXIT); UE(OPC_PSH); UE(OPC_OPCD);
+    UE(OPC_JMP); UE(mmu_uva(base + wb * (at - 1)));
+#undef UE
     r->heap = 1;
     mmu_give(r, t, PTE_P | PTE_U | PTE_X);
     t->sv_pc = mmu_uva(r->base);
     return 1;
 }
 
+// a word of WB bytes at P (the kernel's address of a region): the entry page's
+static void mmu_ueput(int p, int wb, int v) {
+    char *b;
+    if (wb == sizeof(int)) { *(int *)p = v; return; }
+    b = (char *)p;
+    b[0] = v; b[1] = v >> 8; b[2] = v >> 16; b[3] = v >> 24;
+}
+
+// A 32-bit program's first words in its own word (plan-compat32 C2),
+// once mmu_adopt and mmu_user_entry have made them in the kernel's: its
+// forged frame (sched_forge: bp, the return, task_lost, argv, argc, the
+// entry) and the vector of its arguments, each 4 bytes, in place. 1, or 0
+int mmu_compat_start(struct task *t) {
+    int x[6];
+    int *f, *v;
+    int i, n;
+    if (!t->w32 || t->sv != SV_FRAME) return 1;
+    f = (int *)t->sv_sp;
+    i = 0;
+    while (i < 6) { x[i] = f[i]; ++i; }
+    i = 0;
+    while (i < 6) { mmu_ueput((int)f + 4 * i, 4, x[i]); ++i; }
+    // argv: its pointers, the null after them too, 8 bytes each to 4
+    if ((v = (int *)x[3])) {
+        n = 0;
+        while (v[n]) ++n;
+        i = 0;
+        while (i <= n) { mmu_ueput((int)v + 4 * i, 4, v[i]); ++i; }
+    }
+    return 1;
+}
 // ---- the shared libraries' data slots ----
 
 // A new page of slots, into every space there is
@@ -1752,6 +1796,15 @@ void mmu_init() {
     else klog("mmu: memory reaches past 0x%08x: user addresses are physical ones\n", MMU_UWIN_LAST);
     if (!mmu_uoff && MMU_PAST(mmu_memsize - 1)) klog("mmu: user memory stays below 0x%08x, where the page tables reach\n", MMU_REACH64);
     mmu_cpu(0);
+    // 32-bit programs (plan-compat32): where the machine has the 32-bit
+    // engine for a task's user mode, MMU_WMODE takes 32 (c4pcw64.elf,
+    // c4pc-host64w); elsewhere it reads 0, or is not there at all
+    if (sizeof(int) == 8) {
+        *(int *)MMU_WMODE = 32;
+        mmu_compat = *(int *)MMU_WMODE == 32;
+        *(int *)MMU_WMODE = 0;
+        if (mmu_compat) klog("mmu: 32-bit programs run beside 64-bit ones (MMU_WMODE)\n");
+    }
     mmu_swapinit();
 }
 

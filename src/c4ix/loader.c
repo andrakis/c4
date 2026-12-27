@@ -66,6 +66,7 @@ static int loader_xmain;
 // One image, read and relocated, with its file still at hand (from the
 // 'D' marker on: the code is read where it goes): the symbol patches and the symbol table are read out of it in place.
 struct c4r_mod {
+    int w32;                      // a 32-bit program's (mod_read32): its code, patches and lists are 4-byte words
     char *buf;
     int *code;
     char *data;
@@ -342,6 +343,153 @@ static int mod_bad(char *path, char *what, int *code, char *data, char *buf) {
     return 0;
 }
 
+// ---- a 32-bit program on the 64-bit kernel (plan-compat32 C2) ----
+//
+// Its header's lengths, its code, its patches and its constructor and
+// destructor lists are 4-byte words, read and written as such here,
+// whatever the kernel's word. Static programs only, for now: a patch that
+// names a symbol (a shared library's) is refused, and so is a program
+// whose data asks for more than its words reach. Relocated in C.
+
+// a 4-byte word, little-endian, sign-extended to the kernel's word; and stored
+static int rd4(char *p) {
+    int v;
+    v = (p[0] & 255) | ((p[1] & 255) << 8) | ((p[2] & 255) << 16) | ((p[3] & 255) << 24);
+    if (v & 0x80000000) v = v | (0 - 1 - 0xFFFFFFFF);
+    return v;
+}
+static void wr4(char *p, int v) { p[0] = v; p[1] = v >> 8; p[2] = v >> 16; p[3] = v >> 24; }
+
+// mod_sect's, with a 4-byte marker
+static char *mod_sect4(char **p, int *left, int n, int size) {
+    char *s;
+    if (*left < 4 || n < 0 || n > (*left - 4) / size) return 0;
+    s = *p + 4;
+    *p = s + n * size;
+    *left = *left - 4 - n * size;
+    return s;
+}
+
+// mod_in for a 32-bit image: a host file is read in order, and mod_read
+// took a 64-bit header's bytes from it (13 + 8 words), more than a 32-bit
+// header has: those past it are in HDR, and come first
+static int mod_in32(int fd, struct vnode *vn, int off, char *dst, int n, char *hdr) {
+    int have, k;
+    if (vn) return mod_in(fd, vn, off, dst, n);
+    have = 13 + 8 * sizeof(int);
+    k = 0;
+    if (off < have) { k = have - off; if (k > n) k = n; memcpy(dst, hdr + off, k); }
+    return k == n || mod_in(fd, vn, off + k, dst + k, n - k);
+}
+
+// PATH's image after the header HDR (FD or VN, TOTAL bytes), into M. 1, or 0 and why
+static int mod_read32(int fd, struct vnode *vn, char *path, struct c4r_mod *m, int total, char *hdr) {
+    char *buf, *p, *data, *w, *code;
+    int hlen, rest, entry, codelen, datalen, patchlen, symlen, conslen, deslen, memsz, k, t, at, v, ubase, dbase;
+    hlen = 13 + 8 * 4;
+    if (total < hlen) {
+        if (fd >= 0) close(fd);
+        kprintf("c4ix: loader: %s is not a .c4r\n", path);
+        return 0;
+    }
+    p = hdr;
+    memsz = p[3] >= 3 ? rd4(p + 5) : 0;
+    p = p + 13;
+    entry = rd4(p); codelen = rd4(p + 4); datalen = rd4(p + 8); patchlen = rd4(p + 12);
+    symlen = rd4(p + 16); conslen = rd4(p + 20); deslen = rd4(p + 24);
+    if (memsz >= 0 && memsz < datalen) memsz = datalen;
+    rest = 0 - 1;
+    if (codelen >= 0 && codelen <= (total - hlen) / 4) rest = total - hlen - codelen * 4;
+    if (rest < 4 || datalen < 0 || datalen > rest - 4 || memsz < 0 || memsz > C4R_MEM_MAX || entry < 0 || entry >= codelen) {
+        if (fd >= 0) close(fd);
+        kprintf("c4ix: loader: %s is cut short\n", path);
+        return 0;
+    }
+    if (!(code = (char *)umalloc(codelen * 4 + 4))) {
+        if (fd >= 0) close(fd);
+        return loader_nomem(path, codelen * 4);
+    }
+    if (!mod_in32(fd, vn, hlen, code, codelen * 4, hdr)) { ufree((int)code); return mod_unread(fd, vn, path); }
+    if (!(buf = vfs_malloc(rest + 16))) {
+        if (fd >= 0) close(fd);
+        ufree((int)code);
+        return loader_nomem(path, rest);
+    }
+    if (!mod_in32(fd, vn, hlen + codelen * 4, buf, rest, hdr)) { ufree((int)code); free(buf); return mod_unread(fd, vn, path); }
+    if (fd >= 0) close(fd);
+    total = rest;
+    p = buf;
+    m->dtmpl = mod_sect4(&p, &rest, datalen, 1);                     // 'D'
+    m->patches = m->dtmpl ? mod_sect4(&p, &rest, patchlen, 12) : 0;  // 'P'
+    m->cons = (int *)(m->patches ? mod_sect4(&p, &rest, conslen, 4) : 0);   // 'c'
+    m->des = (int *)(m->cons ? mod_sect4(&p, &rest, deslen, 4) : 0);        // 'd'
+    if (!m->des || symlen < 0) return mod_bad(path, "its sections are not all there", (int *)code, 0, buf);
+    if (!(data = (char *)umalloc(memsz + 8))) { ufree((int)code); free(buf); return loader_nomem(path, memsz); }
+    memset(data, 0, memsz + 8);
+    memcpy(data, m->dtmpl, datalen);
+    // the patches, in 4-byte words: a code word (its index) or a data word
+    // (its byte offset) given a code address (a word index's) or a data one
+    ubase = L((int)code);
+    dbase = L((int)data);
+    k = 0;
+    while (k < patchlen) {
+        w = m->patches + 12 * k;
+        t = rd4(w); at = rd4(w + 4); v = rd4(w + 8);
+        if (t >= 0) {
+            kprintf("c4ix: loader: %s is a 32-bit program that needs a library: not yet on the 64-bit kernel\n", path);
+            ufree((int)code); ufree((int)data); free(buf);
+            return 0;
+        }
+        if (at < 0 || at > (t < 0 - 2 ? memsz + 8 - 4 : codelen - 1)) return mod_bad(path, "a patch outside its code and data", (int *)code, data, buf);
+        if (t == 0 - 1) wr4(code + 4 * at, ubase + 4 * v);
+        else if (t == 0 - 2) wr4(code + 4 * at, dbase + v);
+        else if (t == 0 - 3) wr4(data + at, ubase + 4 * v);
+        else if (t == 0 - 4) wr4(data + at, dbase + v);
+        else return mod_bad(path, "a patch of no kind there is", (int *)code, data, buf);
+        ++k;
+    }
+    m->w32 = 1;
+    m->buf = buf;
+    m->buflen = total;
+    m->code = (int *)code;
+    m->data = data;
+    m->entry = entry;
+    m->codelen = codelen;
+    m->datalen = datalen;
+    m->memsz = memsz;
+    m->npatch = patchlen;
+    m->ncons = conslen;
+    m->ndes = deslen;
+    m->nsym = 0;
+    return 1;
+}
+
+// c4r_load's end for a 32-bit program: one module, its lists' entries
+// code addresses at its 4-byte words
+static int c4r_load32(struct c4r_mod *m, struct c4r_image *img) {
+    int *cons, *des;
+    int i;
+    cons = 0; des = 0;
+    if (m->ncons && !(cons = (int *)vfs_malloc(m->ncons * sizeof(int)))) { mod_free(m); return 0; }
+    if (m->ndes && !(des = (int *)vfs_malloc(m->ndes * sizeof(int)))) { if (cons) free((char *)cons); mod_free(m); return 0; }
+    i = 0;
+    while (i < m->ncons) { cons[i] = L((int)m->code + 4 * rd4((char *)m->cons + 4 * i)); ++i; }
+    i = 0;
+    while (i < m->ndes) { des[i] = L((int)m->code + 4 * rd4((char *)m->des + 4 * i)); ++i; }
+    img->code = (int)m->code;
+    img->data = (int)m->data;
+    img->entry = L((int)m->code + 4 * m->entry);
+    img->cons = (int)cons;
+    img->ncons = m->ncons;
+    img->des = (int)des;
+    img->ndes = m->ndes;
+    img->w32 = 1;
+    img->bytes = m->codelen * 4 + m->memsz;
+    free(m->buf);
+    m->buf = 0;
+    return 1;
+}
+
 // Read and relocate one image. Returns 1 and fills M; its buf stays
 // allocated until the caller has linked it.
 // a program asked for by its name on the boot drive (c4ix-sh.c4r,
@@ -475,6 +623,8 @@ static int mod_read(char *path, struct c4r_mod *m) {
         if (!loader_quiet) kprintf("c4ix: loader: bad signature in %s\n", path);
         return 0;
     }
+    // a 32-bit program, where the 64-bit kernel can run one (plan-compat32)
+    if (sizeof(int) == 8 && p[4] == 32 && mmu_compat && isprog) return mod_read32(fd, vn, path, m, total, hdr);
     if (p[4] / 8 != sizeof(int)) {
         if (fd >= 0) close(fd);
         kprintf("c4ix: loader: %d-bit image, host is %d-bit\n", p[4], sizeof(int) * 8);
@@ -1201,6 +1351,7 @@ int c4r_load(char *path, struct c4r_image *img) {
     loader_xmain = 1;
     if (!mod_read(path, mods)) { loader_xmain = 0; free(mods); return 0; }
     (mods + 0)->path = path;
+    if (mods->w32) { k = c4r_load32(mods, img); free(mods); return k; }
     n = load_libraries(path, mods);
     if (n == 0 || !link_modules(path, mods, n)) {
         if (n == 0) n = LIB_MAX + 1;
@@ -1388,6 +1539,7 @@ struct task *task_spawn_priv(char *path, int argc, int argv, int privs) {
     t->img_libs = img.libs;
     t->img_nlibs = img.nlibs;
     t->img_bytes = img.bytes;
+    t->w32 = img.w32;
     t->exe = (int)sys_abspath(path);   // for /proc/self/exe (sys_exe)
     t->privs = privs;
     task_execids(t, xm, xu, xg);       // a setuid program's owner (U2)
@@ -1399,7 +1551,7 @@ struct task *task_spawn_priv(char *path, int argc, int argv, int privs) {
         mmu_adopt(t);
         // with no memory for the page it starts in, it would start at its
         // image's kernel address: it goes at once, saying why
-        if (!mmu_user_entry(t)) {
+        if (!mmu_user_entry(t) || (t->w32 && !mmu_compat_start(t))) {
             kprintf("c4ix: out of memory starting %s\n", path);
             task_zombify(t, -1);
         }

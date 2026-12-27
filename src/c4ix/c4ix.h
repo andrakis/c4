@@ -1333,6 +1333,11 @@ struct task {
     int  nthreads;
     int  tls;
     int  thread_alone;
+    // plan-compat32: a 32-bit program on the 64-bit kernel, its words 4
+    // bytes (its image's, loader.c mod_read32): user mode is the 32-bit
+    // engine's (MMU_WMODE, mmu_switch), its calls are read in 4-byte words
+    // (sys.c sys_dispatch32)
+    int  w32;
     // SYS_FUTEX: the word it waits on (wait_for FX_WAIT)
     int  fx_addr;
     // Its session and process group (console.c, "terminals"): its parent's
@@ -1739,9 +1744,16 @@ struct c4r_image {
     int libs;                  // malloc'd int[3 * nlibs]: each library's code (0 if shared), data, slot
     int nlibs;
     int bytes;                 // all of the above, as the heap counts it (shared code not)
+    int w32;                   // a 32-bit program's, on the 64-bit kernel (plan-compat32)
 };
 
 int          c4r_load(char *path, struct c4r_image *img);
+// plan-compat32: 32-bit programs on the 64-bit kernel, where the machine can
+// run them (mmu.c mmu_init: MMU_WMODE takes 32); a task of one's first words
+// in its own word (mmu.c mmu_compat_start); its calls (sys.c)
+extern int mmu_compat;
+int          mmu_compat_start(struct task *t);
+int          sys_dispatch32(int num, int u);
 int          loader_shebang(char **path, int *argc, char ***argv, char **blk);   // a #! script's interpreter and arguments (loader.c)
 void         c4r_unload(struct c4r_image *img);   // free all of it
 void         loader_switch(struct task *t);       // point -fpic libraries at t's data
@@ -1759,7 +1771,8 @@ enum {
     MMU_CTL = 0x500, MMU_PTBR = 0x504, MMU_KSP = 0x508, MMU_FADDR = 0x50c,
     MMU_FINFO = 0x510, MMU_FPC = 0x514, MMU_INVLPG = 0x518, MMU_FLUSH = 0x51c,
     MMU_IOPM = 0x520, MMU_MISSES = 0x524, MMU_FAULTS = 0x528, MMU_MEMSIZE = 0x52c,
-    MMU_UWIN = 0x530, MMU_UDIR = 0x534, MMU_TDIR = 0x538
+    MMU_UWIN = 0x530, MMU_UDIR = 0x534, MMU_TDIR = 0x538,
+    MMU_WMODE = 0x53c          // the running task's word, 32 or 0 (c4pcw64.elf, c4pc-host64w: plan-compat32)
 };
 // Where user addresses start: a user page is mapped at its physical
 // address plus this, and kernel mode reaches it at either (libjs's user

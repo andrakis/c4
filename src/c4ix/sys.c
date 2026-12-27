@@ -1972,9 +1972,13 @@ static int cred_argsin(int *k) {
 
 static int sys_argsin(int num, int *u, int *k) {
     int r;
-    r = (int)u;
-    if (!UARGS_OK(r)) return 0 - 1;
-    k[0] = u[0]; k[1] = u[1]; k[2] = u[2];
+    // U 0: K is the call's words already, read for a 32-bit program by
+    // sys_dispatch32 (plan-compat32), its fourth too
+    if (u) {
+        r = (int)u;
+        if (!UARGS_OK(r)) return 0 - 1;
+        k[0] = u[0]; k[1] = u[1]; k[2] = u[2];
+    }
     switch (num) {
     // numbers alone, and descriptors
     case SYS_CLOSE: case SYS_EXIT: case SYS_YIELD: case SYS_WAIT: case SYS_SBRK: case SYS_GETPID: case SYS_DUP:
@@ -1998,8 +2002,8 @@ static int sys_argsin(int num, int *u, int *k) {
     case SYS_ACCESS:   return uarg_str(k, 0);
     case SYS_CHMOD:    return k[2] == 1 ? 0 : uarg_str(k, 0);
     case SYS_CHOWN:
-        if (!uaccess((int)(u + 3), sizeof(int), 0)) return 0 - 1;
-        k[3] = u[3];
+        if (u && !uaccess((int)(u + 3), sizeof(int), 0)) return 0 - 1;
+        if (u) k[3] = u[3];
         return (k[3] & 1) ? 0 : uarg_str(k, 0);
     case SYS_MOUNT:    return uarg_str(k + 1, 0);
     case SYS_MKFS:     return k[2] ? uarg_str(k + 2, 0) : 0;
@@ -2009,8 +2013,8 @@ static int sys_argsin(int num, int *u, int *k) {
     // a path, and what is written for it
     case SYS_READDIR:  return (r = uarg_str(k, 0)) ? r : UOK(uaccess(k[2], VN_OLDNAME, 1));
     case SYS_READDIR2:
-        if (!uaccess((int)(u + 3), sizeof(int), 0)) return 0 - 1;
-        k[3] = u[3];
+        if (u && !uaccess((int)(u + 3), sizeof(int), 0)) return 0 - 1;
+        if (u) k[3] = u[3];
         return (r = uarg_str(k, 0)) ? r : UOK(k[3] > 0 && uaccess(k[2], k[3], 1));
     case SYS_STAT: case SYS_LSTAT:
                        return (r = uarg_str(k, 0)) ? r : UOK(uaccess(k[1], stat_words(k[2]) * sizeof(int), 1));
@@ -2132,8 +2136,64 @@ static int sys_spawn(struct task *t, char *path, int argc, char **argv) {
     return s->id;
 }
 
+static int sys_call(int num, int *u, int *pre);
 // U: the call's arguments where the program has them
-int sys_dispatch(int num, int *u) {
+int sys_dispatch(int num, int *u) { return sys_call(num, u, 0); }
+
+// ---- a 32-bit program's calls (plan-compat32 C2) ----
+//
+// Its four argument words at U, 4 bytes each, read into the kernel's and
+// sign-extended (an address is under the window's top: the same value),
+// then the call as any other's (sys_argsin's checks on them). C2 takes the
+// calls whose arguments are numbers, paths or bytes (compat32.tab's -,
+// path@ and bytes@ alone), but none that makes a task (fork, vfork, a
+// thread), and a read or a write of one step at most (SYS_STEP: a longer one
+// would want its progress written back in 4-byte words, C3); any other call
+// is -1, said once a call, until C3 brings the whole boundary.
+static int sys_w32said[SYS_TOP - SYS_BASE];
+static int sys_rd4(int a) {
+    char *p;
+    int v;
+    p = (char *)a;
+    v = (p[0] & 255) | ((p[1] & 255) << 8) | ((p[2] & 255) << 16) | ((p[3] & 255) << 24);
+    if (v & 0x80000000) v = v | (0 - 1 - 0xFFFFFFFF);
+    return v;
+}
+static int sys_w32ok(int num, int *k) {
+    switch (num) {
+    case SYS_CLOSE: case SYS_EXIT: case SYS_YIELD: case SYS_WAIT: case SYS_SBRK: case SYS_GETPID: case SYS_DUP:
+    case SYS_DUP2: case SYS_CYCLES: case SYS_KILL: case SYS_SLEEP: case SYS_AVAIL: case SYS_INTR: case SYS_CLOEXEC:
+    case SYS_STACK: case SYS_DISCARD: case SYS_LSEEK: case SYS_FTRUNCATE: case SYS_DISPLAY:
+    case SYS_AFFINITY: case SYS_NICE: case SYS_SYNC: case SYS_SOCKET: case SYS_BIND: case SYS_CONNECT: case SYS_LISTEN:
+    case SYS_SHUTSOCK: case SYS_NOCLDWAIT: case SYS_FCHDIR: case SYS_WINSZ: case SYS_UMASK: case SYS_SIGIGN:
+    case SYS_OPEN: case SYS_MKNOD: case SYS_CHDIR: case SYS_MKDIR: case SYS_UNLINK: case SYS_ACCESS:
+    case SYS_LINK: case SYS_RENAME: case SYS_SYMLINK:
+    case SYS_GETCWD: case SYS_GETRANDOM: case SYS_HOSTNAME: case SYS_FDPATH: case SYS_TASKARGS:
+    case SYS_READLINK: case SYS_REALPATH: case SYS_READDIR:
+        return 1;
+    case SYS_WRITE: case SYS_READ:
+        return k[2] <= SYS_STEP;
+    }
+    return 0;
+}
+int sys_dispatch32(int num, int u) {
+    int k[4];
+    int i;
+    if (num < SYS_BASE || num >= SYS_TOP || !uaccess(u, 16, 0)) return 0 - 1;
+    i = 0;
+    while (i < 4) { k[i] = sys_rd4(u + 4 * i); ++i; }
+    if (!sys_w32ok(num, k)) {
+        if (!sys_w32said[num - SYS_BASE]) {
+            sys_w32said[num - SYS_BASE] = 1;
+            kprintf("c4ix: call %d from a 32-bit program: not on the 64-bit kernel yet (plan-compat32 C3)\n", num);
+        }
+        return 0 - 1;
+    }
+    return sys_call(num, 0, k);
+}
+
+// PRE: the call's words already in the kernel (a 32-bit program's), U 0
+static int sys_call(int num, int *u, int *pre) {
     struct task *t, *s;
     struct file *f;
     c4off off;
@@ -2147,8 +2207,9 @@ int sys_dispatch(int num, int *u) {
     args = u;
     // writes held back 5 s (vfs.c's write-behind) go now: a busy machine's look
     if (vfs_wb_due && __time() - vfs_wb_due >= 0) vfs_wb_tick();
+    if (pre) { k[0] = pre[0]; k[1] = pre[1]; k[2] = pre[2]; k[3] = pre[3]; args = k; u = k; }
     if (mmu_on && t && t->privs == PRIV_USER) {
-        if ((nr = sys_argsin(num, u, k))) return nr;
+        if ((nr = sys_argsin(num, pre ? 0 : u, k))) return nr;
         args = k;
     }
     if (t && CRED(t)->euid && t->privs == PRIV_USER && (nr = sys_refused(t, num, args))) return nr;

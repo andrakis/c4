@@ -168,6 +168,7 @@ test-c4ix-pipejs     full   pipetest under libjs's cli.js
 test-c4ix-socketpair32 quick
 test-compat32-table  quick  needs=python  src/c4ix/compat32.tab against sys.c's sys_argsin, a line a call (plan-compat32 C0); seconds
 test-c4pc-compat-engine quick  a 32-bit task on the 64-bit engine's MMU, no C4IX: tables, traps and a fault by hand at each word (plan-compat32 C1); seconds
+test-c4ix-compat32   quick  a 32-bit program on the 64-bit C4IX under c4pc-host64w, beside a 64-bit one (plan-compat32 C2); seconds
 test-c4ix-socketpairjs full   sptest under libjs's cli.js
 test-c4ix-reloc32    quick  the loader's relocation, the host's against its C
 test-c4ix-bigtgz     in     of=test-c4pc

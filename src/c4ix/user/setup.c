@@ -1,6 +1,6 @@
 // C4IX userland: setup -- the text installer: C4IX onto one of this PC's
 // disks, asking which, what to put there and how it boots, on c4tui's
-// screens (~/gate/plans/plan-installer.md 2.2; docs/c4ix-install.md).
+// screens (plan-installer.md 2.2; docs/c4ix-install.md).
 //
 //   setup [-u] [-n] [-k KEYS] [-o ANSWERS] [-r URL] [-c CAFILE]
 //     -u   upgrade: the disk with this system's C4IX on it chosen first,

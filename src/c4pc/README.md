@@ -104,6 +104,11 @@ tiles ([pc/tiles.h](pc/tiles.h)), and keys and mouse back.
 Installed onto a disk by C4IX's installer (`c4si`), the hypervisor boots from
 that disk with no CD.
 
+libjs runs the same hypervisor (libjs/hv.js), with the same commands, the
+same Machines and the same networks, its guests on threads of their own. What
+is here alone is the PC's part: its devices and processors, both words at
+once, CDs for guests, bridging onto the LAN, and hvweb.
+
 
 ## The network
 

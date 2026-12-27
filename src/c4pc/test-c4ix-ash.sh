@@ -1,7 +1,7 @@
 #!/bin/bash
 # test-c4ix-ash.sh -- Busybox's ash and the configure tools of the MMU
-# Busybox (/bin/ash, /bin/ksh, /usr/busybox/mmu/bin: helios
-# ~/gate/plans/configure-investigation.md), at 32 bits (c4pc-host --mmu,
+# Busybox (/bin/ash, /bin/ksh, /usr/busybox/mmu/bin:
+# configure-investigation.md), at 32 bits (c4pc-host --mmu,
 # this tree's images) and at 64 (c4pc-host64w, .c4pc/disk64). Run by
 # test-c4pc.sh, or alone (make test-c4ix-ash).
 #

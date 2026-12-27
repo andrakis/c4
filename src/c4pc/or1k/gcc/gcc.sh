@@ -1,12 +1,12 @@
 #!/bin/bash
 # gcc.sh DL OUT -- the guests' gcc and binutils into OUT/root (make or1k-gcc)
 #
-# Like the kernel's kernel.sh: DL (on helios ~/git/or1k-dl) has the archives
+# Like the kernel's kernel.sh: DL (OR1K_DL, outside the tree) has the archives
 # SHA256SUMS here names, and DL/build a cache shared by every worktree, keyed
 # by the sha256 of build.sh and SHA256SUMS, which decide it. A recipe in the
 # cache is unpacked in seconds; a new one is built once with build.sh (about
 # 25 minutes on 3 processors; 4 GB under $HOME, never /tmp: build it on
-# penguin, through c4-lock).
+# a build host with the room).
 set -u
 K=$(cd "$(dirname "$0")" && pwd)
 [ $# = 2 ] || { sed -n '2,/^set -u/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 2; }

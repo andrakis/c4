@@ -1,8 +1,8 @@
 #!/bin/bash
 # run-corpora.sh [-E|-C|-T]: test-same.sh (-E, -C), or test-types.sh (-T),
 # over the corpora c4cxx is held to:
-# c4's src/tests, chocolate-blood's C units (helios ~/gate/c4cxx), and Duke
-# Nukem 3D's units (~/git/c4/games/duke3d). From the c4 tree's root.
+# c4's src/tests, chocolate-blood's C units (a checkout of its own), and Duke
+# Nukem 3D's units (games/duke3d). From the c4 tree's root.
 mode=${1:--C}
 R=$(cd "$(dirname "$0")/../.." && pwd)
 cd $R

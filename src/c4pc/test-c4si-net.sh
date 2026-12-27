@@ -1,6 +1,6 @@
 #!/bin/bash
 # test-c4si-net.sh -- the installer's internet source (make test-c4si-net;
-# ~/gate/plans/plan-installer.md 2.9 and T8, docs/c4ix-install.md): C4IX
+# plan-installer.md 2.9 and T8, docs/c4ix-install.md): C4IX
 # on c4pc-host with the CD (c4pc.iso) in its drive and a cable to a QEMU
 # user network, as test-pkg-net.sh's machines have, where test-tls's server
 # (tls-test-server.py) serves repositories over https with a certificate

@@ -1,6 +1,6 @@
 #!/bin/bash
-# test-c4ix-bsdbuild.sh -- building BSD games inside C4IX (helios
-# ~/gate/plans/plan-bsdbuild.md), at 32 bits (c4pc-host --mmu, this tree's
+# test-c4ix-bsdbuild.sh -- building BSD games inside C4IX
+# (plan-bsdbuild.md), at 32 bits (c4pc-host --mmu, this tree's
 # images) and at 64 (c4pc-host64w, .c4pc/disk64). Run alone: make
 # test-c4ix-bsdbuild.
 #

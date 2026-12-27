@@ -1,6 +1,6 @@
 /* or1kshim.h -- force-included (gcc -include) when c4or1k's sources
  * (src/c4or1k) are compiled into c4pc's kernels, in native.h's place (plan
- * B, ~/gate/plans/plan-or1k-c4pc.md, B1). There is no C library under
+ * B, plan-or1k-c4pc.md, B1). There is no C library under
  * them there: these are the calls they make, which the Makefile's objcopy
  * --prefix-symbols=or1k_ turns into or1k_malloc, or1k_printf, ... and
  * pc/hvor1k.c defines, on c4pc's own (clib.h) and its clock. The same

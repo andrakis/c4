@@ -1,7 +1,7 @@
 /* mmu-loop.h -- mmu.c's user-mode loop (run_user): mmu.js's runUser.
  *
  * mmu.c includes it twice: as run_user (RUN_DBG 0), and as run_user_dbg
- * (RUN_DBG 1), the debugger's (dbg.c, ~/gate/plans/plan-debugger.md),
+ * (RUN_DBG 1), the debugger's (dbg.c, plan-debugger.md),
  * which looks before each instruction at a byte of the user breakpoints'
  * page table -- the task's virtual addresses -- or at the byte that says
  * an access or a catch is due, and stops there for one, and keeps the

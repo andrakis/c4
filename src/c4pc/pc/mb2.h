@@ -1,5 +1,5 @@
 /* mb2.h -- multiboot2's information as multiboot v1's (plan-hvweb W10.1,
- * ~/gate/plans/plan-hvweb-w10.md). A UEFI machine boots c4pc through
+ * plan-hvweb-w10.md). A UEFI machine boots c4pc through
  * GRUB's x86_64-efi build, which hands it multiboot2's tags (EAX
  * 0x36d76289): this turns them into the v1 information pc.c and screen.c
  * already read (the memory, the command line, the modules, the memory map,

@@ -1,5 +1,5 @@
 #!/bin/bash
-# test-c4pc-virtio.sh -- QEMU's virtio disks (pc/virtio.c; ~/gate/plans/plan-fastdisk.md
+# test-c4pc-virtio.sh -- QEMU's virtio disks (pc/virtio.c; plan-fastdisk.md
 # D8, option I), in QEMU with KVM, driven over COM1 (qser.py):
 #   1. 32-bit -machine pc and 64-bit -machine q35: two virtio disks (virtio-blk-pci,
 #      legacy), the CD's system from -kernel: both block devices, named virtio
@@ -28,7 +28,7 @@
 # VIRTIO_ONLY=measure: case 6 alone (a quiet host's measure); case 6 is not run otherwise.
 # Needs c4pc.elf, c4pcw64.elf, c4pc.iso, .c4pc/kernel/c4ix32.c4r, .c4pc/disk.tar,
 # .c4pc/disk64/c4ix.c4r and .c4pc/disk64.tar (make c4pc.iso), libc4ix.c4s at both
-# words (rawrun, dbench), QEMU with KVM (~/opt/pctools), python3 and e2fsprogs.
+# words (rawrun, dbench), QEMU with KVM, python3 and e2fsprogs.
 set -u
 cd "$(dirname "$0")/../.."
 [ -f ~/opt/pctools/env.sh ] && . ~/opt/pctools/env.sh

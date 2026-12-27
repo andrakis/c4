@@ -355,7 +355,7 @@ static void klog_c(int c) {
 // only come out slow: the fastest is kept. Short windows (KLOG_CAL_MINW
 // ms of chunks where reads are cheap, up to KLOG_CAL_MAXW where they are
 // not): on a core shared with two busy programs, some 1 ms windows still
-// fall wholly in c4pc's turn (helios, 2026-12-14). At least KLOG_CAL_MIN windows, then
+// fall wholly in c4pc's turn (the build host, 2026-12-14). At least KLOG_CAL_MIN windows, then
 // more until the three fastest agree to 1/32, or KLOG_CAL_GIVE ms of the
 // clock have gone. Gives up (0) if the clock does not move in a hundred
 // million cycles.

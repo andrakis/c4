@@ -1,4 +1,4 @@
-// test-dbg-dap.mjs - the debugger for VS Code (~/gate/plans/plan-debugger.md
+// test-dbg-dap.mjs - the debugger for VS Code (plan-debugger.md
 // D9): tools/c4dbg-dap.mjs spoken to in the Debug Adapter Protocol, as VS
 // Code speaks it, against the D1 program (src/tests/factorial.c, -g), on
 // libjs and on c4pc-host. initialize; launch; a line breakpoint and a

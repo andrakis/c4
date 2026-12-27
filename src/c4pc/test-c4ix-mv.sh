@@ -40,7 +40,7 @@ echo hello > $W/src2/hello.txt; echo bbx > $W/src2/bbx.txt; echo bbq > $W/src2/b
 mke2fs -q -t ext2 -b 1024 -d $W/src $W/disk.img 4M
 mke2fs -q -t ext2 -b 1024 -d $W/src2 $W/disk2.img 2M
 # blocks of extended attributes, as mke2fs -d gives every file on a share
-# with ACLs (talos runs this in helios's tree over NFS: system.nfs4_acl):
+# with ACLs (a host may run this in a tree over NFS: system.nfs4_acl):
 # on names that go (replaced, moved off the disk: freed with them) and on
 # f1.txt, which only moves (kept)
 head -c 200 /dev/zero | tr '\0' x > $W/ea.val

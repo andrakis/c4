@@ -1,6 +1,6 @@
 #!/bin/bash
 # test-c4pc-blkmerge.sh -- the PC's disks' merged writes (src/c4pc/dev.c, bq_kick;
-# ~/gate/plans/plan-fastdisk.md D5): a write's 128 KB steps, eight of a task's
+# plan-fastdisk.md D5): a write's 128 KB steps, eight of a task's
 # in flight, made one command of up to 1 MB where they go on from each other.
 # In QEMU with KVM, -machine pc, an IDE disk (hd0), a SATA disk (hd1) and a
 # SATA disk with the files (hd2), driven over COM1 (qser.py), 32 and 64 bits:
@@ -21,7 +21,7 @@
 #      where they are held
 # Needs c4pc.elf, c4pcw64.elf, .c4pc/kernel/c4ix32.c4r, .c4pc/disk.tar,
 # .c4pc/disk64/c4ix.c4r and .c4pc/disk64.tar (make c4pc.iso), libc4ix.c4s at
-# both words (dbench), QEMU with KVM (~/opt/pctools), python3 and e2fsprogs.
+# both words (dbench), QEMU with KVM, python3 and e2fsprogs.
 set -u
 cd "$(dirname "$0")/../.."
 [ -f ~/opt/pctools/env.sh ] && . ~/opt/pctools/env.sh

@@ -30,7 +30,7 @@
 #   - MODELS=tulip (make test-c4pc-tulip): every check on the DEC 21143,
 #     QEMU's tulip (pc/tulip.c, Hyper-V Gen 1's legacy card's family)
 # Needs c4pc.elf, c4pc.iso, .c4pc/kernel/c4ix32.c4r and .c4pc/disk.tar
-# (make c4pc.iso), QEMU with KVM (~/opt/pctools), python3 and curl.
+# (make c4pc.iso), QEMU with KVM, python3 and curl.
 #   QEMU=path    the emulator   SMP=N   the PC's processors (default 4)
 #   PORT=N       the host's ports N (HTTP), N+1 (the raw file), N+2
 #                (forwarded to the PC's 8080); default 18000 + PID % 2000

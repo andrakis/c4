@@ -213,7 +213,7 @@ const drag = (x0, y0, x1, y1) => {
 };
 // a menu of the topmost window, and an item of it
 const menu = (title, item) => { clickText(title); until(() => has(item)); return clickText(item); };
-const start = item => { click(20, SH - TASK_H + 12); until(() => has('Power Off...')); const ok = clickText(item); settle(); return ok; };
+const start = item => { click(20, SH - TASK_H + 12); until(() => has('Exit Desktop')); const ok = clickText(item); settle(); return ok; };
 // Files' file list: right of its folder tree, inside its window. The
 // window is found by its title (drawn 27 px in from the window's left, 7 down).
 const explorer = () => {
@@ -436,7 +436,8 @@ key(' ');
 check(until(() => !has(/^1\s*$/) && frame.some(t => /^\d+$/.test(t.s.trim()) && +t.s.trim() > 30), 400), 'Space, the next screen, with no Enter', screen());
 key('q');
 check(until(() => frame.some(t => /(^|\s)c4ix@c4ix:\/\$/.test(t.s)), 400), 'q quits less, the prompt back', screen());
-type('echo after-less\n');
+// and its file goes: Files lists /tmp later, as it was before this section
+type('rm /tmp/lessin; echo after-less\n');
 check(until(() => has('after-less')), 'and the Terminal edits lines again', screen());
 
 // ---- Ctrl-C drops what was typed at the job and not read --------------------------------------
@@ -927,7 +928,7 @@ menu('Format', 'Large');
 check(until(() => wordRows().length === 1 && wordRows()[0].font === 3 && wordRows()[0].adv === 8 && wordRows()[0].size === 14),
   'Format > Large: a grid of 8 pixels a column, 14-pixel text', JSON.stringify(wordRows()[0]));
 check(find('hello from c4ix').every(t => t.adv === 8 && t.font === 3), 'in every Text Editor window', JSON.stringify(find('hello from c4ix')));
-// kept: notepad.cfg, which a new desktop reads (below, after Power Off)
+// kept: notepad.cfg, which a new desktop reads (below, after Exit Desktop)
 clickText(/^Terminal - task/);
 type('cat /etc/notepad.cfg\n');
 check(until(() => has(/^wrap 0 font 1 size 2/)), "Format's choices are kept in /etc/notepad.cfg", screen().slice(-300));
@@ -1700,7 +1701,7 @@ check(until(() => gui.w === SW && has(/^Terminal - task/) && has(/gui: done afte
   const there = games.filter(([g]) => new RegExp(`^\\s*${g}: (?:ilink|symlink)`, 'm').test(vfs));
   const hover = (x, y) => ev({ kind: 'move', x, y, buttons: 0 });
   click(20, SH - TASK_H + 12);
-  until(() => has('Power Off...'));
+  until(() => has('Exit Desktop'));
   check(!games.some(([, label]) => has(label)), 'the games are not in the Go menu itself');
   check(has('Games') === (there.length > 0), 'which has Games where a game is on the disk', `${there.length} on the disk`);
   if (there.length) {
@@ -1731,7 +1732,7 @@ check(until(() => gui.w === SW && has(/^Terminal - task/) && has(/gui: done afte
     check(until(() => !has(one), 200), 'and they go once it moves on along Run...', screen().slice(-300));
   }
   key('ESC');
-  until(() => !has('Power Off...'));
+  until(() => !has('Exit Desktop'));
 }
 
 // ---- a game in a window of its own: no shell, the window only its canvas ---------------------
@@ -1771,13 +1772,13 @@ check(until(() => gui.w === SW && has(/^Terminal - task/) && has(/gui: done afte
   if (/^\s*net: (?:ilink|symlink)/m.test(vfs)) {
     let f0 = rgbFrames;
     click(20, SH - TASK_H + 12);
-    until(() => has('Power Off...'));
+    until(() => has('Exit Desktop'));
     hover(find('Games')[0]);
     until(() => has('Puzzles'));
     hover(find('Puzzles')[0]);
     until(() => has('Net'));
     clickText('Net');
-    check(until(() => rgbFrames > f0 && has('Net') && !has('Power Off...'), 3000),
+    check(until(() => rgbFrames > f0 && has('Net') && !has('Exit Desktop'), 3000),
       'Go > Games > Puzzles > Net plays in a window of its own, which the game titles', `frames ${rgbFrames - f0} ` + screen().slice(-300));
     check(rgbLast && rgbLast.w === 640 && rgbLast.h === 400 && rgbLast.dw === 640 && rgbLast.dh === 400,
       'its frames the canvas\'s size', JSON.stringify(rgbLast));
@@ -1943,7 +1944,7 @@ check(until(() => filling(SW, SH - TASK_H)), 'a double click on its title maximi
   check(imgdefs === defs + 64, 'and the picture is stretched to it again', `imgdefs ${defs} then ${imgdefs}`);
 }
 start('Calculator');
-check(until(() => has('Hex')) && find('Power Off...').length === 0, 'the Go menu opens from the new taskbar, and Calculator from it');
+check(until(() => has('Hex')) && find('Exit Desktop').length === 0, 'the Go menu opens from the new taskbar, and Calculator from it');
 type('123*456=');
 check(until(() => has('56088')), 'which still works there: 123 * 456 = 56088', screen().slice(-300));
 gui.event({ kind: 'resize', w: 800, h: 600 }); SW = 800; SH = 600;
@@ -1975,7 +1976,7 @@ check(until(() => taskLine(0) && filling(800, 570) && fillAt(800, 570) > fillAt(
     `master ${snd.read32(SND.MASTER)}`);
   key('ESC');
   check(until(() => !has('Mute') && !has('25%')), 'Esc closes it');
-  // (desktop.cfg's "vol 25 mute 1" is read after Power Off, below)
+  // (desktop.cfg's "vol 25 mute 1" is read after Exit Desktop, below)
 }
 
 // ---- Settings > Screen size: 640x480, 1024x768, kept in /etc/desktop.cfg ---------------------
@@ -2083,9 +2084,12 @@ check(find('Screen saver').every(t => t.font === 5) && find('Go').every(t => t.f
 key('ESC');
 until(() => !has('Font size'));
 
-// ---- Power Off --------------------------------------------------------------------------------
-start('Power Off...');
-check(until(() => consoleText().includes('desktop: shut down'), 2000), 'Power Off ends the desktop', consoleText().slice(-500) + ' / screen: ' + screen().slice(-400));
+// ---- Go > Exit Desktop -------------------------------------------------------------------------
+// (Go's last row was Power Off... until 2026-11-23; the test kept that
+// name, so start() waited out its budget each time and this row was
+// never clicked: the checks from here on failed, 2026-12-27)
+start('Exit Desktop');
+check(until(() => consoleText().includes('desktop: shut down'), 2000), 'Go > Exit Desktop ends the desktop', consoleText().slice(-500) + ' / screen: ' + screen().slice(-400));
 typeBytes(vm, new TextEncoder().encode('ps\n'));
 check(until(() => /tasks,/.test(consoleText().split('desktop: shut down').pop())), 'and the console shell carries on');
 const psOut = consoleText().split('desktop: shut down').pop();
@@ -2128,7 +2132,7 @@ check(until(() => find(/word\d/).length === 1 && find(/^kept word0 /).some(t => 
   const puzzles = () => frame.filter(t => /^Puzzle \d\d/.test(t.s));
   const openPuzzles = () => {
     click(20, SH - TASK_H + 12);
-    until(() => has('Power Off...'));
+    until(() => has('Exit Desktop'));
     hover(find('Games')[0]);
     until(() => has('Puzzles'));
     hover(find('Puzzles')[0]);
@@ -2146,17 +2150,17 @@ check(until(() => find(/word\d/).length === 1 && find(/^kept word0 /).some(t => 
   check(until(() => !has('Puzzle 00') && has('Solitaire'), 200), 'another group in its place', screen().slice(-300));
   hover(find('Puzzles')[0]);
   until(() => has('Puzzle 39'));
-  check(clickText('Puzzle 39') && until(() => has(/picked-39/), 800) && !has('Power Off...'), "a row in a group runs its command in a Terminal, and the menu shuts", screen().slice(-300));
+  check(clickText('Puzzle 39') && until(() => has(/picked-39/), 800) && !has('Exit Desktop'), "a row in a group runs its command in a Terminal, and the menu shuts", screen().slice(-300));
   gui.event({ kind: 'resize', w: 640, h: 480 }); SW = 640; SH = 480;
   run(3e5);
   until(() => taskLine(1));
   openPuzzles();
   check(onScreen() && columns() === 3, 'and at 640x480, in 3 columns, over Go if it must', JSON.stringify(puzzles().slice(-2)));
   key('ESC');
-  check(until(() => !has('Power Off...') && !has('Puzzle 00'), 200), 'Esc shuts them all');
+  check(until(() => !has('Exit Desktop') && !has('Puzzle 00'), 200), 'Esc shuts them all');
 }
-start('Power Off...');
-check(until(() => consoleText().split('desktop: shut down').length > 2, 2000), 'and Power Off ends it again');
+start('Exit Desktop');
+check(until(() => consoleText().split('desktop: shut down').length > 2, 2000), 'and Exit Desktop ends it again');
 typeBytes(vm, new TextEncoder().encode('cat /proc/meminfo\n'));
 check(until(() => /^rqlost 0$/m.test(consoleText().split('desktop: shut down').pop()), 2000), 'no task was found off its queue', consoleText().slice(-600));
 process.exit(fail);

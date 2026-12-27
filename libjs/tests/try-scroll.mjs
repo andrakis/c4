@@ -76,7 +76,7 @@ const key = (ch, mods = 0, code) => {
   ev({ kind: 'keydown', code: c, char: ch === '\n' ? 10 : ch.length === 1 ? ch.charCodeAt(0) : 0, mods });
 };
 const type = s => { for (const ch of s) key(ch); };
-const start = item => { click(20, SH - TASK_H + 12); until(() => has('Power Off...')); clickText(item); settle(); };
+const start = item => { click(20, SH - TASK_H + 12); until(() => has('Exit Desktop')); clickText(item); settle(); };
 const executed = () => vm.cycle - vm.skipped;
 
 until(() => consoleText().includes('c4ix@c4ix:/$'), 2000);

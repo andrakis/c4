@@ -70,7 +70,7 @@ const clickText = s => { const all = find(s); if (!all.length) return false; con
 const key = (ch, mods = 0, code) => { const named = { '\n': 13, '\b': 8 }; const c = code ?? named[ch] ?? ch.toUpperCase().charCodeAt(0);
   ev({ kind: 'keydown', code: c, char: ch === '\n' ? 10 : ch.length === 1 && c !== 8 ? ch.charCodeAt(0) : 0, mods }); };
 const type = s => { for (const ch of s) key(ch); };
-const start = item => { click(20, SH - TASK_H + 12); until(() => has('Power Off...')); const ok = clickText(item); settle(); return ok; };
+const start = item => { click(20, SH - TASK_H + 12); until(() => has('Exit Desktop')); const ok = clickText(item); settle(); return ok; };
 const log = (...a) => console.log(...a);
 
 if (!until(() => consoleText().includes('c4ix@c4ix:/$'), 2000)) { log('no boot'); process.exit(1); }

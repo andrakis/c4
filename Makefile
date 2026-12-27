@@ -4790,6 +4790,16 @@ PHONY += test-c4ix-sigign
 test-c4ix-zombie: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-c4ix-zombie.sh
 PHONY += test-c4ix-zombie
+# what $(...) prints, 1.3 MB of it, whole and in a bound of cycles
+# (test-c4ix-cmdsub.sh, which test-c4pc runs too): 32 and 64 bits
+test-c4ix-cmdsub: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-c4ix-cmdsub.sh
+PHONY += test-c4ix-cmdsub
+# memory a program lent (SYS_MAPFROM) stays until it is reaped
+# (test-c4ix-lent.sh, which test-c4pc runs too): 32 and 64 bits, the MMU
+test-c4ix-lent: c4pc-host c4pc-host64w c4sc-host32 c4sc-host c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-c4ix-lent.sh
+PHONY += test-c4ix-lent
 # #! scripts, kernel 1.1.0 (test-c4ix-shebang.sh, which test-c4pc runs too):
 # an interpreter and its argument, from ash's execve and sh's spawn; a missing
 # interpreter, a loop, no x bit and no interpreter refused; 32 and 64 bits

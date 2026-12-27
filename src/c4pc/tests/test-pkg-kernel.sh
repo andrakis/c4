@@ -87,6 +87,15 @@ for x, y in ((b"release 1\n", b"release 0\n"), (b"\ncalls ", b"\ncallz ")):
 open(sys.argv[2], "wb").write(b)' $W/k1 $W/k0 || bad "$w: the older kernel"
   printf 'rm %s\nwrite %s %s\n' $K $W/k0 $K > $W/dbg; debugfs -w -f $W/dbg "$D?offset=$off" > $W/put.log 2>&1
   D0=$W/hd0-$w.img; cp --sparse=always $D $D0
+  # (plan-fonts) the CD's install put the display's faces in /boot; then the
+  # disk as one from before the kernel packages had them: none in /boot, and
+  # an entry with a screen (never booted here) that loads none
+  disk "stat /boot/c4fonts.tar" | grep -q "^Inode:" && ok "$w: the CD's install put the faces in /boot (c4fonts.tar)" || bad "$w: no /boot/c4fonts.tar after the install"
+  disk "dump /boot/grub/grub.cfg $W/g0-$w.cfg"
+  ! grep -q c4fonts.tar $W/g0-$w.cfg && ok "$w: its menu, text alone, loads no faces" || bad "$w: the text menu names c4fonts.tar"
+  m=c4pc.elf; [ $w = 64 ] && m=c4pcw64.elf
+  printf 'menuentry "Fonts test, a screen" {\n  set gfxpayload=1024x768x32,1024x768\n  multiboot /boot/%s --gui 1024x768 --mmu -- --root hd0p1 --desktop --no-top\n  module %s %s\n}\n' $m $K ${K#/boot/} >> $W/g0-$w.cfg
+  printf 'rm /boot/c4fonts.tar\nrm /boot/grub/grub.cfg\nwrite %s /boot/grub/grub.cfg\n' $W/g0-$w.cfg > $W/dbg; debugfs -w -f $W/dbg "$D?offset=$off" > $W/put2.log 2>&1
   boot b$w disk "expect:c4ix-sh" "sleep:8" "cmd:echo ==V" "cmd:cat /proc/version" "cmd:mount hd1 /tmp/r" "cmd:echo ==U" \
     "send:pkg --repo /tmp/r/r2 upgrade\\n" "expect:[Y/n]" "send:y\\n" "expect:[y/N]" "cmd:n" "cmd:echo ==W" "cmd:cat /proc/version" "cmd:ls /boot" "cmd:echo ==S" \
     "cmd:sh" "cmd:exit" "cmd:echo ==A" "cmd:pkg --repo /tmp/r/r2 -y upgrade" "cmd:echo ==T" \
@@ -104,6 +113,13 @@ open(sys.argv[2], "wb").write(b)' $W/k1 $W/k0 || bad "$w: the older kernel"
   disk "dump $K.old $W/kept"; cmp -s $W/kept $W/k0 && ok "$w: what is kept is the kernel that ran, not the one never started" || bad "$w: $K.old is not the kernel that ran"
   disk "dump /boot/grub/grub.cfg $W/grub$w.cfg"
   if command -v grub-script-check > /dev/null; then grub-script-check $W/grub$w.cfg 2> $W/gsc && ok "$w: GRUB can read its menu" || bad "$w: grub.cfg: $(head -2 $W/gsc)"; fi
+  # (plan-fonts) the kernel package brought the faces, and the entry with a
+  # screen loads them -- it alone; in the kernel before's too
+  sec b$w W S | grep -qx "c4fonts.tar" && disk "stat /boot/c4fonts.tar" | grep -q "^Inode:" && ok "$w: pkg upgrade put the faces in /boot" || bad "$w: no /boot/c4fonts.tar after the upgrade: $(sec b$w W S | tr '\n' ' ')"
+  awk '/^# pkg: the kernel before/ { exit } { print }' $W/grub$w.cfg > $W/main$w.cfg
+  [ "$(grep -c 'c4fonts.tar' $W/main$w.cfg)" = 1 ] && grep -A4 '^menuentry "Fonts test, a screen"' $W/main$w.cfg | sed '/^}/q' | grep -qx '  module /boot/c4fonts.tar c4fonts.tar fonts' &&
+    ok "$w: GRUB's menu: the entry with a screen loads them, and it alone" || bad "$w: the faces in the menu: $(grep -n 'c4fonts\|^menuentry' $W/main$w.cfg | tr '\n' ' ')"
+  grep -q '^    module /boot/c4fonts.tar[.a-z]* c4fonts.tar fonts$' $W/grub$w.cfg && ok "$w: ... and its entry under the kernel before loads faces too" || bad "$w: the kernel before's entry: $(grep -n 'c4fonts' $W/grub$w.cfg | tr '\n' ' ')"
   [ "$(grep -c '^submenu "The kernel before' $W/grub$w.cfg)" = 1 ] && [ "$(grep -c "module $K.old " $W/grub$w.cfg)" = "$(grep -c "^  module $K " $W/grub$w.cfg)" ] &&
     ok "$w: the menu has the old kernel once, with every entry" || bad "$w: grub.cfg: $(grep -n 'submenu\|module' $W/grub$w.cfg | tr '\n' ' ')"
   boot c$w disk "expect:c4ix-sh" "sleep:8" "cmd:echo ==V" "cmd:cat /proc/version" "cmd:mount hd1 /tmp/r" "cmd:echo ==U" \

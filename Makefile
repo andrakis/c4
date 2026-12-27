@@ -3948,14 +3948,16 @@ PKG_SIGN ?= $(wildcard $(HOME)/.config/c4pkg/signing.pem)
 # PKG_SERIAL: INDEX's serial (docs/c4ix-packages.md, "Serials"), the time of
 # the tree's last commit when empty
 PKG_SERIAL ?=
-# what kernel-32 and kernel-64 hold: an installed disk's /boot, the CD's files
-PKG_BOOT32 = c4pc.elf c4pc64.elf .c4pc/kernel/c4ix32.c4r
-PKG_BOOT64 = c4pcw64.elf .c4pc/disk64/c4ix.c4r=c4ix64.c4r
+# what kernel-32 and kernel-64 hold: an installed disk's /boot, the CD's files;
+# and the display's faces, c4fonts.tar (plan-fonts), so that pkg upgrade
+# brings new ones (pkg.c's menu_fonts puts them in GRUB's menu)
+PKG_BOOT32 = c4pc.elf c4pc64.elf .c4pc/kernel/c4ix32.c4r $(C4PC_FONTS_DEP)
+PKG_BOOT64 = c4pcw64.elf .c4pc/disk64/c4ix.c4r=c4ix64.c4r $(C4PC_FONTS_DEP)
 PKG_ARGS = --disk32 $(C4PC_IMAGES)/disk --disk64 .c4pc/disk64 --out .c4pc/pkgs --public .c4pc/pkgs-public \
 	$(PKG_BOOT32:%=--boot32 %) $(PKG_BOOT64:%=--boot64 %) \
 	--list .c4pc/pkgs-lists --disk-repo .c4pc/pkgs-disk \
 	--deny-names pkgs/deny-names.txt $(PKG_DENY:%=--deny-hashes %) $(PKG_SIGN:%=--sign %) $(PKG_SERIAL:%=--serial %) $(sort $(wildcard pkgs/*.txt))
-c4ix-pkgs: $(C4PC_IMAGES_DEP) .c4pc/disk64.tar .c4pc/images.from $(PKG_BOOT32) c4pcw64.elf
+c4ix-pkgs: $(C4PC_IMAGES_DEP) .c4pc/disk64.tar .c4pc/images.from $(PKG_BOOT32) c4pcw64.elf $(C4PC_FONTS_DEP)
 	python3 -I tools/mkpkg.py $(PKG_ARGS)
 # The libjs disk's own package repository (plan-minroot): what a boot of the
 # minimal root archive leaves out -- build, src, devel, libc-tests -- that

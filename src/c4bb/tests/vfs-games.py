@@ -87,8 +87,10 @@ open(os.path.join(disk, 'c4ix-group'), 'w').write(
 # their own password (plan-users.md U5, OpenDoas)
 open(os.path.join(disk, 'c4ix-doas.conf'), 'w').write(
     '# /etc/doas.conf (man doas.conf): by default the wheel group may\n'
-    '# act as anyone, after giving their own password (U5).\n'
-    'permit :wheel\n')
+    '# act as anyone, after giving their own password (U5), which doas\n'
+    '# then asks again only after 5 minutes in that session (persist,\n'
+    '# plan-nonroot NR5).\n'
+    'permit persist :wheel\n')
 # /etc/pkg.conf: pkg's repositories (docs/c4ix-packages.md), the install
 # CD's packages, which pkg mounts at /mnt/c4pc when it is not, then the
 # public repository over https (since 2026-12-26, the user: "default to

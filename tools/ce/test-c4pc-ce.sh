@@ -21,7 +21,7 @@ fail=0
 for f in c4pcw64.elf .c4pc/disk64.tar .c4pc/disk64/c4ix.c4r; do
   [ -f $f ] || { echo "test-c4pc-ce: $f is not built (make c4pcw64.elf .c4pc/disk64.tar)"; exit 1; }
 done
-. src/c4pc/skip.sh
+. src/c4pc/tests/skip.sh
 if ! command -v qemu-system-x86_64 > /dev/null || [ ! -w /dev/kvm ]; then skip_all "the code engine on the hypervisor (no qemu-system-x86_64 with KVM)"; fi
 for t in python3 mke2fs node; do command -v $t > /dev/null || { echo "test-c4pc-ce: no $t"; exit 1; }; done
 rm -rf $W; mkdir -p $W/img $W/stage

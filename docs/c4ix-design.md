@@ -2585,7 +2585,7 @@ script keeps the `PATH` it was given. `c4configure` is unchanged and still
 the short way: it puts C4IX's config.guess and config.sub in, sets `PATH`,
 `CC=c99` and `--disable-dependency-tracking`, and runs ash itself.
 
-**The test:** `make test-c4ix-shebang` (`src/c4pc/test-c4ix-shebang.sh`, in
+**The test:** `make test-c4ix-shebang` (`src/c4pc/tests/test-c4ix-shebang.sh`, in
 test-c4pc), at 32 and 64 bits. From ash and from C4IX's `sh` it runs a
 `#! /bin/ash -e` script with arguments, a `#!/usr/busybox/mmu/bin/sed -f`
 one on stdin and on a file, a script that runs both, and one whose

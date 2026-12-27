@@ -436,12 +436,12 @@ it, or only nginx's.
 - `make test-c4pc-install`'s step 4b installs a hypervisor with
   `services=hvweb`: `/bin/hvweb` there, and `hvweb -d` in its `/etc/rc`.
 - `make test-hvweb-host`: hvweb built for Linux (`gcc -D HVWEB_HOST`, its files
-  under `.c4pc/hvweb-host-root`), driven by `src/c4pc/test-hvweb.py`. Seconds.
+  under `.c4pc/hvweb-host-root`), driven by `src/c4pc/tests/test-hvweb.py`. Seconds.
 - `make test-hvweb-auth`: the same checks against hvweb in VM 0 under QEMU, at
   the PC's 8080 through hvweb's own forward; then the log (the web half is
   nobody and was refused the window) and the console (the password only where
   `hvweb status` printed it).
-- `make test-c4pc-tiles`: tiles.h on Linux (`src/c4pc/test-tiles.c`): screens
+- `make test-c4pc-tiles`: tiles.h on Linux (`src/c4pc/tests/test-tiles.c`): screens
   packed, every message unpacked and compared; nothing changed gives no tiles, a
   moved window exactly its tiles, a small message the rest over the next asks.
 - `make test-hvweb-measure` (W4): the table above, in QEMU; it checks only that
@@ -451,7 +451,7 @@ it, or only nginx's.
   on the guest's screen (`vm keys`: not all 1000 tiles; a full screen
   scrolls, so most of them), and INFO 0's `screenpack`.
 - `make test-hvweb-view`: the view in QEMU, driven as view.js drives it
-  (`src/c4pc/test-hvweb-view.py`): the page and its files, the WebSocket's
+  (`src/c4pc/tests/test-hvweb-view.py`): the page and its files, the WebSocket's
   refusals, a text guest's first frame once it is at its shell (all 1000
   tiles), no frame while nothing changes, `echo hvweb-view-ok` typed in the
   view and printed by the guest, the frames after it (what changed, none
@@ -465,7 +465,7 @@ it, or only nginx's.
   DOM of its own (no browser): the row reads as the line, and one cell is the
   cursor. Selecting and copying in a real browser is checked by hand.
   test-hvweb-host runs the view's checks that need no hypervisor.
-- `make test-hvweb-admin`: the API in QEMU (`src/c4pc/test-hvweb-admin.py`): a
+- `make test-hvweb-admin`: the API in QEMU (`src/c4pc/tests/test-hvweb-admin.py`): a
   c4ix-text machine created, started, sent a line (seen on COM1 and in
   `/api/log`), stopped, given 96 MB (INFO says so once started again), renamed,
   moved onto a network of its own, forwarded to and back, refused deletion

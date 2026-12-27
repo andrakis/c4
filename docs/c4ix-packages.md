@@ -403,7 +403,7 @@ one had are removed, where they are still as they were installed.
   package's is kept, the package's beside it as `PATH.pkgnew`. `pkg remove` refuses such a record: install
   the package first, then remove it.
 
-`make test-pkg-keep` (src/c4pc/test-pkg-keep.sh) checks all of this.
+`make test-pkg-keep` (src/c4pc/tests/test-pkg-keep.sh) checks all of this.
 
 **Upgrading from a pkg older than 2026-12-16.** That pkg kept none of the
 above. Upgrading `base`, it would put the first `/etc/passwd` back (the
@@ -803,7 +803,7 @@ pkg revert SET puts every installed package back to its version there
 - A set's INDEX is asked for by name, so its serial is neither held against
   the serials kept ("Serials", above) nor kept.
 
-`make test-pkg-revert` (src/c4pc/test-pkg-revert.sh) installs a PC in QEMU
+`make test-pkg-revert` (src/c4pc/tests/test-pkg-revert.sh) installs a PC in QEMU
 from the CD, at 32 bits and at 64, every boot after the install with
 `REVERT_MEM` MB (64, the Pi's). Its repository, a folder of a second disk,
 keeps three sets of what the CD installed: one older than pkg revert
@@ -817,7 +817,7 @@ passes the held packages over and install refuses one. Last, `pkg revert
 --undo` and a restart: the newest set again, nothing held. e2fsck finds the
 disk clean.
 
-**The test.** `make test-pkg` (src/c4pc/test-pkg.sh) does three things:
+**The test.** `make test-pkg` (src/c4pc/tests/test-pkg.sh) does three things:
 1. Puts the packages, this tree's pkg and some packages made to be
    refused (pkgcheck.py) on an ext2 disk.
 2. Boots C4IX on c4pc-host and c4pc-host64w with a blank target disk
@@ -829,7 +829,7 @@ Where the tree has made `c4pc.iso`, test-pkg also boots with it as the
 CD. It lists its packages, which makes pkg mount it, and installs
 games-text from it into a blank disk.
 
-`make test-pkg-net` (src/c4pc/test-pkg-net.sh) does the same over HTTP:
+`make test-pkg-net` (src/c4pc/tests/test-pkg-net.sh) does the same over HTTP:
 1. Serves the packages with python3's http.server, which C4IX on
    c4pc-host reaches through a QEMU user network at 10.4.0.254, as
    test-ssh's machines do.
@@ -856,7 +856,7 @@ test-tls's throwaway CA:
 - an http repository that redirects to https, followed;
 - booted again with no date: said, and the update works.
 
-`make test-pkg-hist` (src/c4pc/test-pkg-hist.sh) serves two sets in the
+`make test-pkg-hist` (src/c4pc/tests/test-pkg-hist.sh) serves two sets in the
 layout above ("Old sets"), the newer one with a package a version on, and
 at 32 bits and at 64:
 1. Installs the package from the older set, and upgrades it from the
@@ -964,7 +964,7 @@ c4pc f9a27aa2, put the new kernel in first and restart
 (`pkg install kernel-32`, `reboot`, `pkg upgrade`): the old kernel can
 damage files in an upgrade that writes more than fits in its memory.
 
-`make test-pkg-kernel` (src/c4pc/test-pkg-kernel.sh) does all of this on a
+`make test-pkg-kernel` (src/c4pc/tests/test-pkg-kernel.sh) does all of this on a
 PC in QEMU, at 32 and at 64 bits: the question answered both ways, the
 restart, the rest of the system after it, the old kernel from GRUB's menu,
 no terminal, a full disk, and `/boot` after every single write the upgrade

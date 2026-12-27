@@ -1,4 +1,4 @@
-# The cases of test-c4ix-shcompat (src/c4pc/test-c4ix-shcompat.sh): each
+# The cases of test-c4ix-shcompat (src/c4pc/tests/test-c4ix-shcompat.sh): each
 # "### NAME" and the script after it, run on C4IX by its sh and by Busybox's
 # ash. $SH_T is the shell under test (sh or ash), for a case that starts
 # one. A case writes only under /tmp/sa_*. From the shell audit of

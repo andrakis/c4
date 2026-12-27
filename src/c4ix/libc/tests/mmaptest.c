@@ -1,6 +1,6 @@
 // mmaptest -- mmap, munmap, mprotect, msync and madvise (plan-mmap.md;
 // docs/c4ix-mmu.md, "mmap"). Its output is compared with mmaptest.txt
-// (src/c4pc/test-c4ix-mmap.sh), which is what it prints under Linux: every
+// (src/c4pc/tests/test-c4ix-mmap.sh), which is what it prints under Linux: every
 // line says what it checks, and the same program built with gcc prints the
 // same file. Where C4IX's mmap differs from Linux's (two maps of one range
 // of a file at one address, EINVAL for pages not mapped, MAP_FIXED only

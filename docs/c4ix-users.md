@@ -156,7 +156,7 @@ for `EPERM`); `SYS_CHMOD` -13. libc's `open`, `link`, `unlink`, `rmdir`, `mkdir`
 - Nothing tests a `persist` save and boot with users' files yet (F3's modes are kept the same way
   for anyone's file).
 
-**The test.** `make test-c4ix-perm` (test-c4pc runs it too; `src/c4pc/test-c4ix-perm.sh`) runs
+**The test.** `make test-c4ix-perm` (test-c4pc runs it too; `src/c4pc/tests/test-c4ix-perm.sh`) runs
 `permtest` (`src/c4ix/libc/tests/permtest.c`, expected output `permtest.txt`): root makes files
 of its own and of alice's with their modes, then runs itself as alice (1000, groups 1000 and 50)
 and as bob (1001), each trying every row of the table above, then root again. In the RAM with the

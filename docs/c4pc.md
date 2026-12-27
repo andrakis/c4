@@ -844,7 +844,7 @@ that a program chose the arguments of.
 - **The router's ports and a name lookup's id** are random, not counted up.
 
 `make test-c4pc-fuzz` builds the engine and its devices with ASan and UBSan and
-gives them random and damaged input (src/c4pc/fuzz.c says the kinds), the same
+gives them random and damaged input (src/c4pc/tests/fuzz.c says the kinds), the same
 seeds each time; `FUZZ_FROM` and `FUZZ_SEEDS` take others. `make
 test-c4pc-flush` watches the commands QEMU's disk is sent. What neither covers:
 the drivers for a real machine's hardware (pc/*.c but for what hv.c shares), and

@@ -7,7 +7,7 @@
 // this program again by vfork and execv, as permtest's users are) tries;
 // then a setuid root copy she runs; then root, who looks whether anything
 // changed. Every line says what it checks; compared with fdtest.txt (src/
-// c4pc/test-c4ix-fd.sh: in the RAM and on a disk, 32 and 64 bits).
+// c4pc/tests/test-c4ix-fd.sh: in the RAM and on a disk, 32 and 64 bits).
 //
 //   fdtest DIR         the test, as root
 //   fdtest user DIR    alice's turn; fds 10 and 11 are root's, on DIR/private

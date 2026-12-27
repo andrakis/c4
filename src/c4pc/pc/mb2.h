@@ -6,7 +6,7 @@
  * the framebuffer), copied into buffers of its own so the heap may be made
  * over the loader's, and keeps ACPI's RSDP (UEFI's firmware has it in its
  * tables, not in the BIOS area acpi.c otherwise searches). Header-only:
- * pc.c includes it; src/c4pc/test-mb2.c tests it on Linux. */
+ * pc.c includes it; src/c4pc/tests/test-mb2.c tests it on Linux. */
 #ifndef C4PC_MB2_H
 #define C4PC_MB2_H
 #include <stdint.h>

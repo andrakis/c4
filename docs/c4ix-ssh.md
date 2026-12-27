@@ -253,7 +253,7 @@ Bit-fields, structs by value, declarations in `for` and compound literals are al
   - `dbkat.c` and its golden `dbkat.txt`;
   - `ltc_ctr_kat.c`, libtomcrypt's CTR self-test with `LTC_NO_TEST` taken away;
   - `dbbench.c`.
-- `tools/db-vendor.sh`, `tools/db-build.sh`, `src/c4pc/test-dropbear.sh` (`make
+- `tools/db-vendor.sh`, `tools/db-build.sh`, `src/c4pc/tests/test-dropbear.sh` (`make
   test-dropbear`).
 - Helios `~/gate/ssh0/`: S0's probes, the host build (`host/`) and the logs.
 
@@ -435,7 +435,7 @@ password: at a terminal, or to run one command and come back with its status.
   once the session was hung up). `ssh -tt host CMD < /dev/null` got nothing at all, and a
   program's last write, the one that puts the terminal back, could go missing. The write side is
   a `dup` of the master now, as in OpenSSH's sshd, so the reads go on until it is drained.
-  `make test-ptytail` checks it (`src/c4pc/test-ptytail.sh`).
+  `make test-ptytail` checks it (`src/c4pc/tests/test-ptytail.sh`).
 
 ### What it took
 
@@ -466,7 +466,7 @@ C4IX boots on c4pc-host (32-bit) and c4pc-host64w (64-bit), at 200 MHz with the 
   else.
 - **Laid over the tree's disk, for the test only:**
   - an ed25519 host key, made by `ssh-keygen` and put in Dropbear's format by
-    `src/c4pc/ssh-hostkey.py`. Its bytes are `dropbearconvert`'s for the same key. `ssh` checks
+    `src/c4pc/tests/ssh-hostkey.py`. Its bytes are `dropbearconvert`'s for the same key. `ssh` checks
     the server has it (`StrictHostKeyChecking` against a `known_hosts` of the key);
   - `/etc/shadow` with a random password for root, made by `openssl passwd -5`;
   - `/etc/shadow-locked`, root locked;
@@ -478,7 +478,7 @@ C4IX boots on c4pc-host (32-bit) and c4pc-host64w (64-bit), at 200 MHz with the 
 The checks, at each word size:
 - `ssh root@… 'echo hi; exit 3'` prints `hi` and ends with status 3;
 - two connections that have not logged in are greeted, and a third is closed at once;
-- `src/c4pc/ssh-pty.py` runs `ssh -tt` on a pty of the host's:
+- `src/c4pc/tests/ssh-pty.py` runs `ssh -tt` on a pty of the host's:
   - the prompt ends `$ ` with no newline after it, and `echo on-the-line` typed sits on its line;
   - `echo $TERM $HOME $SSH_TTY $SSH_CONNECTION` gives `xterm /root /dev/pts/0 10.4.0.254 PORT 10.4.0.2 22` (`/` before S3);
   - `ls /` lists `bin` and `etc`;
@@ -499,7 +499,7 @@ The checks, at each word size:
 - a login copies `/etc/shadow-locked` over `/etc/shadow`, and then root's right password is
   refused;
 - the console has Dropbear's log of the three logins and the bad passwords;
-- clients that go without logging in (since 2026-12-17, `src/c4pc/ssh-leave.py`, alone with
+- clients that go without logging in (since 2026-12-17, `src/c4pc/tests/ssh-leave.py`, alone with
   `SSH_ONLY=leave`): 20 reset and 20 closed before the greeting, then one each closed after the
   greeting, reset in its own greeting, closed after KEXINIT, closed inside a packet, and reset in
   the key exchange. Dropbear's session for each must end within 10 s. They have a machine of their
@@ -693,7 +693,7 @@ A key costs more than a password at 32 bits: the server checks the client's Ed25
 
 ### The test (`make test-sshd`)
 
-`src/c4pc/sshd-test.py`, run by `test-sshd.sh` at each word size. C4IX boots on c4pc-host or
+`src/c4pc/tests/sshd-test.py`, run by `test-sshd.sh` at each word size. C4IX boots on c4pc-host or
 c4pc-host64w, at 200 MHz with the MMU, from the images as they are: nothing is laid over the disk.
 - **The console** is the test's: c4pc-host `-i` takes what it types as it comes. Each boot waits for
   `persist` (`wait` on its task) before it goes on.
@@ -814,7 +814,7 @@ without asking. A command after the address runs it, as `ssh` does.
 
 ### The test (`make test-c4pc-ssh`)
 
-`src/c4pc/c4pc-ssh-test.py`, run by `test-c4pc-ssh.sh` for `c4pc.elf` (the 32-bit PC) and
+`src/c4pc/tests/c4pc-ssh-test.py`, run by `test-c4pc-ssh.sh` for `c4pc.elf` (the 32-bit PC) and
 `c4pc64.elf` (the x86-64 one), both running the CD's 32-bit C4IX. The PC boots `--hv --mmu` in QEMU
 with KVM, its e1000 on QEMU's user network (a LAN whose DHCP server leases each MAC its own address,
 as test-c4pc-bridge.sh's PC C has it), and the test types at VM 0's console (COM1). The host's
@@ -1244,7 +1244,7 @@ with real users (U).
 
 ### The test (`make test-c4pc-ssh6`)
 
-QEMU with KVM under c4pc.elf and c4pc64.elf, S4's PC (`src/c4pc/c4pc-ssh6-test.py`): VM 0, b
+QEMU with KVM under c4pc.elf and c4pc64.elf, S4's PC (`src/c4pc/tests/c4pc-ssh6-test.py`): VM 0, b
 inside (10.4.0.2, through `vm forward tcp 2201 b:22`) with `httpd` serving `/tmp/www`, and c
 bridged at its own lease. Two keys from helios's `ssh-keygen`: the host's, and a limited one put on
 VM 0 as `no-port-forwarding ssh-ed25519 ...` and given to b by `vm ssh b on -s`.
@@ -1435,7 +1435,7 @@ itself now; `-scp` still picks the scp protocol.
 
 ### The test (`make test-c4pc-sftp`)
 
-QEMU with KVM under c4pc.elf and c4pc64.elf, S6's PC (`src/c4pc/c4pc-sftp-test.py`): VM 0, with
+QEMU with KVM under c4pc.elf and c4pc64.elf, S6's PC (`src/c4pc/tests/c4pc-sftp-test.py`): VM 0, with
 `sshd on` (passwords and keys), and b inside (10.4.0.2, through `vm forward tcp 2201 b:22`) with
 `vm ssh b on -s` (keys only). helios's `ssh-keygen` key on VM 0 (`sshd add`) and so on b; root's
 password, for the test, a `$5$` line in each one's `/etc/shadow`. OpenSSH's `sftp -b` (helios's
@@ -1472,8 +1472,8 @@ VM 0 is slower than b: its SSH server shares the machine with the hypervisor's c
 ### Files
 
 - `third_party/openssh/`: the vendored tree, `FILES`, `config.h`, `README.c4`, `c4ix/`, `patches/`.
-- `tools/sftp-vendor.sh`, `tools/sftp-build.sh`, `src/c4pc/test-c4pc-sftp.sh` and
-  `c4pc-sftp-test.py` (`make test-c4pc-sftp`); the sftp check in `src/c4pc/test-ssh.sh`.
+- `tools/sftp-vendor.sh`, `tools/sftp-build.sh`, `src/c4pc/tests/test-c4pc-sftp.sh` and
+  `c4pc-sftp-test.py` (`make test-c4pc-sftp`); the sftp check in `src/c4pc/tests/test-ssh.sh`.
 - libc: `include/sys/statvfs.h`, `include/sys/uio.h`, `include/netinet/in_systm.h`, `posix.c`.
 - Helios `~/gate/s7/`: the host build's configure and link map (`~/dl/openssh/host`), the scripts
   and the logs.
@@ -1604,7 +1604,7 @@ secret-dependent branch or table, so it would stay constant-time as the other `C
 
 - `third_party/dropbear/localoptions.h` (the KEMs on), `patches/0006-kex-mlkem-first.patch`,
   `c4ix/dbkat.c` and `dbkat.txt`, `c4ix/dbbench.c`.
-- `src/c4pc/test-ssh.sh` and `sshd-test.py`: the kex checks.
+- `src/c4pc/tests/test-ssh.sh` and `sshd-test.py`: the kex checks.
 - c4lc: `c4lc-lex.lisp` (`lex:ctok`), `c4lc-parse.lisp`, `c4lc-gen.lisp` and `c4lc-tree.lisp`
   (`__c4_int32`), `src/c4sc/body.h`; `src/c4ix/libc/include/stdint.h`; `src/tests/c4lc_i32.c`,
   `c4lc_cnum.c`.

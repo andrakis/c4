@@ -5,7 +5,7 @@
  *
  * Everything that touches the CPU goes through hv_cpuid, hv_rdmsr, hv_wrmsr
  * and hv_hcall: the bare PC's own (hyperv.c), or, built with HV_PLAYED on
- * Linux, a played hypervisor's (src/c4pc/test-vmbus.c). Addresses given to
+ * Linux, a played hypervisor's (src/c4pc/tests/test-vmbus.c). Addresses given to
  * the hypervisor are the pages' own (identity-mapped, below 4 GB, as
  * tulip.c's rings are). */
 #ifndef C4PC_HYPERV_H

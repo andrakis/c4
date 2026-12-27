@@ -92,7 +92,7 @@ out=$(boot older 0 1.0)
 # URL, /r/, serves what the test points it at between boots, as a mirror
 # would: a good 1.2, then an older serial (a replay), then none.
 if [ -n "${C4DOS_UPDATE_NO_NET:-}" ]; then echo "  ---   UPDATE: skipped (C4DOS_UPDATE_NO_NET)"; else
-. src/c4pc/ports.sh
+. src/c4pc/tests/ports.sh
 for t in openssl python3 qemu-system-x86_64 nc ss; do
   command -v $t > /dev/null || { echo "test-c4dos-update: no $t (QEMU: . ~/opt/pctools/env.sh)"; exit 1; }
 done

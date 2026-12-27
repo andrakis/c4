@@ -979,7 +979,7 @@ static int load_libraries(char *path, struct c4r_mod *mods) {
                 }
                 lib = (mods + k)->data + sym_value(p);
                 // a 32-bit program's libraries are /lib32's (plan-compat32 Q4)
-                if (lw == 4 && lib[0] == '/' && lib[1] == 'l' && lib[2] == 'i' && lib[3] == 'b' && lib[4] == '/') lib = loader_lib32(lib, n);
+                if (sizeof(int) == 8 && lw == 4 && lib[0] == '/' && lib[1] == 'l' && lib[2] == 'i' && lib[3] == 'b' && lib[4] == '/') lib = loader_lib32(lib, n);
                 have = 0;
                 j = 1;
                 while (j < n) { if (str_eq((mods + j)->path, lib)) have = 1; ++j; }

@@ -407,6 +407,7 @@ static void apc(char *ctx, char *abuf, int alen) {
     s = 0;
     if (i < alen && abuf[i] == ';') s = abuf + i + 1;
     if (op == 'o') {
+        term_pwpid = 0;                          // a new canvas: its palette's words asked again
         gfx_mode(t, 1);
         if (s && *s) { if (ui_len(s) > 44) s[44] = 0; wk_title(t->win, s); }
         event(t, 's', t->gw, t->gh, 0);
@@ -451,19 +452,36 @@ static void apc(char *ctx, char *abuf, int alen) {
 }
 
 // The words of PID's palette: 4 for a 32-bit program on the 64-bit kernel
-// (plan-compat32: TASKINFO's TI_BITS), else the desktop's own; the last
-// one asked for kept
+// (plan-compat32: TASKINFO's TI_BITS), else the desktop's own. PID is a
+// window's own program, or a Terminal's shell, whose canvas is its
+// foreground job's: then a 32-bit task under it says 4. Asked again for
+// each new canvas (term_pwpid, dropped by op o), else the last kept.
+enum { PW_MAX = 256 };
 static int term_pwpid, term_pwval;
+static int pw_id[PW_MAX], pw_up[PW_MAX], pw_bits[PW_MAX];
 static int term_pw(int pid) {
     int info[TASKINFO_WORDS];
-    int i;
+    int i, n, k, up, steps;
     if (pid <= 0 || sizeof(int) == 4) return sizeof(int);
     if (pid == term_pwpid) return term_pwval;
     term_pwpid = pid;
     term_pwval = sizeof(int);
+    n = 0;
+    while (n < PW_MAX && utaskinfo(n, info)) { pw_id[n] = info[0]; pw_up[n] = info[1]; pw_bits[n] = info[TI_BITS]; ++n; }
     i = 0;
-    while (utaskinfo(i, info)) {
-        if (info[0] == pid) { if (info[TI_BITS] == 32) term_pwval = 4; break; }
+    while (i < n) {
+        // a 32-bit task that is PID, or under it
+        if (pw_bits[i] == 32) {
+            up = pw_id[i];
+            steps = 0;
+            while (up > 0 && up != pid && steps < 16) {
+                k = 0;
+                while (k < n && pw_id[k] != up) ++k;
+                up = k < n ? pw_up[k] : 0;
+                ++steps;
+            }
+            if (up == pid) { term_pwval = 4; break; }
+        }
         ++i;
     }
     return term_pwval;

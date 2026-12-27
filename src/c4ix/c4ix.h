@@ -1754,6 +1754,7 @@ int          c4r_load(char *path, struct c4r_image *img);
 // in its own word (mmu.c mmu_compat_start); its calls (sys.c)
 extern int mmu_compat;
 int          mmu_compat_start(struct task *t);
+void         mmu_wmode(struct task *t);         // its word for this CPU's user mode
 int          sys_dispatch32(int num, int u);
 void         task_env32_drop(struct task *t);   // that vector gone with the environment's (task.c)
 int          loader_shebang(char **path, int *argc, char ***argv, char **blk);   // a #! script's interpreter and arguments (loader.c)

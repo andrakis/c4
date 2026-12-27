@@ -8,7 +8,8 @@
 # wraps at 32 bits, its pid and SYS_SBRK's memory, a file written and read
 # back, and exits 7; a 64-bit program runs after it as before. Then
 # compat32-calls.c: records in and out, vectors, transfers past one step
-# (plan-compat32 C3).
+# (plan-compat32 C3); then compat32-more.c: signals, fork, vfork, execve
+# both ways, printf as a host opcode, a compare-and-swap, futex (C3b).
 set -u
 cd "$(dirname "$0")/../../.."
 W=.c4pc/compat32
@@ -20,10 +21,10 @@ for f in c4pc-host64w c4ix.c4r c4sc-host32 .c4pc/disk64; do
 done
 rm -rf $W; mkdir -p $W
 cp -rs "$(realpath .c4pc/disk64)" $W/disk
-for p in compat32-hello compat32-calls; do
+for p in compat32-hello compat32-calls compat32-more; do
   ./c4sc-host32 compile -O src/c4ix/tests/$p.c $W/disk/$p.c4r > $W/cc.txt 2>&1 || { cat $W/cc.txt; echo "test-c4ix-compat32: FAILED (no $p.c4r)"; exit 1; }
 done
-printf 'wait 4\n/compat32-hello.c4r one two\necho status $?\n/c4ix-echo.c4r a 64-bit program after it\n/compat32-calls.c4r\necho calls-status $?\ndmesg\nexit\n' > $W/in.txt
+printf 'wait 4\n/compat32-hello.c4r one two\necho status $?\n/c4ix-echo.c4r a 64-bit program after it\n/compat32-calls.c4r\necho calls-status $?\n/compat32-more.c4r\necho more-status $?\ndmesg\nexit\n' > $W/in.txt
 timeout 300 ./c4pc-host64w --as-libjs -s --mmu -m 64 -c 20000000000 -d $W/disk c4ix.c4r < $W/in.txt > $W/out.txt 2> $W/err.txt
 r=$?
 L=$W/out.txt
@@ -49,6 +50,18 @@ has "environ: a vector of 4-byte pointers" "calls: environ 1 first"
 has "spawn: a 64-bit program, its argv 4-byte pointers" "spawned-by-a-32-bit-program"
 has "waitpid: its record, out" "calls: spawn 1 waitpid 1 status 0"
 has "the calls program's status, 0" "calls-status 0"
+# compat32-more.c: signals, forks, execs, host opcodes, atomics, futex (C3b)
+has "a signal to itself, its handler run (a 4-byte frame)" "more: signal handled 1"
+has "fork: the child runs" "more: the fork's child"
+has "fork: its status waited for" "more: fork 1 status 3"
+has "vfork and an execve of a 64-bit program" "execd-64-from-32"
+has "... waited for" "more: vfork and execve 1 status 0"
+has "fork and an execve of a 32-bit program" "more: exec'd again, a word of 4"
+has "... waited for" "more: execve 32 to 32 1 status 5"
+has "printf, a host opcode, its arguments 4-byte words" "more: printf 42 ok -7"
+has "a compare-and-swap" "more: cas 5 9"
+has "futex: a 4-byte word compared" "more: futex 1"
+has "the more program's status, 0" "more-status 0"
 grep -aqE "not on the 64-bit kernel yet|killed|panic" $L && { bad "a refusal or a kill:"; grep -aE "not on the 64-bit kernel yet|killed|panic" $L | head -5; }
 [ $fail = 0 ] && rm -rf $W
 [ $fail = 0 ] && echo "test-c4ix-compat32: passed" || echo "test-c4ix-compat32: FAILED (the log: $L)"

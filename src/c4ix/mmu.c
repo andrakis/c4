@@ -675,6 +675,16 @@ void mmu_task_done(struct task *t) {
 // The switch (loader_switch, at every one): the incoming task's space on
 // this CPU. A kernel task leaves the last one in: it runs untranslated,
 // and the user task it is likely to go back to finds its own still there.
+// T's word, for this CPU's user mode: a 32-bit program's is the 32-bit
+// engine's (plan-compat32). Written when it changes, at a switch, and at an
+// execve that changes it
+void mmu_wmode(struct task *t) {
+    if (mmu_compat && t && mmu_wmodes[cpu_self->id] != (t->w32 ? 32 : 0)) {
+        mmu_wmodes[cpu_self->id] = t->w32 ? 32 : 0;
+        *(int *)MMU_WMODE = mmu_wmodes[cpu_self->id];
+    }
+}
+
 void mmu_switch(struct task *t) {
     int d;
     cpu_self->okva = 0 - 1;
@@ -685,11 +695,7 @@ void mmu_switch(struct task *t) {
     if (mmu_tdirs[cpu_self->id] != d) { mmu_tdirs[cpu_self->id] = d; *(int *)MMU_TDIR = d; }
     if (!d) return;
     mmu_loaded[cpu_self->id] = d;
-    // the task's word: a 32-bit program's user mode is the 32-bit engine's
-    if (mmu_compat && mmu_wmodes[cpu_self->id] != (t->w32 ? 32 : 0)) {
-        mmu_wmodes[cpu_self->id] = t->w32 ? 32 : 0;
-        *(int *)MMU_WMODE = mmu_wmodes[cpu_self->id];
-    }
+    mmu_wmode(t);
     if (*(int *)MMU_PTBR != d) *(int *)MMU_PTBR = d;
     // A page went to swap from a space no CPU was running, perhaps this
     // one, which this CPU may still hold translations of: the TLB's

@@ -583,6 +583,41 @@ int ck_kill(int pid, int sig) {
 // the same stack (ck_signal_deliver)
 enum { CK_DELIVER_GAP = 256 };
 
+// ---- a 32-bit program's signal frame (plan-compat32 C3) ----
+// The frame c4m's trap makes, in the program's 4-byte words, as the
+// engine's 32-bit loop reads it at its handler's TLEV: its handler's ENT
+// says its locals, read as 4 bytes; the ROM's TLEV word is read as an
+// opcode of 4 (the 64-bit word OP_TLEV's low half)
+static int ck_rd4(int a) {
+    char *p;
+    int v;
+    p = (char *)a;
+    v = (p[0] & 255) | ((p[1] & 255) << 8) | ((p[2] & 255) << 16) | ((p[3] & 255) << 24);
+    if (v & 0x80000000) v = v | (0 - 1 - 0xFFFFFFFF);
+    return v;
+}
+static void ck_wr4(int a, int v) { char *p; p = (char *)a; p[0] = v; p[1] = v >> 8; p[2] = v >> 16; p[3] = v >> 24; }
+static void ck_signal_deliver32(int *h, int sig, int *pa, int *pbp, int *psp, int *ppc, int mode, int interval) {
+    int sp, room;
+    sp = *psp - 15 * 4;
+    if (!uaccess((int)h + 4, 4, 0)) { *ppc = 0; return; }
+    room = ck_rd4((int)h + 4);
+    if (room < 0 || room > C4IX_STACK_MAX / 4 || !uaccess(sp - 4 * (10 + room), (10 + room) * 4, 1)) { *ppc = 0; return; }
+    sp = sp - 4; ck_wr4(sp, interval);           // bp+9
+    sp = sp - 4; ck_wr4(sp, C4IX_TRAP_SIGNAL);   // bp+8
+    sp = sp - 4; ck_wr4(sp, sig);                // bp+7
+    sp = sp - 4; ck_wr4(sp, mode);               // bp+6
+    sp = sp - 4; ck_wr4(sp, *pa);                // bp+5
+    sp = sp - 4; ck_wr4(sp, *pbp);               // bp+4
+    sp = sp - 4; ck_wr4(sp, *psp);               // bp+3
+    sp = sp - 4; ck_wr4(sp, *ppc);               // bp+2
+    sp = sp - 4; ck_wr4(sp, CK_TLEV_ROM);        // bp+1
+    sp = sp - 4; ck_wr4(sp, sp);                 // bp+0, as c4m does
+    *pbp = sp;
+    *psp = sp - 4 * room;
+    *ppc = (int)h + 8;
+}
+
 void ck_signal_deliver(struct task *t, int *pa, int *pbp, int *psp,
                        int *ppc, int mode, int interval) {
     int *sp, *s, *h;
@@ -603,6 +638,7 @@ void ck_signal_deliver(struct task *t, int *pa, int *pbp, int *psp,
     h = (int *)s[sig * 3 + 2];
 
     if (!ck_tlev_word) ck_tlev_word = __opcode("TLEV");
+    if (t->w32) { ck_signal_deliver32(h, sig, pa, pbp, psp, ppc, mode, interval); return; }
 
     sp = (int *)*psp;
     // Without the MMU a trap's own frame is on the stack of the task that

@@ -1141,9 +1141,12 @@ static int sys_execimg(struct task *t, struct task *l, char *path, char *named, 
     if (ostack) { sched_stale_stack = ostack; sched_stale_owner = t->id; }
     // the new image, stack and arguments are its own, and it starts in
     // a page of its own (mmu.c)
+    // the new image's word, which may not be the old one's (plan-compat32)
+    t->w32 = img.w32;
+    mmu_wmode(t);
     mmu_adopt(t);
     // no memory for the page it starts in: the old image is gone, so it ends
-    if (!mmu_user_entry(t)) {
+    if (!mmu_user_entry(t) || (t->w32 && !mmu_compat_start(t))) {
         kprintf("c4ix: out of memory starting %s\n", t->name);
         task_exit(-1);
         return 0;
@@ -1522,7 +1525,8 @@ static int sys_futex(struct task *t, int op, int addr, int val) {
     struct task *w;
     int n;
     if (op == 1 || (op & 15) == 3) {
-        if (*(int *)addr != val || !sched_in_trap()) return 1;
+        // a 32-bit program's word is 4 bytes (plan-compat32)
+        if ((t->w32 ? sys_rd4(addr) : *(int *)addr) != val || !sched_in_trap()) return 1;
         if (op != 1 && op >> 4 <= 0) return 0;
         t->fx_addr = addr;
         t->wait_for = FX_WAIT;
@@ -2225,11 +2229,10 @@ static int sys_c32what(int num, int *k, int *n, int *dir) {
     return 0 - 1;
 }
 
-// the calls that are not yet a 32-bit program's (C3b): they make a task,
-// change its image, or are the kernel's by hand (compat32.tab hand:)
+// the calls that are not yet a 32-bit program's: cpustat's records of
+// mixed words (compat32.tab hand:)
 static int sys_w32later(int num) {
-    return num == SYS_FORK || num == SYS_VFORK || num == SYS_THREAD || num == SYS_EXECVE ||
-           num == SYS_FUTEX || num == SYS_CPUSTAT;
+    return num == SYS_CPUSTAT;
 }
 
 int sys_dispatch32(int num, int u) {
@@ -2827,7 +2830,30 @@ static int sys_outroom() {
 // kernel's terms and leave the result in the trapped accumulator.
 // Anything unrecognized kills the task rather than silently letting
 // it run on with a bogus result.
+static void sys_pmv(int op, int *sp, int *returnpc, int *a, int copied);
+// A 32-bit program's host opcode (plan-compat32 C3): its stack's words (8 at
+// most, as many as are its own) and the opcode's operand word, 4 bytes
+// each, copied into the kernel's words; the opcode is then served from the
+// copy, which sys_uacc passes while it is
+static int sys_pmw[10];
 void sys_pmviolation(int op, int *sp, int *returnpc, int *a) {
+    int n, i;
+    if (!sys_w32()) { sys_pmv(op, sp, returnpc, a, 0); return; }
+    n = 8;
+    while (n > 0 && !uaccess((int)sp, 4 * n, 0)) --n;
+    if (!uaccess((int)returnpc, 8, 0)) { *a = -1; return; }
+    sys_pmw[0] = sys_rd4((int)returnpc);
+    sys_pmw[1] = sys_rd4((int)returnpc + 4);
+    i = 0;
+    while (i < 8) { sys_pmw[2 + i] = i < n ? sys_rd4((int)sp + 4 * i) : 0; ++i; }
+    // the copy: the operand's two words, then the stack's N
+    sys_c32lo = (int)sys_pmw;
+    sys_c32hi = (int)(sys_pmw + 2 + n);
+    sys_pmv(op, sys_pmw + 2, sys_pmw, a, 1);
+    sys_c32lo = 0; sys_c32hi = 0;
+}
+// COPIED: SP and RETURNPC are the kernel's copies (a 32-bit program's)
+static void sys_pmv(int op, int *sp, int *returnpc, int *a, int copied) {
     struct task *t;
     int argc, i;
     int args[8];
@@ -2837,7 +2863,7 @@ void sys_pmviolation(int op, int *sp, int *returnpc, int *a) {
     // are at sp alone, which is in a page of the task's whenever user mode
     // ran to here: the machine looks at it there as it goes)
     i = (int)sp;
-    if (mmu_on && op != C4IX_OP_MALC && op != C4IX_OP_FREE && !UARGS_OK(i)) { *a = -1; return; }
+    if (mmu_on && !copied && op != C4IX_OP_MALC && op != C4IX_OP_FREE && !UARGS_OK(i)) { *a = -1; return; }
 
     switch (op) {
     case C4IX_OP_PUTC:
@@ -2854,10 +2880,10 @@ void sys_pmviolation(int op, int *sp, int *returnpc, int *a) {
     case C4IX_OP_PRTF:
         // returnpc points at the ADJ that follows PRTF; its operand
         // is the pushed-argument count, format string included.
-        if (!uaccess((int)returnpc, 2 * sizeof(int), 0)) { *a = -1; return; }
+        if (!sys_uacc((int)returnpc, 2 * sizeof(int), 0)) { *a = -1; return; }
         argc = returnpc[1];
         if (argc > 8) argc = 8;
-        if (argc < 1 || !uaccess((int)sp, argc * sizeof(int), 0)) { *a = -1; return; }
+        if (argc < 1 || !sys_uacc((int)sp, argc * sizeof(int), 0)) { *a = -1; return; }
         // c4m reads them as t[-1], t[-2], ... from sp + argc
         i = 0;
         while (i < argc - 1) { args[i] = sp[argc - 2 - i]; ++i; }

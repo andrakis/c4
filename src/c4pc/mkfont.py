@@ -1,31 +1,32 @@
-# mkfont.py -- the display's faces for c4pc (gui.c, font.c), as C tables.
+# mkfont.py -- faces as .c4f files, from TrueType fonts (plan-fonts).
 #
-#   python3 -I src/c4pc/mkfont.py OUT.c FONT.ttf...
+#   python3 -I src/c4pc/mkfont.py --c4f DIR [--map PKG EXTRA] [--licence FILE] [--latin1] NAME=FONT.ttf...
 #
-# libjs's page draws TEXT and TEXT2 in the browser's fonts (display.js
-# FONTS); a bare PC has none, so c4pc carries outlines of its own: each
-# face's glyphs for the characters 0-255 (Latin-1, as TEXT2's bytes are),
-# their quadratic curves flattened here into line segments in font units,
-# which font.c scales to any size and fills with coverage (anti-aliased).
-# The faces are free ones (Liberation: SIL OFL 1.1; DejaVu: the Bitstream
-# Vera licence), read from the system's fonts at build time; each one's
-# copyright and licence lines go into OUT.c beside its data.
-#
-#   python3 -I src/c4pc/mkfont.py --c4f DIR [--map PKG EXTRA] [--licence FILE] NAME=FONT.ttf...
-#
-# writes each face as DIR/NAME.c4f instead, for programs that draw text of
-# their own beyond Latin-1 (NetSurf's frontends/framebuffer/font_c4.c): the
-# characters of RANGES below that the face has, their outlines flattened the
-# same way, and DIR/README with the faces' copyright and licence lines. With
-# --map, a family's: DIR/PKG.map, the font list's piece for these faces --
-# a line each, face|FILE|FAMILY|STYLE|WEIGHT|ITALIC|MONO, then EXTRA's lines
-# (its aliases and the generic families it serves: ports/fonts) -- and the
+# writes each face as DIR/NAME.c4f: the characters of RANGES below that the
+# face has (with --latin1, only 0-255: c4pc's display, whose TEXT2 is
+# bytes), their quadratic curves flattened into line segments in font units,
+# and DIR/README with the faces' copyright and licence lines. With --map, a
+# family's: DIR/PKG.map, the font list's piece for these faces -- a line
+# each, face|FILE|FAMILY|STYLE|WEIGHT|ITALIC|MONO, then EXTRA's lines (its
+# aliases and the generic families it serves: ports/fonts) -- and the
 # README as DIR/PKG.README, with FILE's text (the licence's) after it.
+# ports/fonts makes C4IX's faces so (/usr/share/fonts/c4ix: NetSurf's
+# frontends/framebuffer/font_c4.c), and c4pc's (.fonts/c4pc, the boot
+# module c4fonts.tar: font.c).
+#
+#   python3 -I src/c4pc/mkfont.py --fallback OUT.c FONT.ttf
+#
+# writes one face, 0-255, as a .c4f in a C array (font_fallback,
+# font_fallback_len) with its copyright and licence lines: the face c4pc
+# draws in when it was given no fonts (font.c), and draws a character in
+# that the faces it was given have not got.
+#
 # A .c4f is C4F2 (src/c4pc/c4f.h, which reads it, says the bytes; it reads
 # C4F1, which this wrote before, too): the face's family and style names,
 # CSS weight, italic and monospaced flags, its metrics, each glyph by its
 # character, and the points of each glyph's contours, each a delta from the
-# one before, one byte a coordinate when it fits (plan-fonts).
+# one before, one byte a coordinate when it fits. The faces are free ones
+# (Liberation: SIL OFL 1.1; DejaVu: the Bitstream Vera licence).
 import sys, math
 from fontTools.ttLib import TTFont
 
@@ -87,7 +88,9 @@ RANGES = [(0x20, 0x7e), (0xa0, 0x24f), (0x250, 0x2af), (0x2b0, 0x2ff), (0x370, 0
           (0x2200, 0x22ff), (0x2300, 0x23ff), (0x2500, 0x257f), (0x2580, 0x259f), (0x25a0, 0x25ff),
           (0x2600, 0x26ff), (0x2700, 0x27bf), (0xfffd, 0xfffd)]
 
-def c4f(outdir, specs, version=2, mapname=None, mapextra=None, licence=None):
+LATIN1 = [(0x20, 0x7e), (0xa0, 0xff)]
+
+def c4f(outdir, specs, version=2, mapname=None, mapextra=None, licence=None, ranges=None):
     import os, struct
     os.makedirs(outdir, exist_ok=True)
     notes = ['The faces here are outlines read from these fonts (src/c4pc/mkfont.py in c4),',
@@ -110,7 +113,7 @@ def c4f(outdir, specs, version=2, mapname=None, mapextra=None, licence=None):
         os2, post = f['OS/2'], f['post']
         weight = os2.usWeightClass
         fflags = (1 if (os2.fsSelection & 1) or (f['head'].macStyle & 2) else 0) | (2 if post.isFixedPitch else 0)
-        for lo, hi in RANGES:
+        for lo, hi in (ranges or RANGES):
             for ch in range(lo, hi + 1):
                 g = cmap.get(ch)
                 if g is None:
@@ -185,67 +188,28 @@ def c4f(outdir, specs, version=2, mapname=None, mapextra=None, licence=None):
 
 if out in ('--c4f', '--c4f1'):
     # (--c4f1: C4F1, as it wrote before: test-c4f compares the two)
-    rest, mapname, mapextra, licence = files[1:], None, None, None
-    while rest and rest[0] in ('--map', '--licence'):
+    rest, mapname, mapextra, licence, ranges = files[1:], None, None, None, None
+    while rest and rest[0] in ('--map', '--licence', '--latin1'):
         if rest[0] == '--map':
             mapname, mapextra, rest = rest[1], rest[2], rest[3:]
+        elif rest[0] == '--latin1':
+            ranges, rest = LATIN1, rest[1:]
         else:
             licence, rest = rest[1], rest[2:]
-    c4f(files[0], rest, 1 if out == '--c4f1' else 2, mapname, mapextra, licence)
-    sys.exit(0)
-
-lines = ['/* generated by src/c4pc/mkfont.py: do not edit */', '#include "c4pc.h"', '#include "font.h"', '']
-faces = []
-for fi, path in enumerate(files):
-    f = TTFont(path)
-    name = f['name']
-    notice = [name.getDebugName(0) or '', name.getDebugName(13) or '']
-    lines.append('/* %s: %s */' % (path.split('/')[-1], ' '.join(x.replace('*/', '* /') for x in notice if x)[:600]))
-    upem = f['head'].unitsPerEm
-    asc, desc = f['hhea'].ascent, f['hhea'].descent
-    cmap = f.getBestCmap()
-    glyf = f['glyf']
-    hmtx = f['hmtx']
-    gs = f.getGlyphSet()
-    adv, start, ncont, pts, cnt = [], [], [], [], []
-    for ch in range(256):
-        g = cmap.get(ch)
-        if g is None:
-            g = cmap.get(0x3f) if ch >= 0x20 and ch not in (0x7f,) and not (0x80 <= ch < 0xa0) else None
-        if g is None:
-            adv.append(0); start.append(len(cnt)); ncont.append(0)
-            continue
-        adv.append(hmtx[g][0])
-        start.append(len(cnt))
-        coords, ends, flags = glyf[g].getCoordinates(glyf)
-        k = 0
-        n = 0
-        for e in ends:
-            c = [tuple(coords[j]) for j in range(k, e + 1)]
-            o = [bool(flags[j] & 1) for j in range(k, e + 1)]
-            k = e + 1
-            poly = flatten(c, o)
-            if len(poly) >= 2:
-                cnt.append(len(poly))
-                pts.extend(poly)
-                n += 1
-        ncont.append(n)
-    cstart = []
-    acc = 0
-    for c in cnt:
-        cstart.append(acc); acc += c
-    p = 'f%d' % fi
-    lines.append('static const u16 %s_adv[256] = {%s};' % (p, ','.join(map(str, adv))))
-    lines.append('static const u16 %s_first[256] = {%s};' % (p, ','.join(map(str, start))))
-    lines.append('static const u8 %s_ncont[256] = {%s};' % (p, ','.join(map(str, ncont))))
-    lines.append('static const u16 %s_cnt[%d] = {%s};' % (p, max(1, len(cnt)), ','.join(map(str, cnt)) or '0'))
-    lines.append('static const u32 %s_cstart[%d] = {%s};' % (p, max(1, len(cstart)), ','.join(map(str, cstart)) or '0'))
-    flat = []
-    for x, y in pts:
-        flat += [x, y]
-    lines.append('static const i16 %s_pts[%d] = {%s};' % (p, max(1, len(flat)), ','.join(map(str, flat)) or '0'))
-    lines.append('')
-    faces.append('  {%d, %d, %d, %s_adv, %s_first, %s_ncont, %s_cnt, %s_cstart, %s_pts}' % (upem, asc, desc, p, p, p, p, p, p))
-lines.append('const font_face font_faces[%d] = {\n%s\n};' % (len(faces), ',\n'.join(faces)))
-lines.append('const int font_nfaces = %d;' % len(faces))
-open(out, 'w').write('\n'.join(lines) + '\n')
+    c4f(files[0], rest, 1 if out == '--c4f1' else 2, mapname, mapextra, licence, ranges)
+elif out == '--fallback' and len(files) == 2:
+    import os, tempfile
+    with tempfile.TemporaryDirectory() as t:
+        c4f(t, ['fallback=' + files[1]], ranges=LATIN1)
+        b = open(os.path.join(t, 'fallback.c4f'), 'rb').read()
+        notes = open(os.path.join(t, 'README')).read().strip()
+    rows = [','.join(str(x) for x in b[i:i + 24]) for i in range(0, len(b), 24)]
+    open(files[0], 'w').write(
+        '/* generated by src/c4pc/mkfont.py --fallback: do not edit. c4pc\'s face\n'
+        ' * when it was given none (font.c), characters 0-255, as a .c4f file.\n *\n * '
+        + notes.replace('*/', '* /').replace('\n', '\n * ') + '\n */\n'
+        'const unsigned char font_fallback[%d] = {\n%s\n};\n'
+        'const unsigned long font_fallback_len = %d;\n' % (len(b), ',\n'.join(rows), len(b)))
+else:
+    sys.exit('usage: mkfont.py --c4f DIR [--map PKG EXTRA] [--licence FILE] [--latin1] NAME=FONT.ttf...\n'
+             '       mkfont.py --fallback OUT.c FONT.ttf')

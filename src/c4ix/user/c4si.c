@@ -1524,6 +1524,7 @@ static int put_packages() {
 
 // ---- the other word's system, on partition 3 (two) ----
 static int boot_file(char *name);
+static int fonts_ok;                   // c4fonts.tar copied into /boot: the menu's screen entries load it
 // The components' packages carry the word (base-32, base-64): ON, the
 // other word's names in c_package and its INDEX read, pkg and /boot's
 // files at /mnt/other; off, this word's again
@@ -1778,6 +1779,7 @@ static int make_menu() {
         if (is_yes(v_screen[v])) o = ustpcpy(o, " --gui $c4pc_gui");
         o = ustpcpy(o, " "); o = subst(o, v_args[v], uatoi(v_word[v]) != word ? root3 : root_arg); o = ustpcpy(o, "\n");
         o = ustpcpy(o, "  module "); o = ustpcpy(o, bp); o = ustpcpy(o, v_module[v]); o = ustpcpy(o, " "); o = ustpcpy(o, v_module[v]);
+        if (fonts_ok && is_yes(v_screen[v]) && uatoi(v_word[v]) == word) { o = ustpcpy(o, "\n  module "); o = ustpcpy(o, bp); o = ustpcpy(o, "c4fonts.tar c4fonts.tar fonts"); }
         o = ustpcpy(o, "\n}\n");
         ++k;
     }
@@ -2226,6 +2228,9 @@ static int put_system1(char *disk, int d, int p1, char *dev1, int guest) {
             if (uatoi(v_word[v_order[k]]) == word && (boot_file(v_machine[v_order[k]]) < 0 || boot_file(v_module[v_order[k]]) < 0)) return fail("c4pc or the kernel could not be copied into /boot");
             ++k;
         }
+        // the display's faces (plan-fonts), when the boot disc has them:
+        // without, c4pc draws in its own
+        fonts_ok = boot_file("c4fonts.tar") == 0;
         k = make_menu();
         if (write_file("/mnt/install/boot/grub/grub.cfg", cfg, k) < 0) return fail("/boot/grub/grub.cfg cannot be made");
         // ... and UEFI's GRUB's (partition 4 finds it), multiboot2's

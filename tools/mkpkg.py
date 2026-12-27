@@ -644,6 +644,26 @@ if not args.no_system:
                 owner[(arch, ipath)] = pk.name
             if pk.files or pk.links or pk.st['package'] == 'base':
                 pkgs.append(pk)
+        # lib32 (plan-compat32 C6): base-32's shared libraries, for 32-bit
+        # programs on the 64-bit system, where pkg puts them at /lib32 and
+        # takes this with every 32-bit package. Not in owner: base-32 has
+        # the same paths, at ix32, and the 32-bit system needs no lib32
+        if arch == 'ix32' and 'base' in bypkg:
+            l32 = Pkg({'package': 'lib32', 'group': 'system',
+                       'summary': "The 32-bit system's shared libraries, for 32-bit programs on 64-bit C4IX",
+                       'description': "base-32's libraries (/lib/*.c4s), which pkg puts at /lib32 on a 64-bit system"
+                                      ' that runs 32-bit programs (its /proc/cpuinfo says compat32); every 32-bit'
+                                      ' package installed there takes it with it. Not for the 32-bit system, whose'
+                                      ' base has them.',
+                       'licence': 'GPL-2.0 (C4: see /usr/LICENSE)', 'publish': 'yes'}, arch, f'1-c4.{c4count}', c4time)
+            for ipath, src in bypkg['base'].files.items():
+                if pkgabi.is_lib(ipath):
+                    l32.files[ipath] = src
+            for ipath, t in bypkg['base'].links.items():
+                if pkgabi.is_lib(ipath):
+                    l32.links[ipath] = t
+            if l32.files:
+                pkgs.append(l32)
 
 # ---- the groups: packages that only depend ----
 groups_txt = [d for d in args.descs if os.path.basename(d) == 'groups.txt']

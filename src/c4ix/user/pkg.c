@@ -131,6 +131,12 @@ static char *repos[MAXREPO];      // --repo, else /etc/pkg.conf's
 static int nrepo;
 static int progress, dry, force, norec, yes;
 static char want_arch[8];         // ix32 or ix64
+// 32-bit programs on the 64-bit system (plan-compat32 C6): where the kernel
+// runs them (/proc/cpuinfo's compat32), a name with no ix64 package is the
+// ix32 one, which takes lib32 (the 32-bit system's shared libraries) with it,
+// its depends at ix32 too, and its /lib files at /lib32
+static char dep_arch[8];          // an ix32 package's depends: ix32, while they are planned
+static int lib32_on;              // installing an ix32 package on the 64-bit system
 
 // ---------------------------------------------------------------- small things
 
@@ -1259,6 +1265,32 @@ static int f_find(char *path) {
     return 0 - 1;
 }
 
+// P, a path under /lib/, as /lib32/'s, in place (PATHW)
+static void lib32_path(char *p) {
+    char t[PATHW];
+    ustrcpy(t, p + 4);
+    ustpcpy(ustpcpy(p, "/lib32"), t);
+}
+// +FILES or +LINKS with each word that is a path under /lib/ made /lib32/'s:
+// a new block (the old one is the archive reader's)
+static char *lib32_text(char *text) {
+    char *o, *q, *p;
+    int n;
+    n = 0;
+    p = text;
+    while (*p) { if (ustarts(p, "/lib/")) ++n; ++p; }
+    if (!(o = malloc(ustrlen(text) + 2 * n + 1))) return text;
+    q = o;
+    p = text;
+    while (*p) {
+        // a word's start: the line's, or after a space or a tab
+        if (ustarts(p, "/lib/") && (p == text || p[-1] == '\n' || p[-1] == ' ' || p[-1] == '\t')) { q = ustpcpy(q, "/lib32/"); p = p + 5; continue; }
+        *q++ = *p++;
+    }
+    *q = 0;
+    return o;
+}
+
 static void files_table(char *text) {
     char *p, w[PATHW], u[PATHW];
     int n, k, h;
@@ -1363,6 +1395,9 @@ static int member_start() {
         m_cur = malloc(t_size + 1);
         m_cur_n = 0;
         m_cur[t_size] = 0;
+        // pass two reads them again: pass one's stay (an ix32 package's
+        // on the 64-bit system made /lib32's)
+        if (x_on) return 0;
         if (!ustrcmp(t_name, "+PKG")) m_pkg = m_cur;
         else if (!ustrcmp(t_name, "+FILES")) m_files = m_cur;
         else if (!ustrcmp(t_name, "+LINKS")) m_links = m_cur;
@@ -1377,6 +1412,7 @@ static int member_start() {
     p = x_path;
     *p++ = '/';
     ustrcpy(p, t_name);
+    if (lib32_on && ustarts(x_path, "/lib/")) lib32_path(x_path);
     if ((k = f_find(x_path)) < 0 || f_size[k] != t_size) { t_bad = 2; return 0 - 1; }
     f_seen[k] = 1;
     beside(x_path, at(x_path, f_path[k]), "new", k);
@@ -1503,21 +1539,50 @@ static int planned(char *name) {
     return 0;
 }
 
+// 1 where this 64-bit system runs 32-bit programs: its kernel says
+// compat32 in /proc/cpuinfo (the running kernel's, a -R target's too)
+static int compat32_was;
+static int compat32() {
+    char *b, *p;
+    if (sizeof(int) == 4) return 0;
+    if (!compat32_was) {
+        compat32_was = 1;
+        if ((b = slurp("/proc/cpuinfo", 0))) {
+            p = b;
+            while (*p && !ustarts(p, " compat32")) ++p;
+            if (*p) compat32_was = 2;
+            free(b);
+        }
+    }
+    return compat32_was == 2;
+}
+// ST is an ix32 package's, and this the 64-bit system's
+static int is32on64(char *st) {
+    char a[16];
+    field(st, "arch", a, 16);
+    return sizeof(int) == 8 && !ustrcmp(a, "ix32");
+}
+
 static int add_plan(char *st, char *file, int top);
 
 // NAME's depends and recommends into the plan first, then NAME
 static int want(char *name, int top, int optional) {
     char arch[16];
-    int k;
-    ustrcpy(arch, want_arch);
+    int k, given;
+    ustrcpy(arch, dep_arch[0] ? dep_arch : want_arch);
     k = 0;
     while (name[k] && name[k] != ':') ++k;
-    if (name[k] == ':') { ustrcpy(arch, name + k + 1); name[k] = 0; }
+    given = name[k] == ':';
+    if (given) { ustrcpy(arch, name + k + 1); name[k] = 0; }
     if (is_guard(name)) return 0;
     if (planned(name)) return 0;
     if (!top && have(name)) return 0;
     if (top && !force && is_held(name)) return held_refuse(name);
-    if ((k = find(name, arch)) < 0) {
+    k = find(name, arch);
+    // none at ix64: the 32-bit one, where this system runs 32-bit programs
+    if (k < 0 && !given && !ustrcmp(arch, "ix64") && compat32() && (k = find(name, "ix32")) >= 0 && !progress)
+        uprintf("%s: %s: no 64-bit package; the 32-bit one (this system runs 32-bit programs)\n", me, name);
+    if (k < 0) {
         if (optional) return 0;
         return fail(name, "no repository has it", 0);
     }
@@ -1541,7 +1606,18 @@ static int add_plan(char *st, char *file, int top) {
     visit_st[nvisit++] = st;
     field(st, "depends", deps, LINEW);
     p = deps;
-    while (word(&p, w, 256)) if (want(w, 0, 0) < 0) { --nvisit; return 0 - 1; }
+    // an ix32 package on the 64-bit system: its depends at ix32, and lib32
+    // (not the 32-bit system's base: its libraries alone, at /lib32)
+    if (is32on64(st)) {
+        ustrcpy(dep_arch, "ix32");
+        field(st, "provides", v, 256);
+        if (!in_list(v, "lib32") && want("lib32", 0, 0) < 0) { dep_arch[0] = 0; --nvisit; return 0 - 1; }
+    }
+    while (word(&p, w, 256)) {
+        if (is32on64(st) && !ustrcmp(w, "base")) continue;   // lib32 is its base here
+        if (want(w, 0, 0) < 0) { dep_arch[0] = 0; --nvisit; return 0 - 1; }
+    }
+    dep_arch[0] = 0;
     --nvisit;
     if (nplan >= MAXPKG) return fail(name, "too many packages at once", 0);
     plan_st[nplan] = st;
@@ -2308,6 +2384,10 @@ static int install_one(int k) {
         if (ustrcmp(hex, v)) return fail(name, "is not the package INDEX names (its SHA-256 differs): ", file);
     }
     if (read_meta(file) < 0) return fail(name, "is not a package: ", file);
+    // an ix32 package on the 64-bit system: its /lib files are /lib32's,
+    // in what it puts in place and in its records (plan-compat32 C6)
+    lib32_on = !ustrcmp(arch, "ix32") && sizeof(int) == 8;
+    if (lib32_on) { m_files = lib32_text(m_files); m_links = lib32_text(m_links); }
     files_table(m_files);
     // nothing another package owns is overwritten
     if ((i = owned_by_other(name, &who)) >= 0 && !force) {
@@ -2676,7 +2756,7 @@ static int verify(char *only) {
         k = 0;
         while (k < n) {
             if ((!only || !ustrcmp(only, names[k])) && (s = installed(names[k]))) {
-                if (field(s, "needs-base", w, PATHW) && w[0] && vercmp(bv, w) < 0) {
+                if (!is32on64(s) && field(s, "needs-base", w, PATHW) && w[0] && vercmp(bv, w) < 0) {
                     uprintf("%s: needs base %s or newer, and %s is %s: pkg upgrade %s\n", names[k], w, bn, bv, bn);
                     ++bad;
                 }
@@ -2777,7 +2857,8 @@ static int plan_needs(char *need, char *who) {
     need[0] = 0;
     k = 0;
     while (k < nplan) {
-        if (field(plan_st[k], "needs-base", v, 256) && v[0] && (!need[0] || vercmp(v, need) > 0)) {
+        // (an ix32 package's on the 64-bit system: lib32's, which comes with it)
+        if (!is32on64(plan_st[k]) && field(plan_st[k], "needs-base", v, 256) && v[0] && (!need[0] || vercmp(v, need) > 0)) {
             ustrcpy(need, v);
             field(plan_st[k], "name", who, 256);
         }

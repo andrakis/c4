@@ -161,6 +161,17 @@ struct task *task_create(char *name, int entry, int argc, int argv) {
 // The vfork child (sched_vfork). Its stack is its own: the parent's frames
 // below the one that called vfork must survive the child's calls, which
 // is the one thing a stack machine's vfork cannot share (sched.c).
+// a 32-bit program's words (plan-compat32)
+static int task_rd4(int a) {
+    char *p;
+    int v;
+    p = (char *)a;
+    v = (p[0] & 255) | ((p[1] & 255) << 8) | ((p[2] & 255) << 16) | ((p[3] & 255) << 24);
+    if (v & 0x80000000) v = v | (0 - 1 - 0xFFFFFFFF);
+    return v;
+}
+static void task_wr4(int a, int v) { char *p; p = (char *)a; p[0] = v; p[1] = v >> 8; p[2] = v >> 16; p[3] = v >> 24; }
+
 struct task *task_vchild(struct task *p) {
     struct task *t;
     if (!(t = task_alloc(p->name))) return 0;
@@ -191,6 +202,8 @@ struct task *task_vchild(struct task *p) {
     // execve gives it one (task_unborrow lets it go)
     t->env_vec = p->env_vec;
     t->env_data = p->env_data;
+    t->env32 = p->env32;
+    t->w32 = p->w32;              // its word, the parent's (plan-compat32)
     mmu_adopt(t);                 // its stack
     task_append(t);
     task_state(t, TS_READY);
@@ -257,12 +270,15 @@ struct task *task_fork(struct task *p, int bp) {
     t->ckabi = p->ckabi;
     t->iopm = p->iopm;
     t->tls = p->tls;
+    t->w32 = p->w32;
+    t->env32 = p->env32;
     w = (int *)bp;
     t->sv = SV_REGS;
     t->sv_a = 0;
-    t->sv_bp = w[0];
-    t->sv_pc = w[1];
-    t->sv_sp = bp + 2 * sizeof(int);
+    // the fork call's frame: a 32-bit program's in its words (plan-compat32)
+    t->sv_bp = p->w32 ? task_rd4(bp) : w[0];
+    t->sv_pc = p->w32 ? task_rd4(bp + 4) : w[1];
+    t->sv_sp = bp + 2 * (p->w32 ? 4 : sizeof(int));
     sched_lock();
     fd_clone_all(t, p);
     t->cwd = p->cwd;
@@ -323,8 +339,9 @@ struct task *task_thread(struct task *p, int start, int arg) {
     // START(ARG) as a call leaves it: a return address (0: it never
     // returns) under ARG, on its new stack where it sees it (sched_vfork)
     top = mmu_uva(t->stack + (t->stack_words - 8) * sizeof(int));
-    ((int *)top)[0] = 0;
-    ((int *)top)[1] = arg;
+    t->w32 = l->w32;              // its program's word (plan-compat32)
+    if (t->w32) { task_wr4(top, 0); task_wr4(top + 4, arg); }
+    else { ((int *)top)[0] = 0; ((int *)top)[1] = arg; }
     t->sv = SV_REGS;
     t->sv_a = 0;
     t->sv_bp = 0;
@@ -353,6 +370,7 @@ void task_unborrow(struct task *t) {
     // its environment is the parent's too (task_vchild): not its execve's
     // or exit's to free
     if (t->env_vec == p->env_vec) { t->env_vec = 0; t->env_data = 0; }
+    if (t->env32 == p->env32) t->env32 = 0;
     if (p->state == TS_VFORK && p->wait_for == t->id) { task_state(p, TS_READY); TF_CLR(p, TF_NOPAGE); sched_wake = 1; }
 }
 
@@ -644,6 +662,7 @@ static void task_destroy(struct task *t) {
     if (t->cmdline) { free((char *)t->cmdline); t->cmdline = 0; }
     task_drop_image(t);
     if (t->stack) utfree(t, t->stack);
+    task_env32_drop(t);
     if (t->env_vec) utfree(t, t->env_vec);
     if (t->env_data) utfree(t, t->env_data);
     umem_free_all(t, 1);
@@ -783,6 +802,7 @@ static int task_shed(struct task *t) {
     ck_task_free(t);
     task_drop_image(t);
     if (t->stack) { utfree(t, t->stack); t->stack = 0; }
+    task_env32_drop(t);
     if (t->env_vec) { utfree(t, t->env_vec); t->env_vec = 0; }
     if (t->env_data) { utfree(t, t->env_data); t->env_data = 0; }
     umem_free_all(t, 1);
@@ -929,4 +949,10 @@ int task_fsgid(struct task *t) { return t ? CRED(t)->egid : 0; }
 int task_umask(struct task *t) {
     if (!t) return 18;
     return (FDT(t)->umaskx ^ 18) & 511;
+}
+
+// A 32-bit program's 4-byte twin of its environment's vector (sys.c,
+// SYS_ENVIRON; plan-compat32), which goes when the vector does
+void task_env32_drop(struct task *t) {
+    if (t->env32) { utfree(t, t->env32); t->env32 = 0; }
 }

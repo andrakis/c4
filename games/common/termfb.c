@@ -18,6 +18,15 @@
 // a space for a cell both of whose pixels are one colour. A frame is one
 // write, inside ESC [ ? 2026 h ... l (synchronized output: the terminal
 // shows it whole; one that does not know the mode ignores it).
+//
+// TF_16 is for a console: C4IX's own text console (src/c4pc/pc/vterm.h, a
+// VGA's 80 x 25 cells), Linux's, a VT. Its colours are the 16 ANSI ones as a
+// VGA has them, set by SGR 30-37 and 90-97; its backgrounds are 40-47, the
+// eight dark ones. So a cell's two colours are one of those, and a cell with
+// two bright halves shows its bottom one's dark twin; the grid keeps what is
+// shown. The blocks are UTF-8 still, which C4IX's console reads as CP437's
+// 0xDF, 0xDC and 0xDB; TF_CP437 sends those bytes themselves, for a terminal
+// that takes bytes as CP437.
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -50,6 +59,7 @@ static int *tf_sizes;
 static int tf_nframes;
 static char tf_hud[256], tf_hudsent[256];   // the HUD row's text, and what the terminal shows
 static int tf_kb, tf_rem;                   // total bytes: tf_kb KB and tf_rem (no long long in every compiler)
+static int tf_black, tf_hudfg, tf_hudbg;    // black, and the HUD row's colours, in the grid's numbers
 
 // ---- colours ----
 
@@ -90,12 +100,36 @@ int termfb_nearest(int r, int g, int b) {
     return best;
 }
 
+// the 16 ANSI colours as a VGA shows them (src/c4pc/pc/screen.c's VGA16, in
+// ANSI's order): black, red, green, brown, blue, magenta, cyan, grey, then
+// the bright eight
+static int ansi16[16] = {
+    0x000000, 0xaa0000, 0x00aa00, 0xaa5500, 0x0000aa, 0xaa00aa, 0x00aaaa, 0xaaaaaa,
+    0x555555, 0xff5555, 0x55ff55, 0xffff55, 0x5555ff, 0xff55ff, 0x55ffff, 0xffffff };
+
+int termfb_nearest16(int r, int g, int b) {
+    int i, best, bd, d, c;
+    best = 0; bd = 0;
+    i = 0;
+    while (i < 16) {
+        c = ansi16[i];
+        d = dist(r, g, b, (c >> 16) & 255, (c >> 8) & 255, c & 255);
+        if (!i || d < bd) { bd = d; best = i; }
+        ++i;
+    }
+    return best;
+}
+
+static int nearest(int r, int g, int b) {
+    return (tf_flags & TF_16) ? termfb_nearest16(r, g, b) : termfb_nearest(r, g, b);
+}
+
 static void build_q(void) {
     int i, r, g, b;
     i = 0;
     while (i < NQ) {
         r = (i >> 10) & 31; g = (i >> 5) & 31; b = i & 31;
-        tf_q[i] = (unsigned char)termfb_nearest(r * 255 / 31, g * 255 / 31, b * 255 / 31);
+        tf_q[i] = (unsigned char)nearest(r * 255 / 31, g * 255 / 31, b * 255 / 31);
         ++i;
     }
 }
@@ -107,7 +141,7 @@ static void set_pal(int *pal) {
         c = pal[i];
         tf_pal[i] = c;
         tf_pr[i] = (c >> 16) & 255; tf_pg[i] = (c >> 8) & 255; tf_pb[i] = c & 255;
-        tf_pq[i] = (unsigned char)termfb_nearest(tf_pr[i], tf_pg[i], tf_pb[i]);
+        tf_pq[i] = (unsigned char)nearest(tf_pr[i], tf_pg[i], tf_pb[i]);
         ++i;
     }
     tf_havepal = 1;
@@ -168,7 +202,7 @@ static int layout(int sw, int sh) {
 static void render(unsigned char *px, int w) {
     int x, y, r, g, b, p0, p1, p2, p3, row0, row1, cell, top;
     unsigned char *o;
-    memset(tf_want, 16, 2 * tf_cols * tf_grows);
+    memset(tf_want, tf_black, 2 * tf_cols * tf_grows);
     y = 0;
     while (y < tf_vh) {
         top = !(y & 1);
@@ -216,10 +250,24 @@ static void putnum(int v) {
 
 static void csi(void) { tf_buf[tf_n++] = 27; tf_buf[tf_n++] = '['; }
 
-static void sgr_fg(int c) { csi(); put("38;5;", 5); putnum(c); tf_buf[tf_n++] = 'm'; tf_fg = c; }
-static void sgr_bg(int c) { csi(); put("48;5;", 5); putnum(c); tf_buf[tf_n++] = 'm'; tf_bg = c; }
+// a colour's SGR parameters: 38;5;N / 48;5;N, or with TF_16 30-37 or
+// 90-97 for the foreground and 40-47 for the background
+static void fgnum(int c) {
+    if (!(tf_flags & TF_16)) { put("38;5;", 5); putnum(c); return; }
+    // a VGA console has one intensity bit for bold and the bright colours both
+    // (vterm.h: 90-97 set it, 30-37 keep it), so a dark colour after a bright
+    // one, or after one not known, says normal intensity first (22)
+    if (c < 8 && (tf_fg < 0 || tf_fg >= 8)) put("22;", 3);
+    putnum(c < 8 ? 30 + c : 90 + c - 8);
+}
+static void bgnum(int c) {
+    if (!(tf_flags & TF_16)) { put("48;5;", 5); putnum(c); }
+    else putnum(40 + (c & 7));
+}
+static void sgr_fg(int c) { csi(); fgnum(c); tf_buf[tf_n++] = 'm'; tf_fg = c; }
+static void sgr_bg(int c) { csi(); bgnum(c); tf_buf[tf_n++] = 'm'; tf_bg = c; }
 static void sgr_both(int f, int b) {
-    csi(); put("38;5;", 5); putnum(f); put(";48;5;", 6); putnum(b); tf_buf[tf_n++] = 'm';
+    csi(); fgnum(f); tf_buf[tf_n++] = ';'; bgnum(b); tf_buf[tf_n++] = 'm';
     tf_fg = f; tf_bg = b;
 }
 
@@ -230,12 +278,49 @@ static void move_to(int r, int c) {
     tf_cr = r; tf_cc = c;
 }
 
-static void upper(void) { tf_buf[tf_n++] = (char)0xe2; tf_buf[tf_n++] = (char)0x96; tf_buf[tf_n++] = (char)0x80; }
-static void lower(void) { tf_buf[tf_n++] = (char)0xe2; tf_buf[tf_n++] = (char)0x96; tf_buf[tf_n++] = (char)0x84; }
-static void full(void)  { tf_buf[tf_n++] = (char)0xe2; tf_buf[tf_n++] = (char)0x96; tf_buf[tf_n++] = (char)0x88; }
+static void block(int u8, int cp) {
+    if (tf_flags & TF_CP437) { tf_buf[tf_n++] = (char)cp; return; }
+    tf_buf[tf_n++] = (char)0xe2; tf_buf[tf_n++] = (char)0x96; tf_buf[tf_n++] = (char)u8;
+}
+static void upper(void) { block(0x80, 0xdf); }
+static void lower(void) { block(0x84, 0xdc); }
+static void full(void)  { block(0x88, 0xdb); }
+
+// TF_16's cell, its background one of the eight dark colours: an upper half
+// block over a dark bottom, a lower one under a dark top, a full block or a
+// space for one colour (render's fix16 has made sure one of them is dark)
+static void cell16(int t, int b) {
+    if (t == b) {
+        if (tf_bg == t) tf_buf[tf_n++] = ' ';
+        else if (tf_fg == t) full();
+        else if (t < 8) { sgr_bg(t); tf_buf[tf_n++] = ' '; }
+        else { sgr_fg(t); full(); }
+    }
+    else if (b < 8 && tf_fg == t && tf_bg == b) upper();
+    else if (t < 8 && tf_fg == b && tf_bg == t) lower();
+    else if (b < 8 && tf_fg == t) { sgr_bg(b); upper(); }
+    else if (b < 8 && tf_bg == b) { sgr_fg(t); upper(); }
+    else if (t < 8 && tf_fg == b) { sgr_bg(t); lower(); }
+    else if (t < 8 && tf_bg == t) { sgr_fg(b); lower(); }
+    else if (b < 8) { sgr_both(t, b); upper(); }
+    else { sgr_both(b, t); lower(); }
+}
+
+// a TF_16 cell as the console can show it: two bright halves, the bottom
+// one as its dark twin
+static void fix16(void) {
+    int i, n;
+    n = 2 * tf_cols * tf_grows;
+    i = 0;
+    while (i < n) {
+        if (tf_want[i] != tf_want[i + 1] && tf_want[i] >= 8 && tf_want[i + 1] >= 8) tf_want[i + 1] = (unsigned char)(tf_want[i + 1] - 8);
+        i += 2;
+    }
+}
 
 // one cell, top colour T and bottom B, with as few colour changes as can be
 static void cell(int t, int b) {
+    if (tf_flags & TF_16) { cell16(t, b); return; }
     if (t == b) {
         if (tf_bg == t) tf_buf[tf_n++] = ' ';
         else if (tf_fg == t) full();
@@ -280,9 +365,9 @@ static void encode(void) {
     // the HUD row, when its text has changed: all but the last column (no wrap there)
     if (tf_whole || strcmp(tf_hud, tf_hudsent)) {
         move_to(tf_grows, 0);
-        if (tf_fg != 252 && tf_bg != 16) sgr_both(252, 16);
-        else if (tf_fg != 252) sgr_fg(252);
-        else if (tf_bg != 16) sgr_bg(16);
+        if (tf_fg != tf_hudfg && tf_bg != tf_hudbg) sgr_both(tf_hudfg, tf_hudbg);
+        else if (tf_fg != tf_hudfg) sgr_fg(tf_hudfg);
+        else if (tf_bg != tf_hudbg) sgr_bg(tf_hudbg);
         i = 0;
         while (i < tf_cols - 1 && tf_hud[i]) { tf_buf[tf_n++] = tf_hud[i]; ++i; }
         while (i < tf_cols - 1) { tf_buf[tf_n++] = ' '; ++i; }
@@ -316,6 +401,10 @@ static int alloc_grid(void) {
 int termfb_init(int fd, int cols, int rows, int flags) {
     tf_fd = fd;
     tf_flags = flags;
+    // black, and the HUD's light grey on black: xterm's 16 and 252, or ANSI's 0 and 7
+    if (flags & TF_16) { tf_black = 0; tf_hudfg = 7; tf_hudbg = 0; }
+    else { tf_black = 16; tf_hudfg = 252; tf_hudbg = 16; }
+    tf_havepal = 0;
     if (!tf_q && !(tf_q = (unsigned char *)malloc(NQ))) return 0;
     build_q();
     if ((flags & TF_STATS) && !tf_sizes && !(tf_sizes = (int *)malloc(MAXFRAMES * sizeof(int)))) return 0;
@@ -357,6 +446,7 @@ int termfb_frame(unsigned char *px, int w, int h, int *pal) {
     if (w != tf_sw || h != tf_sh) { if (!layout(w, h)) return 0 - 1; }
     if (!same_pal(pal)) set_pal(pal);
     render(px, w);
+    if (tf_flags & TF_16) fix16();
     encode();
     count(tf_n);
     if (tf_ext) {

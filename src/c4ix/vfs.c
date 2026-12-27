@@ -403,6 +403,7 @@ static void vfs_proc(struct vnode *vn) {
             if (k & C4IX_I_SMP) n = vfs_puts(vn->data, n, (k & C4IX_I_PAR) ? " smp threads" : " smp");
             if (k & C4IX_I_MMU) n = vfs_puts(vn->data, n, " mmu");
             if (k & C4IX_I_LM) n = vfs_puts(vn->data, n, " lm");
+            if (mmu_compat) n = vfs_puts(vn->data, n, " compat32");   // 32-bit programs run here (plan-compat32)
             if (k & C4IX_I_BLK) n = vfs_puts(vn->data, n, " disks");
             n = vfs_puts(vn->data, n, "\n\n");
             ++size;

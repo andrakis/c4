@@ -210,9 +210,11 @@ C4IX's init starts with `TERM=c4ix` in its environment (`task.c`,
 console inherits it.
 An ssh login gets its client's `TERM` from Dropbear.
 
-The desktop sets `TERM=c4ix` itself before its first Terminal starts a
-program (`term.c`, `term_type`), so its Terminals say `c4ix` even when the
-desktop was started from an ssh login. It sets its own environment, the
+The desktop sets `TERM=c4ix-256color` itself before its first Terminal
+starts a program (`term.c`, `term_type`), so its Terminals say so even when
+the desktop was started from an ssh login, and it drops any `COLORTERM` it
+was given (the Terminal draws 24-bit colours as the nearest of its 256, so
+it claims none). It sets its own environment, the
 kernel's copy that `spawn` hands on, with `SYS_ENVIRON`'s set form (`args[0]`
 1, `libc4ix`'s `uenviron_set`): the kernel copies the vector as `execve`
 copies one, maps the copy into the task's space under the MMU
@@ -222,7 +224,8 @@ own copy, which `execv` passes and `spawn` does not.
 The entry's source is `src/c4ix/terminfo/c4ix.ti`, written for C4IX from the
 table above. test-vt checks it with the host's `tic -c`. The compiled database
 is `/usr/share/terminfo`, from the ncurses port (`ports/ncurses`,
-`make ncurses-terminfo`: the build host's `tic`): `c4ix`, and for ssh logins
+`make ncurses-terminfo`: the build host's `tic`): `c4ix` and
+`c4ix-256color`, and for ssh logins
 `ansi`, `dumb`, `linux`, `putty`, `putty-256color`, `screen`,
 `screen-256color`, `tmux`, `tmux-256color`, `vt100`, `vt102`, `vt220`,
 `xterm`, `xterm-256color` and `xterm-color`, from that ncurses's
@@ -231,6 +234,22 @@ every entry there with ncurses's `demo_terminfo`.
 
 The entry claims 8 colours (`setaf`/`setab` with `CSI 3n m`/`CSI 4n m`).
 The emulators do more, but 8 is what every one of them draws the same way.
+
+`c4ix-256color` is `c4ix` with xterm's 256 colours (`colors#256`,
+`pairs#32767`, `setaf`/`setab` as `xterm-256color` has them: `CSI 3n m`,
+`CSI 9n m`, `CSI 38;5;N m`), what the desktop's Terminal draws; the
+desktop's Terminals have it. Until 2026-12-27 they said `c4ix`, and vim,
+nano and mc there kept to 8 colours.
+
+**`ttyname` and btop's tty mode.** libc names a terminal that is no pty
+`/dev/tty`: the console, and also the Terminal's pipes (`less`'s keys,
+Busybox patch `0030`, count on that). Upstream btop takes `/dev/tty...`
+for Linux's text console and draws in its tty mode there: 16 colours, ASCII
+graphs and no braille. btop's port (`ports/btop`, `real_tty` in
+`c4/src/btop.c`) now takes only the console for one, a character device, and
+not a pipe, so in a Terminal it draws as over ssh: braille graphs, rounded
+boxes and its theme's colours, which the Terminal draws as the nearest of
+its 256. On the console it still runs in tty mode, as c4pc's needs.
 
 The Terminal also answers DECRQM (`CSI ? N $ p`, answered `CSI ? N ; S $ y`, S
 1 set, 2 reset, 0 not known) for modes 1, 7, 25, 47/1047/1049, 1000, 1002,
@@ -263,5 +282,8 @@ a release and the wheel in both forms, and none once the program says
 c4pc-host, when this tree's images are built, where `echo $TERM` must say
 `c4ix` and `stty size` `25 80`; checks libjs's keys with `ESC O` on and off;
 and checks the terminfo entry with `tic -c`. test-desktop checks that a
-Terminal's programs see `TERM=c4ix`.
+Terminal's programs see `TERM=c4ix-256color` and no `COLORTERM`;
+test-desktop-termcap, that a Terminal draws its cursor and hides it for
+`CSI ? 25 l`, that vim shows its cursor there, and that btop draws there
+with braille and more than 16 colours.
 `src/tests/vt/README.md` describes the screen format.

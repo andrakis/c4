@@ -87,6 +87,11 @@ enum { UWNOHANG = 1 };
 // none) and at TI_NCPU the machine's CPUs (docs/c4ix-smp.md S4); at TI_UID
 // and TI_EUID its real and effective user (plan-users.md U1).
 enum { TASKINFO_WORDS = 24, TI_CPU = 20, TI_NCPU = 21, TI_UID = 22, TI_EUID = 23 };
+// ... and at TI_BITS, past the name (16 bytes: words 12 to 19 are free at
+// either word), the task's word: 32 for a 32-bit program on the 64-bit
+// kernel (plan-compat32), else the machine's; an older kernel leaves it
+// as the caller had it
+enum { TI_BITS = 19 };
 enum { TS_READY = 1, TS_RUNNING = 2, TS_ZOMBIE = 3, TS_WAITING = 4, TS_BLOCKED = 5, TS_SLEEPING = 6, TS_VFORK = 7 };
 enum { STDIN = 0, STDOUT = 1, STDERR = 2 };
 // open() flags; the low two bits match the host's.

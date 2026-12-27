@@ -21,8 +21,10 @@
 # doom-shareware it recommends, pkg owner naming doom-32 for both names, both
 # removed again.
 # 64 bits: the desktop's four pictures (the hypervisor's two among them) in
-# desktop-64 and on the 64-bit disk; vi and btop (vi-64, btop-64), doom
-# refused (there is no doom-64), doom-shareware (arch all) taken.
+# desktop-64 and on the 64-bit disk; vi and btop (vi-64, btop-64); doom,
+# which has no doom-64, the 32-bit doom-32 with lib32 (the 32-bit system's
+# libraries, at /lib32), as this system runs 32-bit programs (plan-compat32
+# C6); doom-shareware (arch all) taken.
 set -u
 WHICH=${1:-all}
 IMAGES=${PKG_IMAGES:-${C4PC_IMAGES:-src/c4bb/images}}
@@ -149,13 +151,16 @@ run64 () {
   mke2fs -q -t ext2 -b 1024 $W/t64.img 32M
   printf '%s\n' 'mount hd0 /mnt/r' 'mount hd1 /mnt/t' 'cp /mnt/r/pkg64.c4r /bin/pkg' "${KEYIN[@]}" \
     'pkg -R /mnt/t --repo /mnt/r -P install vi btop' 'pkg -R /mnt/t --repo /mnt/r install doom' \
-    'pkg -R /mnt/t --repo /mnt/r install doom-shareware' 'pkg -R /mnt/t list' 'pkg -R /mnt/t verify' \
+    'pkg -R /mnt/t --repo /mnt/r install doom-shareware' 'pkg -R /mnt/t list' 'pkg -R /mnt/t verify' 'pkg -R /mnt/t files lib32-32' \
     'cd /' 'umount /mnt/t' 'umount /mnt/r' 'exit' > $W/in64.txt
   timeout 1800 ./c4pc-host64w --mmu -m 192 -d .c4pc/disk64 --disk $W/repo.img --disk $W/t64.img .c4pc/disk64/c4ix.c4r < $W/in64.txt > $W/out64.txt 2>&1
   o=$W/out64.txt
   tr -d '\r' < $o > $o.t && mv $o.t $o
   grep -qx "@done vi-64" $o && grep -qx "@done btop-64" $o && ok "vi and btop: vi-64 and btop-64" || bad "vi and btop at 64 bits"
-  grepo $o "doom: no repository has it" && ok "doom: refused, there is no doom-64" || bad "doom at 64 bits"
+  grepo $o "doom: no 64-bit package; the 32-bit one" && grepo $o "installing doom-32" && ok "doom: the 32-bit doom-32, as this system runs 32-bit programs" || bad "doom at 64 bits"
+  grepo $o "installing lib32-32" && ok "... with lib32-32, the 32-bit system's libraries" || bad "no lib32-32 with doom-32"
+  grep -aq "^/lib32/libc4ix.c4s" $o && ! grep -aq "^/lib/libc4ix.c4s" $o && ok "lib32-32's records: its libraries at /lib32" || bad "lib32-32's files ($(grep -a "lib.*libc4ix" $o | head -2 | tr '\n' ' '))"
+  python3 -I $HERE/pkgcheck.py cat $W/t64.img /lib32/libc4ix.c4s 2> /dev/null | head -c 3 | grep -q C4R && ok "/lib32/libc4ix.c4s on the target, a 32-bit library" || bad "no /lib32/libc4ix.c4s on the target"
   grepo $o "i doom-shareware:all" && ok "doom-shareware, arch all: installed" || bad "doom-shareware at 64 bits"
   echo; for p in vi-64 btop-64 doom-shareware; do python3 -I $HERE/pkgcheck.py has $W/t64.img $(pk $p) || fail=1; done
   PATH=$PATH:/sbin e2fsck -fn $W/t64.img > $W/fsck64.txt 2>&1 && ok "e2fsck: the target is clean" || bad "e2fsck: $(tail -3 $W/fsck64.txt)"

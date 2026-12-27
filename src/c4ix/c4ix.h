@@ -474,6 +474,11 @@ enum { C4IX_WNOHANG = 1 };
 // TI_NCPU how many the machine has (docs/c4ix-smp.md S4). At TI_UID and
 // TI_EUID its real and effective user (plan-users.md U1).
 enum { TASKINFO_WORDS = 24, TI_CPU = 20, TI_NCPU = 21, TI_UID = 22, TI_EUID = 23 };
+// ... and at TI_BITS, past the name (16 bytes: words 12 to 19 are free at
+// either word), the task's word: 32 for a 32-bit program on the 64-bit
+// kernel (plan-compat32), else the machine's; an older kernel leaves it
+// as the caller had it
+enum { TI_BITS = 19 };
 enum { FD_STDIN = 0, FD_STDOUT = 1, FD_STDERR = 2, FD_MAX = 64 };
 
 int  sys_dispatch(int num, int *args);   // args[0]=first, args[1]=second...
@@ -1333,6 +1338,12 @@ struct task {
     int  nthreads;
     int  tls;
     int  thread_alone;
+    // plan-compat32: a 32-bit program on the 64-bit kernel, its words 4
+    // bytes (its image's, loader.c mod_read32): user mode is the 32-bit
+    // engine's (MMU_WMODE, mmu_switch), its calls are read in 4-byte words
+    // (sys.c sys_dispatch32)
+    int  w32;
+    int  env32;                // ... and its environment's vector in 4-byte words, made when it asks (SYS_ENVIRON)
     // SYS_FUTEX: the word it waits on (wait_for FX_WAIT)
     int  fx_addr;
     // Its session and process group (console.c, "terminals"): its parent's
@@ -1739,9 +1750,18 @@ struct c4r_image {
     int libs;                  // malloc'd int[3 * nlibs]: each library's code (0 if shared), data, slot
     int nlibs;
     int bytes;                 // all of the above, as the heap counts it (shared code not)
+    int w32;                   // a 32-bit program's, on the 64-bit kernel (plan-compat32)
 };
 
 int          c4r_load(char *path, struct c4r_image *img);
+// plan-compat32: 32-bit programs on the 64-bit kernel, where the machine can
+// run them (mmu.c mmu_init: MMU_WMODE takes 32); a task of one's first words
+// in its own word (mmu.c mmu_compat_start); its calls (sys.c)
+extern int mmu_compat;
+int          mmu_compat_start(struct task *t);
+void         mmu_wmode(struct task *t);         // its word for this CPU's user mode
+int          sys_dispatch32(int num, int u);
+void         task_env32_drop(struct task *t);   // that vector gone with the environment's (task.c)
 int          loader_shebang(char **path, int *argc, char ***argv, char **blk);   // a #! script's interpreter and arguments (loader.c)
 void         c4r_unload(struct c4r_image *img);   // free all of it
 void         loader_switch(struct task *t);       // point -fpic libraries at t's data
@@ -1759,7 +1779,8 @@ enum {
     MMU_CTL = 0x500, MMU_PTBR = 0x504, MMU_KSP = 0x508, MMU_FADDR = 0x50c,
     MMU_FINFO = 0x510, MMU_FPC = 0x514, MMU_INVLPG = 0x518, MMU_FLUSH = 0x51c,
     MMU_IOPM = 0x520, MMU_MISSES = 0x524, MMU_FAULTS = 0x528, MMU_MEMSIZE = 0x52c,
-    MMU_UWIN = 0x530, MMU_UDIR = 0x534, MMU_TDIR = 0x538
+    MMU_UWIN = 0x530, MMU_UDIR = 0x534, MMU_TDIR = 0x538,
+    MMU_WMODE = 0x53c          // the running task's word, 32 or 0 (c4pcw64.elf, c4pc-host64w: plan-compat32)
 };
 // Where user addresses start: a user page is mapped at its physical
 // address plus this, and kernel mode reaches it at either (libjs's user
@@ -1892,6 +1913,7 @@ void mmu_mapprot(struct task *t, int va, int n, int fl);
 // addresses user mode sees (mmu_uva)
 extern int loader_uva;
 extern int loader_check;   // --relocheck: the host's relocation held to the C's (loader.c reloc_run)
+extern int loader_memmax;  // one program's data at most: 256 MB, or half the user window (mmu.c), or --data-max (init.c)
 int  umalloc(int n);
 void ufree(int p);
 // ... T's region at P (where a fork's copies share the address, the one

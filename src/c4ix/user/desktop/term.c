@@ -450,8 +450,27 @@ static void apc(char *ctx, char *abuf, int alen) {
     t->ncur = t->ncur + len;
 }
 
+// The words of PID's palette: 4 for a 32-bit program on the 64-bit kernel
+// (plan-compat32: TASKINFO's TI_BITS), else the desktop's own; the last
+// one asked for kept
+static int term_pwpid, term_pwval;
+static int term_pw(int pid) {
+    int info[TASKINFO_WORDS];
+    int i;
+    if (pid <= 0 || sizeof(int) == 4) return sizeof(int);
+    if (pid == term_pwpid) return term_pwval;
+    term_pwpid = pid;
+    term_pwval = sizeof(int);
+    i = 0;
+    while (utaskinfo(i, info)) {
+        if (info[0] == pid) { if (info[TI_BITS] == 32) term_pwval = 4; break; }
+        ++i;
+    }
+    return term_pwval;
+}
+
 static void gfx_draw(struct term *t, int ox, int oy) {
-    int i, *g, n, op, fb, clip;
+    int i, *g, n, op, fb, clip, pw;
     // The last framebuffer covers the whole canvas, and what came before
     // it: drawn from there, with no black under it, and what follows it
     // kept to the canvas (only the canvas is drawn again after a frame)
@@ -480,9 +499,12 @@ static void gfx_draw(struct term *t, int ox, int oy) {
         else if (op == 'f' && n >= 5) {
             // the program's memory, which the display reads at the
             // desktop's word: lent to the desktop first (under the MMU
-            // each task's is its own); a frame it will not lend is not drawn
-            if (umapfrom(g[2], g[5] * g[4]) == 0 && umapfrom(g[6], 1024) == 0)
-                d_blit8(ox, oy, g[3], g[4], (char *)g[2], g[5], (int *)g[6], t->gw, t->gh);
+            // each task's is its own); a frame it will not lend is not drawn.
+            // Its palette's words are its own: as it says (a sixth field), or
+            // a window's own program's, by its pid (plan-compat32)
+            pw = n >= 6 && (g[7] == 4 || g[7] == 8) ? g[7] : term_pw(t->pid);
+            if (umapfrom(g[2], g[5] * g[4]) == 0 && umapfrom(g[6], 256 * pw) == 0)
+                d_blit8(ox, oy, g[3], g[4], (char *)g[2], g[5], (int *)(g[6] | (pw == 4 && sizeof(int) == 8 ? 1 : 0)), t->gw, t->gh);
             else d_rect(ox, oy, t->gw, t->gh, 0);
         }
         if (g[0] < 2) break;
@@ -493,10 +515,17 @@ static void gfx_draw(struct term *t, int ox, int oy) {
 
 // ---- the shell --------------------------------------------------------------------
 
-// What a Terminal runs is told its terminal type, TERM=c4ix (docs/c4ix-
-// terminal.md), whatever the desktop was given (an ssh login's TERM, say):
-// the desktop's own environment, the kernel's copy that spawn hands on, is
-// set so once, before the first program a Terminal starts.
+// What a Terminal runs is told its terminal type, TERM=c4ix-256color
+// (docs/c4ix-terminal.md): the c4ix entry with the 256 colours textgrid.c
+// draws. Whatever the desktop was given (an ssh login's TERM, say) goes,
+// and so does a COLORTERM: the Terminal draws 24-bit colours as the nearest
+// of its 256, so it claims none. The desktop's own environment, the
+// kernel's copy that spawn hands on, is set so once, before the first
+// program a Terminal starts.
+static int named(char *e, char *name) {
+    while (*name && *e == *name) { ++e; ++name; }
+    return !*name && *e == '=';
+}
 static int term_typed;
 static void term_type() {
     char **e, **v;
@@ -509,10 +538,10 @@ static void term_type() {
     if (!(v = (char **)wk_alloc((n + 2) * sizeof(char *)))) return;
     k = 0; j = 0;
     while (k < n) {
-        if (e[k][0] != 'T' || e[k][1] != 'E' || e[k][2] != 'R' || e[k][3] != 'M' || e[k][4] != '=') { v[j] = e[k]; ++j; }
+        if (!named(e[k], "TERM") && !named(e[k], "COLORTERM")) { v[j] = e[k]; ++j; }
         ++k;
     }
-    v[j] = "TERM=c4ix"; v[j + 1] = 0;
+    v[j] = "TERM=c4ix-256color"; v[j + 1] = 0;
     uenviron_set(v);
     wk_free((char *)v);
 }

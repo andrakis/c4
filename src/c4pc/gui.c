@@ -357,6 +357,9 @@ static int guest_read(gui *g, u32 addr, u32 len, u8 *out) {
 static void blit8(gui *g, const i32 *p) {
   i32 x = p[0], y = p[1], w = p[2], h = p[3], src = p[4], pitch = p[5], pal = p[6], dw = p[7], dh = p[8];
   int wb = GWB(g);
+  /* the palette's low bit: its words are 4 bytes, a 32-bit program's whose
+   * frame the 64-bit desktop draws (plan-compat32; c4ix term.c) */
+  if (pal & 1) { wb = 4; pal &= ~1; }
   if (w <= 0 || h <= 0 || w > 4096 || h > 4096 || pitch < w || (pal & (wb - 1))) return;
   u32 lut[256];
   if (wb == 4) { if (!guest_read(g, (u32)pal, 1024, (u8 *)lut)) { g->lost++; return; } }
@@ -717,7 +720,13 @@ void gui_write32(gui *g, u32 a, i32 v) {
     case H: g->h = v < 1 ? 1 : v > 4096 ? 4096 : v; g->size_req = 1; return;
     case RINGLEN: g->ring_len = v; return;
     case RING: {
-      if (!v) { g->ring_base = 0; g->mb = 0; return; }
+      if (!v) { g->ring_base = 0; g->mb = 0; g->wsh = 0; return; }
+      /* the ring's words are its task's: a 32-bit program's are 4 bytes on
+       * the 64-bit machine too (plan-compat32), whoever drew last */
+      g->wsh = 0;
+#if WB == 8
+      if (dm(g)->mmu && dm(g)->mmu->w32) g->wsh = 2;
+#endif
       int wb = GWB(g), wsh = gwsh(g);
       i32 len = g->ring_len & ~(2 * wb - 1);
       if ((v & (wb - 1)) || len < 256) { g->ring_base = 0; g->mb = 0; return; }

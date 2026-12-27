@@ -1234,8 +1234,35 @@ static void task_group_end(struct task *l, int code) {
 // the new value at sp[0]; XCHG's and FADD's word at sp[1], the value at
 // sp[0]); the word as it was. A thread library uses them unasked
 // (docs/c4ix-threads.md).
+// A 32-bit program's words, 4 bytes each, sign-extended; and one stored (plan-compat32)
+static int sched_rd4(int a) {
+    char *p;
+    int v;
+    p = (char *)a;
+    v = (p[0] & 255) | ((p[1] & 255) << 8) | ((p[2] & 255) << 16) | ((p[3] & 255) << 24);
+    if (v & 0x80000000) v = v | (0 - 1 - 0xFFFFFFFF);
+    return v;
+}
+static void sched_wr4(int a, int v) { char *p; p = (char *)a; p[0] = v; p[1] = v >> 8; p[2] = v >> 16; p[3] = v >> 24; }
+
 static int sched_atomic(int op, int *sp) {
-    int w, v;
+    int w, v, s0, s1, s2;
+    // a 32-bit program's: its stack's words, and the one it names, 4 bytes (plan-compat32)
+    if (sched_cur && sched_cur->w32) {
+        if (!uaccess((int)sp, 12, 0)) return 0 - 1;
+        s0 = sched_rd4((int)sp); s1 = sched_rd4((int)sp + 4); s2 = sched_rd4((int)sp + 8);
+        w = op == 70 ? s2 : s1;
+        if (!uaccess(w, 4, 1)) {
+            kprintf("c4ix: task %d: atomic opcode %d on %x, not its memory; killing it\n", sched_cur->id, op, w);
+            task_exit(0 - 1);
+            return 0;
+        }
+        v = sched_rd4(w);
+        if (op == 70) { if (v == s1) sched_wr4(w, s0); }
+        else if (op == 71) sched_wr4(w, s0);
+        else sched_wr4(w, v + s0);
+        return v;
+    }
     if (mmu_on && !uaccess((int)sp, 3 * sizeof(int), 0)) return 0 - 1;
     w = op == 70 ? sp[2] : sp[1];
     if (mmu_on && !uaccess(w, sizeof(int), 1)) {
@@ -1486,6 +1513,20 @@ int sched_nice(int id, int nice) {
 // checked when it began -- mmu.c, "checking what a task hands the kernel".)
 #define sched_light(t, trap, param) ((trap) == C4IX_TRAP_PM && (t) && ((param) == C4IX_OP_MALC || ((param) == C4IX_OP_FREE && !(t)->nthreads && !((t)->tflags & (TF_THREAD | TF_LENT)))) && (t)->state == TS_RUNNING && ((t)->tflags & (TF_USER | TF_SIG)) == TF_USER && !mmu_short && !(sched_dying | sched_resched | sched_reload | (int)cpu_self->prev) && (!sched_interval || acct_in - sched_slice0 < sched_turn(t)))
 
+// ---- a 32-bit program's calls (plan-compat32 C2) ----
+//
+// Its gate is C4IX's (OPCD, the number at *sp and the arguments above it),
+// in 4-byte words: sys.c reads them (sys_dispatch32). What it may not do
+// yet -- fork, vfork, a host opcode, an atomic -- ends it, saying so, as a
+// C4KE call always will (Q5); C3 brings the rest of the boundary.
+static void sched_w32refuse(char *what, int n) {
+    kprintf("c4ix: task %d (%s): %s (%d) from a 32-bit program: not on the 64-bit kernel yet; killed\n",
+        sched_cur->id, sched_cur->name, what, n);
+    sched_cur->killsig = C4IX_SIGSEGV;
+    TF_SET(sched_cur, TF_SIG);
+    task_exit(0 - 1);
+}
+
 static void sched_trap(int interval, int trap, int param, int mode, int a, int bp, int sp, int returnpc) {
     struct task *t, *n, *me, *fv;
     int reload, hold, d, rc;
@@ -1551,7 +1592,7 @@ static void sched_trap(int interval, int trap, int param, int mode, int a, int b
         // Whoever moves pages sets mmu_moving and then waits for this word to
         // clear; this sets the word and then reads mmu_moving: one of the two
         // sees the other, whichever went first (mmu_still)
-        hold = sched_light(me, trap, param);
+        hold = me && me->w32 ? 0 : sched_light(me, trap, param);   // a 32-bit program's: the whole way (plan-compat32 C3)
         if (hold) {
             __c4_cas((int)&sched_lightcpu[cpu_self->id], 0, 1);
             if (mmu_moving) { __c4_cas((int)&sched_lightcpu[cpu_self->id], 1, 0); hold = 0; }
@@ -1655,9 +1696,13 @@ static void sched_trap(int interval, int trap, int param, int mode, int a, int b
             // arguments above it. Cast BEFORE the offset: sp is an
             // int parameter, so "sp + 1" would step one byte.
             // vfork needs the trap's frame pointer, so it is served here
-            if (param == SYS_VFORK) a = sched_vfork(bp);
+            if (sched_cur && sched_cur->w32 && param != SYS_VFORK && param != SYS_FORK) a = sys_dispatch32(param, sp + 4);
+            else if (param == SYS_VFORK) a = sched_vfork(bp);
             else if (param == SYS_FORK) a = sched_fork(bp);
             else a = sys_dispatch(param, (int *)sp + 1);
+        } else if (sched_cur && sched_cur->w32 && param >= CK_BASE && param < CK_TOP) {
+            // a C4KE call is never a 32-bit program's (plan-compat32 Q5)
+            sched_w32refuse("a C4KE call", param);
         } else if (param >= CK_BASE && param < CK_TOP) {
             // A C4KE program. Same door, same argument shape --
             // C4KE's ABI puts the opcode at sp[0] too.
@@ -1706,7 +1751,7 @@ static void sched_trap(int interval, int trap, int param, int mode, int a, int b
     // a single-word opcode, so the arithmetic is the same for the
     // gateway and for an emulated host opcode.)
     if (sys_restart) {
-        returnpc = returnpc - sizeof(int);
+        returnpc = returnpc - (me && me->w32 ? 4 : sizeof(int));   // its word: a 32-bit program's OPCD is 4 bytes (plan-compat32)
         sys_restart = 0;
     }
 
@@ -1782,7 +1827,7 @@ static void sched_trap(int interval, int trap, int param, int mode, int a, int b
             // past it, exactly where the frame's LEV would have left it.
             a = 0;
             bp = n->sv_bp;
-            sp = n->sv_sp + 2 * sizeof(int);
+            sp = n->sv_sp + 2 * (n->w32 ? 4 : sizeof(int));   // its words' (plan-compat32)
             returnpc = n->sv_pc;
         }
         // the mask travels with the task, not with the machine
@@ -2286,7 +2331,7 @@ int sched_forge(struct task *t, int entry, int argc, int argv) {
 int sched_vfork(int bp) {
     struct task *p, *c;
     int *w;
-    int n, top, fr[2];
+    int n, top, fr[2], ws;
 
     p = sched_cur;
     ++p->nsyscalls;
@@ -2294,14 +2339,19 @@ int sched_vfork(int bp) {
     // (BP is whatever the program left in the register: its frame, and the
     // bytes to copy, must be its own)
     w = (int *)bp;
-    if (mmu_on) {
+    ws = p->w32 ? 4 : sizeof(int);   // its word: a 32-bit program's frame is 4-byte words (plan-compat32)
+    if (p->w32) {
+        if (!uaccess(bp, 8, 0)) return -1;
+        fr[0] = sched_rd4(bp); fr[1] = sched_rd4(bp + 4);
+        w = fr;
+    } else if (mmu_on) {
         if (!copyin((char *)fr, bp, 2 * sizeof(int))) return -1;
         w = fr;
     }
     // [w + 2, F's bp): what F had pushed when it called, and its locals
-    n = w[0] - (bp + 2 * sizeof(int));
+    n = w[0] - (bp + 2 * ws);
     if (n < 0 || n > C4IX_STACK_WORDS * sizeof(int) / 2) return -1;
-    if (!uaccess(bp + 2 * sizeof(int), n, 0)) return -1;
+    if (!uaccess(bp + 2 * ws, n, 0)) return -1;
     if (!(c = task_vchild(p))) return -1;
     top = mmu_uva(c->stack + (c->stack_words - 8) * sizeof(int));   // sched_forge's slack, where the child sees it
     c->sv = SV_REGS;
@@ -2309,7 +2359,7 @@ int sched_vfork(int bp) {
     c->sv_bp = w[0];
     c->sv_pc = w[1];
     c->sv_sp = top - n;
-    memcpy((char *)c->sv_sp, (char *)(bp + 2 * sizeof(int)), n);
+    memcpy((char *)c->sv_sp, (char *)(bp + 2 * ws), n);
     p->posix = 1;
     p->wait_for = c->id;
     task_state(p, TS_VFORK);
@@ -2335,7 +2385,7 @@ int sched_fork(int bp) {
     p = sched_cur;
     ++p->nsyscalls;
     if (p->privs != PRIV_USER || !mmu_on || !mmu_uoff || (p->tflags & (TF_VFCHILD | TF_THREAD)) || p->nthreads) return 0 - 38;
-    if (!uaccess(bp, 2 * sizeof(int), 0)) return 0 - 14;
+    if (!uaccess(bp, 2 * (p->w32 ? 4 : sizeof(int)), 0)) return 0 - 14;
     if (!(c = task_fork(p, bp))) return 0 - 12;
     p->posix = 1;
     return c->id;

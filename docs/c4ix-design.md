@@ -2363,9 +2363,11 @@ and `sh -c` keep the `PATH` they were given, as POSIX's shell does
 (2026-12-23, the user's choice), so a `./configure` run with Busybox's tools
 first on `PATH` still has them in the shell it runs itself again in; one
 given no `PATH` starts at the default too. So `ssh host 'cmd'`, which
-Dropbear runs as `sh -c cmd`, has Dropbear's `PATH`: `/usr/bin:/bin`, or
-`/usr/sbin:/usr/bin:/sbin:/bin` for root. `/usr/games/bin` is not on it,
-while an `ssh host` login's prompt has it. `/usr/bin` holds Busybox's
+Dropbear runs as `sh -c cmd`, has Dropbear's `PATH`: `/usr/bin:/bin:/usr/games/bin`,
+or `/usr/sbin:/usr/bin:/sbin:/bin:/usr/games/bin` for root
+(`third_party/dropbear/localoptions.h`). `/usr/games/bin` is last, as on
+an `ssh host` login's prompt, so `ssh -t host tdoom` finds the game
+(2026-12-27; before, only the login's prompt had it). `/usr/bin` holds Busybox's
 tools that C4IX has none of its own for (`grep`, `sed`, `sort`, `sleep` ...:
 docs/busybox-port.md, plan-shell D11), so neither order of the two
 shadows a C4IX program.

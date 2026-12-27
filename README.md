@@ -102,8 +102,9 @@ networks and the same Machines window work on both platforms.
   `node libjs/cli.js --hv` under Node. Each guest is a libjs machine on a
   thread of its own, and a guest of several CPUs has a thread for each. The
   PC's disk is the browser's own storage (8 GB, sparse), where `/vm` is
-  kept. Guests are 32-bit, as libjs is. Their systems come from the page's
-  own images. Guests' CDs, swap images and sound are not there yet.
+  kept. Guests are 32-bit: a 64-bit machine would run on libjs, but much
+  slower, so it is not offered. Their systems come from the page's own
+  images. Guests' CDs and swap images are not there yet.
 
 [docs/c4pc-hypervisor.md](docs/c4pc-hypervisor.md) has both, "In the
 browser" for libjs's.

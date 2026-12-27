@@ -134,6 +134,7 @@ known test-libjs /^FAIL  C4IX takes the lease \(at boot, or when it comes\)/ tes
 known test-libjs /^test-libjs: FAILURES$/ the sum of the above
 skip test-libjs /test-or1k: no sysroot/ Linux on OpenRISC needs its sysroot, from another repository (jorconsole): OR1K_SYSROOT=it to run it
 test-libjs-ladder    full
+test-desktop-appwin  full   app windows: appdemo on the 32-bit desktop in node (plan-native-windows N2), some minutes
 test-libjs-switch    quick  the page's switch (net.js, hvnet.js): node alone, seconds
 test-libjs-or1k-nat  full   needs=here  Linux on OpenRISC on the page's nat under node (or1k.js on the switch): its sysroot is ~/git/c4-or1k-sysroot, outside the tree
 test-c4pc-or1k       full   needs=kvm,here  Linux on OpenRISC in c4pc.elf's hidden --or1k, in QEMU (plan-or1k-c4pc.md B1-B7): its kernel is make or1k-kernel's (src/c4pc/or1k/kernel), its gcc make or1k-gcc's (src/c4pc/or1k/gcc), the files ~/git/c4-or1k-sysroot
@@ -214,6 +215,8 @@ test-c4ix-sigign     in     of=test-c4pc
 test-c4ix-zombie     in     of=test-c4pc
 test-c4ix-cmdsub     in     of=test-c4pc
 test-c4ix-lent       in     of=test-c4pc
+test-c4ix-blit32     in     of=test-c4pc
+test-c4ix-appwin     in     of=test-c4pc
 test-c4ix-shebang    in     of=test-c4pc
 test-c4ix-shexec     in     of=test-c4pc
 test-c4pc-version    in     of=test-c4pc

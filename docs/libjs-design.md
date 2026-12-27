@@ -332,7 +332,14 @@ commands to the host.
 - **Commands** (colours are `0x00RRGGBB`): 1 CLEAR, 2 RECT, 3 RECTO, 4 LINE,
   5 CIRCLE, 6 TEXT, 7 PIXEL, 8 PRESENT, 9 SIZE, 10 IMGDEF, 11 IMG, 12 CLIP,
   13 NOCLIP, 14 TEXT2, 15 CURSOR (`GUI_PTR_*`, the pointer's shape),
-  16 BLIT8 (an 8-bit image and its palette, drawn scaled; `gui_blit8`).
+  16 BLIT8 (an 8-bit image and its palette, drawn scaled; `gui_blit8`),
+  18 BLIT32 (32-bit pixels, `0x00RRGGBB` in 4 bytes whatever the word, drawn
+  as they are or scaled; `gui_blit32`; CAPS bit7, 128). BLIT8 and BLIT32
+  read the pixels from the guest's memory when the bell rings, a page at a
+  time through the ring's space as the device reads everything, and only
+  then: a part of a picture (a window's damaged rectangle) is its own src,
+  w and h with the picture's pitch. BLIT32's src and pitch are whole pixels,
+  or it is refused (plan-native-windows N1).
 - **Events**: 1 MOVE, 2 DOWN, 3 UP, 4 KEYDOWN, 5 KEYUP, 6 RESIZE, 7 FOCUS,
   8 WHEEL, 9 REL.
 - **The mouse locked to the display.** The pointer shape `GUI_PTR_LOCK`

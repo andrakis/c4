@@ -108,6 +108,17 @@ static void ring(void) {
     m->w[h + 3 + n] = upto(12) ? (word)l : num();
     m->w[h + 3 + n + 1] = upto(20);
     for (u32 j = 2; j < l; j++) m->w[h + 3 + n + j] = num();
+    /* now and then a BLIT32 that is nearly right: a small picture somewhere
+     * in the arena, half off the display, scaled or not (plan-native-windows) */
+    if (!upto(6) && l >= 10) {
+      word *f = &m->w[h + 3 + n];
+      i32 w = 1 + (i32)upto(80), hh = 1 + (i32)upto(80);
+      f[0] = 10; f[1] = 18;
+      f[2] = (word)((i32)upto(400) - 60); f[3] = (word)((i32)upto(260) - 40); f[4] = (word)w; f[5] = (word)hh;
+      f[6] = (word)(upto(8) ? addr() & ~3u : num()); f[7] = (word)(w * 4 + (i32)upto(4) * 4 - (upto(16) ? 0 : 4));
+      f[8] = (word)(upto(3) ? 0 : (i32)upto(300)); f[9] = (word)(upto(3) ? 0 : (i32)upto(300));
+      l = 10;
+    }
     n += l;
   }
   m->w[h + 1] = upto(6) ? (word)n : num();

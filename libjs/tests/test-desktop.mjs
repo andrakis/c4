@@ -574,21 +574,21 @@ type('c4cc -o /tmp/bounce.c4r /usr/include/window.h /usr/include/window.c /usr/s
 check(until(() => has(/c4cc: wrote \d+ bytes to ramfs:\/tmp\/bounce.c4r/), 3000), 'c4cc compiles bounce.c inside C4IX', screen());
 type('/tmp/bounce.c4r\n');
 check(until(() => has(/Bounce - compiled inside C4IX/) && has('Click me') && has('Button clicks:'), 1500),
-  'the program makes its Terminal its window, titled and drawn', screen());
+  'the program opens its window (its own, beside the Terminal; WIN_CANVAS=1 the Terminal), titled and drawn', screen());
 const sameRow = (label, value) => { const l = find(label)[0]; return !!l && frame.some(t => t.s === value && Math.abs(t.y - l.y) < 3 && t.x > l.x); };
 clickText('Click me');
 check(until(() => sameRow('Button clicks:', '1'), 400), 'clicking its button counts', screen());
 key('x');
 check(until(() => sameRow('Last key:', 'x'), 400), 'a key typed in the window reaches it');
 key('q');
-check(until(() => has(/bounce: \d+ frames, 1 clicks/) && !has('Click me'), 800), 'q ends it and the window is a terminal again', screen());
+check(until(() => has(/bounce: \d+ frames, 1 clicks/) && !has('Click me'), 800), 'q ends it, and its window goes', screen());
 check(has(/^Terminal - task \d+/), 'with its own title back');
 
 // ---- the mouse locked to a window (window.h's win_lock), as a game in one steers --------------
 type('c4cc -o /tmp/mouselock.c4r /usr/include/window.h /usr/include/window.c /usr/src/c4ix/examples/mouselock.c\n');
 check(until(() => has(/c4cc: wrote \d+ bytes to ramfs:\/tmp\/mouselock\.c4r/), 3000), 'c4cc compiles mouselock.c inside C4IX', screen());
 type('/tmp/mouselock.c4r\n');
-check(until(() => has('Mouse lock') && has('Locked moves:'), 1500), 'it makes its Terminal its window', screen());
+check(until(() => has('Mouse lock') && has('Locked moves:'), 1500), 'it opens its window', screen());
 {
   const l = find('Locked moves:')[0];
   const cx = l.x + 300, cy = l.y + 150;                         // a place on its canvas

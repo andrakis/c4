@@ -1,5 +1,12 @@
 // window.h -- a window of your own, for a program run in the desktop.
-// docs/c4ix-desktop.md, part three.
+// docs/c4ix-desktop.md, part three, and part thirty-five.
+//
+// Where the desktop has app windows (wkapp.h), win_open() opens one: a
+// window of the program's own, beside the Terminal that ran it, which stays
+// a terminal; its frames (win_fb) are borrowed once and drawn from where
+// they lie, its events come as records on pipes of its own. WIN_CANVAS=1 in
+// the environment, or an older desktop, keeps what follows: the Terminal's
+// canvas, over escape sequences. The calls are the same either way.
 //
 // Run from a Terminal, a program that calls win_open() turns that
 // window into its canvas, WIN_W by WIN_H pixels: it draws with the calls

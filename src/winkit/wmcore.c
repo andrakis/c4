@@ -69,11 +69,13 @@ int wk_next(int i) {
     return w ? w->id : 0;
 }
 
-int wk_client_x(struct win *w) { return w->x + BORDER; }
+int wk_client_x(struct win *w) { return w->full ? w->x : w->x + BORDER; }
 static int menu_h(struct win *w) { return w->nmenus ? MENU_H : 0; }
-int wk_client_y(struct win *w) { return w->y + BORDER + TITLE_H + 1 + menu_h(w); }
-int wk_client_w(struct win *w) { return w->w - 2 * BORDER; }
-int wk_client_h(struct win *w) { return w->h - (wk_client_y(w) - w->y) - BORDER; }
+int wk_client_y(struct win *w) { return w->full ? w->y : w->y + BORDER + TITLE_H + 1 + menu_h(w); }
+int wk_client_w(struct win *w) { return w->full ? w->w : w->w - 2 * BORDER; }
+int wk_client_h(struct win *w) { return w->full ? w->h : w->h - (wk_client_y(w) - w->y) - BORDER; }
+// what a point on a window is: its look's answer, or all client on the whole screen
+static int hit_at(struct win *w, int x, int y) { return w->full ? HT_CLIENT : wk_look()->hit(w, x, y); }
 
 void wk_size(int i, int *cw, int *ch) {
     struct win *w;
@@ -176,6 +178,8 @@ void wk_menu(int i, struct wk_menu *m, int n) {
 }
 
 static int drop_h(char **items);
+// an item with a shortcut after a tab
+static int ui_has_tab(char *s) { while (*s) { if (*s == 9) return 1; ++s; } return 0; }
 static int drop_w(char **items);
 
 // A pop-up menu at (x, y) in window I's client area, kept on the screen:
@@ -200,6 +204,19 @@ void wk_place(int i, int x, int y, int ww, int hh) {
     struct win *w;
     if (!(w = win_get(i))) return;
     w->x = x; w->y = y; w->w = ww; w->h = hh;
+    wk_full = 1;
+}
+
+// On the whole screen, over the taskbar, with no frame, title or menu bar
+// (an app window's WA_FULL, a game's): back where it was on 0.
+void wk_fullscreen(int i, int on) {
+    struct win *w;
+    if (!(w = win_get(i)) || w->dialog || (on != 0) == (w->full != 0)) return;
+    if (on) {
+        w->fx = w->x; w->fy = w->y; w->fw = w->w; w->fh = w->h;
+        w->x = 0; w->y = 0; w->w = wk.sw; w->h = wk.sh; w->full = 1;
+        wk_raise(i);
+    } else { w->x = w->fx; w->y = w->fy; w->w = w->fw; w->h = w->fh; w->full = 0; }
     wk_full = 1;
 }
 
@@ -387,8 +404,9 @@ static int drop_w(char **items) {
     k = 0;
     while (items[k]) {
         n = ui_len(items[k]);
-        if (items[k][0] == WK_CHECKED) --n;
-        if (n * 6 + 34 > w) w = n * 6 + 34;
+        if (items[k][0] == WK_GREY) --n;
+        if (items[k][0] == WK_CHECKED || (items[k][0] == WK_GREY && items[k][1] == WK_CHECKED)) --n;
+        if (n * 6 + 34 + (ui_has_tab(items[k]) ? 24 : 0) > w) w = n * 6 + 34 + (ui_has_tab(items[k]) ? 24 : 0);
         ++k;
     }
     return w > wk.sw ? wk.sw : w;
@@ -452,7 +470,7 @@ static void draw_dropdown() {
     struct win *w;
     char **items;
     char *s;
-    int n, x, y, k, iy, mh, dw, cols, cx;
+    int n, x, y, k, iy, mh, dw, cols, cx, grey, ink, t;
     if (!(w = win_get(menu_win))) return;
     items = drop_items(w);
     n = count_items(items);
@@ -466,10 +484,17 @@ static void draw_dropdown() {
         cx = x + drop_lay(items, y, k, &iy, &cols, &mh) * dw;
         if (items[k][0] == '-') { gui_rect(cx + 3, iy + 3, dw - 6, 1, C_SHADOW); gui_rect(cx + 3, iy + 4, dw - 6, 1, C_LIGHT); }
         else {
-            if (k == menu_hot) gui_rect(cx + 3, iy, dw - 6, 20, C_SEL);
             s = items[k];
-            if (s[0] == WK_CHECKED) { check_mark(cx + 7, iy + 5, k == menu_hot ? C_WHITE : C_DARK); ++s; }
-            d_text(cx + 20, iy + 4, k == menu_hot ? C_WHITE : C_DARK, F_SANS, s);
+            grey = s[0] == WK_GREY;
+            if (grey) ++s;
+            ink = grey ? C_SHADOW : k == menu_hot ? C_WHITE : C_DARK;
+            if (k == menu_hot && !grey) gui_rect(cx + 3, iy, dw - 6, 20, C_SEL);
+            if (s[0] == WK_CHECKED) { check_mark(cx + 7, iy + 5, ink); ++s; }
+            // a shortcut after a tab: at the right
+            t = 0;
+            while (s[t] && s[t] != 9) ++t;
+            d_textn(cx + 20, iy + 4, ink, 11, F_SANS, 0, s, t);
+            if (s[t] == 9) d_text(cx + dw - 10 - ui_len(s + t + 1) * 6, iy + 4, ink, F_SANS, s + t + 1);
         }
         ++k;
     }
@@ -488,13 +513,14 @@ static int dropdown_hit(int px, int py) {
     k = 0;
     while (k < n) {
         cx = x + drop_lay(items, y, k, &iy, &cols, &mh) * dw;
-        if (items[k][0] != '-' && px >= cx && px < cx + dw && py >= iy && py < iy + 20) return k;
+        if (items[k][0] != '-' && items[k][0] != WK_GREY && px >= cx && px < cx + dw && py >= iy && py < iy + 20) return k;
         ++k;
     }
     return 0 - 1;
 }
 
 static void toggle_max(struct win *w) {
+    if (w->full) return;
     if (!w->max) {
         w->rx = w->x; w->ry = w->y; w->rw = w->w; w->rh = w->h;
         w->x = wk.ax; w->y = wk.ay; w->w = wk.aw; w->h = wk.ah; w->max = 1;
@@ -534,15 +560,21 @@ static void draw_window(struct win *w, int focused) {
     struct wk_look *l;
     int cx, cy, cw, ch;
     l = wk_look();
-    l->frame(w, focused);
-    if (w->nmenus) l->menubar(w, focused, menu_win == w->id ? menu_idx : 0 - 1, menu_hot);
+    if (!w->full) l->frame(w, focused);
+    if (w->nmenus && !w->full) l->menubar(w, focused, menu_win == w->id ? menu_idx : 0 - 1, menu_hot);
     cx = wk_client_x(w); cy = wk_client_y(w); cw = wk_client_w(w); ch = wk_client_h(w);
     wk_client_clip(cx, cy, cw, ch);
     wk_origin(cx, cy);
     if (w->cls->draw) w->cls->draw(w->id, cw, ch, focused);
     wk_origin(0, 0);
     wk_noclip();
-    if (l->grip) l->grip(w);
+    if (l->grip && !w->full) l->grip(w);
+}
+
+int wk_fullscreen_top() {
+    struct win *f;
+    f = focus();
+    return f && f->full && !f->min ? f->id : 0;
 }
 
 // The windows that reach into the damage, back to front, from w up
@@ -664,7 +696,8 @@ static void relayout(int sw, int sh) {
     if (shell && shell->resized) shell->resized();
     w = first;
     while (w) {
-        if (w->used && w->max) { w->x = wk.ax; w->y = wk.ay; w->w = wk.aw; w->h = wk.ah; }
+        if (w->used && w->full) { w->x = 0; w->y = 0; w->w = wk.sw; w->h = wk.sh; }
+        else if (w->used && w->max) { w->x = wk.ax; w->y = wk.ay; w->w = wk.aw; w->h = wk.ah; }
         else if (w->used) {
             if (w->x + w->w > wk.ax + wk.aw) w->x = wk.ax + wk.aw - w->w;
             if (w->y + w->h > wk.ay + wk.ah) w->y = wk.ay + wk.ah - w->h;
@@ -745,7 +778,7 @@ static void mouse_down(int x, int y, int button) {
         if (!w->min && ui_hit(x, y, w->x, w->y, w->w, w->h)) {
             if (wk_modal() && wk_modal() != i) return;
             wk_raise(i);
-            ht = wk_look()->hit(w, x, y);
+            ht = hit_at(w, x, y);
             t = wk_now();
             if (ht == HT_CLOSE) { wk_ask_close(i); return; }
             if (ht == HT_MAX) { toggle_max(w); return; }
@@ -820,7 +853,7 @@ static int shape_at(int x, int y) {
     w = ztop;
     while (w) {
         if (!w->min && ui_hit(x, y, w->x, w->y, w->w, w->h)) {
-            ht = wk_look()->hit(w, x, y);
+            ht = hit_at(w, x, y);
             if (ht >= HT_SIZE) return PTR_RESIZE;
             if (ht != HT_CLIENT) return PTR_ARROW;
             cx = x - wk_client_x(w); cy = y - wk_client_y(w);

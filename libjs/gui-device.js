@@ -80,7 +80,7 @@ export const GUI = {
   FB: 0x430, FBPITCH: 0x434, FBFLIP: 0x438, FBMODE: 0x43c, CLOCK: 0x440,
   SCREEN: 0x444, SCRDROP: 0x448, SWITCH: 0x44c, MODE: 0x450, MODEIX: 0x454, MODEWH: 0x458,
 };
-export const CAPS_SCREENS = 16, CAPS_MODES = 32;
+export const CAPS_SCREENS = 16, CAPS_MODES = 32, CAPS_BLIT32 = 128;
 const NSCREENS = 4, KEY_TAB = 9, MOD_ALT = 4;
 // what a screen is: SCREEN puts these away and brings them back
 const SCREEN_STATE = ['w', 'h', 'ringLen', 'ringBase', 'ringSpace', 'mbox', 'evmask', 'irqOn', 'irqCount',
@@ -96,6 +96,9 @@ export const CMD = {
   BLIT8: 16,            // [x, y, w, h, src, pitch, pal, dw, dh]: w x h bytes at src (pitch a
                         // row) through the 256 words 0x00RRGGBB at pal, drawn scaled to dw x dh.
                         // The host reads both when the bell rings and sends RGB in its place
+  BLIT32: 18,           // [x, y, w, h, src, pitch, dw, dh]: w x h pixels 0x00RRGGBB at src, 4 bytes
+                        // each in either word (pitch a row, both whole pixels), drawn scaled to
+                        // dw x dh (0: as they are); RGB in its place, as BLIT8 (CAPS 128)
   FB: 100,              // host-made: [w, h, ...pixels], from FBFLIP
   FBREF: 101,           // host-made, shared path: [w, h]; the pixels are in the triple buffer (shared.js)
   RGB: 102,             // host-made, from BLIT8: [x, y, w, h, dw, dh, ...w*h pixels 0x00RRGGBB];
@@ -156,7 +159,7 @@ export class GuiDevice {
 
   read32(addr) {
     switch (addr) {
-      case GUI.CAPS: return 1 | 2 | 4 | 8 | CAPS_SCREENS | (this.capsGuest ? 64 : 0);
+      case GUI.CAPS: return 1 | 2 | 4 | 8 | CAPS_SCREENS | CAPS_BLIT32 | (this.capsGuest ? 64 : 0);
       case GUI.FB: return this.fbBase;
       case GUI.FBPITCH: return this.fbPitch;
       case GUI.FBMODE: return this.fbMode;
@@ -291,7 +294,7 @@ export class GuiDevice {
     catch { this.mbox.layout(); return; }          // a corrupt ring: start it over
     let presented = false;
     for (const f of frames) {
-      if (f.type === CMD.BLIT8) { this.blit8Checked(f.payload); continue; }
+      if (f.type === CMD.BLIT8 || f.type === CMD.BLIT32) { this.blit8Checked(f.payload, f.type); continue; }
       if (f.type === CMD.CLIP) { const [x, y, w, h] = f.payload; this.unclipped = x <= 0 && y <= 0 && x + w >= this.w && y + h >= this.h; }
       else if (f.type === CMD.NOCLIP) this.unclipped = true;
       else if (f.type === CMD.CURSOR) this.cursor = f.payload[0] | 0;
@@ -408,14 +411,14 @@ export class GuiDevice {
   // A BLIT8 the bell's store brought in is checked as that task's
   // (arena.dma, its fault); one the host drains on its own, against the
   // space that attached the ring, and dropped if that refuses it
-  blit8Checked(p) {
+  blit8Checked(p, type = CMD.BLIT8) {
     const a = this.arena;
-    if (a.dmaCtx || !this.ringSpace) { this.blit8(p); return; }
+    if (a.dmaCtx || !this.ringSpace) { this.blitOf(p, type); return; }
     if (!this.ringDma) this.ringDma = new DmaSpace(a);
     this.ringDma.ptbr = this.ringSpace;
     this.ringDma.udir = a.udir;
     a.dmaCtx = this.ringDma;
-    try { this.blit8(p); }
+    try { this.blitOf(p, type); }
     catch (e) { if (e !== FAULT) throw e; this.lostCommands++; }
     finally { a.dmaCtx = null; }
   }
@@ -428,6 +431,60 @@ export class GuiDevice {
   // fault, as before. The pixels are looked up where they lie in memory,
   // not copied out first; with no MMU and no window in the way a row is
   // one run.
+  blitOf(p, type) { if (type === CMD.BLIT32) this.blit32(p); else this.blit8(p); }
+
+  // BLIT32: w x h pixels of 0x00RRGGBB at src, 4 bytes each whatever the
+  // program's word (plan-native-windows: a 32-bit program's surface on a
+  // 64-bit desktop needs no flag), read where they lie as blit8 reads its
+  // bytes -- a page at a time through a space, a swapped page from the
+  // host's copy -- and queued as RGB, which needs no palette. src and pitch
+  // are whole pixels, so no page boundary splits one.
+  blit32(p) {
+    const [x, y, w, h, src, pitch, dw, dh] = p;
+    const a = this.arena;
+    if (w <= 0 || h <= 0 || w > 4096 || h > 4096 || pitch < w * 4 || (src & 3) || (pitch & 3)) return;
+    const n = w * h;
+    if (this.queued + this.queue.length + 8 + n > QUEUE_LIMIT) { this.lostCommands++; return; }
+    const c = new Int32Array(8 + n);
+    c[0] = 8 + n; c[1] = CMD.RGB; c[2] = x; c[3] = y; c[4] = w; c[5] = h; c[6] = dw;
+    c[7] = this.abgr ? (dh > 0 ? Math.min(dh, 0xffff) : 0) | RGB_ABGR : dh;
+    const u8 = a.u8, size = a.size, abgr = this.abgr;
+    for (let j = 0, k = 8; j < h; j++) {
+      let va = (src + j * pitch) >>> 0, left = w * 4;
+      const flat = !a.dmaCtx && !(a.uwin && va >= a.uwin);
+      while (left > 0) {
+        const r = flat ? left : Math.min(left, 4096 - (va & 4095));
+        let buf = u8, at = flat ? va : a.dma(va, r, false, false);
+        if (at < 0 || at + r > size) {
+          if (flat) return;                  // past the end of memory
+          const s = a.dmaSwapped(va);        // put out to swap: the host's copy
+          if (!s) return;
+          if (s.page) { buf = s.page; at = va & 4095; }
+          else { for (let e = k + (r >> 2); k < e;) c[k++] = abgr ? 0xff000000 | 0 : 0; left -= r; va = (va + r) >>> 0; continue; }
+        }
+        if (!((buf.byteOffset + at) & 3)) {
+          const v32 = new Int32Array(buf.buffer, buf.byteOffset + at, r >> 2);
+          if (abgr) for (let i = 0; i < v32.length; i++) {
+            const v = v32[i];
+            c[k++] = 0xff000000 | ((v & 0xff) << 16) | (v & 0xff00) | ((v >> 16) & 0xff);
+          }
+          else for (let i = 0; i < v32.length; i++) c[k++] = v32[i] & 0xffffff;
+        } else {
+          for (const e = at + r; at < e; at += 4) {
+            const v = buf[at] | (buf[at + 1] << 8) | (buf[at + 2] << 16);
+            c[k++] = abgr ? 0xff000000 | ((v & 0xff) << 16) | (v & 0xff00) | ((v >> 16) & 0xff) : v;
+          }
+        }
+        left -= r; va = (va + r) >>> 0;
+      }
+    }
+    if (this.dropCovered && this.unclipped && x <= 0 && y <= 0 &&
+        x + (dw > 0 ? dw : w) >= this.w && y + (dh > 0 ? dh : h) >= this.h) this.dropQueued();
+    this.seal();
+    this.chunks.push(c); this.queued += c.length;
+    this.commands++;
+  }
+
   blit8(p) {
     const [x, y, w, h, src, pitch, pal, dw, dh] = p;
     const a = this.arena;

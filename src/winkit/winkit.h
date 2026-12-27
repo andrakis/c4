@@ -153,7 +153,10 @@ struct wk_class {
 struct wk_menu { char *title; char **items; };
 // an item whose first byte is WK_CHECKED is drawn with a check mark beside
 // it, and without that byte ("-" is a separator)
-enum { WK_CHECKED = 1 };
+enum { WK_CHECKED = 1,
+       WK_GREY = 2 };                 // ... and one whose first byte is WK_GREY (before any WK_CHECKED)
+                                      // is drawn greyed and cannot be chosen. A tab in an item
+                                      // puts what follows it (its shortcut) at the drop-down's right
 enum { WK_CMD_STEP = 256, WK_POPUP = 200 };
 #define WK_CMD(m, i) ((m) * WK_CMD_STEP + (i))
 
@@ -187,6 +190,8 @@ void  wk_raise(int w);
 int   wk_focus();                     // the window with the keyboard, or 0
 void  wk_size(int w, int *cw, int *ch);                     // its client area now
 void  wk_place(int w, int x, int y, int ww, int hh);        // the whole window's rectangle
+void  wk_fullscreen(int w, int on);   // the window over the whole screen, with no chrome (on 0: as it was)
+int   wk_fullscreen_top();            // the focused window, if it is on the whole screen; else 0
 int   wk_find(struct wk_class *c);    // the first window of the class, or 0
 int   wk_next(int w);                 // the windows in the order they opened: 0 starts, 0 ends
 struct wk_class *wk_class_of(int w);
@@ -231,6 +236,8 @@ void d_image(int id, int x, int y);
 void d_guest(int id, int x, int y, int w, int h);   // a hypervisor machine's screen (gui_guest)
 // w x h 8-bit pixels at src through 256 colours at pal, scaled to dw x dh
 void d_blit8(int x, int y, int w, int h, char *src, int pitch, int *pal, int dw, int dh);
+// w x h 32-bit pixels (0x00RRGGBB, 4 bytes each) at src, scaled to dw x dh (0: as they are)
+void d_blit32(int x, int y, int w, int h, char *src, int pitch, int dw, int dh);
 int  d_damage_within(int x, int y, int w, int h);   // 1 if all that is being redrawn is inside
 int  ui_mix(int a, int b, int t, int n);   // a colour T/N of the way from A to B
 

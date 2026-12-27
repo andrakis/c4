@@ -1,0 +1,10 @@
+// <new> for MySQL 5.1's units (mysql-units.sh, plan-c4cxx X0): placement new
+// only, which is all MySQL takes from it. g++ -m32 reads it with -nostdinc++
+// (the hosts have no 32-bit libstdc++ headers); c4cxx has no C++ library yet.
+// MySQL's own mysys/my_new.cc defines the replaceable operator new and delete.
+#ifndef C4_R0_NEW
+#define C4_R0_NEW
+#include <stddef.h>
+inline void *operator new (size_t, void *p) throw () { return p; }
+inline void *operator new[] (size_t, void *p) throw () { return p; }
+#endif

@@ -54,6 +54,7 @@
 
 #include "desktop.h"
 #include "hvcall.h"
+#include "logclean.h"               // the Log tab: a console's bytes as text to read
 #include "wkgui.h"                 // GUI_CAPS, GUI_EV_*: the view of a machine
 // cpustat.c's code is taskmgr.c's (or the shared library's): its declarations alone here
 #ifdef C4IX_SHARED
@@ -1231,6 +1232,8 @@ static void log_fetch(struct machines *t) {
     int w;
     logbuf[0] = 0;
     if ((w = log_which(t, t->sel)) < 0 || hv(C_LOG, (int)logbuf, LOGW + 1, w, 0) < 0) logbuf[0] = 0;
+    logbuf[LOGW] = 0;
+    logclean(logbuf);                  // its control codes, a program's own screen, UTF-8 (logclean.h)
 }
 // /vm/NAME/start.log, its last 400 bytes from a line's start, into start_log
 static void why(char *name) {

@@ -71,6 +71,7 @@
 #include <string.h>
 #include <strings.h>
 #include <signal.h>
+#include "../include/logclean.h"   // /api/log: a console's bytes as text to read, as Machines' Log shows it
 #include <grp.h>
 #include <errno.h>
 #include <unistd.h>
@@ -714,6 +715,7 @@ static void read_window(int sp, int id, char *what, int a, int b) {
     else if (!strcmp(what, "log") && a >= 0 && a <= 9) n = hv(C_LOG, (int)(long)r_text, b > 1 && b <= 32768 ? b + 1 : 8193, a, 0);
     if (n < 0) { job_answer(sp, id, 404, "nothing there\n", 14); return; }
     r_text[32768] = 0;
+    if (!strcmp(what, "log")) logclean(r_text);
     job_answer(sp, id, 0, r_text, strlen(r_text));
 }
 

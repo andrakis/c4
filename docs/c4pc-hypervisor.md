@@ -202,7 +202,10 @@ are the plan.
   Ctrl+Alt+Home is the PC's only while a guest is attached: with none, it
   is a key of VM 0's (Machines lets go of a machine's view with it).
   Ctrl+Alt+F1/F2 and the rest are the PC's keys as before.
-- **Sound (Q6)**: VM 0's alone for now (the guests have no card).
+- **Sound (Q6)**: a guest has a card of its own when VM 0 has one (since
+  2026-11-24), and the card under them plays the attached guest's mix
+  (or that of one whose view holds the keys), VM 0's while none is
+  (hv_snd_fill).
 - **Boot and settings (Q7)**: GRUB's "C4PC hypervisor" entries (on the
   ISO since 2026-12-22 a submenu: any PC, an x86-64 PC, and the 64-bit
   system's, each NAT or bridged; docs/c4ix-install.md, "The CD's menu") -- on the
@@ -438,7 +441,7 @@ guests have a kind, and a Linux one has no machine of its own.
 - One runs at a time ("one Linux on OpenRISC at a time for now": c4or1k's
   state is its files' globals), a paused one too. It has one CPU.
 
-`make test-c4pc-or1k` (`src/c4pc/test-c4pc-or1k.sh`, QEMU with KVM, about 10
+`make test-c4pc-or1k` (`src/c4pc/tests/test-c4pc-or1k.sh`, QEMU with KVM, about 10
 minutes) checks it: b1 alone with `--or1k`, b2 vm create/up/send/stop, b3
 idle and real time, b4 the network, b5 the framebuffer and keys, b6 the
 full set from the CD and from VM 0's disk, b7 /home kept, b8 vm pause and
@@ -928,6 +931,19 @@ a cap on each machine's; the switch and the way out.
   server's `/relay`; `vm forward` works as on the PC, from the relay's
   side. `vm net NAME bridge` (or `lan`) puts a machine on the relay with
   an address of its own, from its next start.
+- **Sound** (since 2026-12-27; hvhub.js hear): as on the PC, a guest has
+  a sound card of its own when VM 0 has one (the page's `?snd=0` takes
+  them all away), and one machine is heard: the attached guest, else one
+  whose view in Machines holds the keys, else VM 0 (hv.c hv_snd_fill).
+  Each machine's card plays into an AudioContext of its own, made when
+  it is first heard and suspended while another is; one not heard keeps
+  its OPL's registers, its volume and its MIDI set-up, so its music comes
+  back with its instruments, and its samples meanwhile are dropped, as
+  hv.c's mixes not heard are. Before then guests had no card (a game
+  ran silent: snd-demo said "no sound card"). Linux on OpenRISC has none.
+  `libjs/tests/test-hvsound.mjs` checks it under node: worker.js running
+  snd-demo as a guest of the page's hub, with the Web Audio API stubbed.
+  Under `cli.js --hv` guests still have no card.
 - **Linux on OpenRISC 1000** (`vm create NAME 64 0 linux-openrisc1000`): a
   guest of another machine's. It is jor1k's OpenRISC emulator running
   Linux 4.1 (`libjs/or1k.js`, `libjs/or1k/README.md`), not a c4m.
@@ -941,10 +957,11 @@ a cap on each machine's; the switch and the way out.
   - Its console, counters, screen and card fill its slot as other guests do,
     so `vm log`, `vm info`, Machines and attach work.
   - `vm stop` powers Linux off.
-  - Only libjs's hypervisor has it: on a PC, `vm create` refuses it.
+  - It is libjs's own emulator (libjs/or1k.js). On a PC the hypervisor runs
+    c4or1k, compiled into c4pc, instead ("Linux on OpenRISC 1000", above).
 - **Not in the browser (yet)**: CD images and VM 0's CD drive for guests,
-  swap images (taken, not used: libjs's swap is in memory), sound from
-  guests, a suspend kept on the disk.
+  swap images (taken, not used: libjs's swap is in memory),
+  and a suspend kept on the disk.
 - **Under node**: `node libjs/cli.js --hv --hv-disk DIR -d
   src/c4bb/images/disk --mmu src/c4bb/images/c4ix32.c4r` runs the same,
   the guests on threads, their consoles on stderr; `libjs/tests/test-hv.mjs`

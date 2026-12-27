@@ -403,8 +403,8 @@ void stdlib_bind (int *env, char *name, int type, int id);
 // (table:new), (table:get T KEY) -> the value or false, (table:set! T KEY
 // VALUE), (table:del! T KEY): a hashed table of string keys. c4lc's macros
 // are one (pp:macros): searched name by name in a list they were a third
-// of a compile of one of configure's checks (helios
-// ~/gate/plans/compiler-speed-investigation.md). A table is 256 buckets,
+// of a compile of one of configure's checks
+// (compiler-speed-investigation.md). A table is 256 buckets,
 // association lists of (KEY . VALUE), at the leaves of a tree of conses 8
 // deep, so the collector follows it as any list and only these functions
 // change it. A key is a string: table:get of anything else is false,

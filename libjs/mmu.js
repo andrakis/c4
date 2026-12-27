@@ -1187,7 +1187,7 @@ export class Mmu {
 
 // The identity loop. An identity map -- C4IX's, every page at its own
 // address -- makes every window's offset 0, and the adds that apply them
-// are 5% of a user-heavy run on helios (docs/c4ix-mmu.md 12). So the
+// are 5% of a user-heavy run on the build host (docs/c4ix-mmu.md 12). So the
 // dispatcher runs a copy of runUser without them: made here from
 // runUser's own text, so the two cannot drift apart, which hands over to
 // runUser for good (general) the first time a window is not identity. A

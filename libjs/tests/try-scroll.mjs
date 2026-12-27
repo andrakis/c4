@@ -4,7 +4,7 @@
 // event until the desktop is idle again, its frame drawn. And whether the
 // wheel reaches the first and the last line, wrapped or not.
 //
-//   ~/bin/c4-lock node libjs/tests/try-scroll.mjs [FILE] [STEPS]
+//   node libjs/tests/try-scroll.mjs [FILE] [STEPS]
 //
 // FILE is a long file on the disk (default the IDE's own source, edit.c).
 

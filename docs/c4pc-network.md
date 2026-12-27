@@ -185,7 +185,7 @@ for a bridged machine. See "libjs on a relay" below.
 
 - **N1 (this session): host-only ping and talk.** The NET window and the
   switch in c4pc (hypervisor guests and VM 0), net.c in C4IX, `ping`,
-  `ifconfig`, `nc`; a QEMU test (`src/c4pc/test-c4pc-net.sh`): VM 0 and two
+  `ifconfig`, `nc`; a QEMU test (`src/c4pc/tests/test-c4pc-net.sh`): VM 0 and two
   guests, ping each way, a datagram across, the counters. The ISO's steps
   below.
 - **N2: the card outside the hypervisor.** c4pc-host `--net udp:PORT:PEER`
@@ -232,7 +232,7 @@ for a bridged machine. See "libjs on a relay" below.
 ## N1: what was built (2026-11-26)
 
 Everything in N1 above works, in QEMU with KVM: `make test-c4pc-net`
-(`src/c4pc/test-c4pc-net.sh`) passes on 4 processors (the guests on their
+(`src/c4pc/tests/test-c4pc-net.sh`) passes on 4 processors (the guests on their
 own) and on 1 (everything on processor 0 in turn).
 
 | file | |
@@ -244,7 +244,7 @@ own) and on 1 (everything on processor 0 in turn).
 | `src/c4ix/net.c` (new) | the kernel's stack |
 | `src/c4ix/sys.c`, `vfs.c`, `sched.c`, `boot.c`, `c4ix.h` | syscalls 258-262, VN_SOCK, the poll each ms in the trap, `net_init` |
 | `src/c4ix/include/c4ix_net.h`, `user/ping.c`, `ifconfig.c`, `nc.c` (new) | userland |
-| `src/c4pc/test-c4pc-net.sh`, `qser.py` (new) | the test |
+| `src/c4pc/tests/test-c4pc-net.sh`, `qser.py` (new) | the test |
 
 **Measured** (QEMU KVM on helios, 4 processors): ping VM 0 to a guest 2 ms,
 guest to guest 1-2 ms, a guest to VM 0 1-4 ms, loopback under 1 ms (C4IX's
@@ -319,7 +319,7 @@ twice.
 | `src/c4ix/sys.c` | syscalls 263-266; write() on a socket (`sys_nap`: a ms, and the syscall again) |
 | `src/c4ix/vfs.c`, `sched.c`, `c4ix.h` | write and AVAIL on VN_SOCK; `sched_netgen`, sockets in SYS_EVWAIT; the trap's net_tick while TCP sockets are open |
 | `src/c4ix/include/c4ix_net.h`, `user/nc.c`, `user/netstat.c` (new) | `uconnect`, `ulisten`, `uaccept`, `ushutdown`, `unetsocks`; nc's TCP, `-e`, `-w`; netstat |
-| `src/c4pc/test-c4pc-net.sh` | TCP's checks |
+| `src/c4pc/tests/test-c4pc-net.sh` | TCP's checks |
 
 Not done in N3: an `httpd`; `select`/`poll` proper (SYS_EVWAIT does for
 now) -- both since, below; SO_REUSEADDR and friends (a listener's port may
@@ -395,7 +395,7 @@ MAC, its counts, a minute of bytes a second each way, and the sockets as
 machine's new lease shows at the next; with no card (the page without
 `?net`) it says loopback is all there is.
 
-`make test-c4pc-hostnet` (`src/c4pc/test-c4pc-hostnet.sh`, no QEMU): two
+`make test-c4pc-hostnet` (`src/c4pc/tests/test-c4pc-hostnet.sh`, no QEMU): two
 c4pc-hosts, then cli.js and a c4pc-host, a ping each way's replies, b's
 `/bin/` over HTTP, a line over TCP; round trips of 1 to 20 ms. `make
 test-c4pc-net` has httpd: b's lists, the 301 and the 404, `/bin/sh`
@@ -412,7 +412,7 @@ fetched by a; `libjs/tests/test-net.mjs` (in test-libjs) the card itself.
 | `src/c4pc/net.c`, `host.c`, `c4pc.h` | the uplink; c4pc-host's `--net`, `--net-id`, the real clock |
 | `src/c4pc/pc/hv.c`, `src/c4ix/user/desktop/machines.c` | INFO's net counts; the Network tab, Overview's net |
 | `libjs/net.js` (new), `bus.js`, `boot.js`, `c4m.js`, `ap.js`, `cli.js`, `worker.js`, `page.js`, `web/app.js` | the card; cli.js's `--net`, the page's `?net=N` |
-| `src/c4pc/test-c4pc-hostnet.sh` (new), `test-c4pc-net.sh` | the checks |
+| `src/c4pc/tests/test-c4pc-hostnet.sh` (new), `test-c4pc-net.sh` | the checks |
 
 ## hload, keep-alive, and what loading httpd found (2026-12-03)
 
@@ -626,7 +626,7 @@ address filter (the card's MAC and broadcast), CSR6.PR while a machine is
 bridged; the MAC from the serial ROM (a 93C46 or 93C66, byte 20 in
 Digital's format, else byte 0). Its watch, counts and card line are the
 e1000's (`card tulip rx R tx T ...`; "The card under load"). Its rings are
-tested against a card played on Linux (`src/c4pc/test-tulip.c`):
+tested against a card played on Linux (`src/c4pc/tests/test-tulip.c`):
 
 ```
 c4pc: net: tulip 1011:0009, 00:15:5d:01:02:03 (21140)
@@ -645,7 +645,7 @@ inside it: a 2 MB receive buffer the host writes frames into, frames sent
 from 2 KB slots by their pages, the MAC from RNDIS, the packet filter
 (promiscuous when bridged), the link from RNDIS's status. c4pc tries it
 third, after the e1000 and the tulip; NETINFO's card line is `card netvsc
-...`. Tested against a Hyper-V played on Linux (`src/c4pc/test-vmbus.c`,
+...`. Tested against a Hyper-V played on Linux (`src/c4pc/tests/test-vmbus.c`,
 `make test-vmbus`: the hypervisor's MSRs and hypercalls, VMBus's messages
 and rings, NVSP and RNDIS, from the same published documents); on Hyper-V
 itself by hand, on a Generation 1 machine with a "Network Adapter".
@@ -742,7 +742,7 @@ still holds; a connection's two rings and its block are 65 KB of the
 kernel's heap, made at a socket's first use and kept with its slot (64 of
 them: 4 MB at most).
 
-**The test**: `make test-c4pc-outside` (`src/c4pc/test-c4pc-outside.sh`),
+**The test**: `make test-c4pc-outside` (`src/c4pc/tests/test-c4pc-outside.sh`),
 QEMU with KVM and `-nic user`: the lease; VM 0 and a guest b ping the
 host, look up localhost through the router (and github.com, when the host
 can), copy a file from a server on the host (VM 0's crc32 against the
@@ -1244,9 +1244,9 @@ was just above the last, and the holes they left were 37.5 MB at most. A
 big file's old and new buffers are now at the free memory's two ends, and
 the file ends at its bottom (`vn_far`, `vn_trim`).
 
-`make test-c4pc-ftp` (`src/c4pc/test-c4pc-ftp.sh`) checks it: c4pc in
+`make test-c4pc-ftp` (`src/c4pc/tests/test-c4pc-ftp.sh`) checks it: c4pc in
 QEMU, VM 0 bridged onto QEMU's user network (`--control-bridge`), and
-`src/c4pc/ftpcheck.py` on the host, ftplib forwarding each data port the
+`src/c4pc/tests/ftpcheck.py` on the host, ftplib forwarding each data port the
 server names through QEMU's monitor: logins, PASV (its address the
 machine's), EPSV, PORT, LIST in `ls -l`'s form with the new folder and
 file and their sizes, NLST, MKD, STOR, RETR, SIZE, CWD, DELE, RNFR/RNTO,
@@ -1497,7 +1497,7 @@ a worse fault, which `make test-c4pc-longrtt` found:
 
 **Tested** (`make test-c4pc-longrtt`, about 10 minutes):
 - Two PCs in QEMU with KVM, A and B, their e1000s joined by
-  `src/c4pc/rttrelay.py`. Without root there is no netem, so the relay
+  `src/c4pc/tests/rttrelay.py`. Without root there is no netem, so the relay
   is a UDP wire between QEMU's socket netdevs. It holds each frame
   188 ms each way (`LONGRTT_MS`, 376 ms round trip). Each way it has a
   link of 2 MB/s (`LONGRTT_KBPS`, 16 Mbit/s) and a router's queue of

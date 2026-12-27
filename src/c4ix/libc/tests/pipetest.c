@@ -2,7 +2,7 @@
 // ahead of its reader waits for room, one with O_NONBLOCK is told EAGAIN,
 // one with no reader left EPIPE, and a write of PIPE_BUF bytes or fewer goes
 // in whole, never mixed with another writer's. Its output is compared with
-// pipetest.txt (src/c4pc/test-c4ix-pipe.sh), which is what it prints under
+// pipetest.txt (src/c4pc/tests/test-c4ix-pipe.sh), which is what it prints under
 // Linux (gcc -o pipetest pipetest.c; ./pipetest /tmp): every line says what
 // it checks.
 //

@@ -5,7 +5,7 @@
 // group that Ctrl-C and Ctrl-\ signal, the size and SIGWINCH, and the
 // hang-up, and a full terminal's EAGAIN; and isatty on what is not a pty
 // (the console, a file, pipes with a size and without). Its output is compared with ptytest.txt (libjs/tests/
-// test-libjs.sh, with the MMU and without; src/c4pc/test-c4pc.sh), and
+// test-libjs.sh, with the MMU and without; src/c4pc/tests/test-c4pc.sh), and
 // every line says what it checks. Children are this program again, by
 // vfork and execv, so it runs the same without the MMU:
 //

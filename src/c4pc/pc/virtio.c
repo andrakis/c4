@@ -1,5 +1,5 @@
 /* virtio.c -- QEMU/KVM's virtio disks as block devices (dev.c BLK_*), beside
- * ata.c's IDE and ahci.c's SATA ones (~/gate/plans/plan-fastdisk.md D8,
+ * ata.c's IDE and ahci.c's SATA ones (plan-fastdisk.md D8,
  * option I): -drive if=virtio, a virtio-blk-pci device. Under nested QEMU a
  * command costs one exit (the notify) where IDE's cost about sixteen and
  * AHCI's several.
@@ -34,7 +34,7 @@
  * Discard (VIRTIO_BLK_F_DISCARD) is not offered: it waits for blkdev's
  * discard hook (plan guest-trim). */
 #include "../c4pc.h"
-#include "../clib.h"     /* not <string.h>: helios's gcc fortifies memcpy (__memcpy_chk), which the bare libc has not */
+#include "../clib.h"     /* not <string.h>: a gcc that fortifies memcpy (__memcpy_chk), which the bare libc has not */
 
 static inline void outb(u32 p, u8 v) { __asm__ volatile("outb %0,%w1" : : "a"(v), "Nd"(p)); }
 static inline void outw(u32 p, u16 v) { __asm__ volatile("outw %0,%w1" : : "a"(v), "Nd"(p)); }

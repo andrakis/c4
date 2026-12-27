@@ -39,7 +39,7 @@
 // it both ways and compares them. A cached library keeps its exports' hash and
 // its data's patches (mod_keep), and an image's symbols are walked once
 // (mod_symwalk): a big program's load is a sixth of what it was
-// (~/gate/plans/plan-noreloc.md).
+// (plan-noreloc.md).
 //
 
 #include "c4ix.h"
@@ -1443,7 +1443,7 @@ struct task *task_spawn(char *path, int argc, int argv) {
     return task_spawn_priv(path, argc, argv, PRIV_USER);
 }
 
-// The debugger's (~/gate/plans/plan-debugger.md 3.2; libjs/dbg-client.mjs
+// The debugger's (plan-debugger.md 3.2; libjs/dbg-client.mjs
 // reads it): what it needs to find C4IX's tasks and images in memory,
 // which it reads with the machine stopped and without the kernel's help.
 // C4 keeps no types in an image, so the offsets are here, worked out by

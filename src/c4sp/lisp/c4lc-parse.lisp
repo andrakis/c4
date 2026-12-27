@@ -4640,7 +4640,7 @@ static int __c4fp_hw() {
 ;; unit that included them had softfp.c's 95 helpers spliced in, and the
 ;; long long ones at 32 bits: lexed, parsed and, under -O, walked by the
 ;; tree passes in every compile, though the generator compiles only the
-;; helpers a unit calls (helios ~/gate/plans/compiler-speed-investigation.md,
+;; helpers a unit calls (compiler-speed-investigation.md,
 ;; section 9). Now when only the headers say so -- no token of the unit's
 ;; own files (any not included with <...>) does -- this first pass leaves
 ;; them out, still

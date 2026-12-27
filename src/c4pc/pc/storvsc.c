@@ -1,5 +1,5 @@
 /* storvsc.c -- Hyper-V's synthetic SCSI controller (plan-hvweb W10.4,
- * ~/gate/plans/plan-hvweb-w10.md): the disks and DVD drive of a Generation
+ * plan-hvweb-w10.md): the disks and DVD drive of a Generation
  * 2 VM, which has no IDE. Its VMBus channel (vmbus.c), and the vstor
  * protocol in the channel's packets: initialized (its version, the newest
  * the host takes, and its properties), then SCSI commands in SRBs, the

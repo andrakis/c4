@@ -104,6 +104,14 @@ async function fetchIndex(dir) {
 // to a synth outside the browser (this.out: Microsoft GS Wavetable Synth
 // on Windows, as DOSBox uses there), sent with the time each message is
 // due, whether or not the AudioContext runs.
+//
+// Heard (hear): on the hypervisor's page every machine has a card of its
+// own when VM 0 has one, and one machine is heard at a time, as on a PC
+// (hv.c hv_snd_fill; hvhub.js says which). One not heard has its
+// AudioContext suspended, or none made yet, and is kept as one that cannot
+// play yet: its OPL's registers, its master and its MIDI set-up, so its
+// music comes in with its instruments when it is heard again; its samples
+// meanwhile are dropped, as hv.c makes the mixes not heard into nothing.
 const MIDI_KEEP = 2048;                   // set-up messages kept while nothing plays
 const isNote = m => (m[0] & 0xf0) === 0x80 || (m[0] & 0xf0) === 0x90 || (m[0] & 0xf0) === 0xa0;
 class SoundOut {
@@ -120,13 +128,25 @@ class SoundOut {
     this.midiKept = [];
     this.outMaster = 255;                 // the card's MASTER, as Web MIDI hears it (channel volumes)
     this.outVol = new Array(16).fill(100);
+    this.heard = true;                    // (hear)
+  }
+
+  // heard or not (above); the machine's sound goes on being made either way
+  hear(on) {
+    on = !!on;
+    if (on === this.heard) return;
+    this.heard = on;
+    if (!on) this.quiet();
+    // (made now, so its mixer is there for the machine's next batch)
+    if (!this.ctx) { if (on) this.start(); return; }
+    (on ? this.ctx.resume() : this.ctx.suspend()).catch(() => {});
   }
 
   start() {
-    if (this.ctx || this.failed) return;
+    if (this.ctx || this.failed || !this.heard) return;
     try { this.ctx = new AudioContext({ latencyHint: 'interactive' }); }
     catch { this.failed = true; return; }
-    const resume = () => { if (this.ctx.state !== 'running') this.ctx.resume().catch(() => {}); };
+    const resume = () => { if (this.heard && this.ctx.state !== 'running') this.ctx.resume().catch(() => {}); };
     for (const ev of ['keydown', 'pointerdown']) addEventListener(ev, resume, { capture: true });
     if (!this.ctx.audioWorklet) { this.here(); return; }
     const wl = this.ctx.audioWorklet;
@@ -212,9 +232,9 @@ class SoundOut {
   }
 
   play(events, now) {
-    if (this.out) events = this.toOut(events, now);
+    if (this.out && this.heard) events = this.toOut(events, now);
     this.start();
-    if (!this.send || this.ctx.state !== 'running') {
+    if (!this.send || !this.heard || this.ctx.state !== 'running') {
       for (const e of events) {
         if (e[0] === 1) this.shadow.set(e[2], e[3]);
         else if (e[0] === 6) { this.shadow.clear(); this.midiKept = []; }
@@ -518,7 +538,11 @@ export class C4M {
     if (this.display) { this.display.discard(); this.display.clear(); }
     return new Promise(res => { this.filesReset = res; this.worker.postMessage({ type: 'reset-files' }); });
   }
-  terminate() { this.worker.terminate(); }
+  // (and its AudioContext closed: a hypervisor's guest is made again at each start)
+  terminate() {
+    this.worker.terminate();
+    if (this.sound) { this.sound.quiet(); if (this.sound.ctx) this.sound.ctx.close().catch(() => {}); }
+  }
 
   // ---- memory ------------------------------------------------------
   async peek(addr, len) { return (await this.request({ type: 'peek', addr, len })).bytes; }

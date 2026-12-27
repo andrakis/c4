@@ -1,6 +1,6 @@
 // dbg.js - the debugger's server side in libjs: breakpoints, watchpoints,
 // catches, stepping, registers and memory, for a machine and its CPUs
-// (~/gate/plans/plan-debugger.md; src/c4pc/dbg.c is its copy in C).
+// (plan-debugger.md; src/c4pc/dbg.c is its copy in C).
 //
 // It knows no source: which file and line an address is, frames by name,
 // C4IX's tasks, are the client's (dbg-client.mjs), which asks through the

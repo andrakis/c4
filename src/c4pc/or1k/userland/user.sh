@@ -1,11 +1,11 @@
 #!/bin/bash
 # user.sh DL GCCOUT SYSROOT OUT -- the rebuilt guests' programs into OUT/root (make or1k-user)
 #
-# Like gcc.sh: DL (on helios ~/git/or1k-dl) has the archives (userland/), and
+# Like gcc.sh: DL (OR1K_DL, outside the tree) has the archives (userland/), and
 # DL/build a cache shared by every worktree, keyed by this folder's build.sh and
 # SHA256SUMS and the gcc build they use (GCCOUT/cache.txt, make or1k-gcc's: its
 # xgcc.tar.gz). A recipe not in the cache builds once (about 10 minutes; under
-# $HOME, never /tmp: on penguin, through c4-lock).
+# $HOME, never /tmp: on a build host with the room).
 set -u
 K=$(cd "$(dirname "$0")" && pwd)
 [ $# = 4 ] || { sed -n '2,/^set -u/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 2; }

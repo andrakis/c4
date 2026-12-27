@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// c4dbg.mjs - the debugger's command line (~/gate/plans/plan-debugger.md
+// c4dbg.mjs - the debugger's command line (plan-debugger.md
 // D1): gdb's commands, for a machine that libjs (cli.js --debug) or c4pc
 // (c4pc-host --debug PORT, c4pc.elf --debug com2) runs.
 //

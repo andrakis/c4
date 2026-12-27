@@ -1,4 +1,4 @@
-// dbg-c4ix.mjs - the debugger's knowledge of C4IX (~/gate/plans/plan-
+// dbg-c4ix.mjs - the debugger's knowledge of C4IX (plan-
 // debugger.md section 3): its tasks, which program is at a user address,
 // and memory through a task's page table. All of it read from memory with
 // the machine stopped, through the kernel's descriptor c4ix_dbg

@@ -167,11 +167,17 @@ through [`guest/gui.h`](../libjs/guest/gui.h), and a sound card. C4IX's
 windowed desktop runs on that display. It reuses c4bb's memory, devices and
 loader.
 
-It has C4IX's MMU (`--mmu`; on by default on the page), several CPUs taking
-turns or each on a thread of its own (`--cpus N`, `--parallel`), the network
-card and a switch, and the hypervisor (`?system=hv` on the page, `cli.js --hv`:
-VM 0 and its guests, each guest on a Worker of its own). It is the oracle
-c4pc is held to, byte for byte.
+It has C4IX's MMU (`--mmu`; on by default on the page), and several CPUs
+taking turns or each on a thread of its own (`--cpus N`, `--parallel`). It
+is the oracle c4pc is held to, byte for byte.
+
+It runs the C4 Hypervisor as c4pc does: the page's **C4PC hypervisor**
+system (`?system=hv`) or `cli.js --hv`. VM 0 is the control C4IX, with `vm`,
+`vmd` and Machines, and each guest is a machine on a thread of its own. The
+PC's disk is the browser's storage. Its network is c4pc's: the same card,
+learning switch, networks and router (NAT, DNS, forwards, `vm network`),
+with a relay as the way out, a WebSocket to a websockproxy (`?relay=URL`,
+`cli.js --net relay:URL`). The page's own C4IX has a card on the relay too.
 
 **Run:** `make c4bb-images serve-libjs`, then open http://localhost:8472/libjs/web/.
 
@@ -205,7 +211,9 @@ Hyper-V network card, the framebuffer and mouse, and a Sound Blaster 16,
 HD Audio or AudioPCI. With `--hv` it is a hypervisor: VM 0 is a control
 C4IX, and it runs guests (C4IX, C4KE, C4DOS, or Linux on OpenRISC) with
 their own disks, screens and processors, on a switch behind a NAT router or
-bridged onto the LAN. hvweb serves it to a browser. It has run under QEMU,
+bridged onto the LAN. That is the hypervisor libjs runs too, with the PC's
+parts (its cards, bridging onto a real LAN, hvweb, both words at once) c4pc's
+own. hvweb serves it to a browser. It has run under QEMU,
 VirtualBox, VMware, Hyper-V, Bochs and DOSBox-X; no real PC has been tried
 yet.
 
@@ -214,7 +222,8 @@ yet.
 
 **Test:** `make test-c4pc`: C4IX byte for byte against libjs on c4pc-host
 and in QEMU, without an MMU and with one. Then the `test-c4pc-*`,
-`test-c4ix-*` and `test-pkg-*` targets.
+`test-c4ix-*` and `test-pkg-*` targets
+([c4pc/tests/README.md](c4pc/tests/README.md)).
 
 **Docs:** [c4pc/README.md](c4pc/README.md), [docs/c4pc.md](../docs/c4pc.md),
 [docs/c4pc-64.md](../docs/c4pc-64.md),
@@ -296,7 +305,7 @@ compiled), and it rebuilds itself from the repo its disk unpacks at `/usr`
 **Run:** `make run-c4ix`, or `make run-c4ix-c4` under unmodified c4 → c4m.
 
 **Test:** `make test-c4ix`, `test-c4ix-c4ke`, `test-c4ix-rebuild`, and the
-`test-c4ix-*` targets on c4pc.
+`test-c4ix-*` targets on c4pc ([c4pc/tests/README.md](c4pc/tests/README.md)).
 
 **Docs:** [docs/internals.md](../docs/internals.md) Part 10,
 [docs/c4ix-design.md](../docs/c4ix-design.md),

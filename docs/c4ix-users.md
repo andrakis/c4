@@ -1,6 +1,6 @@
 # C4IX users: who a task is, and what it may do
 
-C4IX is gaining real users in steps (the plan is helios `~/gate/plans/plan-users.md`, milestone U):
+C4IX is gaining real users in steps (the plan is plan-users.md, milestone U):
 
 | step | what | state |
 |---|---|---|
@@ -9,13 +9,13 @@ C4IX is gaining real users in steps (the plan is helios `~/gate/plans/plan-users
 | **U3** | root-only calls (mount, raw disks, device registers, shutdown ...), signals by owner, `/proc/N`, the seat | **this page** |
 | **U4** | `/etc/group`, `id`, `su`, `passwd`, `login`, `adduser`, and names where there were numbers | **this page** |
 | **U5** | doas | **this page** |
-| U6 | non-root SSH logins | planned |
-| U7 | console logins (`login on`) | planned |
+| **U6** | non-root SSH logins, by password and by key, each as themselves | **done** (`sshd`, [c4ix-ssh.md](c4ix-ssh.md)) |
+| **U7** | console logins (`console login on`) | **done** |
 
 **Files are checked (U2), and calls (U3):** a task that is not root may read, write, run and
 change only the files its ids allow, may not touch the machine itself (disks, devices, shutdown,
 the network's settings), and reaches only its own user's tasks. **Users can be made, and become
-themselves, at the shell (U4).** SSH and the console still log in only root, until U6 and U7.
+themselves, at the shell (U4),** and log in as themselves over SSH (U6) and at the console (U7).
 
 **Without the MMU none of this protects anything:** every task can write all memory, the
 kernel's too. The calls refuse the same there, but that is bookkeeping.
@@ -156,7 +156,7 @@ for `EPERM`); `SYS_CHMOD` -13. libc's `open`, `link`, `unlink`, `rmdir`, `mkdir`
 - Nothing tests a `persist` save and boot with users' files yet (F3's modes are kept the same way
   for anyone's file).
 
-**The test.** `make test-c4ix-perm` (test-c4pc runs it too; `src/c4pc/test-c4ix-perm.sh`) runs
+**The test.** `make test-c4ix-perm` (test-c4pc runs it too; `src/c4pc/tests/test-c4ix-perm.sh`) runs
 `permtest` (`src/c4ix/libc/tests/permtest.c`, expected output `permtest.txt`): root makes files
 of its own and of alice's with their modes, then runs itself as alice (1000, groups 1000 and 50)
 and as bob (1001), each trying every row of the table above, then root again. In the RAM with the
@@ -359,8 +359,9 @@ Once is enough: the new `pkg` keeps the bit from then on.
 **FTP.** Busybox's `ftpd` becomes the user who logs in, so a user with a password can log in to a
 server root started, and reaches what is hers.
 
-**Not yet:** SSH logins for anyone but root (U6), and a login at the console (U7). `login` is there and
-works from root's shell (`login -f bob`).
+**Logins.** Users other than root log in over SSH, by password or by key, as themselves (U6;
+`make test-ssh`). With `console login on`, the console asks for a login at boot (U7;
+`make test-c4ix-users`). `login` also works from root's shell (`login -f bob`).
 
 **The test.** `make test-c4ix-users` (test-c4pc runs it too) types at C4IX as a person would, at 32
 bits, at 64, and without the MMU, the three at once: users made, `su` by root's word and by

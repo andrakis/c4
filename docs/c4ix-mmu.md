@@ -139,6 +139,12 @@ pokes 0x500 otherwise, because on native c4m that address is memory.
     0x524 MISSES  r   translations filled since the last read (statistics)
     0x528 FAULTS  r   faults raised since boot
     0x52C MEMSIZE r   the arena's size, so the kernel knows what it maps
+    0x53C WMODE   r/w the running task's word (plan-compat32): 32, its
+                  words are 4 bytes and user mode is the 32-bit engine's
+                  loop, on this MMU and its 8-byte tables; 0, the machine's
+                  own. Only on a 64-bit machine that has the 32-bit engine
+                  (c4pcw64.elf, c4pc-host64w): elsewhere a write of 32 does
+                  not take, and it reads 0. A write flushes, as PTBR's
 
 ## 5. The TLB: a JS-side cache of translations
 

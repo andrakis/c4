@@ -1,5 +1,5 @@
 /* hvor1k.c -- Linux on OpenRISC 1000 as a guest of c4pc (plan B,
- * ~/gate/plans/plan-or1k-c4pc.md): c4or1k's emulator (src/c4or1k), the
+ * plan-or1k-c4pc.md): c4or1k's emulator (src/c4or1k), the
  * machine jor1k's kernel and files boot on, compiled into the kernel
  * (the Makefile's .c4pc/or1k32.o, .c4pc/or1k64.o) and run in slices.
  *

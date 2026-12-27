@@ -1,6 +1,6 @@
 # versions.txt -- the ways an installed C4IX boots: the entries the
 # installer can put in a disk's GRUB menu (src/c4ix/user/c4si.c,
-# ~/gate/plans/plan-installer.md 2.5). On each system's disk as
+# plan-installer.md 2.5). On each system's disk as
 # /usr/share/install/versions.txt (build-images.sh, disk64.sh).
 #
 # One stanza a version, a blank line between, "key: value" lines; a line

@@ -54,7 +54,7 @@ for k, line in enumerate(lines):
     m = re.match(r'([^#:\s][^:]*):\s+(\S+)$', s)
     if m:
         t = m.group(2)
-        il = re.match(r'ilink\(/usr/games/([^/)]+)/', t)
+        il = re.match(r'(?:ilink|symlink)\(/usr/games/([^/)]+)/', t)
         if (il and il.group(1) in games) or (isfile(t) and not there(t)):
             dropped[k] = True
     elif ':' not in s and '=' not in s and ' ' not in s and isfile(s) and not there(s):

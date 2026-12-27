@@ -32,6 +32,14 @@
 #define DROPBEAR_SVR_PUBKEY_OPTIONS 1
 #define DROPBEAR_PATH_SSH_PROGRAM "/bin/dbclient"
 
+/* A command run over ssh (ssh HOST CMD: the login's shell runs sh -c CMD, which
+ * keeps the PATH it is given) finds the games' programs as a login's prompt
+ * does (docs/c4ix-design.md, "Variables and the environment"): /usr/games/bin
+ * last, after upstream's directories, as Debian's sshd has /usr/games. So
+ * ssh -t HOST tdoom plays, and ssh -t HOST doom starts the game. */
+#define DEFAULT_PATH "/usr/bin:/bin:/usr/games/bin"
+#define DEFAULT_ROOT_PATH "/usr/sbin:/usr/bin:/sbin:/bin:/usr/games/bin"
+
 /* S7: a client's "sftp" subsystem runs OpenSSH's sftp-server
  * (third_party/openssh, tools/sftp-build.sh), which the images put in
  * /bin beside dropbearmulti. Dropbear runs it as it runs any command,

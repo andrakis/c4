@@ -376,7 +376,8 @@ enum {
     // a handler does not; setting a handler (C4IX_OP_SIGH: libc's
     // sigaction, sh's trap) ends it. libc's SIG_IGN, sh's trap '' SIG
     SYS_SIGIGN = 310,
-    // (311: kept for SYS_HVCALL, plan-trim)
+    // (311: free; plan-trim had kept it for an hv call, which plan-spflush
+    // made a record in the hv window instead)
     // path, first entry, buffer, its length: PATH's entries from number
     // INDEX, packed into BUF while they fit, each a byte of its kind (0 a
     // file, 1 a directory, 2 a symbolic link), its whole name (up to 255

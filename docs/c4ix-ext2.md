@@ -176,7 +176,7 @@ the VFS's machinery for those carries over:
   replaces a file, or an empty directory, at the new path. To another
   filesystem or across a mount it says EXDEV, and the shell's `mv`, as
   Busybox's, copies instead and removes what it copied: between the RAM
-  and a disk, and between two disks (src/c4pc/test-c4ix-mv.sh, which runs
+  and a disk, and between two disks (src/c4pc/tests/test-c4ix-mv.sh, which runs
   both mvs).
 - Names: up to 255 bytes, as ext2 and Linux allow (`VN_NAME_MAX`, its 0
   too; plan-longnames). A vnode keeps a name of up to 31 bytes in itself
@@ -194,7 +194,7 @@ the VFS's machinery for those carries over:
   bytes (`PATH_MAX`, M3): four levels of the longest names; /proc/mounts
   is as long as its mount points' paths. Before M0 such names were cut to 63 bytes: two that began alike became
   one, and the cut name matched neither on the disk
-  (src/c4pc/test-c4ix-longnames.sh).
+  (src/c4pc/tests/test-c4ix-longnames.sh).
 - stat gives the inode's mode, size, links and number, and a device of
   its own (4), which persist does not go into: the disk is its own
   persistence.

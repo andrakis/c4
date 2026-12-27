@@ -1606,7 +1606,7 @@ C4IX needs c4m's traps and cycle interrupt, so `main` refuses any host whose
    ms not napped or parked, once there are two seconds of them, taken
    when 1/16 or more from the rate before. It drives the log's stamps and
    the CPU times `top`, System Monitor and `c4exporter` show.
-   `make test-c4pc-clock` checks both in QEMU/KVM; `src/c4pc/clock-test.py`
+   `make test-c4pc-clock` checks both in QEMU/KVM; `src/c4pc/tests/clock-test.py`
    runs the same checks over VirtualBox's or VMware's COM1.
 4. `kmem_init` takes the kernel arena (`sl4b.c`), one block for everything
    the kernel keeps for as long as it runs: slabs, the kernel task's and

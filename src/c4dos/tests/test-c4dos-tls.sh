@@ -1,6 +1,6 @@
 #!/bin/bash
 # test-c4dos-tls: C4DOS's FETCH over https (plan-c4dos-net.md N7), modelled
-# on test-tls (src/c4pc/test-tls.sh), whose test CA and servers it uses: web
+# on test-tls (src/c4pc/tests/test-tls.sh), whose test CA and servers it uses: web
 # servers on this host, their certificates under a CA made for the run
 # (tls-test-ca.sh; nothing of it kept), reached from the machine through a
 # QEMU with no machine of its own, whose user network forwards 10.4.0.10's
@@ -17,12 +17,12 @@
 #   - the same fetches with the machine's accelerators off (--no-osaccel):
 #     BearSSL's C does the same;
 #   - no random numbers (--no-random): refused.
-# Needs openssl, python3, nc and qemu-system-x86_64 (~/opt/pctools/env.sh
-# on helios).
+# Needs openssl, python3, nc and qemu-system-x86_64 (on
+# PATH).
 #   C4DOS_TLS_BITS="32 64"   which machines (default both)
 set -u
 cd "$(dirname "$0")/../../.."
-HERE=src/c4pc
+HERE=src/c4pc/tests
 . $HERE/ports.sh
 W=$(mktemp -d "${TMPDIR:-/tmp}/c4dostls.XXXXXX")
 pids=

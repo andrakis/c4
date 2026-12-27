@@ -6,7 +6,7 @@
 // vfork child's change is its own; a thread's is its whole process's. ps's
 // record (SYS_TASKINFO) says the real and effective user. Its output is
 // compared with credtest.txt (libjs/tests/test-libjs.sh, with the MMU and
-// without; src/c4pc/test-c4pc.sh), and every line says what it checks.
+// without; src/c4pc/tests/test-c4pc.sh), and every line says what it checks.
 // Children are this program again, by vfork and execv or by spawn, so it
 // runs the same without the MMU:
 //

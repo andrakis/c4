@@ -488,6 +488,13 @@ Where an older `/etc/passwd` (kept by an upgrade) has no such user, each is `nob
   (`SYS_SHUTDOWN` for a real user id that is `seat_uid`), as logind allows; anyone else is told
   `only root, or the person at the machine (its seat), may stop it`.
 - **Go > Log Out** ends the session (it is Exit Desktop on root's own desktop).
+- **Acting as the administrator** (NR5b). Install C4IX and Upgrade C4IX run `c4si`, which is root's:
+  on a user's desktop the desktop asks first. Where `doas -n` would let the user through (root, a
+  `nopass` rule, or `persist`'s 5 minutes) it goes on; otherwise a password box ("Installing C4IX
+  is the administrator's"), its text as stars and wiped once handed on, whose answer goes to `doas`
+  on its standard input (with no terminal of its own, doas reads it there). Persist then lets
+  `doas -n /bin/c4si ...` through, which the installer runs in place of `/bin/c4si`. A wrong
+  password, or a user not in wheel, is told so. (winkit's `wk_passbox`.)
 - Machines and Networks drive the hypervisor's registers, which are root's: on a user's desktop
   they say so (`doas vm ...` works in a Terminal). The VMware clipboard is root's the same way, and
   a user's desktop goes without it.
@@ -516,7 +523,9 @@ with `autologin alice`, a store and alice's home on an ext2 disk, and checks: th
 alice's and started by `session`, `persist` root's, the console's root login leaves her the seat,
 her settings folder is in her home, her `persist save` is done by the daemon, bob's `shutdown` is
 refused and hers takes the machine down. Then a `login on` boot: keys typed at the greeter (a wrong
-password, then hers) give alice's desktop; the box drew its refusal; auth.log has both.
+password, then hers) give alice's desktop; the box drew its refusal; auth.log has both. In the
+autologin boot alice (in wheel) opens Go > Install C4IX... from a drive that says it is c4pc's disc:
+the desktop's box refuses a wrong password, takes hers, and doas runs c4si for her.
 
 **The installer's account** (NR6). Both installers ask for the person who uses the machine: the
 text one on its own screen ("4. Your account"), the graphical one on its Confirm page: a login name,

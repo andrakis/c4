@@ -72,6 +72,7 @@ if not waitfor(st, PROMPT.pattern, 180):
     check(False, 'phase 1 reaches its prompt', st['s'][-300:]); p.kill(); sys.exit(1)
 run(p, st, 'wait 4'); run(p, st, 'adduser -D alice'); run(p, st, 'adduser -D bob')
 run(p, st, 'echo alice:Wonder1 | chpasswd'); run(p, st, 'echo bob:Builder1 | chpasswd'); run(p, st, 'echo root:Root123 | chpasswd')
+run(p, st, 'adduser alice wheel')      # (NR5b: she may act as the administrator)
 passwd = run(p, st, 'cat /etc/passwd'); group = run(p, st, 'cat /etc/group'); shadow = run(p, st, 'cat /etc/shadow')
 typ(p, 'shutdown\n'); time.sleep(3); p.kill()
 if 'alice' not in passwd:
@@ -121,9 +122,21 @@ for path, mode in (('/home/alice', '040700'), ('/home/alice/hello.txt', '0100644
     for fld, val in (('uid', '1000'), ('gid', '1000'), ('mode', mode)):
         subprocess.run(['debugfs', '-w', '-R', 'set_inode_field %s %s %s' % (path, fld, val), img], capture_output=True)
 os.makedirs(W + '/store')
+# a drive that says it is c4pc's disc: the desktop then offers Install C4IX
+os.makedirs(W + '/cd')
+open(W + '/cd/.c4pc-drive', 'w').write('label C4PC\n')
+# NR5b: Go > Install C4IX... on alice's desktop asks for the administrator:
+# a wrong password, then hers
+ev2 = W + '/admin-events.txt'
+open(ev2, 'w').write('\n'.join([
+    '100 mouse', '150 wait Go', '200 clicktext Go', '250 wait Install C4IX...', '300 clicktext Install C4IX...', "400 wait Installing C4IX is the administrator's",
+    '500 type wrongpw', '600 key 13 13 0', '700 wait Wrong password, or you may not', '800 key 13 13 0',
+    '1000 wait Go', '1050 clicktext Go', '1080 wait Install C4IX...', '1100 clicktext Install C4IX...', "1200 wait Installing C4IX is the administrator's",
+    '1300 type Wonder1', '1400 key 13 13 0', '1500 wait Welcome']) + '\n')
 
 # ---- phase 2: a desktop boot, alice's ----
-p, st = boot(['--gui', '1024x768', '-d', ld, '-w', W + '/store', '--disk', img], ['--desktop', '--no-top', '--home', 'hd0'])
+p, st = boot(['--gui', '1024x768', '--events', ev2, '--texts', W + '/admin-texts.txt', '-d', ld, '-w', W + '/store', '-d', W + '/cd', '--disk', img],
+             ['--desktop', '--no-top', '--home', 'hd0'])
 got = waitfor(st, r'login: $', 180)
 check(got, "the console asks for a login (the display is alice's)", st['s'][-400:])
 if got:
@@ -144,6 +157,15 @@ if got:
         check(re.match(r'prw--w--w- +\d+ root +root ', r) is not None, "persist's request FIFO: root's, anyone's to write", r)
         r = run(p, st, 'su alice -c "echo mine > /home/alice/saved.txt; persist save; echo rc=$?"'.replace('"', "'"))
         check('persist: saved' in r and 'rc=0' in r, "alice's persist save: done by the daemon", r)
+        # NR5b: her desktop asked for the administrator, and doas let her in
+        # (persist's timestamp for her, uid 1000, in /tmp/.doas)
+        t = time.time()
+        r = ''
+        while time.time() - t < 150 and not st['gone']:
+            r = run(p, st, 'busybox ls /tmp/.doas')
+            if re.search(r'-1000\b', r): break
+            time.sleep(4)
+        check(re.search(r'-1000\b', r) is not None, "Install C4IX on her desktop: doas let her act as the administrator (her timestamp)", r)
         r = run(p, st, 'su bob -c "shutdown; echo rc=$?"'.replace('"', "'"))
         check('may stop it' in r and 'rc=1' in r, "bob's shutdown: refused (not the seat's)", r)
         check(not re.search(r'page fault|illegal|panic', st['s']), 'nothing faulted', re.findall(r'.*(?:page fault|illegal|panic).*', st['s'])[:3])
@@ -152,6 +174,10 @@ if got:
         t = time.time()
         while p.poll() is None and time.time() - t < 60: time.sleep(0.2)
         check(p.returncode == 0 and 'shutdown complete' in st['s'][n:], "alice's shutdown: the machine goes down", st['s'][n:][-300:])
+        texts = open(W + '/admin-texts.txt').read() if os.path.exists(W + '/admin-texts.txt') else ''
+        check("Installing C4IX is the administrator's" in texts, "... the desktop's box asked for her password", '')
+        check('Wrong password, or you may not' in texts, '... a wrong one: refused, and said', '')
+        check('Welcome' in texts and 'only root may install' not in texts, '... hers: the installer, c4si run through doas', '')
     else:
         check(False, 'root logs in at the console', st['s'][-300:])
 if p.poll() is None:

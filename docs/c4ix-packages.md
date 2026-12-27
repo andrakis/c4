@@ -1068,6 +1068,7 @@ What each version added:
 |---|---|---|
 | 1.0.0 | 2026-12-22 | the first: the version itself, in the boot line, `/proc/version` and `uname -r` |
 | 1.1.0 | 2026-12-23 | `#!` scripts: execve and spawn of a file that begins `#!` run the interpreter its first line names, as Linux's do (docs/c4ix-design.md, "#! scripts"); and mmap, `SYS_MMAN` (mmap, munmap, mprotect, msync, madvise: src/c4ix/mmap.c, docs/c4ix-mmu.md), so 303 calls. MINOR: the calls grew, and a script run by ash now runs the interpreter it names, not ash |
+| 1.2.0 | 2026-12-27 | `fstrim` and hole punching, `SYS_FSTRIM` and `SYS_FPUNCH` (plan-trim); a signal ignored stays ignored across spawn, exec and fork, `SYS_SIGIGN`; file names up to 255 bytes and paths up to 1023, with `SYS_READDIR2` for whole names (plan-longnames); so 313 calls (311 is free). On the 64-bit kernel, 32-bit programs (`compat32` in /proc/cpuinfo, plan-compat32) and a user window up to 1 GB. MINOR: the calls grew. (The 2026-12-26 set's 1.1.0 had 308 already: `SYS_FTRUNC64`, `SYS_FALLOC`, `SYS_FHOLE` and `SYS_HALTHOLD`, plan-2gb, came without a bump.) |
 
 ### Why the running kernel is not replaced
 

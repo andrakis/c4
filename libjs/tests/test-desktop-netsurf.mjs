@@ -15,8 +15,14 @@
 // back and forward; the right button's menu opens the link in a new window,
 // which Ctrl+W closes; Ctrl+L and a location typed; idle, it draws nothing and runs almost nothing (System
 // Monitor's Interval); File > Quit closes its window and leaves no task.
-// Then from Go > Accessories, as a person starts it: its own window, on its
-// home page; Ctrl+Q, and no task left.
+// Then N8's: tabs (Ctrl+T, the tabs' row, one picked, Ctrl+Tab, Ctrl+W, a
+// link's middle click in a tab behind); a download of what it cannot show,
+// to ~/Downloads, and Save Link As, each the same bytes as the file, and
+// the Downloads window listing them; a bookmark, and the Bookmarks, Global
+// History and Local History windows drawn; Settings, a form of four pages,
+// its home page written to ~/.netsurf/Choices and kept when NetSurf starts
+// again, with the bookmark. Then from Go > Accessories, as a person starts
+// it: its own window, on that home page; Ctrl+Q, and no task left.
 //
 // NS_BUILD: a folder with c4ix-netsurf.c4r built from this tree (as
 // ~/gate/natwin/n7/n7build.sh makes it), put on the disk over the images'
@@ -80,7 +86,12 @@ const enc = s => new TextEncoder().encode(s);
 files.set('nstest-a.html', enc('<html><head><title>Page A</title></head><body style="margin:0;background:#ffffff">' +
   '<div style="width:200px;height:80px;background:#ff0000"></div>' +
   '<a href="nstest-b.html" style="display:block;width:300px;height:60px;background:#0000ff;color:#ffffff">Go to page B</a>' +
+  '<a href="nstest.png" style="display:block;width:300px;height:40px;background:#00ffff">Download</a>' +
   '</body></html>\n'));
+// what it downloads: 4,096 bytes no image (a PNG this build cannot show)
+const blob = new Uint8Array(4096);
+for (let k = 0, v = 7; k < blob.length; k++) { v = (v * 1103515245 + 12345) >>> 0; blob[k] = v >>> 24; }
+files.set('nstest.png', blob);
 files.set('nstest-b.html', enc('<html><head><title>Page B</title></head><body style="margin:0;background:#ffffff">' +
   '<div style="height:400px;background:#ffff00"></div><div style="height:2000px;background:#00ff00"></div>' +
   '</body></html>\n'));
@@ -152,6 +163,9 @@ const key = (ch, mods = 0, code) => {
   const chr = ch === '\n' ? 10 : ch.length === 1 ? ch.charCodeAt(0) : 0;
   ev({ kind: 'keydown', code: c, char: chr, mods });
   ev({ kind: 'keyup', code: c, char: chr, mods });
+  // the modifier let go too (the desktop takes them from the keys: a click
+  // after Ctrl+W would be a Ctrl+click)
+  if (mods) ev({ kind: 'keyup', code: mods & 2 ? 17 : mods & 4 ? 18 : 16, char: 0, mods: 0 });
 };
 const type = s => { for (const ch of s) key(ch); };
 const move = (x, y) => ev({ kind: 'move', x, y, buttons: 0 });
@@ -173,6 +187,10 @@ sh('mkdir /etc');
 sh('echo scheme 0 bg -1 wall 1 saver 0 wait 5 > /etc/desktop.cfg');
 sh('cp nstest-a.html /tmp/nstest-a.html');
 sh('cp nstest-b.html /tmp/nstest-b.html');
+sh('cp nstest.png /tmp/nstest.png');
+// a home of its own: ~/.netsurf and ~/Downloads under it
+sh('mkdir -p /tmp/home');
+sh('export HOME=/tmp/home');
 typeBytes(vm, new TextEncoder().encode('desktop\n'));
 check(until(() => consoleText().includes('desktop: running on the display'), 3000), 'the desktop starts', consoleText().slice(-600));
 check(until(() => has(/c4ix@c4ix:\/\$/), 1500), 'its Terminal has a prompt', screenText());
@@ -187,6 +205,16 @@ check(until(() => has(/^Page A - NetSurf$/), 6000), 'titled by its page', screen
 // the pane: the biggest picture drawn from its memory since
 const pane = () => rgbs.slice(r0).reduce((a, r) => (r.w * r.h > a.w * a.h ? r : a), { x: 0, y: 0, w: 0, h: 0 });
 const px = (x, y) => { const p = pane(); return screen[(p.y + y) * SW + p.x + x]; };
+const lastPane = () => rgbs.filter(r => r.w >= 500 && r.h >= 200).pop() || { x: 0, y: 0, w: 0, h: 0 };
+const qx = (x, y) => { const p = lastPane(); return screen[(p.y + y) * SW + p.x + x]; };
+// a line of the Terminal's, run there, and a word it says when it is true
+// (FOCUS: the Terminal brought to the front first; not when it is there,
+// as its taskbar button would minimise it)
+const shellSays = (cmd, word, focus = true) => {
+  if (focus) { taskBtn(/^Terminal/); settle(20); }
+  type(cmd + ' && echo ' + word + '\n');
+  return until(() => has(word), 900);
+};
 check(until(() => px(10, 10) === RED && px(10, 100) === BLUE, 3000), 'the page is drawn in it, from its memory (BLIT32): the red block, the blue link',
   JSON.stringify(pane()) + ' ' + hex(px(10, 10)) + ' ' + hex(px(10, 100)));
 console.log(`test-desktop-netsurf: (page A drawn after ${((RealDate.now() - s0) / 1000).toFixed(1)} s)`);
@@ -272,6 +300,97 @@ check(until(() => has(/^Page A - NetSurf$/), 6000), 'Ctrl+L, a location typed an
 check(until(() => px(10, 10) === RED, 3000), 'drawn', hex(px(10, 10)));
 settle(60);
 
+// ---- tabs (N8) ----
+key('t', 2);                                 // Ctrl+T: a tab on the home page
+check(until(() => has(/^Welcome to NetSurf - NetSurf$/) && has(/^Page A$/) && has(/^Welcome to NetSurf$/), 6000),
+  'Ctrl+T: a new tab, in front, on the home page, and the tabs\' row: Page A, Welcome to NetSurf', screenText());
+settle(30);
+clickText('Page A');
+check(until(() => has(/^Page A - NetSurf$/), 600), 'Page A\'s tab picked: its title', screenText());
+check(until(() => qx(10, 10) === RED && qx(10, 100) === BLUE, 3000), 'and its page drawn, under the tabs', hex(qx(10, 10)) + ' ' + JSON.stringify(lastPane()));
+key('', 2, 9);                               // Ctrl+Tab
+check(until(() => has(/^Welcome to NetSurf - NetSurf$/), 600), 'Ctrl+Tab: the next tab', screenText());
+key('w', 2);                                 // Ctrl+W
+check(until(() => has(/^Page A - NetSurf$/) && !has(/^Welcome to NetSurf$/), 900), 'Ctrl+W closes the tab: one left, and no tabs\' row', screenText());
+settle(30);
+{ const p = lastPane(); click(p.x + 50, p.y + 110, 1); }   // the middle button on the link
+check(until(() => has(/^Page B$/) && has(/^Page A$/), 6000), 'a middle click on the link: page B in a tab of its own', screenText());
+check(has(/^Page A - NetSurf$/), 'behind: page A still in front', screenText());
+clickText('Page B');
+check(until(() => has(/^Page B - NetSurf$/) && qx(10, 10) === YELLOW, 3000), 'picked, page B is drawn', hex(qx(10, 10)));
+key('w', 2);
+check(until(() => has(/^Page A - NetSurf$/) && !has(/^Page B$/), 900), 'and closed', screenText());
+settle(60);
+
+// ---- downloads (N8) ----
+r0 = rgbs.length;
+{ const p = lastPane(); click(p.x + 50, p.y + 160); }      // the third link: what it cannot show
+check(until(() => has(/^Downloads$/) && has(/^nstest\.png$/), 6000), 'what it cannot show is downloaded: the Downloads window lists it', screenText());
+check(until(() => has(/^4,096 bytes, saved to .*\/Downloads\/nstest\.png$/), 3000), 'saved to ~/Downloads, 4,096 bytes', screenText());
+check(shellSays('cmp /tmp/nstest.png $HOME/Downloads/nstest.png', 'DL-SAME-1'), 'the same bytes as the file', screenText());
+// (and the check can fail: a file that differs says nothing)
+type('cmp /tmp/nstest.png /tmp/nstest-a.html && echo NEVER-SAID\n');
+settle(60);
+check(!has('NEVER-SAID') && has(/\/tmp\/home\/Downloads\/nstest\.png$/), 'a file that differs: cmp fails, and it went to $HOME/Downloads', screenText());
+taskBtn(/^Page A - NetSurf$/);
+settle(30);
+{ const p = lastPane(); click(p.x + 50, p.y + 110, 2); }
+check(until(() => has(/^Save Link As\.\.\.$/), 600), 'the link\'s menu has Save Link As...', screenText());
+clickText('Save Link As...');
+check(until(() => has(/^Save$/) || has(/nstest-b\.html/), 900), 'the file box, for its name', screenText());
+key('\n');
+check(until(() => has(/^nstest-b\.html$/) && has(/saved to .*\/Downloads\/nstest-b\.html$/), 6000), 'saved where the box said, and listed', screenText());
+check(shellSays('cmp /tmp/nstest-b.html $HOME/Downloads/nstest-b.html', 'DL-SAME-2'), 'the same bytes as the page', screenText());
+taskBtn(/^Downloads$/);
+settle(20);
+key('ESC');
+check(until(() => !has(/^nstest\.png$/), 600), 'Esc closes the Downloads window', screenText());
+taskBtn(/^Page A - NetSurf$/);
+settle(30);
+
+// ---- bookmarks and history (N8) ----
+key('d', 2);                                 // Ctrl+D
+check(until(() => has('Bookmarked'), 600), 'Ctrl+D bookmarks the page', screenText());
+const coreWin = (keys, title) => {
+  const n0 = rgbs.length;
+  keys();
+  const ok = until(() => has(new RegExp(`^${title}$`)) && rgbs.slice(n0).some(r => r.w > 300 && r.w < 500 && r.h > 150), 3000);
+  const r = rgbs.slice(n0).filter(r => r.w > 300 && r.w < 500 && r.h > 150).pop();
+  // drawn by the core: not one colour
+  let colours = new Set();
+  if (r) for (let y = 0; y < r.h; y += 3) for (let x = 0; x < r.w; x += 3) colours.add(screen[(r.y + y) * SW + r.x + x]);
+  check(ok && colours.size > 2, `${title}: its window, drawn by the core (${colours.size} colours)`, screenText());
+  key('ESC');
+  check(until(() => !has(new RegExp(`^${title}$`)), 600), `and Esc closes it`, screenText());
+  if (!has(/^Navigate$/)) taskBtn(/^Page A - NetSurf$/);
+  settle(20);
+};
+coreWin(() => key('b', 2), 'Bookmarks');
+coreWin(() => key('h', 2), 'Global History');
+coreWin(() => { clickText('Navigate', true); until(() => has(/^Local History$/), 600); clickText('Local History'); }, 'Local History');
+
+// ---- Settings (N8) ----
+// NetSurf's Edit menu: on the row of its Navigate (the Terminal has one too)
+{ const nav = textOf('Navigate').pop(); const e = nav && frame.filter(t => t.s.trimEnd() === 'Edit' && Math.abs(t.y - nav.y) <= 2).pop(); if (e) click(e.x + 5, e.y + 5); }
+until(() => has(/^Settings\.\.\.$/), 600);
+clickText('Settings...');
+check(until(() => has(/^Settings$/) && has(/^General$/) && has(/^Content$/) && has(/^Privacy$/) && has(/^Network$/) && has(/^Home page$/), 900),
+  'Edit > Settings...: a form of four pages, General first', screenText());
+{
+  const f = textOf('about:welcome').pop();
+  if (f) click(f.x + 5, f.y + 5);
+  key('', 0, 35);                            // End
+  for (let k = 0; k < 20; k++) key('', 0, 8);
+  type('file:///tmp/nstest-b.html');
+}
+clickText('Content');
+check(until(() => has(/^Load images$/) && has(/^Font size \(points\)$/), 600), 'its Content page: images, font sizes', screenText());
+clickText('OK');
+check(until(() => !has(/^Home page$/), 600), 'OK closes it', screenText());
+check(shellSays('grep -q homepage_url:file:///tmp/nstest-b.html $HOME/.netsurf/Choices', 'CHOICES-OK'), 'the home page is written to ~/.netsurf/Choices', screenText());
+taskBtn(/^Page A - NetSurf$/);
+settle(30);
+
 // ---- idle: nothing drawn, almost nothing run ----
 r0 = rgbs.length;
 const ms0 = vm.dev.simMs();
@@ -309,6 +428,13 @@ type('ps > /tmp/ps.txt\n');
 settle(60);
 type('grep -q netsurf /tmp/ps.txt || echo NS-GONE\n');
 check(until(() => has('NS-GONE'), 900), 'and no task is left', screenText());
+check(shellSays('grep -q nstest-a.html $HOME/.netsurf/Hotlist', 'HOTLIST-OK', false), 'the bookmark was kept, in ~/.netsurf/Hotlist', screenText());
+type('netsurf -w 560 -h 380 &\n');
+check(until(() => has(/^Page B - NetSurf$/), 6000), 'started again with no page named: the home page Settings gave', screenText());
+key('q', 2);
+check(until(() => !has(/^Page B - NetSurf$/), 3000), 'Ctrl+Q', screenText());
+taskBtn(/^Terminal/);
+settle(30);
 
 // ---- from Go > Accessories, as a person starts it (desktop.apps `window`) ----
 click(20, SH - TASK_H + 12);
@@ -317,18 +443,21 @@ until(() => has('Exit Desktop'), 300);
 check(until(() => has('Web Browser (NetSurf)'), 300), 'Go > Accessories has Web Browser (NetSurf)', screenText());
 r0 = rgbs.length;
 clickText('Web Browser (NetSurf)');
-check(until(() => has(/^Welcome to NetSurf - NetSurf$/) && has(/^Navigate$/), 6000) && !bad(),
+check(until(() => has(/^Page B - NetSurf$/) && has(/^Navigate$/), 6000) && !bad(),
   'from there it opens its own window, on its home page', screenText() + '\n' + badLines());
 check(until(() => pane().w > 700, 3000), `its pane drawn from its memory (${pane().w}x${pane().h})`, JSON.stringify(pane()));
 settle(30);
 key('q', 2);                                 // Ctrl+Q
-check(until(() => !has(/^Welcome to NetSurf - NetSurf$/) && !has(/^Navigate$/), 3000), 'Ctrl+Q quits it', screenText());
+check(until(() => !has(/^Page B - NetSurf$/) && !has(/^Navigate$/), 3000), 'Ctrl+Q quits it', screenText());
 settle(30);
+taskBtn(/^Terminal/);                        // (System Monitor, still open, had the focus)
+settle(20);
 type('ps > /tmp/ps.txt\n');
 settle(60);
 type('grep -q netsurf /tmp/ps.txt || echo NS-GONE-2\n');
 check(until(() => has('NS-GONE-2'), 900), 'and no task is left', screenText());
 check(!bad(), 'nothing killed or faulted', badLines());
+check(!has(/netsurf_lwc_iterator/), 'and nothing of the core\'s left over when it ended (its leak warnings)', screenText());
 
 console.log(`test-desktop-netsurf: (${((RealDate.now() - t0) / 1000).toFixed(0)} s)`);
 console.log(fail ? 'test-desktop-netsurf: FAILED' : 'test-desktop-netsurf: passed');

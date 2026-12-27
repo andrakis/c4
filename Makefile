@@ -4610,7 +4610,8 @@ PHONY += test-dropbear
 # (TLS_KAT=all: every one libtls uses, hours at 32 bits); libtls's
 # accelerators against BearSSL's C (tlskat). Needs openssl, python3, node,
 # nc and qemu-system-x86_64 (on PATH)
-test-tls: c4pc-host c4pc-host64w .c4pc/disk64.tar $(C4PC_IMAGES_DEP) c4sc-host32 c4sc-host c4rlink32 c4rlink $(CURL_TLS_DEPS)
+test-tls: c4pc-host c4pc-host64w .c4pc/disk64.tar $(C4PC_IMAGES_DEP) c4sc-host32 c4sc-host c4rlink32 c4rlink $(CURL_TLS_DEPS) \
+          $(if $(wildcard ports/netsurf/c4.mk),.netsurf/host/netsurf)
 	IMAGES=$(C4PC_IMAGES) CURL_CFLAGS='$(if $(CURL_TLS_DEPS),$(CURL_CFLAGS))' bash $(C4PC_TESTS)/test-tls.sh
 PHONY += test-tls
 # ... and from real servers, by hand: never in the gate

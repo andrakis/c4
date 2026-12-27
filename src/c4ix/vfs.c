@@ -4024,7 +4024,7 @@ static void wb_commit() {
     int i;
     if (!wb_owed) return;
     wb_owed = 0;
-    for (i = 0; i < VFS_MOUNTS; i++) if (vfs_mfs[i]) ext2_commit(vfs_mfs[i]);
+    for (i = 0; i < VFS_MOUNTS; i++) if (vfs_mfs[i]) ext2_commit_now(vfs_mfs[i]);
 }
 // the runs' buffers not in use, given back (memory short: vfs_reclaim)
 static int wb_free() {
@@ -4033,6 +4033,12 @@ static int wb_free() {
     for (i = 0; i < VFS_NWB; i++)
         if (wb_buf[i] && !wb_vn[i] && i != wb_writing) { free(wb_buf[i]); wb_buf[i] = 0; n = n + VFS_WB; }
     return n;
+}
+// ext2's commits that wait (ext2.c, E2_COMMIT_MS), made: their time is up
+void vfs_e2_tick() {
+    sched_lock();
+    ext2_commit_owed();
+    sched_unlock();
 }
 // everything waiting, to the disk now and committed: the 5 s are up
 void vfs_wb_tick() {
@@ -4196,7 +4202,7 @@ int vfs_punch(struct vnode *vn, int first, int n) {
     if (wb_flush_vn(vn) < 0) { sched_unlock(); return 0 - 1; }
     r = ext2_punch(vn->e2, vn->e2ino, first, n);
     vfs_e2_wrote(vn->e2, vn->e2ino);
-    if (ext2_commit(vn->e2) < 0) r = 0 - 1;
+    if (ext2_commit_now(vn->e2) < 0) r = 0 - 1;
     sched_unlock();
     return r;
 }

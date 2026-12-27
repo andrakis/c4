@@ -2775,6 +2775,7 @@ static int sched_idle(int argc, int argv) {
         // then blk_lk, and nothing holding blk_lk takes the kernel's lock,
         // so it adds no order another CPU could invert, at any count.
         if (vfs_wb_due && __time() - vfs_wb_due >= 0) vfs_wb_tick();
+        if (ext2_commit_due && __time() - ext2_commit_due >= 0) vfs_e2_tick();
         // Under SMP the idle task looks at the kernel under its lock, as
         // the other CPUs' idle tasks do, and says it idles (smp_kick)
         // -- and does not nap when there is work after all: the IPI that
@@ -2816,6 +2817,11 @@ static int sched_idle(int argc, int argv) {
         }
         if (vfs_wb_due) {
             budget = (vfs_wb_due - __time()) * 1000;
+            if (budget < 0) budget = 0;
+            if (budget < nap) nap = budget;
+        }
+        if (ext2_commit_due) {
+            budget = (ext2_commit_due - __time()) * 1000;
             if (budget < 0) budget = 0;
             if (budget < nap) nap = budget;
         }

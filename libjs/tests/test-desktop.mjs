@@ -467,8 +467,8 @@ check(has(/\^C/) && inputLine() === '' && !has(/libarc\.c4l/), 'Ctrl-C drops a l
   const said = (r, c) => { key('l', 2, 76); type('stty size\n'); return until(() => termText(`${r} ${c}`).length > 0 && inputLine() === ''); };
   check(said(25, 80), 'stty size: the Terminal is 25 rows of 80 columns', screen());
   // its programs' terminal type (term.c term_type; docs/c4ix-terminal.md)
-  key('l', 2, 76); type('echo $TERM\n');
-  check(until(() => termText('c4ix').length > 0 && inputLine() === ''), 'what a Terminal runs has TERM=c4ix', screen());
+  key('l', 2, 76); type('echo $TERM, $COLORTERM.\n');
+  check(until(() => termText('c4ix-256color, .').length > 0 && inputLine() === ''), 'what a Terminal runs has TERM=c4ix-256color and no COLORTERM', screen());
   // its pipes are a terminal to what runs there, and a shell's pipe is not:
   // libc's isatty, as Busybox's [ -t ] asks it (docs/c4ix-terminal.md, "What
   // is a terminal")

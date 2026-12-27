@@ -148,6 +148,7 @@ mjs libjs/tests/test-desktop-longnames.mjs || fail=1  # names of 255 bytes, path
 mjs libjs/tests/test-boot-desktop.mjs || fail=1
 mjs libjs/tests/test-desktop-quake.mjs || fail=1  # Quake in a desktop window, with no display of its own
 mjs libjs/tests/test-desktop-bgwin.mjs || fail=1  # several background programs in windows of their own, keys to each, every way of ending them
+mjs libjs/tests/test-desktop-termcap.mjs || fail=1  # the Terminal: its cursor (CSI ? 25 l/h), TERM=c4ix-256color, vim's cursor, btop not in tty mode
 mjs libjs/tests/test-desktop-doom.mjs || fail=1  # Doom in a desktop window, 32 MB, MMU, 4 CPUs: its lent canvas read a page at a time
 }
 part_c4dos () {

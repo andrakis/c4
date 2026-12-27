@@ -120,16 +120,16 @@ zrun z32 /awtest/appdemo32.c4r "a 32-bit program, compat32"
 # opened by path but not stat'd, and NetSurf finds its resources by stat):
 # the 32-bit disk's (AW_NETSURF another), its resources, its faces, a page
 NSIMG=${AW_NETSURF:-$IMAGES/disk/c4ix-netsurf.c4r}
-if [ -f "$NSIMG" ] && [ -f .netsurf/fonts/c4ix/sans.c4f ]; then
+if [ -f "$NSIMG" ] && [ -f .fonts/c4ix/stamp ]; then
   printf '<html><head><title>Page N</title></head><body style="margin:0;background:#ffffff">%s%s%s</body></html>\n' \
     '<div style="width:200px;height:80px;background:#ff0000"></div>' '<div style="width:300px;height:60px;background:#0000ff"></div>' \
     '<p>Drawn by the 32-bit NetSurf on the 64-bit desktop.</p>' > $W/page.html
-  python3 -I - $W/disk "$NSIMG" ports/netsurf/frontends/framebuffer/res .netsurf/fonts/c4ix $W/page.html << 'PY'
+  python3 -I - $W/disk "$NSIMG" ports/netsurf/frontends/framebuffer/res .fonts/c4ix $W/page.html << 'PY'
 import os, re, sys
 d, prog, res, fonts, page = sys.argv[1:]
 names = [(prog, 'netsurf'), (page, 'page.html')]
 names += [(os.path.join(res, n), n) for n in 'Messages default.css adblock.css internal.css quirks.css welcome.html credits.html licence.html netsurf.png favicon.png'.split()]
-names += [(os.path.join(fonts, n), n) for n in sorted(os.listdir(fonts)) if n.endswith('.c4f')]
+names += [(os.path.join(fonts, n), n) for n in sorted(os.listdir(fonts)) if n.endswith('.c4f') or n.endswith('.map')]
 block, sizes = '\tnsweb/:\n', ''
 for path, name in names:
     data = open(path, 'rb').read()
@@ -181,7 +181,7 @@ PY
 ); then ok "($w) $r"; else bad "($w) $r ($W/ns.png)"; fi
   grep -aqE "killed|page fault|panic" $W/ns.out && { bad "($w) a kill or a fault:"; grep -aE "killed|page fault|panic" $W/ns.out | head -3; }
 elif [ -f ports/netsurf/c4.mk ]; then
-  bad "no NetSurf to run: no $NSIMG, or no .netsurf/fonts (make c4bb-images .netsurf/fonts/c4ix/sans.c4f)"
+  bad "no NetSurf to run: no $NSIMG, or no .fonts/c4ix (make c4bb-images fonts-objs; ports/fonts)"
 fi
 # AW_KEEP=1: the disk and pictures kept, for a look by hand
 [ $fail = 0 ] && [ -z "${AW_KEEP:-}" ] && rm -rf $W

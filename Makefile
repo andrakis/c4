@@ -4873,7 +4873,7 @@ test-desktop-netsurf: c4bb-images
 	node libjs/tests/test-desktop-netsurf.mjs < /dev/null
 PHONY += test-desktop-netsurf
 test-c4ix-appwin: c4pc-host64w c4sc-host32 c4sc-host c4rlink32 c4rlink c4bb-images .c4pc/disk64.tar \
-                  $(if $(wildcard ports/netsurf/c4.mk),.netsurf/fonts/c4ix/sans.c4f)
+                  $(if $(wildcard ports/netsurf/c4.mk),.fonts/c4ix/stamp)
 	bash $(C4PC_TESTS)/test-c4ix-appwin.sh
 PHONY += test-c4ix-appwin
 # GUI_BLIT32 from a program's memory, at 32 and 64 bits and through compat32

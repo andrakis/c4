@@ -22,6 +22,11 @@
 //                           whole set: STAMP-COMMIT, or its STAMP or COMMIT),
 //                           the kernel last; they are held there after
 //   pkg revert --undo       the hold lifted, then pkg upgrade: the newest again
+//   pkg repo                /etc/pkg.conf's repositories, in the order pkg asks
+//   pkg repo --https|--http|--off   the public repository's line
+//                           (pkgs.jaithe.dev): https, the default; plain http,
+//                           faster (no TLS; the INDEX's signature still
+//                           checked); or out. -n: the file it would write
 //
 //   -R ROOT       act on the system whose / is ROOT (a mounted disk the
 //                 installer is filling): its records, its /etc/desktop.apps
@@ -57,9 +62,10 @@
 // +LINKS and +APPS, then its files at their paths. Installing reads it
 // twice: the first four members, to check that nothing another package
 // owns would be overwritten and that it fits; then every file into
-// PATH.pkgnew, its SHA-256 checked against +FILES as it goes, and only
-// when all are there, each renamed over PATH. A failure leaves the old
-// files and takes the .pkgnew ones away. The records are in
+// a short name beside PATH (DIR/.pkgnew.K, K its place in +FILES: see
+// beside), its SHA-256 checked against +FILES as it goes, and only when
+// all are there, each renamed over PATH. A failure leaves the old files
+// and takes the new ones away. The records are in
 // /usr/lib/pkg/records: NAME.pkg, NAME.files, NAME.links, NAME.apps -- the
 // package's own four members, as it had them. A path there writes a
 // backslash, space, tab or newline as \\, \040, \011, \012.
@@ -133,7 +139,16 @@ static int M32;                   // 0xffffffff at either word size
 static void out(char *s) { write(STDOUT, s, ustrlen(s)); }
 static void err(char *s) { write(STDERR, s, ustrlen(s)); }
 
+// a network repository's failure held back (read_index: another answered
+// before it), its first reason kept for one line instead
+static int hush;
+static char hush_why[320];
+
 static int fail(char *name, char *what, char *more) {
+    if (hush) {
+        if (!hush_why[0]) { ustrcpy(hush_why, what); if (more && ustrlen(hush_why) + ustrlen(more) < 318) ustrcat(hush_why, more); }
+        return 0 - 1;
+    }
     if (progress) { uprintf("@error %s %s%s\n", name ? name : "-", what, more ? more : ""); }
     else { ufprintf(STDERR, "%s: %s%s%s%s\n", me, name ? name : "", name ? ": " : "", what, more ? more : ""); }
     return 0 - 1;
@@ -172,10 +187,26 @@ static char *slurp(char *path, int *plen) {
     return c;
 }
 
+// a short second name beside PATH, for pkg's work, into O (which may be
+// PATH): DIR/.pkgTAG.K, or DIR/.pkgTAG where K < 0. Never PATH.pkgnew and
+// the like: a name in C4IX is at most VN_NAME_MAX - 1, 63 bytes, so one of
+// 57 or more had no room for it (2026-12-26: Busybox's ash tests in src-64
+// could not be put in place). K is the file's place in +FILES (or the
+// link's in +LINKS), so that one package's files never share a name
+static char *beside(char *o, char *path, char *tag, int k) {
+    char nb[16], *e;
+    if (o != path) ustrcpy(o, path);
+    e = o + ustrlen(o);
+    while (e > o && *(e - 1) != '/') --e;
+    e = ustpcpy(ustpcpy(e, ".pkg"), tag);
+    if (k >= 0) { *e++ = '.'; ustpcpy(e, uitoa(k, nb)); }
+    return o;
+}
+
 static int put_file(char *path, char *data, int len) {
     int fd;
     char tmp[PATHW];
-    ustpcpy(ustpcpy(tmp, path), ".pkgtmp");
+    beside(tmp, path, "tmp", 0 - 1);
     if ((fd = uopen(tmp, O_WR | O_CREATE | O_TRUNCATE)) < 0) return 0 - 1;
     if (len && write(fd, data, len) != len) { uclose(fd); uunlink(tmp); return 0 - 1; }
     uclose(fd);
@@ -617,6 +648,22 @@ enum { HTTP_WAIT = 30000, DATE_FLOOR = 1795996800 };
 // reason in a file): asked again without it.
 static int nodate_said;
 static int fetch_has_e = 1;
+// /bin/fetch with its stderr to /dev/null: with -e it writes the reason in a
+// file, which pkg says itself (once, in its own words)
+static int spawn_quiet(char *path, int ac, char **av) {
+    int save, nul, pid;
+    save = udup(2);
+    nul = uopen("/dev/null", O_WR);
+    if (save < 0 || nul < 0) {
+        if (save >= 0) uclose(save);
+        if (nul >= 0) uclose(nul);
+        return spawn(path, ac, av);
+    }
+    udup2(nul, 2); uclose(nul);
+    pid = spawn(path, ac, av);
+    udup2(save, 2); uclose(save);
+    return pid;
+}
 static int https_get(char *url, char *out) {
     char tmp[PATHW], why[PATHW], more[320], *av[20], *w, *e;
     int ac, pid, st, t[2], nodate, n;
@@ -638,7 +685,7 @@ static int https_get(char *url, char *out) {
         if (nodate) av[ac++] = "-T";
         av[ac++] = url; av[ac] = 0;
         uunlink(why);
-        if ((pid = spawn("/bin/fetch", ac, av)) < 0) return fail(url, "cannot be fetched: /bin/fetch did not start", 0);
+        if ((pid = fetch_has_e ? spawn_quiet("/bin/fetch", ac, av) : spawn("/bin/fetch", ac, av)) < 0) return fail(url, "cannot be fetched: /bin/fetch did not start", 0);
         st = uwait(pid);
         if (st == 4 && fetch_has_e) { fetch_has_e = 0; continue; }    // an older fetch
         break;
@@ -948,7 +995,7 @@ static int index_from(int r, char *rel, int serials) {
         // the boot disk's own (/usr/share/pkgs: the page's, cli.js's) is
         // empty on a disk made without it, c4pc's and an installed one's:
         // no repository there, and nothing to say
-        if (!progress && ustrcmp(repos[r], "/usr/share/pkgs")) ufprintf(STDERR, "%s: no %s from %s\n", me, rel, repos[r]);
+        if (!progress && !hush && ustrcmp(repos[r], "/usr/share/pkgs")) ufprintf(STDERR, "%s: no %s from %s\n", me, rel, repos[r]);
         return 0 - 1;
     }
     // its signature (INDEX.sig): an HTTP repository's must be there and
@@ -989,8 +1036,18 @@ static void read_index() {
     int r;
     read_conf();
     if (nidx) return;
+    // a network repository after one that answered (the CD's, a disk's)
+    // that does not answer itself: one line, not three -- a machine with no
+    // network has the CD's packages and is not told off for it every time
     r = 0;
-    while (r < nrepo) { index_from(r, "INDEX", 1); ++r; }
+    while (r < nrepo) {
+        hush = is_http(repos[r]) && nidx > 0;
+        hush_why[0] = 0;
+        if (index_from(r, "INDEX", 1) < 0 && hush && !progress)
+            ufprintf(STDERR, "%s: %s: %s (the other repositories' packages only)\n", me, repos[r], hush_why[0] ? hush_why : "no INDEX");
+        hush = 0;
+        ++r;
+    }
 }
 
 // ---------------------------------------------------------------- holds
@@ -1316,13 +1373,13 @@ static int member_start() {
     t_meta_done = 1;
     m_cur = 0;
     if (!x_on) { t_stop = 1; return 0 - 1; }       // pass one ends at the first file
-    // pass two: PATH.pkgnew under ROOT, if +FILES names it
+    // pass two: DIR/.pkgnew.K beside PATH under ROOT, if +FILES names it
     p = x_path;
     *p++ = '/';
     ustrcpy(p, t_name);
     if ((k = f_find(x_path)) < 0 || f_size[k] != t_size) { t_bad = 2; return 0 - 1; }
     f_seen[k] = 1;
-    ustrcat(at(x_path, f_path[k]), ".pkgnew");
+    beside(x_path, at(x_path, f_path[k]), "new", k);
     // its directory, made
     p = x_path + ustrlen(x_path);
     while (p > x_path && *p != '/') --p;
@@ -1705,7 +1762,7 @@ static int make_links(char *name) {
                     i = ustrlen(tmp);
                     while (i > 0 && tmp[i] != '/') --i;
                     tmp[i] = 0; arc_mkdirs(tmp);
-                    ustpcpy(ustpcpy(tmp, path), ".pkgnew");
+                    beside(tmp, path, "ln", k);
                     uunlink(tmp);
                     // renamed over NEW: what was there replaced only once the link is made
                     if (ulink(path2, tmp) == 0 && urename(tmp, path) == 0) { done[k] = 1; --left; made = 1; }
@@ -1731,9 +1788,10 @@ static int make_links(char *name) {
 
 // PATH, U under /etc, is a person's (changed since OLD's record of it, or
 // not in it) and is not what the package has, NEW's bytes, SHA: kept. NEW
-// stays beside it as PATH.pkgnew where the package's has changed too
+// stays beside it as PATH.pkgnew where the package's has changed too (a
+// name /etc's short ones have room for; where it has not, NEW goes)
 static int keep_etc(char *old, char *u, char *path, char *new, char *sha) {
-    char hex[72], was[72];
+    char hex[72], was[72], pn[PATHW];
     int sz, had;
     if (!ustarts(u, "/etc/") || !exists(path)) return 0;
     had = in_record(old, u, &sz, was);
@@ -1746,7 +1804,14 @@ static int keep_etc(char *old, char *u, char *path, char *new, char *sha) {
     if (had && !ustrcmp(was, sha)) {
         uunlink(new);
         if (!progress) uprintf("%s: kept %s: changed since it was installed\n", me, u);
-    } else if (!progress) uprintf("%s: kept %s: changed here; the package's own is %s.pkgnew\n", me, u, u);
+    } else {
+        ustpcpy(ustpcpy(pn, path), ".pkgnew");
+        uunlink(pn);
+        if (urename(new, pn) < 0) {
+            uunlink(new);
+            if (!progress) uprintf("%s: kept %s: changed here; the package's own could not be put beside it as %s.pkgnew\n", me, u, u);
+        } else if (!progress) uprintf("%s: kept %s: changed here; the package's own is %s.pkgnew\n", me, u, u);
+    }
     return 1;
 }
 
@@ -1894,7 +1959,7 @@ static void fix_once() {
 // and a whole menu under their names. The new files are on the disk, the
 // drive's own cache written out (disk_sync), before the first is renamed.
 // And while one is renamed over the old one, the old one has a second name,
-// NAME.pkgwas: the disk gets the directory and the old file's inode one
+// DIR/.pkgwas.K (beside): the disk gets the directory and the old file's inode one
 // after the other, in no order one may count on, and an inode with a name
 // left is never freed. test-pkg-kernel.sh looks at /boot after every write.
 //
@@ -1922,16 +1987,16 @@ static int from_boot() { return !root[0] && (exists("/boot/grub/grub.cfg") || ex
 // everything written so far is on the disk: SYS_SYNC
 static void disk_sync() { __c4_opcode(0, 0, 0, 252); }
 // PATH's second name while a new file takes its place (above). 0, or -1
-static int hold_name(char *path) {
+static int hold_name(char *path, int k) {
     char was[PATHW];
     if (!exists(path)) return 0;
-    ustpcpy(ustpcpy(was, path), ".pkgwas");
+    beside(was, path, "was", k);
     uunlink(was);
     return ulink(path, was);
 }
-static void drop_name(char *path) {
+static void drop_name(char *path, int k) {
     char was[PATHW];
-    ustpcpy(ustpcpy(was, path), ".pkgwas");
+    beside(was, path, "was", k);
     if (exists(was)) uunlink(was);
 }
 
@@ -2043,10 +2108,10 @@ static int menu_old() {
             k = write(n, o, e - o) == e - o;
             uclose(n);
             disk_sync();
-            if (k && (hold_name(cfg) < 0 || urename(f, cfg) < 0)) k = 0;
+            if (k && (hold_name(cfg, 0 - 1) < 0 || urename(f, cfg) < 0)) k = 0;
             if (!k) uunlink(f);
             disk_sync();
-            drop_name(cfg);
+            drop_name(cfg, 0 - 1);
         }
     }
     free(o); free(b);
@@ -2221,7 +2286,7 @@ static int hold_back() {
     return 0;
 }
 
-// a write into PATH.pkgnew gave less than it was given: which, and what
+// a write into a new file (DIR/.pkgnew.K) gave less than it was given: which, and what
 static char *write_why(char *v) {
     char nb[16];
     ustpcpy(ustpcpy(ustpcpy(ustpcpy(v, ": writing "), x_path), " gave "), uitoa(x_wr, nb));
@@ -2253,7 +2318,7 @@ static int install_one(int k) {
     if (!fits(kb)) return fail(name, "does not fit on the disk", 0);
     if (progress) uprintf("@pkg %s %d\n", name, kb);
     else uprintf("%s: installing %s %s (%s, %d KB)%s%s\n", me, name, ver, arch, kb, root[0] ? " into " : "", root);
-    // pass two: every file into PATH.pkgnew
+    // pass two: every file into DIR/.pkgnew.K beside its PATH
     x_on = 1;
     read_reset();
     // the inflater's own failure (out of memory, a short read, a CRC that
@@ -2266,7 +2331,7 @@ static int install_one(int k) {
     if (!r && g < 0) r = 7;
     if (r) {
         i = 0;
-        while (i < f_n) { ustrcat(at(path, f_path[i]), ".pkgnew"); uunlink(path); ++i; }
+        while (i < f_n) { uunlink(beside(path, at(path, f_path[i]), "new", i)); ++i; }
         if (r == 4) return fail(name, "a file's SHA-256 is not what +FILES says: the package is damaged", 0);
         if (g < 0 && arc_error && !t_bad) { ustpcpy(ustpcpy(v, ": "), arc_error); return fail(name, "could not be unpacked", v); }
         return fail(name, "could not be unpacked", r == 3 ? ": cannot write under the root" : r == 8 ? ": a name in it is longer than pkg's paths, or will not read" : (r == 5 ? write_why(v) : 0));
@@ -2283,17 +2348,17 @@ static int install_one(int k) {
         else if (!root[0]) kern_other = 1;
         r = 0;
         i = 0;
-        while (i < f_n) { if (hold_name(at(path, f_path[i])) < 0) r = 1; ++i; }
+        while (i < f_n) { if (hold_name(at(path, f_path[i]), i) < 0) r = 1; ++i; }
         if (r) {
             i = 0;
-            while (i < f_n) { drop_name(at(path, f_path[i])); ustrcat(at(path, f_path[i]), ".pkgnew"); uunlink(path); ++i; }
+            while (i < f_n) { drop_name(at(path, f_path[i]), i); uunlink(beside(path, path, "new", i)); ++i; }
             return fail(name, "the kernel before it could not be kept: nothing was replaced", 0);
         }
     }
     i = 0;
     while (i < f_n) {
         at(path, f_path[i]);
-        ustpcpy(ustpcpy(path2, path), ".pkgnew");
+        beside(path2, path, "new", i);
         if (keep_etc(old, f_path[i], path, path2, f_sha[i])) { ++i; continue; }
         if (!kern) uunlink(path);
         if (urename(path2, path) < 0) return fail(name, "cannot put in place ", f_path[i]);
@@ -2302,11 +2367,11 @@ static int install_one(int k) {
     if (kern) {
         disk_sync();
         i = 0;
-        while (i < f_n) { drop_name(at(path, f_path[i])); ++i; }
+        while (i < f_n) { drop_name(at(path, f_path[i]), i); ++i; }
         if (kern_new) kern_menu = menu_old();
     }
     // links, NEW OLD each: in passes, so that one to another of this
-    // package's links is made after it; each as NEW.pkgnew renamed over NEW,
+    // package's links is made after it; each as DIR/.pkgln.K renamed over NEW,
     // so a link that cannot be made leaves what was there
     if (make_links(name) < 0) return 0 - 1;
     // what an older version had that this one has not
@@ -3071,11 +3136,99 @@ static int am_root() {
     return 1;
 }
 
+// ---------------------------------------------------------------- pkg repo
+//
+// The public repository's line in /etc/pkg.conf (under ROOT), and the
+// comment above it that says how it was chosen. c4si writes the same lines
+// on every install (since 2026-12-26, the user: "default to the HTTPS
+// source, and allow users to drop it back to HTTP if they need the
+// performance"), and an upgrade keeps what pkg repo chose. --https and
+// --http put the line where the public one was, else after the last repo
+// line (the CD's first: faster, where it is in); --off leaves its comment
+// alone, which c4si reads as "not again". Lodestar serves both, http with
+// no redirect.
+static char *PUB_HTTPS = "repo https://pkgs.jaithe.dev/";
+static char *PUB_HTTP = "repo http://pkgs.jaithe.dev/";
+static char *MARK_PUB = "# the public repository, https (pkg repo --http: plain http, faster; --off: none)";
+static char *MARK_HTTP = "# the public repository, plain http: chosen for speed (pkg repo --https: back to https)";
+static char *MARK_OFF = "# the public repository: off (pkg repo --https puts it back)";
+// a URL of the public repository's, either way
+static int pub_url(char *u) {
+    char *h;
+    if (!ustrncmp(u, "https://pkgs.jaithe.dev", 23)) h = u + 23;
+    else if (!ustrncmp(u, "http://pkgs.jaithe.dev", 22)) h = u + 22;
+    else return 0;
+    return *h == '/' || *h == ':' || *h == 10 || *h == 13 || !*h;
+}
+static int pub_line(char *p) {
+    while (*p == ' ' || *p == 9) ++p;
+    if (ustrncmp(p, "repo", 4) || (p[4] != ' ' && p[4] != 9)) return 0;
+    p = p + 4;
+    while (*p == ' ' || *p == 9) ++p;
+    return pub_url(p);
+}
+static int pub_mark(char *p) { return !ustrncmp(p, "# the public repository", 23); }
+static int is_repo_line(char *p) {
+    while (*p == ' ' || *p == 9) ++p;
+    return !ustrncmp(p, "repo", 4) && (p[4] == ' ' || p[4] == 9);
+}
+
+static int repo_cmd(char *how) {
+    char path[PATHW], *b, *p, *q, *o, *nb, *mark, *line;
+    int n, k, where, last, len, mode;
+    at(path, "/etc/pkg.conf");
+    if (!how) {
+        read_conf();
+        if (!nrepo) { uprintf("%s: no repositories (%s has no repo line)\n", me, path); return 1; }
+        n = 0; k = 0;
+        while (k < nrepo) {
+            uprintf("repo %s%s\n", repos[k], pub_url(repos[k]) ? (is_https(repos[k]) ? "   (the public repository, https)" : "   (the public repository, plain http)") : "");
+            if (pub_url(repos[k])) n = 1;
+            ++k;
+        }
+        if (ca_file) uprintf("ca %s\n", ca_file);
+        if (!n) uprintf("%s: the public repository is not asked (pkg repo --https adds it)\n", me);
+        return 0;
+    }
+    if (!ustrcmp(how, "--https")) mode = 1;
+    else if (!ustrcmp(how, "--http")) mode = 2;
+    else if (!ustrcmp(how, "--off")) mode = 0;
+    else return usage();
+    if (!(b = slurp(path, &n))) { b = dup(""); n = 0; }
+    nb = malloc(n + 512);
+    // the public lines and their comments out, where the first was noted
+    o = nb; where = 0 - 1; last = 0 - 1; p = b;
+    while (*p) {
+        q = next_line(p);
+        if (pub_line(p) || pub_mark(p)) { if (where < 0) where = o - nb; p = q; continue; }
+        line = o;
+        while (p < q) *o++ = *p++;
+        if (o[0 - 1] != 10) *o++ = 10;
+        if (is_repo_line(line)) last = o - nb;
+    }
+    len = o - nb;
+    k = where >= 0 ? where : last >= 0 ? last : len;
+    mark = mode == 1 ? MARK_PUB : mode == 2 ? MARK_HTTP : MARK_OFF;
+    o = malloc(len + 512);
+    memcpy(o, nb, k);
+    p = ustpcpy(o + k, mark); *p++ = 10;
+    if (mode) { p = ustpcpy(p, mode == 1 ? PUB_HTTPS : PUB_HTTP); *p++ = 10; }
+    memcpy(p, nb + k, len - k);
+    p = p + len - k;
+    *p = 0;
+    if (dry) { out(o); return 0; }
+    if (put_file(path, o, p - o) < 0) return fail(path, "cannot be written", 0);
+    if (mode == 1) uprintf("%s: %s: the public repository over https (%s)\n", me, path, PUB_HTTPS + 5);
+    else if (mode == 2) uprintf("%s: %s: the public repository over plain http (%s): faster, the INDEX's signature still checked\n", me, path, PUB_HTTP + 5);
+    else uprintf("%s: %s: the public repository is not asked (pkg repo --https puts it back)\n", me, path);
+    return 0;
+}
+
 static int usage() {
     err("usage: pkg [-R ROOT] [--repo DIR|URL]... [--ca FILE] [--arch ix32|ix64] [-P] [-n] [-y] [-f] [--no-recommends] COMMAND ...\n"
         "  install|add NAME[:ARCH]|FILE.pkg...   remove|del NAME...   upgrade [NAME...]   repair\n"
         "  list [-a]   search WORD   info NAME|FILE.pkg   files NAME   owner PATH   verify [NAME]\n"
-        "  revert [SET [-n] | --undo]\n");
+        "  revert [SET [-n] | --undo]   repo [--https | --http | --off]\n");
     return 2;
 }
 
@@ -3111,7 +3264,7 @@ int main(int argc, char **argv) {
     may_keep = r;
     if (!r && (!ustrcmp(cmd, "install") || !ustrcmp(cmd, "add") || !ustrcmp(cmd, "remove") ||
         !ustrcmp(cmd, "del") || !ustrcmp(cmd, "upgrade") || !ustrcmp(cmd, "update") || !ustrcmp(cmd, "repair") ||
-        (!ustrcmp(cmd, "revert") && i < argc))) {
+        (!ustrcmp(cmd, "revert") && i < argc) || (!ustrcmp(cmd, "repo") && i < argc && !dry))) {
         if (progress) uprintf("@error - only root may change the packages\n");
         else err("pkg: only root may change the packages\n");
         return 1;
@@ -3156,6 +3309,7 @@ int main(int argc, char **argv) {
         if (!progress) uprintf("%s: %d packages in %d repositories\n", me, nidx, nrepo);
         return nrepo && nidx ? 0 : 1;
     }
+    if (!ustrcmp(cmd, "repo")) return repo_cmd(i < argc ? argv[i] : 0);
     if (!ustrcmp(cmd, "list")) return list(i < argc && !ustrcmp(argv[i], "-a"));
     if (!ustrcmp(cmd, "search") && i < argc) return search(argv[i]);
     if (!ustrcmp(cmd, "info") && i < argc) return info(argv[i]) < 0;

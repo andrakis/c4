@@ -59,7 +59,9 @@
 //   screen=WxH  timeout=S  hostname=NAME  eject=0|1
 //   source=cd|net|both|copy           where the components come from (below)
 //   repo=URL                          the internet repository (source=net,
-//                                     both): https://pkgs.jaithe.dev/ unless said
+//                                     both): https://pkgs.jaithe.dev/ unless said;
+//                                     http://pkgs.jaithe.dev/ makes the disk's
+//                                     public line plain http (any source)
 //   ca=FILE                           its certificate leads to a root in FILE
 //                                     (a LAN repository with a CA of its own)
 // Components and versions are the system's own lists, in /usr/share/install
@@ -86,7 +88,8 @@
 // c4si -u (docs/c4ix-install.md, "Upgrading"): no partitioning, no
 // mkfs. Every file of the running system is written over the disk's of
 // the same path, but what is the person's: /home's, /root's, /etc/rc,
-// /etc/hostname, /etc/passwd, /etc/shadow and the SSH host key are kept as
+// /etc/hostname, /etc/passwd, /etc/shadow, /etc/pkg.conf (its public line
+// as pkg repo left it) and the SSH host key are kept as
 // they are, only those the disk has not are added. Nothing on the disk is
 // deleted, so what the system does not ship stays as it was -- the games'
 // settings and saved games, the desktop's /etc/desktop.cfg, the Machines'
@@ -112,7 +115,7 @@
 // installed. Where the newer kernel package comes from the repository, the
 // /boot files it put there stay (c4pc and the kernel the CD has are older).
 // The disk's /etc/pkg.conf then asks the repository first (@repo URL), the
-// CD's line kept. --probe-source is the check a front end runs first: the
+// CD's line and the public repository's (where repo= is another) kept. --probe-source is the check a front end runs first: the
 // network card and its address (DHCP's), the repository answering, its
 // INDEX's signature good. It says, a line each:
 //   @net card 0|1             a network card, up
@@ -144,10 +147,21 @@
 // its own disk). And as a guest has no CD unless one is given it, the
 // disk's /etc/pkg.conf asks the public repository first
 // (https://pkgs.jaithe.dev/), the CD's line kept only where this machine
-// has the CD; a pkg.conf the person changed (no stock CD line) is left
-// as it is, but for the public repository's http:// line of before
-// 2026-12-23, which is made https:// (the user: "move it over to https";
-// Lodestar still answers http, for the pkgs of before). --progress: @repo URL.
+// has the CD.
+//
+// Every disk's /etc/pkg.conf (since 2026-12-26, the user: "default to the
+// HTTPS source, and allow users to drop it back to HTTP if they need the
+// performance") asks the public repository, https://pkgs.jaithe.dev/,
+// after the CD (a guest's: first, above), so that pkg upgrade finds what
+// is newer over the internet; repo=http://pkgs.jaithe.dev/ in the answers
+// makes it plain http, and pkg repo --http, --https or --off changes it
+// later. A pkg.conf that names an internet repository already, or whose
+// public line pkg repo --off took out, is left as it is, but for the
+// public repository's http:// line c4si wrote before 2026-12-23, which is
+// made https:// unless pkg repo --http chose it (the user: "move it over
+// to https"; Lodestar still answers http, with no redirect). --progress:
+// @repo URL where that line is the first, @repo-after URL where the CD's
+// comes before it.
 //
 // What is on the disk now is ERASED by an install: c4si says so, with
 // the disk's size, and goes on only when "yes" is typed (or the answers
@@ -563,7 +577,7 @@ static int owner(char *path) {
 // on an install
 static int mine(char *path) {
     return pat_is("/home/", 6, path) || pat_is("/root/", 6, path) || !ustrcmp(path, "/etc/rc") ||
-        !ustrcmp(path, "/etc/hostname") || !ustrcmp(path, "/etc/passwd") || !ustrcmp(path, "/etc/shadow") ||
+        !ustrcmp(path, "/etc/hostname") || !ustrcmp(path, "/etc/passwd") || !ustrcmp(path, "/etc/shadow") || !ustrcmp(path, "/etc/pkg.conf") ||
         pat_is("/etc/dropbear/", 14, path);
 }
 static int left_out(char *path) {
@@ -1999,52 +2013,108 @@ static int write_records() {
     return 0;
 }
 
-// a guest's /etc/pkg.conf on the disk (above): the public repository's
-// line before the first repo line, the CD's line kept where CD. Only a
-// stock file is changed: one with the CD's line and not the public one.
-// 1 the public repository is its first now, 0 not
+// the disk's /etc/pkg.conf, on every install and upgrade (since
+// 2026-12-26; the user: "default to the HTTPS source, and allow users to
+// drop it back to HTTP if they need the performance"): the public
+// repository's line, so that pkg upgrade finds what is newer over the
+// internet. It goes after the other repo lines (the CD's: faster, where
+// the CD is in); a guest's goes first, as since 2026-12-21, its CD's line
+// kept only where the machine has the CD (CD). repo=http://pkgs.jaithe.dev/
+// makes it plain http. A pkg.conf that names an internet repository
+// already, or whose public line pkg repo --off took out, is left as it is
+// -- but for the http:// line c4si wrote before 2026-12-23, made https://
+// unless pkg repo --http chose it -- and a repo= of the public
+// repository's puts its line in all the same. base's own pkg.conf has the
+// public line after the CD's (since 2026-12-26), so a PC's is left as base
+// wrote it, and pkg verify finds it so; a guest's, nothing in it but the
+// CD's line, the public one and comments (PLAIN: base's, or c4si's), is
+// put in a guest's order all the same. pkg repo (pkg.c) writes these lines
+// and comments in the same words
 static char *PUBREPO = "repo https://pkgs.jaithe.dev/";
 static char *OLDPUB = "repo http://pkgs.jaithe.dev/";
-static int guest_pkgconf(int cd) {
-    char *p, *q, *o;
-    int n, put, has_cd, has_pub, has_old;
-    if ((n = uslurp("/mnt/install/etc/pkg.conf", text, sizeof text - 1)) <= 0) return 0;
+static char *MARK_PUB = "# the public repository, https (pkg repo --http: plain http, faster; --off: none)";
+static char *MARK_HTTP = "# the public repository, plain http: chosen for speed (pkg repo --https: back to https)";
+// a URL of the public repository's, either way
+static int pub_url(char *u) {
+    char *h;
+    if (!ustrncmp(u, "https://pkgs.jaithe.dev", 23)) h = u + 23;
+    else if (!ustrncmp(u, "http://pkgs.jaithe.dev", 22)) h = u + 22;
+    else return 0;
+    return *h == '/' || *h == ':' || *h == 10 || *h == 13 || !*h;
+}
+static int pub_line(char *p) { return !ustrncmp(p, "repo ", 5) && pub_url(p + 5); }
+// its comment: MARK_PUB, MARK_HTTP, pkg repo --off's, or c4si's of before
+static int pub_mark(char *p) { return !ustrncmp(p, "# the public repository", 23); }
+static int net_line(char *p) { return !ustrncmp(p, "repo http://", 12) || !ustrncmp(p, "repo https://", 13); }
+static char *next_ln(char *p) { while (*p && *p != 10) ++p; return *p ? p + 1 : p; }
+static void pub_pkgconf(int guest, int cd) {
+    char *p, *q, *o, *s, *mark, want[PATHW + 8];
+    int n, k, len, has_net, has_off, has_old, chosen, at, first, last, plain;
+    // the public line: repo='s, where it names the public repository
+    ustrcpy(want, PUBREPO);
+    if (pub_url(a_repo)) { ustrcpy(want, "repo "); cpy_to(want + 5, a_repo, PATHW); }
+    mark = !ustrncmp(want, "repo http://", 12) ? MARK_HTTP : MARK_PUB;
+    if ((n = uslurp("/mnt/install/etc/pkg.conf", text, sizeof text - 1)) < 0) n = 0;
     text[n] = 0;
-    has_cd = 0; has_pub = 0; has_old = 0;
+    has_net = 0; has_off = 0; has_old = 0; chosen = 0; plain = 1;
     p = text;
     while (*p) {
-        if (line_is(p, "repo /mnt/c4pc/pkgs")) has_cd = 1;
-        if (line_is(p, PUBREPO)) has_pub = 1;
+        if (*p != 10 && *p != 13 && *p != '#' && !pub_line(p) && !line_is(p, "repo /mnt/c4pc/pkgs") && !line_is(p, "repo /usr/share/pkgs")) plain = 0;
+        if (net_line(p)) has_net = 1;
         if (line_is(p, OLDPUB)) has_old = 1;
-        while (*p && *p != 10) ++p;
-        if (*p) ++p;
+        if (line_is(p, MARK_HTTP)) chosen = 1;
+        if (pub_mark(p) && !ustrncmp(p + 23, ": off", 5)) has_off = 1;
+        p = next_ln(p);
     }
-    if (has_pub && !has_old) return 1;
-    if (!has_cd && !has_old) return 0;                    // the person's own: as it is
-    o = buf; put = 0; p = text;
+    // the person's choice (or a repository of their own) kept, but where
+    // repo= asks for the public one otherwise
+    if (!ustrcmp(want, PUBREPO) && (has_off || (has_net && !(has_old && !chosen) && !(guest && plain)))) return;
+    // (a guest's plain file whose http line pkg repo --http chose: kept http)
+    if (!ustrcmp(want, PUBREPO) && chosen && has_old) { ustrcpy(want, OLDPUB); mark = MARK_HTTP; }
+    o = buf; at = 0 - 1; first = 0 - 1; last = 0 - 1; p = text;
     while (*p) {
-        q = p; while (*q && *q != 10) ++q;
-        // the old http line: the https one in its place (or none, where
-        // the file has that already)
-        if (line_is(p, OLDPUB)) {
-            if (!has_pub) { o = ustpcpy(o, PUBREPO); *o = 10; ++o; }
-            p = *q ? q + 1 : q;
-            continue;
-        }
-        if (!put && !has_pub && !has_old && !ustrncmp(p, "repo ", 5)) {
-            o = ustpcpy(o, "# the public repository (c4si: this machine is the hypervisor's, with no CD)\n");
-            o = ustpcpy(o, PUBREPO); *o = 10; ++o; put = 1;
-        }
-        if (!cd && line_is(p, "repo /mnt/c4pc/pkgs")) { p = *q ? q + 1 : q; continue; }
+        q = next_ln(p);
+        // the public lines and their comments out: the one wanted goes where the first was
+        if (pub_line(p) || pub_mark(p)) { if (at < 0) at = o - buf; p = q; continue; }
+        if (guest && !cd && line_is(p, "repo /mnt/c4pc/pkgs")) { p = q; continue; }
+        s = o;
         while (p < q) { *o = *p; ++o; ++p; }
-        if (*p) { *o = 10; ++o; ++p; }
+        if (o[0 - 1] != 10) { *o = 10; ++o; }
+        if (!ustrncmp(s, "repo ", 5)) { if (first < 0) first = s - buf; last = o - buf; }
     }
-    *o = 0;
-    if (write_file("/mnt/install/etc/pkg.conf", buf, o - buf) < 0) return 0;
-    // first, as it says, only where its first repo line is the public one
-    p = buf;
-    while (*p && ustrncmp(p, "repo ", 5)) { while (*p && *p != 10) ++p; if (*p) ++p; }
-    return line_is(p, PUBREPO);
+    len = o - buf;
+    // (a guest's goes before its first repository, or where it was if earlier)
+    k = guest && first >= 0 ? (at >= 0 && at < first ? at : first) : at >= 0 ? at : last >= 0 ? last : len;
+    // the lines after K aside (into text), the public line, then them
+    n = 0; while (k + n < len) { text[n] = buf[k + n]; ++n; }
+    o = ustpcpy(buf + k, mark); *o = 10; ++o;
+    o = ustpcpy(o, want); *o = 10; ++o;
+    k = 0; while (k < n) { *o = text[k]; ++o; ++k; }
+    if (write_file("/mnt/install/etc/pkg.conf", buf, o - buf) < 0) warn("/etc/pkg.conf could not be written: pkg upgrade may not find the public repository");
+}
+// what the disk's /etc/pkg.conf asks over the internet (@repo): its first
+// such line's URL into repo_at; 1 the first repo line, 3 after others
+// (the CD's), 0 none
+static char repo_at[PATHW];
+static int pkgconf_says() {
+    char *p, *q;
+    int n, k, nth;
+    if ((n = uslurp("/mnt/install/etc/pkg.conf", text, sizeof text - 1)) <= 0) return 0;
+    text[n] = 0;
+    p = text; nth = 0;
+    while (*p) {
+        if (!ustrncmp(p, "repo ", 5)) {
+            ++nth;
+            if (net_line(p)) {
+                q = p + 5; k = 0;
+                while (*q && *q != 10 && *q != 13 && *q != ' ' && k < PATHW - 1) { repo_at[k] = *q; ++k; ++q; }
+                repo_at[k] = 0;
+                return nth == 1 ? 1 : 3;
+            }
+        }
+        p = next_ln(p);
+    }
+    return 0;
 }
 
 // installed from the repository (source=net, both): the disk's
@@ -2052,10 +2122,14 @@ static int guest_pkgconf(int cd) {
 // pkg upgrade finds it; with ca=, that CA (copied to /etc/pkg/repo-ca.crt)
 // is the one its certificate must lead to. 1 when it is the first now
 static int src_pkgconf() {
-    char *p, *q, *o, want[PATHW + 8], cal[64];
-    int n, put;
+    char *p, *q, *o, *why, want[PATHW + 8], cal[64];
+    int n, put, pub;
     if (a_src == SRC_CD) return 0;
     ustrcpy(want, "repo "); ustrcat(want, a_repo);
+    // the public repository's: its own comment (pkg repo knows it), the
+    // one above where pub_pkgconf put its line taken out
+    pub = pub_url(a_repo);
+    why = pub ? (!ustrncmp(a_repo, "http://", 7) ? MARK_HTTP : MARK_PUB) : "# the repository C4IX was installed from (c4si)";
     if ((n = uslurp("/mnt/install/etc/pkg.conf", text, sizeof text - 1)) < 0) n = 0;
     text[n] = 0;
     cal[0] = 0;
@@ -2069,18 +2143,18 @@ static int src_pkgconf() {
         q = p; while (*q && *q != 10) ++q;
         // the repository's line, and a ca line, go where the first repo line was
         if (!put && (!ustrncmp(p, "repo ", 5) || !ustrncmp(p, "ca ", 3))) {
-            o = ustpcpy(o, "# the repository C4IX was installed from (c4si)\n");
+            o = ustpcpy(o, why); *o = 10; ++o;
             o = ustpcpy(o, want); *o = 10; ++o;
             if (cal[0]) { o = ustpcpy(o, cal); *o = 10; ++o; }
             put = 1;
         }
-        // ... and not again where it had them
-        if (line_is(p, want) || (cal[0] && !ustrncmp(p, "ca ", 3))) { p = *q ? q + 1 : q; continue; }
+        // ... and not again where it had them (nor their comment)
+        if (line_is(p, want) || line_is(p, why) || (pub && pub_mark(p)) || (cal[0] && !ustrncmp(p, "ca ", 3))) { p = *q ? q + 1 : q; continue; }
         while (p < q) { *o = *p; ++o; ++p; }
         if (*p) { *o = 10; ++o; ++p; }
     }
     if (!put) {
-        o = ustpcpy(o, "# the repository C4IX was installed from (c4si)\n");
+        o = ustpcpy(o, why); *o = 10; ++o;
         o = ustpcpy(o, want); *o = 10; ++o;
         if (cal[0]) { o = ustpcpy(o, cal); *o = 10; ++o; }
     }
@@ -2154,8 +2228,9 @@ static int put_system1(char *disk, int d, int p1, char *dev1, int guest) {
     if (write_apps() < 0) warn("/etc/desktop.apps could not be written");
     if (a_hostname[0]) { k = ustrlen(a_hostname); a_hostname[k] = 10; write_file("/mnt/install/etc/hostname", a_hostname, k + 1); a_hostname[k] = 0; }
     if (write_conf(disk) < 0) warn("/etc/install.conf could not be written");
-    repo = guest && guest_pkgconf(boot_disc());
-    if (bypkg && src_pkgconf()) repo = 2;
+    pub_pkgconf(guest, boot_disc());
+    if (bypkg) src_pkgconf();
+    repo = pkgconf_says();
     if (!bypkg) write_records();
     if (two && put_other(disk, d)) return 1;
     step("finish", "writing everything out");
@@ -2176,7 +2251,7 @@ static int put_system1(char *disk, int d, int p1, char *dev1, int guest) {
         asked = *(int *)R_RES >= 0;
         if (progress) uprintf("@boots %s\n", asked ? "disk" : "ask");
     } else if (guest && progress) uprintf("@boots other\n");
-    if (repo && progress) uprintf("@repo %s\n", repo == 2 ? a_repo : PUBREPO + 5);
+    if (repo && progress) uprintf("@repo%s %s\n", repo == 3 ? "-after" : "", repo_at);
     if (progress) { uprintf("@done %d %d %s\n", kb_done, n_files, disk); return 0; }
     uprintf("\n");
     if (upgrade) uprintf("  c4si: upgraded: %d files written, %d directories, %d MB; your own files as they were", n_files, n_dirs, kb_done / 1024);
@@ -2196,7 +2271,8 @@ static int put_system1(char *disk, int d, int p1, char *dev1, int guest) {
         uprintf(".\n  C4IX boots from %s now: take the CD out (or boot from the disk first,\n", disk);
         uprintf("  the VM's BIOS settings) and reboot. / is %s's: every change is kept.\n", dev1);
     }
-    if (repo) uprintf("  Packages: pkg asks %s first (/etc/pkg.conf).\n", repo == 2 ? a_repo : PUBREPO + 5);
+    if (repo == 1) uprintf("  Packages: pkg asks %s first (/etc/pkg.conf).\n", repo_at);
+    if (repo == 3) uprintf("  Packages: pkg asks this disk's and the CD's packages first, then %s\n  (/etc/pkg.conf; pkg repo --http makes that plain http, faster).\n", repo_at);
     uprintf("\n");
     return 0;
 }

@@ -20,8 +20,13 @@
 // /proc/version had said release 1 since 2026-12-17, and the packages are
 // 1-c4.N. 1.1.0 (2026-12-23): #! scripts run (loader.c, loader_shebang).
 // 1.1.0 has socketpair too (2026-12-24, SYS_SOCKPAIR, vfs.c "a socketpair"):
-// it was not published before it came.
-#define C4IX_VERSION "1.1.0"
+// it was not published before it came. The 2026-12-26 set's 1.1.0 had 308
+// calls: SYS_FTRUNC64 to SYS_HALTHOLD (plan-2gb) came without a bump.
+// 1.2.0 (2026-12-27): SYS_FSTRIM, SYS_FPUNCH (plan-trim), SYS_SIGIGN, and
+// SYS_READDIR2 with names up to 255 bytes and paths up to 1023
+// (plan-longnames), so 313 calls; on the 64-bit kernel, 32-bit programs
+// (plan-compat32) and a user window up to 1 GB.
+#define C4IX_VERSION "1.2.0"
 
 // ---- host detection (host.c) ----
 // __c4_info() bit values, mirroring c4m.c's C4I_* enum. boot.c refuses

@@ -2092,3 +2092,11 @@ void warn(const char *fmt, ...) { va_list ap; va_start(ap, fmt); vwarn(fmt, ap);
 void warnx(const char *fmt, ...) { va_list ap; va_start(ap, fmt); vwarnx(fmt, ap); va_end(ap); }
 void err(int code, const char *fmt, ...) { va_list ap; va_start(ap, fmt); verr(code, fmt, ap); va_end(ap); }
 void errx(int code, const char *fmt, ...) { va_list ap; va_start(ap, fmt); verrx(code, fmt, ap); va_end(ap); }
+
+// ---- wait3 and wait4: BSD's waitpid, with a usage C4IX does not keep ----
+#include <sys/resource.h>
+int wait4(int pid, int *status, int options, struct rusage *ru) {
+    if (ru) memset(ru, 0, sizeof(struct rusage));
+    return waitpid(pid, status, options);
+}
+int wait3(int *status, int options, struct rusage *ru) { return wait4(-1, status, options, ru); }

@@ -20,10 +20,11 @@
 # and tdoom symbolic links to doom.c4r (vfs-games.py), then doom-32 and the
 # doom-shareware it recommends, pkg owner naming doom-32 for both names, both
 # removed again.
-# 64 bits: vi and btop (vi-64, btop-64); doom, which has no doom-64, the
-# 32-bit doom-32 with lib32 (the 32-bit system's libraries, at /lib32), as
-# this system runs 32-bit programs (plan-compat32 C6); doom-shareware (arch
-# all) taken.
+# 64 bits: the desktop's four pictures (the hypervisor's two among them) in
+# desktop-64 and on the 64-bit disk; vi and btop (vi-64, btop-64); doom,
+# which has no doom-64, the 32-bit doom-32 with lib32 (the 32-bit system's
+# libraries, at /lib32), as this system runs 32-bit programs (plan-compat32
+# C6); doom-shareware (arch all) taken.
 set -u
 WHICH=${1:-all}
 IMAGES=${PKG_IMAGES:-${C4PC_IMAGES:-src/c4bb/images}}
@@ -135,6 +136,18 @@ run32 () {
 
 run64 () {
   echo "  ---   64 bits (c4pc-host64w, .c4pc/disk64)"
+  # the desktop's pictures (wall.c wall_pick), the hypervisor's control
+  # C4IX's own among them: on the 64-bit disk and in desktop-64, as at 32 bits
+  local d m=
+  d=$(pk desktop-64)
+  zcat "$d" | tar tf - > $W/desk64.files 2> /dev/null
+  for f in c4ix c4ix-wide hv hv-wide; do
+    grep -qx "usr/share/splash/$f.c4p.gz" $W/desk64.files || m="$m desktop-64:$f"
+    grep -q "^[[:space:]]*$f.c4p.gz: " .c4pc/disk64/c4ix.vfs.txt || m="$m vfs:$f"
+  done
+  for f in "" -wide -hv -hv-wide; do [ -s .c4pc/disk64/c4ix-splash$f.c4p.gz ] || m="$m disk64:c4ix-splash$f"; done
+  [ -z "$m" ] && ok "the pictures, hv.c4p.gz and hv-wide.c4p.gz among them: in desktop-64 and on the 64-bit disk" \
+    || bad "the 64-bit desktop's pictures missing:$m"
   [ -f $W/repo/pkg64.c4r ] || { bad "no .c4pc/disk64/c4ix-pkg.c4r"; return; }
   mke2fs -q -t ext2 -b 1024 $W/t64.img 32M
   printf '%s\n' 'mount hd0 /mnt/r' 'mount hd1 /mnt/t' 'cp /mnt/r/pkg64.c4r /bin/pkg' "${KEYIN[@]}" \

@@ -5163,6 +5163,14 @@ PHONY += test-c4pc-place
 test-c4pc-mixed: c4pcw64.elf c4pc.iso .c4pc/disk64.tar
 	bash $(C4PC_TESTS)/test-c4pc-mixed.sh
 PHONY += test-c4pc-mixed
+# the order machines start in at boot (vm order) and forwards kept by name (vm forward --keep), in QEMU/KVM
+test-c4pc-vmorder: c4pcw64.elf c4pc.iso .c4pc/disk64.tar
+	bash $(C4PC_TESTS)/test-c4pc-vmorder.sh
+PHONY += test-c4pc-vmorder
+# a C4DOS guest's home drive, B: (C_HOME, vm up, vm home), in QEMU/KVM
+test-c4pc-doshome: c4pc.elf c4pc.iso
+	C4PC_DOS=$(C4PC_DOS) bash $(C4PC_TESTS)/test-c4pc-doshome.sh
+PHONY += test-c4pc-doshome
 # 32-bit programs on the 64-bit C4IX in QEMU/KVM (plan-compat32): pkg installs the
 # ix32 doom and netsurf with lib32; Doom in a window and on the full display, with
 # its sound; NetSurf's window (src/c4pc/tests/test-c4pc-compat.sh)
@@ -5222,7 +5230,7 @@ PHONY += test-c4pc-tulip
 # hvweb's server and login (plan-hvweb W1, test-hvweb.sh and test-hvweb.py):
 # built for Linux and driven there first (test-hvweb-host, seconds), then in
 # VM 0 under QEMU, through hvweb's own vm forward of the PC's 8080
-test-hvweb-host: $(SRCS)/c4ix/user/hvweb.c .c4pc/hvweb-www.h $(C4PC_TESTS)/test-hvweb.py $(C4PC_TESTS)/test-hvweb-proxy.py $(C4PC_TESTS)/test-hvweb-scale.js $(C4PC_TESTS)/test-hvweb.sh
+test-hvweb-host: $(SRCS)/c4ix/user/hvweb.c .c4pc/hvweb-www.h $(C4PC_TESTS)/test-hvweb.py $(C4PC_TESTS)/test-hvweb-proxy.py $(C4PC_TESTS)/test-hvweb-scale.js $(C4PC_TESTS)/test-hvweb-newdisk.js $(C4PC_TESTS)/test-hvweb-split.js $(C4PC_TESTS)/test-hvweb.sh
 	mkdir -p .c4pc
 	gcc -O2 -Wall -Wno-pointer-sign -Wno-unused-result -D HVWEB_HOST -D _GNU_SOURCE -I .c4pc -o .c4pc/hvweb-host $(SRCS)/c4ix/user/hvweb.c -lcrypt
 	bash $(C4PC_TESTS)/test-hvweb.sh host
@@ -5247,6 +5255,21 @@ test-vmbus: $(C4PC_TESTS)/test-vmbus.c $(HV_GUEST_SRC) $(C4PC_SRC)/pc/hyperv.h $
 	gcc -O2 -Wall -Wextra -Wno-unused-parameter -D HV_PLAYED -I $(C4PC_SRC) $(C4PC_TESTS)/test-vmbus.c $(HV_GUEST_SRC) -o .c4pc/test-vmbus
 	.c4pc/test-vmbus
 PHONY += test-vmbus
+# a text screen's CP437 as c4pc draws it (pc/cp437.h: screen.c's console and the
+# guests' text screens): blocks and box drawing as shapes, letters as font.c's
+# Latin-1 glyph of the same letter; gcc only
+test-cp437: $(C4PC_TESTS)/test-cp437.c $(C4PC_SRC)/pc/cp437.h $(C4PC_SRC)/font.c $(C4PC_SRC)/font.h .c4pc/fontdata.c
+	mkdir -p .c4pc
+	gcc -O2 -Wall -Wextra -Wno-unused-parameter -I $(C4PC_SRC) $(C4PC_TESTS)/test-cp437.c $(C4PC_SRC)/font.c .c4pc/fontdata.c -o .c4pc/test-cp437 -lm
+	.c4pc/test-cp437
+PHONY += test-cp437
+# a machine's console as a log to read (src/c4ix/include/logclean.h: Machines'
+# Log tab and hvweb's /api/log): control codes, a program's own screen, UTF-8; gcc only
+test-logclean: $(C4PC_TESTS)/test-logclean.c $(SRCS)/c4ix/include/logclean.h
+	mkdir -p .c4pc
+	gcc -O2 -Wall -Wextra -Wno-unused-function -I $(SRCS)/c4ix/include $(C4PC_TESTS)/test-logclean.c -o .c4pc/test-logclean
+	.c4pc/test-logclean
+PHONY += test-logclean
 # multiboot2's information read as v1's (plan-hvweb W10.1, pc/mb2.h): a
 # made-up block of GRUB's tags, on Linux (test-mb2.c). Seconds
 test-mb2: $(C4PC_TESTS)/test-mb2.c $(C4PC_SRC)/pc/mb2.h

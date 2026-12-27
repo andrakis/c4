@@ -59,6 +59,9 @@ are the plan.
 | 26 NETDEF | NAT network A0's byte 0 (255 a new one, or the one named) called the string at A2, A1/A0's byte 1, its way out on (A0's byte 2: 1) or host-only; its index, -1 bad, -2 full, -3 overlapping; `vm network add`, `set` | VM 0 |
 | 27 NETDEL | network A0 (2-7, with no machine on it); `vm network del` | VM 0 |
 | 28 NETINFO | a line for every network and every port (their counts) into A0, A1 bytes; `vm network`, Networks | VM 0 |
+| 49 HOME | machine A0's home drive, B: (made, not started): a tar of A2 bytes at A1 (0: empty), a drive of files the guest writes; vm up gives a C4DOS machine /vm/NAME/home.tar | VM 0 |
+| 50 HOMEGET | machine A0's home drive as a tar into A1, A2 bytes there: its size (A2 0: the size alone), -2 more than A2 | VM 0 |
+| 51 HOMEGEN | how many times machine A0's home files changed since HOME: `vm home` writes home.tar when it moves; -1 no home | VM 0 |
 
 - **Every processor**: under `--hv` c4pc starts all the PC's processors.
   VM 0's CPUs have the first (`--cpus N`; 2 of 4 or more when it does
@@ -215,7 +218,17 @@ are the plan.
   mb N, mmu yes|no (yes if it does not say), disk FILE, cdrom FILE|pc,
   args ... (none: the text console), autostart yes|no, system NAME.
   `vmd` (vm under another name) starts every machine whose vm.cfg says
-  autostart.
+  autostart, in the order its `order N` lines say (1 first; `vm order NAME
+  N`, `-` for none), those with none after them, each lot by name. The
+  order they start in is the order of their slots, so of their ids and
+  their addresses inside (10.4.0.ID+1); before 2026-12-27 it was /vm's
+  directory order, which ext2 does not keep alphabetical, so a new
+  machine with autostart could move the others (Cyron's dos, made later,
+  took vm1 from web). A `forward tcp|udp PORT PORT2` line (`vm forward
+  tcp PORT NAME:PORT2 --keep` writes it) is put back by `vm up` each time
+  the machine starts, to the address it has then: a forward goes to an
+  address, which an id that moved would leave pointing at another
+  machine, or none. `vm forward -d` takes the kept line away too.
 - **The 64-bit hypervisor (2026-12-20)**: GRUB's "64-bit hypervisor, NAT"
   and (since 2026-12-22) "64-bit hypervisor, bridged" entries boot c4pcw64.elf `--hv` with the 64-bit kernel and
   disk (`c4ix64.c4r`, `disk64.tar`). VM 0 is then the 64-bit C4IX, with
@@ -311,9 +324,14 @@ machine's `bits`, and HOST's `words 32 64` says the hypervisor runs both.
   text 978 KB -> 1318 KB) and nothing to a machine.
 - **Games** (X6): where the hypervisor runs 32-bit machines, the control
   C4IX's desktop has a **Games** icon, after Machines: `vm games` makes
-  machine `games` the first time (a 32-bit C4DOS: grin, and the games in
-  \GAMES; `vm create games 0 0 c4dos bits=32`), starts it (or resumes it)
-  if it is not running, and Machines shows it in its view, holding the keys
+  machine `games` the first time (a 32-bit C4IX at its desktop, 384 MB,
+  from its archive with the games in it, no disk of its own; `vm create
+  games 384 0 c4ix bits=32`), starts it (or resumes it) if it is not
+  running, and Machines shows it in its view, holding the keys. `vm games
+  --dos` does the same with machine `games-dos`, the 32-bit C4DOS (grin,
+  and the games in \GAMES; `vm create games-dos 0 0 c4dos bits=32`), which
+  was `games` itself before 2026-12-27 (a machine made then keeps its
+  vm.cfg: `vm delete games -y` and `vm games` make the C4IX one). Either way
   -- play there, or Full Screen. A guest is heard while its view holds the
   keys, as an attached one is (hv.c hv_snd_fill). The games are not VM 0's
   own: a 64-bit C4IX runs 64-bit programs alone, and they are 32-bit.
@@ -346,6 +364,23 @@ default; lan; none; or one of `vm network`'s), as `vm net` would:
 | c4ix-text | C4IX at its text console | c4ix32.c4r, c4ix.tar | 128 MB |
 | c4ke | C4KE, at c4sh | c4ke32.c4r, c4ix.tar | 128 MB |
 | c4dos | C4DOS: grin, and the games in \GAMES | c4dos32.c4r, c4dos.tar | 256 MB |
+
+**C4DOS's home drive, B:** (2026-12-27). C4DOS's disk says `DRIVES.SYS
+HOME=B:`; the page keeps B: in the browser, and a hypervisor guest had A:
+(its archive) and the CD alone, so DOS said `HOME=B: cannot be written` and
+put what it saved on its RAM disk, gone at its next start. vm up gives a
+C4DOS machine `/vm/NAME/home.tar` as B: (HOME: none there yet, an empty
+one; vm.cfg's `home FILE` another file, `home none` none), and starts `vm
+home NAME` beside it, which writes the file again two seconds after its
+files change (HOMEGEN, HOMEGET), as the machine halts, and as VM 0 shuts
+down (which waits for it). The file is written whole as home.tar.new and
+renamed over the old, so a power cut leaves one or the other. vm up takes
+the files once more before it makes a halted machine again. Its memory is
+what the guest writes (64 MB at most), held by c4pc while the machine is
+made. An older c4pc knows no HOME: vm says so, and DOS has no B: there.
+`make test-c4pc-doshome` (QEMU/KVM) boots a C4DOS whose AUTOEXEC types
+B:SEEN.TXT and then writes it: nothing the first time, boot-mark the
+second, and home.tar on VM 0's disk read back holding it.
 
 On the 64-bit hypervisor (c4pcw64.elf), the same systems of 64-bit
 words:

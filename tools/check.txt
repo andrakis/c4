@@ -259,6 +259,8 @@ test-c4pc-tulip      full   needs=kvm,python,net with=ports
 test-c4pc-tulip-rings full  gcc -m32 only: tulip.c's rings against a card played on Linux
 test-c4pc-tiles      full   gcc only: tiles.h's packing (SCREEN) against an unpacker played on Linux
 test-vmbus           full   gcc only: c4pc's Hyper-V guest side (W9) against a Hyper-V played on Linux
+test-cp437           full   gcc only: a text screen's CP437 as c4pc draws it (pc/cp437.h): half blocks, shades and box lines filling their cells, letters as font.c's Latin-1 glyphs; seconds
+test-logclean        full   gcc only: a machine's console as a log to read (logclean.h, Machines' Log and hvweb's /api/log): tdoom's screen one line, colours gone, CR and backspace, UTF-8 as Latin-1; seconds
 test-mb2             full   gcc only: multiboot2's tags (UEFI's GRUB, W10) read as multiboot v1's
 test-c4pc-uefi       full   needs=kvm,python  c4pc.iso by UEFI in QEMU with OVMF: the hypervisor, the network, a machine
 test-c4pc-isoboot    full   needs=kvm,python  c4pc.iso (its UEFI entry on it) by the BIOS's GRUB: the same checks
@@ -279,6 +281,8 @@ test-c4pc-ssh6       full   needs=kvm,python,ssh with=ports
 test-c4pc-sftp       full   needs=kvm,python,ssh with=ports
 test-c4pc-place      full   needs=kvm,python with=ports
 test-c4pc-mixed      full   needs=kvm,python with=ports  32- and 64-bit machines together in c4pcw64.elf's hypervisor (plan-mixedword): a 32-bit and a 64-bit C4IX, their consoles, a disk, the switch; about 4 minutes
+test-c4pc-vmorder    full   needs=kvm,python with=ports  the machines' start order at boot (vm order) and forwards kept by name (vm forward --keep), following a machine to its new slot; about 2 minutes
+test-c4pc-doshome    full   needs=kvm,e2fsprogs,python  a C4DOS guest's home drive, B: (vm up and vm home): written in one boot, typed in the next, home.tar on VM 0's disk read back; about 2 minutes
 test-c4pc-compat     full   needs=kvm,python,e2fsprogs,games with=ports  32-bit programs on the 64-bit C4IX in QEMU (plan-compat32): pkg takes the ix32 doom and netsurf with lib32; Doom in a window and on the full display, its sound; NetSurf's window; about 5 minutes
 test-c4pc-view       full   needs=kvm,python with=ports
 test-c4pc-clock      full   needs=kvm,python,e2fsprogs  C4IX's clock rate (klog_calibrate, sched_learn): a program flat out 3 s against the boot's rate, the learned one, cpustat's busy time, the host's clock and sleep; c4pc.elf in QEMU/KVM, then c4pc-host at -hz 200, its default and on the real clock; under a minute

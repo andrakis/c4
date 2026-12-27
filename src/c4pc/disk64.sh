@@ -196,7 +196,14 @@ C4IX_WORD=64 python3 -I src/c4bb/tests/vfs-games.py $T/c4ix.vfs.in "$OUT/c4ix.vf
 python3 -I tools/vfs-count.py "$OUT/c4ix.vfs.txt" src/c4ix/user/vfsload.c
 # the installer's GRUB entries (/usr/share/install/versions.txt: plan-installer.md)
 cp src/c4pc/pc/versions.txt "$OUT/c4ix-versions.txt"
+# the boot logo and the desktop's picture, 4:3 and 16:9, and the hypervisor's
+# control C4IX's own (wall.c wall_pick; c4ix.vfs.txt's /usr/share/splash),
+# all four as build-images.sh puts them on the 32-bit disk: with the first
+# alone the control showed C4IX's picture (Cyron, 2026-12-27)
 cp src/c4ix/art/c4ix.c4p.gz "$OUT/c4ix-splash.c4p.gz"
+cp src/c4ix/art/c4ix-wide.c4p.gz "$OUT/c4ix-splash-wide.c4p.gz"
+cp src/c4ix/art/hv.c4p.gz "$OUT/c4ix-splash-hv.c4p.gz"
+cp src/c4ix/art/hv-wide.c4p.gz "$OUT/c4ix-splash-hv-wide.c4p.gz"
 cp src/c4ix/include/window.h "$OUT/c4ix-window.h"
 cp src/c4ix/include/wkapp.h "$OUT/c4ix-wkapp.h"
 cp src/c4ix/misc/config.guess "$OUT/c4ix-config.guess"

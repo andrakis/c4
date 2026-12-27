@@ -110,6 +110,30 @@ static inline void vt_mode(vterm *v, int a, int on) {
     case 1049: if (on) { vt_save(v); vt_screen(v, 1); } else { vt_screen(v, 0); vt_restore(v); } break;
   }
 }
+/* a 256-colour (SGR 38;5;N, 48;5;N) or 24-bit (38;2;R;G;B) colour as the
+ * nearest of the VGA's: 16 for the foreground, the first 8 for the
+ * background (its bit 3 is not bright here), so that a program that
+ * paints in 256 colours (btop, tdoom's 256-colour mode) comes out in
+ * colour rather than in the grey it was given before, when they were
+ * skipped. RGB < 0: palette entry N */
+static inline int vt_nearest(int n, int r, int g, int b, int bg) {
+  static const uint8_t vga[16][3] = { {0,0,0}, {0,0,170}, {0,170,0}, {0,170,170}, {170,0,0}, {170,0,170}, {170,85,0}, {170,170,170},
+    {85,85,85}, {85,85,255}, {85,255,85}, {85,255,255}, {255,85,85}, {255,85,255}, {255,255,85}, {255,255,255} };
+  static const uint8_t lv[6] = { 0, 95, 135, 175, 215, 255 };
+  static const uint8_t ansi16[16] = { 0, 4, 2, 6, 1, 5, 3, 7, 8, 12, 10, 14, 9, 13, 11, 15 };
+  if (r < 0) {
+    if (n < 0 || n > 255) return 7;
+    if (n < 16) return bg ? ansi16[n] & 7 : ansi16[n];          /* the 16: the ANSI order, as SGR 30-37, 90-97 */
+    if (n < 232) { n -= 16; r = lv[n / 36]; g = lv[n / 6 % 6]; b = lv[n % 6]; }
+    else r = g = b = 8 + 10 * (n - 232);
+  }
+  int best = 0, bd = 1 << 30;
+  for (int k = 0; k < (bg ? 8 : 16); k++) {
+    int dr = r - vga[k][0], dg = g - vga[k][1], db = b - vga[k][2], d = dr * dr + dg * dg + db * db;
+    if (d < bd) { bd = d; best = k; }
+  }
+  return best;
+}
 static inline void vt_csi(vterm *v, int c) {
   static const uint8_t ansi_vga[8] = { 0, 4, 2, 6, 1, 5, 3, 7 };
   int a0 = v->n > 0 ? v->args[0] : 0, a1 = v->n > 1 ? v->args[1] : 0;
@@ -194,7 +218,14 @@ static inline void vt_csi(vterm *v, int c) {
         else if (a >= 100 && a <= 107) v->attr = (uint16_t)((v->attr & 0x0fff) | ansi_vga[a - 100] << 12);
         else if (a == 39) v->attr = (uint16_t)((v->attr & 0xf800) | 0x0700);
         else if (a == 49) v->attr &= 0x0fff;
-        else if ((a == 38 || a == 48) && i + 1 < v->n) i += v->args[i + 1] == 5 ? 2 : v->args[i + 1] == 2 ? 4 : 1;
+        else if ((a == 38 || a == 48) && i + 1 < v->n) {
+          int k = -1;
+          if (v->args[i + 1] == 5 && i + 2 < v->n) k = vt_nearest(v->args[i + 2], -1, 0, 0, a == 48);
+          else if (v->args[i + 1] == 2 && i + 4 < v->n) k = vt_nearest(0, v->args[i + 2], v->args[i + 3], v->args[i + 4], a == 48);
+          if (k >= 0 && a == 38) v->attr = (uint16_t)((v->attr & 0xf000) | k << 8);
+          else if (k >= 0) v->attr = (uint16_t)((v->attr & 0x0fff) | k << 12);
+          i += v->args[i + 1] == 5 ? 2 : v->args[i + 1] == 2 ? 4 : 1;
+        }
       }
       break;
   }

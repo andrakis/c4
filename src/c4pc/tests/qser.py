@@ -11,7 +11,10 @@
 # there: another qser's machine done with this one, test-c4pc-bridge.sh),
 # or "cmd:TEXT" (TEXT typed as send's, and a newline, then the shell's next
 # prompt, QSER_PROMPT or "c4ix@", waited for, as expect's: a command's end,
-# where an expect of its output could match its own echo, test-c4pc-ftp.sh).
+# where an expect of its output could match its own echo, test-c4pc-ftp.sh),
+# or "note:TEXT" (a line "@@ TEXT" written to LOG, not sent: a marker
+# for the test to find in LOG on a line of its own, where a guest's
+# output could split the echo of a command, test-c4pc-mixed.sh).
 # Everything read goes to LOG. Exit 1 on a timeout, 0 when the
 # steps are done and QEMU closed the line (or 120 s more passed).
 import socket, sys, time, os
@@ -74,6 +77,8 @@ for step in sys.argv[3:]:
             if not pump() or time.time() - t0 > limit:
                 print("qser: %r never ended (no prompt after it)" % arg); sys.stdout.flush(); sys.exit(1)
         seen = seen[seen.index(want) + len(want):]
+    elif kind == "note":
+        log.write(b"\n@@ " + arg.encode() + b"\n"); log.flush()
     elif kind == "mon":
         mon.send(arg.encode() + b"\n"); time.sleep(0.3)
         try: mon.recv(65536)

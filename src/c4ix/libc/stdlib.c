@@ -548,3 +548,56 @@ int rand() {
 }
 
 void srand(unsigned int seed) { rand_next = seed; }
+
+// ---- random: POSIX's, glibc's TYPE_3 generator ----
+//
+// 31 words of state, an additive feedback generator (r[i] = r[i-31] +
+// r[i-3], 32 bits), seeded by the Park-Miller generator and run 310 times
+// first: the numbers glibc's random gives for the same seed, which the BSD
+// games' play can then be held to. 32-bit arithmetic at any word size.
+// initstate and setstate keep this one state (the programs that call them
+// give glibc's 128 bytes); the state lives here, not in the caller's.
+static int rnd_r[31];
+static int rnd_f, rnd_b, rnd_seeded;
+static int rnd_next() {
+    int v;
+    v = (int)(((unsigned)rnd_r[rnd_f] + (unsigned)rnd_r[rnd_b]) & 0xffffffffu);
+    rnd_r[rnd_f] = v;
+    rnd_f = (rnd_f + 1) % 31;
+    rnd_b = (rnd_b + 1) % 31;
+    return (int)(((unsigned)v >> 1) & 0x7fffffff);
+}
+void srandom(unsigned int seed) {
+    int i, k;
+    int w, hi, lo;
+    // the seed as glibc's 32-bit int: past 2^31 it is negative
+    w = (int)(seed & 0xffffffffu);
+    if (w > 2147483647) w = (w - 2147483647) - 2147483647 - 2;
+    if (w == 0) w = 1;
+    rnd_r[0] = w;
+    i = 1;
+    while (i < 31) {
+        // 16807 * w % 2147483647, without overflow (Schrage's), as glibc
+        hi = w / 127773;
+        lo = w % 127773;
+        w = 16807 * lo - 2836 * hi;
+        if (w < 0) w = w + 2147483647;
+        rnd_r[i] = w;
+        ++i;
+    }
+    rnd_f = 3;
+    rnd_b = 0;
+    rnd_seeded = 1;
+    k = 0;
+    while (k < 310) { rnd_next(); ++k; }
+}
+long random(void) {
+    if (!rnd_seeded) srandom(1);
+    return rnd_next();
+}
+static char rnd_none[128];
+char *initstate(unsigned int seed, char *state, size_t n) {
+    srandom(seed);
+    return rnd_none;
+}
+char *setstate(char *state) { return rnd_none; }

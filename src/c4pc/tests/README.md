@@ -35,14 +35,14 @@ everything.
 | `test-c4pc.sh` | C4IX on libjs, c4pc-host and QEMU, byte for byte and in the same cycles, without an MMU and with one. It also runs `test-c4pc-mmu.sh`, `test-c4pc-progs.sh`, `test-c4pc64.sh`, `test-c4pc-version.sh` and many of the `test-c4ix-*` below |
 | `test-c4ix-*.sh` | C4IX's kernel, files and tools on c4pc-host at 32 and 64 bits: pipes, FIFOs, locks, links, modes and owners, users and permissions, the kernel's boundary, mmap, fork, `/proc/N`, long file names, files past 4 GB, the disk cache and write-behind, the shell (Busybox's ash tests, `$(...)`, `exec`, `#!`), `c99` and `configure`, building the BSD games inside C4IX |
 | `test-c4pc-*.sh` (the PC) | The PC builds in QEMU: SATA, virtio, NCQ and merged disk writes, UEFI and its menu, the clock, machines with no PIT, typing ahead, the installer (`test-c4pc-install`, `-instbr`), the fuzzer (`-fuzz`, under ASan and UBSan) and PRTF's widths (`-printf`) |
-| `test-c4pc-*.sh` (the hypervisor) | Guests of both words together (`-mixed`), placing a guest on a processor (`-place`), Machines' view (`-view`), the screen's tiles (`-screen`), answer buffers (`-answerbuf`), sparse images and TRIM (`-sparse`, `-trim`), disk flushes (`-flush`), Linux on OpenRISC (`-or1k`) |
+| `test-c4pc-*.sh` (the hypervisor) | Guests of both words together (`-mixed`), placing a guest on a processor (`-place`), Machines' view (`-view`), the screen's tiles (`-screen`), answer buffers (`-answerbuf`), sparse images and TRIM (`-sparse`, `-trim`), disk flushes (`-flush`), a sync while a sparse disk's helper is gone (`-spflush`), VM 0's hypervisor calls beside another program's (`-hvrace`), Linux on OpenRISC (`-or1k`) |
 | `test-c4pc-*.sh` (the network) | The switch between guests (`-net`), the card outside the hypervisor (`-hostnet`), NAT to the outside (`-outside`), bridged guests (`-bridge`), the card under load (`-nicload`), long and lossy round trips (`-longrtt`), FTP from a real client (`-ftp`) |
 | SSH | `test-dropbear.sh`, `test-ssh.sh` (password logins), `test-sshd.sh` (`sshd on`, `off`, keys), `test-c4pc-ssh.sh`, `-ssh6.sh`, `-sftp.sh` (into the hypervisor's guests), `test-ptytail.sh` |
 | TLS | `test-tls.sh` (HTTPS against servers made here, under a CA made for the run), `test-tls-internet.sh` (real servers: by hand, never in the gate) |
 | Packages | `test-pkg.sh`, `-net`, `-keep`, `-boot`, `-kernel`, `-revert`, `-hist`; `test-c4si-net.sh` (the installer's internet source) |
 | hvweb | `test-hvweb.sh` with `test-hvweb.py` (login, sessions), `-admin.py`, `-view.py` and `-view.js`, `-proxy.py` (behind nginx), `-scale.js`, `-measure.py` |
 | Metrics | `test-c4exporter.sh` with `exporter-test.py` |
-| On Linux, in C | `test-e1000.c`, `test-tulip.c` (the cards' rings against a card played here), `test-vmbus.c` (Hyper-V played here), `test-mb2.c`, `test-tiles.c`, `test-posted.c` (`test-par-posted.sh`) |
+| On Linux, in C | `test-e1000.c`, `test-tulip.c` (the cards' rings against a card played here), `test-vmbus.c` (Hyper-V played here), `test-mb2.c`, `test-tiles.c`, `test-posted.c` (`test-par-posted.sh`), `compat-test.c` (`test-c4pc-compat-engine`: a 32-bit task on the 64-bit engine's MMU, no C4IX) |
 
 The Raspberry Pi's test is [../pi/test-pi.sh](../pi/test-pi.sh), with the Pi's kit.
 

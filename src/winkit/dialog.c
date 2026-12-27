@@ -197,7 +197,7 @@ void wk_inputbox(int owner, int dialog, char *title, char *prompt, char *buf, in
 // in Windows 3.1's look, which shows the first type's files; look95.c
 // draws Windows 95's, with a list to choose the type from.
 
-char *wk_fb_name(struct fdlg *f, int k) { return f->names + f->order[k] * WK_NAME; }
+char *wk_fb_name(struct fdlg *f, int k) { return f->names + f->at[f->order[k]]; }
 static char *fname(struct fdlg *f, int k) { return wk_fb_name(f, k); }
 
 // the k'th field of the filter, '|' between them, into out: 0 if none
@@ -271,25 +271,29 @@ static int fb_wanted(struct fdlg *f, char *name, int dir) {
 static int fb_before(struct fdlg *f, int a, int b) {
     char *p, *q;
     if (f->isdir[a] != f->isdir[b]) return f->isdir[a];
-    p = f->names + a * WK_NAME; q = f->names + b * WK_NAME;
+    p = f->names + f->at[a]; q = f->names + f->at[b];
     while (*p && *p == *q) { ++p; ++q; }
     return (*p & 255) < (*q & 255);
 }
 
 void wk_fb_list(struct fdlg *f) {
-    int i, k, j, r;
-    char name[WK_NAME];
-    f->n = 0; f->top = 0; f->sel = 0 - 1;
+    int i, k, j, r, n;
+    char name[WK_FNAME];
+    f->n = 0; f->top = 0; f->sel = 0 - 1; f->used = 0;
     if (f->dir[0] && !ui_eq(f->dir, "/") && !f->up) {
-        ui_cpy(f->names, ".."); f->isdir[0] = 1; f->order[0] = 0; f->n = 1;
+        ui_cpy(f->names, ".."); f->at[0] = 0; f->used = 3; f->isdir[0] = 1; f->order[0] = 0; f->n = 1;
     }
     i = 0;
     while (f->n < FB_MAX && (r = wk_readdir(f->dir, i, name)) >= 0) {
         ++i;
-        name[WK_NAME - 1] = 0;
+        name[WK_FNAME - 1] = 0;
         if (name[0] == '.' && (!name[1] || (name[1] == '.' && !name[2]))) continue;
         if (!fb_wanted(f, name, r)) continue;
-        ui_ncpy(f->names + f->n * WK_NAME, name, WK_NAME);
+        n = ui_len(name) + 1;
+        if (f->used + n > FB_POOL) break;
+        f->at[f->n] = f->used;
+        memcpy(f->names + f->used, name, n);
+        f->used = f->used + n;
         f->isdir[f->n] = r;
         // into order, folders first and by name (".." stays first)
         k = f->n;
@@ -318,19 +322,19 @@ static void fb_enter(struct fdlg *f, char *name) { wk_fb_enter(f, name); }
 // OK, or a double click on a file: the folder and the name joined
 void wk_fb_ok(struct win *d, struct fdlg *f) {
     int k;
-    char name[WK_NAME];
+    char name[WK_PATH];
     k = 0;
     while (k < f->n) { if (f->isdir[f->order[k]] && ui_eq(fname(f, k), f->out)) { fb_enter(f, f->out); f->out[0] = 0; f->caret = 0; return; } ++k; }
     // nothing typed: the folder picked, if one is
-    if (!f->out[0] && f->sel >= 0 && f->sel < f->n && f->isdir[f->order[f->sel]]) { ui_ncpy(name, fname(f, f->sel), WK_NAME); fb_enter(f, name); return; }
+    if (!f->out[0] && f->sel >= 0 && f->sel < f->n && f->isdir[f->order[f->sel]]) { ui_ncpy(name, fname(f, f->sel), WK_PATH); fb_enter(f, name); return; }
     if (!f->out[0]) return;
     // a pattern: the files it takes
     k = 0;
     while (f->out[k] && f->out[k] != '*') ++k;
     if (f->out[k] == '*' && f->out[0] != '/') { ui_ncpy(f->pattern, f->out, WK_NAME); f->out[0] = 0; f->caret = 0; wk_fb_list(f); wk_redraw_all(); return; }
     if (f->out[0] != '/') {                     // a name: in the folder shown
-        ui_ncpy(name, f->out, WK_NAME);
-        if (!ui_join(f->out, f->dir, name, WK_PATH)) { ui_ncpy(f->out, name, WK_NAME); return; }
+        ui_ncpy(name, f->out, WK_PATH);
+        if (!ui_join(f->out, f->dir, name, WK_PATH)) { ui_ncpy(f->out, name, WK_PATH); return; }
     }
     wk_dialog_answer(d, 1);
 }
@@ -403,7 +407,7 @@ static void file_key(int w, int down, int code, int ch, int mods) {
     if (code == KEY_ESC) { wk_dialog_answer(d, 0); return; }
     if (code == KEY_ENTER) { fb_ok(d, f); return; }
     if (code == KEY_BACK && !f->out[0]) { fb_enter(f, ".."); return; }
-    ui_field_key(f->out, WK_NAME - 1, &f->caret, code, ch, mods);
+    ui_field_key(f->out, WK_PATH - 1, &f->caret, code, ch, mods);
 }
 
 struct wk_class wk_file_class = { .kind = ICON_FILEBOX, .draw = file_draw, .mouse = file_mouse, .key = file_key };
@@ -425,8 +429,8 @@ void wk_filebox(int owner, int dialog, int save, char *pattern, char *buf, int m
     if (buf && buf[0] == '/') {
         ui_ncpy(f->dir, buf, WK_PATH);
         s = ui_base(f->dir);
-        if (s[0] && !ui_ends(f->dir, "/")) { ui_ncpy(f->out, s, WK_NAME); k = s - f->dir; f->dir[k > 1 ? k - 1 : 1] = 0; }
-    } else if (buf && buf[0]) ui_ncpy(f->out, buf, WK_NAME);
+        if (s[0] && !ui_ends(f->dir, "/")) { ui_ncpy(f->out, s, WK_PATH); k = s - f->dir; f->dir[k > 1 ? k - 1 : 1] = 0; }
+    } else if (buf && buf[0]) ui_ncpy(f->out, buf, WK_PATH);
     f->caret = ui_len(f->out);
     wk_fb_type(f, 0);
 }

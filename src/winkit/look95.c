@@ -183,7 +183,7 @@ static void fb_combo(int x, int y, int w, char *text, int folder) {
 }
 
 // the name a folder shows: its last part (a / after it or not), C4IX (/) for the top
-static char fbname[WK_NAME];
+static char fbname[WK_FNAME];
 static char *fb_folder_name(char *path) {
     int k, e;
     e = ui_len(path);
@@ -191,7 +191,7 @@ static char *fb_folder_name(char *path) {
     if (e <= 1) return "C4IX (/)";
     k = e;
     while (k > 0 && path[k - 1] != '/') --k;
-    ui_ncpy(fbname, path + k, e - k + 1 < WK_NAME ? e - k + 1 : WK_NAME);
+    ui_ncpy(fbname, path + k, e - k + 1 < WK_FNAME ? e - k + 1 : WK_FNAME);
     return fbname;
 }
 
@@ -272,7 +272,7 @@ static void fb_pick(struct fdlg *f, int k, int rows) {
     f->sel = k;
     if (k < f->top) f->top = k;
     if (k >= f->top + rows) f->top = k - rows + 1;
-    if (!f->isdir[f->order[k]]) { ui_ncpy(f->out, wk_fb_name(f, k), WK_NAME); f->caret = ui_len(f->out); }
+    if (!f->isdir[f->order[k]]) { ui_ncpy(f->out, wk_fb_name(f, k), WK_PATH); f->caret = ui_len(f->out); }
 }
 
 static void file95_mouse(int w, int ev, int x, int y, int b) {
@@ -344,7 +344,7 @@ static void file95_key(int w, int down, int code, int ch, int mods) {
     if (code == KEY_BACK && !f->out[0]) { if (f->dir[1]) wk_fb_enter(f, ".."); return; }
     if (code == KEY_DOWN) { fb_pick(f, f->sel < 0 ? 0 : f->sel + 1, fb_rows(chh)); return; }
     if (code == KEY_UP) { fb_pick(f, f->sel > 0 ? f->sel - 1 : 0, fb_rows(chh)); return; }
-    ui_field_key(f->out, WK_NAME - 1, &f->caret, code, ch, mods);
+    ui_field_key(f->out, WK_PATH - 1, &f->caret, code, ch, mods);
 }
 
 struct wk_class wk_file95_class = { .kind = ICON_FILEBOX, .draw = file95_draw, .mouse = file95_mouse, .key = file95_key };

@@ -31,11 +31,14 @@
 #define WINKIT_H 1
 
 // the largest screen the kit lays out for (arrays sized by it), a path,
-// and the window chrome's measures, which every look shares
+// a name, and the window chrome's measures, which every look shares
 // WK_MAX_W x WK_MAX_H: the largest screen the kit lays itself out on, the
 // largest of c4pc's modes (pc/screen.c MODES); a larger display is used
-// only that far
-enum { WK_MAX_W = 2560, WK_MAX_H = 1600, WK_PATH = 256, WK_NAME = 64 };
+// only that far. WK_PATH is a path's buffer, C4IX's PATH_MAX (1024);
+// WK_FNAME a file's name in a folder, C4IX's NAME_MAX (255) and its end;
+// WK_NAME a short name of the kit's own (a program's, the file box's
+// patterns).
+enum { WK_MAX_W = 2560, WK_MAX_H = 1600, WK_PATH = 1024, WK_FNAME = 256, WK_NAME = 64 };
 enum { BORDER = 4, TITLE_H = 18, MENU_H = 20 };
 
 // ---- what the kit and its windows share -----------------------------------
@@ -368,7 +371,7 @@ int   wk_fread(int fd, char *buf, int n);
 int   wk_fwrite(int fd, char *buf, int n);
 void  wk_fclose(int fd);
 int   wk_readdir(char *dir, int i, char *name);   // entry i: 1 a folder, 0 a file, -1 no more
-                                                  // (name holds WK_NAME bytes)
+                                                  // (name holds WK_FNAME bytes)
 
 // ---- the accessories --------------------------------------------------------
 extern struct wk_class calc_class;

@@ -176,7 +176,7 @@ for d in argv:
 
 # 5. against what the disk's own manifest and menu say
 man = open(os.path.join(DISK32, 'c4ix.vfs.txt')).read()
-disk_bin = {m.group(1): m.group(2) for m in re.finditer(r'^\s*(\S+): ilink\((/usr/games/[^)]+\.c4r)\)\s*$', man, re.M)
+disk_bin = {m.group(1): m.group(2) for m in re.finditer(r'^\s*(\S+): (?:ilink|symlink)\((/usr/games/[^)]+\.c4r)\)\s*$', man, re.M)
             if m.group(2).split('/')[3] not in omitted}
 # (the names; a package's link goes to the file itself, the manifest's may
 # go to another name of it: zork1 to frotz.c4r, not zork1.c4r)

@@ -174,7 +174,7 @@ int  xp_band(int *x, int line);                  // the band beside LINE, or -1
 void xp_draw(int *x, int ox, int oy, int cw, int ch, int *cols, int modified, int focused);
 int  xp_mouse(int *x, int ev, int px, int py, int cw, int ch);   // 1 used, 0 not, 2 a line (xp_goto), -1, -2
 int  xp_key(int *x, int code, int ch, int mods);                 // 1 used, 0 not, 2 a line (xp_goto)
-int  xp_goto(int *x, char *path);                // the line asked for, its file into PATH (128)
+int  xp_goto(int *x, char *path);                // the line asked for, its file into PATH (C4IX_PATH_MAX bytes)
 
 void about_open();
 void about_draw(struct win *w, int ox, int oy, int cw, int ch, int focused);

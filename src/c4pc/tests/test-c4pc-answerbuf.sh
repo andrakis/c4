@@ -27,7 +27,7 @@ mke2fs -q -t ext2 -b 1024 -d $W/src $W/hd.img 4M
 timeout 600 "$Q" -accel kvm -cpu host -smp 2 -m 768 -machine pc,vmport=off -display none -no-reboot \
   -nic user,model=e1000 -serial unix:$W/ser.sock,server=on,wait=off \
   -drive file=$W/hd.img,format=raw,if=ide,index=0 \
-  -kernel c4pc.elf -append "--hv --no-store --gui 1024x768 -- --no-top" \
+  -kernel c4pc.elf -append "--hv --hv-nommu --no-store --gui 1024x768 -- --no-top" \
   -initrd ".c4pc/kernel/c4ix32.c4r,.c4pc/disk.tar drive" 2> $W/qemu.err &
 q=$!
 QSER_T=240 python3 src/c4pc/tests/qser.py $W/ser.sock $W/s.txt "expect:c4ix-sh" "sleep:3" \

@@ -16,8 +16,10 @@
 # frotz, a package claiming frotz-32's file, a repository whose INDEX has
 # another SHA-256, a damaged package; a changed file found by verify and
 # kept by remove; zork and frotz-32 removed, their menu lines with them;
-# doom on the running system itself (/, the RAM): doom-32 and the
-# doom-shareware it recommends, both removed again.
+# doom on the running system itself (/, the RAM): the image's /usr/games/bin/doom
+# and tdoom symbolic links to doom.c4r (vfs-games.py), then doom-32 and the
+# doom-shareware it recommends, pkg owner naming doom-32 for both names, both
+# removed again.
 # 64 bits: vi and btop (vi-64, btop-64), doom refused (there is no
 # doom-64), doom-shareware (arch all) taken.
 set -u
@@ -68,7 +70,9 @@ run32 () {
     'pkg -R /mnt/t verify' 'pkg -R /mnt/t remove advent-32' \
     'pkg -R /mnt/t remove zork' 'pkg -R /mnt/t remove frotz-32' \
     'pkg -R /mnt/t --repo /mnt/r install zork' \
+    'echo ==S' 'ls -l /usr/games/bin/doom /usr/games/bin/tdoom' 'echo ==T' \
     'pkg --repo /mnt/r install doom' 'echo ==A' 'pkg list' 'pkg owner /usr/games/doom/doom1.wad' 'pkg owner /usr/games/bin/doom' \
+    'pkg owner /usr/games/bin/tdoom' 'echo ==E' 'ls -l /usr/games/bin/doom /usr/games/bin/tdoom /usr/games/doom/doom.c4r' 'echo ==F' \
     'pkg remove doom-32' 'echo ==B' 'pkg list' 'pkg remove doom-shareware' 'echo ==C' 'pkg list' 'echo ==D' \
     'cd /' 'umount /mnt/t' 'umount /mnt/r' 'exit' > $W/in32.txt
   timeout 1800 ./c4pc-host --mmu -m 192 -d $IMAGES/disk --disk $W/repo.img --disk $W/t32.img $IMAGES/c4ix32.c4r < $W/in32.txt > $W/out32.txt 2>&1
@@ -101,6 +105,14 @@ run32 () {
   sec () { awk -v a="==$1" -v b="==$2" '$0==a{on=1;next} $0==b{on=0} on' $o; }
   sec A B | grep -q "^i doom-32:ix32" && sec A B | grep -q "^i doom-shareware:all" && sec A B | grep -qx doom-shareware \
     && sec A B | grep -qx doom-32 && ok "doom on the running system: doom-32 and the doom-shareware it recommends" || bad "doom on the running system"
+  sec S T | grep -q "doom -> /usr/games/doom/doom.c4r" && sec S T | grep -q "tdoom -> /usr/games/doom/doom.c4r" \
+    && ok "the image's /usr/games/bin/doom and tdoom: symbolic links to /usr/games/doom/doom.c4r" \
+    || bad "/usr/games/bin/doom, tdoom on the image: $(sec S T | tr '\n' ' ' | head -c 300)"
+  [ "$(sec A E | grep -cx doom-32)" -ge 2 ] && ok "pkg owner /usr/games/bin/doom and /usr/games/bin/tdoom: doom-32" \
+    || bad "pkg owner of /usr/games/bin/doom, tdoom: $(sec A E | tail -3 | tr '\n' ' ')"
+  # doom-32's links are hard links: the one program, three names (two links in /usr/games/bin)
+  [ "$(sec E F | grep -c '^-rwxr-xr-x *3 ')" = 3 ] && ok "after pkg install doom: /usr/games/bin/doom and tdoom are doom.c4r's hard links" \
+    || bad "after pkg install doom: $(sec E F | tr '\n' ' ' | head -c 300)"
   ! sec B C | grep -q "doom-32" && sec B C | grep -q "^i doom-shareware:all" && ! sec C D | grep -q "doom" \
     && ok "... removed one, then the other" || bad "removing doom-32, then doom-shareware"
   echo; for p in bsdgames-32; do python3 -I $HERE/pkgcheck.py has $W/t32.img $(pk $p) || fail=1; done
@@ -199,6 +211,17 @@ runbase () {
   python3 -I $HERE/pkgcheck.py cat $W/tb$b.img /usr/share/nbtest/base.txt | grep -qx "base five" \
     && python3 -I $HERE/pkgcheck.py cat $W/tb$b.img /usr/share/nbtest/nb.txt | grep -qx "nb six" \
     && ok "the target holds base 1-c4.5's file and nb 1-c4.6's" || bad "the target's files"
+  # nb's file and link whose names are 63 bytes, the most C4IX allows: in
+  # place through the install and the upgrade, nothing of pkg's left beside
+  # them (it wrote PATH.pkgnew until 2026-12-26, which had no room)
+  local long=/usr/share/nbtest/$(python3 -I -c "print(('a-file-name-as-long-as-c4ix-allows-' + 'x' * 64)[:59] + '.txt')")
+  local link=/usr/share/nbtest/$(python3 -I -c "print(('a-link-name-as-long-as-c4ix-allows-' + 'y' * 64)[:59] + '.txt')")
+  sec 4 5 | grep -q "cannot put in place\|cannot link" && bad "-y: nb-$b 1-c4.5's 63-byte names: $(sec 4 5 | grep 'cannot' | head -2)" \
+    || ok "nb-$b 1-c4.5 installed with a file and a link whose names are 63 bytes long"
+  python3 -I $HERE/pkgcheck.py cat $W/tb$b.img $long | grep -qx "long six" && python3 -I $HERE/pkgcheck.py cat $W/tb$b.img $link | grep -qx "long six" \
+    && ok "... and upgraded: the long-named file and its link hold 1-c4.6's bytes" || bad "the 63-byte names after the upgrade: '$(python3 -I $HERE/pkgcheck.py cat $W/tb$b.img $long)'"
+  local left=$(debugfs -R "ls -l /usr/share/nbtest" $W/tb$b.img 2> /dev/null | grep -c '\.pkg')
+  [ "$left" = 0 ] && ok "nothing of pkg's left in /usr/share/nbtest" || bad "/usr/share/nbtest has $left of pkg's names: $(debugfs -R 'ls /usr/share/nbtest' $W/tb$b.img 2> /dev/null | tr -s ' \n' ' ')"
   PATH=$PATH:/sbin e2fsck -fn $W/tb$b.img > $W/fsckb$b.txt 2>&1 && ok "e2fsck: the target is clean" || bad "e2fsck: $(tail -3 $W/fsckb$b.txt)"
 }
 
@@ -247,6 +270,11 @@ runqemu () {
   tr -d '\r' < $W/serialq.txt > $o
   sec () { awk -v a="==$1" -v b="==$2" '$0==a{on=1;next} $0==b{on=0} on' $o; }
   grep -qE "^  bsdgames-32:ix32 " $o && ok "pkg list -a: the CD's packages, through the boot disk's /etc/pkg.conf (the disc mounted by pkg)" || bad "list -a on c4pc"
+  # base's pkg.conf asks https://pkgs.jaithe.dev/ after the CD (2026-12-26),
+  # which this machine (no network card) cannot reach: one line, no fetch's
+  grep -qx 'repo https://pkgs.jaithe.dev/' $o && [ "$(sec L M | grep -c 'pkgs.jaithe.dev')" = 1 ] \
+    && sec L M | grep -q "^pkg: https://pkgs.jaithe.dev/: .*(the other repositories' packages only)$" && ! sec L M | grep -q '^fetch:' \
+    && ok "... the public repository, not reached with no network: one line, and the CD's packages" || bad "list -a, the public repository unreached: $(sec L M | grep 'jaithe\|^fetch' | head -3 | tr '\n' '|')"
   grep -qx "@done games-text" $o && grep -qE "^i bsdgames-32:ix32 " $o && ok "games-text from the CD onto the machine's disk" || bad "games-text on c4pc"
   sec T U | grep -q "^i bsdgames-32:ix32" && ! sec T U | grep -q "zork\|games-text" && ok "games-text and zork removed from it" || bad "removing on c4pc"
   sec V W | grep -q "^i doom-32:ix32" && sec V W | grep -q "^i doom-shareware:all" && ! sec X Y | grep -q doom \

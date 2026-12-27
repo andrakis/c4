@@ -2548,6 +2548,113 @@ say, to an `int`. A function used before its definition in the same unit
 is still found (`g:prepass`). `test-c4lc-stdc` checks the refusal
 (`src/tests/c4lc_undecl.c`).
 
+### 14.33 A tested value still in A (2026-12-27)
+
+**The waste.** `return uthr_slot ? (int *)*uthr_slot : 0;` (libc4ix's
+`uthr_tb`) worked out `uthr_slot` for the test and then again for the
+arm, though BZ leaves A as it was: under `-fpic` that is six
+instructions, `IMM off; PSH; IMM __c4_dbase; LI; ADD; LI`, before the
+`LI` the arm wanted. The same in `p && p->x`, `if (p) return *p;`,
+`s.p ? *s.p : d`, `a[i] ? a[i] : d`, and in the body of `while (p)` and
+`for (; p;)`.
+
+**The rule.** After the branch of `?:`, `&&`, `if`, `while` or `for`
+falls through, A holds the tested value, so the first read of exactly
+that lvalue takes it from A instead of emitting it, provided:
+- nothing has been emitted since the branch: no instruction (so no call,
+  no store, no `++`), and no label (a loop head, a `case`, a `goto`'s
+  target: code can arrive there with something else in A). `-g`'s line
+  items do not count, so `-g` changes no byte (§15);
+- the tested expression reads a non-volatile object and does nothing
+  else: a variable (local, global or extern), `*`, `->`, `.` and `[]` of
+  such, a subscript a number or such a variable. Nothing volatile at any
+  level of any of it, so a pointer to volatile is read again too (more
+  than C asks, and simple);
+- its value is a load, not an address: no struct, no array; and no
+  `long long` or float, whose test is a call or a comparison, not the
+  value;
+- its names still mean the same objects: a block may have declared one
+  again (`if (p) { static int *p = &q; return *p; }` reads the inner p).
+
+`||` is left alone: after BNZ falls through, the value is 0, and nobody
+dereferences it. A volatile is read again, as C asks.
+
+**Where.** c4lc-gen.lisp's `g:rmark` (after `g:texpr`), `g:rarm!` (after
+the branch) and `g:rhit?`/`g:rtake` at the top of `g:expr`; `g:nemit`
+counts what `g:emit` emits. c4fc does the same (gen.f's `RU-MARK`,
+`RU-ARM`, `RU-HOOK` through a hook on its GEN generic, dsl.f's
+`HOOKED-GENERIC:`), with `CN` and a label count, `NLAB` (emit.f), bumped
+at every branch target, loop head and case, for `g:nemit`: test-c4fc
+holds the two to the same bytes, C4IX's kernel and c4th included.
+
+**What it changed.** The old compiler and the new each compiled every
+unit of the 64-bit disk, the 32-bit images and the CD (helios
+`~/gate/ternreuse/wrap.sh`, `sum.sh`): 6,924 compiles, none failing with
+either. 1,554 of the 32-bit objects and 690 of the 64-bit ones changed,
+none grew, and they are 165,052 and 152,928 bytes smaller (0.12% and
+0.13% of them, `-g`'s maps included; `cmp/changed.tsv` lists each with
+its saving). The most: C4IX's `sh` (5,416 bytes at 64 bits), C4KE
+(2,776 at 32), `hvweb` and `c4si` (about 2,200 each), the kernel's `vfs`
+and `mmu` (2,140 and 1,860). `uthr_tb` is `IMM; PSH; IMM; LI; ADD; LI;
+BZ; LI; JMP` under `-fpic` now, and `IMM; LI; BZ; LI; JMP` without.
+
+`test-c4lc` checks `src/tests/c4lc_ternreuse.c`: twenty functions, each
+with globals of its own, so that c4rdump's patch listing says how often
+each is read (`src/c4sp/tests/ternreuse.sh`): once where the value is
+taken from A, and every time where a volatile object, a volatile pointer,
+a pointer to volatile, a call, a store, a test with a side effect, a name
+declared again or a loop head comes between. Plain, `-O`, `-g` and
+`-minline`, with gcc's answers at 64 bits and, by lc32, at 32. It is in
+`C4FC_GEN_SWEEP` and `C4SC_BACK_DIFF` too.
+
+### 14.34 `#include_next` (2026-12-27)
+
+gcc's `#include_next <NAME>` is `#include <NAME>` searched for in the `-I`
+directories after the one the file it is in was found in. A header uses it
+to wrap the one of the same name it hides: bsd-games' `include/stdio.h`,
+`stdlib.h`, `string.h`, `signal.h`, `termios.h` and `sys/cdefs.h`,
+`sys/poll.h`, `sys/ttydefaults.h` add BSD's extras to the system's, and
+gnulib's replacement headers, in many GNU packages, do the same. c4lc
+stopped at it ("unknown directive"), so bsd-games' own build could not
+compile a unit (plan-bsdbuild B3).
+
+**c4lc** (`c4lc-pp.lisp`): `pp:resolve` leaves in `pp:lastnext` the `-I`
+directories after the one a file was found in, `(list DIRS)`, or false
+when it was not found through the list (the file compiled, a `"..."`
+beside its includer, an absolute name). `pp:include` carries it in the
+PPDir marker before the file's tokens, and the includer's in the one
+after, as it carries the directory and the name, so `pp:curnext` is the
+current file's while its tokens are read. `#include_next` resolves with
+ANGLE `'Next`: `pp:curnext`'s directories, or, in a file not found
+through the list, the whole list as `<...>` has it, as gcc does (gcc
+warns in the main file). Its name may be `"..."` or `<...>`: the search
+is the same. The lexer reads `<NAME>` after `#include_next` as one header
+name, as after `#include` (`c4lc-lex.lisp`). A name no later directory
+has stops the compile: "cannot find include_next: NAME". The guard
+optimisation (14.29) is keyed by a header's text, so a wrapper and the
+header it wraps are two headers to it.
+
+**c4fc** (`pp.f`) is the same: the index of the `-I` path after a file's
+own, per file serial (`FNEXT`, beside `FDIR` and `FNAME`), -1 when not
+found through the list; `PP-RESOLVE-NEXT`, and the directive
+`include_next`; `lex.f` arms the header-name scan for it.
+
+**The test**: `src/tests/c4lc_inclnext.c` with `-I src/tests/inclnext/a
+-I .../b -I .../c`: a wrapper of a guarded header included twice, a
+chain of three, a name with a directory that skips a directory without
+it, `#include_next` in the file compiled, and the `"..."` form; gcc's
+answers (`c4lc-inclnext.txt`) from the Lisp at 64 bits and lc32 at 32
+(test-c4lc), c4lc's tokens and image from c4fc (test-c4fc), and
+`c4lc_inclnext_miss.c`'s failure.
+
+**What it changed**: nothing compiled before. Every unit of the 32-bit
+images and the 64-bit disk was compiled by the old compiler and the new
+(helios `~/gate/bsdbuild/pjob3.sh` on penguin, the old c4sc-host and
+c4sc-host32 kept from before the change): 6,118 objects, 4,043 at 32 bits
+and 2,075 at 64, all the same
+bytes, none failing with one and not the other (test-c4lc, test-c4fc,
+test-c4ix-c99 and test-c4ix-bsdbuild pass with it).
+
 ## 15. Source maps: `-g` (track S, S0-S2, 2026-10-24)
 
 docs/c4-explorer.md §2 is the design. This section records what c4lc does.

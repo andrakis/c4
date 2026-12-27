@@ -430,6 +430,63 @@ static void tg_mode(struct tgrid *t, int n, int on) {
     }
     else if (n == 1000 || n == 1002 || n == 1003) { t->mmode = on ? n : 0; t->mbtn = 0 - 1; }
     else if (n == 1006) t->msgr = on;
+    else if (n == 1016) t->mpix = on;
+    else if (n == 2026) { t->sync = on; if (on) t->syncat = wk_now(); else t->syncend = 1; }
+}
+
+// a mode's state, as DECRQM answers it: 1 set, 2 reset, 0 one not known
+static int tg_modeis(struct tgrid *t, int n) {
+    int v;
+    v = 0 - 1;
+    if (n == 1) v = t->appcur;
+    else if (n == 7) v = !t->nowrap;
+    else if (n == 25) v = t->cursor;
+    else if (n == 1049 || n == 1047 || n == 47) v = t->alt != 0;
+    else if (n == 1000 || n == 1002 || n == 1003) v = t->mmode == n;
+    else if (n == 1006) v = t->msgr;
+    else if (n == 1016) v = t->mpix;
+    else if (n == 2026) v = t->sync;
+    if (v < 0) return 0;
+    return v ? 1 : 2;
+}
+
+static int put_dec(char *b, int n, int v) {
+    int d;
+    d = 1;
+    while (d * 10 <= v) d = d * 10;
+    while (d) { b[n] = '0' + v / d % 10; ++n; d = d / 10; }
+    return n;
+}
+
+// ESC [ ? A u (the kitty flags), or ESC [ ? A ; B $ y (a mode's state)
+static void tg_answer(struct tgrid *t, int a, int b, int fin) {
+    char s[32];
+    int n;
+    if (!t->reply) return;
+    s[0] = 27; s[1] = '['; s[2] = '?'; n = 3;
+    n = put_dec(s, n, a);
+    if (b >= 0) { s[n] = ';'; ++n; n = put_dec(s, n, b); s[n] = '$'; ++n; }
+    s[n] = fin; ++n;
+    t->reply(t->ctx, s, n);
+}
+
+// CSI > F u, CSI < N u, CSI = F ; M u (KIND 3, 4, 5)
+static void tg_kflags(struct tgrid *t, int kind, int a, int m) {
+    if (kind == 3) {
+        if (t->kdepth < 8) { t->kstack[t->kdepth] = t->kflags; ++t->kdepth; }
+        t->kflags = a & 31;
+    } else if (kind == 4) {
+        if (a < 1) a = 1;
+        while (a > 0) {
+            if (t->kdepth > 0) { --t->kdepth; t->kflags = t->kstack[t->kdepth]; }
+            else t->kflags = 0;
+            --a;
+        }
+    } else {
+        if (m == 2) t->kflags = t->kflags | (a & 31);
+        else if (m == 3) t->kflags = t->kflags & ~a;
+        else t->kflags = a & 31;
+    }
 }
 
 // What the grid says back, through the window's code: ESC [ ROW ; COL R
@@ -512,10 +569,15 @@ static void csi(struct tgrid *t, int fin) {
     p1 = t->np > 1 ? t->param[1] : 0;
     n = p0 ? p0 : 1;
     if (t->priv == 2) return;                  // ESC [ > ... and the like: not ours
+    // the kitty protocol's flags, and the questions: its flags, a mode's state
+    if (t->priv >= 3 && t->priv <= 5 && fin == 'u') { tg_kflags(t, t->priv, p0, t->np > 1 ? p1 : 1); return; }
+    if (t->priv == 1 && fin == 'u') { tg_answer(t, t->kflags, 0 - 1, 'u'); return; }
+    if (t->priv == 6 && fin == 'p') { tg_answer(t, p0, tg_modeis(t, p0), 'y'); return; }
+    if (t->priv >= 3) return;
     if (fin == 'h' || fin == 'l') {
         // ESC [ ? N h: the private modes, any number of them; ANSI's: none
         k = 0;
-        while (t->priv && k < t->np) { tg_mode(t, t->param[k], fin == 'h'); ++k; }
+        while (t->priv == 1 && k < t->np) { tg_mode(t, t->param[k], fin == 'h'); ++k; }
         return;
     }
     if (t->priv) return;
@@ -647,7 +709,10 @@ void tg_feed(struct tgrid *t, char *buf, int n) {
                 continue;
             }
             if (c == ';') { if (!t->np) t->np = 1; if (t->np < 8) { t->param[t->np] = 0; ++t->np; } continue; }
-            if (c >= 32 && c < 64) { t->priv = 2; continue; }   // > = < and intermediates: not ours
+            // CSI > u, CSI < u, CSI = u (the kitty protocol's) and CSI ? N $ p (DECRQM)
+            if ((c == '>' || c == '<' || c == '=') && !t->np && !t->priv) { t->priv = c == '>' ? 3 : c == '<' ? 4 : 5; continue; }
+            if (c == '$' && t->priv == 1) { t->priv = 6; continue; }
+            if (c >= 32 && c < 64) { t->priv = 2; continue; }   // other prefixes and intermediates: not ours
             t->esc = 0;
             if (c >= 64 && c <= 126) csi(t, c);
             grid = 1;
@@ -666,7 +731,9 @@ void tg_feed(struct tgrid *t, char *buf, int n) {
         }
         else if (c >= 32) putc_(t, c);
     }
-    if (grid) wk_invalidate(t->win, 0, 0, 0, 0);
+    // synchronized output: the window waits for ESC [ ? 2026 l, or 200 ms
+    if (t->sync && wk_now() - t->syncat > 200) { t->sync = 0; t->syncend = 1; }
+    if ((grid && !t->sync) || t->syncend) { t->syncend = 0; wk_invalidate(t->win, 0, 0, 0, 0); }
 }
 
 void tg_echo(struct tgrid *t, int c) { tmp[0] = c; tg_feed(t, tmp, 1); }
@@ -876,11 +943,18 @@ int tg_mouse_report(struct tgrid *t, int ev, int x, int y, int b, int mods) {
         col = t->mcol; row = t->mrow;
     }
     else {
-        col = x / CW + 1; row = y / CH + 1;
+        if (t->msgr && t->mpix) {
+            // 1016: pixels from 1, within the grid
+            col = x + 1; row = y + 1;
+            if (col > t->cols * CW) col = t->cols * CW;
+            if (row > t->rows * CH) row = t->rows * CH;
+        } else {
+            col = x / CW + 1; row = y / CH + 1;
+            if (col > t->cols) col = t->cols;
+            if (row > t->rows) row = t->rows;
+        }
         if (col < 1) col = 1;
-        if (col > t->cols) col = t->cols;
         if (row < 1) row = 1;
-        if (row > t->rows) row = t->rows;
         if (ev == E_MOVE && col == t->mcol && row == t->mrow) return 1;   // the same cell
         t->mcol = col; t->mrow = row;
         if (ev == E_DOWN || ev == E_DBL) { code = b; t->mbtn = b; }
@@ -1299,4 +1373,96 @@ void tg_draw(struct tgrid *t, int ox, int oy, int focused) {
     }
     if (focused && t->cursor && !t->view)
         d_rect(ox + t->cx * CW, oy + t->cy * CH + CH - 3, CW, 2, tg_pal[7]);
+}
+
+// ---- the kitty keyboard protocol's keys (plan-termgame T5) ----
+//
+// A key with no character of its own: the cursor keys, Home, End and F1-F4 as
+// CSI 1 ; MODS : EV and their letter, the rest as CSI N ; MODS : EV ~, as
+// xterm numbers them. A key that types: its code point, unshifted (a letter
+// in lower case), as CSI CP ; MODS : EV u -- every such key with flag 8,
+// with 1 only Esc and those with Ctrl or Alt held; without 8 a key with no
+// character pressed with nothing held goes as an xterm sends it; the modifiers alone are
+// 57441-57443 (left Shift, Ctrl, Alt), with 8 only. MODS is 1 + Shift 1, Alt
+// 2, Ctrl 4; it and EV are left out when they are 1.
+static int kitty_fn(int code, int *num) {
+    *num = 1;
+    if (code == KEY_UP) return 'A';
+    if (code == KEY_DOWN) return 'B';
+    if (code == KEY_RIGHT) return 'C';
+    if (code == KEY_LEFT) return 'D';
+    if (code == KEY_HOME) return 'H';
+    if (code == KEY_END) return 'F';
+    if (code >= KEY_F2 - 1 && code <= KEY_F4) return 'P' + code - (KEY_F2 - 1);
+    if (code == KEY_INS) *num = 2;
+    else if (code == KEY_DEL) *num = 3;
+    else if (code == KEY_PGUP) *num = 5;
+    else if (code == KEY_PGDN) *num = 6;
+    else if (code >= KEY_F5 && code <= KEY_F5 + 4) *num = 15 + (code - KEY_F5) + (code > KEY_F5);
+    else if (code == KEY_F5 + 5) *num = 21;
+    else if (code == KEY_F5 + 6) *num = 23;
+    else if (code == KEY_F5 + 7) *num = 24;
+    else return 0;
+    return '~';
+}
+static int kitty_cp(int code, int ch) {
+    if (code >= 'A' && code <= 'Z') return code + 32;
+    if (code >= '0' && code <= '9') return code;
+    if (code == KEY_ENTER) return 13;
+    if (code == KEY_TAB) return 9;
+    if (code == KEY_BACK) return 127;
+    if (code == KEY_ESC) return 27;
+    if (code == 32) return 32;
+    if (code == 16) return 57441;
+    if (code == 17) return 57442;
+    if (code == 18) return 57443;
+    if (code == 186) return ';';
+    if (code == 187) return '=';
+    if (code == 188) return ',';
+    if (code == 189) return '-';
+    if (code == 190) return '.';
+    if (code == 191) return '/';
+    if (code == 192) return '`';
+    if (code == 219) return '[';
+    if (code == 220) return 92;
+    if (code == 221) return ']';
+    if (code == 222) return 39;
+    if (ch > 32 && ch < 127) return ch >= 'A' && ch <= 'Z' ? ch + 32 : ch;
+    return 0;
+}
+int tg_kitty_key(struct tgrid *t, int code, int ch, int mods, int ev, char *out) {
+    int f, m, cp, num, n, fin;
+    f = t->kflags;
+    if (!f) return 0;
+    if (!(f & 2)) { if (ev == 3) return 0 - 1; ev = 1; }
+    m = 1 + ((mods & M_SHIFT) ? 1 : 0) + ((mods & M_ALT) ? 2 : 0) + ((mods & M_CTRL) ? 4 : 0);
+    fin = kitty_fn(code, &num);
+    cp = 0;
+    // a key with no character, pressed with nothing held: as an xterm sends it
+    // (ESC O A in the cursor keys' application mode) unless every key is to be
+    // an escape
+    if (fin && !(f & 8) && ev == 1 && m == 1) return 0;
+    if (!fin) {
+        if (!(cp = kitty_cp(code, ch))) return 0;
+        if (!(f & 8)) {
+            if (cp >= 57441 || ev == 3) return 0 - 1;
+            if (!((f & 1) && (cp == 27 || (mods & (M_CTRL | M_ALT))))) return 0;
+        }
+    }
+    out[0] = 27; out[1] = '['; n = 2;
+    if (fin && fin != '~') {
+        if (m != 1 || ev != 1) {
+            out[n] = '1'; ++n; out[n] = ';'; ++n; n = put_dec(out, n, m);
+            if (ev != 1) { out[n] = ':'; ++n; n = put_dec(out, n, ev); }
+        }
+        out[n] = fin; ++n;
+        return n;
+    }
+    n = put_dec(out, n, fin ? num : cp);
+    if (m != 1 || ev != 1) {
+        out[n] = ';'; ++n; n = put_dec(out, n, m);
+        if (ev != 1) { out[n] = ':'; ++n; n = put_dec(out, n, ev); }
+    }
+    out[n] = fin ? '~' : 'u'; ++n;
+    return n;
 }

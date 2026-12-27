@@ -18,7 +18,8 @@
 //                                      or every machine left where it is
 //   vm pause ID | resume ID            a running machine stopped where it is
 //                                      (its memory and screen kept, its clock
-//                                      stopped), and on again
+//                                      stopped), and on again; resume also starts
+//                                      its sparse disk's helper if none is alive
 //   vm delete NAME [-y]                the machine gone: out of the hypervisor,
 //                                      and /vm/NAME (vm.cfg, its disk images)
 //                                      removed, once yes is typed (-y: not
@@ -113,7 +114,14 @@
 //   vm up NAME                         make and start the machine /vm/NAME/vm.cfg
 //                                      says; `vmd` (or vm autostart) every one
 //                                      whose vm.cfg says "autostart yes"
-//   vm log                             c4pc's log: what it and the guests said
+//   vm helper NAME                     NAME's sparse-disk helper (vm sparse, which
+//                                      makes the pieces its writes into holes
+//                                      need) started again if it is not
+//                                      running; vm info NAME says whether it is
+//   vm log [NAME]                      c4pc's log: what it and the guests said;
+//                                      with NAME, that machine's console alone,
+//                                      as the hypervisor keeps it (its last
+//                                      16 KB: what it printed, nothing typed)
 //   vm ssh NAME on [-s] | off | key | add
 //                                      NAME's SSH server (its sshd, typed at its
 //                                      console, the answer read back from it):
@@ -156,6 +164,7 @@
 // starts the guest on them -- nothing is copied out of this machine.
 
 #include "c4ix_user.h"
+#include "hvcall.h"
 
 enum { R_ID = 0x560, R_A0 = 0x564, R_A1 = 0x568, R_A2 = 0x56c, R_A3 = 0x570, R_CMD = 0x574, R_RES = 0x578, R_COUNT = 0x57c };
 enum { C_NAME = 1, C_MB = 2, C_ARGS = 3, C_NEW = 4, C_START = 5, C_STOP = 6, C_ATTACH = 7, C_DETACH = 8,
@@ -164,7 +173,7 @@ enum { C_NAME = 1, C_MB = 2, C_ARGS = 3, C_NEW = 4, C_START = 5, C_STOP = 6, C_A
        C_FORWARD = 23, C_NETMODE = 24, C_BOOTMAP = 25, C_NETDEF = 26, C_NETDEL = 27, C_NETINFO = 28,
        C_HOSTSYS = 29, C_RENAME = 31, C_INPUT = 33, C_VIEWREQ = 35, C_BOOTDEV = 36, C_OR1KMAP = 37,
        C_SPARSE = 39, C_ALLOC_ASK = 40, C_ALLOC_DONE = 41, C_SPHELD = 42, C_SPRESET = 43, C_SPGEN = 44,
-       C_TRIMON = 45, C_PUNCH_ASK = 46, C_PUNCH_DONE = 47 };   // (38: C_SCREEN, hvweb's; 45-47 plan-trim)
+       C_TRIMON = 45, C_PUNCH_ASK = 46, C_PUNCH_DONE = 47, C_SETUP = 48 };   // (38: C_SCREEN, hvweb's; 45-47 plan-trim)
 enum { NET_NONE = 255 };
 enum { S_RUN = 2, S_PAUSE = 4 };
 enum { DISK_COUNT = 0x188, N_SYS = 5, N_IMG = 11, LOGW = 32768 };
@@ -178,6 +187,8 @@ enum { OR1K_HOME_MB = 128 };
 // create, above sparse_ok), so 2 GB costs nothing until it is written
 enum { DEF_DISK_MB = 2048 };
 enum { FMAP_RUN = 0x40000000, SYS_STATFS = 251, SYS_SYNC = 252, SYS_FMAP = 257, C4I_MMU = 0x80000, C4I_HV = 0x400000, CHUNK = 1048576, ARGW = 256 };
+// SYS_TTY's session calls (c4ix.h TTY_SETSID, TTY_SID)
+enum { VM_TTY_SETSID = 13, VM_TTY_SID = 16 };
 
 // a system call by number (c4si.c's)
 static int ksys(int num, int a, int b, int c) { return __c4_opcode(c, b, a, num); }
@@ -228,10 +239,24 @@ static int or1k_map(int id, char *set);
 static int has_text(char *s, char *t) { int n; n = ustrlen(t); while (*s) { if (!ustrncmp(s, t, n)) return 1; ++s; } return 0; }
 static int is_image(char *name);
 
-static int hv(int c, int a0, int a1, int a2, int a3) {
-    *(int *)R_A0 = a0; *(int *)R_A1 = a1; *(int *)R_A2 = a2; *(int *)R_A3 = a3;
-    *(int *)R_CMD = c;
-    return *(int *)R_RES;
+// in one store (hvcall.h: nothing comes between, plan-spflush)
+static int hv(int c, int a0, int a1, int a2, int a3) { return hv_call(c, a0, a1, a2, a3); }
+// A machine made: NAME, MB, MMU, CPUS, ARGS, the host's systems for its
+// kernel HOSTK and its boot archive HOSTB (0: none; WANT 1 if one is asked
+// for), the image ILEN bytes at IMG, the boot archive TLEN at TAR. One call (C_SETUP: plan-spflush), so two vm's making
+// machines at once cannot mix them; an older c4pc (-1) has it staged by
+// C_NAME, C_MB, C_ARGS, C_HOSTSYS and C_NEW, as before. Its id; -1 no slot,
+// -2 no memory for its files, -4 no such host system
+static int vm_new(char *name, int mb, int mmu, int cpus, char *args, char *hostk, char *hostb, int want, char *img, int ilen, char *tar, int tlen) {
+    int rec[12], id;
+    rec[0] = (int)name; rec[1] = mb; rec[2] = mmu; rec[3] = cpus; rec[4] = (int)args; rec[5] = (int)hostk;
+    rec[6] = (int)img; rec[7] = ilen; rec[8] = (int)tar; rec[9] = tlen; rec[10] = want; rec[11] = (int)hostb;
+    if ((id = hv(C_SETUP, (int)rec, 0, 0, 0)) != 0 - 1) return id == 0 - 3 ? 0 - 1 : id;
+    hv(C_NAME, (int)name, 0, 0, 0);
+    hv(C_MB, mb, mmu, cpus, 0);
+    hv(C_ARGS, (int)args, 0, 0, 0);
+    if (want && hv(C_HOSTSYS, (int)hostk, (int)hostb, 0, 0) < 0) return 0 - 4;
+    return hv(C_NEW, (int)img, ilen, (int)tar, tlen);
 }
 static int there() { return (__c4_info() & C4I_HV) != 0; }
 // HOST's line KEY (what the hypervisor says of its host): its value, or 0
@@ -373,25 +398,26 @@ static int *extents(char *image, int *n, int *sectors) {
 // holds -- a sparse one's MBs its guest has written (plan-2gb A5) -- and
 // how much VM 0's disk has free, a line
 static int cfg_get(char *key, char *out, int w);
-static void disk_use(char *name) {
+static int disk_use(char *name) {
     char dk[128];
     int *t, n, sectors, used, k, st[8];
-    if (name[0] >= '0' && name[0] <= '9') return;
+    if (name[0] >= '0' && name[0] <= '9') return 0;
     upathjoin(path_buf, 256, "/vm", name);
     upathjoin(path_buf, 256, path_buf, "vm.cfg");
-    if ((k = uslurp(path_buf, cfg, sizeof cfg - 1)) <= 0) return;
+    if ((k = uslurp(path_buf, cfg, sizeof cfg - 1)) <= 0) return 0;
     cfg[k] = 0;
-    if (!cfg_get("disk", dk, 128)) return;
+    if (!cfg_get("disk", dk, 128)) return 0;
     map_quiet = 1;
     t = extents(dk, &n, &sectors);
     map_quiet = 0;
-    if (!t) return;
+    if (!t) return 0;
     used = 0; k = 0;
     while (k < n) { used = used + t[4 * k + 3]; ++k; }
     used = (used + 2047) / 2048;                  // sectors to MB, a part one counted
     uprintf("disk %s %d MB, %d MB of it on VM 0's disk%s", dk, sectors / 2048, used, used < sectors / 2048 ? " (sparse)" : "");
     if (ksys(SYS_STATFS, (int)dk, (int)st, 0) >= 0 && st[0] > 0) uprintf(", %d MB free there", st[2] / (1048576 / st[0]));
     uprintf("\n");
+    return used < sectors / 2048;
 }
 static void show(int id) {
     int k;
@@ -471,6 +497,7 @@ static int sparse_ok() { return there() && hv(C_SPARSE, 0, 0, 0, 0) == 0 - 2; }
 // image's blocks, SPB sectors each. How many served, or -1: no such disk
 enum { SP_EXT = 1024 };                 // an MB's blocks at most (1 KB blocks), so its extents
 static int sp_t[4 * SP_EXT];
+static int sp_why;                      // the call sp_serve was told -2 by ("not your disk")
 static int sp_serve(int id, int fd, int nb, int spb, int unit, int gen) {
     int mb, bpm, lbn, k, b, r, run, ne, n, out[3], pk[2];
     n = 0;
@@ -483,7 +510,7 @@ static int sp_serve(int id, int fd, int nb, int spb, int unit, int gen) {
         r = pk[0] % spb || pk[1] % spb ? 0 - 1 : ksys(SYS_FPUNCH, fd, pk[0] / spb, pk[1] / spb);
         hv(C_PUNCH_DONE, id, pk[0], r, 0);
     }
-    if (r == 0 - 2) return 0 - 1;
+    if (r == 0 - 2) { sp_why = C_PUNCH_ASK; return 0 - 1; }
     bpm = unit / spb;                      // the hypervisor's piece (C_SPARSE), in VM 0's blocks
     if (bpm < 1) bpm = 1;
     while ((mb = hv(C_ALLOC_ASK, id, gen, 0, 0)) >= 0) {
@@ -509,7 +536,8 @@ static int sp_serve(int id, int fd, int nb, int spb, int unit, int gen) {
     }
     // the blocks' map on the disk once the hypervisor has written them
     if (n) ksys(SYS_SYNC, 0, 0, 0);
-    return mb == 0 - 2 ? 0 - 1 : n;
+    if (mb == 0 - 2) { sp_why = C_ALLOC_ASK; return 0 - 1; }
+    return n;
 }
 // IMAGE's block count and size in sectors (*NB, *SPB) on FD: 0, or -1
 static int sp_geom(int fd, char *image, int *nb, int *spb) {
@@ -540,13 +568,33 @@ static void sp_pidfile(char *name, char *out) {
     upathjoin(out, 128, "/vm", name);
     upathjoin(out, 128, out, "sparse.pid");
 }
+// NAME's helper for machine ID, if it still runs: the task sparse.pid
+// names, if its command line is "... sparse ID NAME ..." (SYS_TASKARGS),
+// so that an id another task has since been given is never taken for it;
+// 0 if none
+static char hp_line[200];
+static int helper_task(int id, char *name) {
+    char pf[128], b[16], want[96], *p;
+    int k, pid, n;
+    sp_pidfile(name, pf);
+    if ((k = uslurp(pf, b, 15)) <= 0) return 0;
+    b[k] = 0;
+    if ((pid = uatoi(b)) <= 1) return 0;
+    if (ksys(SYS_TASKARGS, pid, (int)hp_line, sizeof hp_line) < 0) return 0;
+    ustrcpy(want, " sparse "); ustrcat(want, uitoa(id, b)); ustrcat(want, " "); ustrcat(want, name); ustrcat(want, " ");
+    n = ustrlen(want);
+    p = hp_line;
+    while (*p) { if (!ustrncmp(p, want, n)) return pid; ++p; }
+    return 0;
+}
 // NAME's helper stopped, and what its machine ID holds drained (IMAGE): a
-// machine about to be taken out. 0, or 1 (still held)
+// machine about to be taken out. 0, or 1 (still held). Only the helper
+// itself is stopped: an id in sparse.pid that is now another task's is left
 static int sp_stop(int id, char *name, char *image) {
-    char pf[128], b[16];
+    char pf[128];
     int k;
     sp_pidfile(name, pf);
-    if ((k = uslurp(pf, b, 15)) > 0) { b[k] = 0; if (uatoi(b) > 1) { ukill(uatoi(b), 9); umsleep(100); } }
+    if ((k = helper_task(id, name)) > 1) { ukill(k, 9); umsleep(100); }
     uunlink(pf);
     return image && image[0] ? sp_drain(id, image) : 0;
 }
@@ -554,16 +602,37 @@ static int sp_stop(int id, char *name, char *image) {
 // for people): it serves ID's asks every 10 ms while the machine is NAME's
 // and runs, is paused, or holds MBs, and ends 10 s after it does none
 static int sparse_helper(int id, char *name, char *image) {
-    int fd, nb, spb, r, st, unit, gen, down, waited;
+    int fd, nb, spb, r, st, unit, gen, down, waited, k, odd;
+    // a session and group of its own (setsid): not its starter's, whose
+    // terminal's hang-up (an SSH login's, a desktop terminal's, closed)
+    // goes to the whole session -- a helper that dies so leaves its machine
+    // paused at its next write into a hole, with nothing to say why
+    ksys(SYS_TTY, VM_TTY_SETSID, 0, 0);
     if ((fd = uopen(image, O_RDWR)) < 0 || sp_geom(fd, image, &nb, &spb) < 0) { ufprintf(STDERR, "vm: sparse: %s cannot be opened\n", image); return 1; }
     if ((unit = hv(C_SPARSE, id, 0, 0, 0)) < 1) unit = 2048;
     gen = hv(C_SPGEN, id, 0, 0, 0);       // this disk's: another's later in the slot is told no
     ksys(SYS_HALTHOLD, 1, 0, 0);          // VM 0's shutdown waits for this (2 minutes at most)
-    down = 0; waited = 0;
+    down = 0; waited = 0; odd = 0;
     // while the machine has this disk: halted too, as vm start (or
     // Machines) may start it again with no vm up
     while (1) {
-        if ((r = sp_serve(id, fd, nb, spb, unit, gen)) < 0) break;
+        // told "not your disk" (-2): asked again, ten times over a second,
+        // before this ends -- a call can be told what was another's (an
+        // older hypervisor's registers, plan-spflush), and a helper gone
+        // leaves its machine waiting for good. Gone only if the disk is
+        if ((r = sp_serve(id, fd, nb, spb, unit, gen)) < 0) {
+            k = 0;
+            while (k < 10 && hv(C_SPGEN, id, 0, 0, 0) == gen) { umsleep(100); ++k; }
+            if (k == 10) {
+                if (++odd <= 3) ufprintf(STDERR, "vm sparse %d %s: call %d answered -2 (not this disk), but its disk is still gen %d: going on\n", id, name, sp_why, gen);
+                continue;
+            }
+            ufprintf(STDERR, "vm sparse %d %s: ends: call %d answered -2, and the machine's disk is now gen %d, not this helper's %d\n",
+                     id, name, sp_why, hv(C_SPGEN, id, 0, 0, 0), gen);
+            uclose(fd);
+            ksys(SYS_SYNC, 0, 0, 0);
+            return 3;                     // (not 0: the kernel's log says a helper ended so)
+        }
         if (r > 0) continue;
         st = hv(C_STATE, id, 0, 0, 0);
         // VM 0 shutting down: its machine stopped, as by its power button,
@@ -576,10 +645,80 @@ static int sparse_helper(int id, char *name, char *image) {
     ksys(SYS_SYNC, 0, 0, 0);
     return 0;
 }
+// NAME's helper for machine ID's sparse IMAGE started (vm sparse, spawned
+// and not waited for), its id in sparse.pid: the id, or -1
+static int helper_spawn(int id, char *name, char *image) {
+    char pf[128], b[16], *av[6], ids[12];
+    int k, fd;
+    uitoa(id, ids);
+    av[0] = "vm"; av[1] = "sparse"; av[2] = ids; av[3] = name; av[4] = image; av[5] = 0;
+    if ((k = spawn("/bin/vm", 5, av)) < 0) { ufprintf(STDERR, "vm: %s: no helper for its sparse disk: its writes into its holes wait\n", name); return 0 - 1; }
+    sp_pidfile(name, pf);
+    uitoa(k, b);
+    if ((fd = uopen(pf, O_WR + O_CREATE + O_TRUNCATE)) >= 0) { write(fd, b, ustrlen(b)); write(fd, "\n", 1); uclose(fd); }
+    return k;
+}
+// vm info NAME's line for a sparse disk's helper (a sparse.pid, or a disk
+// with holes): running, and in a session of its own, or none
+static void helper_info(int id, char *name, int sparse) {
+    char pf[128];
+    int k, sid;
+    if (name[0] >= '0' && name[0] <= '9') return;
+    sp_pidfile(name, pf);
+    if (!sparse && file_size(pf) < 0) return;
+    if ((k = helper_task(id, name)) > 0) {
+        sid = ksys(SYS_TTY, VM_TTY_SID, k, 0);
+        if (sid == k) uprintf("helper task %d (vm sparse), its own session\n", k);
+        else uprintf("helper task %d (vm sparse), in session %d\n", k, sid);
+    } else uprintf("helper none: its writes into the disk's holes wait (vm helper %s starts one)\n", name);
+}
+// vm helper NAME: its sparse disk's helper started if it is not running
+// (a running or paused machine; vm up starts one with the machine)
+static int helper_cmd(char *name) {
+    char dk[128];
+    int id, st, k;
+    if (name[0] >= '0' && name[0] <= '9') { ufprintf(STDERR, "vm: helper NAME: a machine's name, not its id\n"); return 1; }
+    if ((id = find(name)) <= 0) { ufprintf(STDERR, "vm: no machine %s (vm list lists them)\n", name); return 1; }
+    st = hv(C_STATE, id, 0, 0, 0);
+    if (st != S_RUN && st != S_PAUSE) { ufprintf(STDERR, "vm: %s is not running: vm up %s starts it and its helper\n", name, name); return 1; }
+    if ((k = helper_task(id, name)) > 0) { uprintf("vm: %s's helper is running (task %d)\n", name, k); return 0; }
+    upathjoin(path_buf, 256, "/vm", name);
+    upathjoin(path_buf, 256, path_buf, "vm.cfg");
+    if ((k = uslurp(path_buf, cfg, sizeof cfg - 1)) <= 0) { ufprintf(STDERR, "vm: no %s\n", path_buf); return 1; }
+    cfg[k] = 0;
+    if (!cfg_get("disk", dk, 128)) { ufprintf(STDERR, "vm: %s has no disk: no helper to start\n", name); return 1; }
+    if (hv(C_SPARSE, id, 0, 0, 0) < 0) { ufprintf(STDERR, "vm: this hypervisor holds no sparse disks: no helper to start\n"); return 1; }
+    if ((k = helper_spawn(id, name, dk)) < 0) return 1;
+    uprintf("vm: %s's helper started (task %d)%s\n", name, k, st == S_PAUSE ? "; a pause for its disk ends once it has served what is held" : "");
+    return 0;
+}
+// vm resume's: machine ID (NAME) running or paused, its disk (vm.cfg's)
+// sparse, with holes, and no helper alive: one started, as vm helper
+// would, since a machine paused because its helper died is paused again
+// at its next write into a hole. Nothing said when there is nothing to do
+static void helper_resume(int id, char *name) {
+    char dk[128];
+    int *t, n, sectors, used, k, st;
+    if (name[0] >= '0' && name[0] <= '9') return;
+    st = hv(C_STATE, id, 0, 0, 0);
+    if ((st != S_RUN && st != S_PAUSE) || helper_task(id, name) > 0) return;
+    upathjoin(path_buf, 256, "/vm", name);
+    upathjoin(path_buf, 256, path_buf, "vm.cfg");
+    if ((k = uslurp(path_buf, cfg, sizeof cfg - 1)) <= 0) return;
+    cfg[k] = 0;
+    if (!cfg_get("disk", dk, 128) || hv(C_SPARSE, id, 0, 0, 0) < 0) return;
+    map_quiet = 1;
+    t = extents(dk, &n, &sectors);
+    map_quiet = 0;
+    if (!t) return;
+    used = 0; k = 0;
+    while (k < n) { used = used + t[4 * k + 3]; ++k; }
+    if (used >= sectors) return;                          // preallocated: no hole to write into
+    if ((k = helper_spawn(id, name, dk)) >= 0) uprintf("vm: %s's sparse disk had no helper: one started (task %d)\n", name, k);
+}
 // IMAGE, given ID as its disk by T's N extents of SECTORS: sparse to the
 // hypervisor, and where it has holes, NAME's helper started
 static void sp_start(int id, char *name, char *image, int *t, int n, int sectors) {
-    char pf[128], b[16], *av[6], ids[12];
     int k, used, fd, nb, spb;
     if (hv(C_SPARSE, id, 0, 0, 0) < 0) return;          // an older c4pc: holes refused, as before
     used = 0; k = 0;
@@ -593,12 +732,7 @@ static void sp_start(int id, char *name, char *image, int *t, int n, int sectors
         if (sp_geom(fd, image, &nb, &spb) == 0) hv(C_TRIMON, id, spb, 0, 0);
         uclose(fd);
     }
-    uitoa(id, ids);
-    av[0] = "vm"; av[1] = "sparse"; av[2] = ids; av[3] = name; av[4] = image; av[5] = 0;
-    if ((k = spawn("/bin/vm", 5, av)) < 0) { ufprintf(STDERR, "vm: %s: no helper for its sparse disk: its writes into its holes wait\n", name); return; }
-    sp_pidfile(name, pf);
-    uitoa(k, b);
-    if ((fd = uopen(pf, O_WR + O_CREATE + O_TRUNCATE)) >= 0) { write(fd, b, ustrlen(b)); write(fd, "\n", 1); uclose(fd); }
+    helper_spawn(id, name, image);
 }
 
 // the longest file the disk holding PATH can have, in MB, from its block
@@ -1027,12 +1161,10 @@ static int up(char *name) {
         map_quiet = 0;
         if (!bt && !(tar = read_whole(boot, &tlen))) return 1;
     }
-    hv(C_NAME, (int)name, 0, 0, 0);
-    hv(C_MB, uatoi(mb), mmu, cpus, 0);
-    hv(C_ARGS, (int)args_buf, 0, 0, 0);
     // a host's kernel needs one (its boot archive host: too, or its own file's)
-    if ((hostk || hostb) && hv(C_HOSTSYS, hostk ? (int)(kernel + 5) : 0, hostb ? (int)(boot + 5) : 0, 0, 0) < 0) { ufprintf(STDERR, "vm: %s: the host has no system %s\n", name, hostk ? kernel : boot); return 1; }
-    if ((id = hv(C_NEW, (int)img, ilen, (int)tar, bt ? 0 : tlen)) < 0) { ufprintf(STDERR, "vm: %s was not made (%d: no free slot, or no memory for its files)\n", name, id); return 1; }
+    id = vm_new(name, uatoi(mb), mmu, cpus, args_buf, hostk ? kernel + 5 : 0, hostb ? boot + 5 : 0, hostk || hostb, img, ilen, tar, bt ? 0 : tlen);
+    if (id == 0 - 4) { ufprintf(STDERR, "vm: %s: the host has no system %s\n", name, hostk ? kernel : boot); return 1; }
+    if (id < 0) { ufprintf(STDERR, "vm: %s was not made (%d: no free slot, or no memory for its files)\n", name, id); return 1; }
     // Linux on OpenRISC: its files from /vm/images/or1k, where vm images put them, else the CD's
     if (or1k_kernel(kernel) && !host_images() && or1k_map(id, has_text(args_buf, "fs=base") ? "base" : "full") < 0) { hv(C_DELETE, id, 0, 0, 0); return 1; }
     // the hypervisor refuses what is not a tar: synced and mapped again and
@@ -1043,10 +1175,7 @@ static int up(char *name) {
             uprintf("vm: %s: its boot archive %s did not read whole from the disk: read here instead\n", name, boot);
             hv(C_DELETE, id, 0, 0, 0);
             if (!(tar = read_whole(boot, &tlen))) return 1;
-            hv(C_NAME, (int)name, 0, 0, 0);
-            hv(C_MB, uatoi(mb), mmu, cpus, 0);
-            hv(C_ARGS, (int)args_buf, 0, 0, 0);
-            if ((id = hv(C_NEW, (int)img, ilen, (int)tar, tlen)) < 0) { ufprintf(STDERR, "vm: %s was not made (%d: no free slot, or no memory for its files)\n", name, id); return 1; }
+            if ((id = vm_new(name, uatoi(mb), mmu, cpus, args_buf, hostk ? kernel + 5 : 0, hostb ? boot + 5 : 0, hostk || hostb, img, ilen, tar, tlen)) < 0) { ufprintf(STDERR, "vm: %s was not made (%d: no free slot, or no memory for its files)\n", name, id); return 1; }
         }
     }
     if (cfg_get("disk", disk, 128)) {
@@ -1404,8 +1533,11 @@ static int create(char *name, int mb, int dmb, char *system, int cpus, int autos
     upathjoin(path_buf, 256, dir, "vm.cfg");
     if ((fd = uopen(path_buf, O_WR + O_CREATE + O_TRUNCATE)) < 0) { ufprintf(STDERR, "vm: cannot write %s\n", path_buf); create_undo(dir); return 1; }
     ufprintf(fd, "# %s: %s. vm up %s starts it (docs/c4pc-hypervisor.md)\n", name, label, name);
+    // what c4si -a writes here after: the root, and the system's own args
+    // (c4ix's --desktop --no-top; c4ix-text has none: init runs top only
+    // beside --desktop)
     if (dmb > 0 && s < 2)
-        ufprintf(fd, "# c4si, in it, puts C4IX on hd0; then boot -, args --root hd0p1 --desktop --no-top\n");
+        ufprintf(fd, "# c4si, in it, puts C4IX on hd0; then boot -, args --root hd0p1%s%s\n", sys_args[s][0] ? " " : "", sys_args[s]);
     if (host_images() || s == SYS_OR1K) ufprintf(fd, "system %s\nkernel host:%s\nboot host:%s\nmb %d\nmmu yes\n", sys_name[s], sys_hostk[s], sys_hostb[s], mb);
     else ufprintf(fd, "system %s\nkernel /vm/images/%s\nboot /vm/images/%s\nmb %d\nmmu yes\nbits %d\n", sys_name[s], kern, boot, mb, bits);
     if (dmb > 0) ufprintf(fd, "disk %s\n", disk);
@@ -1420,11 +1552,21 @@ static int create(char *name, int mb, int dmb, char *system, int cpus, int autos
     return 0;
 }
 
-// c4pc's log, as much of it as it keeps
-static int show_log() {
+// c4pc's log, as much of it as it keeps; or machine NAME's console, its
+// last bytes as the hypervisor keeps them for vm ssh and Machines (C_LOG,
+// A2 = ID + 1; 0 or control: VM 0's own), ended with a newline if it is not
+static int show_log(char *name) {
     char *b;
-    int n;
+    int n, id;
     if (!(b = (char *)ualloc(LOGW + 1))) return 1;
+    if (name) {
+        if ((id = find(name)) < 0) { ufprintf(STDERR, "vm: no machine %s (vm list lists them)\n", name); return 1; }
+        n = hv(C_LOG, (int)b, LOGW + 1, id + 1, 0);
+        if (n < 0) { ufprintf(STDERR, "vm: no console kept for %s (none at that id, or an older c4pc)\n", name); return 1; }
+        write(STDOUT, b, n);
+        if (n > 0 && b[n - 1] != 10) write(STDOUT, "\n", 1);
+        return 0;
+    }
     n = hv(C_LOG, (int)b, LOGW + 1, 0, 0);
     if (n < 0) { ufprintf(STDERR, "vm: no log (an older c4pc?)\n"); return 1; }
     write(STDOUT, b, n);
@@ -1827,7 +1969,7 @@ static int usage_to(int fd) {
     ufprintf(fd, "          net [ID nat|none|NETWORK | ID lan [A.B.C.D/N[,GW[,DNS]]]] |\n");
     ufprintf(fd, "          network [add NAME A.B.C.D/N [outside|hostonly] | set NAME [A.B.C.D/N] [outside|hostonly] | del NAME] |\n");
     ufprintf(fd, "          mkdisk FILE MB | create NAME MB [DISK_MB] [c4ix|c4ix-text|c4ke|c4dos|ISO] [cpus=N] [swap=MB] [net=NET] [bits=32|64] [autostart] [--full] |\n");
-    ufprintf(fd, "          images | mkswap NAME MB | up NAME | autostart | log |\n");
+    ufprintf(fd, "          images | mkswap NAME MB | up NAME | helper NAME | autostart | log [NAME] |\n");
     ufprintf(fd, "          ssh NAME on [-s] | ssh NAME off | ssh NAME key | ssh NAME add | ssh NAME]\n");
     return 2;
 }
@@ -2505,8 +2647,9 @@ int main(int argc, char **argv) {
     }
     if (!ustrcmp(cmd, "detach")) { hv(C_DETACH, 0, 0, 0, 0); return 0; }
     if (!ustrcmp(cmd, "autostart")) return autostart();
-    if (!ustrcmp(cmd, "log")) return show_log();
+    if (!ustrcmp(cmd, "log")) return argc == 2 ? show_log(0) : argc == 3 ? show_log(argv[2]) : usage();
     if (!ustrcmp(cmd, "up")) return argc == 3 ? up(argv[2]) : usage();
+    if (!ustrcmp(cmd, "helper")) return argc == 3 ? helper_cmd(argv[2]) : usage();
     if (!ustrcmp(cmd, "new")) {
         if (argc < 6) return usage();
         if (!(img = read_whole(argv[3], &ilen)) || !(tar = read_whole(argv[4], &tlen))) return 1;
@@ -2514,10 +2657,7 @@ int main(int argc, char **argv) {
         k = 6;
         while (k < argc) { if (k > 6) ustrcat(args_buf, " "); if (ustrlen(args_buf) + ustrlen(argv[k]) + 2 < ARGW) ustrcat(args_buf, argv[k]); ++k; }
         if (!args_buf[0]) ustrcpy(args_buf, "--desktop --no-top");
-        hv(C_NAME, (int)argv[2], 0, 0, 0);
-        hv(C_MB, uatoi(argv[5]), 0, 0, 0);
-        hv(C_ARGS, (int)args_buf, 0, 0, 0);
-        id = hv(C_NEW, (int)img, ilen, (int)tar, tlen);
+        id = vm_new(argv[2], uatoi(argv[5]), 0, 0, args_buf, 0, 0, 0, img, ilen, tar, tlen);
         if (id < 0) { ufprintf(STDERR, "vm: the machine was not made (%d: no free slot, or no memory for its files)\n", id); return 1; }
         uprintf("vm %d: %s, %s MB (vm start %d)\n", id, argv[2], argv[5], id);
         return 0;
@@ -2577,14 +2717,17 @@ int main(int argc, char **argv) {
     else if (!ustrcmp(cmd, "stop")) k = hv(C_STOP, id, argc > 3 && !ustrcmp(argv[3], "-f"), 0, 0);
     else if (!ustrcmp(cmd, "attach")) k = hv(C_ATTACH, id, 0, 0, 0);
     else if (!ustrcmp(cmd, "pause")) k = hv(C_PAUSE, id, 0, 0, 0);
-    else if (!ustrcmp(cmd, "resume")) k = hv(C_RESUME, id, 0, 0, 0);
+    // its sparse disk's helper started after the resume, if none is alive
+    // (one started first could end a pause for the disk itself, and the
+    // resume would then be refused)
+    else if (!ustrcmp(cmd, "resume")) { k = hv(C_RESUME, id, 0, 0, 0); helper_resume(id, mname(id, argv[2])); }
     else if (!ustrcmp(cmd, "place")) {
         if (argc < 4) return usage();
         k = hv(C_PLACE, id, uatoi(argv[3]), 0, 0);
         if (k < 0) { ufprintf(STDERR, "vm: place %d: no -- not running, its CPUs on processors of their own, or %s is not 0 or one of the machines' processors free for it\n", id, argv[3]); return 1; }
         return 0;
     }
-    else if (!ustrcmp(cmd, "info")) { show(id); disk_use(argv[2]); return 0; }
+    else if (!ustrcmp(cmd, "info")) { show(id); helper_info(id, argv[2], disk_use(argv[2])); return 0; }
     else return usage();
     if (k < 0) { ufprintf(STDERR, "vm: %s %d: no (%d)\n", cmd, id, k); return 1; }
     return 0;

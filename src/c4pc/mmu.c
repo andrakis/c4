@@ -24,6 +24,10 @@ enum {
   MMU_FPC = 0x514, MMU_INVLPG = 0x518, MMU_FLUSH = 0x51c, MMU_IOPM = 0x520, MMU_MISSES = 0x524,
   MMU_FAULTS = 0x528, MMU_MEMSIZE = 0x52c, MMU_UWIN = 0x530, MMU_UDIR = 0x534,
   MMU_TDIR = 0x538,
+  /* the running task's word (plan-compat32): 32, its words are 4 bytes and
+   * user mode is the 32-bit engine's loop, where this program has one
+   * (c4pcw64.elf, c4pc-host64w); 0, the machine's own. Reads back what took */
+  MMU_WMODE = 0x53c,
 };
 enum { PTE_P = 1, PTE_W = 2, PTE_U = 4, PTE_X = 8, PTE_A = 0x20, PTE_D = 0x40 };
 /* what a fault was (FINFO): the access, and whether the page was there.
@@ -39,7 +43,31 @@ enum { IOPM_ROM = 1, IOPM_DEV = 2, IOPM_GUI = 4, IOPM_SND = 8, IOPM_LOCAL = 16, 
  * and every MMU after it has arrays as long: a page past it is not
  * cached, only slower */
 static u32 mmu_limit;
+/* ... and the arrays' length is the MMU's own too (u->limit), which is what
+ * c4pcw64.elf's 32-bit copy reads: the MMU it runs a 32-bit task on is the
+ * 64-bit engine's, made by the other copy's mmu_new (plan-compat32) */
+#ifdef C4PC_WSECOND
+#define LIMIT (u->limit)
+#else
 #define LIMIT mmu_limit
+#endif
+
+/* plan-compat32: a 32-bit task's user mode on a 64-bit machine is the
+ * 32-bit copy's loop (w32_mmu_run_compat, where the program has the copy:
+ * c4pcw64.elf, c4pc-host64w; a weak name, 0 where it has not, and then
+ * MMU_WMODE takes no 32). The debugger's loops are this engine's alone:
+ * a 32-bit task runs the plain one under it too (plan-compat32 Q7) */
+#if !defined(C4PC_WSECOND) && WB == 8
+#define COMPAT_WORD 1
+extern int w32_mmu_run_compat(mmu *u, i64 max_cycles) __attribute__((weak));
+#define COMPAT_OK (w32_mmu_run_compat != 0)
+#define USER_RUN(u, n) ((u)->w32 ? w32_mmu_run_compat(u, n) : run_user(u, n))
+#define USER_RUN_DBG(u, n) ((u)->w32 ? w32_mmu_run_compat(u, n) : run_user_dbg(u, n))
+#else
+#define COMPAT_OK 0
+#define USER_RUN(u, n) run_user(u, n)
+#define USER_RUN_DBG(u, n) run_user_dbg(u, n)
+#endif
 /* pages the stack window grows by each way, and the code window */
 #define STACK_GROW 16
 #define CODE_GROW 256
@@ -61,37 +89,61 @@ __attribute__((noreturn, noinline)) static void fault(mmu *u) {
   c4_longjmp(*(c4_jmp_buf *)u->jb, 1);
 }
 
-/* a word of the arena by index, 0 past its end (a typed array's read) */
-static inline word rdw(machine *m, uword idx) { return idx < (m->size >> WSH) ? m->w[idx] : 0; }
-
 /* The tables: a page of words each, 1,024 entries of 4 bytes on the 32-bit
  * machine (the i386's shape), 512 of 8 on the 64-bit, whose directory entry
  * covers 2 MB, and the two levels 1 GB: past that nothing is mapped
- * (docs/c4pc-64.md; src/c4ix/mmu.c MMU_PTES, MMU_DSHIFT) */
-#define PT_N (4096 / WB)
-#define PT_DSHIFT (22 - (WB >> 3))
-#if WB == 8
-#define VA_OK(va) (((uword)(va) >> 30) == 0)
+ * (docs/c4pc-64.md; src/c4ix/mmu.c MMU_PTES, MMU_DSHIFT).
+ *
+ * c4pcw64.elf's 32-bit copy (C4PC_WSECOND) walks either shape, by the MMU's
+ * pte64 (plan-compat32): a 32-bit guest's tables, or -- a 32-bit task on a
+ * 64-bit machine -- the 64-bit kernel's, an entry read whole (8 bytes) and
+ * indexed in 8-byte words, however wide this copy's word. The macros take
+ * the machine for that; in every other build they are the constants they
+ * were, and the code the same */
+#ifdef C4PC_WSECOND
+#define T64(m) ((m)->mmu && (m)->mmu->pte64)
+#define PT_SH(m) (T64(m) ? 3 : 2)
+#define PT_N(m) (4096 >> PT_SH(m))
+#define PT_DSHIFT(m) (24 - PT_SH(m))
+/* two levels of 8-byte entries reach 1 GB (a third, plan-bigva, more: its
+ * walk is one function for both copies then, levels from the MMU) */
+#define VA_OK(m, va) (!T64(m) || (m)->mmu->levels > 2 || ((uword)(va) >> 30) == 0)
+#define ENT(m, i) (T64(m) ? ((const int64_t *)(m)->u8)[i] : (int64_t)(m)->w[i])
+#define ENT_SET(m, i, v) do { if (T64(m)) ((int64_t *)(m)->u8)[i] = (v); else (m)->w[i] = (word)(v); } while (0)
+#define ENT_N(m) ((m)->size >> PT_SH(m))
 #else
-#define VA_OK(va) 1
+#define PT_SH(m) WSH
+#define PT_N(m) (4096 / WB)
+#define PT_DSHIFT(m) (22 - (WB >> 3))
+#if WB == 8
+#define VA_OK(m, va) (((uword)(va) >> 30) == 0)
+#else
+#define VA_OK(m, va) 1
 #endif
-#define PDE_AT(dir, va) (((uword)(dir) >> WSH) + (((uword)(va) >> PT_DSHIFT) & (PT_N - 1)))
-#define PTE_AT(pt, va) (((uword)(pt) >> WSH) + (((uword)(va) >> 12) & (PT_N - 1)))
+#define ENT(m, i) ((m)->w[i])
+#define ENT_SET(m, i, v) ((m)->w[i] = (v))
+#define ENT_N(m) ((m)->size >> WSH)
+#endif
+#define PDE_AT(m, dir, va) (((uword)(dir) >> PT_SH(m)) + (((uword)(va) >> PT_DSHIFT(m)) & (PT_N(m) - 1)))
+#define PTE_AT(m, pt, va) (((uword)(pt) >> PT_SH(m)) + (((uword)(va) >> 12) & (PT_N(m) - 1)))
+
+/* an entry of the tables by index, 0 past the arena's end (a typed array's read) */
+static inline wfield rdw(machine *m, uword idx) { return idx < ENT_N(m) ? ENT(m, idx) : 0; }
 
 /* ---------------------------------------------------------------- */
 /* the kernel's map (arena.js): the word of the entry for va in the space
  * whose directory is at dir, or -1 */
 i64 pte_word(machine *m, u32 dir, u32 va) {
-  if (!dir || !VA_OK(va)) return -1;
-  word pde = rdw(m, PDE_AT(dir, va));
+  if (!dir || !VA_OK(m, va)) return -1;
+  wfield pde = rdw(m, PDE_AT(m, dir, va));
   if (!(pde & 1)) return -1;
   u32 pt = (uword)pde & ~4095u;
   if ((i64)pt + 4096 > m->size) return -1;
-  return PTE_AT(pt, va);
+  return PTE_AT(m, pt, va);
 }
 word kernel_pte(machine *m, u32 udir, u32 x) {
   i64 w = pte_word(m, udir, x);
-  return w < 0 ? 0 : m->w[w];
+  return w < 0 ? 0 : ENT(m, w);
 }
 /* the memory at user address x by the kernel's map, the page pinned
  * unless PIN is 0; -1 if it maps nothing there. A page the map marks
@@ -100,24 +152,24 @@ word kernel_pte(machine *m, u32 udir, u32 x) {
 i64 kernel_phys(machine *m, u32 udir, u32 x, int pin) {
   i64 w = pte_word(m, udir, x);
   if (w < 0) return -1;
-  word pte = m->w[w], f = pte;
+  wfield pte = ENT(m, w), f = pte;
   if ((pte & PTE_ALIAS) && m->tdir) {
     i64 t = pte_word(m, m->tdir, x);
-    if (t >= 0 && (m->w[t] & 1)) f = m->w[t];
+    if (t >= 0 && (ENT(m, t) & 1)) f = ENT(m, t);
   }
   if (!(f & 1) || (i64)((uword)f & ~4095u) + 4096 > m->size) return -1;
-  if (pin && !(pte & PTE_PIN)) m->w[w] = pte | PTE_PIN;
+  if (pin && !(pte & PTE_PIN)) ENT_SET(m, w, pte | PTE_PIN);
   return ((uword)f & ~4095u) | (x & 4095);
 }
 
 /* the entry for va in the space at ptbr: 0 when there is none */
-static word pte_of(machine *m, u32 ptbr, u32 va) {
-  if (!ptbr || !VA_OK(va)) return 0;
-  word pde = rdw(m, PDE_AT(ptbr, va));
+static wfield pte_of(machine *m, u32 ptbr, u32 va) {
+  if (!ptbr || !VA_OK(m, va)) return 0;
+  wfield pde = rdw(m, PDE_AT(m, ptbr, va));
   if (!(pde & 1)) return 0;
   u32 pt = (uword)pde & ~4095u;
   if ((i64)pt + 4096 > m->size) return 0;
-  return m->w[PTE_AT(pt, va)];
+  return ENT(m, PTE_AT(m, pt, va));
 }
 
 /* Where [addr, addr + len) is, for a device, in the space at ptbr: every
@@ -125,16 +177,16 @@ static word pte_of(machine *m, u32 ptbr, u32 va) {
  * physical address of addr returned. Else -1, and dma_bad says where it
  * went wrong and dma_bad_pte what the entry there was. UDIR: the kernel's
  * map, whose pages a device's use pins (0: not pinned) */
-static u32 dma_bad; static word dma_bad_pte;
+static u32 dma_bad; static wfield dma_bad_pte;
 static i64 dma_phys(machine *m, u32 ptbr, u32 addr, word len, int write, u32 udir) {
   if (len < 1) len = 1;
   i64 end = (i64)addr + len;
   if (addr < 0x1000 || end > 0x100000000LL) { dma_bad = addr; dma_bad_pte = 0; return -1; }
-  word need = PTE_P | PTE_U | (write ? PTE_W : 0);
+  wfield need = PTE_P | PTE_U | (write ? PTE_W : 0);
   i64 pa = -1; u32 next = 0;
   /* from addr's page, as a signed word (mmu.js's addr & -4096) */
   for (i64 va = (word)(addr & ~4095u); va < end; va += 4096) {
-    word pte = pte_of(m, ptbr, (uword)va); u32 f = (uword)pte & ~4095u;
+    wfield pte = pte_of(m, ptbr, (uword)va); u32 f = (uword)pte & ~4095u;
     if ((pte & need) != need || (i64)f + 4096 > m->size || (pa >= 0 && f != next)) {
       dma_bad = va < addr ? addr : (uword)va; dma_bad_pte = pte; return -1;
     }
@@ -174,6 +226,16 @@ mmu *mmu_new(machine *m) {
     if (win > 0x70000000u) win = 0x70000000u;
     mmu_limit = (win + 0x10000000u) >> 12;
   }
+#if defined(COMPAT_WORD) || defined(C4PC_WSECOND)
+  u->limit = mmu_limit;
+#endif
+#ifdef COMPAT_WORD
+  /* the tables' shape for c4pcw64.elf's 32-bit copy, and where its traps
+   * go: this engine's (plan-compat32). Every other MMU has them 0
+   * (xmalloc's zeros): a 32-bit machine's own, the mixed guests' too */
+  u->pte64 = 1; u->levels = 2;
+  u->ktrap = eng_trap;
+#endif
   u->rd = xmalloc(LIMIT * 4); u->wr = xmalloc(LIMIT * 4); u->ex = xmalloc(LIMIT * 4);
   for (u32 v = 0; v < LIMIT; v++) u->rd[v] = u->wr[v] = u->ex[v] = -1;
   u->nx = xmalloc(LIMIT);
@@ -219,6 +281,9 @@ word mmu_read32(mmu *u, word x) {
     case MMU_UWIN: return (word)m->uwin;
     case MMU_UDIR: return (word)m->udir;
     case MMU_TDIR: return (word)m->tdir;
+#ifdef COMPAT_WORD
+    case MMU_WMODE: return u->w32 ? 32 : 0;
+#endif
   }
   return 0;
 }
@@ -236,22 +301,27 @@ void mmu_write32(mmu *u, word x, word v) {
     case MMU_UDIR: m->udir = (uword)v & ~4095u; return;
     /* the running task's directory: where a PTE_ALIAS page is (kernel_phys) */
     case MMU_TDIR: m->tdir = (uword)v & ~4095u; return;
+    /* only where there is a 32-bit engine to run the task (COMPAT_OK); a
+     * 32-bit machine has no such register, as before */
+#ifdef COMPAT_WORD
+    case MMU_WMODE: u->w32 = v == 32 && COMPAT_OK; flush(u); return;
+#endif
   }
 }
 
 /* ---------------------------------------------------------------- */
 /* translation: the entry for va, without side effects (0: none) */
-static word probe(mmu *u, u32 va) {
+static wfield probe(mmu *u, u32 va) {
   machine *m = u->m;
   u32 pd = (uword)u->ptbr;
   u->pte_at = -1;
-  if (!pd || !VA_OK(va)) return 0;
-  word pde = rdw(m, PDE_AT(pd, va));
+  if (!pd || !VA_OK(m, va)) return 0;
+  wfield pde = rdw(m, PDE_AT(m, pd, va));
   if (!(pde & 1)) return 0;
   u32 pt = (uword)pde & ~4095u;
   if ((i64)pt + 4096 > m->size) return 0;
-  u->pte_at = (word)PTE_AT(pt, va);
-  return m->w[u->pte_at];
+  u->pte_at = (word)PTE_AT(m, pt, va);
+  return ENT(m, u->pte_at);
 }
 
 /* v's entries are about to be set: logged, so that a flush clears them */
@@ -267,7 +337,7 @@ static void logv(mmu *u, u32 v) {
  * or -1, with the fault recorded (FADDR, FINFO, FPC) for raise */
 static word xlate(mmu *u, word va, int kind) {
   machine *m = u->m;
-  word pte = probe(u, (uword)va);
+  wfield pte = probe(u, (uword)va);
   u32 frame = (uword)pte & ~4095u;
   if ((pte & 5) != 5 || (i64)frame + 4096 > m->size ||
       (kind == FK_WRITE && !(pte & PTE_W)) || (kind == FK_FETCH && !(pte & PTE_X))) {
@@ -277,9 +347,9 @@ static word xlate(mmu *u, word va, int kind) {
     u->faults++;
     return -1;
   }
-  word npte = pte | PTE_A;
+  wfield npte = pte | PTE_A;
   if (kind == FK_WRITE) npte |= PTE_D;
-  if (npte != pte) m->w[u->pte_at] = npte;
+  if (npte != pte) ENT_SET(m, u->pte_at, npte);
   u->misses++;
   uword v = (uword)va >> 12;
   if (v < LIMIT) {
@@ -306,7 +376,7 @@ static word x_page(mmu *u, word va) {
     if (u->ex[v] >= 0) return u->ex[v];
     if (u->nx[v]) return -1;
   }
-  word pte = probe(u, (uword)va);
+  wfield pte = probe(u, (uword)va);
   if ((pte & (PTE_P | PTE_U | PTE_X)) != (PTE_P | PTE_U | PTE_X)) {
     if (v < LIMIT) {
       if (u->rd[v] < 0 && u->wr[v] < 0) logv(u, v);
@@ -776,7 +846,7 @@ int mmu_run(mmu *u, i64 max_cycles) {
   for (;;) {
     i64 left = end - m->cycle;
     if (left <= 0) return STOP_BUDGET;
-    int s = !(m->mode && u->on) ? eng_run_plain(m, left) : run_user(u, left);
+    int s = !(m->mode && u->on) ? eng_run_plain(m, left) : USER_RUN(u, left);
     if (s != STOP_SWITCH) return s;
   }
 }
@@ -787,7 +857,7 @@ int mmu_run_dbg(mmu *u, i64 max_cycles) {
   for (;;) {
     i64 left = end - m->cycle;
     if (left <= 0) return STOP_BUDGET;
-    int s = !(m->mode && u->on) ? eng_run_plain_dbg(m, left) : run_user_dbg(u, left);
+    int s = !(m->mode && u->on) ? eng_run_plain_dbg(m, left) : USER_RUN_DBG(u, left);
     if (s != STOP_SWITCH) return s;
   }
 }
@@ -884,6 +954,15 @@ static i64 next_multiple(i64 cycle, word interval) { return (cycle / interval + 
 #include "mmu-loop.h"
 #undef RUN_NAME
 #undef RUN_DBG
+
+#ifdef C4PC_WSECOND
+/* plan-compat32: a 32-bit task's user mode on a 64-bit machine, its MMU the
+ * 64-bit engine's (pte64: the kernel's 8-byte tables), its words 4 bytes:
+ * this copy's loop, as it runs a 32-bit machine's. It comes back as that
+ * does, STOP_SWITCH once a trap -- the 64-bit engine's (engine.c trap) --
+ * has taken the machine into kernel mode, which the 64-bit mmu_run runs */
+int mmu_run_compat(mmu *u, i64 max_cycles) { return run_user(u, max_cycles); }
+#endif
 
 /* the physical page at va for an accelerator's read or write (accel.c,
  * accel.js's mmu.page and throw FAULT) */

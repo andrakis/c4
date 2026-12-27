@@ -17,8 +17,8 @@
 #    dab, hunt, dm or atc), must write gcc's host's GNUmakefile and
 #    subst.rules byte for byte (configure writes each object's own rule,
 #    for pdpmake, which has no % rules), and find in libc what it has
-#    (getloadavg; sig_t, which libc has not, but c4lc takes configure's
-#    "sig_t s;" at file scope; not fgetln, strlcpy or getprogname). Then
+#    (getloadavg, sig_t, getprogname; not fgetln or strlcpy, which
+#    bsd-games' lib/ has). Then
 #    /bin/make reads that GNUmakefile: make -n of bcd, primes and caesar, and
 #    of all (which stops at the word list the build will make), as the
 #    host's pdpmake has them. Building them is B3's (#include_next, libc's
@@ -154,13 +154,14 @@ cp -r $W/src/bsdgames $H
   echo "Checking for fgetln...not found."
   echo "Checking for strlcpy...not found."
   echo "Checking for sig_t...found."
-  echo "Checking for getprogname...not found."
+  echo "Checking for getprogname...found."
   crc $H/GNUmakefile GNUmakefile
   crc $H/subst.rules subst.rules
   echo "#ifndef LINUX_BSD_GAMES_H"
   echo "#define LINUX_BSD_GAMES_H 1"
   echo "#define HAVE_getloadavg 1"
   echo "#define HAVE_sig_t 1"
+  echo "#define HAVE_getprogname 1"
   echo "#endif /* !defined(LINUX_BSD_GAMES_H) */"
   cat $H/mkn.out $H/mkall.out
 } > $W/want2.txt

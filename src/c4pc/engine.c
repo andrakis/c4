@@ -38,7 +38,7 @@ const char OPNAMES[] =
 #define HEAP_BASE_REG 0x144
 #define HEAP_END_REG 0x148
 
-#define W(x) m->w[((uword)(x) >> WSH) & m->wmask]
+#define W(x) m->w[((uword)(x) >> WSH) & ENG_WMASK(m)]
 /* a word as an address for a device's u32 one: past 4 GB it is past the
  * arena, wherever its low bits point; and as a count, at most 2^31 - 1
  * (the 32-bit machine's own, unchanged) */
@@ -510,6 +510,14 @@ static u32 cstr_cb(void *ctx, uword addr, const u8 **p) { return cstr((machine *
 /* ---------------------------------------------------------------- */
 /* traps (c4m.js trap): false when there is no handler, and nothing moves */
 static int trap(machine *m, word type, word param, word handler) {
+#ifdef C4PC_WSECOND
+  /* a 32-bit task on a 64-bit machine (plan-compat32): the kernel is the
+   * 64-bit engine's, and so is the frame it reads. A handler is kernel
+   * code, at a physical address, under the arena's 2 GB: this copy's word
+   * holds it whole. The task's registers are in the machine already, as
+   * this copy saved them (wfields: sign-extended) */
+  if (m->mmu && m->mmu->w32 && m->mmu->ktrap) return m->mmu->ktrap(m, type, param, handler);
+#endif
   if (!handler) { m->missed_traps++; return 0; }
   word t = m->sp;
   word sp = t - TRAP_OFFSET * WB;
@@ -1087,6 +1095,9 @@ machine *machine_new(u32 arena_bytes, drive **drives, int ndrives, double mhz) {
   m->u8 = xmalloc_arena(held);
   m->w = (word *)m->u8;
   m->wmask = (held >> WSH) - 1;
+#if WB == 8 || defined(C4PC_WSECOND)
+  m->wmask4 = (held >> 2) - 1;           /* ... by 4-byte words (c4pc.h ENG_WMASK) */
+#endif
   m->stack_top = size - ARGS_RESERVE;
   m->heap = heap_new();
   m->dv->drives = drives; m->dv->ndrives = ndrives;

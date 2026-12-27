@@ -301,3 +301,7 @@ int strxfrm(char *d, char *s, int n) {
     if (k < n) memcpy(d, s, k + 1);
     return k;
 }
+
+// BSD's names for strchr and strrchr (strings.h)
+char *index(char *s, int c) { return strchr(s, c); }
+char *rindex(char *s, int c) { return strrchr(s, c); }

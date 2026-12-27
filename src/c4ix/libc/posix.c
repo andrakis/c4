@@ -2045,3 +2045,58 @@ int getloadavg(double *loadavg, int nelem) {
     }
     return i;
 }
+
+// ---- the program's name, and BSD's err.h ----
+//
+// __progname, as the BSDs' and glibc's libc have it: the last part of
+// argv[0], set before main from the command line the kernel keeps for
+// the task (SYS_TASKARGS, task.c's task_set_cmdline: argv joined by
+// spaces). getprogname gives it; bsd-games' lib/getprogname.c reads it
+// itself. A task with no command line keeps "".
+enum { KS_TASKARGS = 282 };
+static char progname_buf[64];
+char *__progname;
+void __attribute__((constructor)) __progname_init() {
+    char line[256];
+    int n, i, s;
+    __progname = progname_buf;
+    n = __c4ix_sys(KS_TASKARGS, getpid(), (int)line, sizeof(line));
+    if (n <= 0) return;
+    i = 0;
+    s = 0;
+    while (i < n && line[i] != ' ') { if (line[i] == '/') s = i + 1; ++i; }
+    n = i - s;
+    if (n > (int)sizeof(progname_buf) - 1) n = (int)sizeof(progname_buf) - 1;
+    memcpy(progname_buf, line + s, n);
+    progname_buf[n] = 0;
+}
+const char *getprogname(void) { return __progname; }
+
+// err.h: "NAME: MESSAGE: strerror(errno)" on stderr, or without the
+// strerror (the x forms), or without the message (a null FMT); err and
+// errx then exit. ERRNO is taken first: writing may change it.
+static void err_say(const char *fmt, va_list ap, int e, int with) {
+    fprintf(stderr, "%s: ", __progname);
+    if (fmt) {
+        vfprintf(stderr, (char *)fmt, ap);
+        if (with) fputs(": ", stderr);
+    }
+    if (with) fputs(strerror(e), stderr);
+    fputc('\n', stderr);
+}
+void vwarn(const char *fmt, va_list ap) { err_say(fmt, ap, errno, 1); }
+void vwarnx(const char *fmt, va_list ap) { err_say(fmt, ap, 0, 0); }
+void verr(int code, const char *fmt, va_list ap) { err_say(fmt, ap, errno, 1); exit(code); }
+void verrx(int code, const char *fmt, va_list ap) { err_say(fmt, ap, 0, 0); exit(code); }
+void warn(const char *fmt, ...) { va_list ap; va_start(ap, fmt); vwarn(fmt, ap); va_end(ap); }
+void warnx(const char *fmt, ...) { va_list ap; va_start(ap, fmt); vwarnx(fmt, ap); va_end(ap); }
+void err(int code, const char *fmt, ...) { va_list ap; va_start(ap, fmt); verr(code, fmt, ap); va_end(ap); }
+void errx(int code, const char *fmt, ...) { va_list ap; va_start(ap, fmt); verrx(code, fmt, ap); va_end(ap); }
+
+// ---- wait3 and wait4: BSD's waitpid, with a usage C4IX does not keep ----
+#include <sys/resource.h>
+int wait4(int pid, int *status, int options, struct rusage *ru) {
+    if (ru) memset(ru, 0, sizeof(struct rusage));
+    return waitpid(pid, status, options);
+}
+int wait3(int *status, int options, struct rusage *ru) { return wait4(-1, status, options, ru); }

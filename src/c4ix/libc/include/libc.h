@@ -48,6 +48,7 @@
 #define TMP_MAX 10000
 #define PATH_MAX 1024       // a path's longest, its 0 too: the kernel's (c4ix.h; plan-longnames M3)
 #define NAME_MAX 255        // a file name's longest, ext2's and Linux's (the kernel's VN_NAME_MAX, its 0 too)
+#define LINE_MAX 2048       // POSIX's: what a text utility takes as a line; glibc's value
 #define P_tmpdir "/tmp"     // where tmpnam's and mkstemp's names may go
 #define IOV_MAX 1024     // limits.h's: an iovec array's longest, as Linux's
 #define _POSIX_HOST_NAME_MAX 255
@@ -243,6 +244,11 @@ int *__c4ix_errno();
 #define EWOULDBLOCK EAGAIN
 #define ENOTSUP EOPNOTSUPP
 char *strerror(int e);
+// the program's name: the last part of argv[0], set before main
+// (posix.c), as the BSDs' libc has it; err.h's messages begin with it.
+// Its variable, __progname, is libc's, and declared by no header, as in
+// glibc and the BSDs: a program that reads it says extern itself
+const char *getprogname(void);
 int  strerror_r(int e, char *buf, size_t n);     // POSIX's: 0, or ERANGE
 void perror(char *s);
 
@@ -450,6 +456,10 @@ int  execl(char *path, char *arg0, ...);  // ... and the arguments listed, up to
 int  execlp(char *file, char *arg0, ...);
 int  execle(char *path, char *arg0, ...); // the environment after the 0
 int  waitpid(int pid, int *status, int options);
+// BSD's: waitpid(-1 or PID), and no usage to give: *RU all 0 (posix.c)
+struct rusage;
+int  wait3(int *status, int options, struct rusage *ru);
+int  wait4(int pid, int *status, int options, struct rusage *ru);
 int  wait(int *status);
 #define WNOHANG      1
 #define WUNTRACED    2
@@ -711,6 +721,14 @@ char ***__c4ix_environ();       // &environ, for programs built before it was on
 int   system(char *cmd);
 int   rand();
 void  srand(unsigned int seed);
+// POSIX's random, glibc's generator (stdlib.c): the same numbers as
+// glibc's for the same seed, 0 to 2^31-1; srandom(1) until seeded.
+// initstate and setstate take glibc's 128-byte state; other sizes are
+// that size's start
+long  random(void);
+void  srandom(unsigned int seed);
+char *initstate(unsigned int seed, char *state, size_t n);
+char *setstate(char *state);
 long long strtoll(char *s, char **end, int base);
 unsigned long long strtoull(char *s, char **end, int base);
 long long atoll(char *s);
@@ -774,6 +792,9 @@ int   fwrite(char *p, int size, int n, FILE *f);
 int   feof(FILE *f);
 int   ferror(FILE *f);
 void  clearerr(FILE *f);
+// SVID's, a word: an int's bytes (stdio.c); EOF at the end, as glibc's
+int   getw(FILE *f);
+int   putw(int w, FILE *f);
 int   fileno(FILE *f);
 int   setvbuf(FILE *f, char *buf, int mode, int size);
 void  setbuf(FILE *f, char *buf);         // BUF (BUFSIZ bytes) fully buffers it; 0: none
@@ -963,5 +984,30 @@ int *__c4ix_vawide(int **ap);
 
 #define assert(e) ((e) ? 0 : __assert_fail(#e, "", 0))
 int __assert_fail(char *e, char *file, int line);
+
+// The BSDs' names for the integer types, which glibc gives by default (its
+// __USE_MISC, through stdlib.h and sys/types.h): here for a program that
+// asks by _DEFAULT_SOURCE, _BSD_SOURCE or _GNU_SOURCE (bsd-games' configure
+// gives -D_DEFAULT_SOURCE), so that the ports with names of their own
+// (OpenSSH, Dropbear, OpenDoas) see none
+#if defined(_DEFAULT_SOURCE) || defined(_BSD_SOURCE) || defined(_GNU_SOURCE)
+#ifndef __C4IX_BSD_TYPES
+#define __C4IX_BSD_TYPES 1
+#include "stdint.h"
+typedef unsigned char u_char;
+typedef unsigned short u_short;
+typedef unsigned int u_int;
+typedef unsigned long u_long;
+typedef long long quad_t;
+typedef unsigned long long u_quad_t;
+typedef uint8_t u_int8_t;
+typedef uint16_t u_int16_t;
+typedef uint32_t u_int32_t;
+typedef uint64_t u_int64_t;
+typedef char *caddr_t;
+char *index(char *s, int c);
+char *rindex(char *s, int c);
+#endif
+#endif
 
 #endif // __C4IX_LIBC_H

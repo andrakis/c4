@@ -67,7 +67,10 @@
 // palette in the program's own memory, which GUI_BLIT8 has the host read
 // and scale to the canvas. Once a frame with one has been drawn the
 // program hears 'f' back, and may draw the next; and it hears keys let
-// go ('K') as well as pressed, which a game needs.
+// go ('K') as well as pressed, which a game needs. A program in raw mode
+// may ask for the kitty keyboard protocol instead (CSI > 11 u: the grid
+// keeps its flags), and hears its keys as CSI ... u with their repeats and
+// releases (raw_key, term_keyup); the shell's prompt coming back clears it.
 //
 // A Terminal is any size: its window is resized, and once it has held
 // still at a size its grid takes it in whole characters (regrid; textgrid.c
@@ -101,13 +104,14 @@ struct term {
     int bare;                     // the program's own window: no shell (term_run)
     int adopted;                  // ... and the program a Terminal's job (term_adopt): not ours to wait for
     struct tgrid *g;              // the text
-    char pending[128];            // a command to type at the first prompt
+    char pending[WK_PATH + 2];    // a command to type at the first prompt (and its newline)
     int gfx, buttons;             // a canvas now; mouse buttons held on it
     int raw;                      // keys go to the program as typed (ESC _ T r: 1), Ctrl-C too (k: 2), to the shell's editor (e: 3)
     int pend_at;                  // the prompt has come and pending waits for ESC _ T e (1), a tick more (2)
     int noecho, npw;              // a line typed unseen (ESC _ T n); its length so far
     char pw[TG_LINE + 2];         // ... and the line
     int fpend;                    // a frame with a framebuffer presented, not yet drawn
+    char kdown[256];              // keys down, for the kitty protocol's repeats and releases (tg_kitty_key)
     int fit, gw, gh;              // the canvas follows the window (z); its size
     int lock, mx, my;             // the mouse is to be locked to the canvas (L 1); the pointer in it
     int nw, nh, nat;              // the size the window last had, and since when
@@ -572,7 +576,7 @@ int term_open(char *cmd) {
     t->win = i;
     if (!(t->g = tg_new(i))) { t->ended = 1; win_close(i); return 0 - 1; }   // no memory left for it
     t->g->apc = apc; t->g->ctx = (char *)t; t->g->reply = term_answer;
-    if (cmd) ui_ncpy(t->pending, cmd, 128);
+    if (cmd) ui_ncpy(t->pending, cmd, WK_PATH);
     // its size on its pipes (start), for what runs in it to ask (regrid)
     if (!start(t, "c4ix-sh.c4r", 2, sh_argv)) { tg_say(t->g, "desktop: could not start a shell\n"); t->ended = 1; t->pid = 0 - 1; return i; }
     // "Terminal - task N": the id ps shows for this window's shell; then the
@@ -598,9 +602,9 @@ int term_run(char *cmd) {
     int i, n;
     struct win *w;
     struct term *t;
-    char path[WK_PATH], line[128], *argv[RUN_ARGS + 1], *s;
+    char path[WK_PATH], line[WK_PATH], *argv[RUN_ARGS + 1], *s;
     if (!desk_which(cmd, path)) return 0 - 1;
-    ui_ncpy(line, cmd, 128);
+    ui_ncpy(line, cmd, WK_PATH);
     n = 0; s = line;
     while (*s && n < RUN_ARGS) {
         while (*s == ' ') { *s = 0; ++s; }
@@ -735,7 +739,12 @@ void term_tick(struct win *w) {
         // ack, a key let go -- goes with it, as on a Ctrl-C: the shell
         // would read it next.
         if (t->gfx && prompt) { gfx_mode(t, 0); discard(t); }
-        if (prompt) { t->raw = edit ? 3 : 0; t->noecho = 0; t->npw = 0; }
+        if (prompt) {
+            t->raw = edit ? 3 : 0; t->noecho = 0; t->npw = 0;
+            // the kitty protocol a program left on is not the shell's
+            t->g->kflags = 0; t->g->kdepth = 0;
+            k = 0; while (k < 256) { t->kdown[k] = 0; ++k; }
+        }
         // ... and time to type a waiting command: to the shell's editor
         // now, or once a tick has passed with no ESC _ T e (below)
         if (t->pending[0] && prompt) {
@@ -761,11 +770,21 @@ void term_tick(struct win *w) {
     }
 }
 
-// A key let go: only a canvas hears it.
+// A key let go: a canvas hears it, and a program that asked for the kitty
+// protocol's releases (tg_kitty_key, flag 2).
 void term_keyup(struct win *w, int code, int ch, int mods) {
     struct term *t;
+    char b[24];
+    int k;
     t = T(w);
-    if (t->ended || !t->gfx) return;
+    if (t->ended) return;
+    if (!t->gfx) {
+        if (t->raw && t->raw != 3 && code >= 0 && code < 256 && t->kdown[code]) {
+            t->kdown[code] = 0;
+            if ((t->g->kflags & 2) && (k = tg_kitty_key(t->g, code, ch, mods, 3, b)) > 0) put(t, b, k);
+        }
+        return;
+    }
     event(t, 'K', code, ch, mods);
 }
 
@@ -861,10 +880,18 @@ static char *raw_tail(int code, int app) {
 // code, and with [ \ ] ^ _ as theirs (and as an xterm has them, / as _'s
 // and 6 as ^'s), Alt with ESC in front
 static void raw_key(struct term *t, int code, int ch, int mods) {
-    char b[8];
+    char b[24];
     char *s;
-    int n, c;
+    int n, c, k;
     n = 0;
+    // the kitty protocol, when the program asked for it (not the shell's editor):
+    // a press, or a repeat of a key still down
+    if (t->raw != 3 && t->g->kflags) {
+        k = tg_kitty_key(t->g, code, ch, mods, code >= 0 && code < 256 && t->kdown[code] ? 2 : 1, b);
+        if (code >= 0 && code < 256) t->kdown[code] = 1;
+        if (k > 0) { put(t, b, k); return; }
+        if (k < 0) return;
+    }
     if (!ch && (s = raw_tail(code, t->g->appcur))) {
         b[0] = 27; n = 1;
         while (*s && n < 7) { b[n] = *s; ++n; ++s; }
@@ -900,7 +927,11 @@ void term_key(struct win *w, int code, int ch, int mods) {
     if (t->g && (ctrl_shift(code, ch, mods, 'V') || ((mods & M_SHIFT) && code == KEY_INS))) { term_command(w, 0, T_PASTE); return; }
     if (t->ended) return;
     // the modifiers alone are a canvas's business; anything else typed drops a selection
-    if (code == 16 || code == 17 || code == 18) { if (t->gfx) event(t, 'k', code, ch, mods); return; }
+    if (code == 16 || code == 17 || code == 18) {
+        if (t->gfx) event(t, 'k', code, ch, mods);
+        else if (t->raw && t->raw != 3 && (t->g->kflags & 8)) raw_key(t, code, ch, mods);
+        return;
+    }
     tg_unselect(t->g);
     // a program's own window: Ctrl-C ends the program, and with it the window
     if (t->bare && (mods & M_CTRL) && (ch == 'c' || ch == 'C' || code == 'C')) { ukill(t->pid, SIGINT); return; }

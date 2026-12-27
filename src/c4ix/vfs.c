@@ -3401,25 +3401,26 @@ int vfs_statfs(char *path, int *out) {
     return 0;
 }
 // everything changed on every disk written back, and each disk's
-// superblock and cache: how many files could not be
+// superblock and cache: how many files could not be, or -1 where a disk's
+// flush failed (plan-spflush fix 4: fsync's EIO)
 int vfs_sync() {
-    int i, bad;
+    int i, bad, fl;
     // what the maps changed, written to their files first (mmap.c)
     bad = mm_sync() ? 1 : 0;
     sched_lock();
     if (wb_flush_all() < 0) bad = bad + 1;
     wb_commit();
     vfs_wb_due = 0;
-    i = 0;
+    i = 0; fl = 0;
     while (i < VFS_MOUNTS) {
-        if (vfs_mpt[i]) { bad = bad + e2_flush_tree(vfs_mpt[i]) + e2_ixflush(vfs_mfs[i]); ext2_sync(vfs_mfs[i]); }
+        if (vfs_mpt[i]) { bad = bad + e2_flush_tree(vfs_mpt[i]) + e2_ixflush(vfs_mfs[i]); if (ext2_sync(vfs_mfs[i]) < 0) fl = 1; }
         ++i;
     }
     // and every disk's cache, for what was written to it raw (SYS_BLKIO)
     i = 0;
-    while (i < blk_count()) { blk_flush(i); ++i; }
+    while (i < blk_count()) { if (blk_flush(i) < 0) fl = 1; ++i; }
     sched_unlock();
-    return bad;
+    return fl ? 0 - 1 : bad;
 }
 // PATH's permission bits made MODE's (and the disk's, on one): 0, -1, or
 // -13 where the walk may not search a directory (U2)

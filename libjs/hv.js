@@ -309,8 +309,23 @@ export class HvControl {
     switch (a) {
       case R_A0: w[0] = val; return; case R_A1: w[1] = val; return;
       case R_A2: w[2] = val; return; case R_A3: w[3] = val; return;
-      case R_CMD: { const r = this.command(val, w); if (!QUIET(val)) w[4] = r; return; }
+      // CMD given a call record's address (0x80000000 | ADDR >> 2: c4pc's
+      // hv.c hv_record, c4ix/include/hvcall.h): six of VM 0's words
+      // { command, A0-A3, answer }, the command run with them and its answer
+      // put in the record -- one store, so no task's call comes between a
+      // task's arguments and its command. The window's own are not touched
+      case R_CMD:
+        if (val < 0) { this.record(((val & 0x7fffffff) * 4) >>> 0); return; }
+        { const r = this.command(val, w); if (!QUIET(val)) w[4] = r; return; }
     }
+  }
+  record(at) {
+    const b = this.rdBytes(at, 24);
+    if (!b) return;
+    const r = new Int32Array(b.buffer.slice(b.byteOffset, b.byteOffset + 24));
+    if (r[0] < 0) return;
+    const ans = this.command(r[0], [r[1], r[2], r[3], r[4]]);
+    this.wrBytes(at + 20, new Uint8Array(new Int32Array([ans | 0]).buffer));
   }
 
   // VM 0's memory, as the task that asked sees it (arena.js dma*)

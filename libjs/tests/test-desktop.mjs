@@ -1652,7 +1652,7 @@ until(() => !has('Screen saver'));
 // (--window: by itself it takes the whole display, as gui does below)
 // Only where the game is on the disk: it is an optional submodule
 // (games/README.md), and C4IX's manifest lists it when it is there.
-if (/^\s*wolf3d: ilink/m.test(readFileSync(join(ROOT, 'disk/c4ix.vfs.txt'), 'utf8'))) {
+if (/^\s*wolf3d: (?:ilink|symlink)/m.test(readFileSync(join(ROOT, 'disk/c4ix.vfs.txt'), 'utf8'))) {
   clickText(/^Terminal - task/, 'first');
   type('wolf3d --window\n');
   check(until(() => has(/Unpacking the shareware episode/), 1500), 'wolf3d unpacks the shareware episode the first time', screen());
@@ -1698,7 +1698,7 @@ check(until(() => gui.w === SW && has(/^Terminal - task/) && has(/gui: done afte
   // and Your files (tyrian --home), wherever the game is
   const tyrData = existsSync(join(ROOT, 'disk/tyrian/tyrian1.lvl'));
   const games = [['wolf3d', 'Wolfenstein 3D'], ['doom', 'Doom'], ['tyrian', 'Tyrian'], ['rott', 'Rise of the Triad']];
-  const there = games.filter(([g]) => new RegExp(`^\\s*${g}: ilink`, 'm').test(vfs));
+  const there = games.filter(([g]) => new RegExp(`^\\s*${g}: (?:ilink|symlink)`, 'm').test(vfs));
   const hover = (x, y) => ev({ kind: 'move', x, y, buttons: 0 });
   click(20, SH - TASK_H + 12);
   until(() => has('Exit Desktop'));
@@ -1769,7 +1769,7 @@ check(until(() => gui.w === SW && has(/^Terminal - task/) && has(/gui: done afte
       return vm.dev.simMs() - at >= STILL;
     }, 3000);
   };
-  if (/^\s*net: ilink/m.test(vfs)) {
+  if (/^\s*net: (?:ilink|symlink)/m.test(vfs)) {
     let f0 = rgbFrames;
     click(20, SH - TASK_H + 12);
     until(() => has('Exit Desktop'));
@@ -1868,7 +1868,7 @@ check(until(() => gui.w === SW && has(/^Terminal - task/) && has(/gui: done afte
     check(until(() => !has('Net'), 1500) && terms() === t0 && !has(/not found|cannot find/),
       'Esc in that window ends it, and the window goes', screen().slice(-300));
   } else console.log('test-desktop: the Puzzles are not on the disk (games/README.md): their window checks skipped');
-  if (/^\s*thornq: ilink/m.test(vfs)) {
+  if (/^\s*thornq: (?:ilink|symlink)/m.test(vfs)) {
     // Files: a double-click on the program, by its path under /usr/games
     start('Files');
     until(() => has('Files - /'));

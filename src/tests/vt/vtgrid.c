@@ -24,6 +24,11 @@ int ui_scroll_click(int px, int py, int x, int y, int h, int total, int visible,
 int ui_scroll_drag(int x, int y, int py) { return 0 - 1; }
 void d_rect(int x, int y, int w, int h, int rgb) { }
 void d_textn(int x, int y, int rgb, int size, int font, int advance, char *s, int n) { }
+int wk_now() { return 0; }
+
+// --kitty's keys: W pressed, repeated, let go; Up pressed, let go; Shift; Ctrl-C; Esc; F5; Enter (code, ch, mods, event)
+static int kkeys[40] = { 87, 'w', 0, 1,  87, 'w', 0, 2,  87, 'w', 0, 3,  KEY_UP, 0, 0, 1,  KEY_UP, 0, 0, 3,
+                         16, 0, M_SHIFT, 1,  'C', 3, M_CTRL, 1,  KEY_ESC, 27, 0, 1,  KEY_F5, 0, 0, 1,  KEY_ENTER, 13, 0, 1 };
 
 static char said[256];
 static int nsaid;
@@ -75,22 +80,42 @@ static void sym(int c) {
 int main(int argc, char **argv) {
     struct tgrid *t;
     char *buf;
-    int fd, n, i, k, r, end, c, *row, mouse;
+    int fd, n, i, k, r, end, c, *row, mouse, kit, j;
+    char kb[24];
     // --mouse: after the script, the mouse as a person moves it, and the reports
     mouse = argc > 2 && argv[1][0] == 45 && argv[1][1] == 45 && argv[1][2] == 109;
-    k = argc > 2 && argv[1][0] == 45 && argv[1][1] == 45 && (argv[1][2] == 99 || mouse);   // --cat
+    // --kitty: after the script, what it said and a few keys as tg_kitty_key has them
+    kit = argc > 2 && argv[1][0] == 45 && argv[1][1] == 45 && argv[1][2] == 107;
+    k = argc > 2 && argv[1][0] == 45 && argv[1][1] == 45 && (argv[1][2] == 99 || mouse || kit);   // --cat
     if (argc < 2 + k) { printf("usage: vtgrid [--cat] SCRIPT\n"); return 2; }
     if ((fd = open(argv[1 + k], 0)) < 0) { printf("vtgrid: cannot open %s\n", argv[1 + k]); return 2; }
     buf = malloc(65536);
     n = read(fd, buf, 65536);
     close(fd);
     // --cat: the script as it is, to the console (c4pc-host --vt draws it on vterm.h)
-    if (k && !mouse) { i = 0; while (i < n) { putchar(buf[i] & 255); ++i; } return 0; }
+    if (k && !mouse && !kit) { i = 0; while (i < n) { putchar(buf[i] & 255); ++i; } return 0; }
     if (!(t = tg_new(1))) { printf("vtgrid: no memory\n"); return 2; }
     t->reply = answer;
     // five bytes a feed: sequences cut between feeds, as a pipe cuts them
     i = 0;
     while (i < n) { k = n - i < 5 ? n - i : 5; tg_feed(t, buf + i, k); i = i + k; }
+    if (kit) {
+        printf("-- said ");
+        i = 0;
+        while (i < nsaid) { if (said[i] == 27) printf("\\e"); else if (said[i] >= 32 && said[i] < 127) putchar(said[i]); else printf("<%d>", said[i] & 255); ++i; }
+        printf("\n-- keys");
+        i = 0;
+        while (i < 10) {
+            n = tg_kitty_key(t, kkeys[4 * i], kkeys[4 * i + 1], kkeys[4 * i + 2], kkeys[4 * i + 3], kb);
+            printf(" ");
+            if (n == 0) printf("xterm");
+            else if (n < 0) printf("none");
+            else { j = 0; while (j < n) { if (kb[j] == 27) printf("\\e"); else putchar(kb[j]); ++j; } }
+            ++i;
+        }
+        printf("\n");
+        return 0;
+    }
     if (mouse) {
         // the left button down at column 3 of row 2, dragged to column 5 (a
         // move within the cell first: no report), let go there; then the

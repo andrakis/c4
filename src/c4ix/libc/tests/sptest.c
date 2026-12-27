@@ -1,6 +1,6 @@
 // sptest -- socketpair (plan-socketpair; vfs.c, "a socketpair"): two ends
 // of AF_UNIX SOCK_STREAM, each the other's peer. Its output is compared
-// with sptest.txt (src/c4pc/test-c4ix-socketpair.sh), which is what it
+// with sptest.txt (src/c4pc/tests/test-c4ix-socketpair.sh), which is what it
 // prints under Linux (gcc -o sptest sptest.c; ./sptest): every line says
 // what it checks.
 //

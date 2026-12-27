@@ -60,12 +60,13 @@ src/c4pc/
   dos/               C4PC.COM, the DOS loader
   or1k/              Linux on OpenRISC as a hypervisor guest: its kernel, gcc and files
   pi/                C4IX on a Raspberry Pi, on c4pc-host-pi
-  test-*             the tests (make test-c4pc and the rest) and the helpers they use
+  tests/             the tests and their helpers
   or1k-NOTICE.txt    the licences of what /boot/or1k on the disc holds
 ```
 
 Each folder has a README of its own: [pc/](pc/README.md), [dos/](dos/README.md),
-[games/](games/README.md), [or1k/](or1k/README.md) and [pi/](pi/README.md).
+[games/](games/README.md), [or1k/](or1k/README.md), [pi/](pi/README.md) and
+[tests/](tests/README.md).
 
 
 ## 32 and 64 bits
@@ -149,6 +150,6 @@ make test-c4pc                    # C4IX on libjs, c4pc-host and QEMU, byte for 
 ```
 
 The other tests are `make test-c4pc-*`, `test-c4ix-*`, `test-pkg-*` and the
-rest, each a script here of the same name whose comment says what it checks.
-Most need QEMU, and many need KVM. `make check` and `make check-full` run them with the rest of the tree
+rest; [tests/README.md](tests/README.md) lists them. Most need QEMU, and many
+need KVM. `make check` and `make check-full` run them with the rest of the tree
 ([docs/testing.md](../../docs/testing.md)).

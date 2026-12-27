@@ -6,7 +6,7 @@
 // lengths that wrap, printf's %s and precision, C4KE's calls, a signal's
 // frame, vfork's, damaged programs, somebody else's child and terminal;
 // then root looks whether anything changed. Every line says what it
-// checks; compared with boundtest.txt (src/c4pc/test-c4ix-bound.sh: 32 and
+// checks; compared with boundtest.txt (src/c4pc/tests/test-c4ix-bound.sh: 32 and
 // 64 bits).
 //
 //   boundtest DIR            the test, as root

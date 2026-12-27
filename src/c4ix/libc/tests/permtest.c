@@ -5,7 +5,7 @@
 // vfork and execv as that user (credtest's way, so it runs the same without
 // the MMU), tries each thing and says what it got; then root again. Every
 // line says what it checks. Its output is compared with permtest.txt (src/
-// c4pc/test-c4ix-perm.sh: in the RAM, on a disk, 32 and 64 bits).
+// c4pc/tests/test-c4ix-perm.sh: in the RAM, on a disk, 32 and 64 bits).
 //
 //   permtest DIR            the test, as root: DIR made, and its files
 //   permtest user NAME DIR  the user NAME's turn (alice, bob): their ids set

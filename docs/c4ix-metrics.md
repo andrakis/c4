@@ -7,7 +7,7 @@ dashboard is built on it (c4sk `deploy/monitoring`).
 
 The source is `src/c4ix/user/c4exporter.c`. The kernel's side is four files
 in `/proc` (below). `make test-c4exporter` checks both
-(`src/c4pc/test-c4exporter.sh`).
+(`src/c4pc/tests/test-c4exporter.sh`).
 
 ## Turning it on
 

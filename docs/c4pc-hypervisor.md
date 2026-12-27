@@ -441,7 +441,7 @@ guests have a kind, and a Linux one has no machine of its own.
 - One runs at a time ("one Linux on OpenRISC at a time for now": c4or1k's
   state is its files' globals), a paused one too. It has one CPU.
 
-`make test-c4pc-or1k` (`src/c4pc/test-c4pc-or1k.sh`, QEMU with KVM, about 10
+`make test-c4pc-or1k` (`src/c4pc/tests/test-c4pc-or1k.sh`, QEMU with KVM, about 10
 minutes) checks it: b1 alone with `--or1k`, b2 vm create/up/send/stop, b3
 idle and real time, b4 the network, b5 the framebuffer and keys, b6 the
 full set from the CD and from VM 0's disk, b7 /home kept, b8 vm pause and

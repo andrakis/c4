@@ -88,7 +88,7 @@
 #ifdef HVWEB_HOST
 // test-hvweb-host: built with gcc on Linux, its files under $HVWEB_ROOT, as
 // the user running it: the window is never there, and the drop to nobody
-// only said (src/c4pc/test-hvweb.py drives it there before QEMU)
+// only said (src/c4pc/tests/test-hvweb.py drives it there before QEMU)
 static int __c4ix_sys(int num, int a, int b, int c) { return -1; }
 #else
 int __c4ix_sys(int num, int a, int b, int c);

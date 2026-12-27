@@ -91,7 +91,7 @@ A machine without the file sees no difference.
 2. A line in `tools/check.txt`: the tier, what it needs of the machine (`needs=`),
    and what it shares with others (`with=`).
 3. If it cannot run somewhere, it says `  skip  ...` there, or uses
-   `src/c4pc/skip.sh`. It must not pass in silence.
+   `src/c4pc/tests/skip.sh`. It must not pass in silence.
 
 Some that are easy to look for in the wrong place:
 

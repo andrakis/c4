@@ -626,6 +626,21 @@ instructions a text command to 240, and a boot's 21 M of `gui_imgdef` to almost 
 | 12, 13 | `cx_rsa_pub`, `cx_ecdsa_vrfy` | BearSSL's checks of a certificate's signature (`docs/c4ix-tls.md`, H2) | RSA's public operation and ECDSA's check, for public values only: not constant time; natively `src/c4pc/cxpub.c` |
 | 14 | `cx_reloc` | the kernel's loader (`src/c4ix/loader.c`, `reloc_run`) | the relocation pass: an image's patches applied to its code and data from a block (`c4ix_accel.h` `RB_*`), the first patch out of bounds given back and the symbol patches noted; the loader's C loop to the word, which runs where the op does not |
 
+**libc's string loops** (`src/c4str/accel.mjs`, `os/c4str`; c4pc's `accel.c`; plan-editors-speed,
+item 5, 2026-12-28) are a module of their own, `c4str`, so that a libc newer than its machine asks
+for it by name and finds none there (`cs_find()` gives 0 on a c4pc or libjs without it) and runs its
+loops. `strlen`, `strchr`, `strrchr`, `strcmp`, `strncmp`, `memchr`, `strncasecmp` and
+`strcasecmp` (`src/c4ix/libc/string.c`, `CS_*` 0 to 7) give what the loops give, reading the same
+bytes and none past the one that ends them; they only read, so a page that faults runs the
+instruction again. libc asks for the module's base every 4,096 calls (`cs_find` decodes the
+module's name on libjs), so the switch is followed within a moment. `strops.c` (in
+`~/gate/edspeed` for now) holds them to the loops over 32,000 cases at both words, with the
+accelerators, without them, and on a c4pc with no `c4str`: the same results. A netrw directory in
+vim (`:e /bin`, a second time) is 232 M instructions to 211 M on libjs; on c4pc-host, where reaching
+an operation costs more than libjs's one counted cycle, 2 to 3% of its wall time. A string loop
+in C is about 25 instructions a byte; an operation is one, so a long string gains the most (2,000
+`strlen`s, `strchr`s and `strcmp`s of 1,000 bytes: 966 ms of the machine's clock to 3 ms).
+
 `CX_RELOC` is the kernel's, not a program's: C4IX's loader asks `cx_find()` at each pass, and
 runs its own C (`reloc_c`) where there is no module or the switch is off. The kernel runs
 untranslated, so the op reads and writes plain memory and never faults. A load was mostly this pass:

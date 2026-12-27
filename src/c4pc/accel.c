@@ -328,6 +328,92 @@ static const acc_fn acc_c4ix[] = {cx_crc32, cx_inflate, cx_sha256, cx_sha512, cx
   cx_aes, cx_x25519, cx_ed25519_base, cx_ed25519_check, cx_aes_ctr,
   cx_ghash, cx_rsa_pub, cx_ecdsa_vrfy, cx_reloc};
 
+/* ---- the "c4str" module (src/c4str/accel.mjs): libc's string loops
+ * (src/c4ix/libc/string.c; plan-editors-speed, item 5), each what its loop
+ * gives, reading the same bytes and none past the one that ends it. They
+ * only read, so a page that faults runs the instruction again. A module of
+ * its own, so that a libc newer than its machine finds none (cs_find) ---- */
+static i32 lower8(i32 c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
+static word cs_strlen(machine *m) {
+  word a[1]; acc_args(m, 1, a);
+  rw_t r; rw_init(&r, m);
+  uword s = (uword)a[0], i = 0;
+  while (rd8(&r, (word)(s + i))) i++;
+  return (word)i;
+}
+static word cs_strchr(machine *m) {
+  word a[2]; acc_args(m, 2, a);
+  rw_t r; rw_init(&r, m);
+  uword s = (uword)a[0]; i32 c = (i32)(a[1] & 255);
+  for (uword i = 0; ; i++) {
+    i32 b = rd8(&r, (word)(s + i));
+    if (b == c) return (word)(s + i);
+    if (!b) return 0;
+  }
+}
+static word cs_strrchr(machine *m) {
+  word a[2]; acc_args(m, 2, a);
+  rw_t r; rw_init(&r, m);
+  uword s = (uword)a[0], res = 0; i32 c = (i32)(a[1] & 255);
+  for (uword i = 0; ; i++) {
+    i32 b = rd8(&r, (word)(s + i));
+    if (b == c) res = s + i;
+    if (!b) return (word)res;
+  }
+}
+static word cs_strcmp(machine *m) {
+  word a[2]; acc_args(m, 2, a);
+  rw_t ra, rb; rw_init(&ra, m); rw_init(&rb, m);
+  uword x = (uword)a[0], y = (uword)a[1];
+  for (uword i = 0; ; i++) {
+    i32 p = rd8(&ra, (word)(x + i)), q = rd8(&rb, (word)(y + i));
+    if (!p || p != q) return (word)(p - q);
+  }
+}
+static word cs_strncmp(machine *m) {
+  word a[3]; acc_args(m, 3, a);
+  rw_t ra, rb; rw_init(&ra, m); rw_init(&rb, m);
+  uword x = (uword)a[0], y = (uword)a[1], i = 0; word n = a[2];
+  while (n > 0) {
+    i32 p = rd8(&ra, (word)(x + i)), q = rd8(&rb, (word)(y + i));
+    if (!p || p != q) break;
+    i++; n--;
+  }
+  if (n == 0) return 0;
+  return (word)(rd8(&ra, (word)(x + i)) - rd8(&rb, (word)(y + i)));
+}
+static word cs_memchr(machine *m) {
+  word a[3]; acc_args(m, 3, a);
+  rw_t r; rw_init(&r, m);
+  uword s = (uword)a[0]; i32 c = (i32)(a[1] & 255); word n = a[2];
+  for (word i = 0; i < n; i++) if (rd8(&r, (word)(s + (uword)i)) == c) return (word)(s + (uword)i);
+  return 0;
+}
+static word cs_strncasecmp(machine *m) {
+  word a[3]; acc_args(m, 3, a);
+  rw_t ra, rb; rw_init(&ra, m); rw_init(&rb, m);
+  uword x = (uword)a[0], y = (uword)a[1], i = 0; word n = a[2];
+  while (n > 0) {
+    i32 p = rd8(&ra, (word)(x + i)), q = rd8(&rb, (word)(y + i));
+    if (!p || lower8(p) != lower8(q)) break;
+    i++; n--;
+  }
+  if (n == 0) return 0;
+  return (word)(lower8(rd8(&ra, (word)(x + i))) - lower8(rd8(&rb, (word)(y + i))));
+}
+static word cs_strcasecmp(machine *m) {
+  word a[2]; acc_args(m, 2, a);
+  rw_t ra, rb; rw_init(&ra, m); rw_init(&rb, m);
+  uword x = (uword)a[0], y = (uword)a[1];
+  for (uword i = 0; ; i++) {
+    i32 p = rd8(&ra, (word)(x + i)), q = rd8(&rb, (word)(y + i));
+    if (!p || lower8(p) != lower8(q)) return (word)(lower8(p) - lower8(q));
+  }
+}
+static const acc_fn acc_c4str[] = {cs_strlen, cs_strchr, cs_strrchr, cs_strcmp, cs_strncmp, cs_memchr,
+  cs_strncasecmp, cs_strcasecmp};
+static const int acc_c4str_n = (int)(sizeof acc_c4str / sizeof acc_c4str[0]);
+
 /* ---- the modules, in the order of the full build's accel.json ---- */
 typedef struct { const char *name; int os; const acc_fn *ops; const int *n; } module;
 static const module MODS[] = {
@@ -343,6 +429,7 @@ static const module MODS[] = {
   {"wolf3d", 0, acc_wolf3d, &acc_wolf3d_n},
 #endif
   {"c4ix", 1, acc_c4ix, 0},
+  {"c4str", 1, acc_c4str, &acc_c4str_n},
 };
 #define NMODS (int)(sizeof MODS / sizeof MODS[0])
 

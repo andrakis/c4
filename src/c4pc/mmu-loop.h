@@ -12,7 +12,7 @@ static int RUN_NAME(mmu *u, i64 max_cycles) {
   machine *m = u->m;
   word *const mw = m->w;
   u8 *const mu = m->u8;
-  const u32 wm = m->wmask;
+  const u32 wm = ENG_WMASK(m);
 #define MW(x) mw[((uword)(x) >> WSH) & wm]
   const i32 *const rd = u->rd, *const wr = u->wr;
   if (m->dv->halted) return STOP_HALT;

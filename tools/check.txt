@@ -166,6 +166,8 @@ test-c4ix-mmapjs     full   mmaptest under libjs's MMU
 test-c4ix-pipe32     quick
 test-c4ix-pipejs     full   pipetest under libjs's cli.js
 test-c4ix-socketpair32 quick
+test-compat32-table  quick  needs=python  src/c4ix/compat32.tab against sys.c's sys_argsin, a line a call (plan-compat32 C0); seconds
+test-c4pc-compat-engine quick  a 32-bit task on the 64-bit engine's MMU, no C4IX: tables, traps and a fault by hand at each word (plan-compat32 C1); seconds
 test-c4ix-socketpairjs full   sptest under libjs's cli.js
 test-c4ix-reloc32    quick  the loader's relocation, the host's against its C
 test-c4ix-bigtgz     in     of=test-c4pc
@@ -238,6 +240,8 @@ test-pi              hand   the cross compiler for the Pi (docs/c4ix-pi.md)
 test-c4pc-flush      full   needs=kvm,e2fsprogs,python with=ports
 test-c4pc-sparse     full   needs=kvm,e2fsprogs,python with=ports   a sparse guest image: VM 0 makes what it writes, a full disk pauses it (plan-2gb A5)
 test-c4pc-trim       full   needs=kvm,e2fsprogs,python with=ports   a sparse guest image gives back what its guest frees: online, fstrim, range checks (plan-trim)
+test-c4pc-hvrace     full   needs=kvm,e2fsprogs,python with=ports   VM 0's hypervisor calls beside another's: in one store, never misdirected (plan-spflush)
+test-c4pc-spflush    full   needs=kvm,e2fsprogs,python with=ports   a sync with its sparse disk's helper gone: waits, then fails; never a pause (plan-spflush)
 test-c4pc-ahci       full   needs=kvm,e2fsprogs,python with=ports
 test-c4pc-blkmerge   full   needs=kvm,e2fsprogs,python with=ports
 test-c4pc-ncq        full   needs=kvm,e2fsprogs,python with=ports

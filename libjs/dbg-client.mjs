@@ -1,7 +1,7 @@
 // dbg-client.mjs - the debugger's client: what the engines' servers
 // (dbg-server.js, src/c4pc/dbg.c) do not know, written once for every
 // front end -- the CLI (tools/c4dbg.mjs), VS Code's adapter and the page.
-// (~/gate/plans/plan-debugger.md section 2.1.)
+// (plan-debugger.md section 2.1.)
 //
 // - Wire: requests and replies in gdb's framing, one at a time; a 'c'
 //   waits for the stop that ends it, and interrupt() sends ^C meanwhile.

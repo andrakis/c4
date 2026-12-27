@@ -946,7 +946,7 @@ void mm_shed(int now) {
 // machine's clock's, and nothing paces a task reading through a map: one that
 // read faster than that filled swap and was killed, "no memory for its map's
 // page" (test-c4ix-mmapswap, 64 bits, 2 processors; 10 of 12 runs with both
-// held to one of talos's processors, 2026-12-24). How many went
+// held to one of a test host's processors, 2026-12-24). How many went
 int mm_shednow() {
     struct mblk *o;
     int all, n;

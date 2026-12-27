@@ -1,11 +1,11 @@
 // libjs/hostlock.mjs -- on a host that asks for it, builds, tests and
 // measurements run only while holding a build slot.
 //
-// A host asks by having ~/.c4-require-lock. Helios does: it runs its jobs
+// A host asks by having ~/.c4-require-lock. A shared build host does: it runs its jobs
 // each on processors of its own, so that a test's timings and a
 // benchmark's numbers are its own and not whatever else runs beside it.
 // Holding a slot is running inside a job that has one of the slot's lock
-// files open: a job under ~/bin/c4-lock, or `flock /tmp/c4-build.lock CMD`.
+// files open: a job under a lock wrapper, or `flock /tmp/c4-build.lock CMD`.
 // The process that has it open is this one or one it runs under, so it is
 // looked for up the chain of parents: a shell may give the lock's
 // descriptor to something else for what it starts (test-libjs.sh's
@@ -55,6 +55,6 @@ export function requireSlot(what) {
   const pid = holder();
   if (pid) { process.env.C4_SLOT_HELD = String(pid); return; }   // for what this process starts
   console.error(`${what}: this host runs builds, tests and measurements in build slots: run it under ` +
-    `~/bin/c4-lock (the host asks: ~/.c4-require-lock; C4_NO_LOCK_CHECK=1 for a run that times nothing)`);
+    `the build lock, flock /tmp/c4-build.lock CMD, or a wrapper that takes it (the host asks: ~/.c4-require-lock; C4_NO_LOCK_CHECK=1 for a run that times nothing)`);
   process.exit(2);
 }

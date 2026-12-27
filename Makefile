@@ -29,8 +29,8 @@
 # u0 is the C4KE user runtime, and is provides an interface to C4KE as well as
 # a standard library.
 
-# On a host that asks for it (~/.c4-require-lock: Helios), make runs only
-# holding a build slot -- under ~/bin/c4-lock, or `flock /tmp/c4-build.lock
+# On a host that asks for it (~/.c4-require-lock: a shared build host), make runs only
+# holding a build slot -- under a lock wrapper, or `flock /tmp/c4-build.lock
 # make ...` -- so that the tests' timings are their own. A make started by
 # a node program holding the slot (tools/suite.mjs) has no lock file of its
 # own: the program names itself in C4_SLOT_HELD (libjs/hostlock.mjs).
@@ -38,7 +38,7 @@
 ifeq ($(C4_NO_LOCK_CHECK),)
 ifneq ($(wildcard $(HOME)/.c4-require-lock),)
 ifeq ($(shell ls -l /proc/self/fd $(if $(C4_SLOT_HELD),/proc/$(C4_SLOT_HELD)/fd) 2>/dev/null | grep -c 'c4-build\.lock'),0)
-$(error this host runs builds and tests one at a time: run make under ~/bin/c4-lock (the host asks: ~/.c4-require-lock; C4_NO_LOCK_CHECK=1 for a make that times nothing))
+$(error this host runs builds and tests one at a time: run make holding the build lock, flock /tmp/c4-build.lock make ..., or through a wrapper that takes it (the host asks: ~/.c4-require-lock; C4_NO_LOCK_CHECK=1 for a make that times nothing))
 endif
 endif
 endif
@@ -3344,11 +3344,11 @@ test-libjs-switch:
 # Linux on OpenRISC 1000 on the page's nat, under node (libjs/or1k/README.md):
 # or1k.js's machine a port on hvnet.js's switch, behind its router, a peer
 # and a bystander beside it. The sysroot is outside the tree: OR1K_SYSROOT,
-# libjs/or1k/sysroot or ~/git/c4-or1k-sysroot. About a minute
+# libjs/or1k/sysroot, or a clone of andrakis/c4-or1k-sysroot. About a minute
 test-libjs-or1k-nat:
 	node libjs/tests/test-or1k-nat.mjs
 
-# The debugger in libjs (~/gate/plans/plan-debugger.md D0): breakpoints,
+# The debugger in libjs (plan-debugger.md D0): breakpoints,
 # their conditions and stepping on factorial, compiled -g here, and
 # C4IX without the MMU run to the same cycle with breakpoints set
 test-dbg-core: c4bb-images $(LC32_BIN)
@@ -3822,7 +3822,7 @@ C4PC_FONTS := $(addprefix $(C4PC_FONTDIR)/,dejavu/DejaVuSansMono.ttf liberation/
 .c4pc/fontdata.c: $(C4PC_SRC)/mkfont.py
 	mkdir -p .c4pc && python3 -I $(C4PC_SRC)/mkfont.py $@ $(C4PC_FONTS)
 # The images it runs, and what makes them. To build from another tree
-# whose images are made: C4PC_IMAGES=~/git/c4/src/c4bb/images C4PC_IMAGES_DEP=
+# whose images are made: C4PC_IMAGES=../c4/src/c4bb/images C4PC_IMAGES_DEP=
 C4PC_IMAGES ?= src/c4bb/images
 C4PC_IMAGES_DEP ?= c4bb-images
 # .c4pc/images.from names the images C4PC_IMAGES is, written again only
@@ -3844,7 +3844,7 @@ C4PC_IMAGES_ABS := $(abspath $(C4PC_IMAGES))
 	  [ "$$(cat $@ 2>/dev/null)" = "$$w" ] || echo "$$w" > $@
 # -fno-tree-slp-vectorize: gcc 15 at -O2 packs the loops' four registers into an
 # SSE register for their saves, spilling the rest; the MMU's user loop ran at
-# half the speed for it (126M against 226M instructions a second on helios)
+# half the speed for it (126M against 226M instructions a second on the build host)
 C4PC_CFLAGS := -O2 -g -Wall -Wno-unused-parameter -fwrapv -fno-strict-aliasing -fno-math-errno -fno-tree-slp-vectorize
 # c4pc's version (src/c4pc/version.h, docs/c4pc.md "Version"): the commit is
 # in c4pc's first line only when a build is given one, as
@@ -3913,10 +3913,10 @@ test-pi: c4pc-host c4pc-host-pi .c4pc/c4ix-pi.tgz
 # .c4pc/pkgs/{ix32,ix64,all} with their INDEX; .c4pc/pkgs-public is the
 # publish: yes ones (the CD's, and any public repository's); .c4pc/pkgs-lists
 # each one's paths. PKG_DENY: lists of the SHA-256 of private files, which no
-# package may hold (on helios ~/.config/c4pkg/private.sha256, hashes only)
+# package may hold (on the publishing host ~/.config/c4pkg/private.sha256, hashes only)
 PKG_DENY ?= $(wildcard $(HOME)/.config/c4pkg/private.sha256)
 # PKG_SIGN: the Ed25519 key INDEX is signed with (INDEX.sig), where it is
-# (helios: ~/.config/c4pkg/signing.pem, mode 600); its public half is
+# (the publishing host: ~/.config/c4pkg/signing.pem, mode 600); its public half is
 # src/c4ix/pkg-keys/c4pkg.pub, /etc/pkg/keys on every disk
 PKG_SIGN ?= $(wildcard $(HOME)/.config/c4pkg/signing.pem)
 # PKG_SERIAL: INDEX's serial (docs/c4ix-packages.md, "Serials"), the time of
@@ -4007,7 +4007,7 @@ test-c4si-net: c4ix-pkgs c4pc-host c4pc.iso
 # The LAN repository (docs/c4ix-packages.md): PKG_REPO/repo, in the layout
 # tools/pkgsets.py keeps (every set, its INDEX under sets/, the newest as
 # INDEX), with .c4pc/pkgs added as the set STAMP-COMMIT; PKG_REPO/current
-# points at it, which its server (helios: the user unit c4pkgs-http, port
+# points at it, which its server (the publishing host: the user unit c4pkgs-http, port
 # 8790) serves. The copies of sets from before it (PKG_REPO/STAMP-COMMIT)
 # are taken in, and removed once the repository has them whole.
 # PKG_KEEP: the newest N sets kept, 0 (all) by default
@@ -4024,7 +4024,7 @@ pkg-repo: c4ix-pkgs
 	[ -z "$$old" ] || python3 -I tools/pkgsets.py retire $(PKG_REPO)/repo $$(for d in $$old; do echo $(PKG_REPO)/$$d; done)
 	@echo "pkg-repo: $(PKG_REPO)/current is repo: $$(grep -c '^name: ' $(PKG_REPO)/repo/INDEX) packages, $$(wc -l < $(PKG_REPO)/repo/sets/LIST) sets"
 # The public repository (plan-packages.md P3b; Lodestar, https://pkgs.jaithe.dev/,
-# ~/gate/pkg/lodestar-setup.md): the publish: yes packages, INDEX signed,
+# its setup kept with the server): the publish: yes packages, INDEX signed,
 # the licence checks made again, added as a set to PKG_PUBLIC (the whole
 # public repository, every set, kept here), which tools/pkg-publish.sh then
 # sends with rsync to DEST (an rsync-only account: rrsync) -- the package
@@ -4087,8 +4087,8 @@ c4pc64.elf: .c4pc/or1k64.o $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS)) $(C4PC_SRC
 # c4pc-host64w is its Linux front end, held against native c4m; c4pcw64.elf
 # the PC's, an x86-64 kernel as c4pc64.elf is (that one is the 32-bit
 # machine built for x86-64).
-c4pc-host64w: $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS) host) $(C4PC_HDRS) .c4pc/fontdata.c .c4pc/opltables.c
-	$(NATIVE_CC) $(C4PC_CFLAGS) -DC4PC_W64 -I$(C4PC_SRC) $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS) host) .c4pc/fontdata.c .c4pc/opltables.c -o $@ -lm -pthread
+c4pc-host64w: $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS) host) $(C4PC_HDRS) .c4pc/fontdata.c .c4pc/opltables.c .c4pc/w32h.o
+	$(NATIVE_CC) $(C4PC_CFLAGS) -DC4PC_W64 -DC4PC_MIXED -I$(C4PC_SRC) $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS) host) .c4pc/fontdata.c .c4pc/opltables.c .c4pc/w32h.o -o $@ -lm -pthread
 # ... and in it the 32-bit machine too (plan-mixedword; docs/c4pc-hypervisor.md
 # "Two words"): its hypervisor runs 32-bit guests beside 64-bit ones. The
 # engine's modules again at the 32-bit word (C4PC_WSECOND), their names
@@ -4099,6 +4099,19 @@ C4PC_ENGMODS := engine engops dbg mmu smp par accel cxcrypt cxpub fpu fmt \
 C4PC_W32_CFLAGS := $(C4PC_BARE64_CFLAGS) -Werror=incompatible-pointer-types -Werror=int-conversion -I$(C4PC_SRC)
 .c4pc/w32.o: $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_ENGMODS)) $(C4PC_HDRS) $(C4PC_SRC)/engine-loop.h $(C4PC_SRC)/mmu-loop.h tools/c4pc-w32.sh
 	mkdir -p .c4pc && sh tools/c4pc-w32.sh $@ .c4pc/w32 "$(C4PC_W32_CFLAGS)" $(C4PC_SRC) $(C4PC_ENGMODS)
+# ... and the same copy for c4pc-host64w, built for a program with a C
+# library under it: the host runs a 64-bit C4IX's 32-bit tasks on it too
+# (plan-compat32)
+.c4pc/w32h.o: $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_ENGMODS)) $(C4PC_HDRS) $(C4PC_SRC)/engine-loop.h $(C4PC_SRC)/mmu-loop.h tools/c4pc-w32.sh
+	mkdir -p .c4pc && sh tools/c4pc-w32.sh $@ .c4pc/w32h "$(C4PC_CFLAGS) -Werror=incompatible-pointer-types -Werror=int-conversion -I$(C4PC_SRC)" $(C4PC_SRC) $(C4PC_ENGMODS)
+# a 32-bit task on the 64-bit engine's MMU with no C4IX (plan-compat32 C1,
+# compat-test.c): hand-made tables, a trap handler and a page of code, run
+# at each word; seconds, and nothing but the engine built
+.c4pc/compat-test: $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS)) $(C4PC_SRC)/compat-test.c $(C4PC_SRC)/host.c $(C4PC_HDRS) .c4pc/fontdata.c .c4pc/opltables.c .c4pc/w32h.o
+	$(NATIVE_CC) $(C4PC_CFLAGS) -DC4PC_W64 -DC4PC_MIXED -I$(C4PC_SRC) $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS) compat-test) .c4pc/fontdata.c .c4pc/opltables.c .c4pc/w32h.o -o $@ -lm -pthread
+test-c4pc-compat-engine: .c4pc/compat-test
+	.c4pc/compat-test < /dev/null
+PHONY += test-c4pc-compat-engine
 c4pcw64.elf: .c4pc/w32.o .c4pc/or1k64.o $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS)) $(C4PC_SRC)/pc/pc.c $(C4PC_SRC)/pc/screen.c $(C4PC_SRC)/pc/sb16.c $(C4PC_SRC)/pc/hda.c $(C4PC_SRC)/pc/es137x.c $(C4PC_SRC)/pc/e1000.c $(C4PC_SRC)/pc/tulip.c $(C4PC_SRC)/pc/hyperv.c $(C4PC_SRC)/pc/vmbus.c $(C4PC_SRC)/pc/netvsc.c $(C4PC_SRC)/pc/storvsc.c $(C4PC_SRC)/pc/hvkbd.c $(C4PC_SRC)/pc/hvmouse.c $(C4PC_SRC)/pc/store.c $(C4PC_SRC)/pc/ata.c $(C4PC_SRC)/pc/ahci.c $(C4PC_SRC)/pc/virtio.c $(C4PC_SRC)/pc/acpi.c $(C4PC_SRC)/pc/ap.c $(C4PC_SRC)/pc/vmware.c $(C4PC_SRC)/pc/vbox.c $(C4PC_SRC)/pc/hv.c $(C4PC_SRC)/pc/hvor1k.c $(C4PC_SRC)/pc/aptramp.S $(C4PC_SRC)/pc/libc.c \
 	$(C4PC_SRC)/pc/boot64.S $(C4PC_SRC)/pc/link.ld $(C4PC_HDRS) .c4pc/fontdata.c .c4pc/opltables.c
 	gcc $(C4PC_BARE64_CFLAGS) -DC4PC_W64 -DC4PC_MIXED -nostdlib -no-pie -Wl,-T,$(C4PC_SRC)/pc/link.ld -Wl,--build-id=none \
@@ -4118,7 +4131,7 @@ DB_SRCS := third_party/dropbear/FILES third_party/dropbear/localoptions.h third_
 # OpenDoas (plan-users.md U5): its vendored tree is one program
 DOAS_SRCS := third_party/opendoas/FILES $(wildcard third_party/opendoas/*.[ch] third_party/opendoas/libopenbsd/*.[ch] third_party/opendoas/c4ix/*.[ch])
 # OpenDoas's parse.c is committed (byacc-generated); make's built-in yacc
-# rule must never regenerate it from parse.y -- penguin's yacc is bison,
+# rule must never regenerate it from parse.y -- a host's yacc may be bison,
 # which rewrites it, and copying the tree can leave parse.y looking newer
 # than parse.c (plan-users.md U6).  The empty recipe cancels the implicit
 # rule for this one file; other .y files, if any, still use yacc.
@@ -4379,7 +4392,7 @@ C4KE64_SRC := c4.c c4m.c load-c4r.c $(SRCS)/c4cc/c4cc.c $(SRCS)/c4ke/c4ke.c \
 	rm -f .c4pc/c4dos64-raw.tar
 # A GRUB ISO of C4IX on c4pc, the whole disk: for VirtualBox, VMware,
 # Hyper-V (generation 1) and real PCs with a BIOS. GRUB_MKRESCUE: one
-# with the i386-pc modules (~/opt/pctools/bin/grub-mkrescue-pc on helios).
+# with the i386-pc modules (grub-mkrescue-pc where both are installed).
 GRUB_MKRESCUE ?= $(shell command -v grub-mkrescue-pc || echo grub-mkrescue)
 # Linux on OpenRISC's files for the C4PC disc's /boot/or1k (plan B): from
 # andrakis/c4-or1k-sysroot (M7's copy of jor1k-sysroot, less what is not
@@ -4427,7 +4440,7 @@ PHONY += or1k-set
 C4PC_OR1K_DEP = $(if $(wildcard $(C4OR1K_SYSROOT)/fs.json),$(C4OR1K_SET)/full.blob $(C4OR1K_SET)/vmlinux.gz)
 # Linux 5.8 for the guests, by jor1k's 2020 recipe (src/c4pc/or1k/kernel/README.md),
 # from kernel.org's tarball and the or1k-linux-musl gcc 4.9.1 toolchain in
-# OR1K_DL (on helios ~/git/or1k-dl, shared with penguin and talos). Its build/
+# OR1K_DL (a downloads folder outside the tree, shared by the build hosts). Its build/
 # keeps each recipe's kernel: kernel.sh copies it from there, and builds only a
 # recipe it has not seen (about 4 minutes; 1.7 GB under $HOME while it builds)
 OR1K_DL ?= ../or1k-dl
@@ -4495,13 +4508,13 @@ c4pc.iso: $(wildcard .c4pc/efi/efiboot.img) c4pc.elf c4pc64.elf .c4pc/diskz.tar 
 	@# the UEFI image a second El Torito entry (xorriso's own commands, after --)
 	if [ -f .c4pc/iso/boot/efi.img ]; then $(GRUB_MKRESCUE) -o $@ .c4pc/iso -volid C4PC -- -boot_image any next -boot_image any efi_path=/boot/efi.img; \
 	else $(GRUB_MKRESCUE) -o $@ .c4pc/iso -volid C4PC; fi
-# UEFI's boot for c4pc.iso (plan-hvweb W10.1, ~/gate/plans/plan-hvweb-w10.md):
+# UEFI's boot for c4pc.iso (plan-hvweb W10.1, plan-hvweb-w10.md):
 # GRUB's x86_64-efi build as BOOTX64.EFI (pc/grub-efi-early.cfg, which may
 # hold no comments, finds the menu: the grub-efi.cfg of the device GRUB was
 # started from, the CD's or, on a disk c4si installed, its partition 1's on the
 # same disk; test-c4pc-efimenu) in a FAT image (tools/efiimg.py, no mtools) that the
 # ISO's second El Torito entry names. A step of its own, wherever GRUB's
-# x86_64-efi modules are (grub-efi-amd64-bin: on helios; on penguin when it
+# x86_64-efi modules are (grub-efi-amd64-bin: on the build hosts that
 # has them): the BIOS boot stays GRUB_MKRESCUE's i386-pc, each image of one
 # GRUB. make c4pc-efi, then make c4pc.iso takes it (and builds without it).
 # A change to GRUB_EFI_MODS alone does not remake it: rm -r .c4pc/efi first
@@ -4584,7 +4597,7 @@ PHONY += test-dropbear
 # c4pc-host64w; what it must refuse, and BearSSL's quicker known answers
 # (TLS_KAT=all: every one libtls uses, hours at 32 bits); libtls's
 # accelerators against BearSSL's C (tlskat). Needs openssl, python3, node,
-# nc and qemu-system-x86_64 (~/opt/pctools/env.sh on helios)
+# nc and qemu-system-x86_64 (on PATH)
 test-tls: c4pc-host c4pc-host64w .c4pc/disk64.tar $(C4PC_IMAGES_DEP) c4sc-host32 c4sc-host c4rlink32 c4rlink $(CURL_TLS_DEPS)
 	IMAGES=$(C4PC_IMAGES) CURL_CFLAGS='$(if $(CURL_TLS_DEPS),$(CURL_CFLAGS))' bash $(C4PC_SRC)/test-tls.sh
 PHONY += test-tls
@@ -4603,7 +4616,7 @@ PHONY += ca-refresh
 # in as root with a password (SSH_ASKPASS): a command's output and status, a
 # terminal with Ctrl+C, a file through sftp (S7), a wrong password, root
 # locked. Needs ssh, sftp, ssh-keygen,
-# openssl, python3 and qemu-system-x86_64 (~/opt/pctools/env.sh on helios)
+# openssl, python3 and qemu-system-x86_64 (on PATH)
 test-ssh: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-ssh.sh
 PHONY += test-ssh
@@ -4789,8 +4802,8 @@ PHONY += test-c4ix-ashtests
 test-c4ix-c99: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-c4ix-c99.sh
 PHONY += test-c4ix-c99
-# BSD games built inside C4IX (test-c4ix-bsdbuild.sh, helios
-# ~/gate/plans/plan-bsdbuild.md): so far c99 -lncurses with ncurses's
+# BSD games built inside C4IX (test-c4ix-bsdbuild.sh,
+# plan-bsdbuild.md): so far c99 -lncurses with ncurses's
 # headers, its program's screen and report gcc's; 32 and 64 bits
 test-c4ix-bsdbuild: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar $(if $(wildcard ports/ncurses/c4.mk),ncurses-host ncurses-terminfo)
 	bash $(C4PC_SRC)/test-c4ix-bsdbuild.sh
@@ -4915,7 +4928,7 @@ test-c4ix-mmapswap32: c4pc-host c4bb-images
 PHONY += test-c4ix-mmapswap32
 # the loader's relocation by the host (CX_RELOC) held to its C, at each
 # load, with --relocheck; a damaged image, a library copied over (test-c4ix-
-# reloc.sh, which test-c4pc runs too; ~/gate/plans/plan-noreloc.md). 32 and
+# reloc.sh, which test-c4pc runs too; plan-noreloc.md). 32 and
 # 64 bits, MMU and not, one processor and two, and the accelerators off
 test-c4ix-reloc: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-c4ix-reloc.sh
@@ -4962,6 +4975,13 @@ PHONY += test-c4ix-socketpair
 test-c4ix-socketpair32: c4pc-host c4bb-images
 	SP_BITS=32 bash $(C4PC_SRC)/test-c4ix-socketpair.sh
 PHONY += test-c4ix-socketpair32
+# 32-bit programs on the 64-bit kernel (plan-compat32): the table of what
+# each call's arguments are (src/c4ix/compat32.tab) against sys_argsin, a
+# line a call and no others; --selftest: a table left short, grown and
+# misspelt each refused. Seconds, and nothing built
+test-compat32-table:
+	python3 tools/compat32-check.py --selftest
+PHONY += test-compat32-table
 test-c4ix-socketpairjs: c4bb-images
 	SP_JS=1 bash $(C4PC_SRC)/test-c4ix-socketpair.sh
 PHONY += test-c4ix-socketpairjs
@@ -5039,6 +5059,30 @@ test-vt: .vt/vtgrid.c4r c4pc-host
 	@if command -v tic > /dev/null; then tic -c src/c4ix/terminfo/c4ix.ti && echo "test-vt: tic -c c4ix.ti OK"; \
 	else echo "test-vt: no tic here, c4ix.ti not checked"; fi
 PHONY += test-vt
+# test-termfb (games/common/termfb.c, a game's frames as a terminal's 256
+# colours; helios ~/gate/plans/plan-termgame.md): its quantiser held to a
+# search of all 240 colours it chooses from, by gcc, and termfb.c through
+# c4lc as the games build it; and termin.c (a terminal's keys and mouse as a
+# game wants them) fed timed bytes as terminals send them, which keys it says
+# are down checked as they go (termin-test.c), and through c4lc. games/doom's
+# test-doom-term plays termfb's bytes back.
+.termfb/termfb-nearest: games/common/tests/termfb-nearest.c games/common/termfb.c games/common/termfb.h
+	@mkdir -p .termfb
+	gcc -O2 -Igames/common -o $@ games/common/tests/termfb-nearest.c games/common/termfb.c
+.termfb/termfb.c4o: games/common/termfb.c games/common/termfb.h $(C4LC_LISP) | $(LC32_BIN)
+	@mkdir -p .termfb
+	$(call lc32,-c 400000) -O -fno-builtin -c -conforming -I src/c4ix/libc/include -I games/common $< $@ > /dev/null
+.termfb/termin-test: games/common/tests/termin-test.c games/common/termin.c games/common/termin.h
+	@mkdir -p .termfb
+	gcc -O2 -Igames/common -o $@ games/common/tests/termin-test.c games/common/termin.c
+.termfb/termin.c4o: games/common/termin.c games/common/termin.h $(C4LC_LISP) | $(LC32_BIN)
+	@mkdir -p .termfb
+	$(call lc32,-c 400000) -O -fno-builtin -c -conforming -I src/c4ix/libc/include -I games/common $< $@ > /dev/null
+test-termfb: .termfb/termfb-nearest .termfb/termfb.c4o .termfb/termin-test .termfb/termin.c4o
+	./.termfb/termfb-nearest
+	./.termfb/termin-test
+	@echo "test-termfb: OK"
+PHONY += test-termfb
 # what a guest of the hypervisor's is told is on its disk is on the PC's, its
 # sync and the PC's power-off (pc/hv.c xblk_flush), by what QEMU's disk is sent
 test-c4pc-flush: c4pc.elf c4pc.iso
@@ -5053,6 +5097,13 @@ PHONY += test-c4pc-sparse
 test-c4pc-trim: c4pc-host c4pc.elf c4pc.iso
 	bash $(C4PC_SRC)/test-c4pc-trim.sh
 PHONY += test-c4pc-trim
+# VM 0's calls to the hypervisor, another task's beside them (plan-spflush)
+test-c4pc-hvrace: c4pc.elf c4pc.iso c4sc-host32 c4rlink32
+	bash $(C4PC_SRC)/test-c4pc-hvrace.sh
+PHONY += test-c4pc-hvrace
+test-c4pc-spflush: c4pc.elf c4pc.iso
+	bash $(C4PC_SRC)/test-c4pc-spflush.sh
+PHONY += test-c4pc-spflush
 # the PC's SATA disks (pc/ahci.c; plan-fastdisk D2): copies, an install, q35 booting it
 test-c4pc-ahci: c4pc.elf c4pcw64.elf c4pc.iso .c4pc/lib/libc4ix.c4s libc4ix.c4s
 	bash $(C4PC_SRC)/test-c4pc-ahci.sh
@@ -5155,7 +5206,7 @@ test-c4pc-tiles: $(C4PC_SRC)/test-tiles.c $(C4PC_SRC)/pc/tiles.h
 	gcc -O2 -Wall -I $(C4PC_SRC) $(C4PC_SRC)/test-tiles.c -o .c4pc/test-tiles
 	.c4pc/test-tiles
 PHONY += test-c4pc-tiles
-# c4pc's Hyper-V guest side (plan-hvweb W9, ~/gate/plans/plan-hvweb-w9.md):
+# c4pc's Hyper-V guest side (plan-hvweb W9, plan-hvweb-w9.md):
 # pc/hyperv.c (and vmbus.c, netvsc.c as they come) against a Hyper-V played
 # on Linux (test-vmbus.c), built with HV_PLAYED. Seconds
 HV_GUEST_SRC := $(C4PC_SRC)/pc/hyperv.c $(C4PC_SRC)/pc/vmbus.c $(C4PC_SRC)/pc/netvsc.c $(C4PC_SRC)/pc/storvsc.c $(C4PC_SRC)/pc/hvkbd.c $(C4PC_SRC)/pc/hvmouse.c
@@ -5182,7 +5233,7 @@ PHONY += test-c4pc-uefi
 test-c4pc-isoboot: c4pc.iso
 	bash $(C4PC_SRC)/test-c4pc-uefi.sh bios
 PHONY += test-c4pc-isoboot
-# c4pc.iso with its menus' default named (plan-hvweb W10.4: Cyron's test VMs,
+# c4pc.iso with its menus' default named (plan-hvweb W10.4: the Hyper-V test VMs,
 # driven over COM1, where menu keys sent in time cannot be counted on):
 # c4pc-menu-1.1.iso starts GRUB's "1>1" (the hypervisor, bridged) by itself
 # after 1 s, in the BIOS's menu and UEFI's
@@ -5200,7 +5251,7 @@ PHONY += test-c4pc-efimenu
 test-c4pc-menudef: c4pc-menu-1.0.iso
 	bash $(C4PC_SRC)/test-c4pc-uefi.sh menu
 PHONY += test-c4pc-menudef
-# keys typed at C4IX's prompt as it appears, while a guest prints (Cyron:
+# keys typed at C4IX's prompt as it appears, while a guest prints (Hyper-V:
 # the first key of a command lost): every command back whole, 32- and 64-bit
 test-c4pc-typeahead: c4pc.iso c4pc64.elf
 	bash $(C4PC_SRC)/test-c4pc-typeahead.sh

@@ -20,7 +20,7 @@
 #   - guest b (C4IX's desktop): its screen in the view (not one colour),
 #     its frames drawn again as it changes
 # Needs c4pc.elf, c4pc.iso, .c4pc/kernel/c4ix32.c4r and .c4pc/disk.tar
-# (make c4pc.iso), and QEMU with KVM (~/opt/pctools: qemu-system-x86_64).
+# (make c4pc.iso), and QEMU with KVM (qemu-system-x86_64).
 #   QEMU=path    the emulator
 set -u
 cd "$(dirname "$0")/../.."

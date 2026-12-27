@@ -1,5 +1,5 @@
 // installer.c -- Install C4IX: the desktop's graphical installer, a wizard
-// in one window (~/gate/plans/plan-installer.md 2.3; docs/c4ix-install.md).
+// in one window (plan-installer.md 2.3; docs/c4ix-install.md).
 // The steps down its left: Welcome, Disk, Components, Boot menu, Confirm,
 // Install, Done; Back, Next and Cancel along its foot.
 //

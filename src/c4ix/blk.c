@@ -21,7 +21,8 @@ enum {
     BLK_COUNT = 0x540, BLK_SEL = 0x544, BLK_SECTORS = 0x548, BLK_FLAGS = 0x54c,
     BLK_LBA = 0x550, BLK_NSECT = 0x554, BLK_ADDR = 0x558, BLK_CMD = 0x55c,
     BLK_RUN = 256, BLK_RUN_BIG = 2048, BLK_F_RUN = 256, BLK_DISKS = 8,
-    BLK_F_DISCARD = 512, BLK_DRUN = 4194304
+    BLK_F_DISCARD = 512, BLK_DRUN = 4194304, BLK_F_FLUSHWAIT = 1024,
+    BLK_FW_NAP = 10000, BLK_FW_MAX = 60000
 };
 
 static int blk_lk[2];          // the registers: one command at a time, whichever CPU
@@ -243,15 +244,40 @@ int blk_discard(int id, int lba, int n) {
 
 int blk_read(int id, int lba, int n, char *buf) { return blk_io(id, lba, n, buf, 1); }
 int blk_write(int id, int lba, int n, char *buf) { return blk_io(id, lba, n, buf, 2); }
+// A disk's flush. Where its BLK_FLAGS has BLK_F_FLUSHWAIT (a sparse image
+// of c4pc's hypervisor: plan-spflush fix 4) the flush may answer "not yet"
+// (BLK_CMD 11: 1) -- what it was told it wrote is not all on the PC's disk
+// yet: asked again every BLK_FW_NAP us, the CPU napping, for BLK_FW_MAX ms
+// at most, and then -1: the sync that asked says it failed (EIO), rather
+// than that the writes are safe. Nothing held is dropped by that: the
+// machine keeps it and writes it when it can. Elsewhere BLK_CMD 3, as
+// before. 0, or -1
+static int d_fw[BLK_DISKS];            // 0 not asked, 1 BLK_F_FLUSHWAIT, 2 not
+static int d_fwgave[BLK_DISKS];        // when a flush last gave up (__time), 0 never
 int blk_flush(int id) {
-    int r, d, s;
+    int r, d, s, t0, said;
+    char nm[8];
     if (dev_split(id, &d, &s) < 0) return 0 - 1;
-    klock_take(blk_lk);
-    *(int *)BLK_SEL = d;
-    *(int *)BLK_CMD = 3;
-    r = *(int *)BLK_CMD;
-    klock_drop(blk_lk);
-    return r;
+    if (!d_fw[d]) d_fw[d] = (disk_reg(d, BLK_FLAGS) & BLK_F_FLUSHWAIT) ? 1 : 2;
+    t0 = __time(); said = 0;
+    while (1) {
+        klock_take(blk_lk);
+        *(int *)BLK_SEL = d;
+        *(int *)BLK_CMD = d_fw[d] == 1 ? 11 : 3;
+        r = *(int *)BLK_CMD;
+        klock_drop(blk_lk);
+        if (r != 1) { d_fwgave[d] = 0; return r ? 0 - 1 : 0; }
+        // gave up a moment ago (one sync flushes a disk more than once: its
+        // file system's, then every disk's): fails at once, not another wait
+        if (d_fwgave[d] && __time() - d_fwgave[d] < 2000 && __time() >= d_fwgave[d]) return 0 - 1;
+        if (__time() - t0 >= BLK_FW_MAX || __time() < t0) {
+            klog("blk: %s: its flush not done in %d s: the sync fails; what it wrote is kept, and written when it can be\n", blk_name(d, nm), BLK_FW_MAX / 1000);
+            d_fwgave[d] = __time(); if (!d_fwgave[d]) d_fwgave[d] = 1;
+            return 0 - 1;
+        }
+        if (!said && __time() - t0 >= 5000) { said = 1; klog("blk: %s: its flush waits on the machine's host\n", blk_name(d, nm)); }
+        __c4_usleep(BLK_FW_NAP);
+    }
 }
 
 // ---- commands that do not wait (c4pc: dev.c's queue) ----

@@ -1427,7 +1427,7 @@ log was `/log/kernel`. `pin` and `nice` look where the shell does.
 | `/lib` | the shared libraries a program links with `-l` |
 | `/usr` | the repository: `/usr/include` and `/usr/lib` from the minimal root archive; `/usr/src`, `/usr/docs`, `/usr/libjs` lazy files on the libjs disk, or the `src` package (below, "The minimal root archive") |
 | `/usr/games/NAME` | each game, its data, and its settings and saved games (Doom, ROTT and Wolf3D change to it; Tyrian names it, `tyr-c4ix.c`) |
-| `/usr/games/bin` | each game's programs by name, ilinks into those directories, so `doom` runs from anywhere |
+| `/usr/games/bin` | each game's programs by name, symbolic links into those directories (the one program, not a copy; a package's are hard links), so `doom` runs from anywhere; and other names for some of them (`tdoom`, Doom in a terminal) |
 | `/build` | what `b4ke -C /usr` makes, already made: the `build` package, or `--dev` |
 | `/etc` | the desktop's settings, `desktop.cfg`, `ide.cfg` and `notepad.cfg`; `desktop.apps`, the games' lines for Go > Games |
 | `/var/log/kernel` | the console, logged (`console.c`) |
@@ -2363,9 +2363,11 @@ and `sh -c` keep the `PATH` they were given, as POSIX's shell does
 (2026-12-23, the user's choice), so a `./configure` run with Busybox's tools
 first on `PATH` still has them in the shell it runs itself again in; one
 given no `PATH` starts at the default too. So `ssh host 'cmd'`, which
-Dropbear runs as `sh -c cmd`, has Dropbear's `PATH`: `/usr/bin:/bin`, or
-`/usr/sbin:/usr/bin:/sbin:/bin` for root. `/usr/games/bin` is not on it,
-while an `ssh host` login's prompt has it. `/usr/bin` holds Busybox's
+Dropbear runs as `sh -c cmd`, has Dropbear's `PATH`: `/usr/bin:/bin:/usr/games/bin`,
+or `/usr/sbin:/usr/bin:/sbin:/bin:/usr/games/bin` for root
+(`third_party/dropbear/localoptions.h`). `/usr/games/bin` is last, as on
+an `ssh host` login's prompt, so `ssh -t host tdoom` finds the game
+(2026-12-27; before, only the login's prompt had it). `/usr/bin` holds Busybox's
 tools that C4IX has none of its own for (`grep`, `sed`, `sort`, `sleep` ...:
 docs/busybox-port.md, plan-shell D11), so neither order of the two
 shadows a C4IX program.

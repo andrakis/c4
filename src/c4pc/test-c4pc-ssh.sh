@@ -16,7 +16,7 @@
 #   - dbclient from VM 0 to b, with sshd client's key;
 #   - VM 0 turned on (sshd on -s): a key login, and a jump through it to b.
 # Needs c4pc.elf, c4pc64.elf, c4pc.iso, .c4pc/kernel/c4ix32.c4r and
-# .c4pc/disk.tar (make c4pc.iso), QEMU with KVM (~/opt/pctools), OpenSSH's
+# .c4pc/disk.tar (make c4pc.iso), QEMU with KVM, OpenSSH's
 # ssh and ssh-keygen, and python3.
 #   SSH4_ELFS="c4pc.elf c4pc64.elf"   which PCs (default both)
 #   PORT=N    the host's ports N to N+3 (default 23000 + PID % 2000, then

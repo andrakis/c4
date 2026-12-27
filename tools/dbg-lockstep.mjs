@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // dbg-lockstep.mjs - libjs and c4pc, an instruction at a time, side by
-// side, through their debuggers (~/gate/plans/plan-debugger.md D2): every
+// side, through their debuggers (plan-debugger.md D2): every
 // register after every instruction must be the same on both, or it says
 // where they parted. src/c4bb/tools/lockstep.js does this for c4bb's two
 // engines; this is the same idea for libjs's and c4pc's.

@@ -1,6 +1,6 @@
 # test-c4ix-ashtests: the ash tests C4IX's sh does not pass, GROUP/NAME and
-# how it differs. Since 2026-12-27 these are accepted differences (helios
-# ~/gate/plans/plan-shell.md section 8, by kind: messages, bash extensions,
+# how it differs. Since 2026-12-27 these are accepted differences
+# (plan-shell.md section 8, by kind: messages, bash extensions,
 # aliases, here-document and parsing corner cases). One that passes is a
 # failure until taken off.
 ash-alias/alias  < quux > bar 

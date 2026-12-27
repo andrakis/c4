@@ -1,5 +1,5 @@
 // dbg-loops.js - the debugger's copies of the interpreter's loops
-// (~/gate/plans/plan-debugger.md 2.2).
+// (plan-debugger.md 2.2).
 //
 // A breakpoint is never written into the code: code is shared between
 // tasks, moves with swap, and is read by programs that check it. Instead,

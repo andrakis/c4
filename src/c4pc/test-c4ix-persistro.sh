@@ -1,7 +1,7 @@
 #!/bin/bash
 # test-c4ix-persistro.sh -- persist where drive 1 is c4pc's empty, read-only
 # store place (no store on the machine: a PC, Hyper-V, QEMU booting the ISO).
-# On Cyron's Hyper-V (2026-12-25) the desktop boot's persist -d 60 said
+# On a Hyper-V host (2026-12-25) the desktop boot's persist -d 60 said
 # "persist: cannot write 1:c4ix-persist.tar" every minute. Now:
 #   - persist -d says once that drive 1 is read-only, and ends
 #   - persist save says the same (no "cannot write"), and fails

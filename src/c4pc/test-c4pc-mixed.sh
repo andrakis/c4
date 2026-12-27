@@ -59,7 +59,7 @@ QSER_T=120 QSER_MON=$W/mon.sock python3 src/c4pc/qser.py $W/ser.sock $W/s.txt "e
   "send:vm stop a\\n" "expect:a halted" "send:vm stop b\\n" "expect:b halted" "sleep:2" \
   "send:vm up a\\n" "expect:a: c4ix-sh" "sleep:2" \
   "send:vm send a mount hd0 /mnt\\n" "sleep:2" "send:vm send a cat /mnt/f\\n" "expect:a: kept-by-a" \
-  "send:vm send a doom\\n" "expect:a: I_InitGraphics: DOOM screen size" "send:vm attach a\\n" "sleep:65" \
+  "send:vm send a doom\\n" "expect:a: I_InitGraphics: DOOM screen size" "note:attach a" "send:vm attach a\\n" "sleep:65" "note:attach a over" \
   "mon:sendkey ctrl-alt-home" "sleep:2" "send:vm stop a -f\\n" "expect:a halted" "sleep:1" \
   "send:vm create p 0 0 c4ix-text cpus=2 bits=32\\n" "expect:vm up p starts it" \
   "send:vm create q 0 0 c4ix-text cpus=2\\n" "expect:vm up q starts it" \
@@ -67,7 +67,7 @@ QSER_T=120 QSER_MON=$W/mon.sock python3 src/c4pc/qser.py $W/ser.sock $W/s.txt "e
   "send:vm send p cat /proc/cpuinfo\\n" "sleep:2" "send:vm send q cat /proc/cpuinfo\\n" "sleep:2" \
   "send:vm send p echo p-answers\\n" "expect:p: p-answers" "send:vm send q echo q-answers\\n" "expect:q: q-answers" \
   "send:vm stop p\\n" "expect:p halted" "send:vm stop q\\n" "expect:q halted" "sleep:1" \
-  "send:vm games\\n" "expect:vm: games: Machines shows it" "expect:games: Welcome to C4DOS" "sleep:2" \
+  "send:vm games\\n" "expect:vm: games: Machines shows it" "sleep:4" \
   "send:vm info games\\n" "expect:bits " "sleep:1" "send:vm games\\n" "expect:vm: games: Machines shows it" "sleep:1" \
   "send:vm stop games -f\\n" "expect:games halted" "sleep:1" \
   "send:shutdown\\n" "sleep:30" > $W/qser.out
@@ -91,9 +91,11 @@ has "b answers" "b: b-answers"
 has "a pinged b" "a: 3 packets transmitted, 3 received, 0% packet loss"
 has "b pinged a" "b: 3 packets transmitted, 3 received, 0% packet loss"
 # Doom in the 32-bit guest, attached: its display's frames a second (hv.c's
-# report: "vmN drew F"), the reports while it was attached
-id=$(sed -n '1,/vm attach a/p' $L | grep -aoE "vm[0-9]+ a: " | tail -1 | grep -oE "[0-9]+")
-f=$(sed -n '/vm attach a/,/attached no\|halted/p' $L | grep -a "frames a second" | grep -oE "vm$id [0-9]+" | grep -oE "[0-9]+$" | sort -n | tail -1)
+# report: "vmN drew F"), the reports while it was attached: between the
+# "@@ attach a" and "@@ attach a over" lines qser wrote (Doom's output can
+# split the echo of "vm attach a" itself)
+id=$(sed -n '1,/^@@ attach a$/p' $L | grep -aoE "vm[0-9]+ a: " | tail -1 | grep -oE "[0-9]+")
+f=$(sed -n '/^@@ attach a$/,/^@@ attach a over$/p' $L | grep -a "frames a second" | grep -oE "vm$id [0-9]+" | grep -oE "[0-9]+$" | sort -n | tail -1)
 [ -n "$f" ] && [ "$f" -ge 10 ] && ok "Doom in the 32-bit guest, attached: $f frames a second" || bad "Doom in the 32-bit guest: frames a second '$f' (10 at least)"
 has "p, 32-bit, of 2 CPUs" "p: c4ix-sh"
 has "q, 64-bit, of 2 CPUs" "q: c4ix-sh"

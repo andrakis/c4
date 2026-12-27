@@ -77,7 +77,7 @@ static void com1_rx(void);
 static void com1_put(int c) {
   if (!have_com1) return;
   /* what comes in meanwhile read now: with one byte held (no FIFO) and a
-   * burst going out, a key typed then was lost to the next (Cyron's
+   * burst going out, a key typed then was lost to the next (a host's
    * Hyper-V, Gen 1 and 2: "m create b" for "vm create b") */
   for (int n = 0; n < 100000; n++) { u8 l = com1_lsr(); if (l & 1) com1_rx(); if (l & 0x20) break; }
   outb(0x3F8, (u8)c);
@@ -1238,7 +1238,7 @@ void pc_main(u32 magic, struct mb_info *mb) {
   cmd[0] = 0;
   if (mb->flags & 4) { const char *s = (const char *)(uintptr_t)mb->cmdline; size_t n = strlen(s); if (n > 1023) n = 1023; memcpy(cmd, s, n); cmd[n] = 0; }
   char *args[64]; int nargs = split_args(cmd, args, 64);
-  u32 mb_arena = 0 /* all: below */; i64 maxc = -1; double mhz = -1 /* auto */; int stats = 0, nofpu = 0, fast = 0, realtime = 1, wc = 1, sound = 1, store = 1, store_create = 0, cdrom = 1, acpi = 1, clock_want = -1, no_pit = 0, mmu_on = 0, noaccel = 0, noosaccel = 0, gui_w = 0, gui_h = 0, cpus = 0, quantum = 0, vmware = 1, nosvga = 0;
+  u32 mb_arena = 0 /* all: below */; i64 maxc = -1; double mhz = -1 /* auto */; int stats = 0, nofpu = 0, fast = 0, realtime = 1, wc = 1, sound = 1, store = 1, store_create = 0, cdrom = 1, acpi = 1, clock_want = -1, no_pit = 0, mmu_on = 0, noaccel = 0, noosaccel = 0, gui_w = 0, gui_h = 0, cpus = 0, quantum = 0, vmware = 1, nosvga = 0, hv_nommu = 0;
   char *pargv[64]; int pargc = 0;
   int debug_com2 = 0, debug_wait = 0;
   int a = 0;
@@ -1299,6 +1299,7 @@ void pc_main(u32 magic, struct mb_info *mb) {
     else if (!strcmp(args[a], "--no-cdrom")) cdrom = 0;      /* the CD drives left be (cdrom.c): a session libjs can match */
     else if (!strcmp(args[a], "--as-libjs")) world_as_libjs = 1; /* WHOST says libjs (dev.c): a C4IX session libjs's byte for byte */
     else if (!strcmp(args[a], "--hv")) hv = 1;                  /* the hypervisor: this machine VM 0 (hv.c) */
+    else if (!strcmp(args[a], "--hv-nommu")) hv_nommu = 1;      /* ... and VM 0 without the MMU: for tests (below) */
     else if (!strcmp(args[a], "--or1k")) or1k_solo = 1;         /* (hidden) Linux on OpenRISC, the modules' or1k-* */
     else if (!strcmp(args[a], "--no-nic")) no_nic = 1;          /* the PC's network card left alone (e1000.c) */
     else if (!strcmp(args[a], "--nic-ip") && a + 1 < nargs) nic_parse(args[++a]);   /* A.B.C.D/N,GW,DNS: not DHCP's */
@@ -1506,6 +1507,15 @@ void pc_main(u32 magic, struct mb_info *mb) {
      * among them: 512 MB of memory there (c4ix.h MMU_UWIN_LAST) */
     while (mb_arena * 2 <= room && mb_arena < (WB == 8 ? 512u : 1024u)) mb_arena *= 2;
     /* the hypervisor's VM 0: a quarter of it, at most 256 MB, the rest the guests' */
+    /* VM 0's programs reach the hypervisor's window only as root: the MMU's
+     * IOPM gives it to root alone (c4pc's mmu.c low_ok, C4IX's mmu_iopm).
+     * A VM 0 with no MMU has no user mode at all, and every program it runs
+     * could start, stop, type at or give disks to its machines. So --hv
+     * wants --mmu (every GRUB entry has both); --hv-nommu is for a test that
+     * means it (test-c4pc-answerbuf: a plain VM 0) */
+    if (hv && !mmu_on && !hv_nommu)
+      plat_fatal("c4pc: --hv needs --mmu: without it every program in VM 0 could command the hypervisor "
+                 "(--hv-nommu, for tests, runs it so all the same)");
     if (hv) { u32 c = room / 4 > 256 ? 256 : room / 4; while (mb_arena > 64 && mb_arena > c) mb_arena /= 2; }
   }
   machine *m = machine_new(mb_arena << 20, drives, nd, mhz);

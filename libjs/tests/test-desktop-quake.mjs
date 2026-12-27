@@ -38,7 +38,7 @@ const check = (cond, what, extra = '') => {
 };
 
 const vfs = readFileSync(join(ROOT, 'disk/c4ix.vfs.txt'), 'utf8');
-if (!/^\s*quake: ilink/m.test(vfs)) {
+if (!/^\s*quake: (?:ilink|symlink)/m.test(vfs)) {
   console.log('test-desktop-quake: Quake is not on the disk (games/README.md): skipped');
   process.exit(0);
 }

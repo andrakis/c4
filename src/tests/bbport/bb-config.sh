@@ -20,7 +20,7 @@
 # also mkpasswd: ftpd's logins check /etc/shadow's hash with libc's crypt)
 # and the fourteen of section 1 -- hush, cat, cp, echo, false,
 # head, ls, mkdir, mv, rm, tail, true, wc and grep. Then the basics plan's
-# (helios ~/gate/plans/plan-basics.md; docs/c4ix-files.md): F1's symbolic
+# (plan-basics.md; docs/c4ix-files.md): F1's symbolic
 # links, ln, readlink and realpath; F2's file times, touch (-d, -r, -t)
 # and stat (-c's formats); F3's modes and owners, chmod, chown and chgrp;
 # F6's FIFOs, mkfifo; F7's locks, flock; F8's /proc/N, ps, pidof, pgrep
@@ -135,7 +135,7 @@ if [ "${MMU:-}" = 1 ]; then
   off NOMMU
   settle
   # ... and, in the MMU build alone, what a ./configure script runs
-  # (helios ~/gate/plans/configure-investigation.md): ash, which forks and
+  # (configure-investigation.md): ash, which forks and
   # so cannot be in the NOMMU one, and the tools autoconf's scripts call.
   # /bin/sh stays C4IX's; ash is /bin/ash, and these names are first on
   # PATH only for configure (PATH=/usr/busybox/mmu/bin:$PATH). ar makes the

@@ -18,7 +18,7 @@
 //   node libjs/tests/test-or1k-nat.mjs
 //
 // The sysroot (not in git) is $OR1K_SYSROOT, libjs/or1k/sysroot or
-// ~/git/c4-or1k-sysroot; with none the test says so and is skipped.
+// a clone of andrakis/c4-or1k-sysroot; with none the test says so and is skipped.
 
 import { Worker as NodeWorker } from 'node:worker_threads';
 import { existsSync } from 'node:fs';

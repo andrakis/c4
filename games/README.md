@@ -57,7 +57,12 @@ Its repository's branch `c4` carries, beside the game:
   manifest at `#@games`, and its programs' names in `/usr/games/bin`, on
   the shell's `PATH`, at `#@game-names`, for each game on the disk: every
   `NAME.c4r` its block puts there (Wolfenstein 3D has two, `wolf3d` and
-  the registered `wolf3d6`). So `wolf3d` runs from any directory.
+  the registered `wolf3d6`). So `wolf3d` runs from any directory. Each is
+  a symbolic link to the program (`symlink()`, `src/c4ix/user/vfsload.c`),
+  not a copy of it, and the game's package makes it a hard link. A line
+  `#@name NAME PROG` gives `PROG.c4r` another name there (Doom's
+  `#@name tdoom doom`: the program sees the name it was started by, and as
+  `tdoom` plays in the terminal).
   A `#@app CATEGORY|NAME|COMMAND` line in it puts a game in the desktop's
   Go menu: `#@app Games|Super Blit Kart|sbk`, or `#@app Games/BSD Games|Robots|robots`
   for a menu of its own within Games (the ports' programs, ports/README.md,

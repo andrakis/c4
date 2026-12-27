@@ -3,7 +3,7 @@
  * Linux host (--without-openssl --without-zlib --without-pam
  * --disable-utmp --disable-wtmp --disable-lastlog), less what C4IX's libc
  * has not: each such line is left as a comment, "C4IX:". Made by
- * helios ~/gate/s7/mkconfig.py; edit it by hand from now on. */
+ * the port's mkconfig.py, not kept; edit it by hand from now on. */
 /* config.h.  Generated from config.h.in by configure.  */
 /* config.h.in.  Generated from configure.ac by autoheader.  */
 

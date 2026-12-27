@@ -1616,7 +1616,7 @@ int main(int argc, char **argv) {
     }
     // drive 1 read-only (no store on this machine): nothing could be kept.
     // Said once -- the daemon ends here, where each minute's save said it
-    // could not write (Cyron's Hyper-V, 2026-12-25) -- and sync stays quiet.
+    // could not write (a Hyper-V host, 2026-12-25) -- and sync stays quiet.
     // A drive 1 that can be written and then fails still says so each time
     if (have_drive() && drive_ro()) {
         if (ustarts(me, "sync")) return 0;

@@ -1,4 +1,4 @@
-// test-svar.mjs - the variables (SVAR, ~/gate/plans/plan-debugger.md D10,
+// test-svar.mjs - the variables (SVAR, plan-debugger.md D10,
 // docs/c4-explorer.md 2.6): each mapped function's parameters and locals,
 // c4lc -g's, read by libjs/c4r.js. At 32 and 64 bits:
 // - src/tests/factorial.c compiled -g: each function's parameters and

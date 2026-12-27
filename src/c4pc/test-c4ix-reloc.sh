@@ -3,7 +3,7 @@
 # (CX_RELOC, docs/accel.md 7) is the loader's C to the word, and what the
 # loader keeps to load faster (a cached library's exports and data patches,
 # the noted symbol patches, one walk of the symbols) loads programs as before
-# (~/gate/plans/plan-noreloc.md).
+# (plan-noreloc.md).
 #
 # The kernel boots with --relocheck: each pass the op makes, the C makes too
 # on a copy of what it started from, and the kernel says whether the two

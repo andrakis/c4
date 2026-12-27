@@ -204,7 +204,7 @@ c1=$(sed -n 's/^c4pc: \([0-9]*\) cycles.*/\1/p' $W/test-disk.err); c2=$(sed -n '
 echo "        $(stat -c %s $W/test-disk.tar) bytes packed to $(stat -c %s $W/test-diskz.tar)"
 
 # Where the images have the programs (a build since they were added) and
-# xorriso is on PATH (~/opt/pctools/env.sh on helios).
+# xorriso is on PATH.
 XORRISO=$(command -v xorriso || true)
 if [ -f $IMAGES/disk/c4ix-mount.c4r ] && [ -n "$XORRISO" ]; then
   echo "  ---   a CD to copy from"
@@ -236,8 +236,8 @@ if [ -f $IMAGES/disk/c4ix-mkfs.c4r ] && command -v mke2fs > /dev/null && command
   head -c 1500000 /dev/urandom > $W/e2/src/docs/big.bin; echo hi > $W/e2/src/hi.txt
   mke2fs -q -t ext2 -b 4096 -d $W/e2/src $W/e2/disk.img 16M
   # hi.txt (removed below) and docs/ given a block of extended attributes,
-  # as mke2fs -d gives every file on a share with ACLs (talos runs this in
-  # helios's tree over NFS: system.nfs4_acl)
+  # as mke2fs -d gives every file on a share with ACLs (a host may run this
+  # in a tree over NFS: system.nfs4_acl)
   head -c 200 /dev/zero | tr '\0' x > $W/e2/ea.val
   for f in /hi.txt /docs; do debugfs -w -R "ea_set -f $W/e2/ea.val $f user.c4test" $W/e2/disk.img > /dev/null 2>&1; done
   ea=$(debugfs -R "stat /hi.txt" $W/e2/disk.img 2> /dev/null | sed -n 's/^File ACL: \([0-9]*\).*/\1/p')
@@ -404,7 +404,7 @@ bash src/c4pc/test-par-posted.sh || fail=1
 if [ -n "${NO_QEMU:-}" ] || [ ! -x "$Q" ]; then
   echo "  skip  c4pc.elf on 4 processors (no qemu-system-i386)"
 else
-  # KVM where there is one (helios's), else QEMU's own threads for each processor
+  # KVM where there is one, else QEMU's own threads for each processor
   accel=""; [ -r /dev/kvm ] && [ -w /dev/kvm ] && accel="-accel kvm -cpu host"
   qemu_smp () {
     local n=$1; shift

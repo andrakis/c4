@@ -57,7 +57,8 @@
 #      hostname and SSH with it); one menu, both systems' entries, the
 #      64-bit ones booting partition 3; booted alone it is the 64-bit
 #      system, and the 32-bit one boots from partition 1; c4si -u upgrades
-#      both, the menu as it was
+#      both, the menu as it was. Each system's desktop entry loads the
+#      display's faces from its own /boot (plan-fonts), the text ones none
 # hd0's bytes are the same at the end as at the start.
 # Needs c4pc.elf, c4pcw64.elf, c4pc.iso, .c4pc/kernel/c4ix32.c4r,
 # .c4pc/disk.tar, .c4pc/disk64/c4ix.c4r and .c4pc/disk64.tar (make
@@ -115,7 +116,8 @@ boot () {
     rec) k=(-drive file=$B,format=raw,if=ide,index=0 -kernel c4pc.elf -append "--mmu -- --root hd0p1 --single" -initrd .c4pc/kernel/c4ix32.c4r) ;;
   esac
   rm -f $W/$n.sock $W/$n.txt
-  local mem=${QEMU_MEM:-384}; [ $how = diskefi ] && mem=768
+  # (512: the 32-bit disk archive GRUB loads beside c4pc is past 330 MB)
+  local mem=${QEMU_MEM:-512}; [ $how = diskefi ] && mem=768
   timeout 1500 "$Q" -accel kvm -cpu host -smp 2 -m $mem -machine pc,vmport=off -display none -no-reboot \
     -nic user,model=e1000 -serial unix:$W/$n.sock,server=on,wait=off "${k[@]}" 2> $W/$n-qemu.err &
   local q=$!
@@ -467,9 +469,9 @@ dfs "cat /etc/hostname" | grep -qx deskone && ok "7: the hostname typed" || bad 
 # 32-bit CD's c4si -u: both upgraded, the menu as it was
 p3 () { python3 -c 'import sys,struct; b=open(sys.argv[1],"rb").read(512); print(struct.unpack("<I", b[478+8:478+12])[0])' $B; }
 dfs3 () { debugfs -R "$1" "$B?offset=$(( $(p3) * 512 ))" 2> /dev/null; }
-TEXT64=$(vers title 64 id text64)
+TEXT64=$(vers title 64 id text64); DESK64=$(vers title 64 id desktop64)
 mapfile -t ANS2 < <(answers /tmp/t "mode=reinstall" "disk=hd1" "components=vi ssh" "services=sshd" \
-  "versions=text recovery text64 recovery64" "default=text64" "hostname=twosys" "swap=256" "timeout=0")
+  "versions=text recovery text64 recovery64 desktop desktop64" "default=text64" "hostname=twosys" "swap=256" "timeout=0")
 boot two cd32 "expect:c4ix-sh" "sleep:2" "send:mount cdrom\\n" "sleep:2" \
   "send:c4si --probe\\n" "expect:@other" "sleep:2" \
   "${ANS2[@]}" "send:c4si -a /tmp/t --dry-run\\n" "expect:@plan install hd1" "sleep:1" \
@@ -487,8 +489,17 @@ dfs "cat /boot/grub/grub.cfg" > $W/menu8.cfg
 [ "$(entries $W/menu8.cfg)" = "$TEXT32
 $REC32
 $TEXT64
-$REC64" ] && head -1 $W/menu8.cfg | grep -qxF "set default=\"$TEXT64\"" && ok "8: one menu, both systems' entries, the 64-bit text one first" || bad "8: the menu: '$(head -1 $W/menu8.cfg)', '$(entries $W/menu8.cfg | tr '\n' '|')'"
+$REC64
+$DESK32
+$DESK64" ] && head -1 $W/menu8.cfg | grep -qxF "set default=\"$TEXT64\"" && ok "8: one menu, both systems' entries, the 64-bit text one first" || bad "8: the menu: '$(head -1 $W/menu8.cfg)', '$(entries $W/menu8.cfg | tr '\n' '|')'"
 u3=$(dfs3 "stats" | sed -n 's/^Filesystem UUID: *//p')
+# fonts N TITLE LINE: entry TITLE of menu N has LINE
+fonts () { sed -n "/^menuentry \"$2\" {\$/,/^}/p" $1 | grep -qxF "$3"; }
+fonts $W/menu8.cfg "$DESK32" "  module /boot/c4fonts.tar c4fonts.tar fonts" && fonts $W/menu8.cfg "$DESK64" "  module (hd0,msdos3)/boot/c4fonts.tar c4fonts.tar fonts" &&
+  [ "$(grep -c c4fonts.tar $W/menu8.cfg)" = 2 ] && dfs "stat /boot/c4fonts.tar" | grep -q "^Inode:" && dfs3 "stat /boot/c4fonts.tar" | grep -q "^Inode:" &&
+  ok "8: the faces in both systems' /boot, both desktop entries loading their own (the text ones none)" || bad "8: the faces: '$(grep -n 'c4fonts\|^menuentry' $W/menu8.cfg | tr '\n' '|')'"
+dfs "cat /boot/grub/grub-efi.cfg" > $W/menu8e.cfg
+[ "$(grep -c '^  module2 .*/boot/c4fonts.tar c4fonts.tar fonts$' $W/menu8e.cfg)" = 2 ] && ok "8: UEFI's menu loads them in both too" || bad "8: grub-efi.cfg: '$(grep -n c4fonts $W/menu8e.cfg | tr '\n' '|')'"
 grep -qE "^  multiboot \(hd0,msdos3\)/boot/c4pcw64.elf .*--root UUID=$u3( |$)" $W/menu8.cfg && grep -qE "^  module \(hd0,msdos3\)/boot/" $W/menu8.cfg \
   && ok "8: the 64-bit entries boot partition 3's /boot, / its uuid" || bad "8: the 64-bit entries: '$(grep -a 'msdos3' $W/menu8.cfg | head -2 | tr '\n' '|')' (p3's uuid $u3)"
 dfs "cat /etc/install.conf" | grep -qx "other=64 UUID=$u3" && ok "8: /etc/install.conf says the 64-bit system is beside it" || bad "8: /etc/install.conf: '$(dfs 'cat /etc/install.conf' | grep '^other')'"
@@ -513,6 +524,7 @@ grep -aq "c4si: the 64-bit system beside it, " $W/u8.lf && grep -aq "c4si: upgra
 dfs "cat /boot/grub/grub.cfg" > $W/menu8u.cfg
 [ "$(head -1 $W/menu8u.cfg)|$(entries $W/menu8u.cfg | tr '\n' '|')" = "$(head -1 $W/menu8.cfg)|$(entries $W/menu8.cfg | tr '\n' '|')" ] && grep -qE "^  multiboot \(hd0,msdos3\)/boot/c4pcw64.elf .*--root UUID=$u3( |$)" $W/menu8u.cfg \
   && ok "8: the upgraded menu as it was: both systems, the 64-bit one first" || bad "8: the upgraded menu: '$(head -1 $W/menu8u.cfg)', '$(entries $W/menu8u.cfg | tr '\n' '|')'"
+[ "$(grep -c c4fonts.tar $W/menu8u.cfg)" = 2 ] && fonts $W/menu8u.cfg "$DESK64" "  module (hd0,msdos3)/boot/c4fonts.tar c4fonts.tar fonts" && ok "8: the upgraded menu's desktop entries still load the faces" || bad "8: the upgraded menu's faces: '$(grep -n c4fonts $W/menu8u.cfg | tr '\n' '|')'"
 dfs3 "cat /etc/hostname" | grep -qx twosys && ok "8: partition 3's files kept through the upgrade" || bad "8: partition 3's /etc/hostname after the upgrade"
 [ "$(md5sum < $A)" = "$sum0" ] && ok "8: hd0 is as it was" || bad "8: hd0 was written to"
 

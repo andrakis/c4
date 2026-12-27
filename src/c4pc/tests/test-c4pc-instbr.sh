@@ -19,7 +19,7 @@
 # Needs c4pc.elf, c4pc.iso, .c4pc/kernel/c4ix32.c4r and .c4pc/disk.tar
 # (make c4pc.iso), QEMU with KVM, python3 and debugfs.
 #   QEMU=path    the emulator
-#   QEMU_MEM=MB  the PC's memory, 384 if not said
+#   QEMU_MEM=MB  the PC's memory, 512 if not said (the disk archive is past 330 MB)
 set -u
 cd "$(dirname "$0")/../../.."
 [ -f ~/opt/pctools/env.sh ] && . ~/opt/pctools/env.sh
@@ -52,7 +52,7 @@ boot () {
     disk) k=(-boot c) ;;
   esac
   rm -f $W/$n.sock $W/$n.txt
-  timeout 1500 "$Q" -accel kvm -cpu host -smp 2 -m ${QEMU_MEM:-384} -machine pc,vmport=off -display none -no-reboot \
+  timeout 1500 "$Q" -accel kvm -cpu host -smp 2 -m ${QEMU_MEM:-512} -machine pc,vmport=off -display none -no-reboot \
     -nic user,model=e1000 -serial unix:$W/$n.sock,server=on,wait=off \
     -drive file=$D,format=raw,if=ide,index=0 "${k[@]}" 2> $W/$n-qemu.err &
   local q=$!

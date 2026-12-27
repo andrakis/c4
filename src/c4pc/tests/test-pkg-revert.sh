@@ -71,7 +71,7 @@ for w in ${1:-32 64}; do
   D=$W/hd$w.img; R=$W/repo$w.img; t=text; [ $w = 64 ] && t=text64
   truncate -s 1G $D; truncate -s 0 $R
   s=(); for l in mode=install disk=hd0 "components=busybox" versions=$t swap=0; do s+=("cmd:echo $l >> /tmp/a"); done
-  boot a$w cd 384 "expect:c4ix-sh" "sleep:2" "cmd:mount cdrom" "${s[@]}" "send:c4si -a /tmp/a --progress\\n" "expect:@done" "sleep:2" "${END[@]}"
+  boot a$w cd 512 "expect:c4ix-sh" "sleep:2" "cmd:mount cdrom" "${s[@]}" "send:c4si -a /tmp/a --progress\\n" "expect:@done" "sleep:2" "${END[@]}"
   off=$(python3 -c 'import sys,struct; b=open(sys.argv[1],"rb").read(512); print(struct.unpack("<I", b[454:458])[0] * 512)' $D)
   names=$(disk "ls /usr/lib/pkg/records" | tr ' \t' '\n\n' | sed -n 's/^\([a-z0-9][a-z0-9.-]*\)\.pkg$/\1/p' | sort -u)
   echo "$names" | grep -qx "busybox-$w" && echo "$names" | grep -qx "kernel-$w" && ok "$w: the CD installed $(echo $names)" ||

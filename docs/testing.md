@@ -31,7 +31,9 @@ anything, and names what is not there.
   verdict says `N LEFT OUT`, with their names.
 - **A QEMU test's machine is as big as the test needs.** Its `-m` is
   `${QEMU_MEM:-N}`, N the smallest it passed at on 2026-12-19 (384 MB to 2 GB;
-  those running machines of their own need room for them), so its run is
+  those running machines of their own need room for them; those booting the
+  32-bit disk archive went from 384 to 512 MB on 2026-12-28, when it grew past
+  330 MB with NetSurf and the fonts), so its run is
   measured and placed by that. `QEMU_MEM=1536 make test-X` gives the machines
   more, for a test that has grown.
 - **A failure of long standing** is let by line by line (`known` in

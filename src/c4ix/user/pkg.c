@@ -2165,8 +2165,10 @@ static int kern_keep() {
 }
 
 // grub.cfg's entry from P up to E, over again into O with the kernel before:
-// each /boot/NAME of a multiboot or module line as NAME.old. The end of it,
-// or 0 if one of them was not kept
+// each /boot/NAME of a multiboot or module line as NAME.old -- but the
+// display's faces as they are when none were kept (a disk that had none
+// before; any kernel draws in them). The end of it, or 0 if one of them was
+// not kept
 static char *old_entry(char *o, char *p, char *e) {
     char f[PATHW], *q, *l;
     int n;
@@ -2181,7 +2183,13 @@ static char *old_entry(char *o, char *p, char *e) {
             n = 0;
             while (l[n] && l[n] != ' ' && l[n] != 10 && n < PATHW - 8) { f[n] = l[n]; ++n; }
             ustrcpy(f + n, ".old");
-            if (!exists(f)) return 0;
+            if (!exists(f)) {
+                f[n] = 0;
+                if (ustrcmp(f, "/boot/c4fonts.tar")) return 0;
+                memcpy(o, p, q - p); o = o + (q - p);
+                p = q;
+                continue;
+            }
             memcpy(o, p, l + n - p); o = o + (l + n - p);
             o = ustpcpy(o, ".old");
             p = l + n;
@@ -2250,6 +2258,73 @@ static int menu_old() {
     }
     free(o); free(b);
     return k > 0;
+}
+
+// GRUB's menu and the display's faces (plan-fonts), after a kernel package:
+// with /boot/c4fonts.tar, each entry with a screen (a multiboot line of
+// /boot/ with --gui or --desktop) loads it, so a disk installed before the
+// kernel packages had it gets them; without (a revert to such a package),
+// no entry names it, as GRUB stops at a module it cannot find. The entries
+// of the kernel before (menu_old's) stay as they are. 1 if it was written
+static int line_has(char *p, char *q, char *s) {
+    int n;
+    n = ustrlen(s);
+    while (p + n <= q) { if (!ustrncmp(p, s, n)) return 1; ++p; }
+    return 0;
+}
+static int menu_fonts() {
+    char *b, *o, *e, *p, *q, *l, *cfg, f[PATHW];
+    int n, k, skip, in, gui, has, have, changed;
+    cfg = "/boot/grub/grub.cfg";
+    if (exists("/boot/loader") || !(b = slurp(cfg, &n))) return 0;
+    have = exists("/boot/c4fonts.tar");
+    k = 0;
+    p = b; while (*p) { ++k; p = next_line(p); }
+    o = malloc(n + 64 * k + 64);
+    e = o;
+    skip = 0; in = 0; gui = 0; has = 0; changed = 0;
+    p = b;
+    while (*p) {
+        q = next_line(p);
+        l = p;
+        while (*l == ' ' || *l == 9) ++l;
+        if (ustarts(p, OLD_ON)) skip = 1;
+        if (!skip) {
+            if (ustarts(l, "menuentry ")) { in = 1; gui = 0; has = 0; }
+            else if (in && ustarts(l, "multiboot /boot/") && (line_has(l, q, " --gui ") || line_has(l, q, " --desktop"))) gui = 1;
+            else if (in && ustarts(l, "module /boot/c4fonts.tar")) {
+                has = 1;
+                if (!have) { p = q; ++changed; continue; }
+            } else if (in && *l == '}') {
+                if (gui && !has && have) {
+                    memcpy(e, p, l - p); e = e + (l - p);
+                    e = ustpcpy(e, "  module /boot/c4fonts.tar c4fonts.tar fonts\n");
+                    ++changed;
+                }
+                in = 0;
+            }
+        }
+        if (ustarts(p, OLD_OFF)) skip = 0;
+        memcpy(e, p, q - p); e = e + (q - p);
+        p = q;
+    }
+    *e = 0;
+    k = 0;
+    if (changed) {
+        // (put_file's way, with what a menu needs: menu_old)
+        ustrcpy(f, "/boot/grub/grub.cfg.pkgtmp");
+        if ((n = uopen(f, O_WR | O_CREATE | O_TRUNCATE)) >= 0) {
+            k = write(n, o, e - o) == e - o;
+            uclose(n);
+            disk_sync();
+            if (k && (hold_name(cfg, 0 - 1) < 0 || urename(f, cfg) < 0)) k = 0;
+            if (!k) uunlink(f);
+            disk_sync();
+            drop_name(cfg, 0 - 1);
+        }
+    }
+    free(o); free(b);
+    return k;
 }
 
 // is someone at a terminal: fd 0 and fd 1 both a pty's, the console of a
@@ -2514,6 +2589,8 @@ static int install_one(int k) {
     if (make_links(name) < 0) return 0 - 1;
     // what an older version had that this one has not
     if (old) { if (!copied) drop_stale(old); free(old); }
+    // (a kernel package's faces, there or gone: GRUB's menu after them)
+    if (kern && from_boot()) menu_fonts();
     // its menu lines: an older version's out, these in
     old = slurp(db(path, name, "apps"), 0);
     if (old || m_apps[0]) apps_update(old, m_apps);

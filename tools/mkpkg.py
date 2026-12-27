@@ -24,7 +24,8 @@
 # file lists, stops the build: private game data is never packaged
 # (plan-packages.md, section 7). --list: NAME.list, each package's paths, for
 # the installer. --boot32, --boot64: what an installed disk's /boot holds for
-# GRUB to load, c4pc and the kernel, which make kernel-32 and kernel-64; base
+# GRUB to load, c4pc, the kernel and the display's faces (c4fonts.tar), which
+# make kernel-32 and kernel-64; base
 # depends on them, so pkg upgrade brings a new kernel (pkg.c, "the kernel").
 # --disk-repo DIR: the same again for the packages --disk-repo-names names
 # (each name's 32-bit package, and an arch all one of that name), the

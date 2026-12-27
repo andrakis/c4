@@ -63,6 +63,14 @@ component, from the CD's packages) and an eighth more for ext2's own
 blocks, and 16 MB more: a VM's default disk is far bigger. A swap
 partition, when there is one, is on top of that.
 
+The PC needs 512 MB of memory to boot the ISO's 32-bit system, and so to
+install from it: GRUB loads that system's whole disk archive
+(`/boot/disk.tar`, about 335 MB with NetSurf and the fonts) into memory
+beside c4pc and the machine it runs. 384 MB was enough until the archive
+grew past 330 MB (2026-12-28). The 64-bit system's archive is about 100 MB.
+An installed disk boots from its ext2, with no archive to load, and runs in
+far less ("Booted from the disk", below).
+
 ## The CD's menu
 
 The ISO's GRUB menu has five lines, the first the one it starts:

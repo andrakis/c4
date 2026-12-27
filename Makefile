@@ -4869,6 +4869,10 @@ PHONY += test-c4ix-appwin
 test-c4ix-blit32: c4pc-host c4pc-host64w c4sc-host32 c4sc-host c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_TESTS)/test-c4ix-blit32.sh
 PHONY += test-c4ix-blit32
+# a window's pipes go only to its own processes (term.c, term_adopt; test-desktop-adopt.mjs)
+test-desktop-adopt: c4bb-images c4sc-host32 c4rlink32
+	node libjs/tests/test-desktop-adopt.mjs < /dev/null
+PHONY += test-desktop-adopt
 # #! scripts, kernel 1.1.0 (test-c4ix-shebang.sh, which test-c4pc runs too):
 # an interpreter and its argument, from ash's execve and sh's spawn; a missing
 # interpreter, a loop, no x bit and no interpreter refused; 32 and 64 bits

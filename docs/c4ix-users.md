@@ -399,3 +399,16 @@ only root to run it: it is built, but moot.
 **The test** is part of `make test-c4ix-users`: a wheel user runs `doas id` as root by her
 password, a wrong password is refused, a user not in wheel is refused, a `cmd` rule allows one
 command and no other, and a group-writable `doas.conf` is refused.
+
+## A user in control (plan-nonroot)
+
+The steps after U make C4IX run by a person who is not root: the servers as their own users, logins
+that may be automatic, the desktop as its user, and the administrator's tasks through doas.
+
+**What a user may do today** is held by `make test-c4ix-nonroot` (test-c4pc runs it too;
+`src/c4pc/tests/test-c4ix-nonroot.sh`). At 32 and 64 bits, root makes alice, and as alice the test
+tries each thing a person in control does: save the session (`persist save`), shut down, `vm`,
+`ifconfig`, `pkg`, the installer, `sshd on`, the console's settings, `doas`, `sudo`, the desktop's
+settings, a game's save, `/home`, `/var/run`; then alice takes the seat (`login -f`) and starts the
+desktop. Each comes out as one line, "works" or what it said, held to `test-c4ix-nonroot.txt`.
+That file says what is refused today; each step of plan-nonroot changes its own lines there.

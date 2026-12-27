@@ -4974,6 +4974,12 @@ PHONY += test-c4ix-libc64
 test-c4ix-users: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_TESTS)/test-c4ix-users.sh
 PHONY += test-c4ix-users
+# a user who is not root (test-c4ix-nonroot.sh, which test-c4pc runs too;
+# plan-nonroot.md NR0): what alice may do, at 32 and 64 bits, held to
+# test-c4ix-nonroot.txt, which each step of plan-nonroot changes on purpose
+test-c4ix-nonroot: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_TESTS)/test-c4ix-nonroot.sh
+PHONY += test-c4ix-nonroot
 # pipes' bound (test-c4ix-pipe.sh, which test-c4pc runs too; docs/c4ix-files.md
 # "Pipes"): pipetest against what it prints under Linux -- 64 KB held, EAGAIN,
 # EPIPE, a writer far ahead of a slow reader, PIPE_BUF whole between two

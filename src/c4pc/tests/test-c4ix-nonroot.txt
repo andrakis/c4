@@ -1,0 +1,44 @@
+# test-c4ix-nonroot.txt -- what a user who is not root may do today
+# (plan-nonroot.md; test-c4ix-nonroot.py writes a line each, the .sh holds
+# them to these). "works", or the first line it said and its status; numbers
+# of three digits or more are N. A line starting "32: " or "64: " is that
+# width's alone. Each step of plan-nonroot that changes what a user may do
+# changes its lines here, on purpose:
+#   NR1 the servers' users (www, cedb, ftp); httpd as www
+#   NR2 console autologin; NR3 the desktop as a user (persist, ~/.config,
+#   /var/run); NR5 sudo; NR7 the live user; NR9 the games' saves
+user www: none
+user cedb: none
+user ftp: none
+user live: none
+httpd runs as: nobody
+console autologin (root): usage: console login on|off|status | console seat
+persist save: rc 1: persist: only root may save the changes
+shutdown (not the seat): rc 1: shutdown: only root may stop the machine
+vm list: rc 1: vm: only root may run the hypervisor's machines
+ifconfig (show): works
+ifconfig (set): rc 1: ifconfig: only root may set the gateway
+hostname (set): rc 1: hostname: only root may set the machine's name
+date -s: rc 1: date: only root may set the date
+mount (list): works
+pkg update: rc 1: pkg: only root may change the packages
+c4si --probe: rc 1: c4si: only root may install C4IX on a disk
+sshd on: rc 1: sshd: only root may turn SSH logins on or off
+console login on: rc 1: console: only root may change the console login
+console autologin: rc 1: usage: console login on|off|status | console seat
+32: ce status: rc N: sh: ce: not found
+64: ce status: works
+doas -n id: rc 1: command not permitted for alice: id
+sudo id: rc N: sh: sudo: not found
+desktop's settings (/etc/desktop.cfg): rc 1: sh: can't create /etc/desktop.cfg: Permission denied
+~/.config/c4ix: works
+32: a game saves in /usr/games/doom: rc 1: sh: can't create /usr/games/doom/.nonroot: Permission denied
+64: a game saves in /usr/games/doom: rc 1: sh: can't create /usr/games/doom/.nonroot: nonexistent directory
+a new home in /home: rc 1: mkdir: cannot create /home/other
+/var/run: rc 1: sh: can't create /var/run/nonroot: nonexistent directory
+/tmp: works
+her own home: works
+the seat after login -f alice: seat uid N
+desktop runs as: alice
+desktop said: desktop: running on the display. Go > Exit Desktop to come back here.
+persist save (the seat): rc 1: persist: only root may save the changes

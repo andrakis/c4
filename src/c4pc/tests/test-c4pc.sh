@@ -785,7 +785,8 @@ else
       -initrd "$W/kernel/c4ix32.c4r,$W/test-disk.tar drive,$W/in512.txt stdin" > /dev/null 2>&1
     out=$(tr -d '\r' < $W/serial512.txt)
     what="c4pc.elf ${arg:-with all of a $pcmb MB PC}"
-    if echo "$out" | grep -qF "mmu: user addresses are 256 MB from $want" && echo "$out" | grep -qE "^swap [1-9]" &&
+    # the window's size is its base's (plan-bigva B1: to 1 GB, 256 MB at least)
+    if echo "$out" | grep -qE "mmu: user addresses are [0-9]+ MB from $want" && echo "$out" | grep -qE "^swap [1-9]" &&
        echo "$out" | grep -qF "shutdown complete"; then
       ok "$what: the user window at $want, swap on"
     else bad "$what: the window or swap"; echo "$out" | grep -E "arena|mmu: user|^swap|swap:|panic" | head -6; fi

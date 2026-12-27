@@ -45,8 +45,11 @@
 #include "c4ix.h"
 #include "include/c4ix_accel.h"
 
-enum { C4R_MEM_MAX = 268435456,    // what a program's data may ask for, its zeros included: the user window
-       C4R_BUF_MAX = 33554432,    // a 32 MB image limit (vim at 64 bits is 25): Duke Nukem 3D is over 4
+// what a program's data may ask for, its zeros included: 256 MB, or half
+// the user window where that is more (mmu.c mmu_init, plan-bigva B1), or
+// what --data-max said (init.c)
+int loader_memmax = 268435456;
+enum { C4R_BUF_MAX = 33554432,    // a 32 MB image limit (vim at 64 bits is 25): Duke Nukem 3D is over 4
                                   // (games/duke3d), and the buffer is only as
                                   // big as the file after its code (below)
        LIB_MAX = 8,               // libraries one program may load, in all
@@ -646,7 +649,7 @@ static int mod_read(char *path, struct c4r_mod *m) {
     // what follows the code: at least the 'D' marker and the data
     rest = -1;
     if (codelen >= 0 && codelen <= (total - hlen) / sizeof(int)) rest = total - hlen - codelen * sizeof(int);
-    if (rest < sizeof(int) || datalen < 0 || datalen > rest - sizeof(int) || memsz < 0 || memsz > C4R_MEM_MAX) {
+    if (rest < sizeof(int) || datalen < 0 || datalen > rest - sizeof(int) || memsz < 0 || memsz > loader_memmax) {
         if (fd >= 0) close(fd);
         kprintf("c4ix: loader: %s is cut short\n", path);
         return 0;

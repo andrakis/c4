@@ -835,7 +835,7 @@ int main(int argc, char **argv) {
       gui_text_hook = text_hook;
     }
     else if (!strcmp(f, "--no-mmu")) mmu_on = 0;
-    else if (!strcmp(f, "--swap") && i + 1 < argc) swapmb = atoi(argv[++i]);   /* the pages the host keeps for swap, MB (256) */
+    else if (!strcmp(f, "--swap") && i + 1 < argc) swapmb = atoi(argv[++i]);   /* the pages the host keeps for swap, MB (256; to 4096) */
     /* random numbers from the clocks' bits, as a PC's without RDSEED or
      * RDRAND: WCAPS says weak (sshd on must refuse, test-sshd) */
     else if (!strcmp(f, "--weak-random")) weak_random = 1;
@@ -870,7 +870,7 @@ int main(int argc, char **argv) {
   if (!img) { fprintf(stderr, "c4pc: cannot read %s\n", argv[i]); return 1; }
 
   machine *m = machine_new(mb * 1024 * 1024, drives, nd, mhz);
-  if (swapmb >= 0 && swapmb < 256) m->dv->swap_slots = (u32)swapmb * 256;
+  if (swapmb >= 0 && swapmb <= 4096) m->dv->swap_slots = (u32)swapmb * 256;   /* to 4 GB: the slot's 20 bits in C4IX's entries */
   m->on_byte = on_byte;
   m->no_fpu = nofpu;
   m->c4m_info = c4m_info;

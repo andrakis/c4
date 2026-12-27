@@ -1905,6 +1905,7 @@ void mmu_mapprot(struct task *t, int va, int n, int fl);
 // addresses user mode sees (mmu_uva)
 extern int loader_uva;
 extern int loader_check;   // --relocheck: the host's relocation held to the C's (loader.c reloc_run)
+extern int loader_memmax;  // one program's data at most: 256 MB, or half the user window (mmu.c), or --data-max (init.c)
 int  umalloc(int n);
 void ufree(int p);
 // ... T's region at P (where a fork's copies share the address, the one

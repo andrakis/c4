@@ -13,7 +13,7 @@
 //
 // Each user task has an address space of its own: a page directory that
 // maps its pages and the shared libraries' code, and nothing else. User
-// addresses are a window of 256 MB from mmu_uoff, handed out by an
+// addresses are a window of 256 MB or more (to 1 GB: mmu_init) from mmu_uoff, handed out by an
 // allocator of their own (mmu_valloc), so they are not physical ones,
 // none of them is the kernel's, and memory can move under them: a block
 // a task asks for has no memory until it is touched, and swap (below)
@@ -74,7 +74,13 @@ static int mmu_nofnew;         // mmu_fnew found the heap had no block for frame
 int mmu_lwin;
 static int mmu_salloc();
 static void mmu_fvaset(int pa, int va, int np);
-enum { MMU_WINPAGES = 65536 }; // the window: 256 MB
+// the window's pages: from its base as far as 1 GB (MMU_UWIN_END), 256 MB
+// at the least (mmu_init, plan-bigva B1: 768 MB under 256 MB of memory,
+// 512 MB under 512 MB). Read everywhere as MMU_WINPAGES; 256 MB until then,
+// and where there is no window, as it always was (the limits that use it)
+int mmu_winpages = 65536;
+#define MMU_WINPAGES mmu_winpages
+enum { MMU_UWIN_END = 1073741824, MMU_WINMIN = 65536 };
 static int *mmu_dir;           // the directory the kernel's own tasks run in: nothing mapped
 static int mmu_memsize;        // the arena, bytes
 static int mmu_npages;
@@ -1766,6 +1772,10 @@ void mmu_init() {
     // window's books and the kernel's map of it, with tables for a 128th of
     // memory (and a page more: the block is not page-aligned)
     if ((base = mmu_wbase(mmu_memsize))) {
+        // the window: to 1 GB, two levels' reach at 64 bits and the end the
+        // engine's translation arrays cover at either word; 256 MB at least
+        mmu_winpages = base < MMU_UWIN_END ? (MMU_UWIN_END - base) / MMU_PAGE : MMU_WINMIN;
+        if (mmu_winpages < MMU_WINMIN) mmu_winpages = MMU_WINMIN;
         n = mmu_npages / 128;
         if (n < MMU_CHUNK) n = MMU_CHUNK;
         if (n > MMU_WINPAGES / MMU_PTES) n = MMU_WINPAGES / MMU_PTES;
@@ -1792,8 +1802,11 @@ void mmu_init() {
     mmu_on = 1;
     klog("mmu: 4 KB pages, %d of them; each user task has a space of its own, its own pages and the shared code\n",
         mmu_npages);
-    if (mmu_uoff) klog("mmu: user addresses are 256 MB from 0x%08x, none of them the kernel's or physical\n", mmu_uoff);
+    if (mmu_uoff) klog("mmu: user addresses are %d MB from 0x%08x, none of them the kernel's or physical\n", MMU_WINPAGES / 256, mmu_uoff);
     else klog("mmu: memory reaches past 0x%08x: user addresses are physical ones\n", MMU_UWIN_LAST);
+    // one program's data: half the window, and no less than it always had
+    // (loader.c; --data-max MB changes it, init.c)
+    if (mmu_uoff && MMU_WINPAGES / 2 * MMU_PAGE > loader_memmax) loader_memmax = MMU_WINPAGES / 2 * MMU_PAGE;
     if (!mmu_uoff && MMU_PAST(mmu_memsize - 1)) klog("mmu: user memory stays below 0x%08x, where the page tables reach\n", MMU_REACH64);
     mmu_cpu(0);
     // 32-bit programs (plan-compat32): where the machine has the 32-bit

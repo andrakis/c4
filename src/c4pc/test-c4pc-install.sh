@@ -1,6 +1,6 @@
 #!/bin/bash
 # test-c4pc-install.sh -- the installer's engine on two disks (make
-# test-c4pc-install; ~/gate/plans/plan-installer.md, docs/c4ix-install.md).
+# test-c4pc-install; plan-installer.md, docs/c4ix-install.md).
 # One PC in QEMU with KVM, driven over COM1 (qser.py), the disks read back
 # with debugfs:
 #   hd0  1 GB, a partition table that is not C4IX's: never written
@@ -55,7 +55,7 @@
 # hd0's bytes are the same at the end as at the start.
 # Needs c4pc.elf, c4pcw64.elf, c4pc.iso, .c4pc/kernel/c4ix32.c4r,
 # .c4pc/disk.tar, .c4pc/disk64/c4ix.c4r and .c4pc/disk64.tar (make
-# c4pc.iso), QEMU with KVM (~/opt/pctools), python3 and debugfs.
+# c4pc.iso), QEMU with KVM, python3 and debugfs.
 set -u
 cd "$(dirname "$0")/../.."
 [ -f ~/opt/pctools/env.sh ] && . ~/opt/pctools/env.sh

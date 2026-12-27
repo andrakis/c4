@@ -1,6 +1,6 @@
 #!/bin/bash
 # test-c4ix-ashtests.sh -- C4IX's sh through Busybox's own ash tests
-# (helios ~/gate/plans/plan-shell.md, M6). src/c4ix/tests/shcompat/ash has
+# (plan-shell.md, M6). src/c4ix/tests/shcompat/ash has
 # the tests of Busybox 1.37.0's shell/ash_test that ash itself passes on
 # C4IX (294 of 356; GPL-2.0, as Busybox: README there). Each NAME.tests is
 # run on C4IX (c4pc-host --mmu, 32 and 64 bits, three machines at once) by

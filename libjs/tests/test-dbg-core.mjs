@@ -1,5 +1,5 @@
 // test-dbg-core.mjs - the debugger's core in libjs (dbg.js, dbg-loops.js;
-// ~/gate/plans/plan-debugger.md D0): breakpoints, their conditions,
+// plan-debugger.md D0): breakpoints, their conditions,
 // stepping, and that a run under the debugger is the same run.
 //
 //   node libjs/tests/test-dbg-core.mjs FACT.c4r

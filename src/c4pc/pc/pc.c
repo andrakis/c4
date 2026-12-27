@@ -77,7 +77,7 @@ static void com1_rx(void);
 static void com1_put(int c) {
   if (!have_com1) return;
   /* what comes in meanwhile read now: with one byte held (no FIFO) and a
-   * burst going out, a key typed then was lost to the next (Cyron's
+   * burst going out, a key typed then was lost to the next (a host's
    * Hyper-V, Gen 1 and 2: "m create b" for "vm create b") */
   for (int n = 0; n < 100000; n++) { u8 l = com1_lsr(); if (l & 1) com1_rx(); if (l & 0x20) break; }
   outb(0x3F8, (u8)c);

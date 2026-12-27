@@ -1,5 +1,5 @@
 // or1k_word.h -- the widths c4or1k's code means, named, for every build
-// (B0 of ~/gate/plans/plan-or1k-c4pc.md: c4or1k inside c4pc.elf, an i486
+// (B0 of plan-or1k-c4pc.md: c4or1k inside c4pc.elf, an i486
 // kernel, and c4pc64.elf).
 //
 //   oword    a host word: wide enough for a pointer (a size, an index)

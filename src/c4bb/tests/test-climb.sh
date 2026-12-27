@@ -63,7 +63,7 @@ cd "$(dirname "$0")/../../.."
 # Who builds what. The first share is the climb machine's, which starts
 # compiling a couple of seconds after the others (it reboots into C4KE
 # rather than powering on into it). Seconds are one module at a time on
-# helios, timed in a whole-suite run, 2026-11-12: keep the four sums
+# the build host, timed in a whole-suite run, 2026-11-12: keep the four sums
 # close, and re-time them when a module grows.
 #
 #   mmu 518  vfs 373  sched 347  sys 229  c4ke 172  loader 159
@@ -189,7 +189,7 @@ await () {                          # await <what> <marker> <seconds> [N]
 # The silence is counted in the MACHINE's cycles (cli.js --cycles), not
 # in seconds. c4sc says nothing between a module's "tree:" line and its
 # "c4opt:" line, and for mmu.c that is 6.3 G cycles (vfs.c 7.4 G; bare
-# on the board, profiled 2026-12-23). One machine on an idle helios runs
+# on the board, profiled 2026-12-23). One machine on an idle build host runs
 # about 12 MHz, but four at once in check-full ran 6.4 MHz each, so the
 # 900 s this used to allow was 9 minutes or 16 of c4sc's silence: mmu.c
 # outlasted it (check-full 2026-12-18 and 12-19). 20 G cycles is nearly

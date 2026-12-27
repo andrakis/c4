@@ -8,7 +8,7 @@
 // same on every run. There C4KE's handlers outlast the 10 ms tick, so ticks
 // come due inside them; before machine.js held the PIT until the handler's
 // TLEV, one landing between C4KE's re-arm and that TLEV wrecked the task it
-// had just switched to, and the shell hung after mbecho (helios, at ~12000
+// had just switched to, and the shell hung after mbecho (the build host, at ~12000
 // cycles/ms, did it by wall clock most runs).
 //
 // --libjs: the same on libjs (libjs/c4m.js), the page's interpreter, with

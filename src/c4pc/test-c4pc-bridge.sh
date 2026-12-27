@@ -26,7 +26,7 @@
 #   - vm net lists the leases; b taken inside and bridged again gets its
 #     lease back, and C4IX follows each change
 # Needs c4pc.elf, c4pc.iso, .c4pc/kernel/c4ix32.c4r and .c4pc/disk.tar
-# (make c4pc.iso), QEMU with KVM (~/opt/pctools) and python3.
+# (make c4pc.iso), QEMU with KVM and python3.
 #   QEMU=path    the emulator   SMP=N   each PC's processors (default 2)
 #   PORT=N       the LAN's multicast port (default 21000 + PID % 2000)
 #   NIC=model    each PC's card (default e1000; tulip: make test-c4pc-tulip)

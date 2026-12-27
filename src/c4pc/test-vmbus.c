@@ -3,7 +3,7 @@
  * HV_PLAYED calls this file's hv_cpuid, hv_rdmsr, hv_wrmsr and hv_hcall.
  * The played side follows the same published documents (the TLFS, VMBus,
  * NVSP, RNDIS) as the driver: it checks what the driver does against them,
- * and Cyron is where it meets the real thing.
+ * and a Hyper-V host is where it meets the real thing.
  *
  * W9.1: Hyper-V found (and not, when CPUID says otherwise), the guest OS ID
  * before the hypercall page, the SynIC's pages and SINT2; a message posted

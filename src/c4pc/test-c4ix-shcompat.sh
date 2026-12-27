@@ -1,6 +1,6 @@
 #!/bin/bash
 # test-c4ix-shcompat.sh -- C4IX's sh held to Busybox's ash, case by case
-# (helios ~/gate/plans/plan-shell.md, M0). Each case of
+# (plan-shell.md, M0). Each case of
 # src/c4ix/tests/shcompat/cases.txt is run on C4IX (c4pc-host --mmu) by its
 # sh and by ash, at 32 and at 64 bits, the cases shared out among a few
 # machines at once. A case's record is what it printed on stdout (its file's

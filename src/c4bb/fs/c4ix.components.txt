@@ -1,5 +1,5 @@
 # c4ix.components.txt -- what the installer offers to install
-# (src/c4ix/user/c4si.c, ~/gate/plans/plan-installer.md 2.4): SOURCE.
+# (src/c4ix/user/c4si.c, plan-installer.md 2.4): SOURCE.
 # src/c4bb/tests/vfs-games.py writes each disk's own copy,
 # c4ix-components.txt, with the games and ports that disk has and what
 # they put where; it is /usr/share/install/components.txt.

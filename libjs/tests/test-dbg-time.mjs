@@ -1,5 +1,5 @@
 // test-dbg-time.mjs - time while the debugger has the machine stopped
-// (~/gate/plans/plan-debugger.md D6), on libjs (cli.js) and on c4pc-host.
+// (plan-debugger.md D6), on libjs (cli.js) and on c4pc-host.
 //
 //   node libjs/tests/test-dbg-time.mjs .dbg/time32.c4r [RUNNER...]   (default: both)
 //

@@ -1,5 +1,5 @@
 /* netvsc.c -- Hyper-V's synthetic network adapter (plan-hvweb W9.3,
- * ~/gate/plans/plan-hvweb-w9.md): its VMBus channel (vmbus.c), NVSP (the
+ * plan-hvweb-w9.md): its VMBus channel (vmbus.c), NVSP (the
  * netvsc protocol) in the channel's packets, RNDIS inside NVSP, and the
  * card table's entry (netvsc_card, c4pc.h), polled as e1000 and the 21140
  * are. From the published NVSP and RNDIS documents.
@@ -22,7 +22,7 @@ enum {
   RING_OUT = 16 * HV_PAGE, RING_IN = 16 * HV_PAGE,
   RECV_BYTES = 512 * HV_PAGE, RECV_ID = 0xcafe,
   /* an NVSP message is sent at its union's whole size, 40 bytes, whatever it holds
-   * (Linux's driver does; the host may want no less, Cyron 2026-12-25) */
+   * (Linux's driver does; the host may want no less, Hyper-V 2026-12-25) */
   NSLOT = 32, SLOT = 2048, NVSP_LEN = 40, MAXFRAME = 1514,
   /* NVSP */
   NVSP_INIT = 1, NVSP_INIT_DONE = 2, NVSP_NDIS_VER = 100, NVSP_RECV_BUF = 101, NVSP_RECV_BUF_DONE = 102,
@@ -261,7 +261,7 @@ static const char *netvsc_init(void) {
   put32(b, 1); put32(b + 4, 0); put32(b + 8, 0x4000);  /* 1.0, 16 KB a transfer */
   seen_pk = seen_xfer = seen_comp = seen_rn = 0;
   if ((r = request(RN_INIT, b, 12)) != 0) {
-    /* what came back says where it stopped (Cyron) */
+    /* what came back says where it stopped (on Hyper-V) */
     static char why[200];
     char *o = why;
     for (const char *t = r < 0 && !rn_got ? "netvsc: RNDIS would not initialize: no answer (packets " : "netvsc: RNDIS would not initialize: status 0x"; *t; ) *o++ = *t++;

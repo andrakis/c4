@@ -17,7 +17,7 @@
 #     onto the empty 2. Detached by Ctrl+Alt+Home on the PC's keyboard
 #     (QEMU's monitor): an attached guest takes the serial line's bytes
 # Needs c4pc.elf, c4pc.iso, .c4pc/kernel/c4ix32.c4r and .c4pc/disk.tar
-# (make c4pc.iso), and QEMU with KVM (~/opt/pctools: qemu-system-x86_64).
+# (make c4pc.iso), and QEMU with KVM (qemu-system-x86_64).
 #   QEMU=path    the emulator
 set -u
 cd "$(dirname "$0")/../.."

@@ -1,5 +1,5 @@
 // C4IX userland: c4configure -- a package's ./configure, run as C4IX runs
-// one (helios ~/gate/plans/configure-investigation.md, step 4).
+// one (configure-investigation.md, step 4).
 //
 //   c4configure [ARG...]     ./configure ARG..., under ash
 //

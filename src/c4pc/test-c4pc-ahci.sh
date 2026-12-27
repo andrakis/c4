@@ -1,5 +1,5 @@
 #!/bin/bash
-# test-c4pc-ahci.sh -- the PC's SATA disks (pc/ahci.c; ~/gate/plans/plan-fastdisk.md
+# test-c4pc-ahci.sh -- the PC's SATA disks (pc/ahci.c; plan-fastdisk.md
 # D2), in QEMU with KVM, driven over COM1 (qser.py):
 #   1. 32-bit, -machine pc: two disks on an AHCI controller (ports 0 and 2),
 #      the CD's system from -kernel: both are block devices, named by their
@@ -20,7 +20,7 @@
 # Needs c4pc.elf, c4pcw64.elf, .c4pc/kernel/c4ix32.c4r, .c4pc/disk.tar,
 # .c4pc/disk64/c4ix.c4r and .c4pc/disk64.tar (make c4pc.iso), libc4ix.c4s at
 # both words (rawrun), QEMU with KVM
-# (~/opt/pctools), python3 and e2fsprogs.
+#, python3 and e2fsprogs.
 set -u
 cd "$(dirname "$0")/../.."
 [ -f ~/opt/pctools/env.sh ] && . ~/opt/pctools/env.sh

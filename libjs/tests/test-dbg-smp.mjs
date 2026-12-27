@@ -1,5 +1,5 @@
-// test-dbg-smp.mjs - the debugger on several CPUs (~/gate/plans/
-// plan-debugger.md D4, section 3.4): every CPU stops when one does, and a
+// test-dbg-smp.mjs - the debugger on several CPUs
+// (plan-debugger.md D4, section 3.4): every CPU stops when one does, and a
 // step runs one CPU while the others stay where they are.
 //
 //   node libjs/tests/test-dbg-smp.mjs

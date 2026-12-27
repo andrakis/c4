@@ -1,11 +1,11 @@
 #!/bin/bash
 # test-c4pc-typeahead.sh -- keys typed at C4IX's prompt as it appears (plan-
-# hvweb W10, Cyron 2026-12-25/26: on Hyper-V, Gen 1 and 2, the first key of
+# hvweb W10, Hyper-V 2026-12-25/26: on Hyper-V, Gen 1 and 2, the first key of
 # a command sent the moment "c4ix@" showed was lost: "m create b" for "vm
 # create b"). QEMU with KVM, the hypervisor (VM 0 at its shell, the desktop
 # running beside it, a guest started), COM1: each command's first byte is
 # sent as soon as the prompt's first characters are seen, the rest 10 ms
-# apart, as Cyron's driver (w10run.py) does; half of them while the guest is
+# apart, as the Hyper-V test's driver does; half of them while the guest is
 # printing to VM 0's console (vm send b ls -l /bin). Every command must come
 # back whole: its echo and its output, no "cannot find".
 # Needs c4pc.elf / c4pc64.elf, c4ix32.c4r, disk.tar, c4pc.iso (make c4pc.iso);

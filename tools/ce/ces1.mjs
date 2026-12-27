@@ -56,7 +56,9 @@ export const NAMEKIND = { image: 1, file: 2, func: 3, global: 4 };
 // refs.rec kinds: from code (an instruction's operand) ...
 export const REF = { call: 1, taken: 2, global: 3, string: 4, extern: 5, data: 6, code: 7,
   // ... and from initialised data (a pointer in a global)
-                     dfunc: 8, ddata: 9, dextern: 10 };
+                     dfunc: 8, ddata: 9, dextern: 10,
+  // ... and a call c4rlink left out (a STUB chunk): the ADJ 0 or IMM it became
+                     stub: 11 };
 export const REFNAME = Object.fromEntries(Object.entries(REF).map(([k, v]) => [v, k]));
 // funcs.rec flags
 export const FFLAG = { made: 1, static: 2, mapped: 4 };

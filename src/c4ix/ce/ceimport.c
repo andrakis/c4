@@ -39,11 +39,11 @@
 
 enum { HDR = 32, SC_FUN = 129, SC_GLO = 131, A_STATIC = 8, A_EXTERN = 16,
        P_CODE = -1, P_DATA = -2, P_DCODE = -3, P_DDATA = -4, P_DSYM = -5,
-       OP_JMP = 2, OP_JSR = 3, OP_BZ = 4, OP_BNZ = 5, OP_ENT = 6,
+       OP_IMM = 1, OP_JMP = 2, OP_JSR = 3, OP_BZ = 4, OP_BNZ = 5, OP_ENT = 6, OP_ADJ = 7,
        FF_MADE = 1, FF_STATIC = 2, FF_MAPPED = 4,
        FL_TEXT = 1, FL_PSEUDO = 2, FL_MISSING = 4, FL_CHANGED = 8,
        R_CALL = 1, R_TAKEN = 2, R_GLOBAL = 3, R_STRING = 4, R_EXTERN = 5, R_DATA = 6, R_CODE = 7,
-       R_DFUNC = 8, R_DDATA = 9, R_DEXTERN = 10,
+       R_DFUNC = 8, R_DDATA = 9, R_DEXTERN = 10, R_STUB = 11,
        NK_IMAGE = 1, NK_FILE = 2, NK_FUNC = 3, NK_GLOBAL = 4 };
 // the tables, in CES1's order (ces1.mjs's TABLES)
 enum { T_IMAGES, T_FILES, T_IMGF, T_FUNCS, T_SYMS, T_ROWS, T_REFS, T_PATCH, T_LOCALS, T_RLIX, T_RTIX, T_NAMES, T_N };
@@ -371,7 +371,7 @@ static char rerr[160];
 static int iver, iW, imemsz, ientry, icode, icodeoff, idata, idataoff, ipat, isym, icons, ides;
 static int *pt_type, *pt_addr, *pt_val, *cons_, *des_;
 static int *sy_id, *sy_type, *sy_cls, *sy_attrs, *sy_noff, *sy_nlen, *sy_val;
-static int smoff, smlen;
+static int smoff, smlen, stoff, stlen;
 static int fail_(char *m) { if (!rerr[0]) ustrcpy(rerr, m); return -1; }
 static int need(int n) { if (n < 0 || p_ + n > ilen) return fail_("truncated"); return 0; }
 static int w_() {
@@ -396,7 +396,7 @@ static int *words(int n) {
 }
 static int readc4r() {
     int mw, i, n, tag, len;
-    rerr[0] = 0; smoff = -1; smlen = 0;
+    rerr[0] = 0; smoff = -1; smlen = 0; stoff = -1; stlen = 0;
     pt_type = pt_addr = pt_val = cons_ = des_ = 0;
     sy_id = sy_type = sy_cls = sy_attrs = sy_noff = sy_nlen = sy_val = 0;
     if (ilen < 13 || ib[0] != 'C' || ib[1] != '4' || ib[2] != 'R') return fail_("not a C4R file (no \"C4R\" magic)");
@@ -444,7 +444,8 @@ static int readc4r() {
     }
     isym = n;
     // the extension trailer: 'X', then chunks of tag, length and payload,
-    // padded to a word, until a 0 tag; the first SMAP is the map
+    // padded to a word, until a 0 tag; the first SMAP is the map, the
+    // first STUB the calls c4rlink left out
     if (p_ + iW <= ilen && ib[p_] == 'X') {
         p_ = p_ + iW;
         while (1) {
@@ -454,6 +455,7 @@ static int readc4r() {
             len = w_();
             if (rerr[0] || need(len) < 0) return -1;
             if (smoff < 0 && (tag & M32) == ('S' | ('M' << 8) | ('A' << 16) | ('P' << 24))) { smoff = p_; smlen = len; }
+            if (stoff < 0 && (tag & M32) == ('S' | ('T' << 8) | ('U' << 16) | ('B' << 24))) { stoff = p_; stlen = len; }
             p_ = p_ + ((len + iW - 1) & ~(iW - 1));
         }
     }
@@ -535,6 +537,31 @@ static void readsmap() {
         mr_off[i] = off; mr_file[i] = file; mr_line[i] = line;
         ++i;
     }
+}
+// ---- the calls c4rlink left out (STUB version 1, docs/c4-explorer.md 2.7) ----
+// as c4r.js's readStub: by code word, the name's bytes in the image
+static int st_n, *st_at, *st_noff, *st_nlen;
+static void readstub() {
+    int i, n, at;
+    st_n = 0; st_at = st_noff = st_nlen = 0;
+    if (stoff < 0) return;
+    mp = stoff; mend = stoff + stlen;
+    if (mbyte() != 1) return;
+    n = mu();
+    if (n < 0 || n > stlen) n = stlen;
+    st_at = (int *)xalloc((n + 1) * sizeof(int)); st_noff = (int *)xalloc((n + 1) * sizeof(int)); st_nlen = (int *)xalloc((n + 1) * sizeof(int));
+    i = 0; at = 0;
+    while (i < n && mp < mend) {
+        at = at + mu();
+        st_at[i] = at;
+        st_noff[i] = mstr(mu(), &st_nlen[i]);
+        ++i;
+    }
+    st_n = i;
+}
+static void stub_free() {
+    if (st_at) { free((char *)st_at); free((char *)st_noff); free((char *)st_nlen); }
+    st_at = st_noff = st_nlen = 0; st_n = 0;
 }
 static void smap_free() {
     if (sf_poff) { free((char *)sf_poff); free((char *)sf_plen); free((char *)sf_size); free((char *)sf_crc); free((char *)sf_fe); }
@@ -894,12 +921,21 @@ static void analyse(int id, int psid) {
 
     // references: every operand that names something, every pointer in initialised data
     refbase = tb[T_REFS]->n;
-    i = 0;
+    i = 0; j = 0;
     while (i < ins.n) {
         if ((ins.a[i] & 3) != 2) { ++i; continue; }
         off = ins.a[i] >> 2; op = opw(off);
         pt = patch_at(cp_ix, ncp, off + 1);
         ++i;
+        // a call c4rlink left out: the ADJ 0 or IMM it became, and the
+        // name it called (the last of a word's, as c4r.js's loop leaves it)
+        while (j < st_n && st_at[j] < off) ++j;
+        if (j < st_n && st_at[j] == off && (op == OP_ADJ || op == OP_IMM)) {
+            while (j + 1 < st_n && st_at[j + 1] == off) ++j;
+            f = funcof(off);
+            ref_add(id, fbase + f, NONE, off, R_STUB, intern(ib + st_noff[j], st_nlen[j]), 0);
+            continue;
+        }
         if (pt < 0) continue;
         f = funcof(off); from = fbase + f;
         pv = pt_val[pt];
@@ -1069,7 +1105,7 @@ static void remap(int t, int f, int fe, int kind_only) {
     x = tb[t];
     i = 0;
     while (i < x->n) {
-        if (kind_only && tget(x, i, RF_KIND) != R_EXTERN && tget(x, i, RF_KIND) != R_DEXTERN) { ++i; continue; }
+        if (kind_only && tget(x, i, RF_KIND) != R_EXTERN && tget(x, i, RF_KIND) != R_DEXTERN && tget(x, i, RF_KIND) != R_STUB) { ++i; continue; }
         v = tget(x, i, f);
         if (fe) tset(x, i, f, v == M32 ? NONE : fe_rank[v]);
         else tset(x, i, f, s_final[v]);
@@ -1167,7 +1203,8 @@ int main(int argc, char **argv) {
         if (!(ib = slurp(path, &ilen))) die("cannot read ", path, 0);
         if (readc4r() < 0) { say("skip ", p, ": not read"); ++nskip; img_free(); free(ib); continue; }
         readsmap();
-        if (!sm_ok) { say("skip ", p, ": no source map"); ++nskip; img_free(); smap_free(); free(ib); continue; }
+        readstub();
+        if (!sm_ok) { say("skip ", p, ": no source map"); ++nskip; img_free(); smap_free(); stub_free(); free(ib); continue; }
         i = 0;
         while (i < sm_nf) {
             if (!o_games && sf_plen[i] >= 6 && !memcmp(ib + sf_poff[i], "games/", 6)) {
@@ -1179,7 +1216,7 @@ int main(int argc, char **argv) {
             }
             ++i;
         }
-        if (i < sm_nf) { ++nskip; img_free(); smap_free(); free(ib); continue; }
+        if (i < sm_nf) { ++nskip; img_free(); smap_free(); stub_free(); free(ib); continue; }
         // kept: its strings and files known, analysed into the tables
         psid = internz(p);
         i = 0;
@@ -1198,7 +1235,7 @@ int main(int argc, char **argv) {
         if (iW == 4 && !bits32) { bits32 = 1; ustrcat(bits, bits[0] ? ",32" : "32"); }
         if (iW == 8 && !bits64) { bits64 = 1; ustrcat(bits, bits[0] ? ",64" : "64"); }
         ++nimg;
-        img_free(); smap_free(); free(ib);
+        img_free(); smap_free(); stub_free(); free(ib);
     }
     vfree(&ins);
     if (!nimg) die("no images to import in ", o_images, 0);

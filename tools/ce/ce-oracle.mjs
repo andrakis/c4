@@ -202,6 +202,7 @@ export class Oracle {
           const o = { off: ins.off, op: ins.filler ? '.word' : ins.name, text: insnText(a, ins, fn) };
           const r = byAt.get(ins.off);
           if (r) { o.kind = r.kind; o.target = nul(r.target); o.delta = sgn(r.delta); }
+          if (r && r.kind === REF.stub) o.name = s.str(r.target);
           else if (ins.ref && ins.ref.kind === 'label') o.label = ins.ref.off;
           return o;
         });

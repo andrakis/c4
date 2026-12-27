@@ -37,6 +37,13 @@ const insns = [
   { off: 122, op: 'LEV', text: 'LEV' },
   { off: 123, op: '.word', text: '.word 7' },
 ];
+// calls c4rlink left out (kind 11): the ADJ 0 and the IMM k they became
+const stubs = [
+  { off: 200, op: 'ADJ', text: 'ADJ  0', kind: 11, target: 310, delta: 0, name: 'I_StartFrame' },
+  { off: 202, op: 'IMM', text: 'IMM  1', kind: 11, target: 320, delta: 0, name: 'is_<on>' },
+  { off: 204, op: 'ADJ', text: 'ADJ  0', kind: 11, target: 0, delta: 0, name: '' },
+  { off: 206, op: 'ADJ', text: 'ADJ  0' },
+];
 const rows = [{ off: 100, file: 3, line: 10 }, { off: 106, file: 3, line: 11 }, { off: 118, file: 3, line: 12 }, { off: 122, file: null, line: 0 }];
 const funcs = new Map([[7, { start: 500 }], [9, { start: 600 }]]);
 const ctx = (labels, src) => ({
@@ -60,6 +67,14 @@ check(whole.includes('argument 1 from the last') && whole.includes('2 local word
 check(whole.includes('class="ins band word"') && whole.includes('(not code)'), '.word not code');
 check((whole.match(/class="fnhead"/g) || []).length === 3 && whole.includes('src/&lt;x&gt;/hello.c:10'), 'a heading for each source row, its path escaped');
 check(!/data-line="null/.test(whole), 'compiler-made code no source line');
+const sl = L.listingHtml(stubs, ctx(new Map()));
+const sline = off => text(sl.slice(sl.indexOf(`data-off="${off}"`), sl.indexOf('</div>', sl.indexOf(`data-off="${off}"`))));
+check(sline(200).includes('ADJ0 ; call to empty I_StartFrame removed by c4rlink') && !sline(200).includes('argument word'),
+  'a call c4rlink left out said to be one, by name, not "drop 0 argument words"');
+check(sline(202).includes('call to empty is_<on> removed by c4rlink: this is its result') && sl.includes('is_&lt;on&gt;'),
+  'one that became IMM k said to be its result, the name escaped');
+check(sline(204).includes('call to an empty function removed by c4rlink'), 'one with no name still said to be a call left out');
+check(sline(206).includes('drop 0 argument words') && !sline(206).includes('c4rlink'), 'a plain ADJ 0 as before');
 // in two pages, as the page fetches a large function: the same listing
 const st = { prev: null }, lab2 = L.labelsOf(insns.slice(0, 6));
 L.labelsOf(insns.slice(6), lab2);
@@ -88,11 +103,14 @@ const refs = {
        { image: 0, from: 44, fromsym: null, at: 900, kind: 2, target: 5, delta: 0 }, { image: 0, from: null, fromsym: 12, at: 64, kind: 8, target: 5, delta: 0 }],
   out: [{ image: 0, from: 5, fromsym: null, at: 106, kind: 1, target: 7, delta: 0 }, { image: 0, from: 5, fromsym: null, at: 107, kind: 1, target: 7, delta: 0 },
         { image: 0, from: 5, fromsym: null, at: 108, kind: 3, target: 12, delta: 4 }, { image: 0, from: 5, fromsym: null, at: 104, kind: 4, target: 40, delta: 0 },
-        { image: 0, from: 5, fromsym: null, at: 114, kind: 5, target: 300, delta: 0 }],
+        { image: 0, from: 5, fromsym: null, at: 114, kind: 5, target: 300, delta: 0 },
+        { image: 0, from: 5, fromsym: null, at: 200, kind: 11, target: 310, delta: 0 }],
 };
-const at = new Map(insns.map(i => [i.off, i]));
+const at = new Map([...insns, ...stubs].map(i => [i.off, i]));
 const rh = L.refsHtml(refs, { name: id => ({ 7: 'printf<', 44: 'qsort' })[id], gname: id => (id === 12 ? 'counter' : undefined),
-  text: off => (at.has(off) ? L.operandText(at.get(off)) : undefined) });
+  text: off => (at.has(off) ? L.operandText(at.get(off)) : undefined), stub: off => (at.has(off) ? at.get(off).name : undefined) });
+check(/calls left out by c4rlink \(empty functions\) \(1\)[^]*data-fn="5" data-at="200">I_StartFrame<\/a>/.test(rh),
+  'the calls c4rlink left out listed, each a link to where it was');
 check(/called or taken by \(2\)/.test(rh), 'callers, each once');
 check(rh.includes('call at 0x1fe') && rh.includes('call at 0x208') && rh.includes('address at 0x384'), 'each call\'s place');
 check(rh.includes('printf&lt;') && !rh.includes('printf<'), 'names escaped');

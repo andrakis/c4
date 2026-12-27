@@ -290,6 +290,7 @@ async function showRefs() {
     name: id => (S.byId.get(id) || {}).name,
     gname: id => S.gnames.get(id),
     text: off => (at.has(off) ? L.operandText(at.get(off)) : undefined),
+    stub: off => (at.has(off) ? at.get(off).name : undefined),
   }));
 }
 

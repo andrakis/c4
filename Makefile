@@ -4692,6 +4692,12 @@ PHONY += test-ce-db
 test-ce-lisp: c4sp
 	bash tools/ce/test-ce-lisp.sh
 PHONY += test-ce-lisp
+# the calls c4rlink leaves out of an image (its STUB chunk, docs/c4-explorer.md
+# 2.7) through libjs/c4r.js, the host importer, cedb's answers (ce-oracle.mjs)
+# and the page: "call to empty I_StartFrame removed by c4rlink" at the ADJ 0
+test-ce-stub: $(C4RLINK) $(C4M) $(LC64_BIN)
+	bash tools/ce/test-ce-stub.sh
+PHONY += test-ce-stub
 # M1.5: httpd's -A dispatch in 64-bit C4IX on c4pc-host64w: pipe and TCP
 # upstreams (tools/ce/ce1-echo.lisp in c4sp), kept connections, 502, 503,
 # 504, a pipe's child started again, static files still served

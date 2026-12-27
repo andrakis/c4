@@ -987,6 +987,7 @@ struct e2fs *ext2_mount(int dev, int ro);
 int  ext2_umount(struct e2fs *fs);
 int  ext2_sync(struct e2fs *fs);
 int  ext2_commit(struct e2fs *fs);    // the superblock, where its counts changed
+void vfs_keep_big(struct vnode *vn, int max);  // a disk's file up to MAX kept in RAM while there is room (plan-editors-speed)
 int  ext2_mkfs(int dev, int bsize, char *label);
 int  ext2_read(struct e2fs *fs, int ino, char *buf, c4off pos, int len);
 int  ext2_read32(struct e2fs *fs, int ino, char *buf, int pos, int len);   // the same at a place under 2 GB, in ints

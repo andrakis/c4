@@ -1136,6 +1136,27 @@ int vfs_trim_slow() {
     sched_unlock();
 }
 
+// A disk's file bigger than VFS_KEEP is read where it is, at every read
+// (above). A program's file was read whole from the disk at each exec: at
+// 64 bits 26 MB for vim, 13 MB for mc, 1.6 MB for each Busybox command,
+// every one a polled command or more on a Hyper-V disk (plan-editors-speed,
+// item 2). Such a file, up to VFS_PROG_KEEP, is kept in RAM as a small one
+// is, where twice its size can be had now without letting anything else
+// go: the cache's files are dropped as before when memory is wanted
+// (vfs_reclaim, the oldest first), and the file is read from the disk again
+// after that. A file of up to VFS_READ_KEEP read from its start (a script:
+// netrw's 470 KB) the same. Under the VFS's lock.
+enum { VFS_PROG_KEEP = 33554432, VFS_READ_KEEP = 1048576 };
+void vfs_keep_big(struct vnode *vn, int max) {
+    char *p;
+    if (!vn || !vn->lazy || !vn->e2 || vn->size <= VFS_KEEP || vn->size > max) return;
+    if (vn->writers || vn->mmaps || vfs_short()) return;
+    if (!C4OFF_SMALL(vn->e2size) || C4OFF_LO(vn->e2size) != vn->size) return;
+    if (!(p = (char *)malloc(vn->size * 2 + 2))) return;
+    free(p);
+    vfs_fill(vn);
+}
+
 char *vfs_malloc(int n) {
     char *p;
     vfs_trim();
@@ -3838,6 +3859,8 @@ int vfs_read(struct file *f, char *buf, int len) {
     if (vn->lazy && (!(vfs_spans || vn->e2) || (vn->size <= VFS_KEEP && !vfs_short()))) {
         if (!vfs_fill(vn) && !(vfs_spans || vn->e2)) { sched_unlock(); return -1; }
     }
+    // a disk's file of up to 1 MB read from its start: kept while there is room
+    if (vn->lazy && vn->e2 && C4OFF_SMALL(f->pos) && !C4OFF_LO(f->pos)) vfs_keep_big(vn, VFS_READ_KEEP);
     if (vn->lazy) {
         n = vfs_pread(vn, buf, f->pos, len);
         if (n > 0) C4OFF_ADD(f->pos, n);

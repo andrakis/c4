@@ -1543,7 +1543,7 @@ void pc_main(u32 magic, struct mb_info *mb) {
     if (!got && mem_all) {
       extern u32 pc_heap_free_bytes;
       u32 spare = pc_heap_free_bytes > (128u << 20) ? (pc_heap_free_bytes - (128u << 20)) / 4096 : 0;
-      m->dv->swap_slots = spare < 65536 ? spare : 65536;
+      m->dv->swap_slots = spare < 196608 ? spare : 196608;   /* to 768 MB, the largest user window (plan-bigva B1) */
     }
   }
   pc_m = m;

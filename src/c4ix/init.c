@@ -224,6 +224,15 @@ static void init_io(char **av, int argc) {
 
 // Exact match, because the options are words rather than clusters of
 // letters and a prefix match would quietly accept nonsense.
+// a decimal of MB, as --data-max gives it: 0 for anything else or past 64 GB
+static int init_mb(char *p) {
+    int n;
+    n = 0;
+    if (!*p) return 0;
+    while (*p >= '0' && *p <= '9' && n <= 65536) { n = n * 10 + (*p - '0'); ++p; }
+    return *p || n > 65536 ? 0 : n;
+}
+
 static int init_is(char *s, char *opt) {
     while (*s) {
         if (*s != *opt) return 0;
@@ -381,7 +390,7 @@ int init_main(int argc, int argv) {
     char *vav[4];
     char *cmds[4];
     char *home, *root;
-    int i, desktop, notop, devtree, single, nv, shargc, ncmd, k, vrc, hd;
+    int i, desktop, notop, devtree, single, nv, shargc, ncmd, k, vrc, hd, dm;
 
     av = (char **)argv;
     i = 1;
@@ -437,6 +446,9 @@ int init_main(int argc, int argv) {
             // made by its C too on a copy, and the two compared, each load
             // saying so on the console (loader.c reloc_run; test-c4ix-reloc)
             else if (i < argc && init_is(av[i], "--relocheck")) { loader_check = 1; ++i; k = 1; }
+            // --data-max MB: one program's data at most (loader.c loader_memmax;
+            // half the user window by default, 256 MB at least: plan-bigva B1)
+            else if (i + 1 < argc && init_is(av[i], "--data-max")) { if ((dm = init_mb(av[i + 1])) > 0) loader_memmax = dm * 1048576; i = i + 2; k = 1; }
         }
         // -e CMD: the shell runs CMD as if it were typed (the web page's
         // "Wolfenstein 3D on C4IX" boots the console with -e "wolf3d --direct")

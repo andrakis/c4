@@ -436,8 +436,12 @@ and a walk reads them with plain loads.
 
 ## 11. Addresses that are not physical, devices, and swap
 
-**User addresses** (stage 6, 7). User mode's addresses are a window of
-256 MB (UWIN) above memory, and none is physical: from 0x10000000 where
+**User addresses** (stage 6, 7). User mode's addresses are a window
+(UWIN) above memory, and none is physical. It runs from its base to 1 GB,
+256 MB at the least (plan-bigva B1: 768 MB under 256 MB of memory, 512 MB
+under 512 MB; before, always 256 MB), and one program's data may be half
+of it, 256 MB at the least (`--data-max MB` at boot says otherwise). It
+starts at 0x10000000 where
 memory fits below 256 MB, else from the next 256 MB boundary past its end
 (`mmu_wbase`: 512 MB of memory, 0x20000000; 1 GB, 0x40000000), up to
 memory of 1792 MB, the window ending by 0x80000000, since an address is

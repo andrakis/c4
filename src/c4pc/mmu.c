@@ -172,7 +172,11 @@ mmu *mmu_new(machine *m) {
     u32 win = 0x10000000u;
     if (m->size > win) win = (u32)(((uint64_t)m->size + 0x0FFFFFFFu) & ~(uint64_t)0x0FFFFFFFu);
     if (win > 0x70000000u) win = 0x70000000u;
-    mmu_limit = (win + 0x10000000u) >> 12;
+    /* ... and C4IX's window runs to 1 GB where it starts below (src/c4ix/mmu.c
+     * mmu_init, plan-bigva B1): the arrays reach that far at least */
+    u32 end = win + 0x10000000u;
+    if (end < 0x40000000u) end = 0x40000000u;
+    mmu_limit = end >> 12;
   }
   u->rd = xmalloc(LIMIT * 4); u->wr = xmalloc(LIMIT * 4); u->ex = xmalloc(LIMIT * 4);
   for (u32 v = 0; v < LIMIT; v++) u->rd[v] = u->wr[v] = u->ex[v] = -1;

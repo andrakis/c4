@@ -462,6 +462,59 @@ static void rec_surface(struct aconn *k, struct win *w, int *v) {
     if (a->shown == sid) wk_invalidate(a->win, 0, 0, 0, 0);
 }
 
+// ---- a present at once (N3b) ----------------------------------------------------------
+//
+// A window that nothing covers -- no window above it there, no menu, none
+// of the shell's (the Go menu, Alt+Tab, the taskbar), nothing else waiting
+// to be drawn -- has its present drawn now, straight onto the display, and
+// read: the kit's redraw, which walks the scene and every window's damage,
+// is not needed for one rectangle of one window's pixels. Anything else
+// takes the kit's way, as before.
+int app_fast_frames;
+static int fast_ok(struct win *w, struct appw *a, struct alay *L) {
+    struct win *u;
+    int x, y;
+    if (w->min || a->dlen || wk_dirty() || wk_menu_open() || ui_scroll_active() || wk_modal()) return 0;
+    x = wk_client_x(w) + L->px; y = wk_client_y(w) + L->py;
+    if (x < 0 || y < 0 || x + L->pw > wk.sw || y + L->ph > wk.sh) return 0;
+    if (desk_covered(x, y, L->pw, L->ph)) return 0;
+    u = w->above;
+    while (u) {
+        if (u->used && !u->min && u->x < x + L->pw && u->x + u->w > x && u->y < y + L->ph && u->y + u->h > y) return 0;
+        u = u->above;
+    }
+    return 1;
+}
+static void fast_present(struct win *w, struct appw *a, struct asurf *s, struct alay *L, char *r, int n) {
+    int sx, sy, i, x, y, rw, rh;
+    sx = wk_client_x(w) + L->px; sy = wk_client_y(w) + L->py;
+    gui_clip(sx, sy, L->pw, L->ph);
+    if (a->how == WP_SCALED) {
+        if (s->fmt == 32) gui_blit32(sx, sy, s->w, s->h, (char *)s->addr, s->pitch, L->pw, L->ph);
+        else gui_blit8(sx, sy, s->w, s->h, (char *)s->addr, s->pitch, (int *)s->pal, L->pw, L->ph);
+    } else {
+        i = 0;
+        while (i < (n ? n : 1)) {
+            if (n) { x = get32(r + 24 + 16 * i); y = get32(r + 28 + 16 * i); rw = get32(r + 32 + 16 * i); rh = get32(r + 36 + 16 * i); }
+            else { x = 0; y = 0; rw = s->w; rh = s->h; }
+            if (x < 0) { rw = rw + x; x = 0; }
+            if (y < 0) { rh = rh + y; y = 0; }
+            if (x + rw > s->w) rw = s->w - x;
+            if (y + rh > s->h) rh = s->h - y;
+            if (x + rw > L->pw) rw = L->pw - x;
+            if (y + rh > L->ph) rh = L->ph - y;
+            if (rw > 0 && rh > 0) {
+                if (s->fmt == 32) gui_blit32(sx + x, sy + y, rw, rh, (char *)(s->addr + y * s->pitch + x * 4), s->pitch, 0, 0);
+                else gui_blit8(sx + x, sy + y, rw, rh, (char *)(s->addr + y * s->pitch + x), s->pitch, (int *)s->pal, rw, rh);
+            }
+            ++i;
+        }
+    }
+    gui_noclip();
+    gui_show();
+    ++app_fast_frames;
+}
+
 // R: the record, LEN its bytes: win, sid, how, n, then n rectangles
 static void rec_present(struct win *w, char *r, int len) {
     struct appw *a;
@@ -491,6 +544,14 @@ static void rec_present(struct win *w, char *r, int len) {
     a->how = v[2] == WP_SCALED ? WP_SCALED : WP_ASIS;
     n = v[3];
     if (n < 0 || 4 + 4 * n > nv) n = 0;
+    // shown nowhere (minimised, or the desktop aside): read at once
+    if (w->min || desk_aside) { ev[1] = sid; wsend(a, WE_READ, 2); return; }
+    // nothing over it, nothing else to draw: drawn now, past the kit's redraw (N3b)
+    if (!first && fast_ok(w, a, &PL)) {
+        fast_present(w, a, s, &PL, r, n);
+        ev[1] = sid; wsend(a, WE_READ, 2);
+        return;
+    }
     if (first || a->how == WP_SCALED || n == 0) {
         if (first) wk_invalidate(a->win, 0, 0, 0, 0);
         else if (a->how == WP_SCALED) wk_invalidate_covered(a->win, PL.px, PL.py, PL.pw, PL.ph);

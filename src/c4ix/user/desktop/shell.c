@@ -21,6 +21,7 @@ enum { SND_MASTER = 0x4bc, SND_MUTE = 256, C4I_SND = 0x8000 };
 static int running;
 void desk_quit() { running = 0; }
 static int vol_open, vol_drag;
+int desk_aside;                    // the desktop stands aside: a program has the whole display
 static int icon_t, icon_k;
 static int cpu_shown, cpu_n;
 static int frame_waiting;          // a program's framebuffer frame (term.c): no 25 ms wait
@@ -1154,6 +1155,12 @@ static void front() {
 }
 
 static int popup() { return go_depth || vol_open; }
+// something of the shell's over that part of the screen (appwin.c's present at once)
+int desk_covered(int x, int y, int w, int h) {
+    if (desk_aside || saver_active() || go_depth || vol_open || at_on) return 1;
+    if (!wk_fullscreen_top() && y + h > wk.sh - TASK_H) return 1;
+    return 0;
+}
 
 // ---- input the shell takes before the windows, and where there are none ----
 
@@ -1414,9 +1421,11 @@ int main(int argc, char **argv) {
         // here): it has the display again, and the desktop stands aside as below
         if (!aside && resume_id) { k = resume_id; resume_id = 0; at_on = 0; if (udisplay(DISP_RESUME, k)) aside = 1; }
         if (!aside && udisplay(DISP_STATE, 0) == 1 && udisplay(DISP_YIELD, 0)) aside = 1;
+        desk_aside = aside;
         if (aside) {
             if (udisplay(DISP_STATE, 0) == 2) {
                 wk_tick();
+                app_tick();                // (their presents read at once: nothing is shown)
                 uevwait(100, 0, 1);
                 continue;
             }

@@ -5,7 +5,10 @@
 # src/c4ix/examples/appdemo.c twice: built 64-bit, and built 32-bit on the 64-bit
 # kernel (compat32: its libc4ix at /lib32). Each connects, opens its window,
 # hears its size and that its frame was read, and a key, and ends by q; the
-# display's picture holds its surface, pixel for pixel. Only the records
+# display's picture holds its surface, pixel for pixel. Then a second window
+# over it, and a present of a square of the first under the second's edge:
+# the second stays on top (a present is drawn at once only when nothing
+# covers its window, N3b). Only the records
 # cross between the words: they are 4-byte words either way. test-desktop-appwin.mjs
 # is the 32-bit desktop's test, in full. AW_KEEP=1 keeps .c4pc/appwin64.
 set -u
@@ -87,6 +90,29 @@ run() {   # run NAME PROGRAM WHAT
 }
 run p64 /awtest/appdemo64.c4r "a 64-bit program"
 run p32 /awtest/appdemo32.c4r "a 32-bit program, compat32"
+# A second window over the first (n), then a square of the first's, under
+# the second's edge, presented (d): the second must stay on top. appdemo is
+# quiet, so that no Terminal under them draws what it says, which would
+# draw the second over again and hide a present drawn wrongly over it.
+zrun() {   # zrun NAME PROGRAM WHAT
+  local n=$1 p=$2 what=$3
+  {
+    echo "0 mouse"
+    echo "3000 type $p quiet|"
+    for k in 1 2 3; do echo "4000 wait AppDemo"; done
+    echo "5000 key 78 110 0"
+    for k in 1 2; do echo "5100 wait AppDemo Two"; done
+    echo "6000 key 68 100 0"
+    echo "7500 shot $W/$n.png"
+    echo "7600 key 81 113 0"
+    echo "9000 quit"
+  } > $W/$n.ev
+  timeout 900 ./c4pc-host64w -s --mmu -hz 200 -m 256 --gui 800x600 --events $W/$n.ev --texts $W/$n.texts \
+    -d $W/disk $D64/c4ix.c4r --desktop --no-top < /dev/null > $W/$n.out 2> $W/$n.err
+  if r=$(python3 -I src/c4pc/tests/appwincheck.py --under $W/$n.png 2>&1); then ok "($what) $r"; else bad "($what) under another window: $r ($W/$n.png)"; fi
+}
+zrun z64 /awtest/appdemo64.c4r "a 64-bit program"
+zrun z32 /awtest/appdemo32.c4r "a 32-bit program, compat32"
 # AW_KEEP=1: the disk and pictures kept, for a look by hand
 [ $fail = 0 ] && [ -z "${AW_KEEP:-}" ] && rm -rf $W
 exit $fail

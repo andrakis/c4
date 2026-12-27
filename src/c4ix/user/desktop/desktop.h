@@ -141,6 +141,12 @@ int  note_open(char *path);       // the kit's Notepad, as the Text Editor
 
 // ---- appwin.c: app windows, a program's own (include/wkapp.h) ----
 int  app_adopt(int pid, int fin, int fout, int aux_in, int aux_out, int child);   // term.c's op A
+extern int app_fast_frames;       // presents drawn at once, past the kit's redraw (N3b)
+// shell.c: what the shell has over the windows -- the Go menu, the volume,
+// Alt+Tab, a screen saver, the taskbar -- covers that part of the screen, or
+// the desktop stands aside for a program on the whole display (desk_aside)
+int  desk_covered(int x, int y, int w, int h);
+extern int desk_aside;
 void app_tick();                  // each pass (shell.c): the connections' records
 void app_draw(struct win *w, int ox, int oy, int cw, int ch, int focused);
 void app_mouse(struct win *w, int ev, int x, int y, int cw, int ch);

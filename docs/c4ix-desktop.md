@@ -2445,3 +2445,37 @@ result; text). The result is WK_NO (0, Cancel), WK_YES (1, OK) or 2
   - the file box's path for a name typed;
   - a form of two pages. Its window under it hears no click; a check box
     and a radio are changed, and OK brings every value; Esc cancels it.
+
+### A present drawn at once (plan-native-windows N3b)
+
+A present for a window that nothing covers is drawn at once, straight onto
+the display: clipped to the pane, its rectangles blitted, then shown and
+read. The kit's redraw, which walks the scene and every window's damage,
+is not needed for one window's pixels.
+
+- **"Nothing covers"** means all of these hold:
+  - no window above overlaps the pane;
+  - no menu, scroll drag or modal dialog is open;
+  - none of the shell's overlays is up (the Go menu, the volume, Alt+Tab,
+    a screen saver: desk_covered in shell.c);
+  - the pane is clear of the taskbar (unless the window has the whole
+    screen) and inside the screen;
+  - nothing else waits to be drawn, and the window has no drawing list.
+- Anything else, and the first present of a surface, take the kit's way as
+  before.
+- While the desktop stands aside for a program on the whole display, app
+  windows' records are still read (app_tick in the aside loop) and their
+  presents answered at once, shown nowhere.
+- Measured, Doom's demo3 timedemo against the whole display's 242.4 and
+  239.9 fps:
+  - 1 CPU: 233.2 fps, 3.8% slower (4.6% in N3, 5.3% on the canvas);
+  - 2 CPUs: 237.5 fps, 1.0%;
+  - 5.1 display commands a frame (7.2);
+  - the desktop's 23.4k cycles a frame (30.4k). The rest of the window's
+    cost is the desktop's loop and its system calls, and the game's copy
+    of its frame.
+- Test: test-c4ix-appwin.sh opens a second window over appdemo's (both
+  words) and presents a square of the first under the second's edge,
+  appdemo running quiet so that nothing redraws the second after it. The
+  picture keeps the second on top. With the overlap test taken out by hand
+  the check fails: 49 pixels of the square show through.

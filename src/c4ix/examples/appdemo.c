@@ -18,6 +18,8 @@
 // A right click opens a pop-up menu (One, Two). Closing its window asks it
 // first (WM_CLOSE): it says so, and ends.
 //
+// With the argument quiet it says nothing after it has connected.
+//
 //   cc -o /tmp/appdemo.c4r /usr/src/c4ix/examples/appdemo.c
 #include "c4ix_user.h"
 #include "wkapp.h"
@@ -64,6 +66,9 @@ int main(int argc, char **argv) {
     int k, r[4], i, done;
     if (!wkapp_open()) { uprintf("appdemo: no desktop to ask\n"); return 1; }
     uprintf("appdemo: %d connected caps %d\n", ++seq, wkapp_caps());
+    // quiet: say nothing more (its records have pipes of their own): a test's
+    // picture, with no Terminal under it drawing what it says
+    if (argc > 1 && !ustrcmp(argv[1], "quiet")) { i = uopen("/dev/null", 1); if (i >= 0) { udup2(i, 1); uclose(i); } }
     wkapp_events(WM_DEFAULT | WM_WHEEL | WM_FOCUS | WM_CLOSE | WM_DOUBLE);
     win1 = wkapp_window(320, 200, WF_RESIZABLE, "AppDemo");
     wkapp_menu(win1, 0, "File");

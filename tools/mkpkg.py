@@ -141,6 +141,18 @@ def read_block(path):
             entries.append((rel, 'file', val or name))
     return entries, apps
 
+def block_names(path):
+    # a block's "#@name NAME PROG" lines (vfs-games.py): another name in
+    # /usr/games/bin for the game's PROG.c4r (games/doom's tdoom)
+    names = []
+    for n, raw in enumerate(open(path).read().split('\n'), 1):
+        if raw.startswith('#@name '):
+            w = raw[len('#@name '):].split()
+            if len(w) != 2:
+                die(f'{path}:{n}: #@name NAME PROG')
+            names.append((w[0], w[1]))
+    return names
+
 def at(base, rel):
     # where an entry is in C4IX's tree: a whole path (#@in), or in base
     return rel if rel.startswith('/') else base + '/' + rel
@@ -399,12 +411,17 @@ for desc in args.descs:
                 bad = [p for p in pk.files if p.endswith('.c4r')]
                 if bad:
                     die(f'{desc}: {pk.name} is arch all but holds programs {bad}: give it an arch')
-            # its programs' names in /usr/games/bin (vfs-games.py's #@game-names)
+            # its programs' names in /usr/games/bin (vfs-games.py's #@game-names),
+            # and the block's #@name names for them
             if gdir and not is_src:
                 for ipath in list(pk.files) + list(pk.links):
                     d, f = os.path.split(ipath)
                     if d == base and f.endswith('.c4r'):
                         pk.links['/usr/games/bin/' + f[:-4]] = ipath
+                for nm, prog in block_names(os.path.join(repo, 'c4ix.vfs.txt')):
+                    t = base + '/' + prog + '.c4r'
+                    if t in pk.files or t in pk.links:
+                        pk.links['/usr/games/bin/' + nm] = t
             # a link to another of the package's links is to the file that
             # one names: /usr/games/bin/zork1 to frotz.c4r, not to zork1.c4r,
             # which is itself a link made in the same install

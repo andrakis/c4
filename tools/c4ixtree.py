@@ -96,7 +96,9 @@ def tree(disk, modes=None):
                             t.setdefault(p, ('file', src))
             stack.append(name)
             continue
-        il = re.match(r'ilink\((.*)\)$', val)
+        # a second name (an ilink) or a symbolic link (symlink(), the games'
+        # /usr/games/bin names): a link either way
+        il = re.match(r'(?:ilink|symlink)\((.*)\)$', val)
         if il:
             t[path] = ('link', il.group(1))
         elif os.path.isfile(os.path.join(disk, val or name)):

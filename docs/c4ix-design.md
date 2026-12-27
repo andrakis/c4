@@ -1427,7 +1427,7 @@ log was `/log/kernel`. `pin` and `nice` look where the shell does.
 | `/lib` | the shared libraries a program links with `-l` |
 | `/usr` | the repository: `/usr/include` and `/usr/lib` from the minimal root archive; `/usr/src`, `/usr/docs`, `/usr/libjs` lazy files on the libjs disk, or the `src` package (below, "The minimal root archive") |
 | `/usr/games/NAME` | each game, its data, and its settings and saved games (Doom, ROTT and Wolf3D change to it; Tyrian names it, `tyr-c4ix.c`) |
-| `/usr/games/bin` | each game's programs by name, ilinks into those directories, so `doom` runs from anywhere |
+| `/usr/games/bin` | each game's programs by name, symbolic links into those directories (the one program, not a copy; a package's are hard links), so `doom` runs from anywhere; and other names for some of them (`tdoom`, Doom in a terminal) |
 | `/build` | what `b4ke -C /usr` makes, already made: the `build` package, or `--dev` |
 | `/etc` | the desktop's settings, `desktop.cfg`, `ide.cfg` and `notepad.cfg`; `desktop.apps`, the games' lines for Go > Games |
 | `/var/log/kernel` | the console, logged (`console.c`) |

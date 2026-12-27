@@ -122,6 +122,13 @@ boot () {
 p1 () { python3 -c 'import sys,struct; b=open(sys.argv[1],"rb").read(512); print(struct.unpack("<I", b[446+8:446+12])[0])' $B; }
 dfs () { debugfs -R "$1" "$B?offset=$(( $(p1) * 512 ))" 2> /dev/null; }
 has () { dfs "stat $1" | grep -q "^Inode:"; }
+# PATH a link to /usr/games/doom/doom.c4r: a symbolic one to it (the image's, as c4si
+# copies it), or the same inode (a package's hard link), never a copy of its own
+ino () { dfs "stat $1" | sed -n 's/^Inode: *\([0-9]*\).*/\1/p' | head -1; }
+doomlink () {
+  { dfs "stat $1" | grep -q "Type: symlink" && dfs "stat $1" | grep -q "/usr/games/doom/doom.c4r"; } ||
+    { [ -n "$(ino $1)" ] && [ "$(ino $1)" = "$(ino /usr/games/doom/doom.c4r)" ]; }
+}
 # a menu's entries (its grub.cfg), a title a line
 entries () { sed -n 's/^menuentry "\(.*\)" {$/\1/p' "$1"; }
 # versions.txt's titles (or ids: FIELD) of WORD whose stanza has KEY: VALUE
@@ -181,6 +188,9 @@ n=0; for t in setup c4si eject hostcp pkg; do grep -aq "^$t: only root may " $W/
 [ "$(md5sum < $A)" = "$sum0" ] && ok "1: hd0 is as it was, byte for byte" || bad "1: hd0 was written to"
 has /bin/sh && has /usr/games/doom/doom.c4r && has /bin/vi && has /bin/dropbear && ok "1: hd1 has the system, Doom, vi and Dropbear" || bad "1: hd1 lacks one of /bin/sh, Doom, vi, Dropbear"
 has /usr/games/quake || has /usr/src || has /bin/c4exporter && bad "1: hd1 has what was left out (Quake, the sources or c4exporter)" || ok "1: hd1 has not Quake, the sources, c4exporter"
+dfs "stat /usr/games/bin/doom" | grep -q "Type: symlink" && dfs "stat /usr/games/bin/tdoom" | grep -q "Type: symlink" && doomlink /usr/games/bin/doom && doomlink /usr/games/bin/tdoom \
+  && ok "1: /usr/games/bin/doom and tdoom are symbolic links to /usr/games/doom/doom.c4r, as the image has them" \
+  || bad "1: /usr/games/bin/doom, tdoom: $(dfs 'stat /usr/games/bin/doom' | head -2 | tr '\n' ' ') / $(dfs 'stat /usr/games/bin/tdoom' | head -2 | tr '\n' ' ')"
 dfs "cat /boot/grub/grub.cfg" > $W/menu1.cfg
 head -1 $W/menu1.cfg | grep -qxF 'set default="C4IX on c4pc, text (MMU)"' && ok "1: the menu starts the text entry" || bad "1: the menu starts '$(head -1 $W/menu1.cfg)'"
 [ "$(grep -c '^menuentry ' $W/menu1.cfg)" = 2 ] && ok "1: two entries, the versions chosen" || bad "1: $(grep -c '^menuentry ' $W/menu1.cfg) entries"
@@ -276,6 +286,8 @@ dfs "cat /usr/lib/pkg/records/doom-32.files" | grep -qE '^/usr/games/doom/doom.c
   ! dfs "cat /usr/lib/pkg/records/base-32.pkg" | grep -q installed-by && ok "3: the packages' own records now (base-32, doom-32, doom-shareware)" || bad "3: /usr/lib/pkg/records: doom-32, doom-shareware or base-32 is not from the packages"
 [ "$(mode /bin/sh) $(mode /usr/games/doom/doom.c4r)" = "0755 0755" ] && ok "3: the packages' programs are 0755" || bad "3: /bin/sh, doom.c4r are $(mode /bin/sh) $(mode /usr/games/doom/doom.c4r)"
 has /usr/games/quake && bad "3: the upgrade added Quake, left out before" || ok "3: nothing left out before was added"
+doomlink /usr/games/bin/doom && doomlink /usr/games/bin/tdoom && ok "3: /usr/games/bin/doom and tdoom are still links to doom.c4r (not copies)" \
+  || bad "3: /usr/games/bin/doom, tdoom: $(dfs 'stat /usr/games/bin/doom' | head -2 | tr '\n' ' ') / doom.c4r inode $(ino /usr/games/doom/doom.c4r)"
 [ "$(md5sum < $A)" = "$sum0" ] && ok "3: hd0 is as it was" || bad "3: hd0 was written to"
 
 # ---- 4: the 64-bit system over it ----
@@ -362,7 +374,7 @@ head -1 $W/menu6.cfg | grep -qxF 'set default="C4IX on c4pc, text (MMU)"' && gre
 $REC32" ] && ok "6: the menu's entries kept (text, recovery)" || bad "6: the upgraded menu's entries: '$(entries $W/menu6.cfg | tr '\n' '|')'"
 dfs "cat /etc/install.conf" | grep -qx 'mode=upgrade' && ok "6: /etc/install.conf says upgrade" || bad "6: /etc/install.conf"
 grep -aqx "remove=ssh doom" $W/u6.lf && ok "6: setup's answers take SSH and Doom off" || bad "6: setup's remove: '$(grep -a '^remove=' $W/u6.lf | tail -1)'"
-has /usr/games/doom/doom.c4r || has /usr/games/doom/doom1.wad || has /bin/dropbear || has /usr/lib/pkg/records/doom-32.pkg || has /usr/lib/pkg/records/doom-shareware.pkg && bad "6: Doom or Dropbear is on hd1 still" || ok "6: Doom, its data and Dropbear are off hd1"
+has /usr/games/doom/doom.c4r || has /usr/games/doom/doom1.wad || has /usr/games/bin/doom || has /usr/games/bin/tdoom || has /bin/dropbear || has /usr/lib/pkg/records/doom-32.pkg || has /usr/lib/pkg/records/doom-shareware.pkg && bad "6: Doom or Dropbear is on hd1 still" || ok "6: Doom, its data and Dropbear are off hd1"
 has /bin/vi && has /bin/sh && ok "6: what stayed ticked stayed (vi)" || bad "6: /bin/vi or /bin/sh is gone"
 dfs "cat /etc/rc" | grep -q dropbear && bad "6: /etc/rc starts the SSH server that is gone" || ok "6: /etc/rc no longer starts it"
 has /usr/games/quake && bad "6: the upgrade added Quake" || ok "6: nothing added that was not ticked"

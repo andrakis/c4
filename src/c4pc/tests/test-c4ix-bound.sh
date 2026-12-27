@@ -59,7 +59,7 @@ for bits in ${BOUND_BITS:-32 64}; do
   o=$(tr -d '\r' < $W/www$bits.out)
   [ "$(grep -c '^for-anyone' <<< "$o")" = 2 ] && grep -q '403 Forbidden' <<< "$o" && ! grep -q '^for-root' <<< "$o" &&
     ok "$bits bits: httpd started by root serves what anyone may read, and no more" || { bad "$bits bits: httpd"; grep -a "HTTP/1.0\|^for-\|httpd" <<< "$o" | head; }
-  grep -q 'nobody.*httpd' <<< "$o" && ok "$bits bits: ... as nobody" || { bad "$bits bits: httpd's user"; grep -a "httpd" <<< "$o" | head -5; }
+  grep -q 'www.*httpd' <<< "$o" && ok "$bits bits: ... as www" || { bad "$bits bits: httpd's user"; grep -a "httpd" <<< "$o" | head -5; }
   grep -q 'httpd: /var/www is not a directory' <<< "$o" && ok "$bits bits: ... /var/www, where it is given nothing, not /" || bad "$bits bits: httpd with no directory given"
 done
 [ $fail = 0 ] || { echo "  (C4IX's sessions: $W/*.out)"; exit 1; }

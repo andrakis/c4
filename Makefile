@@ -1882,8 +1882,8 @@ test-c4th-os: c4th c4th.c4r $(C4M) c4ix.c4r c4ix-sh.c4r c4ke.c4r c4dos-clock.c4r
 	@echo "test-c4th-os: OK"
 
 # c4fc: the C99 compiler in Forth, and the DSL it is written in.
-# docs/c4fc-design.md. Nothing of the compiler exists yet; what this
-# pins is the vocabulary underneath it -- the Forth-2012 word sets
+# docs/c4fc-design.md. test-c4fc holds the compiler to c4lc, byte for
+# byte; what this pins first is the vocabulary underneath it -- the Forth-2012 word sets
 # c4th's kernel lacks (ext.f), named locals (locals.f), and the
 # compiler substrate (dsl.f): arena, vectors, tagged nodes and
 # generics.
@@ -3007,7 +3007,7 @@ libc-bare-objs: $(LIBC_BARE:%=.libc-bare/libc-%.c4o) .libc-bare/libc-opcodes.c4o
 PHONY += libc-bare-objs
 
 # grin (src/grin, docs/grin-plan.md): C4DOS's graphical shell, a C4DOS
-# program built by c4lc at 32 bits and linked whole with the bare libc
+# program built by c4lc at 32 bits (and at 64, below) and linked whole with the bare libc
 # above, as the games are, and the window kit (src/winkit) that the C4IX
 # desktop shares. The kit's modules are compiled without -fno-builtin, as
 # the desktop's are; grin's own with it, so that its files go through
@@ -3067,8 +3067,9 @@ PHONY += test-grin
 
 # C4DOS's network (plan-c4dos-net.md): NET.SYS, the driver CONFIG.SYS's
 # DEVICE=NET.SYS loads (C4DOS 1.1, API v9), and the programs that use it,
-# each a C4DOS program linked with the bare libc. 32 bits for now (the
-# page, c4pc's C4DOS guest); the bare libc is 32-bit only so far.
+# each a C4DOS program linked with the bare libc. These are the 32-bit
+# builds (the page, c4pc's 32-bit C4DOS guest); the 64-bit ones are below,
+# with grin's.
 DOSNET      := netsys ifconfig ipconfig ping nslookup dhcp nc netstat fetch ftp ftpd update
 DOSNET_CC   := $(call lc32,-c 400000) -O $(IMG_G) -c -fno-builtin -I src/c4ix/libc/include -I src/c4dos/net
 .dosnet/%.c4o: src/c4dos/net/%.c $(wildcard src/c4dos/net/*.h) $(wildcard src/c4ix/libc/include/*.h) $(C4LC_LISP) .img_g | $(LC32_BIN)
@@ -3785,10 +3786,13 @@ c4mp-deadlock.c4r: $(LC64_BIN) $(C4LC_LISP) $(C4MP_SRC)/guest/deadlock.c
 test-c4mp: c4m c4mp c4mp.c4r c4mp-smp0.c4r c4mp-smp1.c4r c4mp-deadlock.c4r $(TESTS_C4R)
 	bash $(C4MP_SRC)/test-c4mp.sh
 
-# c4pc (docs/c4pc.md): libjs's engine in C, for a PC with nothing under
-# it. One source, two front ends: c4pc-host runs on Linux with cli.js's
-# flags, so that it can be held against libjs; c4pc.elf is a multiboot
-# kernel for QEMU, Bochs, GRUB, or the DOS loader (C4PC.COM, for DOSBox).
+# c4pc (docs/c4pc.md, src/c4pc/README.md): libjs's engine in C, for a PC
+# with nothing under it. One source, several front ends: c4pc-host (and
+# c4pc-host64w, c4pc-host-pi) runs on Linux with cli.js's flags, so that it
+# can be held against libjs; c4pc.elf is a multiboot kernel for QEMU, Bochs,
+# GRUB, or the DOS loader (C4PC.COM, for DOSBox); c4pc64.elf is that machine
+# built for x86-64, and c4pcw64.elf the 64-bit machine (both words, in its
+# hypervisor).
 C4PC_SRC  := src/c4pc
 C4PC_MODS := engine engops dbg mmu smp par accel cxcrypt cxpub dev cdrom gui font heap fmt fpu drive util inflate snd opl net nat dhcp \
 	games/blood games/doom games/duke3d games/quake games/rott games/sbk games/sw games/tyrian games/wolf3d

@@ -40,6 +40,10 @@ const fail = e => status(e.message || String(e), true);
 
 // ---------------------------------------------------------------- builds and images
 
+// the image picker in the bar (ce-lib.js imagePicker): a tree of the build's folders
+const picker = L.imagePicker({ root: $('imgpick'), doc: document, button: $('images'), panel: $('imgpanel'), q: $('imgq'), tree: $('imgtree'), count: $('imgcount') },
+  id => loadImage(id).then(() => go({ f: firstFunc().id })).catch(fail));
+
 async function loadBuilds(want) {
   const a = await api('builds');
   S.builds = a.builds;
@@ -47,7 +51,7 @@ async function loadBuilds(want) {
   const newest = S.builds[S.builds.length - 1].id;
   S.build = S.builds.some(b => b.id === want) ? want : newest;
   $('builds').innerHTML = S.builds.map(b =>
-    `<option value="${b.id}"${b.id === S.build ? ' selected' : ''}>${b.id}: ${L.esc((b.rev || '').slice(0, 10))} ${L.esc(b.bits || '')}-bit</option>`).join('');
+    `<option value="${b.id}"${b.id === S.build ? ' selected' : ''}>${b.id}: ${b.label ? L.esc(b.label) + ', ' : ''}${L.esc((b.rev || '').slice(0, 10))} ${L.esc(b.bits || '')}-bit${b.games === 'yes' ? ', games' : ''}</option>`).join('');
   return true;
 }
 async function loadImages() {
@@ -57,14 +61,14 @@ async function loadImages() {
     S.images.push(...a.items);
     if (S.images.length >= a.total || !a.items.length) break;
   }
-  $('images').innerHTML = S.images.map(im => `<option value="${im.id}">${L.esc(im.path)}</option>`).join('');
+  picker.set(S.images);
 }
 async function loadImage(id) {
   if (S.image && S.image.id === id) return;
   const im = S.images.find(x => x.id === id);
   if (!im) throw new Error(`no image ${id} in build ${S.build}`);
   S.image = im;
-  $('images').value = String(id);
+  picker.select(id);
   S.funcs = []; S.byId = new Map(); S.byName = new Map();
   for (let start = 0; ; start += PAGE) {
     const a = await api('funcs', B({ image: id, start, count: PAGE }));
@@ -400,7 +404,6 @@ $('builds').addEventListener('change', async e => {
     go({ f: firstFunc().id });
   } catch (err) { fail(err); }
 });
-$('images').addEventListener('change', e => loadImage(+e.target.value).then(() => go({ f: firstFunc().id })).catch(fail));
 $('goto').addEventListener('keydown', e => { if (e.key === 'Enter') gotoText(e.target.value).catch(fail); });
 $('filter').addEventListener('input', () => { if (S.listTab !== 'search') renderList(); });
 $('filter').addEventListener('keydown', e => { if (e.key === 'Enter' && S.listTab === 'search') search().catch(fail); });

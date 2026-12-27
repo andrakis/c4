@@ -5217,6 +5217,13 @@ test-vmbus: $(C4PC_TESTS)/test-vmbus.c $(HV_GUEST_SRC) $(C4PC_SRC)/pc/hyperv.h $
 	gcc -O2 -Wall -Wextra -Wno-unused-parameter -D HV_PLAYED -I $(C4PC_SRC) $(C4PC_TESTS)/test-vmbus.c $(HV_GUEST_SRC) -o .c4pc/test-vmbus
 	.c4pc/test-vmbus
 PHONY += test-vmbus
+# a machine's console as a log to read (src/c4ix/include/logclean.h: Machines'
+# Log tab and hvweb's /api/log): control codes, a program's own screen, UTF-8; gcc only
+test-logclean: $(C4PC_TESTS)/test-logclean.c $(SRCS)/c4ix/include/logclean.h
+	mkdir -p .c4pc
+	gcc -O2 -Wall -Wextra -Wno-unused-function -I $(SRCS)/c4ix/include $(C4PC_TESTS)/test-logclean.c -o .c4pc/test-logclean
+	.c4pc/test-logclean
+PHONY += test-logclean
 # multiboot2's information read as v1's (plan-hvweb W10.1, pc/mb2.h): a
 # made-up block of GRUB's tags, on Linux (test-mb2.c). Seconds
 test-mb2: $(C4PC_TESTS)/test-mb2.c $(C4PC_SRC)/pc/mb2.h

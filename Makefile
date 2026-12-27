@@ -4931,6 +4931,12 @@ PHONY += test-desktop-adopt
 test-c4ix-shebang: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_TESTS)/test-c4ix-shebang.sh
 PHONY += test-c4ix-shebang
+# a program past the old 32 MB image limit (test-c4ix-bigimage.sh, which
+# test-c4pc runs too; loader.c C4R_BUF_MAX): bigimage.c's 40 MB image, built
+# at 32 and 64 bits, runs from a disk
+test-c4ix-bigimage: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar $(LC32_BIN) $(LC64_BIN) c4rlink32 $(C4RLINK)
+	bash $(C4PC_TESTS)/test-c4ix-bigimage.sh
+PHONY += test-c4ix-bigimage
 # sh's exec (test-c4ix-shexec.sh, which test-c4pc runs too): redirections the
 # shell's own, CMD in its place; pcre2's ./configure run by sh to the end;
 # 32 and 64 bits (configure at 32)

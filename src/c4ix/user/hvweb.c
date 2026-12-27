@@ -787,10 +787,10 @@ static void root_line(int sp, char *l) {
     }
     // W ID NAME KEY VALUE: a vm.cfg setting
     if (l[0] == 'W' && l[1] == ' ') {
-        char nm[40], ky[16], vl[16];
+        char nm[40], ky[16], vl[128];
         a = (int)strtol(l + 2, &p, 10);
         nm[0] = ky[0] = vl[0] = 0;
-        sscanf(p, " %39s %15s %15s", nm, ky, vl);
+        sscanf(p, " %39s %15s %127s", nm, ky, vl);
         cfg_write(sp, a, nm, ky, vl);
         return;
     }
@@ -1564,7 +1564,7 @@ static void api_vm(int k, char *body) {
 }
 // POST /api/set, {"name":"web","key":"mb","value":"128"}: W to the root half
 static void api_set(int k, char *body) {
-    char nm[40], ky[16], vl[16], l[120];
+    char nm[40], ky[16], vl[128], l[220];     // vl: a disk image's path too (New disk image)
     if (!json_get(body, "name", nm, sizeof nm) || !json_get(body, "key", ky, sizeof ky) || !json_get(body, "value", vl, sizeof vl) ||
         strchr(nm, ' ') || strchr(ky, ' ') || strchr(vl, ' ') || !nm[0] || !ky[0] || !vl[0]) {
         answer_json(k, "400 Bad Request", "{\"error\":\"{\\\"name\\\":..., \\\"key\\\":..., \\\"value\\\":...}\"}\n"); return;

@@ -2,7 +2,30 @@
 // machines (vm's verbs through /api/vm, vm.cfg through /api/set), networks
 // and forwards, logs, and the PC's own numbers (/api/host)
 'use strict';
-(function () {
+// New disk image (a machine's detail): /vm/NAME/diskN.img, the first N that
+// vm mkdisk takes (it will not write over a file that is there: disk0.img is
+// vm create's), MB of it, sparse or whole; then its vm.cfg's disk line, from
+// the machine's next start. VM(args) and SET(key, value) answer promises of
+// {status, output}, as /api/vm and /api/set do. A promise of the path, or a
+// rejection with what went wrong (src/c4pc/tests/test-hvweb-newdisk.js)
+var HVNEWDISK = function (name, mb, sparse, vm, set) {
+  function one(n) {
+    var path = '/vm/' + name + '/disk' + n + '.img';
+    return vm(['mkdisk', path, String(mb)].concat(sparse ? ['--sparse'] : [])).then(function (r) {
+      if (r.status && /is there already/.test(r.output || '') && n < 9) return one(n + 1);
+      if (r.status) throw new Error((r.output || 'vm mkdisk: no').trim());
+      return set('disk', path).then(function (s) {
+        if (s.status) throw new Error(path + ' made, but vm.cfg not set: ' + (s.output || '').trim());
+        return path;
+      });
+    });
+  }
+  if (!/^[0-9]+$/.test(String(mb)) || +mb < 1) return Promise.reject(new Error('a size in MB, 1 or more'));
+  return one(1);
+};
+if (typeof module !== 'undefined') module.exports = { newDisk: HVNEWDISK };
+// the page (not under node, where the function above is tested alone)
+typeof document === 'undefined' || (function () {
   var $ = function (s) { return document.querySelector(s); };
   var sel = null, machines = [];
   function vm(args) {
@@ -70,6 +93,16 @@
     });
     if (f.net.value) p = p.then(function () { return vm(['net', sel, f.net.value]).then(function (r) { done.push((r.output || '').trim()); }); });
     p.then(function () { say(done.join('; ')); });
+  };
+  $('#dform').onsubmit = function (e) {
+    e.preventDefault();
+    var f = e.target, name = sel;
+    say('a new disk image for ' + name + ' ...');
+    HVNEWDISK(name, f.mb.value, f.sparse.checked, vm, function (k, v) {
+      return fetch('/api/set', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: name, key: k, value: v }) })
+        .then(function (r) { return r.json(); });
+    }).then(function (p) { say(name + ': ' + p + ' made (' + f.mb.value + ' MB' + (f.sparse.checked ? ', sparse' : '') + '), its hard disk from its next start'); refresh(); },
+            function (err) { say(name + ': ' + err.message); });
   };
   $('#cform').onsubmit = function (e) {
     e.preventDefault();

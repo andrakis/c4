@@ -62,8 +62,12 @@
 //   vm network set NAME [A.B.C.D/N] [outside|hostonly]
 //   vm network del NAME                (no machine on it; nat and lan stay)
 //                                      kept in /vm/networks.cfg
-//   vm mkdisk FILE MB                  a disk image of MB, all of its blocks
-//                                      written (a guest's disk must have them)
+//   vm mkdisk FILE MB [--sparse]       a disk image of MB, all of its blocks
+//                                      written; --sparse: none written, VM 0's
+//                                      disk giving it what its machine writes,
+//                                      where the hypervisor holds a sparse
+//                                      disk's writes (else made whole, said).
+//                                      Not over a file that is there already
 //   vm create NAME MB [DISK_MB] [SYSTEM|ISO] [cpus=N] [swap=MB] [net=NET] [bits=32|64] [autostart] [--full]
 //                                      /vm/NAME: a disk image of DISK_MB (none
 //                                      for 0), sparse unless --full; not said,
@@ -762,6 +766,19 @@ static int free_mb(char *path) {
     if (ksys(SYS_STATFS, (int)dir, (int)st, 0) < 0 || (bs = st[0]) < 1024 || bs > 1048576) return 0 - 1;
     own = file_sectors(path);
     return st[2] / (1048576 / bs) + (own > 0 ? own / 2048 : 0);
+}
+static int mkdisk(char *path, int mb);
+// vm mkdisk FILE MB [--sparse] (Machines' and hvweb's New disk image): never
+// over an image that is there (a machine's disk, its files gone with it)
+static int mkdisk_cmd(char *path, int mb, int sparse) {
+    int k;
+    if (file_size(path) >= 0) { ufprintf(STDERR, "vm: %s is there already: vm mkdisk does not write over a file (rm it first, or another name)\n", path); return 1; }
+    if (sparse && !sparse_ok()) { uprintf("vm: this hypervisor does not hold a sparse disk's writes: %s made whole\n", path); sparse = 0; }
+    if (sparse) {
+        if ((k = mksparse(path, mb)) != 2) return k;
+        uprintf("vm: no sparse file on this kernel: %s made whole\n", path);
+    }
+    return mkdisk(path, mb);
 }
 static int mkdisk(char *path, int mb) {
     int k;
@@ -1968,7 +1985,7 @@ static int usage_to(int fd) {
     ufprintf(fd, "          forward [tcp|udp PORT ID:PORT2] | forward -d tcp|udp PORT |\n");
     ufprintf(fd, "          net [ID nat|none|NETWORK | ID lan [A.B.C.D/N[,GW[,DNS]]]] |\n");
     ufprintf(fd, "          network [add NAME A.B.C.D/N [outside|hostonly] | set NAME [A.B.C.D/N] [outside|hostonly] | del NAME] |\n");
-    ufprintf(fd, "          mkdisk FILE MB | create NAME MB [DISK_MB] [c4ix|c4ix-text|c4ke|c4dos|ISO] [cpus=N] [swap=MB] [net=NET] [bits=32|64] [autostart] [--full] |\n");
+    ufprintf(fd, "          mkdisk FILE MB [--sparse] | create NAME MB [DISK_MB] [c4ix|c4ix-text|c4ke|c4dos|ISO] [cpus=N] [swap=MB] [net=NET] [bits=32|64] [autostart] [--full] |\n");
     ufprintf(fd, "          images | mkswap NAME MB | up NAME | helper NAME | autostart | log [NAME] |\n");
     ufprintf(fd, "          ssh NAME on [-s] | ssh NAME off | ssh NAME key | ssh NAME add | ssh NAME]\n");
     return 2;
@@ -2574,7 +2591,7 @@ int main(int argc, char **argv) {
     int ilen, tlen, id, k, n, sectors, *t;
     if (!uroot("vm", "run the hypervisor's machines")) return 1;
     if (__c4_info() & C4I_MMU) uioperm(UIOPERM_DEV);
-    if (argc > 1 && !ustrcmp(argv[1], "mkdisk")) return argc == 4 ? mkdisk(argv[2], uatoi(argv[3])) : usage();
+    if (argc > 1 && !ustrcmp(argv[1], "mkdisk")) return argc == 4 || (argc == 5 && !ustrcmp(argv[4], "--sparse")) ? mkdisk_cmd(argv[2], uatoi(argv[3]), argc == 5) : usage();
     if (argc == 2 && !ustrcmp(argv[1], "pcdisk")) return pcdisk();
     if (argc == 5 && !ustrcmp(argv[1], "sparse")) return sparse_helper(uatoi(argv[2]), argv[3], argv[4]);
     // vmd: vm autostart, at the control machine's boot (GRUB's hypervisor entry: -e vmd)

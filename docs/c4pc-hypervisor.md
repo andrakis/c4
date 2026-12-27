@@ -215,7 +215,17 @@ are the plan.
   mb N, mmu yes|no (yes if it does not say), disk FILE, cdrom FILE|pc,
   args ... (none: the text console), autostart yes|no, system NAME.
   `vmd` (vm under another name) starts every machine whose vm.cfg says
-  autostart.
+  autostart, in the order its `order N` lines say (1 first; `vm order NAME
+  N`, `-` for none), those with none after them, each lot by name. The
+  order they start in is the order of their slots, so of their ids and
+  their addresses inside (10.4.0.ID+1); before 2026-12-27 it was /vm's
+  directory order, which ext2 does not keep alphabetical, so a new
+  machine with autostart could move the others (Cyron's dos, made later,
+  took vm1 from web). A `forward tcp|udp PORT PORT2` line (`vm forward
+  tcp PORT NAME:PORT2 --keep` writes it) is put back by `vm up` each time
+  the machine starts, to the address it has then: a forward goes to an
+  address, which an id that moved would leave pointing at another
+  machine, or none. `vm forward -d` takes the kept line away too.
 - **The 64-bit hypervisor (2026-12-20)**: GRUB's "64-bit hypervisor, NAT"
   and (since 2026-12-22) "64-bit hypervisor, bridged" entries boot c4pcw64.elf `--hv` with the 64-bit kernel and
   disk (`c4ix64.c4r`, `disk64.tar`). VM 0 is then the 64-bit C4IX, with

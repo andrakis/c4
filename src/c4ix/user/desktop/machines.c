@@ -1433,6 +1433,14 @@ static int disk_use(char *image, char *out) {
     }
     return 0;
 }
+// "Start at boot" as the vm.cfg read into CFG says: yes or no, and its
+// order among those that start (vm order: 1 first)
+static void start_text(char *out) {
+    char o[8];
+    line_get(cfg, "autostart", out, 8);
+    ui_cpy(out, same(out, "yes") ? "yes" : "no");
+    if (line_get(cfg, "order", o, 8) && o[0] && same(out, "yes")) { ui_cat(out, ", order "); ui_cat(out, o); }
+}
 static void field(int x, int y, char *label, char *value) {
     d_text(x, y, C_DARK, F_SANS, label);
     d_text(x + 104, y, C_DARK, F_BOLD, value);
@@ -1682,7 +1690,7 @@ static void draw_status(struct machines *t, int x, int y, int w, int h) {
         line_get(cfg, "system", buf, 30); field(cx, y + 20, "System", buf[0] ? buf : "-");
         line_get(cfg, "disk", buf, 60); field(cx, y + 40, "Hard disk", buf[0] ? ui_base(buf) : "none");
         line_get(cfg, "cdrom", buf, 60); field(cx, y + 60, "CD/DVD", !buf[0] ? "none" : same(buf, "pc") ? "the PC's drive" : ui_base(buf));
-        line_get(cfg, "autostart", buf, 8); field(cx, y + 80, "Start at boot", same(buf, "yes") ? "yes" : "no");
+        start_text(buf); field(cx, y + 80, "Start at boot", buf);
         // what its image takes of VM 0's disk (a sparse one: what its guest has written), now and then
         if (t->dk != k || ++t->dn >= 10) {
             t->dk = k; t->dn = 0; t->duse[0] = 0;
@@ -2456,7 +2464,7 @@ static void draw_vmw_details(struct machines *t, int k, int x, int y, int w) {
     ui_cpy(buf, "/vm/"); ui_cat(buf, mname(t, k)); ui_cat(buf, "/vm.cfg"); field(x + 10, y + 40, "Configuration", t->cfg[k] ? buf : "none (vm new made it)");
     if (t->cfg[k] && cfg_read(mname(t, k)) >= 0) {
         line_get(cfg, "system", buf, 30); field(x + 10, y + 60, "System", buf[0] ? buf : "-");
-        line_get(cfg, "autostart", buf, 8); field(x + 10, y + 80, "Start at boot", same(buf, "yes") ? "yes" : "no");
+        start_text(buf); field(x + 10, y + 80, "Start at boot", buf);
         line_get(cfg, "boot", buf, 60); field(x + 10, y + 100, "Boots from", same(buf, "-") ? "its disk" : "its system's archive");
     }
 }

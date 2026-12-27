@@ -5149,6 +5149,12 @@ PHONY += test-c4pc-place
 test-c4pc-mixed: c4pcw64.elf c4pc.iso .c4pc/disk64.tar
 	bash $(C4PC_TESTS)/test-c4pc-mixed.sh
 PHONY += test-c4pc-mixed
+# 32-bit programs on the 64-bit C4IX in QEMU/KVM (plan-compat32): pkg installs the
+# ix32 doom and netsurf with lib32; Doom in a window and on the full display, with
+# its sound; NetSurf's window (src/c4pc/tests/test-c4pc-compat.sh)
+test-c4pc-compat: c4pcw64.elf .c4pc/disk64.tar c4ix-pkgs
+	bash $(C4PC_TESTS)/test-c4pc-compat.sh < /dev/null
+PHONY += test-c4pc-compat
 # C4IX's clock calibration in QEMU/KVM: the boot's rate against a program's run (plan-fastdisk Q5)
 test-c4pc-clock: c4pc.elf c4pc.iso c4pc-host c4sc-host32 c4rlink32
 	bash $(C4PC_TESTS)/test-c4pc-clock.sh

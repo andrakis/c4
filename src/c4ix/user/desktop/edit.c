@@ -105,7 +105,9 @@ int ide_face = F_MONO;
 enum { TABH = 24 };
 // the file pane: its width, its header, a row; a node's flags; how many
 // entries of one folder it lists
-enum { FW = 180, SPW = 5, FMIN = 100, FHDR = 20, FROW = 16, F_DIR = 1, F_OPEN = 2, F_KIDS = 400, FNAME = 64 };
+enum { FW = 180, SPW = 5, FMIN = 100, FHDR = 20, FROW = 16, F_DIR = 1, F_OPEN = 2, F_KIDS = 400 };
+// a file's path, C4IX's PATH_MAX: the file edited, the build's folder
+enum { EPATH = C4IX_PATH_MAX };
 // the languages it colours, and what each character is (desktop.h, hl.c):
 // the scheme's colour for it is ec[that] (below)
 enum { M_NORMAL = 0, M_INSERT = 1, M_VISUAL = 2, M_VLINE = 3, M_CMD = 4 };
@@ -133,7 +135,7 @@ static int ide_fw = FW;                // the file pane's width (its splitter), 
 static int *ec;                       // the scheme in use: ec[HC_KW] and the rest
 
 struct edit {
-    char path[128];
+    char path[EPATH];
     char **ln; int *len; int *cap; int nl, maxl;   // the text
     int cy, cx, want, top, left;                   // the cursor, its column to keep, the view
     int mode, vim, nu, modified;
@@ -153,7 +155,7 @@ struct edit {
     char bpart[256]; int bpartn;
     char bctx[128];                                // the source file the last command named
     char **epath; int *eline; int *elog; int en, ecur;
-    char bdir[128]; char runcmd[160];
+    char bdir[EPATH]; char runcmd[EPATH];
     int rows, cols, gw;                            // the view's size, as last drawn
     char **fpath; int *fdepth; int *fflag;         // the file pane: a node's path, depth, F_ flags
     int fn, fcap, ftop, fshown, ffollow;
@@ -167,7 +169,7 @@ struct edit {
     int tsel, tlast;                               // Traditional: a selection from (vy, vx); the last key typed text
     int drag;                                      // the mouse is selecting
     char ask[WK_PATH];                             // a file box's path, in and out
-    char pend[128];                                // a binary file waiting to be opened, once asked
+    char pend[EPATH];                              // a binary file waiting to be opened, once asked
     int *xp; int xshown, xtab, xobj;               // the Code tab (explore.c): open, in front; a compiled file, shown alone
     int fw, fwx, fdrag;                            // the file pane's width: chosen, as drawn; its splitter dragged
     int vis;                                       // the scroll bar's lines at once: the text's less the last top line
@@ -491,7 +493,7 @@ static int e_load(struct edit *e, char *path) {
     e_settext(e, b, n);
     free(b);
     if (e->xobj) { e->xobj = 0; e->xshown = 0; e->xtab = 0; }   // text again, after a compiled file
-    ui_ncpy(e->path, path, 128);
+    ui_ncpy(e->path, path, EPATH);
     e->cy = 0; e->cx = 0; e->want = 0; e->top = 0; e->left = 0;
     e->modified = 0;
     while (e->un > 0) { --e->un; free(e->utext[e->un]); }
@@ -511,10 +513,11 @@ static int e_save(struct edit *e, char *path) {
     uclose(fd);
     free(t);
     if (r != n) { e_say(e, "Write failed"); return 0; }
-    if (path != e->path) ui_ncpy(e->path, path, 128);
+    if (path != e->path) ui_ncpy(e->path, path, EPATH);
     e->modified = 0;
+    // the status line holds 119 characters: a long path, its start
     ui_cpy(e->msg, "\"");
-    ui_cat(e->msg, path);
+    ui_ncat(e->msg, path, 80);
     ui_cat(e->msg, "\" written, ");
     ui_num(e->msg + ui_len(e->msg), e->nl);
     ui_cat(e->msg, " lines");
@@ -557,13 +560,13 @@ static int e_isobj(char *p) {
 // ... into the Code tab alone, as it is: the text is put away
 static int e_open_obj(struct win *w, char *path) {
     struct edit *e;
-    char dir[128];
+    char dir[EPATH];
     e = E(w);
     if (!e->xp) e->xp = xp_new();
     e_settext(e, "", 0);
     while (e->un > 0) { --e->un; free(e->utext[e->un]); }
     e_redo_clear(e);
-    ui_ncpy(e->path, path, 128);
+    ui_ncpy(e->path, path, EPATH);
     e->cy = 0; e->cx = 0; e->want = 0; e->top = 0; e->left = 0; e->modified = 0; e->tsel = 0;
     e->xobj = 1; e->xshown = 1; e->xtab = 1;
     e_dirname(path, dir);
@@ -580,7 +583,7 @@ static int e_open(struct win *w, char *path, int force) {
     e = E(w);
     if (!force && e_isobj(path)) return e_open_obj(w, path);
     if (!force && e_binary(path)) {
-        ui_ncpy(e->pend, path, 128);
+        ui_ncpy(e->pend, path, EPATH);
         ui_cpy(sb, "'");
         ui_ncat(sb, ui_base(path), 200);
         ui_cat(sb, "' does not look like text: it is a binary file, which the IDE cannot show, and would spoil if it saved it. Open it anyway?");
@@ -757,7 +760,7 @@ static void e_add_error(struct edit *e, char *file, int fn, int line, int loglin
     if (e->en >= ERR_MAX || fn <= 0 || fn > 120 || line <= 0) return;
     memcpy(name, file, fn);
     name[fn] = 0;
-    e->epath[e->en] = (char *)ualloc(128);
+    e->epath[e->en] = (char *)ualloc(EPATH + 128);   // the build's folder, and a name from its output
     e_resolve(e, name, e->epath[e->en]);
     e->eline[e->en] = line;
     e->elog[e->en] = logline;
@@ -881,7 +884,7 @@ static int e_names(char *p, char *base) {
 // src/tests/mandel.c, so a lone .c file is better built alone (e_make).
 // 0: there is none.
 static int e_find_build(char *dir, char *path, char *out) {
-    char p[160], near[128], *base;
+    char p[EPATH + 16], near[EPATH], *base;
     int k, found;
     base = path + ui_len(path);
     while (base > path && base[0 - 1] != '/') --base;
@@ -907,7 +910,7 @@ static int e_find_build(char *dir, char *path, char *out) {
 
 // A BUILD.B4K may say what to run: "SET RUN command".
 static void e_find_run(struct edit *e, char *dir) {
-    char p[160];
+    char p[EPATH + 16];
     char *t;
     int fd, n, i, k;
     e->runcmd[0] = 0;
@@ -937,8 +940,8 @@ static void e_find_run(struct edit *e, char *dir) {
 
 static void e_make(struct win *w) {
     struct edit *e;
-    char dir[128];
-    char name[64];
+    char dir[EPATH];
+    char name[UNAME_BUF];
     char **argv;
     int pin[2], pout[2], s0, s1, s2, k, j, fd, n;
     char *bf;
@@ -965,7 +968,7 @@ static void e_make(struct win *w) {
         while (j > 0 && e->path[j - 1] != '/') --j;
         memcpy(name, e->path + j, k - j - 2);
         name[k - j - 2] = 0;
-        bf = (char *)ualloc(1024);
+        bf = (char *)ualloc(4 * EPATH + 256);   // the path twice, its folder and the name twice
         ui_cpy(bf, "B4KE2\nDEPS /tmp/"); ui_cat(bf, name); ui_cat(bf, ".c4r : "); ui_cat(bf, e->path);
         ui_cat(bf, "\nRUN cc -O -l c4ix -I "); ui_cat(bf, dir); ui_cat(bf, " -o /tmp/"); ui_cat(bf, name);
         ui_cat(bf, ".c4r "); ui_cat(bf, e->path); ui_cat(bf, "\n");
@@ -1020,7 +1023,7 @@ static void e_goto_error(struct win *w, int i);
 
 // The Code tab's compile, of the saved file, when the tab is open
 static void x_compile(struct edit *e) {
-    char dir[128];
+    char dir[EPATH];
     if (!e->xshown || !e->xp || !e->path[0] || e->xobj) return;
     e_dirname(e->path, dir);
     xp_compile(e->xp, e->path, dir);
@@ -1043,7 +1046,7 @@ static void x_close(struct edit *e) { e->xshown = 0; e->xtab = 0; }
 static void x_goto(struct win *w) {
     struct edit *e, *o;
     struct win *ow;
-    char p[128];
+    char p[EPATH];
     int line, i;
     e = E(w);
     line = xp_goto(e->xp, p);
@@ -1485,7 +1488,7 @@ static void e_ex(struct win *w, char *c) {
     if (c[0] == 'e' && (c[1] == ' ' || (c[1] == '!' && c[2] == ' '))) {
         if (c[1] != '!' && e->modified) { e_say(e, "No write since last change (add ! to override)"); return; }
         c = c + (c[1] == '!' ? 3 : 2);
-        if (!e_open(w, c, 0)) { e_settext(e, "", 0); ui_ncpy(e->path, c, 128); e->modified = 0; e->cy = 0; e->cx = 0; e_say(e, "New file"); }
+        if (!e_open(w, c, 0)) { e_settext(e, "", 0); ui_ncpy(e->path, c, EPATH); e->modified = 0; e->cy = 0; e->cx = 0; e_say(e, "New file"); }
         e_retitle(w);
         return;
     }
@@ -2128,10 +2131,11 @@ static void f_del(struct edit *e, int at) {
     --e->fn;
 }
 
-static void f_join(char *out, char *dir, char *nm) {
-    ui_cpy(out, dir);
-    if (!(dir[0] == '/' && dir[1] == 0)) ui_cat(out, "/");
-    ui_cat(out, nm);
+// DIR and NM joined into OUT (EPATH bytes): 0 if that is too long a path
+static int f_join(char *out, char *dir, char *nm) {
+    if (!ui_ncpy(out, dir, EPATH)) return 0;
+    if (!(dir[0] == '/' && dir[1] == 0) && !ui_ncat(out, "/", EPATH)) return 0;
+    return ui_ncat(out, nm, EPATH);
 }
 static int f_before(char *a, char *b) {
     while (*a && *a == *b) { ++a; ++b; }
@@ -2139,27 +2143,33 @@ static int f_before(char *a, char *b) {
 }
 
 // Folder I's contents below it -- I -1 is the root, whose contents are
-// the top of the tree -- folders first, each lot by name.
+// the top of the tree -- folders first, each lot by name. Each name is
+// read into a string of its own size, as a name may be 255 bytes; one
+// too long to be joined to the folder's path is left out.
+static char f_nm[UNAME_BUF], f_buf[EPATH];
 static void f_open_dir(struct edit *e, int i) {
-    char *dir, *names, nm[FNAME];
+    char *dir, **names, *t;
     int *dirs, depth, n, k, j, r;
     dir = i < 0 ? "/" : e->fpath[i];
     depth = i < 0 ? 0 : e->fdepth[i] + 1;
-    names = (char *)ualloc(F_KIDS * FNAME);
+    names = (char **)ualloc(F_KIDS * sizeof(int));
     dirs = (int *)ualloc(F_KIDS * sizeof(int));
     n = 0; k = 0;
     while (n < F_KIDS) {
-        r = ureaddir(dir, k, nm);
+        r = udirent(dir, k, f_nm);
         if (r < 0) break;
-        ui_cpy(names + n * FNAME, nm);
+        ++k;
+        if (!f_join(f_buf, dir, f_nm)) continue;
+        if (!(names[n] = (char *)ualloc(ui_len(f_nm) + 1))) break;
+        ui_cpy(names[n], f_nm);
         dirs[n] = r == 1;
-        ++n; ++k;
+        ++n;
     }
     k = 1;
     while (k < n) {
         j = k;
-        while (j > 0 && (dirs[j] > dirs[j - 1] || (dirs[j] == dirs[j - 1] && f_before(names + j * FNAME, names + (j - 1) * FNAME)))) {
-            ui_cpy(nm, names + j * FNAME); ui_cpy(names + j * FNAME, names + (j - 1) * FNAME); ui_cpy(names + (j - 1) * FNAME, nm);
+        while (j > 0 && (dirs[j] > dirs[j - 1] || (dirs[j] == dirs[j - 1] && f_before(names[j], names[j - 1])))) {
+            t = names[j]; names[j] = names[j - 1]; names[j - 1] = t;
             r = dirs[j]; dirs[j] = dirs[j - 1]; dirs[j - 1] = r;
             --j;
         }
@@ -2167,12 +2177,13 @@ static void f_open_dir(struct edit *e, int i) {
     }
     j = 0;
     while (j < n) {
-        f_join(sb, dir, names + j * FNAME);
-        f_ins(e, i + 1 + j, sb, depth, dirs[j] ? F_DIR : 0);
+        f_join(f_buf, dir, names[j]);
+        f_ins(e, i + 1 + j, f_buf, depth, dirs[j] ? F_DIR : 0);
+        free(names[j]);
         ++j;
     }
     if (i >= 0) e->fflag[i] = e->fflag[i] | F_OPEN;
-    free(names); free((char *)dirs);
+    free((char *)names); free((char *)dirs);
 }
 
 static void f_close_dir(struct edit *e, int i) {
@@ -2189,11 +2200,11 @@ static int f_find(struct edit *e, char *p) {
 
 // open every folder above PATH, so that it is in the tree to be seen
 static void f_reveal(struct edit *e, char *path) {
-    char part[128];
+    char part[EPATH];
     int k, i;
     if (!e->fpath || path[0] != '/') return;
     k = 1;
-    while (path[k] && k < 127) {
+    while (path[k] && k < EPATH - 1) {
         if (path[k] == '/') {
             memcpy(part, path, k); part[k] = 0;
             i = f_find(e, part);
@@ -2207,14 +2218,14 @@ static void f_reveal(struct edit *e, char *path) {
 // A file just written: into the tree, in its place among its folder's
 // files, if that folder is open and it is not there yet.
 static void f_add(struct edit *e, char *path) {
-    char dir[128];
+    char dir[EPATH];
     int p, d, i, k;
     if (!e->fpath || path[0] != '/' || f_find(e, path) >= 0) return;
     k = ui_len(path);
     while (k > 0 && path[k - 1] != '/') --k;
     if (k <= 1) { p = 0 - 1; d = 0; }
     else {
-        if (k > 127) return;
+        if (k > EPATH - 1) return;
         memcpy(dir, path, k - 1); dir[k - 1] = 0;
         p = f_find(e, dir);
         if (p < 0 || !(e->fflag[p] & F_OPEN)) return;
@@ -2316,7 +2327,7 @@ static void f_draw(struct edit *e, int ox, int oy, int ch) {
 // a file picked in the pane: into the editor, unless that loses changes
 static void f_pick(struct win *w, int i) {
     struct edit *e;
-    char p[128];
+    char p[EPATH];
     e = E(w);
     if (ui_eq(e->fpath[i], e->path)) return;
     if (e->modified) { e_say(e, "No write since last change: :w first, or :e! FILE"); return; }
@@ -3012,7 +3023,7 @@ int edit_open(char *path) {
     f_reserve(e, 64);
     f_open_dir(e, 0 - 1);
     if (path && path[0]) {
-        if (!e_open(w, path, 0)) { ui_ncpy(e->path, path, 128); e_say(e, "New file"); }
+        if (!e_open(w, path, 0)) { ui_ncpy(e->path, path, EPATH); e_say(e, "New file"); }
     }
     e->modified = 0;
     if (!e->msg[0] && e->vim) e_say(e, "VIM keys: i to type, Esc, :w to save, :make (F5) to build, :help is the Help menu");
@@ -3080,7 +3091,7 @@ void edit_answer(struct win *w, int action, int yes) {
     if (!yes) return;
     if (action == A_OPEN) {
         if (e->modified) { e_say(e, "No write since last change: save first (Ctrl+S, or :w)"); return; }
-        if (!e_open(w, e->ask, 0)) { ui_ncpy(e->path, e->ask, 128); e_settext(e, "", 0); e->modified = 0; e_say(e, "New file"); }
+        if (!e_open(w, e->ask, 0)) { ui_ncpy(e->path, e->ask, EPATH); e_settext(e, "", 0); e->modified = 0; e_say(e, "New file"); }
     } else if (action == A_SAVEAS) e_save(e, e->ask);
     else if (action == A_BINARY && !e_load(e, e->pend)) e_say(e, "Cannot open that file");
     e->tsel = 0;

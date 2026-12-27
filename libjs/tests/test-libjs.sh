@@ -143,6 +143,7 @@ IMAGES="$IMAGES" mjs libjs/tests/test-desktop-hv.mjs || fail=1  # Machines' Crea
 # ---- machines booted and driven ------------------------------------------
 part_desktop () {
 mjs libjs/tests/test-desktop.mjs || fail=1
+mjs libjs/tests/test-desktop-longnames.mjs || fail=1  # names of 255 bytes, paths of 361, in Files, the file box and the IDE
 mjs libjs/tests/test-boot-desktop.mjs || fail=1
 mjs libjs/tests/test-desktop-quake.mjs || fail=1  # Quake in a desktop window, with no display of its own
 mjs libjs/tests/test-desktop-bgwin.mjs || fail=1  # several background programs in windows of their own, keys to each, every way of ending them

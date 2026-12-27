@@ -100,6 +100,7 @@
 // under it looks like one, and then every program on it fails.
 
 #include "c4ix_user.h"
+#include "c4ix_net.h"
 #include "archive.h"
 
 enum {
@@ -1581,9 +1582,139 @@ static int usage() {
     return 2;
 }
 
+// ---- a user's save (plan-nonroot.md NR3) -------------------------------------
+// Saving is root's (drive 1's registers, the host's files), but the person
+// at the desktop is not root: the daemon (persist -d, root's, which init or
+// the desktop boot's shell starts) takes a request from anyone. REQ is a
+// FIFO, 0622 root's, anyone's to write a line into; the daemon saves, at
+// most once a second, and writes DONE, "COUNT RESULT" (0644 root's), which
+// the one who asked waits to see change. PIDF says which task the daemon is.
+// Anyone may ask: the daemon saves the whole tree as it does each minute.
+enum { P_NONBLOCK = 2048, P_FIFO_MODE = 402, P_DONE_MODE = 420 };
+static char *REQ = "/var/run/persist";
+static char *DONE = "/var/run/persist.done";
+static char *PIDF = "/var/run/persist.pid";
+static int done_n, done_rc;
+// DONE's count and result, if root wrote it (a file, not a link, none but
+// root's to write): its count, or 0
+static int done_read() {
+    char buf[32], *p;
+    int fd, n, st[ST_WORDS];
+    done_rc = 0;
+    if ((fd = uopen(DONE, O_RD | O_NOFOLLOW)) < 0) return 0;
+    if (ufstat(fd, st, ST_WORDS) < 0 || st[ST_TYPE] != 2 || st[ST_UID] != 0 || (st[ST_MODE] & 18)) { uclose(fd); return 0; }
+    n = uread(fd, buf, 31);
+    uclose(fd);
+    if (n <= 0) return 0;
+    buf[n] = 0;
+    p = buf;
+    n = uatoi(p);
+    while (*p >= '0' && *p <= '9') ++p;
+    while (*p == ' ') ++p;
+    done_rc = uatoi(p);
+    return n;
+}
+static void done_write(int rc) {
+    char buf[32], *o;
+    int fd;
+    ++done_n;
+    o = buf;
+    uitoa(done_n, o); while (*o) ++o;
+    *o++ = ' ';
+    uitoa(rc, o); while (*o) ++o;
+    *o++ = 10;
+    uunlink(DONE);
+    if ((fd = uopen3(DONE, O_WR | O_CREATE | O_NOFOLLOW, P_DONE_MODE | UMODE_GIVEN)) < 0) return;
+    write(fd, buf, o - buf);
+    uclose(fd);
+}
+// the daemon there, and running: its pid file root's, naming a task called
+// persist that is root's
+static int daemon_up() {
+    char buf[32];
+    int fd, n, st[ST_WORDS], info[TASKINFO_WORDS], i, pid;
+    char *nm, *b;
+    if ((fd = uopen(PIDF, O_RD | O_NOFOLLOW)) < 0) return 0;
+    if (ufstat(fd, st, ST_WORDS) < 0 || st[ST_TYPE] != 2 || st[ST_UID] != 0 || (st[ST_MODE] & 18)) { uclose(fd); return 0; }
+    n = uread(fd, buf, 31);
+    uclose(fd);
+    if (n <= 0) return 0;
+    buf[n] = 0;
+    if ((pid = uatoi(buf)) <= 1) return 0;
+    i = 0;
+    while (utaskinfo(i, info)) {
+        if (info[0] == pid) {
+            if (info[2] == TS_ZOMBIE || info[TI_UID] != 0) return 0;
+            nm = (char *)(info + 8); b = nm;
+            while (*nm) { if (*nm == '/') b = nm + 1; ++nm; }
+            return ustarts(b, "persist");
+        }
+        ++i;
+    }
+    return 0;
+}
+// a user's persist save: the daemon asked, and its answer waited for (60 s)
+static int ask_save() {
+    int fd, n0, k;
+    if (!daemon_up()) {
+        ufprintf(STDERR, "persist: nothing keeps the changes here (no persist -d), and only root may save them\n");
+        return 1;
+    }
+    n0 = done_read();
+    if ((fd = uopen(REQ, O_WR | P_NONBLOCK | O_NOFOLLOW)) < 0) { ufprintf(STDERR, "persist: cannot ask the daemon (%s)\n", REQ); return 1; }
+    write(fd, "save\n", 5);
+    uclose(fd);
+    k = 0;
+    while (k < 600) {
+        umsleep(100);
+        if (done_read() != n0) {
+            if (done_rc) { ufprintf(STDERR, "persist: the daemon's save failed\n"); return 1; }
+            uprintf("persist: saved\n");
+            return 0;
+        }
+        ++k;
+    }
+    ufprintf(STDERR, "persist: asked the daemon, but no save came in 60 s\n");
+    return 1;
+}
+// the daemon's half: REQ made afresh (a FIFO, 0622), read without waiting,
+// and a writer of its own on it so that a reader's poll does not see the
+// end each time the last writer leaves; PIDF its task id. The fd, or -1
+static int req_open() {
+    char pt[16];
+    int fd, w, k;
+    umkdir("/var");
+    umkdir2("/var/run", 493 | UMODE_GIVEN);
+    uunlink(REQ);
+    if (umkfifo(REQ, P_FIFO_MODE) < 0) return 0 - 1;
+    uchmod(REQ, P_FIFO_MODE);
+    if ((fd = uopen(REQ, O_RD | P_NONBLOCK | O_NOFOLLOW)) < 0) return 0 - 1;
+    if ((w = uopen(REQ, O_WR | P_NONBLOCK | O_NOFOLLOW)) < 0) { uclose(fd); return 0 - 1; }
+    done_n = done_read();
+    uunlink(PIDF);
+    if ((k = uopen3(PIDF, O_WR | O_CREATE | O_NOFOLLOW, P_DONE_MODE | UMODE_GIVEN)) >= 0) {
+        uitoa(getpid(), pt);
+        write(k, pt, ustrlen(pt));
+        write(k, "\n", 1);
+        uclose(k);
+    }
+    return fd;
+}
+// up to MS for a request on FD: 1 if one came (all of it read), else 0
+static int req_wait(int fd, int ms) {
+    int p[3], n, any;
+    char buf[64];
+    if (fd < 0) { umsleep(ms); return 0; }
+    p[0] = fd; p[1] = POLL_IN; p[2] = 0;
+    if (upoll(p, 1, ms) <= 0 || !(p[2] & POLL_IN)) return 0;
+    any = 0;
+    while ((n = uread(fd, buf, 64)) > 0) any = 1;
+    return any;
+}
+
 int main(int argc, char **argv) {
     char *me, *to;
-    int i, secs, last, rc;
+    int i, secs, last, rc, rq, asked;
 
     hdr = (char *)malloc(BLOCK);
     chunk = (char *)malloc(CHUNK);
@@ -1600,6 +1731,8 @@ int main(int argc, char **argv) {
         __c4_opcode(0, 0, 0, 252);
         if (ustarts(me, "sync") && ugeteuid()) return 0;
     }
+    // a user's save: the daemon's to do (above)
+    if (ugeteuid() && argc > 1 && same(argv[1], "save")) return ask_save();
     if (!uroot("persist", "save the changes")) return 1;
     if (__c4_info() & C4I_MMU) uioperm(UIOPERM_DEV);
     if (argc > 1 && same(argv[1], "boot")) return boot(argc, argv);
@@ -1671,17 +1804,22 @@ int main(int argc, char **argv) {
         survey();
         last = sig;
         freewalk();
+        // users' saves asked for (NR3, above); without the FIFO, each minute's alone
+        rq = req_open();
         for (;;) {
-            umsleep(secs * 1000);
-            // a save already running: this one next time
-            if (!lock_take(0)) continue;
+            asked = req_wait(rq, secs * 1000);
+            // a save already running: this one next time (an asker is told
+            // once it has run)
+            if (!lock_take(asked)) continue;
             survey();
+            rc = 0;
             if (sig != last) {
                 rc = save(1);
                 if (rc == 0) last = sig;
             }
             freewalk();
             lock_drop();
+            if (asked) { done_write(rc); umsleep(1000); }
         }
     }
     return usage();

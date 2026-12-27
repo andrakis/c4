@@ -2130,7 +2130,10 @@ static int sys_refused(struct task *t, int num, int *args) {
     case SYS_FALLOC: case SYS_FHOLE:                                                   // ... a file's blocks unwritten, its holes
     case SYS_FSTRIM: case SYS_FPUNCH:                                                  // ... free blocks given back
     case SYS_HALTHOLD:                                                                 // a shutdown held back
-    case SYS_SHUTDOWN: case SYS_IOPERM:                                                // the machine
+    // shutting down: root's, and the seat's user's -- the person at the
+    // machine may stop it, as logind lets them (plan-nonroot.md NR3)
+    case SYS_SHUTDOWN: return seat_uid && CRED(t)->ruid == seat_uid ? 0 : 0 - 1;
+    case SYS_IOPERM:                                                                   // the machine
     case SYS_LAZYFILE: case SYS_RELAZY:                                                // the host's files
         return 0 - 1;
     case SYS_HOSTNAME: return args[0] ? 0 - 1 : 0;

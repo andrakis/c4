@@ -464,3 +464,36 @@ group, all three ids, and root's way back checked gone):
 | ftpserver's anonymous logins (`-a`) | `ftp` | Busybox's ftpd becomes it for each anonymous login |
 
 Where an older `/etc/passwd` (kept by an upgrade) has no such user, each is `nobody` instead.
+
+**A user's desktop** (NR3). With `autologin alice` (`console autologin alice`), a desktop boot
+(`--desktop`) is alice's:
+- init starts the machine's own helpers as root: `persist -d 60`, which keeps the changes; then
+  `/bin/session -d alice /bin/desktop`, and on the console `top` (unless `--no-top`), then logins
+  that do not take the seat (`login -S`).
+- `session` (root's alone) gives alice the seat, becomes her as `login` does (her groups, gid and
+  uid, `HOME`, `USER`, `LOGNAME`, `SHELL`, `PATH`, her home as the current directory, descriptors
+  0-2 only) and runs the desktop; when it ends the seat is root's again. Without the MMU it refuses
+  anyone but root, and init's autologin is not done at all.
+- The desktop's settings are hers: `~/.config/c4ix/` (`desktop.cfg`, `notepad.cfg`, `ide.cfg`),
+  where its first start copies the machine's `/etc` ones once. Root's desktop keeps them in `/etc`,
+  as the machine's. `/etc/desktop.apps` (what is installed) stays the machine's.
+- **Saving the session.** Saving is root's (drive 1's registers), so `persist save` by anyone else
+  asks the daemon: a line into `/var/run/persist` (a FIFO, 0622 root's), and the daemon saves, at
+  most once a second, and writes `/var/run/persist.done`, which the asker waits for (`persist:
+  saved`). Where no daemon runs it says so. The desktop's Power Off saves this way.
+- **Shut Down and Restart** are root's and the seat's: the person at the machine may stop it
+  (`SYS_SHUTDOWN` for a real user id that is `seat_uid`), as logind allows; anyone else is told
+  `only root, or the person at the machine (its seat), may stop it`.
+- **Go > Log Out** ends the session (it is Exit Desktop on root's own desktop).
+- Machines and Networks drive the hypervisor's registers, which are root's: on a user's desktop
+  they say so (`doas vm ...` works in a Terminal). The VMware clipboard is root's the same way, and
+  a user's desktop goes without it.
+
+A desktop boot with `console login on` and no autologin is as before (the desktop after a root
+login on the console); the graphical login is NR4.
+
+**The test.** `make test-c4ix-session` (test-c4pc runs it too) boots a desktop at 32 and 64 bits
+with `autologin alice`, a store and alice's home on an ext2 disk, and checks: the desktop is
+alice's and started by `session`, `persist` root's, the console's root login leaves her the seat,
+her settings folder is in her home, her `persist save` is done by the daemon, bob's `shutdown` is
+refused and hers takes the machine down.

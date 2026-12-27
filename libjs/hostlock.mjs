@@ -55,6 +55,6 @@ export function requireSlot(what) {
   const pid = holder();
   if (pid) { process.env.C4_SLOT_HELD = String(pid); return; }   // for what this process starts
   console.error(`${what}: this host runs builds, tests and measurements in build slots: run it under ` +
-    `~/bin/c4-lock (the host asks: ~/.c4-require-lock; C4_NO_LOCK_CHECK=1 for a run that times nothing)`);
+    `the build lock, flock /tmp/c4-build.lock CMD, or a wrapper that takes it (the host asks: ~/.c4-require-lock; C4_NO_LOCK_CHECK=1 for a run that times nothing)`);
   process.exit(2);
 }

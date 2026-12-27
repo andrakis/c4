@@ -285,6 +285,7 @@ Quick start
 	make test             # the core suite
 	make check            # is this tree good: the quick tier, and one verdict (docs/testing.md)
 	make check-full       # ... every test; `make suite` is the older list of them
+	                      # (over several machines: docs/testing.md, "Several machines")
 	                      # (on Windows, under MSYS2: docs/windows.md)
 
 	make run-c4ix         # C4IX's shell

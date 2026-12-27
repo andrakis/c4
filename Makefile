@@ -38,7 +38,7 @@
 ifeq ($(C4_NO_LOCK_CHECK),)
 ifneq ($(wildcard $(HOME)/.c4-require-lock),)
 ifeq ($(shell ls -l /proc/self/fd $(if $(C4_SLOT_HELD),/proc/$(C4_SLOT_HELD)/fd) 2>/dev/null | grep -c 'c4-build\.lock'),0)
-$(error this host runs builds and tests one at a time: run make under ~/bin/c4-lock (the host asks: ~/.c4-require-lock; C4_NO_LOCK_CHECK=1 for a make that times nothing))
+$(error this host runs builds and tests one at a time: run make holding the build lock, flock /tmp/c4-build.lock make ..., or through a wrapper that takes it (the host asks: ~/.c4-require-lock; C4_NO_LOCK_CHECK=1 for a make that times nothing))
 endif
 endif
 endif

@@ -324,7 +324,13 @@ in a 32-bit package goes to `/lib32/`, in the files it installs and in
 its records. A 32-bit program's loader looks for its libraries there.
 `name:ix32` asks for the 32-bit package outright. `lib32-32` is not for
 the 32-bit system, whose base has the same files. mkpkg makes `lib32-32`
-from base-32's libraries.
+from base-32's libraries. A 32-bit package's `needs-base:` is held against
+the `lib32-32` there will be, as the others' are against base ("The base
+a package needs", below): where it is too old, a newer one goes in first,
+and pkg says so (`pkg: lib32-32 1-c4.2500 first: doom-32 needs lib32
+1-c4.2500 (this system has 1-c4.2402)`). Where no repository has one new
+enough, pkg refuses and names both. `-f` installs anyway, with a warning,
+and `pkg verify` names the package that needs a newer lib32.
 
 **Repositories.** Without `--repo`, pkg reads `/etc/pkg.conf`: one
 `repo DIR` line each, searched in order. For one name, the newest version
@@ -579,6 +585,29 @@ still put mc on an old base. `pkg upgrade` by it upgrades base with
 everything else, which puts it right. The key is not in `depends:` on
 purpose: an older pkg would take `base>=1-c4.1901` for a package no
 repository has, and refuse every upgrade.
+
+A Pi running base 1-c4.1674 (2026-12-16) hit this on 2026-12-27. `pkg
+install doom` put doom-32 0-c4.21.2402 in, and the loader then refused it
+for `__c4ix64_stat`, a name that base 1-c4.2402 brought in (32-bit `off_t`,
+plan-2gb A4). Nothing in an INDEX can make such a pkg refuse one package
+and still upgrade:
+- A name in `depends:` that only the new base provides would have it
+  install that base and the kernel without asking, from any `pkg install`,
+  while the old kernel still runs. The pkgs of 2026-12-21 on read no such
+  name either, and they would do the same where their base is new enough
+  already.
+- A name nothing provides would stop every `pkg upgrade` of the package.
+
+On such a machine, upgrade first. Either use plain `pkg upgrade`, which
+brings base with the rest, or let the new pkg do it, which asks and puts
+the kernel first:
+```
+pkg install pkg-new                    the new pkg as /usr/lib/pkg/pkg, which reads needs-base:
+/usr/lib/pkg/pkg upgrade               base and the kernel first, asked; then restart
+```
+On the Pi the restart takes the new kernel from `/boot` (docs/c4ix-pi.md,
+"A new kernel from inside it"). The program an older pkg put on the old
+base is not damaged: once base is upgraded, it starts.
 
 **The desktop's Go menu** reads `/etc/desktop.apps` again whenever its
 size or change count has moved since it last read it (shell.c,

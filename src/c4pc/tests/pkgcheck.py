@@ -22,6 +22,10 @@
 #                                  alone), newer/ (base 1-c4.5, nb 1-c4.6); nb has
 #                                  a file and a link whose names are 63 bytes long,
 #                                  the most C4IX allows (LONG, LONGLINK below)
+#   pkgcheck.py lib32req OUT      small repositories for an ix32 package's needs-base:
+#                                  on the 64-bit system (test-pkg.sh runlib32): OUT/old/
+#                                  (lib32-32 1-c4.1), new/ (lib32-32 and n32-32 1-c4.5,
+#                                  n32 needing base 1-c4.5), app/ (n32-32 alone)
 #   pkgcheck.py has IMG PKG        every file PKG's +FILES names is in the ext2
 #                                  image IMG with those bytes; its links too;
 #                                  its records in /usr/lib/pkg/records are its members
@@ -230,6 +234,32 @@ elif cmd == 'basereq':
         make(d, 'nb', '1-c4.5', {'/usr/share/nbtest/nb.txt': b'nb five\n', long: b'long five\n'}, 'needs-base: 1-c4.5\nprovides: nb\n', nbl)
     make('newer', 'nb', '1-c4.6', {'/usr/share/nbtest/nb.txt': b'nb six\n', long: b'long six\n'}, 'needs-base: 1-c4.5\nprovides: nb\n', nbl)
     print('pkgcheck: old/, new/, app/ and newer/ in', out)
+elif cmd == 'lib32req':
+    # repositories for an ix32 package's needs-base: on the 64-bit system
+    # (pkg.c, lib32_for): lib32-32 1-c4.1 (old/) and 1-c4.5 with n32-32
+    # 1-c4.5 needing base 1-c4.5 (new/); n32-32 alone (app/)
+    out = sys.argv[2]
+    arch = 'ix32'
+    def make(d, name, ver, files, extra=''):
+        os.makedirs(os.path.join(out, d, arch), exist_ok=True)
+        size = sum(len(b) for b in files.values())
+        man = f'name: {name}-32\nversion: {ver}\narch: {arch}\nsummary: {name} for the lib32 test\n{extra}size: {size}\n'
+        lst = ''.join(f'{p} {len(b)} {hashlib.sha256(b).hexdigest()}\n' for p, b in sorted(files.items()))
+        fn = os.path.join(out, d, arch, f'{name}-32_{ver}_{arch}.pkg')
+        pack(fn, [('+PKG', man.encode()), ('+FILES', lst.encode()), ('+LINKS', b''), ('+APPS', b'')] +
+             [(p.lstrip('/'), b) for p, b in sorted(files.items())])
+        same = ''.join(l for l in man.splitlines(True) if not l.startswith('version: ')) + lst
+        idx = os.path.join(out, d, 'INDEX')
+        was = open(idx).read().rstrip('\n') + '\n\n' if os.path.exists(idx) else ''
+        open(idx, 'w').write(was + man + f'kb: 1\ncontent: {hashlib.sha256(same.encode()).hexdigest()}\n'
+                             f'file: {arch}/{os.path.basename(fn)}\nsha256: {hashlib.sha256(open(fn, "rb").read()).hexdigest()}\n')
+    for d in ('old', 'new', 'app'):
+        shutil.rmtree(os.path.join(out, d), ignore_errors=True)
+    make('old', 'lib32', '1-c4.1', {'/lib/l32test.txt': b'lib32 one\n'}, 'provides: lib32\n')
+    make('new', 'lib32', '1-c4.5', {'/lib/l32test.txt': b'lib32 five\n'}, 'provides: lib32\n')
+    for d in ('new', 'app'):
+        make(d, 'n32', '1-c4.5', {'/usr/share/l32test/n32.txt': b'n32 five\n'}, 'needs-base: 1-c4.5\nprovides: n32\n')
+    print('pkgcheck: old/, new/ and app/ in', out)
 elif cmd in ('has', 'gone'):
     img, pkg = sys.argv[2], sys.argv[3]
     t, ms = members(pkg)

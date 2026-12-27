@@ -22,6 +22,34 @@ struct Ty;
 // a GNU __attribute__((...)) (or __declspec, asm label), kept as its tokens
 struct Attr { Attr *next; Token *start; Token *end; };
 
+// C++ templates (X1): a template's declaration is kept as its tokens, to be
+// parsed again for each instantiation with its parameters bound
+typedef struct TParam TParam;
+typedef struct TArg TArg;
+typedef struct Template Template;
+struct TParam {
+	TParam *next;
+	int is_type;		// class T / typename T; else a value (size_t N)
+	Token *name;		// 0 if unnamed
+	Decl *decl;		// a value's type (its Spec and declarator)
+	Token *def;		// a default argument's first token, or 0
+	Token *def_end;		// and the token after it
+};
+// an argument in X<...>: a type, or a constant expression
+struct TArg { TArg *next; Decl *type; Node *expr; };
+enum { TM_CLASS, TM_FUNC, TM_MEMBER, TM_SPEC, TM_INST };
+struct Template {
+	int kind;		// TM_: a class or function template; a member of a
+				// class template (or a member template) defined outside
+				// its class; an explicit specialization; an explicit
+				// instantiation
+	TParam *params;		// template <...>'s
+	Token *start, *end;	// the declaration after template <...>, END not in it
+	Token *name;		// the class's or function's name
+	Token *qual;		// X in X<T>::f or X::f, or 0
+	Token *tok;		// `template`
+};
+
 enum { ST_TYPEDEF = 1, ST_EXTERN = 2, ST_STATIC = 4, ST_AUTO = 8, ST_REGISTER = 16, ST_INLINE = 32,
 	// C++
 	ST_VIRTUAL = 64, ST_EXPLICIT = 128, ST_MUTABLE = 256 };
@@ -51,9 +79,13 @@ struct Spec {
 	int extern_c;		// inside extern "C"
 	const char *kw;		// sema: a class or enum named by its tag alone, printed
 				// with this keyword ("struct") before it
+	TArg *targs;		// X1: words[0] is a class template, X<targs>
+	int has_targs;
 };
 
-enum { TY_BASE, TY_PTR, TY_ARRAY, TY_FUNC, TY_REF };
+enum { TY_BASE, TY_PTR, TY_ARRAY, TY_FUNC, TY_REF,
+	TY_MEMPTR	// C++: X::*, a pointer to a member of class cls (X1: parsed)
+};
 
 struct Type {
 	int kind;
@@ -66,6 +98,7 @@ struct Type {
 	int oldstyle;		// TY_FUNC: () or an identifier list
 	int paren;		// written inside its own parentheses
 	int const_method;	// TY_FUNC: `) const` (C++)
+	Token *cls;		// TY_MEMPTR: X in X::*
 };
 
 // a constructor's init list entry: name(args)
@@ -96,6 +129,8 @@ struct Decl {
 	Node *ctor;		// sema: the constructor call to print after it
 	int cname_done;		// sema: its name is already its name in C (a lowered member)
 	int no_body;		// sema: a method's inline body moved out of the class
+	Template *tmpl;		// X1: a member template, or a template's declaration
+	int is_using;		// X1: `using X::name;` in a class (name, qual)
 };
 
 struct Desig { Desig *next; Token *field; Node *index; };
@@ -125,7 +160,12 @@ enum {
 	ND_TCAST, ND_RAW,
 	// gcc's builtins that take a type (M6, glibc's and gcc's headers):
 	// __builtin_va_arg (lhs, decl), __builtin_offsetof (decl, name)
-	ND_VA_ARG, ND_OFFSETOF
+	ND_VA_ARG, ND_OFFSETOF,
+	// X1: template <...> declaration at file scope (tmpl)
+	ND_TEMPLATE,
+	// X1, for glibc's and gcc's headers (the gcc oracle): ({ ... }) (body),
+	// an asm statement kept as its text (tok), __alignof__ (decl or lhs)
+	ND_STMTEXPR, ND_ASM, ND_ALIGNOF
 };
 
 struct Node {
@@ -158,6 +198,13 @@ struct Node {
 	Node *pre, *post;	// lowering: top-level nodes printed before and after
 	Node *cleanup;		// lowering: destructor calls before a return, break,
 				// continue or the end of a block
+	// X1
+	Token *cast_kind;	// ND_CAST: static_cast, const_cast, reinterpret_cast
+	Node *place;		// ND_NEW: new (place) T, the arguments
+	TArg *targs;		// ND_IDENT: f<targs>
+	Template *tmpl;		// ND_TEMPLATE
+	int anon_ns;		// a top-level declaration in an unnamed namespace
+	Desig *desig;		// ND_OFFSETOF: .m and [i] after the first member
 };
 
 // parse.c

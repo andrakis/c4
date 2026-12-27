@@ -14,7 +14,9 @@
 # -fshort-enums -mms-bitfields -funsigned-char for g++, c4cxx and gcc, and
 # no c4lc run (c4lc has -mms-bitfields only, so far). A g_*.cpp uses gcc's
 # builtins, as glibc's headers do, and has no c4lc run either. An r_*.cpp
-# has c4cxx -fargs-rtl: its C says g++'s order of a call's arguments.
+# has c4cxx -fargs-rtl: its C says g++'s order of a call's arguments. A
+# p_*.cpp is only parsed (g++ -fsyntax-only and c4cxx -parse): what c4cxx
+# reads but does not lower yet.
 # From the c4 tree's root, with c4cxx, c4sc-host32, c4m32 and c4rlink32 built.
 LC=${C4CXX_LC:-./c4sc-host32}
 R=src/c4cxx
@@ -90,6 +92,19 @@ if [ -z "$*" ]; then
 		fi
 	done
 	echo "test-cxx.sh: $((m - mbad)) of $m refused as they should be"
+	bad=$((bad + mbad))
+	# what c4cxx parses but does not lower yet (p_*.cpp): g++ and c4cxx
+	# -parse must both take it
+	m=0 mbad=0
+	for f in $R/tests/p_*.cpp; do
+		m=$((m + 1))
+		if ! g++ -m32 -std=gnu++98 -fno-exceptions -fno-rtti -nostdinc++ -w -fsyntax-only $f 2> $T/p.err; then
+			echo "FAIL $(basename $f): g++ rejects it: $(grep -m1 error $T/p.err)"; mbad=$((mbad + 1))
+		elif ! ./c4cxx -parse $f 2> $T/p.err; then
+			echo "FAIL $(basename $f): c4cxx -parse: $(head -1 $T/p.err)"; mbad=$((mbad + 1))
+		fi
+	done
+	echo "test-cxx.sh: $((m - mbad)) of $m parsed by g++ and c4cxx"
 	bad=$((bad + mbad))
 fi
 [ $bad = 0 ]

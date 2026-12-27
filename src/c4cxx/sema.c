@@ -24,7 +24,9 @@ struct Sym {
 };
 enum { S_VAR, S_FUNC, S_TYPEDEF, S_ENUMC,
 	// C++: a class's members, in its scope
-	S_FIELD, S_METHOD, S_SVAR };
+	S_FIELD, S_METHOD, S_SVAR,
+	// X1: a function template's name (instantiated later)
+	S_TMPL };
 
 typedef struct Tag Tag;
 struct Tag { Tag *next; Token *name; Ty *ty; };
@@ -249,6 +251,7 @@ static void pragma (Token *t)
 
 static void expr (Node *n);
 static void member (Node *n);
+static void stmt (Node *n);
 static Ty *spec_type (Spec *sp);
 static Ty *decl_type (Spec *sp, Type *t);
 static void initializer (Init *in, Ty *ty);
@@ -696,6 +699,13 @@ static char *c_name (Token *name)
 		return xstrndup (name->loc, name->len);
 	op = name->loc + 8;
 	n = name->len - 8;
+	// operator new, new[], delete, delete[] (X1: spelled with a space)
+	while (n && *op == ' ')
+		op++, n--;
+	if (n == 3 && !strncmp (op, "new", 3)) return xformat ("op_new");
+	if (n == 5 && !strncmp (op, "new[]", 5)) return xformat ("op_new_vec");
+	if (n == 6 && !strncmp (op, "delete", 6)) return xformat ("op_delete");
+	if (n == 8 && !strncmp (op, "delete[]", 8)) return xformat ("op_delete_vec");
 	for (i = 0; op_names[i][0]; i++)
 		if ((int)strlen (op_names[i][0]) == n && !strncmp (op, op_names[i][0], n))
 			return xformat ("op_%s", op_names[i][1]);
@@ -1803,6 +1813,8 @@ static void expr (Node *n)
 		return;
 	}
 	case ND_IDENT:
+		if (n->targs)
+			error_at (n->tok, "a function template's arguments are parsed but not supported yet");
 		if (opt_cplusplus) {
 			if (cxx_ident (n))
 				return;
@@ -1818,6 +1830,8 @@ static void expr (Node *n)
 		}
 		if (y->kind == S_TYPEDEF)
 			error_at (n->tok, "a type where a value should be");
+		if (y->kind == S_TMPL)
+			error_at (n->tok, "'%.*s': function templates are parsed but not instantiated yet", n->tok->len, n->tok->loc);
 		n->ty = y->ty;
 		if (y->kind == S_ENUMC) {
 			n->ty = opt_cplusplus ? y->ty : ty_int;	// C++: its enum's type
@@ -1839,6 +1853,8 @@ static void expr (Node *n)
 			deref_ref (n);
 		return;
 	case ND_BINARY:
+		if (equal (n->op, ".*") || equal (n->op, "->*"))
+			error_at (n->op, "pointers to members are parsed but not supported yet");
 		if (opt_cplusplus && op_call (n, n->op, n->lhs, n->rhs))
 			return;
 		binary (n);
@@ -1913,6 +1929,25 @@ static void expr (Node *n)
 		n->bitfield = n->lhs->bitfield;
 		return;
 	case ND_CAST:
+		if (n->cast_kind && type_name_type (n->decl)->kind == T_REF) {
+			// static_cast<T&>(x) and the like: *(T *) &x
+			Ty *r = type_name_type (n->decl);
+			Node *next = n->next, *x = n->lhs;
+			expr (x);
+			if (!x->lvalue)
+				error_at (n->tok, "a cast to a reference of what is not an lvalue");
+			take_address (x);
+			tcast (x, pointer_to (r->base));
+			memset (n, 0, sizeof *n);
+			n->kind = ND_PREFIX;
+			n->tok = x->tok;
+			n->op = make_ident (x->tok, "*");
+			n->lhs = x;
+			n->ty = r->base;
+			n->lvalue = 1;
+			n->next = next;
+			return;
+		}
 		if (n->functional && class_of (type_name_type (n->decl))) {
 			class_temp (n, class_of (type_name_type (n->decl)));
 			return;
@@ -1983,15 +2018,59 @@ static void expr (Node *n)
 	case ND_OFFSETOF: {
 		Ty *t = type_name_type (n->decl);
 		Field *f;
-		int off = 0;
+		Desig *d;
+		int off = 0, ok = 1;
 		n->ty = ty_uint;
 		if ((t->kind == T_STRUCT || t->kind == T_UNION) && (f = find_field (t, n->name, &off)) && f->bit_width < 0) {
-			n->is_const = 1;
-			n->val = off;
+			// then .m and [i] (X1)
+			Ty *ft = f->ty;
+			for (d = n->desig; d; d = d->next) {
+				if (d->field) {
+					int o = 0;
+					Field *g = (ft->kind == T_STRUCT || ft->kind == T_UNION) ? find_field (ft, d->field, &o) : 0;
+					if (!g || g->bit_width >= 0) { ok = 0; break; }
+					off += o;
+					ft = g->ty;
+				} else {
+					long long i = const_value (d->index);
+					if (ft->kind != T_ARRAY) { ok = 0; break; }
+					off += (int)i * ft->base->size;
+					ft = ft->base;
+				}
+			}
+			if (ok) {
+				n->is_const = 1;
+				n->val = off;
+			}
 		}
 		return;
 	}
+	case ND_STMTEXPR: {
+		// ({ ...; e; }): e's type, or void
+		Node *s, *last = 0;
+		stmt (n->body);
+		for (s = n->body->body; s; s = s->next)
+			last = s;
+		n->ty = last && last->kind == ND_EXPR_STMT ? unqualified (decay (last->lhs->ty)) : ty_void;
+		return;
+	}
+	case ND_ALIGNOF:
+		if (n->decl)
+			t = type_name_type (n->decl);
+		else {
+			expr (n->lhs);
+			t = n->lhs->ty;
+		}
+		n->ty = ty_uint;
+		n->is_const = 1;
+		n->val = t->align;
+		// gcc's __alignof__ (double) at -m32 is 8, though a struct member's is 4
+		if (t->kind == T_DOUBLE || t->kind == T_LLONG || t->kind == T_ULLONG)
+			n->val = 8;
+		return;
 	case ND_NEW:
+		if (n->place)
+			error_at (n->tok, "new (args) T is parsed but not supported yet");
 		new_expr (n);
 		return;
 	case ND_DELETE:
@@ -2547,6 +2626,11 @@ static void cxx_record (Spec *sp, Ty *rec, int pack)
 			kc = kc->next = m;
 			continue;
 		}
+		// X1: a member template, kept for its instantiation (not yet), and
+		// `using Base::name`, whose name is the class's already (no access
+		// checks)
+		if (m->tmpl || m->is_using)
+			continue;
 		if (!m->name && !m->width && m->type == 0) {
 			if ((ms->kind == SP_STRUCT || ms->kind == SP_UNION) && !ms->tag && ms->has_body) {
 				// an anonymous struct or union: named, as c4lc has none
@@ -2812,11 +2896,14 @@ static Ty *record (Spec *sp)
 
 static Ty *spec_type (Spec *sp)
 {
-	Ty *t;
+	Ty *t = 0;
 	if (sp->rty)
 		return sp->rty;
 	if (sp->kind != SP_WORDS)
 		t = record (sp);
+	else if (sp->has_targs)
+		error_at (sp->words[0], "'%.*s<...>': class templates are parsed but not instantiated yet", sp->words[0]->len,
+		          sp->words[0]->loc);
 	else if (sp->is_typedef_name) {
 		Sym *y = find_sym (sp->words[0]);
 		if (!y || y->kind != S_TYPEDEF)
@@ -2848,6 +2935,8 @@ static Ty *chain (Spec *sp, Type *t)
 		return qualified (pointer_to (chain (sp, t->base)), t->qual & (Q_CONST | Q_VOLATILE));
 	if (t->kind == TY_REF)
 		return ref_to (chain (sp, t->base));
+	if (t->kind == TY_MEMPTR)
+		error_at (t->cls, "pointers to members are parsed but not supported yet");
 	if (t->kind == TY_ARRAY) {
 		int len = t->len ? (int)const_value (t->len) : -1;
 		return array_of (chain (sp, t->base), len);
@@ -3255,7 +3344,7 @@ static void stmt (Node *n)
 		n->cleanup = pop_cs (n->tok);
 		pop_scope ();
 		return;
-	case ND_NULL:
+	case ND_NULL: case ND_ASM:
 		return;
 	case ND_BREAK:
 		n->cleanup = cleanups (CS_SWITCH, n->tok);
@@ -3560,10 +3649,22 @@ void sema (Node *unit)
 	rt_declared = 0;
 	for (n = unit; n; n = n->next) {
 		cur_top = n;
+		// X1: in an unnamed namespace, functions and objects are the unit's
+		if (n->anon_ns && (n->kind == ND_FUNCDEF || n->kind == ND_DECL)) {
+			Decl *d;
+			for (d = n->decl; d; d = d->next)
+				if (d->name && d->spec && !(d->spec->storage & (ST_TYPEDEF | ST_EXTERN)))
+					d->spec->storage |= ST_STATIC;
+		}
 		if (n->kind == ND_FUNCDEF)
 			funcdef (n);
 		else if (n->kind == ND_PRAGMA)
 			pragma (n->tok);
+		else if (n->kind == ND_TEMPLATE) {
+			// X1: kept as its tokens, to be instantiated where used (not yet)
+			if (n->tmpl->kind == TM_FUNC && n->tmpl->name->kind == TK_IDENT)
+				add_sym (sc, n->tmpl->name, S_TMPL, ty_void);
+		}
 		else
 			declaration (n->decl, 1);
 		last = n;

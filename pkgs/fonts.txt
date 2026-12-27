@@ -1,4 +1,7 @@
 from: ports/fonts
+# no fonts-*-source: the sources are the TrueType files, which are no
+# program the IDE shows, and /usr/ports/fonts is not on the disk
+source: no
 package: fonts-liberation
 arch: all
 files: /usr/share/fonts/c4ix/liberation*

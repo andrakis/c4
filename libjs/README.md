@@ -150,7 +150,7 @@ the system under those files. So (plan-pgup, 2026-12-24):
 What a visitor's files do across it (`src/c4ix/user/persist.c`,
 `test-pgup.mjs`):
 
-- The new root archive has a new id (`c4ix-root.tgz.id`, "DIGEST
+- The new root archive has a new id (`c4ix-root.tgz.id`, "DIGEST CRC
   TARSIZE"), so the boot unpacks it onto drive 1 again and lays the saved
   changes over it, as ever: every file the visitor saved, made or deleted
   is kept.
@@ -168,9 +168,14 @@ What a visitor's files do across it (`src/c4ix/user/persist.c`,
   publish whose saves carry more (packages' or users' state) reads the
   stamp's format to know what it must migrate.
 - An archive older than its `.id` (a copy the browser kept) inflates to
-  another size than the id says. It is read as it is, but not kept as the
-  new one, so the next boot unpacks the real one, and the boot says to
-  reload in ten minutes.
+  another size than the id says, or, since tar pads to 10 KB and two
+  systems a few files apart often have the same size, to a tar of another
+  CRC-32 (libarc works it out as it inflates; persist checks the size
+  first). It is read as it is, but not kept as the new one, so the next
+  boot unpacks the real one, and the boot says to reload in ten minutes.
+  An `.id` from before the CRC (2026-12-28, "DIGEST TARSIZE") is held to
+  its size alone; the size stays last on the line, where a persist from
+  before the CRC reads it, so either persist reads either disk's id.
 - A boot whose walk of the tree finds nothing (a kernel older than
   persist, which has no `UREADDIR_KINDS`) saves nothing, and says so:
   `/var/persist/nosave`. An empty save would otherwise replace the

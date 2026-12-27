@@ -28,6 +28,8 @@
 #include "c4ix_accel.h"
 
 char *arc_error;
+// the CRC-32 of what the last gunzip inflated (archive.h)
+int arc_crc;
 
 enum {
     MAXBITS = 15,           // longest code deflate allows
@@ -559,6 +561,7 @@ int arc_gunzip(char *in, int inlen, char **out, int *outlen) {
     if (n != size) { free(buf); return arc_fail("inflated size differs from the trailer"); }
     crc = arc_crc32(0, buf, n);
     if (crc != le32(in + inlen - 8)) { free(buf); return arc_fail("CRC mismatch: the archive is damaged"); }
+    arc_crc = crc;
     *out = buf;
     *outlen = n;
     return 0;
@@ -583,6 +586,7 @@ int arc_gunzip_to(char *in, int inlen, int put) {
     n = out_done + n;
     if (n != le32(in + inlen - 4)) return arc_fail("inflated size differs from the trailer");
     if (out_crc != le32(in + inlen - 8)) return arc_fail("CRC mismatch: the archive is damaged");
+    arc_crc = out_crc;
     return n;
 }
 
@@ -626,6 +630,7 @@ int arc_gunzip_file(char *path, int put) {
                     size = le32(in_buf + in_pos + 4);
                     if (n != size) n = arc_fail("inflated size differs from the trailer");
                     else if (out_crc != crc) n = arc_fail("CRC mismatch: the archive is damaged");
+                    else arc_crc = crc;
                 }
             }
         }

@@ -913,9 +913,11 @@ with nothing shown). On one CPU, a spinner at -3 beside one at 0 gets
     (`c4ix-persist 2`, `snap a|b`, `base ID`), which each save writes
     once its tar is named. A boot whose walk finds nothing (a kernel
     older than persist) saves nothing that boot. The root archive's id
-    is `DIGEST TARSIZE`; an archive that inflates to another size is a
-    stale copy, read but not kept under that id. The page's side of a
-    publish is in libjs/README.md, "Publishing".
+    is `DIGEST CRC TARSIZE` (the CRC-32 of the tar it inflates to, since
+    2026-12-28; an older disk's `DIGEST TARSIZE` is held to its size
+    alone); an archive that inflates to another size, or to a tar of
+    another CRC, is a stale copy, read but not kept under that id. The
+    page's side of a publish is in libjs/README.md, "Publishing".
   - *The shell* gained `rm` and `mv`, over the `uunlink` and `urename`
     syscalls that Files and the IDE already used.
   - *The boot script* (2026-12-10, docs/c4ix-ssh.md S3): `persist boot`

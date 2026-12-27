@@ -1,13 +1,12 @@
-# test-c4ix-ashtests: the ash tests C4IX's sh does not pass yet (plan-shell M6),
-# GROUP/NAME and why. One that passes is a failure until taken off.
+# test-c4ix-ashtests: the ash tests C4IX's sh does not pass, GROUP/NAME and
+# how it differs. Since 2026-12-27 these are accepted differences (helios
+# ~/gate/plans/plan-shell.md section 8, by kind: messages, bash extensions,
+# aliases, here-document and parsing corner cases). One that passes is a
+# failure until taken off.
 ash-alias/alias  < quux > bar 
 ash-alias/alias_brace  < Ok > ./alias_brace.tests: line 5: syntax error: unexpected end of file 
 ash-alias/alias_case  < Ok > ./alias_case.tests: line 5: syntax error: unexpected end of file 
 ash-arith/arith-bash1  < 1 < 0 
-ash-getopts/getopt_simple  > Illegal option -c 
-ash-glob/glob2  < Z\*    : Z\* > Z\*    : Z\f 
-ash-glob/glob_altvalue1  < 3q: glob_altvalue1.t* > 3q: glob_altvalue1.tests 
-ash-glob/glob_bkslash_in_var  < Unquoted matching glob in var:    'testdir.TMP/name' > Unquoted matching glob in var:   
 ash-heredoc/heredoc_and_cmd  < Y > sh: a here-document could not be written 
 ash-heredoc/heredoc_backquote1  < EO`false`F > EOF 
 ash-heredoc/heredoc_bkslash_newline1  < heredoc0 < Ok0:0 
@@ -15,9 +14,7 @@ ash-heredoc/heredoc_empty  < OK > ./heredoc_empty.tests: line 6: OK: not found
 ash-heredoc/heredoc_empty2  < OK1 < Ok:0 
 ash-misc/command2  < ./command2.tests: ./test1.sh: line 1: ./test2.sh: Permission denied > ./command2.tests: 
 ash-misc/echo_write_error  < ash: write error: Broken pipe < Ok: 1 
-ash-misc/empty_args  < ./empty_args.tests: line 2: : Permission denied > ./empty_args.tests: line 2: : not foun
 ash-misc/exec  < ./exec.tests: exec: line 2: ./test1.sh: not found > ./exec.tests: line 2: ./test1.sh: no
-ash-misc/piped_input  > c4ix-sh -- 'help' for builtins, 'exit' or end-of-file to leave > c4ix@c4ix:/mnt/a/ash-mi
 ash-misc/shift1  < 0: shift: line 0: Illegal number: -1 > 0: shift: line 1: Illegal number: -1 
 ash-misc/tickquote1  < ./tickquote1.tests: line 0: syntax error: unterminated quoted string > ./tickquote1.test
 ash-parsing/bkslash_eof1  < ok\ > ok 
@@ -26,7 +23,6 @@ ash-parsing/groups_and_keywords2  < ./groups_and_keywords2.tests: eval: line 2: 
 ash-parsing/nodone1  < ./nodone1.tests: line 2: syntax error: unexpected end of file (expecting "done") > ./nod
 ash-parsing/starquoted2  < Would not be printed by bash < Would not be printed by bash 
 ash-quoting/bkslash_in_varexp  < Nothing: < Nothing: 
-ash-quoting/dollar_altvalue9  < |a| < |x y| 
 ash-quoting/dollar_repl_bash1  < |y zx| < |y zx| 
 ash-quoting/dollar_squote_bash2  < strstrstrstrstrstrstrstrstrstrstrstrstrstrstrstrstr < strstrstrstrstrstrstrstrstrstrstrs
 ash-quoting/mode_x  < + var2='one two' < + true '%s\n' one 'two '"'"'three' four 
@@ -34,22 +30,15 @@ ash-redir/redir  < ash: write error: Bad file descriptor
 ash-redir/redir1  true | var=bad: the last stage runs in the shell (plan-shell D3), ash runs it apart
 ash-redir/redir7  < Ok > cat: cannot open uni?code 
 ash-redir/redir8  < Ok > cat: cannot open uni?code 
-ash-redir/redir_exec1  > First > One:1 
 ash-redir/redir_expand  < Ok4 < Now with variable refs 
 ash-redir/redir_to_bad_fd  < ./redir_to_bad_fd.tests: line 2: 10: Bad file descriptor > ./redir_to_bad_fd.tests: line
 ash-redir/redir_to_bad_fd3  < ./redir_to_bad_fd3.tests: line 2: dup2(3,1): Bad file descriptor > LOST 
-ash-signals/savetrap  < trap -- 'echo Exiting' EXIT < trap -- 'echo WINCH!' WINCH 
 ash-vars/param_expand_alt2  < Unquoted: H H < Quoted: H 
 ash-vars/param_expand_assign  < SHELL: line 0: syntax error: bad substitution < SHELL: line 0: syntax error: bad substit
 ash-vars/param_expand_bash_substring  < SHELL: line 0: syntax error: bad substitution < SHELL: line 0: syntax error: bad substit
 ash-vars/readonly0  < Ok:0 > export: -n: not a name 
-ash-vars/readonly1  < Fail:2 
-ash-vars/unset  < ./unset.tests: unset: line 3: -: bad variable name < 2 
-ash-vars/var-expand-tilde-in-parameter-expansion  < :/root > /root:~root 
 ash-vars/var_bash3  < 3 a041#c > 3 a\041#c 
-ash-vars/var_bash5  < 4 a\ < 5 a\d 
 ash-vars/var_bash6  < a*z    : a*z < z      : z 
 ash-vars/var_bash_repl_empty_var  <  > w 
-ash-vars/var_serial  < Assignments and a command: c=a > Assignments and a command: c=b 
 ash-vars/var_unbackslash1  < Ok < Ok 
 ash-vars/var_wordsplit_ifs1  < v='abcd e' > v='abc d e' 

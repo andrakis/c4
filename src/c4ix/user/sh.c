@@ -66,9 +66,13 @@ enum { RDBUF = 512, GLOB_POOL = 32768, NAME_MAX = UNAME_BUF, PATHW = C4IX_PATH_M
 // pipeline stages, likewise. XPOOL: the characters they expand to, at
 // first: the pool grows as they need (x_grow), as does what $(...) prints
 // and the functions' table. (Until plan-shell M4, 2026-12-26: 64 KB,
-// 1,023 words, 16 KB, 64 functions 50 deep, 8 jobs.)
-enum { SRC_MAX = 4194304, ARG_MAX = 16384, STAGE_MAX = 8192, XPOOL = 16384 };
-enum { RD_MAX = 256, HD_MAX = 128, FN_MIN = 64, SV_MAX = 2048, TMP_MAX = 256, FN_DEEP = 1000 };
+// 1,023 words, 16 KB, 64 functions 50 deep, 8 jobs.) The tables of
+// ARG_MAX, STAGE_MAX and SV_MAX are in sh's own data (sh_tables): as one
+// heap block, M4's, they left a boot's free memory in two pieces
+// (test-c4ix-free, 2026-12-27), and STAGE_MAX and SV_MAX, 8,192 and
+// 2,048 then, are 1,024 each: more than any script nests
+enum { SRC_MAX = 4194304, ARG_MAX = 16384, STAGE_MAX = 1024, XPOOL = 16384 };
+enum { RD_MAX = 256, HD_MAX = 128, FN_MIN = 64, SV_MAX = 1024, TMP_MAX = 256, FN_DEEP = 1000 };
 // characters written as numbers: c4lc without -conforming reads some
 // escapes its own way (a tab is 9 everywhere here)
 enum { C_TAB = 9, C_NL = 10, C_DQ = 34, C_SQ = 39, C_BS = 92, C_BQ = 96 };
@@ -89,7 +93,10 @@ enum { U_PROG = 0, U_CMD = 1 };
 // wildcards. XF_STR: kept in the pool, not made a word (x_str). XF_PAT: a
 // pattern, where what an unquoted $ gives is pattern too. XF_TILDE: ~ at
 // the start. XF_INQ: as if in "...". XF_HD: a here-document's body.
-enum { XF_ONE = 1, XF_STR = 2, XF_PAT = 4, XF_TILDE = 8, XF_INQ = 16, XF_HD = 32 };
+// XF_LOCKQ: the word of a ${...} in "...", where a " neither opens nor
+// closes quotes (x_lockq). XF_ASG: an assignment's value, where a ~ after
+// an unquoted : is expanded too (PATH=~/bin:~x/bin), as POSIX has it.
+enum { XF_ONE = 1, XF_STR = 2, XF_PAT = 4, XF_TILDE = 8, XF_INQ = 16, XF_HD = 32, XF_LOCKQ = 64, XF_ASG = 128 };
 
 // ---- what calls what before it is defined ----
 static int p_list(int ex);
@@ -119,6 +126,7 @@ static int opt_byname(char *name, int on);
 static void sh_reap();
 static void hs_clear();
 static void x_rebase(char *o, int n, char *nb);
+static char *x_tildeto(char *w, char *e);
 static int sh_write(int fd, char *b, int n);
 static int um_sym(char *s, int m);
 static void um_show(int m);
@@ -791,23 +799,30 @@ static int v_room() {
     return 0;
 }
 
+// >0 while command runs a builtin (command eval ...): a special builtin's
+// errors do not end the shell then, as POSIX has it (its specialness is
+// gone). sh_rofail: an assignment was refused (read only) since it was 0.
+static int cmd_soft;
+static int sh_rofail;
+
 // NAME (N characters) set to VALUE, its flags kept. 1 if it could not be.
 static int sh_setvar(char *name, int n, char *value) {
     char *s;
-    int i;
+    int i, vl;
     // readonly: refused, and a script ends (2), as POSIX's shell does
     if (!v_force && (i = v_find(name, n)) >= 0 && (sh_vfl[i] & V_RO)) {
         sh_ep(); ufprintf(STDERR, "%.*s: is read only\n", n, name);
-        if (!interactive) { sh_exiting = 1; sh_status = 2; }
+        sh_rofail = 1;
+        if (!interactive && !cmd_soft) { sh_exiting = 1; sh_status = 2; }
         return 1;
     }
     if (n == 4 && name[0] == 'P' && name[1] == 'A' && name[2] == 'T' && name[3] == 'H') hs_clear();
     if (n == 3 && name[0] == 'P' && name[1] == 'S' && !ps_def) { if (name[2] == '1') ps1_user = 1; if (name[2] == '2') ps2_user = 1; }
-    if (!(s = (char *)ualloc(n + ustrlen(value) + 2))) { ufprintf(STDERR, "sh: no memory for a variable\n"); return 1; }
-    i = 0;
-    while (i < n) { s[i] = name[i]; ++i; }
+    vl = ustrlen(value);
+    if (!(s = (char *)ualloc(n + vl + 2))) { ufprintf(STDERR, "sh: no memory for a variable\n"); return 1; }
+    memcpy(s, name, n);
     s[n] = '=';
-    ustrcpy(s + n + 1, value);
+    memcpy(s + n + 1, value, vl + 1);
     if ((i = v_find(name, n)) >= 0) {
         sj_var(name, n, i);
         free(sh_vars[i]);
@@ -1315,9 +1330,17 @@ static int sh_bracket(char *p, char *m, int c) {
     return neg ? !ok : ok;
 }
 
+// P (its mask M) against S. An unquoted \ in P (one an expansion gave:
+// a='\*'; case x in $a) makes the next character itself, as ash and bash
+// take it (since 2026-12-27)
 static int sh_match(char *p, char *m, char *s) {
     int r;
     while (*p) {
+        if (*p == C_BS && !*m && p[1]) {
+            if (p[1] != *s) return 0;
+            p = p + 2; m = m + 2; ++s;
+            continue;
+        }
         if (*p == '*' && !*m) {
             while (*p == '*' && !*m) { ++p; ++m; }
             if (!*p) return 1;
@@ -1414,10 +1437,16 @@ static void gl_walk(char *w, char *mw, int l, char **argv, int *k, int max, char
     cm[n] = 1;
     wild = sh_wild(comp, cm, n);
     if (!wild) {
+        // as it is, an unquoted \ (an expansion's) making the next itself
         if (l + n >= PATHW * 2 - 1) return;
         i = 0;
-        while (i < n) { gl_path[l + i] = comp[i]; ++i; }
-        gl_walk(w + n, mw + n, l + n, argv, k, max, word);
+        j = 0;
+        while (i < n) {
+            if (comp[i] == C_BS && !cm[i] && i + 1 < n) ++i;
+            gl_path[l + j] = comp[i];
+            ++i; ++j;
+        }
+        gl_walk(w + n, mw + n, l + j, argv, k, max, word);
         return;
     }
     gl_path[l] = 0;
@@ -2061,14 +2090,22 @@ static int xflags;
 static char **sh_args;     // ARG_MAX of them, from the heap (sh_tables), not in the image
 static int args_top;  // sh_args' first free slot: a command expanded inside another's words goes above
 
-enum { XS_N = 10 };
+// 1 while the word of a ${...} that is in "..." is expanded: all of it is
+// quoted, and a " in it is a quote's mark that changes nothing ("${x:+"$y"}"
+// is one field, and "${x:+"a*"}" no pattern), as POSIX, ash and bash have
+// it. Until 2026-12-27 such a " ended the quoting.
+static int x_lockq;
+
+enum { XS_N = 11 };
 static void x_save(int *s) {
     s[0] = xused; s[1] = xstart; s[2] = xhave; s[3] = xwild; s[4] = xerr;
     s[5] = (int)xargv; s[6] = xargc; s[7] = xmax; s[8] = xflags; s[9] = x_atnone;
+    s[10] = x_lockq;
 }
 static void x_restore(int *s) {
     xused = s[0]; xstart = s[1]; xhave = s[2]; xwild = s[3]; xerr = s[4];
     xargv = (char **)s[5]; xargc = s[6]; xmax = s[7]; xflags = s[8]; x_atnone = s[9];
+    x_lockq = s[10];
 }
 
 // pointers into the block at O (N bytes) moved to the one at NB: the words
@@ -2086,7 +2123,7 @@ static void x_rebase(char *o, int n, char *nb) {
 static int xcap;
 static int x_grow(int need) {
     char *nb, *nm;
-    int c, i;
+    int c;
     c = xcap * 2;
     while (xused + need >= c) c = c * 2;
     nb = (char *)ualloc(c);
@@ -2098,8 +2135,8 @@ static int x_grow(int need) {
         xerr = 1;
         return 0 - 1;
     }
-    i = 0;
-    while (i < xused) { nb[i] = xbuf[i]; nm[i] = xmask[i]; ++i; }
+    memcpy(nb, xbuf, xused);
+    memcpy(nm, xmask, xused);
     x_rebase(xbuf, xcap, nb);
     free(xbuf);
     free(xmask);
@@ -2116,6 +2153,23 @@ static void x_put(int c, int quoted) {
     ++xused;
     xhave = 1;
     if (!quoted && (c == '*' || c == '?' || c == '[')) xwild = 1;
+}
+
+// N characters at V, as x_put each, in one copy: the pool grown once, not
+// a character at a time (a $(...) of a megabyte, plan-shell 2026-12-27)
+static void x_puts(char *v, int n, int quoted) {
+    int i;
+    if (n <= 0 || xerr) return;
+    if (xused + n > xcap - 1 && x_grow(n + 1) < 0) return;
+    memcpy(xbuf + xused, v, n);
+    memset(xmask + xused, quoted, n);
+    if (!quoted && !xwild && !(xflags & XF_ONE)) {
+        i = 0;
+        while (i < n && v[i] != '*' && v[i] != '?' && v[i] != '[') ++i;
+        if (i < n) xwild = 1;
+    }
+    xused = xused + n;
+    xhave = 1;
 }
 
 // the word made so far, if it is one, onto xargv
@@ -2173,18 +2227,25 @@ static int x_ws(int c) {
 // never a wildcard outside a pattern)
 static void x_value(char *v, int q) {
     char *ifs;
-    int i, c, quoted, nonws;
+    int i, j, c, quoted, nonws;
     if (!v) return;
     quoted = q ? 1 : 0;
     if (q || (xflags & XF_ONE)) {
-        while (*v && !xerr) { x_put(*v, quoted); ++v; }
+        x_puts(v, ustrlen(v), quoted);
         return;
     }
     ifs = x_ifs();
     i = 0;
     while (v[i] && !xerr) {
         c = v[i];
-        if (!x_in(ifs, c)) { x_put(c, quoted); ++i; continue; }
+        if (!x_in(ifs, c)) {
+            // the run up to the next IFS character, in one copy
+            j = i + 1;
+            while (v[j] && !x_in(ifs, v[j])) ++j;
+            x_puts(v + i, j - i, quoted);
+            i = j;
+            continue;
+        }
         // IFS white space runs together, and around one other IFS character
         nonws = 0;
         while (v[i] && x_in(ifs, v[i]) && x_ws(v[i])) ++i;
@@ -2257,6 +2318,8 @@ static char *x_str(char *w, char *e, int flags) {
     xstart = xused;
     xhave = 0; xwild = 0; x_atnone = 0;
     xflags = XF_ONE | XF_STR | (flags & XF_PAT);
+    x_lockq = (flags & XF_LOCKQ) ? 1 : 0;
+    if ((flags & XF_TILDE) && w < e && *w == '~') w = x_tildeto(w, e);
     x_word(w, e, (flags & XF_INQ) ? 1 : 0, (flags & XF_HD) ? 1 : 0);
     n = xused - at;
     err = xerr;
@@ -2301,11 +2364,12 @@ static char *x_home(char *user, int n) {
     return homebuf[0] ? homebuf : 0;
 }
 
-static char *x_tilde(char *w) {
+// the ~ at W, in a word that ends at E: as x_tilde
+static char *x_tildeto(char *w, char *e) {
     char *p, *h;
     int n;
     p = w + 1;
-    while (*p && *p != '/' && *p != ':') {
+    while (p < e && *p && *p != '/' && *p != ':') {
         if (*p == C_SQ || *p == C_DQ || *p == C_BS || *p == '$' || *p == C_BQ) return w;
         ++p;
     }
@@ -2316,6 +2380,10 @@ static char *x_tilde(char *w) {
     xhave = 1;
     while (*h) { x_put(*h, 1); ++h; }
     return p;
+}
+
+static char *x_tilde(char *w) {
+    return x_tildeto(w, w + ustrlen(w));
 }
 
 // ---- $((...)) ----
@@ -2776,6 +2844,7 @@ static void x_cmdsub(char *text, int n, int q) {
     snap = sv_snapshot();
     rm = rd_top;
     otr = tr_enter();
+    tr_outer = otr;
     ows = x_wsplit;
     x_wsplit = 0;
     ++sh_sub;
@@ -2800,8 +2869,7 @@ static void x_cmdsub(char *text, int n, int q) {
             if (got < cap) continue;
             // all of it, however much: the block twice as big
             if (!(nout = (char *)ualloc(2 * cap + 1))) { ufprintf(STDERR, "sh: no memory for what $(...) printed (%d characters)\n", got); xerr = 1; break; }
-            i = 0;
-            while (i < got) { nout[i] = out[i]; ++i; }
+            memcpy(nout, out, got);
             free(out);
             out = nout;
             cap = 2 * cap;
@@ -2952,7 +3020,7 @@ static char *x_replace(char *nm, int n, char *p, char *wend, char *end, int q, c
     if (!(pat = x_str(p, sl, XF_PAT))) return end;
     pm = x_strmask;
     r = 0;
-    if (sl < wend) { if (!(r = x_str(sl + 1, wend, q ? XF_INQ : 0))) { free(pat); return end; } }
+    if (sl < wend) { if (!(r = x_str(sl + 1, wend, q ? XF_INQ | XF_LOCKQ : 0))) { free(pat); return end; } }
     rl = r ? ustrlen(r) : 0;
     vl = ustrlen(v);
     oc = 2 * vl + 64;
@@ -2996,6 +3064,21 @@ static char *x_replace(char *nm, int n, char *p, char *wend, char *end, int q, c
 }
 
 // ${...} at W, in "..." or not (Q): where the word goes on
+// the word W..E of a ${N-W} or ${N+W}, in "..." or not (Q): unquoted, its
+// own blanks split it (POSIX's field splitting); in "...", all of it is
+// quoted (x_lockq)
+static void x_bword(char *w, char *e, int q) {
+    int k, l;
+    k = x_wsplit;
+    l = x_lockq;
+    x_wsplit = !q;
+    if (q) x_lockq = 1;
+    else if (w < e && *w == '~') w = x_tildeto(w, e);
+    x_word(w, e, q, 0);
+    x_wsplit = k;
+    x_lockq = l;
+}
+
 static char *x_brace(char *w, char *e, int q) {
     char *p, *end, *wend, *nm, *v, *r, *name;
     int n, colon, op, set, use, k;
@@ -3048,8 +3131,8 @@ static char *x_brace(char *w, char *e, int q) {
     else { sh_bad = 0; v = sh_param(nm, n); if (sh_bad) { x_badsub(w, end); return end; } }
     set = v != 0;
     use = colon ? (!v || !*v) : !set;
-    if (op == '-') { if (use) { k = x_wsplit; x_wsplit = !q; x_word(p, wend, q, 0); x_wsplit = k; } else x_value(v, q); }
-    else if (op == '+') { if (!use) { k = x_wsplit; x_wsplit = !q; x_word(p, wend, q, 0); x_wsplit = k; } }
+    if (op == '-') { if (use) x_bword(p, wend, q); else x_value(v, q); }
+    else if (op == '+') { if (!use) x_bword(p, wend, q); }
     else if (op == '=') {
         if (!use) { x_value(v, q); return end; }
         if (!sh_namechar(*nm, 1)) {
@@ -3057,14 +3140,14 @@ static char *x_brace(char *w, char *e, int q) {
             xerr = 1;
             return end;
         }
-        if (!(r = x_str(p, wend, q ? XF_INQ : 0))) return end;
+        if (!(r = x_str(p, wend, q ? XF_INQ | XF_LOCKQ : 0))) return end;
         sh_setvar(nm, n, r);
         x_value(r, q);
         free(r);
     }
     else if (op == '?') {
         if (!use) { x_value(v, q); return end; }
-        r = x_str(p, wend, q ? XF_INQ : 0);
+        r = x_str(p, wend, q ? XF_INQ | XF_LOCKQ : 0);
         name = sh_dup(nm, n);
         if (!xerr || r) { sh_ep(); ufprintf(STDERR, "%s: %s\n", name, (r && *r) ? r : colon ? "parameter not set or null" : "parameter not set"); }
         free(name);
@@ -3074,7 +3157,7 @@ static char *x_brace(char *w, char *e, int q) {
     }
     else {
         // in "..." too, P is a pattern: what quotes it is its own quotes
-        if (!(r = x_str(p, wend, XF_PAT))) return end;
+        if (!(r = x_str(p, wend, XF_PAT | (q ? 0 : XF_TILDE)))) return end;
         name = x_strip(v ? v : "", r, x_strmask, op);
         free(r);
         if (name) { x_value(name, q); free(name); }
@@ -3161,7 +3244,7 @@ static void x_word(char *w, char *e, int q, int hd) {
             while (w < e && *w && *w != C_SQ) { x_put(*w, 1); ++w; }
             if (w < e && *w) ++w;
         }
-        else if (c == C_DQ && !hd) { xhave = 1; q = !q; ++w; }
+        else if (c == C_DQ && !hd) { xhave = 1; if (!x_lockq) q = !q; ++w; }
         else if (c == C_BS) {
             c = w + 1 < e ? w[1] : 0;
             if (!c) { if (hd) x_put(C_BS, 1); ++w; }
@@ -3174,6 +3257,10 @@ static void x_word(char *w, char *e, int q, int hd) {
         else if (c == C_BQ) w = x_backq(w, e, q || hd);
         // the word of an unquoted ${N-W} or ${N+W}: its own unquoted blanks
         // split it too, as an expansion's are (POSIX's field splitting)
+        else if (c == ':' && !q && !hd && (xflags & XF_ASG) && w + 1 < e && w[1] == '~') {
+            x_put(c, 0);
+            w = x_tildeto(w + 1, e);
+        }
         else if (x_wsplit && !q && !hd && !(xflags & XF_ONE) && x_in(x_ifs(), c)) {
             if (x_ws(c)) x_brk(); else x_cut();
             ++w;
@@ -3194,6 +3281,7 @@ static int sh_expand(char *w, char **argv, int argc, int max, int flags) {
     xhave = flags & XF_ONE;
     xwild = 0;
     x_atnone = 0;
+    x_lockq = 0;
     if ((flags & XF_TILDE) && *w == '~') w = x_tilde(w);
     x_word(w, w + ustrlen(w), 0, 0);
     x_field();
@@ -3343,11 +3431,15 @@ static int rd_apply(int s, int e) {
 //
 // The exported variables, and the NAME=VALUE words of tokens S to E
 // before the command's name, which are its alone: 0, or 1 (said why).
+// Each is expanded once those before it are made, as POSIX has it (b=$a
+// c=$b cmd: c is a's value): they are the shell's own while the next ones
+// are expanded, and put back after (sv_push; until 2026-12-27 each saw the
+// variables as they were before the command).
 static int env_make(int s, int e) {
     char **env;
     char *one[2];
     char *v;
-    int i, k, n, na, j, dup;
+    int i, k, n, na, j, dup, mark, vi;
     na = 0;
     i = s;
     while (i < e) {
@@ -3360,19 +3452,23 @@ static int env_make(int s, int e) {
     if (!(env = (char **)ualloc((nvars + na + 1) * sizeof(char *)))) { ufprintf(STDERR, "sh: out of memory\n"); return 1; }
     k = 0;
     i = s;
+    mark = sv_top;
     while (i < e && k < na) {
         if (tk_t[i] != TK_WORD) { i = i + (tk_t[i] == TK_IONUM ? 3 : 2); continue; }
         n = sh_assign(tk_w[i]);
-        if (sh_expand(tk_w[i] + n + 1, one, 0, 1, XF_ONE | XF_TILDE) < 0) { while (k) { --k; free(env[k]); } free(env); return 1; }
+        if (sh_expand(tk_w[i] + n + 1, one, 0, 1, XF_ONE | XF_TILDE | XF_ASG) < 0) { sv_pop(mark); while (k) { --k; free(env[k]); } free(env); return 1; }
         if (!(v = (char *)ualloc(n + ustrlen(one[0]) + 2))) break;
         j = 0;
         while (j < n) { v[j] = tk_w[i][j]; ++j; }
         v[n] = '=';
         ustrcpy(v + n + 1, one[0]);
         env[k] = v;
+        // the shell's for a while, where another follows to see it
+        if (k + 1 < na && !((vi = v_find(tk_w[i], n)) >= 0 && (sh_vfl[vi] & V_RO)) && !sv_push(tk_w[i], n)) sh_setvar(tk_w[i], n, v + n + 1);
         ++k;
         ++i;
     }
+    sv_pop(mark);
     na = k;
     i = 0;
     while (i < nvars) {
@@ -3891,18 +3987,41 @@ static int bi_export(char **argv, int argc) {
 
 static int bi_unset(char **argv, int argc) {
     int k, fns, i, bad;
+    char *a;
     fns = 0;
     bad = 0;
     k = 1;
-    if (k < argc && !ustrcmp(argv[k], "-f")) { fns = 1; ++k; }
-    else if (k < argc && !ustrcmp(argv[k], "-v")) ++k;
+    // -f, -v, and -- to end them; another is refused (2), as ash does
+    while (k < argc && argv[k][0] == '-' && argv[k][1]) {
+        a = argv[k];
+        ++k;
+        if (!ustrcmp(a, "--")) break;
+        // each letter its own option, as getopt reads them (unset -ff f)
+        ++a;
+        while (*a) {
+            if (*a == 'f') fns = 1;
+            else if (*a == 'v') fns = 0;
+            else {
+                sh_bep("unset"); ufprintf(STDERR, "illegal option -%c\n", *a);
+                if (!interactive && !cmd_soft) { sh_exiting = 1; sh_status = 2; }
+                return 2;
+            }
+            ++a;
+        }
+    }
     while (k < argc) {
+        // a variable's name, or none ("-" among them): said, 2
+        if (!fns && !sh_isname(argv[k])) {
+            sh_bep("unset"); ufprintf(STDERR, "%s: bad variable name\n", argv[k]);
+            if (!interactive && !cmd_soft) { sh_exiting = 1; sh_status = 2; }
+            return 2;
+        }
         if (fns) { if ((i = fn_find(argv[k])) >= 0) fn_unset(i); }
         else if ((i = v_find(argv[k], ustrlen(argv[k]))) >= 0) {
             if (sh_vfl[i] & V_RO) {
                 sh_bep("unset"); ufprintf(STDERR, "%s: is read only\n", argv[k]);
                 bad = 1;
-                if (!interactive) { sh_exiting = 1; sh_status = 2; }
+                if (!interactive && !cmd_soft) { sh_exiting = 1; sh_status = 2; }
             }
             else v_unset(i);
         }
@@ -4241,11 +4360,19 @@ static int sh_exittrap(int st) {
     return st;
 }
 
+// The outer traps while a $(...) has set none of its own: what trap with
+// no operands lists there, so that old=$(trap) keeps the shell's to eval
+// later (POSIX; ash). A ( ... ) lists its own alone, as ash's. 0 once one
+// is set, or outside.
+static char **tr_outer;
+
 // into a ( ... ) or $(...): the outer traps kept, the inner ones started
 static char **tr_enter() {
     char **o;
     int i;
-    if (!(o = (char **)ualloc(TR_N * sizeof(char *)))) return 0;
+    if (!(o = (char **)ualloc((TR_N + 1) * sizeof(char *)))) return 0;
+    o[TR_N] = (char *)tr_outer;
+    tr_outer = 0;
     i = 0;
     while (i < TR_N) {
         o[i] = tr_act[i];
@@ -4269,15 +4396,18 @@ static int tr_leave(char **o, int st) {
         tr_pend[i] = 0;
         ++i;
     }
+    tr_outer = (char **)o[TR_N];
     free(o);
     return st;
 }
 
 static void tr_list() {
+    char **t;
     int i;
+    t = tr_outer ? tr_outer : tr_act;
     i = 0;
     while (i < TR_N) {
-        if (tr_act[i]) { uputs("trap -- "); sh_putq(tr_act[i]); uprintf(" %s\n", sig_name(i)); }
+        if (t[i]) { uputs("trap -- "); sh_putq(t[i]); uprintf(" %s\n", sig_name(i)); }
         ++i;
     }
 }
@@ -4300,6 +4430,7 @@ static int bi_trap(char **argv, int argc) {
         if (s < 0) { ufprintf(STDERR, "trap: %s: no such signal\n", argv[k]); bad = 1; }
         else if (s == 9 || s == 19) { ufprintf(STDERR, "trap: %s: cannot be caught\n", argv[k]); bad = 1; }
         else {
+            tr_outer = 0;    // the subshell's own from now on
             if (tr_act[s]) free(tr_act[s]);
             tr_act[s] = !ustrcmp(act, "-") ? 0 : sh_dup(act, ustrlen(act));
             if (!tr_ignored_at_entry(s)) tr_install(s);
@@ -4711,13 +4842,15 @@ static int bi_getopts(char **argv, int argc) {
     char **av;
     char *os, *name, *a, *o, *ov;
     char one[2];
-    int nav, ind, c, silent;
+    int nav, ind, c, silent, quiet;
     if (argc < 3) { ufprintf(STDERR, "getopts: OPTSTRING NAME [ARG...]\n"); return 2; }
     os = argv[1];
     name = argv[2];
     if (argc > 3) { av = argv + 3; nav = argc - 3; } else { av = sh_pos; nav = sh_npos; }
     silent = os[0] == ':';
     if (silent) ++os;
+    // OPTERR=0: no message of its own, though the answers are as without it (POSIX)
+    quiet = (ov = v_get("OPTERR", 6)) && ov[0] == '0' && !ov[1];
     ov = v_get("OPTIND", 6);
     ind = ov ? sh_atoi(ov) : 1;
     if (ind < 1) ind = 1;
@@ -4736,7 +4869,7 @@ static int bi_getopts(char **argv, int argc) {
     while (*o && (*o != c || c == ':')) ++o;
     if (!*o) {
         if (silent) sh_setvar("OPTARG", 6, one);
-        else { ufprintf(STDERR, "Illegal option -%c\n", c); v_unset_name("OPTARG"); }
+        else { if (!quiet) ufprintf(STDERR, "Illegal option -%c\n", c); v_unset_name("OPTARG"); }
         sh_setvar(name, ustrlen(name), "?");
     }
     else if (o[1] == ':') {
@@ -4744,7 +4877,7 @@ static int bi_getopts(char **argv, int argc) {
         else if (ind < nav) { sh_setvar("OPTARG", 6, av[ind]); ind = ind + 2; go_pos = 1; }
         else {
             if (silent) { sh_setvar("OPTARG", 6, one); sh_setvar(name, ustrlen(name), ":"); }
-            else { ufprintf(STDERR, "No arg for -%c option\n", c); v_unset_name("OPTARG"); sh_setvar(name, ustrlen(name), "?"); }
+            else { if (!quiet) ufprintf(STDERR, "No arg for -%c option\n", c); v_unset_name("OPTARG"); sh_setvar(name, ustrlen(name), "?"); }
             ++ind;
             go_pos = 1;
             go_last = ind;
@@ -5388,7 +5521,7 @@ static int sh_assigns(int s, int e, int temp) {
     while (i < e) {
         if (tk_t[i] != TK_WORD) { i = i + (tk_t[i] == TK_IONUM ? 3 : 2); continue; }
         if (!(n = sh_assign(tk_w[i]))) break;
-        if (sh_expand(tk_w[i] + n + 1, one, 0, 1, XF_ONE | XF_TILDE) < 0) return 1;
+        if (sh_expand(tk_w[i] + n + 1, one, 0, 1, XF_ONE | XF_TILDE | XF_ASG) < 0) return 1;
         if (temp && sv_push(tk_w[i], n)) return 1;
         if (opt_x && !temp) {
             tk_w[i][n] = 0;
@@ -5505,7 +5638,8 @@ static int sh_external(int s, int e, int mine, int bg, char **argv, int n) {
     if (pid < 0) {
         sh_ep();
         if (err == SPAWN_NOMEM) ufprintf(STDERR, "%s: out of memory to start it\n", argv[0]);
-        else if (err == SPAWN_NOENT && !argv[0][0]) { ufprintf(STDERR, ": Permission denied\n"); err = SPAWN_ACCES; }
+        // an empty name: ash's words, and 127 as ash and bash, the name being none
+        else if (err == SPAWN_NOENT && !argv[0][0]) ufprintf(STDERR, ": Permission denied\n");
         else if (err == SPAWN_NOENT) ufprintf(STDERR, "%s: not found\n", argv[0]);
         else if (err == SPAWN_ACCES) ufprintf(STDERR, "%s: Permission denied\n", argv[0]);
         else { ufprintf(STDERR, "%s: cannot run it\n", argv[0]); sh_why(argv[0]); }
@@ -5542,9 +5676,15 @@ static int sh_exec(int s, int e, int mine, int bg, char **argv, int n) {
     int sb[4];
     int mark, form, found, r, st;
     if (n == 1) {
-        if (sh_assigns(s, e, 0)) return 1;
+        // the redirections first, then the assignments (POSIX 2.9.1): one
+        // that cannot be made ends a script, exec being a special builtin
         mark = rd_top;
-        if (rd_apply(s, e)) { rd_undo(mark); return 1; }
+        if (rd_apply(s, e)) {
+            rd_undo(mark);
+            if (!interactive && !cmd_soft) { sh_exiting = 1; sh_status = 2; }
+            return 2;
+        }
+        if (sh_assigns(s, e, 0)) { rd_undo(mark); return 1; }
         if (mine || bg) rd_undo(mark);
         else if (!sh_sub) rd_keep(mark);
         return 0;
@@ -5607,6 +5747,21 @@ static int al_expand(int s, int e, int w, int mine) {
     return st;
 }
 
+// POSIX's special builtins: an error of theirs ends a script
+static int bi_special(char *n) {
+    static char *sp[16];
+    int i;
+    if (!sp[0]) {
+        sp[0] = "break"; sp[1] = ":"; sp[2] = "continue"; sp[3] = "."; sp[4] = "eval";
+        sp[5] = "exec"; sp[6] = "exit"; sp[7] = "export"; sp[8] = "readonly";
+        sp[9] = "return"; sp[10] = "set"; sp[11] = "shift"; sp[12] = "times";
+        sp[13] = "trap"; sp[14] = "unset"; sp[15] = 0;
+    }
+    i = 0;
+    while (sp[i]) { if (!ustrcmp(sp[i], n)) return 1; ++i; }
+    return 0;
+}
+
 static int sh_simple2(int s, int e, int mine, int bg, int base) {
     char **argv;
     int i, argc, n, prefix, st, mark, svm, svm2, fi, bi, nofn;
@@ -5640,9 +5795,10 @@ static int sh_simple2(int s, int e, int mine, int bg, int base) {
         // and undone
         mark = rd_top;
         st = rd_apply(s, e);
-        if (!st && sh_assigns(s, e, 0)) st = 1;
+        sh_rofail = 0;
+        if (!st && sh_assigns(s, e, 0)) st = sh_rofail ? 2 : 1;
         rd_undo(mark);
-        if (st) return 1;
+        if (st) return st;
         return x_cmdst >= 0 ? x_cmdst : 0;
     }
     if (opt_x) sh_trace(argv, n);
@@ -5659,13 +5815,19 @@ static int sh_simple2(int s, int e, int mine, int bg, int base) {
     if (fi < 0 && bi < 0) return sh_external(s, e, mine, bg, argv, n);
     // in the shell, or in a child of its own if a stage follows
     if (mine == 1 && (i = pl_child()) != 0) return i < 0 ? 1 : 0;
-    svm = sv_top;
-    if (sh_assigns(s, e, 1)) { sv_pop(svm); return 1; }
-    svm2 = sv_top;
     mark = rd_top;
-    if (rd_apply(s, e)) st = 1;
-    else if (fi >= 0) st = fn_call(fi, argv, n);
+    if (rd_apply(s, e)) {
+        rd_undo(mark);
+        if (fi < 0 && !nofn && bi_special(argv[0]) && !interactive) { sh_exiting = 1; sh_status = 2; }
+        return fi < 0 && bi_special(argv[0]) ? 2 : 1;
+    }
+    svm = sv_top;
+    if (sh_assigns(s, e, 1)) { sv_pop(svm); rd_undo(mark); return 1; }
+    svm2 = sv_top;
+    if (nofn) ++cmd_soft;
+    if (fi >= 0) st = fn_call(fi, argv, n);
     else st = bi_run(bi, argv, n);
+    if (nofn) --cmd_soft;
     rd_undo(mark);
     if (svm2 > svm) sv_drop(svm, svm2);
     return st;
@@ -7406,25 +7568,41 @@ static void sh_desktop_login() {
     if (!notop) sh_text("top", "-desktop");
 }
 
-// the big tables, from the heap rather than the image (every shell started
-// reads its image whole): 0, or -1
+// the big tables, zeroed data, which the image's file does not hold (a
+// shell's .c4r is no bigger for them): 0
+static char *st_args[ARG_MAX];
+static char *st_sv_name[SV_MAX];
+static char *st_sv_old[SV_MAX];
+static int st_sv_flg[SV_MAX];
+static int st_pl_stk[STAGE_MAX];
+static int st_pid_stk[STAGE_MAX];
+static int st_pid_stg[STAGE_MAX];
+
 static int sh_tables() {
-    char *b;
-    int i, w;
-    w = sizeof(int);
-    // one block for all of them: each block asked for may be a syscall
-    if (!(b = (char *)ualloc((ARG_MAX + 2 * SV_MAX) * sizeof(char *) + (SV_MAX + 3 * STAGE_MAX) * w))) return 0 - 1;
-    sh_args = (char **)b;                    b = b + ARG_MAX * sizeof(char *);
-    sv_name = (char **)b;                    b = b + SV_MAX * sizeof(char *);
-    sv_old = (char **)b;                     b = b + SV_MAX * sizeof(char *);
-    sv_flg = (int *)b;                       b = b + SV_MAX * w;
-    pl_stk = (int *)b;                       b = b + STAGE_MAX * w;
-    pid_stk = (int *)b;                      b = b + STAGE_MAX * w;
-    pid_stg = (int *)b;
+    int i;
+    // in the shell's own data, not the heap: from the heap, in one block
+    // or in seven, they left a boot's free memory in two pieces
+    // (test-c4ix-free, 2026-12-27)
+    sh_args = st_args;
+    sv_name = st_sv_name;
+    sv_old = st_sv_old;
+    sv_flg = st_sv_flg;
+    pl_stk = st_pl_stk;
+    pid_stk = st_pid_stk;
+    pid_stg = st_pid_stg;
     i = 0;
     while (i < ARG_MAX) { sh_args[i] = 0; ++i; }
     pl_rd = 0 - 1;
     return 0;
+}
+
+// fd 0 a terminal: a pty's slave (an ssh login), the console, or a pipe
+// with a window size (the desktop's Terminal sets one before it starts the
+// shell). A pipe or a file of commands is none: sh < FILE and cmd | sh are
+// not interactive, as POSIX has it (no banner, no prompt, a script's
+// rules), unless -i says so
+static int sh_fd0_tty() {
+    return uptykind(STDIN) == 1 || uwinsize(STDIN) >= 0;
 }
 
 int main(int argc, char **argv) {
@@ -7459,8 +7637,9 @@ int main(int argc, char **argv) {
     if (sa_p) inline_prompt = 1;
     else inline_prompt = sh_prompt_inline();
     if (sa_s) {
-        // -s ARG...: fd 0's commands, the ARGs $1...
-        interactive = sa_i;
+        // -s ARG...: fd 0's commands, the ARGs $1... (interactive as fd 0's
+        // commands alone are)
+        interactive = sa_i || sa_p || sh_fd0_tty();
         sh_pos = argv + sa_k;
         sh_npos = argc - sa_k;
     }
@@ -7482,6 +7661,9 @@ int main(int argc, char **argv) {
         sh_pos = argv + i + 1;
         sh_npos = argc - i - 1;
     }
+    // fd 0's commands: interactive with -i, the Terminal's -p, or where
+    // fd 0 is a terminal (sh_fd0_tty)
+    else interactive = sa_i || sa_p || sh_fd0_tty();
     if (interactive) {
         ed_init();
         __c4_signal(2, (int *)&sh_on_int);

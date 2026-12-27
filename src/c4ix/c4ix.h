@@ -376,7 +376,8 @@ enum {
     // a handler does not; setting a handler (C4IX_OP_SIGH: libc's
     // sigaction, sh's trap) ends it. libc's SIG_IGN, sh's trap '' SIG
     SYS_SIGIGN = 310,
-    // (311: kept for SYS_HVCALL, plan-trim)
+    // (311: free; plan-trim had kept it for an hv call, which plan-spflush
+    // made a record in the hv window instead)
     // path, first entry, buffer, its length: PATH's entries from number
     // INDEX, packed into BUF while they fit, each a byte of its kind (0 a
     // file, 1 a directory, 2 a symbolic link), its whole name (up to 255
@@ -1375,7 +1376,8 @@ enum {
     TF_NOCLDWAIT = 2048,       // SIGCHLD ignored (SYS_NOCLDWAIT): its children leave no zombies
     TF_LENT = 8192,            // memory of its own is lent to another task (SYS_MAPFROM)
     TF_HALTHOLD = 16384,       // holds a shutdown back (SYS_HALTHOLD): no SIGTERM, waited for
-    TF_NODUMP = 4096           // a setuid or setgid program's, until it execs again: no SYS_MAPFROM into it but root's
+    TF_NODUMP = 4096,          // a setuid or setgid program's, until it execs again: no SYS_MAPFROM into it but root's
+    TF_SHED = 32768            // a zombie whose memory is given back already (task_shed): its struct alone waits
 };
 #define TF_SET(t, b) ((t)->tflags = (t)->tflags | (b))
 #define TF_CLR(t, b) ((t)->tflags = (t)->tflags & ~(b))
@@ -1695,6 +1697,11 @@ int klock_drop_slow(int *lk);
 #define sched_current() sched_cur
 #define sched_in_trap() sched_intrap
 extern struct task *task_reaplist;  // released while running, to be freed (task.c)
+extern int task_nshed;              // zombies whose memory is to be given back (task.c, task_shed_later)
+void task_shed_later(struct task *t);
+void mmu_lent_expire();                            // lent regions their owners gave up: out of the borrowers' spaces a second on
+extern int mmu_nlent;                              // ... how many wait (mmu.c, mmu_lent_keep)
+void task_lend(struct task *t, int va, int n);   // without the MMU: the owner of VA marked lent (TF_LENT)
 void         task_exit(int code);
 void         task_zombify(struct task *t, int code);  // every death: wakes its waiter
 int          sched_events(struct task *t);  // SYS_EVWAIT: has what it waits for come?

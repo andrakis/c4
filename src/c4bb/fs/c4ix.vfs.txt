@@ -32,7 +32,7 @@ TOOLS = c4cc c4rlink c4rdump cpp c4sp c4th c4sc
 # setuid program (docs/c4ix-users.md, U4): its names are in /bin, and in
 # /usr/busybox/bin. USERS' names are in /bin too: C4IX has none of its own.
 USERS = addgroup adduser chpasswd delgroup deluser false groups id login true whoami
-BUSYBOX = addgroup adduser cat chgrp chmod chown chpasswd cp cryptpw delgroup deluser echo false flock ftpd ftpget ftpput grep groups head httpd hush id ln login ls mkdir mkfifo mv nc nslookup pgrep pidof ping pkill ps readlink realpath rm stat tail tcpsvd telnet touch true udpsvd uname wc wget whoami
+BUSYBOX = addgroup adduser cat chgrp chmod chown chpasswd clear cp cryptpw delgroup deluser echo false flock ftpd ftpget ftpput grep groups head httpd hush id less ln login ls mkdir mkfifo mv nc nslookup pgrep pidof ping pkill ps readlink realpath reset rm seq stat stty tail tcpsvd telnet timeout touch true udpsvd uname uptime wc wget whoami
 # ... and busybox-mmu's alone: ash, which forks, and the tools a
 # ./configure script runs (docs/busybox-port.md). With
 # PATH=/usr/busybox/mmu/bin:$PATH first, configure finds them before
@@ -48,8 +48,11 @@ BUSYBOX_MMU = ar ash awk basename cmp comm cut diff dirname egrep env expr fgrep
 # and install, the MMU ones in /bin already, are not here again. Not
 # here: the servers (ftpd, tcpsvd, udpsvd: ftpserver picks the build)
 # and hush. The shell's rm, mv and printf are its own builtins; these
-# are for what a program runs (xargs rm, find -exec)
-USR_BIN = chgrp chown cryptpw flock ftpget ftpput grep head mv pgrep pidof pkill readlink realpath rm stat tail telnet wget
+# are for what a program runs (xargs rm, find -exec). Since 2026-12-27 the
+# re-vendored Busybox's too: timeout, seq, less (more is a script that
+# runs it), uptime, and reset and clear for a terminal left in a mess
+# (stty is Busybox's too, for reset, but /bin/stty stays C4IX's)
+USR_BIN = chgrp chown cryptpw flock ftpget ftpput grep head mv pgrep pidof pkill readlink realpath rm stat tail telnet wget timeout seq less uptime reset clear
 USR_BIN_MMU = ar awk basename cmp comm cut diff dirname egrep env expr fgrep find mktemp od printf rmdir sed sleep sort tee tr uniq xargs
 # Unpacked over / after everything above, by c4ix-persist (which then
 # lays the last session's saved changes over it): in the background
@@ -189,6 +192,8 @@ DEV_ARCHIVES = c4ix-root.tgz c4ix-dev.tar
 				$1: ilink(/bin/busybox)
 			each($USR_BIN_MMU):
 				$1: ilink(/bin/busybox-mmu)
+			# more: less, under the name people type (src/c4ix/misc/more)
+			more: c4ix-more mode(755)
 		# Busybox's applets by name: PATH=/usr/busybox/bin:$PATH puts
 		# them first (BUSYBOX, above)
 		busybox/:

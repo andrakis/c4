@@ -19,7 +19,9 @@
 #   pkgcheck.py basereq OUT BITS   small repositories for needs-base: (test-pkg.sh
 #                                  runbase): OUT/old/ (base 1-c4.1), new/ (base and
 #                                  nb 1-c4.5, nb needing base 1-c4.5), app/ (nb
-#                                  alone), newer/ (base 1-c4.5, nb 1-c4.6)
+#                                  alone), newer/ (base 1-c4.5, nb 1-c4.6); nb has
+#                                  a file and a link whose names are 63 bytes long,
+#                                  the most C4IX allows (LONG, LONGLINK below)
 #   pkgcheck.py has IMG PKG        every file PKG's +FILES names is in the ext2
 #                                  image IMG with those bytes; its links too;
 #                                  its records in /usr/lib/pkg/records are its members
@@ -201,15 +203,15 @@ elif cmd == 'basereq':
     # (newer/), for upgrade
     out, bits = sys.argv[2], sys.argv[3]
     arch = 'ix' + bits
-    def make(d, name, ver, files, extra=''):
+    def make(d, name, ver, files, extra='', links=''):
         os.makedirs(os.path.join(out, d, arch), exist_ok=True)
         size = sum(len(b) for b in files.values())
         man = f'name: {name}-{bits}\nversion: {ver}\narch: {arch}\nsummary: {name} for the needs-base test\n{extra}size: {size}\n'
         lst = ''.join(f'{p} {len(b)} {hashlib.sha256(b).hexdigest()}\n' for p, b in sorted(files.items()))
         fn = os.path.join(out, d, arch, f'{name}-{bits}_{ver}_{arch}.pkg')
-        pack(fn, [('+PKG', man.encode()), ('+FILES', lst.encode()), ('+LINKS', b''), ('+APPS', b'')] +
+        pack(fn, [('+PKG', man.encode()), ('+FILES', lst.encode()), ('+LINKS', links.encode()), ('+APPS', b'')] +
              [(p.lstrip('/'), b) for p, b in sorted(files.items())])
-        same = ''.join(l for l in man.splitlines(True) if not l.startswith('version: ')) + lst
+        same = ''.join(l for l in man.splitlines(True) if not l.startswith('version: ')) + lst + links
         idx = os.path.join(out, d, 'INDEX')
         was = open(idx).read().rstrip('\n') + '\n\n' if os.path.exists(idx) else ''
         open(idx, 'w').write(was + man + f'kb: 1\ncontent: {hashlib.sha256(same.encode()).hexdigest()}\n'
@@ -219,9 +221,14 @@ elif cmd == 'basereq':
     make('old', 'base', '1-c4.1', {'/usr/share/nbtest/base.txt': b'base one\n'}, 'provides: base\n')
     for d in ('new', 'newer'):
         make(d, 'base', '1-c4.5', {'/usr/share/nbtest/base.txt': b'base five\n'}, 'provides: base\n')
+    # (a name 63 bytes long: PATH.pkgnew had no room beside it, 2026-12-26)
+    long = '/usr/share/nbtest/' + ('a-file-name-as-long-as-c4ix-allows-' + 'x' * 64)[:59] + '.txt'
+    link = '/usr/share/nbtest/' + ('a-link-name-as-long-as-c4ix-allows-' + 'y' * 64)[:59] + '.txt'
+    assert len(os.path.basename(long)) == 63 == len(os.path.basename(link))
+    nbl = f'{link} {long}\n'
     for d in ('new', 'app'):
-        make(d, 'nb', '1-c4.5', {'/usr/share/nbtest/nb.txt': b'nb five\n'}, 'needs-base: 1-c4.5\nprovides: nb\n')
-    make('newer', 'nb', '1-c4.6', {'/usr/share/nbtest/nb.txt': b'nb six\n'}, 'needs-base: 1-c4.5\nprovides: nb\n')
+        make(d, 'nb', '1-c4.5', {'/usr/share/nbtest/nb.txt': b'nb five\n', long: b'long five\n'}, 'needs-base: 1-c4.5\nprovides: nb\n', nbl)
+    make('newer', 'nb', '1-c4.6', {'/usr/share/nbtest/nb.txt': b'nb six\n', long: b'long six\n'}, 'needs-base: 1-c4.5\nprovides: nb\n', nbl)
     print('pkgcheck: old/, new/, app/ and newer/ in', out)
 elif cmd in ('has', 'gone'):
     img, pkg = sys.argv[2], sys.argv[3]

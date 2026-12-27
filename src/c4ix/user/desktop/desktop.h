@@ -174,7 +174,7 @@ int  xp_band(int *x, int line);                  // the band beside LINE, or -1
 void xp_draw(int *x, int ox, int oy, int cw, int ch, int *cols, int modified, int focused);
 int  xp_mouse(int *x, int ev, int px, int py, int cw, int ch);   // 1 used, 0 not, 2 a line (xp_goto), -1, -2
 int  xp_key(int *x, int code, int ch, int mods);                 // 1 used, 0 not, 2 a line (xp_goto)
-int  xp_goto(int *x, char *path);                // the line asked for, its file into PATH (128)
+int  xp_goto(int *x, char *path);                // the line asked for, its file into PATH (C4IX_PATH_MAX bytes)
 
 void about_open();
 void about_draw(struct win *w, int ox, int oy, int cw, int ch, int focused);
@@ -189,6 +189,7 @@ void settings_key(struct win *w, int code, int ch, int mods);
 int  theme_count();
 char *theme_name(int i);
 int  theme_scheme();               // the scheme in use
+int  theme_default();              // the scheme the desktop starts in (Modern, or Hypervisor's)
 int  theme_bg();                   // the desktop's own colour, or -1 for the scheme's
 void theme_set(int scheme, int bg); // the picture off
 void theme_set_wall(int on);        // the picture (wall.c) on or off

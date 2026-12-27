@@ -121,6 +121,17 @@ VARIABLE NODE-SIZE                       \ field cursor for the kind in hand
    CREATE  TAG-MAX 0 ?DO ['] NO-METHOD , LOOP
    DOES> ( node body -- )  OVER >TAG CELLS + @ EXECUTE ;
 
+\ ... and one whose calls a hook may answer first: 'GEN-HOOK, when not
+\ 0, is ( node -- f ), true when it has dealt with the node (gen.f's
+\ RU-HOOK: a tested value still in A). 0 the rest of the time, so a call
+\ costs one fetch more.
+VARIABLE 'GEN-HOOK   0 'GEN-HOOK !
+: HOOKED-GENERIC: ( "name" -- )
+   CREATE  TAG-MAX 0 ?DO ['] NO-METHOD , LOOP
+   DOES> ( node body -- )
+      'GEN-HOOK @ IF OVER 'GEN-HOOK @ EXECUTE IF 2DROP EXIT THEN THEN
+      OVER >TAG CELLS + @ EXECUTE ;
+
 VARIABLE M-TABLE   VARIABLE M-TAG
 CREATE M-NAME 96 ALLOT   VARIABLE M-LEN
 : M-CAT ( a u -- )                       \ append to the method's name

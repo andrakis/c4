@@ -1,0 +1,39 @@
+A pty session's output whole at its end (plan-termgame 1.4):
+- svr-chansession.c, ptycommand: the channel writes the master through a
+  dup of it, as OpenSSH's sshd does (session.c, do_exec_pty). With one
+  descriptor for both ways (bidir_fd 0), check_close's close of the write
+  side, at the client's EOF or once the child had exited, closed the read
+  side too: what the pty still held was lost, and the session hung up.
+  `ssh -tt host CMD < /dev/null` got nothing at all.
+
+diff --git a/src/svr-chansession.c b/src/svr-chansession.c
+index a2ea1fcf..16b1e991 100644
+--- a/src/svr-chansession.c
++++ b/src/svr-chansession.c
+@@ -923,13 +923,25 @@ static int ptycommand(struct Channel *channel, struct ChanSess *chansess) {
+ 		addchildpid(chansess, pid);
+ 
+ 		close(chansess->slave);
+-		channel->writefd = chansess->master;
++		/* The master read and written through two descriptors, as OpenSSH's
++		   sshd has it (session.c, do_exec_pty): check_close closes the
++		   write side when the client sends EOF or the child has exited, and
++		   with one shared descriptor (bidir_fd 0) that close took the read
++		   side too, so the output still waiting in the pty was lost and the
++		   session hung up. Now the reads go on until the master is drained. */
+ 		channel->readfd = chansess->master;
++		channel->writefd = dup(chansess->master);
++		if (channel->writefd < 0) {
++			dropbear_log(LOG_WARNING, "pty: no second descriptor, output may be cut short at the end");
++			channel->writefd = chansess->master;
++		}
+ 		/* don't need to set stderr here */
+ 		ses.maxfd = MAX(ses.maxfd, chansess->master);
++		ses.maxfd = MAX(ses.maxfd, channel->writefd);
+ 		channel->bidir_fd = 0;
+ 
+ 		setnonblocking(chansess->master);
++		setnonblocking(channel->writefd);
+ 
+ 	}
+ 

@@ -711,12 +711,104 @@ void task_release(struct task *t) {
     sched_unlock();
 }
 
+// ---- a zombie's memory, given back as it ends ----
+//
+// A zombie whose parent waits the POSIX way (waitpid: the shell since
+// plan-shell M1) is its parent's to reap, and until then it held all its
+// memory: six 16 MB jobs that had ended, at an interactive shell's prompt,
+// held a 32 MB machine (test-c4ix-loadctl). As Unix's do, a zombie gives
+// its memory back as soon as nobody is on its stack -- its image, heap,
+// stack, arguments, environment and address space, in task_destroy's
+// order -- and only its struct waits for the parent: the status, the name,
+// the counts ps and waitpid read. task_zombify notes its id
+// (task_shed_later); task_reap sheds it at the next safe point, and the
+// idle loop's sweep (task_reap_orphans) any the list had no room for.
+// Not a thread (its memory is its leader's), nor a leader whose threads
+// are in it still.
+enum { SHED_MAX = 64 };
+static int shed_ids[SHED_MAX];
+int task_nshed;
+
+void task_shed_later(struct task *t) {
+    sched_lock();
+    if (task_nshed < SHED_MAX) { shed_ids[task_nshed] = t->id; ++task_nshed; }
+    sched_unlock();
+}
+
+// Without the MMU, N bytes at VA that T reads from a task it started (or
+// one they started) -- the desktop a window's frames, umapfrom -- which
+// mmu_mapfrom has nothing to map for: their owner marked lent (TF_LENT),
+// so that task_shed leaves its memory until it is reaped, as it does
+// under the MMU. There the pages would leave the desktop's space, and its
+// next draw fault; here they would be freed and drawn from all the same,
+// another task's by then (2026-12-27). The owner: the task whose heap
+// block, or whose image (its data in it), holds VA.
+void task_lend(struct task *t, int va, int n) {
+    struct task *c, *p;
+    int *h, k, hit;
+    if (!t || n <= 0) return;
+    sched_lock();
+    c = task_head;
+    while (c) {
+        if (c != t && !(c->tflags & TF_LENT) && c->privs == PRIV_USER) {
+            p = c; k = 0;
+            while (p && p != t && k < 64) { p = p->parent ? task_get(p->parent) : 0; ++k; }
+            if (p == t) {
+                hit = c->img_data && va >= c->img_data && va < c->img_data + c->img_bytes;
+                klock_take(umem_lock);
+                h = (int *)c->ublocks;
+                while (h && !hit) {
+                    if (va >= (int)(h + UBLOCK_WORDS) && va < (int)(h + UBLOCK_WORDS) + h[2]) hit = 1;
+                    h = (int *)h[0];
+                }
+                klock_drop(umem_lock);
+                if (hit) { TF_SET(c, TF_LENT); break; }
+            }
+        }
+        c = c->next;
+    }
+    sched_unlock();
+}
+
+// 1 when T is done with (shed, or never to be), 0 to try again later.
+// Never a task whose memory was lent (TF_LENT, SYS_MAPFROM): the desktop
+// draws a program's frames from its pages until it sees the program has
+// gone, by its pipe, and freeing them takes them out of the desktop's
+// space too (mmu_release) -- the display's next read of them faulted and
+// the desktop was killed (2026-12-27, test-desktop after net &). Such a
+// task's memory goes when it is reaped, as all of it did before.
+static int task_shed(struct task *t) {
+    if (t->state != TS_ZOMBIE || (t->tflags & (TF_THREAD | TF_SHED | TF_LENT)) || t->nthreads) return 1;
+    if (task_busy(t)) return 0;
+    ck_task_free(t);
+    task_drop_image(t);
+    if (t->stack) { utfree(t, t->stack); t->stack = 0; }
+    if (t->env_vec) { utfree(t, t->env_vec); t->env_vec = 0; }
+    if (t->env_data) { utfree(t, t->env_data); t->env_data = 0; }
+    umem_free_all(t, 1);
+    mmu_task_done(t);
+    TF_SET(t, TF_SHED);
+    mmu_gone();
+    return 1;
+}
+
 // Called from safe points -- the top of a trap, a cooperative
 // switch, the idle loop -- where the kernel is no longer running on
 // a dead task's stack.
 void task_reap() {
     struct task *t, *keep;
+    int i, k;
     sched_lock();
+    // memory lent out whose owner gave it up a second ago (mmu.c)
+    mmu_lent_expire();
+    // zombies' memory first (task_shed_later): those still on a CPU wait
+    i = 0; k = 0;
+    while (i < task_nshed) {
+        t = task_get(shed_ids[i]);
+        if (t && !task_shed(t)) { shed_ids[k] = shed_ids[i]; ++k; }
+        ++i;
+    }
+    task_nshed = k;
     keep = 0;
     while (task_reaplist) {
         t = task_reaplist;
@@ -767,6 +859,8 @@ int task_reap_orphans() {
     sched_lock();
     t = task_head;
     while (t) {
+        // a zombie left to its parent: its memory given back at least
+        if (t->state == TS_ZOMBIE && !(t->tflags & TF_SHED)) task_shed(t);
         if (t->state == TS_ZOMBIE && !task_busy(t)
             && task_parent_is_user(t)) {
             w = t->next;

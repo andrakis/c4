@@ -95,6 +95,10 @@ printf 'f() {\n  echo "f $1"\n  { echo inner; }\n}\nread a\nDATA1\nf "$a"\nwhile
 printf 'if :; then\n  cat <<E\nbody fi done\nE\n  echo "if then"\nfi\nread x\nDATA1\necho "x=$x"\nv=fi; echo $v\nread y\nDATA2\necho "y=$y"\n' > /tmp/rsh.sh; $SH_T < /tmp/rsh.sh 2>&1 | grep -E '^([a-z]=|[a-z] |in$|pat$|sub$|inner$|body |if then$)'
 ### long_if_block
 { echo 'if true; then'; i=0; while [ $i -lt 300 ]; do echo "  n=$i"; i=$((i+1)); done; echo '  echo "n=$n"'; echo 'fi'; echo 'echo after'; } > /tmp/rsl.sh; $SH_T /tmp/rsl.sh
+### stdin_file_not_interactive
+printf 'echo a\ncase $- in *i*) echo interactive;; *) echo not;; esac\nexit 3\n' > /tmp/sni.sh; $SH_T < /tmp/sni.sh; echo "rc $?"
+### stdin_pipe_not_interactive
+printf 'echo piped\nfalse\n' | $SH_T; echo "rc $?"
 ### wait_not_child
 wait 99999; echo "rc $?"
 ### wait_status
@@ -714,3 +718,13 @@ x=1; ( export x; readonly x; $SH_T -c 'echo "child sees ${x-none}"' ); x=2; echo
 ( PATH=/nowhere; command -v cat >/dev/null || echo "no cat inside" ); command -v cat >/dev/null && echo "cat outside"
 ### cmdsub_undo_loop
 i=0; x=$(while [ $i -lt 50 ]; do i=$((i+1)); v=$i; done; echo $v); echo "x=$x i=$i v=${v-unset}"
+### alt_quoted_nested_quotes
+y="a  b"; x=1; set -- "${x:+"$y" c}"; echo $#; echo "[$1]"; set -- "${u-"$y"}"; echo $# "[$1]"
+### alt_quoted_nested_glob
+cd /tmp; : > shc_ng1; x=1; echo "${x:+"shc_ng*"}" ${x:+"shc_ng*"} ${x:+shc_ng*}; rm shc_ng1
+### assign_prefix_serial_cmd
+a=1; b=2; c=3; b=$a c=$b /bin/sh -c 'echo $b $c'; echo $b $c
+### assign_tilde_after_colon
+HOME=/h; a=~/x:~/y; echo $a; b=x~:~:"~"; echo $b; echo ${a#~} ${u-~}; c=~ /bin/sh -c 'echo $c'; echo > ~/../shc_t 2>/dev/null; echo r=$?
+### trap_saved_by_cmdsub
+trap 'echo bye' EXIT; old=$(trap); trap - EXIT; echo "[$(trap)]"; eval "$old"; ( trap 'echo in' INT; trap ); echo sub; (trap)

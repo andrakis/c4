@@ -30,6 +30,11 @@
 #     wide; q alone ends it (top's ESC _ T r ESC \ turns the pty's
 #     ICANON and ECHO off, console.c's tty_mode: a key at a time), and
 #     `stty size` says 40 120;
+#   - Busybox's less on the 40x120 pty (seq 1 300 | less): 39 lines and its
+#     prompt, Space the next screen, Down a line, q, and the pty's lines
+#     back (cat echoes); more as less; clear's ESC [ H ESC [ J; uptime's
+#     load average; reset after stty -echo and ESC ( 0, ESC [ ? 25 l: its
+#     terminal reset, status 0, and the pty echoing again (plan-shell D11);
 #   - btop (ports/btop), when the disk has it: its first frame on the
 #     alternate screen, in 24-bit colour (ESC [ 38;2;R;G;B m), with braille
 #     graphs, its cpu box's top right corner in column 120; the pty made
@@ -300,6 +305,62 @@ if ok:
     drain(1)
     send(b'stty size\r')
     step('stty size says 40 120', expect(rb'\n40 120\r?\n', 60), 'not 40 120')
+    expect(PROMPT, 30)
+    # Busybox's pager and terminal tools (re-vendored 2026-12-27, plan-shell
+    # D11), on this 40x120 pty: less shows the first 39 lines and its prompt,
+    # Space the next screen, Down a line more, q ends it, and the pty's lines
+    # are back after it (cat echoes); more is less
+    send(b'seq 1 300 | less\r')
+    ok = expect(rb'\x1b\[K39\r\n', 60)
+    drain(2)
+    step('less: the first screen, 39 lines of a 40-row pty', ok and not re.search(rb'\x1b\[K4[0-9]\r\n', buf), 'no line 39, or more than a screen')
+    send(b' ')
+    step('less: Space, the next screen (to 78)', expect(rb'\x1b\[K78\r\n', 30), 'no line 78')
+    send(DOWN)
+    step('less: Down, a line more (79)', expect(rb'\x1b\[K79\r\n', 30), 'no line 79')
+    send(b'q')
+    step('less: q ends it', expect(PROMPT, 30), 'no prompt')
+    send(b'cat\r')
+    time.sleep(1)
+    send(b'after-less\r')
+    ok = expect(rb'after-less\r?\nafter-less\r?\n', 30)
+    step('... and the pty is a line at a time and echoes again (cat)', ok, 'not echoed, then copied')
+    send(b'\x04')
+    expect(PROMPT, 30)
+    send(b'seq 1 300 | more\r')
+    ok = expect(rb'\x1b\[K39\r\n', 60)
+    send(b'q')
+    step('more pages as less does, and q ends it', ok and expect(PROMPT, 30), 'no screen, or no prompt')
+    send(b'clear\r')
+    step('clear: ESC [ H ESC [ J', expect(rb'\x1b\[H\x1b\[J', 30), 'no home and erase')
+    expect(PROMPT, 30)
+    send(b'uptime\r')
+    step('uptime: up, and the load average', expect(rb'up .*load average: \d+\.\d+, \d+\.\d+, \d+\.\d+', 30), 'no load average')
+    expect(PROMPT, 30)
+    # reset: a pty left with no echo (Busybox's stty, which reset runs too)
+    # and a terminal with a strange character set and no cursor, put right
+    send(b'busybox stty -echo\r')
+    expect(PROMPT, 30)
+    send(b'cat\r')
+    drain(1)
+    buf = b''
+    send(b'no-echo\r')
+    drain(3)
+    step('stty -echo: what is typed is not echoed, only copied', buf.count(b'no-echo') == 1, 'echoed')
+    send(b'\x04')
+    expect(PROMPT, 30)
+    send(b"printf '\\033(0\\033[?25l'; reset; echo \"reset rc $?\"\r")
+    ok = expect(rb'\x1bc\x1b\(B\x1b\[m\x1b\[J\x1b\[\?25h', 30)
+    step('reset: the terminal reset (ESC c, ESC ( B, ESC [ m, ESC [ J, ESC [ ? 25 h)', ok, 'not those')
+    step('... and its status 0', expect(rb'reset rc 0', 30), 'not 0')
+    expect(PROMPT, 30)
+    send(b'cat\r')
+    time.sleep(1)
+    send(b'echoed-again\r')
+    ok = expect(rb'echoed-again\r?\nechoed-again\r?\n', 30)
+    step('... and stty sane: the pty echoes again (cat)', ok, 'not echoed')
+    send(b'\x04')
+    expect(PROMPT, 30)
     expect(PROMPT, 30)
     # btop, where the disk has it (a clone of c4 without ports/btop has not)
     send(b'ls /bin/btop\r')

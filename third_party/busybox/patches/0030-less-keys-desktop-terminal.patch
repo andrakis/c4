@@ -1,0 +1,26 @@
+C4IX: less's keys where the terminal is no pty. C4IX's libc names any
+such terminal /dev/tty: the console, and the desktop Terminal's pipes,
+which have no /dev/tty of their own (open gave the console, and the
+Terminal never sent its keys raw). There the keys are stdin's, when
+stdin is that terminal (less FILE). plan-shell D11, 2026-12-27.
+
+--- a/miscutils/less.c	2026-12-26 15:36:46.096144724 +0000
++++ b/miscutils/less.c	2026-12-26 15:36:46.096334259 +0000
+@@ -1878,6 +1878,17 @@
+ 	 * and not interfere with other processes which share stdout with us.
+ 	 */
+ 	tty_name = xmalloc_ttyname(STDOUT_FILENO);
++#ifdef __c4__
++	/* C4IX names a terminal that is no pty /dev/tty (libc's ttyname): the
++	 * console, the desktop Terminal's pipes, which has no /dev/tty of its
++	 * own. There the keys are stdin's, when stdin is that terminal (less
++	 * FILE); cmd | less there has none to take */
++	if (tty_name && strcmp(tty_name, "/dev/tty") == 0 && isatty(STDIN_FILENO)) {
++		free(tty_name);
++		/* a fd of its own: less FILE puts the file on fd 0 */
++		tty_fd = dup(STDIN_FILENO);
++	} else
++#endif
+ 	if (tty_name) {
+ 		tty_fd = open(tty_name, O_RDONLY);
+ 		free(tty_name);

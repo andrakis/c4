@@ -233,7 +233,7 @@ void settings_mouse(struct win *w, int ev, int x, int y, int cw, int ch) {
         if (ui_hit(x, y, SET_X3 + 6, SET_ACC + 16, 56, 18)) { cx_os(1); mark_win_dirty(w); return; }
         if (ui_hit(x, y, SET_X3 + 66, SET_ACC + 16, 60, 18)) { cx_os(0); mark_win_dirty(w); return; }
     }
-    if (ui_hit(x, y, 8, ch - 34, 86, 24)) { theme_set(theme_count() - 1, 0 - 1); theme_set_wall(1); theme_set_style(S_FLAT); theme_set_font(0, 1); }
+    if (ui_hit(x, y, 8, ch - 34, 86, 24)) { theme_set(theme_default(), 0 - 1); theme_set_wall(1); theme_set_style(S_FLAT); theme_set_font(0, 1); }
 }
 
 // Up and Down walk the schemes; Esc or Enter closes

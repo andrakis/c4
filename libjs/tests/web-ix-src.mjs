@@ -61,7 +61,7 @@ try {
   const clickText = async s => { const all = await find(s); return clickT(all[all.length - 1]); };
   const escape = async () => { await tab.key('Escape'); await sleep(200); };
   const shot = async name => { writeFileSync(`${outdir}/${name}.png`, await tab.screenshot()); console.log(`web-ix-src: screenshot ${outdir}/${name}.png`); };
-  const go = async item => { const g = await find('Go'); await clickT(g[g.length - 1]); if (!await shownHas('Power Off...', 5000)) return false; return clickText(item); };
+  const go = async item => { const g = await find('Go'); await clickT(g[g.length - 1]); if (!await shownHas('Exit Desktop', 5000)) return false; return clickText(item); };
   const disk = () => tab.eval('window.c4m.status.disk');
   // the page's cache of the lazy disk: the names in it
   const cached = () => tab.eval(`(async () => { const { indexedDbBackend } = await import('/src/c4bb/web/store.js');

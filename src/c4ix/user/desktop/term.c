@@ -101,7 +101,7 @@ struct term {
     int bare;                     // the program's own window: no shell (term_run)
     int adopted;                  // ... and the program a Terminal's job (term_adopt): not ours to wait for
     struct tgrid *g;              // the text
-    char pending[128];            // a command to type at the first prompt
+    char pending[WK_PATH + 2];    // a command to type at the first prompt (and its newline)
     int gfx, buttons;             // a canvas now; mouse buttons held on it
     int raw;                      // keys go to the program as typed (ESC _ T r: 1), Ctrl-C too (k: 2), to the shell's editor (e: 3)
     int pend_at;                  // the prompt has come and pending waits for ESC _ T e (1), a tick more (2)
@@ -572,7 +572,7 @@ int term_open(char *cmd) {
     t->win = i;
     if (!(t->g = tg_new(i))) { t->ended = 1; win_close(i); return 0 - 1; }   // no memory left for it
     t->g->apc = apc; t->g->ctx = (char *)t; t->g->reply = term_answer;
-    if (cmd) ui_ncpy(t->pending, cmd, 128);
+    if (cmd) ui_ncpy(t->pending, cmd, WK_PATH);
     // its size on its pipes (start), for what runs in it to ask (regrid)
     if (!start(t, "c4ix-sh.c4r", 2, sh_argv)) { tg_say(t->g, "desktop: could not start a shell\n"); t->ended = 1; t->pid = 0 - 1; return i; }
     // "Terminal - task N": the id ps shows for this window's shell; then the
@@ -598,9 +598,9 @@ int term_run(char *cmd) {
     int i, n;
     struct win *w;
     struct term *t;
-    char path[WK_PATH], line[128], *argv[RUN_ARGS + 1], *s;
+    char path[WK_PATH], line[WK_PATH], *argv[RUN_ARGS + 1], *s;
     if (!desk_which(cmd, path)) return 0 - 1;
-    ui_ncpy(line, cmd, 128);
+    ui_ncpy(line, cmd, WK_PATH);
     n = 0; s = line;
     while (*s && n < RUN_ARGS) {
         while (*s == ' ') { *s = 0; ++s; }

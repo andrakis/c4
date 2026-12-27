@@ -92,6 +92,10 @@ the wheel as 64 up and 65 down; with 8 added for Alt and 16 for Ctrl. With
 Shift held, the mouse selects text as it does when nothing asked for it.
 The page and c4pc read the sequences and drop them.
 
+With `CSI ? 1016 h` as well as `1006` (SGR pixels, as xterm has it), the
+Terminal reports the pointer in pixels from 1 instead of cells, a move at
+every pixel. `doom -term` asks for it (plan-termgame), to turn finely.
+
 ### Where each emulator differs
 
 - **Scrollback.** The page and the Terminal keep one. A line scrolls into it
@@ -142,6 +146,33 @@ pty's `ISIG`, as anywhere.
 c4pc's PS/2 keyboard sent only the arrows, Home, End and Delete until E0, and
 Backspace was `^H`. It now sends the whole table. The keypad's `-` and `+` are
 characters again.
+
+### The kitty keyboard protocol (the Terminal)
+
+A program in raw mode may ask the Terminal for the kitty keyboard protocol's
+keys, which say when a key is let go, as a game needs (plan-termgame T5;
+`doom -term`). The grid keeps the protocol's flags: `CSI > F u` pushes them
+(eight deep), `CSI < N u` pops N, `CSI = F ; M u` sets them (M 1 to F, 2 or-ed
+in, 3 taken out), and `CSI ? u` asks, answered `CSI ? F u`. Of the flags,
+1 tells keys apart, 2 adds repeats and releases, and 8 makes every key an
+escape. `term.c` sends keys through `tg_kitty_key` (textgrid.c):
+
+| key | sends |
+|---|---|
+| a key that types, with 8 (or with 1, Esc and any held with Ctrl or Alt) | `CSI CP ; MODS : EV u`, CP its code point unshifted (`w` 119, Enter 13, Tab 9, Backspace 127, Esc 27) |
+| Shift, Ctrl, Alt alone, with 8 only | `CSI 57441 u`, `57442`, `57443` |
+| the cursor keys, Home, End, F1–F4 | `CSI 1 ; MODS : EV A` ... `D`, `H`, `F`, `P` ... `S` |
+| Insert, Delete, PgUp, PgDn, F5–F12 | `CSI N ; MODS : EV ~`, N as above |
+
+MODS is 1, plus 1 for Shift, 2 for Alt and 4 for Ctrl. EV is 1 for a press, 2 for a
+repeat and 3 for a release; 2 and 3 come only with flag 2. Both are left out when
+they are 1. Without 8, a key that types goes as above (its release not at all),
+and so does a key with no character pressed with nothing held. Ctrl-C goes as
+`CSI 99 ; 5 u` once the program has turned `ISIG` off (`ESC _ T k`). The flags
+are the program's: the shell's prompt coming back clears them, and the shell's
+line editor (`ESC _ T e`) never hears kitty keys. The page and c4pc don't
+know the protocol: they ignore the requests and don't answer `CSI ? u`, so a
+program that waits for the answer behind a `CSI c` sees that.
 
 ## Sizes
 
@@ -200,6 +231,13 @@ every entry there with ncurses's `demo_terminfo`.
 
 The entry claims 8 colours (`setaf`/`setab` with `CSI 3n m`/`CSI 4n m`).
 The emulators do more, but 8 is what every one of them draws the same way.
+
+The Terminal also answers DECRQM (`CSI ? N $ p`, answered `CSI ? N ; S $ y`, S
+1 set, 2 reset, 0 not known) for modes 1, 7, 25, 47/1047/1049, 1000, 1002,
+1003, 1006, 1016 and 2026. It also keeps synchronized output: after `CSI ?
+2026 h`, the window is drawn again only at `CSI ? 2026 l`, or after 200 ms,
+so a frame is never shown half written. None of these is in the entry: a
+program asks for them itself.
 
 **Not yet:** the mouse on the page and c4pc, insert mode (`CSI 4 h`),
 settable tab stops, characters underlined on c4pc.

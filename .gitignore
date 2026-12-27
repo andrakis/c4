@@ -197,6 +197,10 @@ libjs/images/
 # the OpenRISC sysroot (jor1k-sysroot), linked beside libjs/or1k.js for the page
 libjs/or1k/sysroot
 /.vt/
+/.termfb/
+/.doom_term/
+# hvweb's web files as a header, made by build-images.sh for hvweb.c
+/.c4bb_hvweb/
 # the ports' objects and tests (ports/README.md)
 /.neatvi/
 /.btop/

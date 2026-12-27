@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 # vfs-games.py IN OUT GAME... -- C4IX's manifest with the games that are
 # on the disk: each one's own block (GAME/c4ix.vfs.txt) where #@games is,
-# at its indent, and its programs' names, an ilink to each, where
+# at its indent, and its programs' names, a symbolic link to each
+# (symlink(), vfsload.c: the one program, not a copy of it), where
 # #@game-names is (/usr/games/bin, on the shell's PATH; games/README.md):
 # every NAME.c4r its block puts in its directory, or else the game's own
-# name. With none, both go.
+# name; and each "#@name NAME PROG" line's NAME, another name for PROG.c4r
+# (games/doom's tdoom, its -term). With none, both go.
 #
 # And what the desktop's Go menu lists: every "#@app LINE" in a block is a
 # line of /etc/desktop.apps (games/README.md). They are written to
@@ -36,6 +38,20 @@ ports = [g for g in given if os.path.basename(os.path.dirname(g.rstrip('/'))) ==
 games = [g for g in given if g not in ports]
 def block(g):
     return open(os.path.join(g, 'c4ix.vfs.txt')).read().rstrip('\n').split('\n')
+def game_progs(g):
+    # (its name in /usr/games/bin, the program it is): every NAME.c4r the block
+    # puts in its directory, or else the game's own name; then each #@name line's
+    n = os.path.basename(g.rstrip('/'))
+    progs = [l.strip().split(':')[0][:-4] for l in block(g)
+             if not l.startswith('#') and l.strip().split(':')[0].endswith('.c4r')] or [n]
+    names = [(p, p) for p in progs]
+    for l in block(g):
+        if l.startswith('#@name '):
+            w = l[len('#@name '):].split()
+            if len(w) != 2 or w[1] not in progs:
+                sys.exit(f'vfs-games: {g}/c4ix.vfs.txt: "{l}": #@name NAME PROG, PROG one of {progs}')
+            names.append((w[0], w[1]))
+    return names
 def sections(g):
     # a port's block by where its lines go: '/bin' first, then each #@in DIR's
     secs, cur = {'/bin': []}, '/bin'
@@ -120,13 +136,11 @@ for line in open(src).read().split('\n'):
         owner = {}
         for g in games:
             n = os.path.basename(g.rstrip('/'))
-            progs = [l.strip().split(':')[0][:-4] for l in block(g)
-                     if not l.startswith('#') and l.strip().split(':')[0].endswith('.c4r')] or [n]
-            for p in progs:
+            for p, prog in game_progs(g):
                 if p in owner:
                     sys.exit(f'vfs-games: {owner[p]} and {n} both have a program named {p}')
                 owner[p] = n
-                lines.append(f'{pad}{p}: ilink(/usr/games/{n}/{p}.c4r)')
+                lines.append(f'{pad}{p}: symlink(/usr/games/{n}/{prog}.c4r)')
     elif mark == '#@ports' or mark.startswith('#@ports-in '):
         where = '/bin' if mark == '#@ports' else mark[len('#@ports-in '):].strip().rstrip('/')
         placed.add(where)
@@ -207,9 +221,7 @@ def bin_names():
 def game_paths(g):
     n = os.path.basename(g.rstrip('/'))
     top = next((l.split('/')[0] for l in block(g) if not l.startswith('#') and re.match(r'^[A-Za-z0-9_.+-]+/', l)), n)
-    progs = [l.strip().split(':')[0][:-4] for l in block(g)
-             if not l.startswith('#') and l.strip().split(':')[0].endswith('.c4r')] or [n]
-    return [f'/usr/games/{top}/'] + [f'/usr/games/bin/{p}' for p in progs]
+    return [f'/usr/games/{top}/'] + [f'/usr/games/bin/{p}' for p, _ in game_progs(g)]
 def port_paths(g):
     # its /bin names, each other section's top entries (a directory's with its
     # /: all under it), and its sources

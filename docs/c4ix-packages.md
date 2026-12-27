@@ -206,7 +206,9 @@ What feeds it:
   - an entry no package takes;
   - a file two packages take;
   - a file from outside the disks.
-- **The `/usr/games/bin` names** are worked out as vfs-games.py does.
+- **The `/usr/games/bin` names** are worked out as vfs-games.py does: one for
+  each program, and one for each `#@name NAME PROG` line of the block (Doom's
+  `tdoom`). Each is a hard link in `+LINKS`; the disk's are symbolic links.
 - **The menu lines** are the block's `#@app` lines. An `#@app-if PATH` line
   is kept only where some package holds PATH. That is how Tyrian 2.1's
   menu entry stays out: its data is never packaged.

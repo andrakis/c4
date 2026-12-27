@@ -5039,6 +5039,30 @@ test-vt: .vt/vtgrid.c4r c4pc-host
 	@if command -v tic > /dev/null; then tic -c src/c4ix/terminfo/c4ix.ti && echo "test-vt: tic -c c4ix.ti OK"; \
 	else echo "test-vt: no tic here, c4ix.ti not checked"; fi
 PHONY += test-vt
+# test-termfb (games/common/termfb.c, a game's frames as a terminal's 256
+# colours; helios ~/gate/plans/plan-termgame.md): its quantiser held to a
+# search of all 240 colours it chooses from, by gcc, and termfb.c through
+# c4lc as the games build it; and termin.c (a terminal's keys and mouse as a
+# game wants them) fed timed bytes as terminals send them, which keys it says
+# are down checked as they go (termin-test.c), and through c4lc. games/doom's
+# test-doom-term plays termfb's bytes back.
+.termfb/termfb-nearest: games/common/tests/termfb-nearest.c games/common/termfb.c games/common/termfb.h
+	@mkdir -p .termfb
+	gcc -O2 -Igames/common -o $@ games/common/tests/termfb-nearest.c games/common/termfb.c
+.termfb/termfb.c4o: games/common/termfb.c games/common/termfb.h $(C4LC_LISP) | $(LC32_BIN)
+	@mkdir -p .termfb
+	$(call lc32,-c 400000) -O -fno-builtin -c -conforming -I src/c4ix/libc/include -I games/common $< $@ > /dev/null
+.termfb/termin-test: games/common/tests/termin-test.c games/common/termin.c games/common/termin.h
+	@mkdir -p .termfb
+	gcc -O2 -Igames/common -o $@ games/common/tests/termin-test.c games/common/termin.c
+.termfb/termin.c4o: games/common/termin.c games/common/termin.h $(C4LC_LISP) | $(LC32_BIN)
+	@mkdir -p .termfb
+	$(call lc32,-c 400000) -O -fno-builtin -c -conforming -I src/c4ix/libc/include -I games/common $< $@ > /dev/null
+test-termfb: .termfb/termfb-nearest .termfb/termfb.c4o .termfb/termin-test .termfb/termin.c4o
+	./.termfb/termfb-nearest
+	./.termfb/termin-test
+	@echo "test-termfb: OK"
+PHONY += test-termfb
 # what a guest of the hypervisor's is told is on its disk is on the PC's, its
 # sync and the PC's power-off (pc/hv.c xblk_flush), by what QEMU's disk is sent
 test-c4pc-flush: c4pc.elf c4pc.iso

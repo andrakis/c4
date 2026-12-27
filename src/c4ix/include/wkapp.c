@@ -6,7 +6,7 @@
 #include "wkapp.h"
 
 int  wa_fin = -1, wa_fout = -1;     // the desktop's records come on fin; ours go on fout
-int  wa_caps, wa_gone, wa_nextwin;
+int  wa_caps, wa_gone, wa_nextwin, wa_sw, wa_sh;
 char *wa_out;                       // records waiting to go
 int  wa_olen, wa_rec;               // ... and where the one being made starts
 char *wa_in;                        // bytes read, not yet a whole record
@@ -133,6 +133,7 @@ int wkapp_open() {
     }
     if (wa_ilen < 24 || wa_get32(wa_in + 4) != WE_WELCOME) { wa_gone = 1; return 0; }
     wa_caps = wa_get32(wa_in + 12);
+    wa_sw = wa_get32(wa_in + 16); wa_sh = wa_get32(wa_in + 20);
     n = wa_get32(wa_in);
     k = 0;
     while (n + k < wa_ilen) { wa_in[k] = wa_in[n + k]; ++k; }
@@ -143,6 +144,7 @@ int wkapp_open() {
 }
 
 int wkapp_caps() { return wa_caps; }
+void wkapp_screen(int *w, int *h) { *w = wa_sw; *h = wa_sh; }
 int wkapp_fd() { return wa_fin; }
 
 int wkapp_window(int w, int h, int flags, char *title) {

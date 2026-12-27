@@ -2232,7 +2232,7 @@ program's own windows, as many as it opens, drawn from its own memory.
     so only for the window's own program or a task under it: a program at
     the far end of an ssh asks with a number that is not one of ours.
   - It welcomes it (WE_WELCOME: the version, whether the display has
-    BLIT32, the screen's size).
+    BLIT32, the screen's size: `wkapp_caps()`, `wkapp_screen()`).
   - A window of a program's own that showed nothing yet (Go, Files) closes.
     Its pipes are kept and drained, and the app windows take its place.
   - Over ssh or on the console nobody answers, and `wkapp_open()` says 0.

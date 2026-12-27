@@ -124,6 +124,7 @@ enum {
 // the functions (wkapp.c)
 int  wkapp_open();                    // 1: connected (a desktop answered)
 int  wkapp_caps();                    // WE_WELCOME's caps (WC_*)
+void wkapp_screen(int *w, int *h);    // ... and the screen's size
 int  wkapp_fd();                      // the pipe the desktop's records come on (poll(), uevwait)
 int  wkapp_window(int w, int h, int flags, char *title);   // a new window's number (1 up), or 0
 void wkapp_close(int win);

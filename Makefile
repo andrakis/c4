@@ -4861,6 +4861,11 @@ PHONY += test-c4ix-lent
 test-desktop-appwin: c4bb-images c4sc-host32 c4rlink32
 	node libjs/tests/test-desktop-appwin.mjs < /dev/null
 PHONY += test-desktop-appwin
+# NetSurf in its app window on the 32-bit desktop, in node
+# (plan-native-windows N7; ports/netsurf/c4/README.md)
+test-desktop-netsurf: c4bb-images
+	node libjs/tests/test-desktop-netsurf.mjs < /dev/null
+PHONY += test-desktop-netsurf
 test-c4ix-appwin: c4pc-host64w c4sc-host32 c4sc-host c4rlink32 c4rlink c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_TESTS)/test-c4ix-appwin.sh
 PHONY += test-c4ix-appwin

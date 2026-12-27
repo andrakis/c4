@@ -395,23 +395,49 @@ password, where `/etc/doas.conf` permits it. It is OpenDoas (ISC), vendored in
 
 **`/etc/doas.conf`** (`man doas.conf`), 0600 root's, ships one rule:
 
-    permit :wheel          # the wheel group may act as anyone, by their own password
+    permit persist :wheel  # the wheel group may act as anyone, by their own password,
+                           # asked again after 5 minutes (plan-nonroot NR5)
 
 A rule may add `nopass` (no password), `cmd PATH` (that one command only), `as USER` (who it runs
 as) and `keepenv`. doas refuses to run at all if the config is writable by group or other, or
 owned by anyone but root -- which U2's permission checks make real.
 
 **Authentication** is `/etc/shadow` (`getspnam` + `crypt`), no PAM. The password is read from the
-terminal only (`/dev/tty` with `RPP_REQUIRE_TTY`, as upstream), so a script cannot pipe one in;
-there is no timestamp file, so every `doas` asks again. doas logs each command it runs and each
-refusal.
+terminal only (`/dev/tty` with `RPP_REQUIRE_TTY`, as upstream), so a script cannot pipe one in.
+doas logs each command it runs and each refusal.
+
+**`persist`** (plan-nonroot NR5): a rule with it asks once, then not again for 5 minutes in the
+same login session -- the same shell (its task id and its start time) and session -- and a second
+Terminal or SSH login is asked for itself. `doas -L` forgets. `doas -n` (never ask) goes through
+where the session has its 5 minutes, as `sudo -n` does (upstream 6.8.2 refuses -n first: the one
+change to doas.c). The timestamps are files in `/tmp/.doas`, root's and 0700, which the kernel makes
+at boot before any user could; `/tmp` is the RAM's on every C4IX, so a boot starts with none. Each
+holds the clock since the boot and the date, and doas refuses one that either of them disagrees with.
+
+**`sudo`** (NR5) is not sudo: it is not setuid, reads no sudoers, and keeps no rules. It turns the
+forms of sudo people type into doas's and runs `/bin/doas`, whose rules are `/etc/doas.conf`:
+
+| sudo | doas |
+|---|---|
+| `sudo CMD ...` | `doas CMD ...` |
+| `sudo -u USER CMD ...` | `doas -u USER CMD ...` |
+| `sudo -n CMD ...` | `doas -n CMD ...` |
+| `sudo -i`, `sudo -s` | `doas -s` |
+| `sudo -v` | `doas true` |
+| `sudo -k`, `sudo -K` | `doas -L` |
+
+Anything else of sudo's (`-E`, `-l`, `-e`, `-g`, `VAR=VALUE` before the command ...) it refuses by
+name rather than half-do it: `sudo: -E is not supported here: C4IX's sudo runs doas`. `sudo -h`
+says the table.
 
 **Without the MMU** there are no real users (`su` and `login` refuse anyone but root), so doas has
 only root to run it: it is built, but moot.
 
 **The test** is part of `make test-c4ix-users`: a wheel user runs `doas id` as root by her
 password, a wrong password is refused, a user not in wheel is refused, a `cmd` rule allows one
-command and no other, and a group-writable `doas.conf` is refused.
+command and no other, and a group-writable `doas.conf` is refused. `persist`: not asked again in
+that session, asked in another, forgotten by `-L`; `/tmp/.doas` root's 0700. `sudo`: by her
+password, `-u bob`, `-k` then `-n` refused, and `-E`, `-l` and `VAR=VALUE` refused by name.
 
 ## A user in control (plan-nonroot)
 

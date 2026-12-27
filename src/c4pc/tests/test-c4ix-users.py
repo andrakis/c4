@@ -147,6 +147,31 @@ else:
     r = doas_pw('doas id', 'Wonder1')
     check('uid=0(root)' in r and 'alice ran command id as root' in r,
           'doas: a wheel user acts as root by her own password', r)
+    # persist (plan-nonroot NR5; /etc/doas.conf: permit persist :wheel): not
+    # asked again in this session for 5 minutes; asked in another; -L forgets
+    r = run('doas -n id')
+    check('uid=0(root)' in r, 'doas persist: not asked again in the same session', r)
+    r = run('busybox ls -ld /tmp/.doas')
+    check(re.match(r'drwx------ +\d+ root +root ', r), "doas persist: its timestamps in /tmp/.doas, root's, 0700", r)
+    r = run('su alice -c "doas -n id"'.replace('"', "'"), ('Password:', 'Wonder1'))
+    check('uid=0' not in r and 'Authentication required' in r, 'doas persist: ... another session is asked', r)
+    run('doas -L')
+    r = run('doas -n id')
+    check('uid=0' not in r and 'Authentication required' in r, 'doas -L: forgotten', r)
+    # sudo (NR5): the forms of sudo, run by doas
+    r = doas_pw('sudo id', 'Wonder1')
+    check('uid=0(root)' in r and 'alice ran command id as root' in r, 'sudo: doas by another name, her password asked', r)
+    r = run('sudo -u bob id -un')
+    check(r.split('\n')[-1] == 'bob', 'sudo -u bob: as bob (and not asked again: persist)', r)
+    r = run('sudo -E id')
+    check('-E is not supported here' in r and 'uid=0' not in r, 'sudo -E: refused by name', r)
+    r = run('sudo FOO=1 id')
+    check('VAR=VALUE before the command is not supported' in r and 'uid=0' not in r, 'sudo VAR=VALUE: refused', r)
+    r = run('sudo -l')
+    check('-l is not supported here' in r, 'sudo -l: refused by name', r)
+    run('sudo -k')
+    r = run('sudo -n id')
+    check('uid=0' not in r and 'Authentication required' in r, 'sudo -k, then sudo -n: refused, not asked', r)
     r = doas_pw('doas id', 'wrongpw')
     check('Authentication failed' in r and 'uid=0' not in r,
           'doas: a wrong password is refused', r)

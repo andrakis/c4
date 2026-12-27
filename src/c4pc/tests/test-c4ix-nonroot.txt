@@ -32,7 +32,7 @@ console autologin: rc 1: console: only root may change the console's autologin
 32: ce status: rc N: sh: ce: not found
 64: ce status: works
 doas -n id: rc 1: command not permitted for alice: id
-sudo id: rc N: sh: sudo: not found
+sudo id: rc 1: command not permitted for alice: id
 desktop's settings (/etc/desktop.cfg): rc 1: sh: can't create /etc/desktop.cfg: Permission denied
 ~/.config/c4ix: works
 32: a game saves in /usr/games/doom: rc 1: sh: can't create /usr/games/doom/.nonroot: Permission denied

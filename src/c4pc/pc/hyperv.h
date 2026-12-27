@@ -1,5 +1,5 @@
 /* hyperv.h -- c4pc as a guest of Microsoft's Hyper-V (plan-hvweb W9,
- * ~/gate/plans/plan-hvweb-w9.md): the hypervisor found, its hypercall page,
+ * plan-hvweb-w9.md): the hypervisor found, its hypercall page,
  * the synthetic interrupt controller's message page, the two hypercalls
  * VMBus needs. vmbus.c and netvsc.c stand on it.
  *

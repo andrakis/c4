@@ -2,7 +2,7 @@
 # isomenu.sh IN OUT DEFAULT -- a copy of c4pc.iso (IN) whose GRUB menus start
 # DEFAULT by themselves after 1 s (plan-hvweb W10.4): GRUB's default, e.g.
 # "1>1" the second submenu's second entry (the hypervisor, bridged). For a
-# machine driven over its serial line (Cyron's Hyper-V test VMs), where the
+# machine driven over its serial line (the Hyper-V test VMs), where the
 # menu's keys sent in time cannot be counted on. Both menus are changed:
 # /boot/grub/grub.cfg (the BIOS's GRUB) and grub-efi.cfg (UEFI's, where
 # the ISO has it); the boot images and the rest are kept as they are

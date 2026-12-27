@@ -1,5 +1,5 @@
 // test-dbg-watch.mjs - the debugger's watchpoints, catches, tracepoints
-// and branch ring (~/gate/plans/plan-debugger.md D5), on libjs (cli.js)
+// and branch ring (plan-debugger.md D5), on libjs (cli.js)
 // and on c4pc-host, whose transcripts must read the same.
 //
 //   node libjs/tests/test-dbg-watch.mjs .dbg/watch32.c4r [RUNNER...]   (default: both)

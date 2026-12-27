@@ -1,7 +1,7 @@
 /* hvor1k.h -- Linux on OpenRISC 1000 inside c4pc (pc/hvor1k.c): c4or1k's
  * emulator (src/c4or1k), the machine jor1k's kernel and files boot on, run
  * in slices as hv.c runs its c4 machines (plan B,
- * ~/gate/plans/plan-or1k-c4pc.md). One at a time for now: c4or1k's state
+ * plan-or1k-c4pc.md). One at a time for now: c4or1k's state
  * is its files' globals (B8 is several). */
 #ifndef C4PC_HVOR1K_H
 #define C4PC_HVOR1K_H

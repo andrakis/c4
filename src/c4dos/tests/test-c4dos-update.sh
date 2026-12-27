@@ -18,7 +18,7 @@
 #      accelerators, refused; /UNDO, 1.1 again, the serial kept.
 #      C4DOS_UPDATE_BITS="32 64" which; C4DOS_UPDATE_NO_NET=1 leg 1 alone.
 # Leg 2 needs openssl, python3, nc and qemu-system-x86_64
-# (~/opt/pctools/env.sh on helios).
+# (on PATH).
 set -u
 cd "$(dirname "$0")/../../.."
 T=$(mktemp -d "${TMPDIR:-/tmp}/c4dosupd.XXXXXX")

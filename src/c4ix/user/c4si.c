@@ -34,7 +34,7 @@
 //                         internet repository (below, "Sources"): @net lines,
 //                         then the components' sizes from there
 //
-// The engine of both installers (~/gate/plans/plan-installer.md): they
+// The engine of both installers (plan-installer.md): they
 // ask, write an answers file, and run c4si -a FILE --progress, drawing
 // what it says. Everything it does to a disk is here, and only here.
 //
@@ -103,7 +103,7 @@
 // packages. remove=LIST in an upgrade's answers takes components off the
 // disk, with the packages only.
 //
-// Sources (~/gate/plans/plan-installer.md 2.9). source=cd, the default, is
+// Sources (plan-installer.md 2.9). source=cd, the default, is
 // the CD's packages. source=net is the internet repository's (repo=, its
 // INDEX signed and checked: pkg's https by /bin/fetch, docs/c4ix-tls.md),
 // and source=both the CD's and the repository's, the newer of each
@@ -212,7 +212,7 @@ static char boot_done[2048];           // the /boot files copied: "NAME\n" each
 static int progress, dry, answered;    // --progress, --dry-run, -a
 static int target = 0 - 1;             // the one disk written (blkio)
 static int word;                       // 32 or 64: the running system's
-// two systems on one disk (I6, ~/gate/plans/plan-installer.md): the other
+// two systems on one disk (I6, plan-installer.md): the other
 // word's (OW) beside this one, on partition 3, where versions= names any
 // of its versions. IWORD: the word whose packages the INDEX is read for
 // (the other's while partition 3 is filled); KB_TWO its packages' KB

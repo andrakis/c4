@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // c4dbg-dap.mjs - the debugger for VS Code: a Debug Adapter Protocol
-// server on stdin and stdout (~/gate/plans/plan-debugger.md D9,
+// server on stdin and stdout (plan-debugger.md D9,
 // docs/debugger.md). VS Code starts it through tools/vscode-c4dbg, the
 // extension that names the "c4" debug type; it is the client of an
 // engine's debugger, on libjs/dbg-client.mjs as tools/c4dbg.mjs is.

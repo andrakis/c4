@@ -32,7 +32,7 @@
 # frames taken of 60,000, a ping in 40 answered. (VirtualBox's card
 # stopped for good, under an FTP upload.)
 # Needs c4pc.elf, c4pc.iso, .c4pc/kernel/c4ix32.c4r and .c4pc/disk.tar
-# (make c4pc.iso), QEMU with KVM (~/opt/pctools), python3, gcc -m32.
+# (make c4pc.iso), QEMU with KVM, python3, gcc -m32.
 #   NICLOAD_SECS=N  the flood's seconds   NICLOAD_PPS=N  its frames a second
 #   PORT=N          the LAN's multicast port
 set -u

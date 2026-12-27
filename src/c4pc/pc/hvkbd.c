@@ -1,5 +1,5 @@
 /* hvkbd.c -- Hyper-V's synthetic keyboard (plan-hvweb W10.5,
- * ~/gate/plans/plan-hvweb-w10.md): a Generation 2 VM's keyboard, which has
+ * plan-hvweb-w10.md): a Generation 2 VM's keyboard, which has
  * no 8042. Its VMBus channel (vmbus.c), a protocol request (version 1.0)
  * and the host's answer, then the host's keystrokes: each a scancode of set
  * 1 and whether it was E0's or E1's and a release, given on as the 8042's

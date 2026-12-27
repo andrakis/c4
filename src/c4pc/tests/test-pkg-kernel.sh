@@ -141,7 +141,7 @@ open(sys.argv[2], "wb").write(b)' $W/k1 $W/k0 || bad "$w: the older kernel"
   # a full disk: the filesystem made as small as it goes (resize2fs), then no
   # more than 3 MB of it left free. Nothing big is written here for it (in
   # 2026-12-17's first version a count that came out negative had head write
-  # until helios's own disk was full)
+  # until the host's own disk was full)
   dd if=$D0 of=$P/part bs=1M skip=$((off / 1048576)) conv=sparse status=none
   e2fsck -fy $P/part > $P/small.txt 2>&1; resize2fs -M $P/part >> $P/small.txt 2>&1
   head -c $off $D0 > $P/full.img; cat $P/part >> $P/full.img; rm -f $P/part

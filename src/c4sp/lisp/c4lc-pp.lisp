@@ -283,8 +283,8 @@
 ;; and no link can fool it. The file is still read (file:read) and
 ;; numbered (lex:fileno) as lex:file does, so messages and -g's source map
 ;; are as they were. C4IX's headers are stubs that include libc.h, 36 KB:
-;; a check of configure's read it ten times (helios
-;; ~/gate/plans/compiler-speed-investigation.md).
+;; a check of configure's read it ten times
+;; (compiler-speed-investigation.md).
 (define pp:guards nil)       ;; (SRC G): a header read, its tokens one #ifndef G
 (define pp:guardof (lambda (src l)
 	(if (empty? l) false

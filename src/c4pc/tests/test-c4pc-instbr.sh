@@ -17,7 +17,7 @@
 #   4. booted as the CD's bridged entry again, the disk blank, c4si -y -n
 #      nat -m short hd0: -n says the NAT hypervisor, though the control is bridged
 # Needs c4pc.elf, c4pc.iso, .c4pc/kernel/c4ix32.c4r and .c4pc/disk.tar
-# (make c4pc.iso), QEMU with KVM (~/opt/pctools), python3 and debugfs.
+# (make c4pc.iso), QEMU with KVM, python3 and debugfs.
 #   QEMU=path    the emulator
 #   QEMU_MEM=MB  the PC's memory, 384 if not said
 set -u

@@ -1,5 +1,5 @@
-// test-dbg-c4ix.mjs - the debugger on C4IX with its MMU (~/gate/plans/
-// plan-debugger.md D3): a breakpoint waiting for a program, the task it
+// test-dbg-c4ix.mjs - the debugger on C4IX with its MMU
+// (plan-debugger.md D3): a breakpoint waiting for a program, the task it
 // stops in, the tasks, a kernel breakpoint for one task with its
 // backtrace through the trap into the task's library and program, a
 // breakpoint in a shared library that only one task's calls stop at,

@@ -26,7 +26,7 @@
 # before 2026-12-21); with loss, the copy must still be whole. Both rates
 # are printed ("note").
 # Needs c4pc.elf, c4pc.iso, .c4pc/kernel/c4ix32.c4r and .c4pc/disk.tar
-# (make c4pc.iso), QEMU with KVM (~/opt/pctools) and python3.
+# (make c4pc.iso), QEMU with KVM and python3.
 #   LONGRTT_MS=N    the round trip   LONGRTT_MB=N   the file's size
 #   LONGRTT_LOSS=P  percent lost in the second part   LONGRTT_KBPS=N  the link
 #   PORT=N          the relay's first port

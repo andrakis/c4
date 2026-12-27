@@ -1,6 +1,6 @@
 /* dbg.c -- the debugger in c4pc: libjs/dbg.js's breakpoints, watchpoints,
  * catches and stepping, and libjs/dbg-server.js's end of the wire
- * (~/gate/plans/plan-debugger.md).
+ * (plan-debugger.md).
  *
  * Attached (m->dbgp), it takes over machine_run. With nothing set it runs
  * the machine's own loops; with a breakpoint, a watchpoint, a catch or

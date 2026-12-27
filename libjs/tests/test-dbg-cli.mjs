@@ -1,5 +1,5 @@
 // test-dbg-cli.mjs - the debugger's wire, client and command line
-// (~/gate/plans/plan-debugger.md D1): cli.js --debug, tools/c4dbg.mjs.
+// (plan-debugger.md D1): cli.js --debug, tools/c4dbg.mjs.
 //
 //   node libjs/tests/test-dbg-cli.mjs FACT.c4r [HOST-RUNNER...]
 //

@@ -32,7 +32,7 @@
 #   - UDP: b listening (nc -u -l 7000), VM 0 sends it a line through a
 #     pipe, a talks to it (nc -u b 7000, lines typed at a), b answers a
 # Needs c4pc.elf, c4pc.iso, .c4pc/kernel/c4ix32.c4r and .c4pc/disk.tar
-# (make c4pc.iso), and QEMU with KVM (~/opt/pctools: qemu-system-x86_64).
+# (make c4pc.iso), and QEMU with KVM (qemu-system-x86_64).
 #   QEMU=path    the emulator   SMP=N   the PC's processors (default 4:
 #                the guests on processors of their own)
 set -u

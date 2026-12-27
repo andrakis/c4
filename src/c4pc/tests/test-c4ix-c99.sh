@@ -1,7 +1,7 @@
 #!/bin/bash
 # test-c4ix-c99.sh -- c99, C4IX's cc driven as gcc is (src/c4ix/user/cc.c),
 # with ar and ld beside it: what a configure script and the Makefile it
-# writes ask of a compiler (helios ~/gate/plans/configure-investigation.md
+# writes ask of a compiler (configure-investigation.md
 # 3.2), at 32 bits (c4pc-host --mmu, this tree's images) and at 64
 # (c4pc-host64w, .c4pc/disk64). Run by test-c4pc.sh, or alone (make
 # test-c4ix-c99).

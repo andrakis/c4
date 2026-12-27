@@ -14,8 +14,8 @@
 # udp to ports no one answers, where the Pi has lan).
 # Needs c4pc.elf, .c4pc/kernel/c4ix32.c4r and .c4pc/disk.tar (make
 # c4pc.iso), c4pc-host and src/c4bb/images, c4sc-host32, c4rlink32 and
-# .c4pc/lib/libc4ix.c4s, and QEMU with KVM (~/opt/pctools:
-# qemu-system-x86_64).
+# .c4pc/lib/libc4ix.c4s, and QEMU with KVM
+# (qemu-system-x86_64).
 #   QEMU=path     the emulator
 #   CLOCK_CPUS=N  the PC's processors (default 2; C4IX runs on one)
 #   CLOCK_KERNEL  c4pc-host's kernel (default src/c4bb/images/c4ix32.c4r)

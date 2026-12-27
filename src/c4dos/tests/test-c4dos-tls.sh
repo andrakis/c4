@@ -17,8 +17,8 @@
 #   - the same fetches with the machine's accelerators off (--no-osaccel):
 #     BearSSL's C does the same;
 #   - no random numbers (--no-random): refused.
-# Needs openssl, python3, nc and qemu-system-x86_64 (~/opt/pctools/env.sh
-# on helios).
+# Needs openssl, python3, nc and qemu-system-x86_64 (on
+# PATH).
 #   C4DOS_TLS_BITS="32 64"   which machines (default both)
 set -u
 cd "$(dirname "$0")/../../.."

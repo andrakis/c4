@@ -8,7 +8,7 @@
 // WSNET_OFFLINE=1) a page fetched from the internet. Over CDP, in a tab of
 // its own in one of the user's Chromes (cdp.mjs):
 //
-//   ln -s ~/git/jorconsole/jor1k-sysroot libjs/or1k/sysroot   (the tree's sysroot: ignored by git)
+//   ln -s JORCONSOLE/jor1k-sysroot libjs/or1k/sysroot   (the tree's sysroot: ignored by git)
 //   node libjs/serve.mjs PORT --isolate &
 //   node libjs/tests/web-or1k.mjs http://127.0.0.1:9224 https://PORT.code.home.stargazer.onl [QUERY]
 //

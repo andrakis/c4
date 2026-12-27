@@ -1,6 +1,6 @@
 #!/bin/bash
 # test-c4pc-uefi.sh -- c4pc.iso started by UEFI (plan-hvweb W10.1,
-# ~/gate/plans/plan-hvweb-w10.md): QEMU with OVMF (UEFI's firmware) and KVM,
+# plan-hvweb-w10.md): QEMU with OVMF (UEFI's firmware) and KVM,
 # the ISO's El Torito UEFI entry (/boot/efi.img: GRUB's x86_64-efi build,
 # make c4pc-efi), its menu over COM1 to the hypervisor's NAT entry. Then:
 #   - c4pc says multiboot2 started it, on UEFI; ACPI found (multiboot2's RSDP:

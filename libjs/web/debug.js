@@ -1,4 +1,4 @@
-// debug.js - the debugger's panel in the page (~/gate/plans/plan-debugger.md
+// debug.js - the debugger's panel in the page (plan-debugger.md
 // D8, docs/debugger.md): ?debug in app.js. The client of the worker's server
 // (worker.js, dbg-server.js), on dbg-client.mjs as tools/c4dbg.mjs is: its
 // wire is page.js's 'dbg' messages.

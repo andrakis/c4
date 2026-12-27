@@ -1,6 +1,6 @@
 #!/bin/bash
 # test-c4pc-nopit.sh -- c4pc on a machine with no PIT (plan-hvweb W10.3,
-# ~/gate/plans/plan-hvweb-w10.md: Hyper-V's Generation 2 has none, nor
+# plan-hvweb-w10.md: Hyper-V's Generation 2 has none, nor
 # 8259s): --no-pit in QEMU with KVM, the hypervisor's NAT entry's flags.
 # The local APIC's timer is the tick, the TSC the clock:
 #   - c4pc.elf (32-bit) with QEMU's Hyper-V enlightenments (hv-frequencies):

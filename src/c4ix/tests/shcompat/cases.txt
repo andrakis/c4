@@ -2,7 +2,7 @@
 # "### NAME" and the script after it, run on C4IX by its sh and by Busybox's
 # ash. $SH_T is the shell under test (sh or ash), for a case that starts
 # one. A case writes only under /tmp/sa_*. From the shell audit of
-# 2026-12-26 (helios ~/gate/plans/plan-shell.md, section 1).
+# 2026-12-26 (plan-shell.md, section 1).
 ### opt_e_basic
 set -e; false; echo not-here
 ### opt_e_cond

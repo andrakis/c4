@@ -4,7 +4,7 @@
  *
  * engine.c includes it twice: as eng_run_plain (RUN_DBG 0), and as
  * eng_run_plain_dbg (RUN_DBG 1), the debugger's (dbg.c,
- * ~/gate/plans/plan-debugger.md), which looks before each instruction at
+ * plan-debugger.md), which looks before each instruction at
  * a byte of the breakpoints' page table, or at the byte that says an
  * access or a catch is due (m->dbg_wst), and stops there for one. The
  * look is before the cycle is counted and boundary() runs, so a stop

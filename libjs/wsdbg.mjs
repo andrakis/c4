@@ -1,5 +1,5 @@
 // wsdbg.mjs - ?debug=ws (docs/debugger.md, the page; a D8 follow-up of
-// ~/gate/plans/plan-debugger.md): the debugger of a machine in a page,
+// plan-debugger.md): the debugger of a machine in a page,
 // reached the way c4pc-host's and cli.js's are, by c4dbg or VS Code on a
 // TCP port of this host. serve.mjs hands a WebSocket upgrade on /dbg here:
 // the page (web/app.js) is one end, and a port on 127.0.0.1 the other

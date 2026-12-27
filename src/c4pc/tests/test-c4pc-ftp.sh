@@ -28,7 +28,7 @@
 #     file, RAM to ext2, all the host's CRC-32, again after a remount, and
 #     the host's debugfs reads the disk's copies the same
 # Needs c4pc.elf, c4pc.iso, .c4pc/kernel/c4ix32.c4r and .c4pc/disk.tar
-# (make c4pc.iso), QEMU with KVM (~/opt/pctools) and python3.
+# (make c4pc.iso), QEMU with KVM and python3.
 #   QEMU=path    the emulator   SMP=N   the PC's processors (default 2)
 #   PORT=N       the host's ports N+1.. forwarded to the servers (default
 #                30000 + PID % 2000; the data ports are found free)

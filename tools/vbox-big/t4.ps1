@@ -1,4 +1,4 @@
-# plan-2gb T4 (A3): a hypervisor guest with a disk past 2 GB, in VirtualBox on Icarus.
+# plan-2gb T4 (A3): a hypervisor guest with a disk past 2 GB, in VirtualBox on a Windows host.
 #   1 install VM 0 from the CD (busybox, hypervisor; the text entry), boot from its disk after
 #   2 first disk boot: the text entry gets --hv (its grub.cfg), then off
 #   3 the hypervisor: vm create g1 128 2200 c4ix-text, the guest installs C4IX on its own

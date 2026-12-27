@@ -17,7 +17,7 @@
 #     (SETSTAT: utimes), and /bin/sh has the image's (its disk's
 #     c4ix-root.tgz.date, SYS_CLOCK 3), not 1970
 # Needs c4pc.elf, c4pc64.elf, c4pc.iso, .c4pc/kernel/c4ix32.c4r and
-# .c4pc/disk.tar (make c4pc.iso), QEMU with KVM (~/opt/pctools), OpenSSH's
+# .c4pc/disk.tar (make c4pc.iso), QEMU with KVM, OpenSSH's
 # sftp, ssh and ssh-keygen, openssl and python3.
 #   SFTP_ELFS="c4pc.elf c4pc64.elf"   which PCs (default both)
 #   PORT=N    the host's ports N and N+1 (default 31000 + PID % 1000 * 2,

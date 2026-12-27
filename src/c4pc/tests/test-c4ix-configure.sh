@@ -1,6 +1,6 @@
 #!/bin/bash
-# test-c4ix-configure.sh -- configure step 4 (helios
-# ~/gate/plans/configure-investigation.md): C4IX's name for itself, as
+# test-c4ix-configure.sh -- configure step 4
+# (configure-investigation.md): C4IX's name for itself, as
 # config.guess and config.sub take it, and c4configure, at 32 bits
 # (c4pc-host --mmu, this tree's images) and at 64 (c4pc-host64w,
 # .c4pc/disk64). Run by test-c4pc.sh, or alone (make test-c4ix-configure).

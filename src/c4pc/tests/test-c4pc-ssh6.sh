@@ -17,7 +17,7 @@
 #     logs in and copies, and its -R and -L are refused;
 #   - sshd add: an unknown option refused, the same key's options replaced.
 # Needs c4pc.elf, c4pc64.elf, c4pc.iso, .c4pc/kernel/c4ix32.c4r and
-# .c4pc/disk.tar (make c4pc.iso), QEMU with KVM (~/opt/pctools), OpenSSH's
+# .c4pc/disk.tar (make c4pc.iso), QEMU with KVM, OpenSSH's
 # ssh, scp (with -O) and ssh-keygen, and python3.
 #   SSH6_ELFS="c4pc.elf c4pc64.elf"   which PCs (default both)
 #   PORT=N    the host's ports N to N+9 (default 25000 + PID % 2000, then

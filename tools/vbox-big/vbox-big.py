@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# vbox-big.py -- plan-2gb's big-disk tests in VirtualBox (helios has no room
-# for them: ~/gate/plans/plan-2gb.md, "Tests"). A VM of its own, never the
+# vbox-big.py -- plan-2gb's big-disk tests in VirtualBox (the build host has no room
+# for them: plan-2gb.md, "Tests"). A VM of its own, never the
 # user's C4PC VM, its disks dynamic VDIs (sparse: they cost what is written),
 # driven over COM1 as a TCP server, as qser.py drives QEMU's.
 #

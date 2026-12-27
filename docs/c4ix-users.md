@@ -363,6 +363,16 @@ server root started, and reaches what is hers.
 `make test-ssh`). With `console login on`, the console asks for a login at boot (U7;
 `make test-c4ix-users`). `login` also works from root's shell (`login -f bob`).
 
+**Automatic login** (plan-nonroot NR2). `console autologin alice` (root's to set; a line
+`autologin alice` in `/etc/c4ix.conf`) makes the console's first login of each boot alice's, with
+nothing asked: init runs `login -f alice` in place of the first `login:`. Once she logs out, the
+console asks (`login:`), as with `console login on`, which the line implies. `console autologin
+off` takes it out, `status` says it. It refuses root (root's console is `console login off`), a
+user with no shell (`nobody`, the servers' users) and one that is not there. Without the MMU no user
+but root may log in, so init says so once and the console is as it would be without the line. A
+desktop boot's automatic login is the display's (plan-nonroot NR3): until then, a `--desktop` boot
+does not use the line.
+
 **The test.** `make test-c4ix-users` (test-c4pc runs it too) types at C4IX as a person would, at 32
 bits, at 64, and without the MMU, the three at once: users made, `su` by root's word and by
 password, a wrong one refused, what is root's and another user's refused, `passwd`, `login -f`,

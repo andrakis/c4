@@ -245,18 +245,32 @@ static int init_is(char *s, char *opt) {
 // U7: a line `login on` in /etc/c4ix.conf turns console logins on (the
 // `console login on` switch writes it). Absent, unreadable or `login off`:
 // off. init reads it before the console's shell, as sshd's /etc/rc line.
+// plan-nonroot NR2: a line `autologin NAME` (`console autologin NAME`)
+// makes the console's first login of each boot NAME's, asked nothing, and
+// implies `login on`: once that session ends, the console asks (login:).
 static int init_starts(char *s, char *p) {
     while (*p) { if (*s != *p) return 0; ++s; ++p; }
     return 1;
 }
+static char conf_buf[1024];
+static int conf_n = 0 - 1;
+static char *conf_text() {
+    int fd;
+    if (conf_n >= 0) return conf_buf;
+    conf_n = 0;
+    if ((fd = sys_open("/etc/c4ix.conf", C4IX_O_RDONLY)) >= 0) {
+        conf_n = sys_read(fd, conf_buf, 1023);
+        sys_close(fd);
+        if (conf_n < 0) conf_n = 0;
+    }
+    conf_buf[conf_n] = 0;
+    return conf_buf;
+}
 static int login_on() {
-    char buf[512];
-    int fd, n, i, bol, j;
-    if ((fd = sys_open("/etc/c4ix.conf", C4IX_O_RDONLY)) < 0) return 0;
-    n = sys_read(fd, buf, 511);
-    sys_close(fd);
-    if (n < 0) n = 0;
-    buf[n] = 0;
+    char *buf;
+    int n, i, bol, j;
+    buf = conf_text();
+    n = conf_n;
     i = 0;
     bol = 1;
     while (i < n) {
@@ -264,6 +278,34 @@ static int login_on() {
             j = i + 8;
             while (buf[j] == ' ' || buf[j] == 9 || buf[j] == 13) ++j;
             if (buf[j] == 10 || buf[j] == 0) return 1;
+        }
+        bol = buf[i] == 10;
+        ++i;
+    }
+    return 0;
+}
+// the `autologin NAME` line's NAME (a user's name as adduser takes it: a-z,
+// 0-9, _ and -, at most 32), or 0: none, `autologin off`, or not a name
+static char auto_name[33];
+static char *conf_autologin() {
+    char *buf;
+    int n, i, bol, j, k;
+    buf = conf_text();
+    n = conf_n;
+    i = 0;
+    bol = 1;
+    while (i < n) {
+        if (bol && init_starts(buf + i, "autologin ")) {
+            j = i + 10;
+            while (buf[j] == ' ' || buf[j] == 9) ++j;
+            k = 0;
+            while (k < 32 && ((buf[j] >= 'a' && buf[j] <= 'z') || (buf[j] >= '0' && buf[j] <= '9') || buf[j] == '_' || buf[j] == '-'))
+                auto_name[k++] = buf[j++];
+            auto_name[k] = 0;
+            while (buf[j] == ' ' || buf[j] == 9 || buf[j] == 13) ++j;
+            if (k == 0 || (buf[j] != 10 && buf[j] != 0)) return 0;
+            if (init_starts(auto_name, "off") && k == 3) return 0;
+            return auto_name;
         }
         bol = buf[i] == 10;
         ++i;
@@ -389,7 +431,7 @@ int init_main(int argc, int argv) {
     char *shargv[16];
     char *vav[4];
     char *cmds[4];
-    char *home, *root;
+    char *home, *root, *au;
     int i, desktop, notop, devtree, single, nv, shargc, ncmd, k, vrc, hd, dm;
 
     av = (char **)argv;
@@ -560,9 +602,24 @@ int init_main(int argc, int argv) {
         // marker in /tmp (root's, 0644; /tmp is never kept, so it is fresh
         // each boot) tells the login shell to start the desktop -- but only
         // after a root login on the console (sh.c reads it).
-        if (login_on()) {
-            char *lav[2];
-            int mfd;
+        // NR2: `autologin NAME`: the console's first login is NAME's. Not
+        // root's (root's console is `console login off`), and not without
+        // the MMU, where no user but root may log in (plan-users decision
+        // 7): there the boot is as it would be without the line
+        au = conf_autologin();
+        if (au && au[0] == 'r' && au[1] == 'o' && au[2] == 'o' && au[3] == 't' && !au[4]) {
+            kprintf("init: autologin root: not done (root's console is console login off)\n");
+            au = 0;
+        }
+        if (au && !mmu_on) {
+            kprintf("init: autologin %s: this machine has no MMU, so no user but root may log in: the console is as without autologin\n", au);
+            au = 0;
+        }
+        // a desktop boot's autologin is the display's (plan-nonroot NR3): not yet
+        if (desktop) au = 0;
+        if (login_on() || au) {
+            char *lav[4];
+            int mfd, first;
             // O_NOFOLLOW: never write through a symbolic link left at this
             // name. init runs before any user process in a fresh /tmp, so this
             // is defence-in-depth -- the read side (sh_desktop_login) opens the
@@ -572,14 +629,20 @@ int init_main(int argc, int argv) {
                 if (notop) sys_write(mfd, "notop\n", 6);
                 sys_close(mfd);
             }
-            lav[0] = "/bin/login";
-            lav[1] = 0;
+            first = 1;
             for (;;) {
                 if (sched_halting) return 0;
                 // the seat back to root before each login (3.5): a user who
                 // has logged out does not keep the display.
                 seat_uid = 0;
-                if (!(a = task_spawn(lav[0], 1, (int)lav))) {
+                // the first: autologin's (login -f NAME: no password asked),
+                // once a boot; after it ends, login: as with login on
+                lav[0] = "/bin/login";
+                lav[1] = 0;
+                k = 1;
+                if (first && au) { lav[1] = "-f"; lav[2] = au; lav[3] = 0; k = 3; }
+                first = 0;
+                if (!(a = task_spawn(lav[0], k, (int)lav))) {
                     kprintf("init: cannot start '%s'\n", lav[0]);
                     return 1;
                 }

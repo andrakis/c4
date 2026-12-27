@@ -10,7 +10,9 @@
 # MMU: login refuses any user but root. A --desktop phase (the kernel's
 # argument, after its image) checks init writes the /tmp/c4ix-desktop marker
 # and that a non-root login (alice) does not start the desktop (sh.c starts
-# it only after a root login on the console).
+# it only after a root login on the console). plan-nonroot NR2: `console
+# autologin` refuses what it should; an `autologin alice` boot is alice's at
+# once and login: after she leaves; without the MMU it is root's, as said.
 import json, os, re, subprocess, sys, threading, time
 
 what = sys.argv[1]
@@ -72,6 +74,25 @@ def run1(line, secs=60):
     return g.split('\n', 1)[1].strip('\n') if '\n' in g else ''
 run1('wait 4'); run1('adduser -D alice'); run1('echo alice:Wonder1 | chpasswd'); run1('echo root:Root123 | chpasswd')
 passwd = run1('cat /etc/passwd'); group = run1('cat /etc/group'); shadow = run1('cat /etc/shadow')
+# console autologin (NR2): who may be, and the line it writes
+r = run1('console autologin status')
+check(r == 'console autologin is off', 'console autologin status: off at first', r)
+r = run1('console autologin root')
+check("root's console is console login off" in r, 'console autologin root: refused', r)
+r = run1('console autologin nobody')
+check('that user has no shell' in r, 'console autologin nobody: refused (no shell)', r)
+r = run1('console autologin bob')
+check('no such user' in r, 'console autologin bob: refused (no such user)', r)
+r = run1('console autologin alice')
+r2 = run1('busybox grep -c "^autologin alice$" /etc/c4ix.conf'.replace('"', "'"))
+r3 = run1('console autologin status')
+check('now alice' in r and r2 == '1' and r3 == 'console autologin is alice', 'console autologin alice: its line', (r, r2, r3))
+run1('console autologin off')
+r = run1('console autologin status')
+check(r == 'console autologin is off', 'console autologin off: gone again', r)
+if what != 'nommu':   # (without the MMU su to alice refuses: only root logs in)
+    r = run1('su alice -c "console autologin alice"'.replace('"', "'"))
+    check('only root may' in r, "console autologin: root's to change", r)
 typ(p, 'shutdown\n'); time.sleep(3); p.kill()
 if 'alice' not in passwd or 'alice' not in shadow:
     check(False, 'phase 1 makes alice', passwd); sys.exit(fail)
@@ -170,6 +191,25 @@ else:
     check('/tmp/c4ix-desktop' not in seg and 'desktop &' not in seg, 'a plain login boot starts no desktop', '')
 typ(p2, '\x04'); time.sleep(1); p2.kill()
 open(W + '/on.txt', 'w').write(o2['s'])
+
+# ---- phase 2b (NR2): autologin alice ----
+ld_auto = overlay('auto', 'autologin alice\n')
+pa, oa = boot([ld_auto])
+if what == 'nommu':
+    got = waitfor(oa, PROMPT.pattern, 150)
+    check(got and 'init: autologin alice: this machine has no MMU' in oa['s'] and not re.search(r'login: $', oa['s'], re.M),
+          'no MMU: autologin alice is said, and the console is root\'s', oa['s'][-300:])
+else:
+    got = waitfor(oa, r'(^|\n)alice@[a-z0-9]+:[^\n]*\$ $', 150)
+    # (login: as a prompt, at a line's end: login's own messages start "login: " too)
+    check(got and not re.search(r'login: $', oa['s'], re.M), 'autologin alice: her shell, nothing typed', oa['s'][-300:])
+    if got:
+        m = len(oa['s']); typ(pa, 'id -un; console seat\n'); time.sleep(3)
+        check(re.search(r'alice\nseat uid 1000', oa['s'][m:]) is not None, "... she is alice, and the seat is hers", oa['s'][m:][:200])
+        m = len(oa['s']); typ(pa, 'exit\n')
+        check(waitfor(oa, r'login: $', 40), '... and once she leaves, login: (once a boot)', oa['s'][m:][-200:])
+typ(pa, '\x04'); time.sleep(1); pa.kill()
+open(W + '/auto.txt', 'w').write(oa['s'])
 
 # ---- phase 3: login off boots straight to root's shell ----
 if what != 'nommu':

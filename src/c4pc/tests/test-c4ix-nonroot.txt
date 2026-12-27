@@ -12,7 +12,7 @@ user cedb: none
 user ftp: none
 user live: none
 httpd runs as: nobody
-console autologin (root): usage: console login on|off|status | console seat
+console autologin (root): works
 persist save: rc 1: persist: only root may save the changes
 shutdown (not the seat): rc 1: shutdown: only root may stop the machine
 vm list: rc 1: vm: only root may run the hypervisor's machines
@@ -25,7 +25,7 @@ pkg update: rc 1: pkg: only root may change the packages
 c4si --probe: rc 1: c4si: only root may install C4IX on a disk
 sshd on: rc 1: sshd: only root may turn SSH logins on or off
 console login on: rc 1: console: only root may change the console login
-console autologin: rc 1: usage: console login on|off|status | console seat
+console autologin: rc 1: console: only root may change the console's autologin
 32: ce status: rc N: sh: ce: not found
 64: ce status: works
 doas -n id: rc 1: command not permitted for alice: id

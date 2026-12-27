@@ -1653,23 +1653,37 @@ int ustrcopy(char *d, char *s, int max) {
 // that what is measured is what is copied: a string that grew meanwhile is
 // cut where it was.
 enum { UVEC_MAX = 65536, UVEC_BYTES = 8388608 };
+// the K'th pointer of a task's vector at V: a 32-bit program's are 4 bytes
+// (plan-compat32), sign-extended as its words are
+static int uvp(char **v, int k, int ws) {
+    char *b;
+    int x;
+    if (ws != 4) return (int)v[k];
+    b = (char *)v + 4 * k;
+    x = (b[0] & 255) | ((b[1] & 255) << 8) | ((b[2] & 255) << 16) | ((b[3] & 255) << 24);
+    if (x & 0x80000000) x = x | (0 - 1 - 0xFFFFFFFF);
+    return x;
+}
 int uveccopy(char **v, int n, int *out) {
     char **d, **o;
     char *p;
-    int k, len, bytes;
+    int k, len, bytes, ws;
+    struct task *t;
     *out = 0;
     if (!v) return 0;
     if (n > UVEC_MAX) return 0 - 1;
+    ws = (t = sched_current()) && t->w32 ? 4 : sizeof(int);
     if (n < 0) {
         n = 0;
         while (1) {
-            if (n == UVEC_MAX || !uaccess((int)(v + n), sizeof(int), 0)) return 0 - 1;
-            if (!v[n]) break;
+            if (n == UVEC_MAX || !uaccess((int)v + n * ws, ws, 0)) return 0 - 1;
+            if (!uvp(v, n, ws)) break;
             ++n;
         }
-    } else if (!uaccess((int)v, n * sizeof(int), 0)) return 0 - 1;
+    } else if (!uaccess((int)v, n * ws, 0)) return 0 - 1;
     if (!(d = (char **)vfs_malloc((2 * n + 1) * sizeof(int)))) return 0 - 12;
-    memcpy((char *)d, (char *)v, n * sizeof(int));
+    k = 0;
+    while (k < n) { d[k] = (char *)uvp(v, k, ws); ++k; }
     d[n] = 0;
     // each one's length, kept past the pointers until the block is made
     bytes = 0;

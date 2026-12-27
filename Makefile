@@ -4116,7 +4116,7 @@ test-c4pc-compat-engine: .c4pc/compat-test
 PHONY += test-c4pc-compat-engine
 # ... and a 32-bit program on the 64-bit C4IX (plan-compat32 C2): built by
 # the 32-bit c4lc, run by c4pc-host64w beside a 64-bit one
-test-c4ix-compat32: c4pc-host64w c4ix.c4r $(LC32_BIN) .c4pc/disk64.tar src/c4ix/tests/compat32-hello.c
+test-c4ix-compat32: c4pc-host64w c4ix.c4r $(LC32_BIN) .c4pc/disk64.tar src/c4ix/tests/compat32-hello.c src/c4ix/tests/compat32-calls.c
 	bash $(C4PC_TESTS)/test-c4ix-compat32.sh < /dev/null
 PHONY += test-c4ix-compat32
 c4pcw64.elf: .c4pc/w32.o .c4pc/or1k64.o $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS)) $(C4PC_SRC)/pc/pc.c $(C4PC_SRC)/pc/screen.c $(C4PC_SRC)/pc/sb16.c $(C4PC_SRC)/pc/hda.c $(C4PC_SRC)/pc/es137x.c $(C4PC_SRC)/pc/e1000.c $(C4PC_SRC)/pc/tulip.c $(C4PC_SRC)/pc/hyperv.c $(C4PC_SRC)/pc/vmbus.c $(C4PC_SRC)/pc/netvsc.c $(C4PC_SRC)/pc/storvsc.c $(C4PC_SRC)/pc/hvkbd.c $(C4PC_SRC)/pc/hvmouse.c $(C4PC_SRC)/pc/store.c $(C4PC_SRC)/pc/ata.c $(C4PC_SRC)/pc/ahci.c $(C4PC_SRC)/pc/virtio.c $(C4PC_SRC)/pc/acpi.c $(C4PC_SRC)/pc/ap.c $(C4PC_SRC)/pc/vmware.c $(C4PC_SRC)/pc/vbox.c $(C4PC_SRC)/pc/hv.c $(C4PC_SRC)/pc/hvor1k.c $(C4PC_SRC)/pc/aptramp.S $(C4PC_SRC)/pc/libc.c \

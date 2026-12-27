@@ -1730,7 +1730,7 @@ static void sched_trap(int interval, int trap, int param, int mode, int a, int b
     // a single-word opcode, so the arithmetic is the same for the
     // gateway and for an emulated host opcode.)
     if (sys_restart) {
-        returnpc = returnpc - sizeof(int);
+        returnpc = returnpc - (me && me->w32 ? 4 : sizeof(int));   // its word: a 32-bit program's OPCD is 4 bytes (plan-compat32)
         sys_restart = 0;
     }
 

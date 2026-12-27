@@ -1338,6 +1338,7 @@ struct task {
     // engine's (MMU_WMODE, mmu_switch), its calls are read in 4-byte words
     // (sys.c sys_dispatch32)
     int  w32;
+    int  env32;                // ... and its environment's vector in 4-byte words, made when it asks (SYS_ENVIRON)
     // SYS_FUTEX: the word it waits on (wait_for FX_WAIT)
     int  fx_addr;
     // Its session and process group (console.c, "terminals"): its parent's
@@ -1754,6 +1755,7 @@ int          c4r_load(char *path, struct c4r_image *img);
 extern int mmu_compat;
 int          mmu_compat_start(struct task *t);
 int          sys_dispatch32(int num, int u);
+void         task_env32_drop(struct task *t);   // that vector gone with the environment's (task.c)
 int          loader_shebang(char **path, int *argc, char ***argv, char **blk);   // a #! script's interpreter and arguments (loader.c)
 void         c4r_unload(struct c4r_image *img);   // free all of it
 void         loader_switch(struct task *t);       // point -fpic libraries at t's data

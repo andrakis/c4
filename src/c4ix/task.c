@@ -644,6 +644,7 @@ static void task_destroy(struct task *t) {
     if (t->cmdline) { free((char *)t->cmdline); t->cmdline = 0; }
     task_drop_image(t);
     if (t->stack) utfree(t, t->stack);
+    task_env32_drop(t);
     if (t->env_vec) utfree(t, t->env_vec);
     if (t->env_data) utfree(t, t->env_data);
     umem_free_all(t, 1);
@@ -783,6 +784,7 @@ static int task_shed(struct task *t) {
     ck_task_free(t);
     task_drop_image(t);
     if (t->stack) { utfree(t, t->stack); t->stack = 0; }
+    task_env32_drop(t);
     if (t->env_vec) { utfree(t, t->env_vec); t->env_vec = 0; }
     if (t->env_data) { utfree(t, t->env_data); t->env_data = 0; }
     umem_free_all(t, 1);
@@ -929,4 +931,10 @@ int task_fsgid(struct task *t) { return t ? CRED(t)->egid : 0; }
 int task_umask(struct task *t) {
     if (!t) return 18;
     return (FDT(t)->umaskx ^ 18) & 511;
+}
+
+// A 32-bit program's 4-byte twin of its environment's vector (sys.c,
+// SYS_ENVIRON; plan-compat32), which goes when the vector does
+void task_env32_drop(struct task *t) {
+    if (t->env32) { utfree(t, t->env32); t->env32 = 0; }
 }

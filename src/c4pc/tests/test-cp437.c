@@ -9,6 +9,7 @@
 #include "clib.h"
 #include "font.h"
 #include "pc/cp437.h"
+#include "pc/vterm.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -80,6 +81,22 @@ int main(void) {
   draw(0xf8); ok(as_glyph(0xb0), "0xF8 is the degree sign (Latin-1 0xB0)");
   draw(0xe0); ok(as_glyph('a'), "0xE0, alpha: ASCII's a, where Latin-1 has none");
   draw(' '); ok(all(0, 0, W, H, BG), "a space: nothing drawn");
+  /* vterm.h: 256-colour and 24-bit SGR as the nearest VGA colours (they were
+   * skipped, and a 256-colour program came out grey) */
+  {
+    static vterm v;
+    vt_init(&v, 0);
+    const char *seq = "\033[38;5;196mA\033[48;5;21mB\033[0m\033[38;5;46;48;5;226mC\033[38;5;244mD\033[38;2;255;255;255mE\033[38;5;9mF\033[48;5;12mG";
+    for (const char *p = seq; *p; p++) vt_put(&v, (unsigned char)*p);
+    int a[7]; for (int k = 0; k < 7; k++) a[k] = v.cells[k] >> 8;
+    ok((a[0] & 15) == 4, "SGR 38;5;196 (255,0,0): red, the nearest (170,0,0)");
+    ok((a[1] & 15) == 4 && (a[1] >> 4) == 1, "SGR 48;5;21 (0,0,255) on it: the blue background, the red foreground kept");
+    ok((a[2] & 15) == 2 && (a[2] >> 4) == 6, "SGR 38;5;46 and 48;5;226: green on brown (the nearest of the 8 backgrounds to yellow)");
+    ok((a[3] & 15) == 8 || (a[3] & 15) == 7, "SGR 38;5;244 (a grey): a grey");
+    ok((a[4] & 15) == 15, "SGR 38;2;255;255;255: white");
+    ok((a[5] & 15) == 12, "SGR 38;5;9 (the 16's bright red): bright red");
+    ok((a[6] >> 4) == 1, "SGR 48;5;12 (the 16's bright blue) as a background: blue");
+  }
   printf("test-cp437: %s\n", fails ? "FAILED" : "passed");
   return fails;
 }

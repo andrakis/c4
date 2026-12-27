@@ -71,7 +71,7 @@ part autostart "autostart over" > $W/auto.txt
 order=$(grep -aoE "^vm [0-9]+: [abc] up" $W/auto.txt | tr '\n' ',')
 [ "$order" = "vm 1: a up,vm 2: b up,vm 3: c up," ] && ok "vm autostart: a, b, c by their order lines, so vm1, vm2, vm3" || bad "the start order: '$order'"
 grep -qaF "vm: c: tcp 2300 forwarded to its port 23 (kept)" $W/auto.txt && ok "c's kept forward made when it started" || bad "c's kept forward not said at its start"
-part "forward1 over" "up c" | grep -qaF "forward tcp 2300 10.4.0.4:23" \
+part "autostart over" "forward1 over" | grep -qaF "forward tcp 2300 10.4.0.4:23" \
   && ok "the forward to c at vm3's address (10.4.0.4)" || bad "the forward after autostart ($(grep -a "forward tcp 2300" $L | head -1))"
 part "up c" "forward2 over" > $W/upc.txt
 grep -qaE "^vm 1: c up" $W/upc.txt && ok "a deleted: c made again in slot 1" || bad "c's slot after a was deleted ($(grep -aoE '^vm [0-9]+: c up' $W/upc.txt))"

@@ -340,6 +340,25 @@ static void regrid(struct term *t, struct win *w) {
 
 static void term_adopt(int pid, char *title);
 
+// PID is task UP or a task under it (its parent's parent's ...): a window
+// gives its pipes only to its own processes -- its program, or what its
+// shell runs -- and not to any task a writer on its pipe names
+static int in_tree(int pid, int up) {
+    int ti[TASKINFO_WORDS];
+    int i, steps, cur, found;
+    cur = pid;
+    steps = 0;
+    while (cur > 0 && up > 0 && steps < 32) {
+        if (cur == up) return 1;
+        found = 0;
+        i = 0;
+        while (utaskinfo(i, ti)) { if (ti[0] == cur) { cur = ti[1]; found = 1; break; } ++i; }
+        if (!found) return 0;
+        ++steps;
+    }
+    return 0;
+}
+
 // The command waiting for the shell's first prompt, typed down its stdin:
 // shown here, unless the shell's own line editor reads it (SILENT), which
 // echoes what it reads
@@ -415,7 +434,8 @@ static void apc(char *ctx, char *abuf, int alen) {
     }
     if (op == 'q') { gfx_mode(t, 0); return; }
     // a program in the background wants a window of its own (window.c)
-    if (op == 'O') { if (n && nums[0] > 0) term_adopt(nums[0], s); return; }
+    // (only for a task of this window's own: its program, or under its shell)
+    if (op == 'O') { if (n && nums[0] > 0 && !t->ended && in_tree(nums[0], t->pid)) term_adopt(nums[0], s); return; }
     if (!t->gfx) return;
     // a menu bar: a program's own window's only (a Terminal has its own)
     if (op == 'M' || op == 'I') { if (t->bare) prog_menu(t, op, n ? nums[0] : 0, s); return; }
@@ -681,7 +701,8 @@ int term_run(char *cmd) {
 }
 
 // A program a Terminal ran in the background asks for a window of its
-// own (the O op: its task id, and its title): one as term_run's, whose
+// own (the O op: its task id, and its title, taken only for a task under
+// the window's own program or shell: in_tree): one as term_run's, whose
 // pipes are given to that task as its stdin and stdout (SYS_FDGIVE, which
 // gives only to a task the desktop's own tasks started). Its stdout goes
 // first: once its stdin is live (win_open waits for that) it is drawing

@@ -1270,7 +1270,7 @@ C4SC_BACK_DIFF := c4_jailbreak factorial hello puts reverse \
                   c4lc_m4 c4lc_m4q c4lc_m4v c4lc_m7 c4lc_ll c4lc_m9 c4lc_m9lc \
                   c4lc_m10 c4lc_m10lc c4lc_m11lc c4lc_m12lc c4lc_m13lc \
                   c4lc_linit c4lc_linitlc c4lc_h16 c4lc_u8 c4lc_u32 c4lc_uint \
-                  c4lc_vla c4lc_wstr c4lc_nsgaps
+                  c4lc_vla c4lc_wstr c4lc_nsgaps c4lc_ternreuse
 test-c4sc-back: c4sc-host c4sp $(C4RLINK) $(C4M)
 	@fail=0; for b in $(C4SC_BACK_DIFF); do \
 	   f=$(TESTS)/$$b.c; \
@@ -1941,7 +1941,8 @@ C4FC_GEN_SWEEP := hello puts reverse test_basic test_continue \
                   test_gcscan vararg2 test_vprintf c4_jailbreak \
                   c4lc_m4 c4lc_m4q c4lc_m4v c4lc_m4std c4lc_m7 c4lc_ll \
                   c4lc_m7fwd c4lc_m9 c4lc_m10 c4lc_linit c4lc_h16 c4lc_u8 \
-                  c4lc_u32 c4lc_long c4lc_size c4lc_uint c4lc_wstr
+                  c4lc_u32 c4lc_long c4lc_size c4lc_uint c4lc_wstr \
+                  c4lc_ternreuse
 
 test-c4fc: c4th c4th.c4r $(C4M) c4sp c4mp c4 c4l.c $(C4RDUMP) $(C4RLINK) test_basic.c4r
 	# -D, -U and -I spaced and joined (-DNAME, -UNAME, -IDIR) in c4lc and
@@ -5736,6 +5737,10 @@ test-c4lc-nsgaps: c4sp $(LC32_BIN) $(LC64_BIN) c4m c4m32
 	@echo "test-c4lc-nsgaps: OK"
 PHONY += test-c4lc-nsgaps
 
+# src/tests/c4lc_ternreuse.c's references to its globals (c4lc-design 14.33)
+TERNREUSE_REFS := gp1 2 sp2 2 sp3 2 gp4 2 arr5 1 i5 2 s6 2 bp7 2 uc8 2 gp9 1 gp10 1 gp11 1 \
+                  vf12 2 vp13 2 pv14 2 gp15 3 n16 3 gp17 3 gp18 1 l19 3 l20 6
+
 test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.c4r \
            $(LC32_BIN) $(LC64_BIN) c4m32 c4rlink32 $(C4RDUMP) c4mp $(FW_C4R) \
            c4sp32 hello.c4r test_basic.c4r
@@ -6319,6 +6324,23 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	     || { echo "test-c4lc: c4lc_m4v.c $$fl: $$r, want vcount 8 ncount $$nc"; exit 1; }; \
 	   ./c4m load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-m4v.txt || exit 1; \
 	   echo "  m4 volatile ok: c4lc $$fl ($$r)"; \
+	 done
+	# a tested value still in A (c4lc-design 14.33): c4lc_ternreuse.c's
+	# globals, each referred to once in its function where the value is
+	# taken from A, and as often as it is read where a volatile, a call, a
+	# store, a side effect, a name declared again or a loop head comes
+	# between (c4rdump's patch listing: main stores some of them too),
+	# plain, -O, -g and -minline; and gcc's answers at 64 bits and, by
+	# lc32, at 32. c4fc's bytes are the same (C4FC_GEN_SWEEP).
+	@for fl in "" "-O" "-g" "-minline"; do \
+	   ./c4sp src/c4sp/lisp/c4lc.lisp $$fl $(TESTS)/c4lc_ternreuse.c .c4lc_b.c4r > /dev/null || exit 1; \
+	   r=`sh src/c4sp/tests/ternreuse.sh $(C4RDUMP) .c4lc_b.c4r`; \
+	   [ "$$r" = "$(TERNREUSE_REFS)" ] \
+	     || { echo "test-c4lc: c4lc_ternreuse.c $$fl: $$r, want $(TERNREUSE_REFS)"; exit 1; }; \
+	   ./c4m load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-ternreuse.txt || exit 1; \
+	   $(call lc32,) $$fl $(TESTS)/c4lc_ternreuse.c .c4lc_b.c4r > /dev/null || exit 1; \
+	   ./c4m32 load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-ternreuse.txt || exit 1; \
+	   echo "  ternreuse ok: c4lc $$fl, the references counted, gcc's answers at 32 and 64 bits"; \
 	 done
 	rm -f .c4lc_b.c4r
 	@echo "test-c4lc: OK"

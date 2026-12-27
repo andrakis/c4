@@ -2548,6 +2548,65 @@ say, to an `int`. A function used before its definition in the same unit
 is still found (`g:prepass`). `test-c4lc-stdc` checks the refusal
 (`src/tests/c4lc_undecl.c`).
 
+### 14.33 A tested value still in A (2026-12-27)
+
+**The waste.** `return uthr_slot ? (int *)*uthr_slot : 0;` (libc4ix's
+`uthr_tb`) worked out `uthr_slot` for the test and then again for the
+arm, though BZ leaves A as it was: under `-fpic` that is six
+instructions, `IMM off; PSH; IMM __c4_dbase; LI; ADD; LI`, before the
+`LI` the arm wanted. The same in `p && p->x`, `if (p) return *p;`,
+`s.p ? *s.p : d`, `a[i] ? a[i] : d`, and in the body of `while (p)` and
+`for (; p;)`.
+
+**The rule.** After the branch of `?:`, `&&`, `if`, `while` or `for`
+falls through, A holds the tested value, so the first read of exactly
+that lvalue takes it from A instead of emitting it, provided:
+- nothing has been emitted since the branch: no instruction (so no call,
+  no store, no `++`), and no label (a loop head, a `case`, a `goto`'s
+  target: code can arrive there with something else in A). `-g`'s line
+  items do not count, so `-g` changes no byte (§15);
+- the tested expression reads a non-volatile object and does nothing
+  else: a variable (local, global or extern), `*`, `->`, `.` and `[]` of
+  such, a subscript a number or such a variable. Nothing volatile at any
+  level of any of it, so a pointer to volatile is read again too (more
+  than C asks, and simple);
+- its value is a load, not an address: no struct, no array; and no
+  `long long` or float, whose test is a call or a comparison, not the
+  value;
+- its names still mean the same objects: a block may have declared one
+  again (`if (p) { static int *p = &q; return *p; }` reads the inner p).
+
+`||` is left alone: after BNZ falls through, the value is 0, and nobody
+dereferences it. A volatile is read again, as C asks.
+
+**Where.** c4lc-gen.lisp's `g:rmark` (after `g:texpr`), `g:rarm!` (after
+the branch) and `g:rhit?`/`g:rtake` at the top of `g:expr`; `g:nemit`
+counts what `g:emit` emits. c4fc does the same (gen.f's `RU-MARK`,
+`RU-ARM`, `RU-HOOK` through a hook on its GEN generic, dsl.f's
+`HOOKED-GENERIC:`), with `CN` and a label count, `NLAB` (emit.f), bumped
+at every branch target, loop head and case, for `g:nemit`: test-c4fc
+holds the two to the same bytes, C4IX's kernel and c4th included.
+
+**What it changed.** The old compiler and the new each compiled every
+unit of the 64-bit disk, the 32-bit images and the CD (helios
+`~/gate/ternreuse/wrap.sh`, `sum.sh`): 6,924 compiles, none failing with
+either. 1,554 of the 32-bit objects and 690 of the 64-bit ones changed,
+none grew, and they are 165,052 and 152,928 bytes smaller (0.12% and
+0.13% of them, `-g`'s maps included; `cmp/changed.tsv` lists each with
+its saving). The most: C4IX's `sh` (5,416 bytes at 64 bits), C4KE
+(2,776 at 32), `hvweb` and `c4si` (about 2,200 each), the kernel's `vfs`
+and `mmu` (2,140 and 1,860). `uthr_tb` is `IMM; PSH; IMM; LI; ADD; LI;
+BZ; LI; JMP` under `-fpic` now, and `IMM; LI; BZ; LI; JMP` without.
+
+`test-c4lc` checks `src/tests/c4lc_ternreuse.c`: twenty functions, each
+with globals of its own, so that c4rdump's patch listing says how often
+each is read (`src/c4sp/tests/ternreuse.sh`): once where the value is
+taken from A, and every time where a volatile object, a volatile pointer,
+a pointer to volatile, a call, a store, a test with a side effect, a name
+declared again or a loop head comes between. Plain, `-O`, `-g` and
+`-minline`, with gcc's answers at 64 bits and, by lc32, at 32. It is in
+`C4FC_GEN_SWEEP` and `C4SC_BACK_DIFF` too.
+
 ## 15. Source maps: `-g` (track S, S0-S2, 2026-10-24)
 
 docs/c4-explorer.md §2 is the design. This section records what c4lc does.

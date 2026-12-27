@@ -116,7 +116,8 @@ boot () {
     rec) k=(-drive file=$B,format=raw,if=ide,index=0 -kernel c4pc.elf -append "--mmu -- --root hd0p1 --single" -initrd .c4pc/kernel/c4ix32.c4r) ;;
   esac
   rm -f $W/$n.sock $W/$n.txt
-  local mem=${QEMU_MEM:-384}; [ $how = diskefi ] && mem=768
+  # (512: the 32-bit disk archive GRUB loads beside c4pc is past 330 MB)
+  local mem=${QEMU_MEM:-512}; [ $how = diskefi ] && mem=768
   timeout 1500 "$Q" -accel kvm -cpu host -smp 2 -m $mem -machine pc,vmport=off -display none -no-reboot \
     -nic user,model=e1000 -serial unix:$W/$n.sock,server=on,wait=off "${k[@]}" 2> $W/$n-qemu.err &
   local q=$!

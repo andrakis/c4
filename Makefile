@@ -4864,6 +4864,11 @@ test-desktop-appwin: c4bb-images c4sc-host32 c4rlink32
 PHONY += test-desktop-appwin
 # NetSurf in its app window on the 32-bit desktop, in node
 # (plan-native-windows N7; ports/netsurf/c4/README.md)
+# the faces' shared core (src/c4pc/c4f.c, plan-fonts F1): gcc at 64 and 32
+# bits and c4lc in C4IX fill every glyph alike, and C4F1 as C4F2
+test-c4f: c4pc-host c4sc-host32 c4rlink32 c4bb-images
+	bash $(C4PC_TESTS)/test-c4f.sh < /dev/null
+PHONY += test-c4f
 test-desktop-netsurf: c4bb-images
 	node libjs/tests/test-desktop-netsurf.mjs < /dev/null
 PHONY += test-desktop-netsurf

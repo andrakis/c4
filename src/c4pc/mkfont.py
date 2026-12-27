@@ -17,11 +17,11 @@
 # their own beyond Latin-1 (NetSurf's frontends/framebuffer/font_c4.c): the
 # characters of RANGES below that the face has, their outlines flattened the
 # same way, and DIR/README with the faces' copyright and licence lines.
-# A .c4f is little-endian: "C4F1", u16 units per em, i16 ascent, i16
-# descent, u16 0; u32 glyphs, contours, points; then each glyph, by its
-# character, ascending: u32 character, u16 advance, u16 contours, u32 its
-# first contour; each contour's u16 point count (to a whole 4 bytes); and
-# the points, i16 x, i16 y in font units, y up.
+# A .c4f is C4F2 (src/c4pc/c4f.h, which reads it, says the bytes; it reads
+# C4F1, which this wrote before, too): the face's family and style names,
+# CSS weight, italic and monospaced flags, its metrics, each glyph by its
+# character, and the points of each glyph's contours, each a delta from the
+# one before, one byte a coordinate when it fits (plan-fonts).
 import sys, math
 from fontTools.ttLib import TTFont
 
@@ -77,7 +77,7 @@ RANGES = [(0x20, 0x7e), (0xa0, 0x24f), (0x370, 0x3ff), (0x400, 0x4ff), (0x2000, 
           (0x20a0, 0x20cf), (0x2100, 0x214f), (0x2190, 0x21ff), (0x2200, 0x22ff),
           (0x2500, 0x257f), (0x25a0, 0x25ff), (0xfffd, 0xfffd)]
 
-def c4f(outdir, specs):
+def c4f(outdir, specs, version=2):
     import os, struct
     os.makedirs(outdir, exist_ok=True)
     notes = ['The faces here are outlines read from these fonts (src/c4pc/mkfont.py in c4),',
@@ -90,6 +90,15 @@ def c4f(outdir, specs):
                  ['  ' + (nm.getDebugName(i) or '').replace('\n', ' ') for i in (0, 13, 14) if nm.getDebugName(i)] + ['']
         cmap, glyf, hmtx = f.getBestCmap(), f['glyf'], f['hmtx']
         glyphs, cnt, pts = [], [], []
+        def nm_of(*ids):
+            for i in ids:
+                v = nm.getDebugName(i)
+                if v: return v
+            return ''
+        family, style = nm_of(16, 1), nm_of(17, 2)
+        os2, post = f['OS/2'], f['post']
+        weight = os2.usWeightClass
+        fflags = (1 if (os2.fsSelection & 1) or (f['head'].macStyle & 2) else 0) | (2 if post.isFixedPitch else 0)
         for lo, hi in RANGES:
             for ch in range(lo, hi + 1):
                 g = cmap.get(ch)
@@ -106,22 +115,57 @@ def c4f(outdir, specs):
                         pts.extend(poly)
                         n += 1
                 glyphs.append((ch, hmtx[g][0], n, first))
-        b = bytearray(b'C4F1')
-        b += struct.pack('<HhhH', f['head'].unitsPerEm, f['hhea'].ascent, f['hhea'].descent, 0)
-        b += struct.pack('<III', len(glyphs), len(cnt), len(pts))
+        # the points, glyph by glyph, each a delta from the one before (the
+        # glyph's first from 0, 0): two bytes when both fit, else 0x80 and four
+        pb, starts, at = bytearray(), [], 0
         for ch, adv, n, first in glyphs:
-            b += struct.pack('<IHHI', ch, adv, n, first)
+            starts.append(len(pb))
+            npts = sum(cnt[first:first + n])
+            px = py = 0
+            for x, y in pts[at:at + npts]:
+                dx, dy = x - px, y - py
+                if -127 <= dx <= 127 and -127 <= dy <= 127:
+                    pb += struct.pack('<bb', dx, dy)
+                else:
+                    pb += b'\x80' + struct.pack('<hh', dx, dy)
+                px, py = x, y
+            at += npts
+        names = bytearray()
+        for t in (family, style):
+            e = t.encode('utf-8')[:63]
+            names += bytes([len(e)]) + e
+        names += b'\0' * (-len(names) % 4)
+        if version == 1:
+            b = bytearray(b'C4F1')
+            b += struct.pack('<HhhH', f['head'].unitsPerEm, f['hhea'].ascent, f['hhea'].descent, 0)
+            b += struct.pack('<III', len(glyphs), len(cnt), len(pts))
+            for ch, adv, n, first in glyphs:
+                b += struct.pack('<IHHI', ch, adv, n, first)
+            for c in cnt:
+                b += struct.pack('<H', c)
+            if len(cnt) % 2:
+                b += b'\0\0'
+            for x, y in pts:
+                b += struct.pack('<hh', x, y)
+            open(os.path.join(outdir, name + '.c4f'), 'wb').write(bytes(b))
+            continue
+        b = bytearray(b'C4F2')
+        b += struct.pack('<HhhhHH', f['head'].unitsPerEm, f['hhea'].ascent, f['hhea'].descent, f['hhea'].lineGap, weight, fflags)
+        b += struct.pack('<IIII', len(glyphs), len(cnt), len(pts), len(pb))
+        b += names
+        for (ch, adv, n, first), st in zip(glyphs, starts):
+            b += struct.pack('<IHHII', ch, adv, n, first, st)
         for c in cnt:
             b += struct.pack('<H', c)
         if len(cnt) % 2:
             b += b'\0\0'
-        for x, y in pts:
-            b += struct.pack('<hh', x, y)
+        b += pb
         open(os.path.join(outdir, name + '.c4f'), 'wb').write(bytes(b))
     open(os.path.join(outdir, 'README'), 'w').write('\n'.join(notes))
 
-if out == '--c4f':
-    c4f(files[0], files[1:])
+if out in ('--c4f', '--c4f1'):
+    # (--c4f1: C4F1, as it wrote before: test-c4f compares the two)
+    c4f(files[0], files[1:], 1 if out == '--c4f1' else 2)
     sys.exit(0)
 
 lines = ['/* generated by src/c4pc/mkfont.py: do not edit */', '#include "c4pc.h"', '#include "font.h"', '']

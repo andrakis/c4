@@ -11,6 +11,8 @@ alice: open f-oth for reading: ok
 alice: open f-oth for writing: EACCES
 alice: open f-oth with O_TRUNC: EACCES
 alice: open f-none for reading: EACCES
+alice: open nosuch (not there) for writing: ENOENT
+alice: open nosuch (not there) for reading and writing: ENOENT
 alice: open ownerfirst (0070, alice's) for reading: EACCES
 alice: stat d-x/in (no x on d-x): EACCES
 alice: open d-x/in: EACCES
@@ -74,6 +76,8 @@ bob: open f-oth for reading: ok
 bob: open f-oth for writing: EACCES
 bob: open f-oth with O_TRUNC: EACCES
 bob: open f-none for reading: EACCES
+bob: open nosuch (not there) for writing: ENOENT
+bob: open nosuch (not there) for reading and writing: ENOENT
 bob: open ownerfirst (0070, alice's) for reading: EACCES
 bob: stat d-x/in (no x on d-x): EACCES
 bob: open d-x/in: EACCES

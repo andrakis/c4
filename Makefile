@@ -2817,6 +2817,17 @@ test-c4cxx-blood-c4lc: c4cxx $(LC32_BIN) c4rlink32 libc-bare-objs
 	src/c4cxx/blood-c4lc.sh
 PHONY += test-c4cxx-blood-c4lc
 
+# test-c4cxx-mysql: MySQL 5.1.73's 135 C++ units, one at a time
+# (src/c4cxx/mysql-units.sh; README "MySQL 5.1"). g++ -m32 compiles every one
+# with C4IX's config.h and no C++ library: the oracle, which must pass. Then
+# how many c4cxx parses with C4IX's headers, a count that the plan's steps
+# raise and does not fail yet. Needs MYSQL_DIR (MySQL's unpacked source) and
+# lex_hash.h in MYSQL_GEN (a native build's sql/); about a minute.
+test-c4cxx-mysql: c4cxx
+	src/c4cxx/mysql-units.sh -gxx
+	src/c4cxx/mysql-units.sh -parse -c4ix 2>&1 | tail -1
+PHONY += test-c4cxx-mysql
+
 # 32-bit .c4r builds of the toolchain, for the c4bb disk: these are the
 # tools a system on that machine has to reach for, so they have to be
 # images the machine can load, not host binaries.

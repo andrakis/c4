@@ -492,6 +492,56 @@ Blood through c4lc does not yet have Watcom's layouts. c4lc compiles
 every unit (`blood-units.sh -compile`), but nothing links or runs that
 yet.
 
+## MySQL 5.1 (from 2026-12-28)
+
+c4cxx's next target is MySQL 5.1.73's server, the last MySQL that builds
+with autoconf and C++98: about 430,000 lines of C++ in 135 units (sql/, the
+C++ clients and the storage engines' handlers) beside 547,000 of C. It uses
+no exceptions, no RTTI and no C++ library, but most of the rest of C++98:
+10 class templates (693 instantiated functions; non-type parameters, full
+specializations, function and member templates), multiple inheritance in 9
+class layouts, a vptr below an empty base (`handler : Sql_alloc`), class
+`operator new` in 16 classes with 558 placement-new sites, pointers to data
+members and to virtual member functions, `goto` out of scopes with
+destructors (2,231), namespaces and the named casts. It brings its own
+`operator new`, `delete` and `__cxa_pure_virtual` (mysys/my_new.cc). The
+plan grows c4cxx in steps, each with its own tests: C++98 basics, object
+lifetime, Itanium layout with multiple inheritance, `new`/`delete`, member
+pointers, link-once definitions (c4lc and c4rlink), templates (by replaying
+a template's tokens with its arguments bound), MySQL's units, then mysqld
+built from c4cxx's C by gcc against R0's test results, then by c4lc, then
+running in C4IX.
+
+### X0, the references (2026-12-28)
+
+- **R0** (`mysql-r0.sh build`): MySQL 5.1.73 built natively by gcc and g++
+  `-m32 -fno-exceptions -fno-rtti` with its own configure and Makefiles,
+  the engines C4IX's configure chose, and no C++ library: mysqld links with
+  an empty libstdc++. Its x86 text is 5.2 MB at `-O1`.
+- **R0's tests** (`mysql-r0.sh mtr`): the main suite runs 321 tests in
+  86 s on 6 workers: 310 pass, 11 fail, 164 are skipped (InnoDB, SSL,
+  partitions and the like are not built) and 4 are disabled, the same on
+  every run. The 11 are the 2013 suite on 2026's hosts: event schedules in
+  2020 now in the past (events_1, events_2, events_bugs), results recorded
+  at 64 bits (myisam, variables, mysql_client_test), optimizer plans
+  (group_min_max, distinct, type_timestamp), repair and mysqldump. Later
+  builds are held to R0's list, not to all passing.
+- **The quick subset** (`mysql-r0.sh quick`, `mysql/quick.txt`): 90 of the
+  tests that pass, across SQL, functions, types, the three engines, stored
+  routines, triggers, views and prepared statements: 7.1 s of test time
+  natively, for gates against a server much slower than native.
+- **The units** (`mysql-units.sh`, `make test-c4cxx-mysql`): g++ `-m32`
+  compiles all 135 with C4IX's config.h (`mysql/config.h`, which MySQL's
+  configure wrote inside C4IX) and no C++ library: the oracle every later
+  step keeps. c4cxx parses 2 of them, with glibc's or C4IX's headers: every
+  other unit stops at `include/my_compiler.h:86`, a template, with C4IX's
+  headers, or at `#include_next` in glibc's `limits.h`, which c4cxx does not
+  take yet.
+- **C4IX's libc headers are not yet C++**: `size_t` is `int` (unless
+  `__C4IX_UNSIGNED_SIZE_T`) and `memcpy` and its kin take `char *` and an
+  `int`. g++ rejects MySQL with them, so the units' oracle uses glibc's,
+  and the first step makes C4IX's right for C++.
+
 ## Files
 
 | file | what |
@@ -514,4 +564,7 @@ yet.
 | `blood-c4lc.sh` | M7's test: Blood built by c4 alone plays its demo loop on the bare machine, under C4DOS and in C4IX, against the host build (`make test-c4cxx-blood-c4lc`) |
 | `blood-oracle.sh` | M6's oracle: Blood from c4cxx's C by gcc against c4-Blood's host build, frame for frame, and the sizes (`make test-c4cxx-blood`) |
 | `blood-units.sh` | Blood's C++ units through c4cxx (`-parse` by default; `-compile` with Watcom's layouts, then gcc and c4lc) |
+| `mysql-units.sh` | MySQL 5.1.73's 135 C++ units: `-gxx` (g++ `-m32`, the oracle), `-parse` (default), `-translate`, `-compile` (then gcc and, with `-c4ix`, c4lc); glibc's headers or `-c4ix` C4IX's. `MYSQL_DIR` is MySQL's source, `MYSQL_GEN` holds `lex_hash.h` (`make test-c4cxx-mysql`) |
+| `mysql-r0.sh` | R0: MySQL built natively by gcc and g++ `-m32` without a C++ library, and mysql-test-run on it (`build`, `mtr`, `quick`) |
+| `mysql/` | for both: `config.h` and `mysql_version.h` from MySQL's configure inside C4IX, `units.txt`, `quick.txt`, `cxxinc/new` (placement new), `shim/` (the curses declarations `client/mysql.cc` needs), `termcap-stub.c` |
 | `tests/` | the preprocessor's cases, with their output (checked against gcc -E); `t_*.cpp` programs, `m_*/` programs of several units, `e_*.cpp` refusals and `rt-gxx.cpp` (g++'s runtime) for `test-cxx.sh` |

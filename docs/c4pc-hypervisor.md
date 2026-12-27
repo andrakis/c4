@@ -926,10 +926,11 @@ a cap on each machine's; the switch and the way out.
   - Its console, counters, screen and card fill its slot as other guests do,
     so `vm log`, `vm info`, Machines and attach work.
   - `vm stop` powers Linux off.
-  - Only libjs's hypervisor has it: on a PC, `vm create` refuses it.
+  - It is libjs's own emulator (libjs/or1k.js). On a PC the hypervisor runs
+    c4or1k, compiled into c4pc, instead ("Linux on OpenRISC 1000", above).
 - **Not in the browser (yet)**: CD images and VM 0's CD drive for guests,
-  swap images (taken, not used: libjs's swap is in memory), sound from
-  guests, a suspend kept on the disk.
+  swap images (taken, not used: libjs's swap is in memory),
+  and a suspend kept on the disk.
 - **Under node**: `node libjs/cli.js --hv --hv-disk DIR -d
   src/c4bb/images/disk --mmu src/c4bb/images/c4ix32.c4r` runs the same,
   the guests on threads, their consoles on stderr; `libjs/tests/test-hv.mjs`

@@ -5217,6 +5217,14 @@ test-vmbus: $(C4PC_TESTS)/test-vmbus.c $(HV_GUEST_SRC) $(C4PC_SRC)/pc/hyperv.h $
 	gcc -O2 -Wall -Wextra -Wno-unused-parameter -D HV_PLAYED -I $(C4PC_SRC) $(C4PC_TESTS)/test-vmbus.c $(HV_GUEST_SRC) -o .c4pc/test-vmbus
 	.c4pc/test-vmbus
 PHONY += test-vmbus
+# a text screen's CP437 as c4pc draws it (pc/cp437.h: screen.c's console and the
+# guests' text screens): blocks and box drawing as shapes, letters as font.c's
+# Latin-1 glyph of the same letter; gcc only
+test-cp437: $(C4PC_TESTS)/test-cp437.c $(C4PC_SRC)/pc/cp437.h $(C4PC_SRC)/font.c $(C4PC_SRC)/font.h .c4pc/fontdata.c
+	mkdir -p .c4pc
+	gcc -O2 -Wall -Wextra -Wno-unused-parameter -I $(C4PC_SRC) $(C4PC_TESTS)/test-cp437.c $(C4PC_SRC)/font.c .c4pc/fontdata.c -o .c4pc/test-cp437 -lm
+	.c4pc/test-cp437
+PHONY += test-cp437
 # multiboot2's information read as v1's (plan-hvweb W10.1, pc/mb2.h): a
 # made-up block of GRUB's tags, on Linux (test-mb2.c). Seconds
 test-mb2: $(C4PC_TESTS)/test-mb2.c $(C4PC_SRC)/pc/mb2.h

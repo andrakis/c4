@@ -254,6 +254,7 @@ test-c4pc-tulip      full   needs=kvm,python,net with=ports
 test-c4pc-tulip-rings full  gcc -m32 only: tulip.c's rings against a card played on Linux
 test-c4pc-tiles      full   gcc only: tiles.h's packing (SCREEN) against an unpacker played on Linux
 test-vmbus           full   gcc only: c4pc's Hyper-V guest side (W9) against a Hyper-V played on Linux
+test-cp437           full   gcc only: a text screen's CP437 as c4pc draws it (pc/cp437.h): half blocks, shades and box lines filling their cells, letters as font.c's Latin-1 glyphs; seconds
 test-mb2             full   gcc only: multiboot2's tags (UEFI's GRUB, W10) read as multiboot v1's
 test-c4pc-uefi       full   needs=kvm,python  c4pc.iso by UEFI in QEMU with OVMF: the hypervisor, the network, a machine
 test-c4pc-isoboot    full   needs=kvm,python  c4pc.iso (its UEFI entry on it) by the BIOS's GRUB: the same checks

@@ -607,7 +607,8 @@ static int vm_ok(int n, char **a) {
         if (n == 4 && !strcmp(a[1], "-d")) return (!strcmp(a[2], "tcp") || !strcmp(a[2], "udp")) && is_num(a[3]);
         return n == 4 && (!strcmp(a[1], "tcp") || !strcmp(a[1], "udp")) && is_num(a[2]) && is_word(a[3]) && strchr(a[3], ':');
     }
-    if (!strcmp(v, "mkdisk") || !strcmp(v, "mkswap")) return n == 3 && is_vmfile(a[1]) && is_num(a[2]);
+    if (!strcmp(v, "mkdisk")) return (n == 3 || (n == 4 && !strcmp(a[3], "--sparse"))) && is_vmfile(a[1]) && is_num(a[2]);
+    if (!strcmp(v, "mkswap")) return n == 3 && is_vmfile(a[1]) && is_num(a[2]);
     if (!strcmp(v, "cdrom")) return n == 3 && is_name(a[1]) && (is_vmfile(a[2]) || !strcmp(a[2], "pc") || !strcmp(a[2], "none"));
     if (!strcmp(v, "place")) return (n == 2 && (!strcmp(a[1], "auto") || !strcmp(a[1], "off"))) || (n == 3 && is_name(a[1]) && is_num(a[2]));
     return 0;
@@ -682,8 +683,10 @@ static void job_watch() {
 static void cfg_write(int sp, int id, char *name, char *key, char *value) {
     char path[96], cfg[4096], out[4400], *p, *q, *o;
     int n, done, kl;
+    // disk: an image under /vm (the page's New disk image makes one first, vm mkdisk)
     if (!is_name(name) || !(((!strcmp(key, "mb") || !strcmp(key, "cpus") || !strcmp(key, "swap")) && is_num(value)) ||
-        ((!strcmp(key, "mmu") || !strcmp(key, "autostart")) && (!strcmp(value, "yes") || !strcmp(value, "no"))))) {
+        ((!strcmp(key, "mmu") || !strcmp(key, "autostart")) && (!strcmp(value, "yes") || !strcmp(value, "no"))) ||
+        (!strcmp(key, "disk") && is_vmfile(value)))) {
         job_answer(sp, id, 400, "not a setting\n", 14); return;
     }
     if (!strcmp(key, "mb") && (atoi(value) < 16 || atoi(value) > 1024)) { job_answer(sp, id, 400, "mb: 16 to 1024\n", 15); return; }

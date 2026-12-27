@@ -117,6 +117,10 @@ struct machines {
     int form_row;                        // whose it is (-1 none)
     char fv[N_F * 128];
     int fcaret[N_F], focus;              // the field with the keyboard (-1 none)
+    // Hardware's New... beside the hard disk's Browse...: the image to make
+    // (vm mkdisk), its size and kind, while the panel is open (nd_on)
+    int nd_on, nd_caret, nd_sparse, nd_focus;
+    char nd_path[128], nd_mb[12];
     struct ui_drop dcpu, dmmu, dboot, dnet;
     int fauto;
     // Create VM
@@ -906,7 +910,7 @@ static int drop_of(struct ui_drop *d, char *v, char **items, int n) {
 // row K's vm.cfg into the form
 static void form_load(struct machines *t, int k) {
     int i;
-    t->form_row = k; t->focus = 0 - 1;
+    t->form_row = k; t->focus = 0 - 1; t->nd_on = 0; t->nd_focus = 0;
     i = 0; while (i < N_F) { fv(t, i)[0] = 0; t->fcaret[i] = 0; ++i; }
     if (!guest(t, k) || !t->cfg[k] || cfg_read(mname(t, k)) < 0) return;
     ui_cpy(fv(t, F_NAME), mname(t, k));
@@ -1766,6 +1770,62 @@ static void draw_ctl_hw(struct machines *t, int x, int y, int w) {
     d_text(x + 8, y + 110, C_DARK, F_SANS, "The control C4IX's settings are its GRUB entry's: shown, not changed here.");
 }
 
+// ---- New disk image (Hardware's New...): vm mkdisk FILE MB [--sparse], and
+// the hard disk's field given the image, which Apply then writes ----
+// the panel opened: /vm/NAME/diskN.img, the first N not there (disk0.img is
+// vm create's), 2048 MB, sparse
+static void nd_open(struct machines *t) {
+    char num[8];
+    int n;
+    n = 1;
+    while (n < 99) {
+        ui_cpy(t->nd_path, "/vm/"); ui_cat(t->nd_path, mname(t, t->sel)); ui_cat(t->nd_path, "/disk");
+        ui_num(num, n); ui_cat(t->nd_path, num); ui_cat(t->nd_path, ".img");
+        if (uslurp(t->nd_path, buf, 1) < 0) break;
+        ++n;
+    }
+    ui_cpy(t->nd_mb, "2048"); t->nd_caret = 4; t->nd_sparse = 1; t->nd_focus = 1; t->nd_on = 1;
+    t->focus = 0 - 1;
+    say(t, "A new disk image: its size, sparse or whole, then Make.");
+}
+// Make: vm mkdisk, waited for (sparse at once; whole, its zeros written)
+static void nd_make(struct machines *t) {
+    char *av[6];
+    int id, mb;
+    mb = uatoi(t->nd_mb);
+    if (mb < 1 || mb > 1048575) { say(t, "A size of 1 to 1048575 MB."); return; }
+    if (!vmpath[0] && !desk_which("vm", vmpath)) ui_cpy(vmpath, "/bin/vm");
+    av[0] = "vm"; av[1] = "mkdisk"; av[2] = t->nd_path; av[3] = t->nd_mb; av[4] = t->nd_sparse ? "--sparse" : 0; av[5] = 0;
+    say(t, t->nd_sparse ? "Making it..." : "Making it: writing its zeros...");
+    if ((id = spawn(vmpath, t->nd_sparse ? 5 : 4, av)) < 0 || uwait(id) != 0) {
+        ui_cpy(t->status, "vm mkdisk did not make "); ui_cat(t->status, t->nd_path); ui_cat(t->status, " (room? vm mkdisk in a Terminal says why).");
+        return;
+    }
+    ui_ncpy(fv(t, F_DISK), t->nd_path, 127);
+    t->fcaret[F_DISK] = ui_len(fv(t, F_DISK));
+    t->nd_on = 0;
+    ui_cpy(t->status, "Made "); ui_cat(t->status, t->nd_path); ui_cat(t->status, t->nd_sparse ? " (sparse)" : "");
+    ui_cat(t->status, ": Apply gives it to the machine.");
+}
+// the panel, where Apply and Revert are while it is open
+static void draw_newdisk(struct machines *t, int x, int y, int w, int focused) {
+    d_text(x + 8, y + 5, C_DARK, F_BOLD, "New disk image");
+    d_text(x + FLX, y + 5, C_DARK, F_SANS, t->nd_path);
+    d_text(x + 8, y + FROW + 5, C_DARK, F_SANS, "Size (MB)");
+    ui_field(x + FLX, y + FROW, 90, t->nd_mb, t->nd_caret, focused && t->nd_focus);
+    ui_check(x + FLX + 104, y + FROW + 4, "sparse (VM 0's disk gives it what the machine writes)", t->nd_sparse);
+    ui_button(x + FLX, y + 2 * FROW + 4, 90, 26, "Make", 0, 1);
+    ui_button(x + FLX + 100, y + 2 * FROW + 4, 90, 26, "Cancel", 0, 0);
+    d_text(x + 8, y + 2 * FROW + 40, C_DARK, F_SANS, "Made, it is the hard disk here; Apply gives it to the machine, from its next start.");
+}
+static int newdisk_mouse(struct machines *t, int x, int y, int fx, int fy) {
+    if (ui_hit(x, y, fx + FLX, fy + FROW, 90, 22)) { t->nd_focus = 1; t->nd_caret = ui_field_hit(x, fx + FLX, 90, t->nd_mb, t->nd_caret); return 1; }
+    if (ui_hit(x, y, fx + FLX + 104, fy + FROW, 300, 22)) { t->nd_sparse = !t->nd_sparse; return 1; }
+    if (ui_hit(x, y, fx + FLX, fy + 2 * FROW + 4, 90, 26)) { nd_make(t); return 1; }
+    if (ui_hit(x, y, fx + FLX + 100, fy + 2 * FROW + 4, 90, 26)) { t->nd_on = 0; say(t, "No new disk image."); return 1; }
+    return 0;
+}
+
 // the form's rows of tab TAB, at X, Y
 static void draw_form(struct machines *t, int x, int y, int w, int focused) {
     int f, first, last, r, fy, fw;
@@ -1776,16 +1836,19 @@ static void draw_form(struct machines *t, int x, int y, int w, int focused) {
         d_text(x + 8, fy + 5, C_DARK, F_SANS, f_label[f]);
         fw = w - FLX - 16;
         if (is_path_field(f)) fw = fw - 90;
+        if (f == F_DISK) fw = fw - 72;   // and New... (nd_open)
         if (is_drop_field(f)) ui_drop(x + FLX, fy, 220, drop_for(t, f));
         else if (f == F_AUTO) ui_check(x + FLX, fy + 4, "start it when the hypervisor starts", t->fauto);
         else {
             ui_field(x + FLX, fy, fw, fv(t, f), t->fcaret[f], focused && t->focus == f);
             if (!field_ok(t, f)) ui_field_bad(x + FLX, fy, fw);
         }
-        if (is_path_field(f)) ui_button(x + FLX + fw + 8, fy, 82, 22, "Browse...", 0, 0);
+        if (f == F_DISK) ui_button(x + FLX + fw + 8, fy, 64, 22, "New...", t->nd_on, 0);
+        if (is_path_field(f)) ui_button(x + FLX + fw + 8 + (f == F_DISK ? 72 : 0), fy, 82, 22, "Browse...", 0, 0);
         ++f; ++r;
     }
     fy = y + 8 + r * FROW + 8;
+    if (t->nd_on) { draw_newdisk(t, x, fy, w, focused); return; }
     ui_button(x + FLX, fy, 90, 26, "Apply", 0, 1);
     ui_button(x + FLX + 100, fy, 90, 26, "Revert", 0, 0);
     d_text(x + 8, fy + 36, C_DARK, F_SANS, t->tab == T_HW ? "The machine has these at its next start. CD: an ISO file, pc (the PC's drive) or none. Networks: Go > Networks."
@@ -2718,13 +2781,15 @@ static int form_mouse(struct win *w, struct machines *t, int ev, int x, int y, i
         ry = fy + 8 + r * FROW;
         fw = fwid - FLX - 16;
         if (is_path_field(f)) fw = fw - 90;
-        if (is_drop_field(f)) { if (ui_drop_mouse(ev, x, y, fx + FLX, ry, 220, drop_for(t, f))) { t->focus = 0 - 1; return 1; } }
+        if (f == F_DISK) fw = fw - 72;
+        if (f == F_DISK && ui_hit(x, y, fx + FLX + fw + 8, ry, 64, 22)) { nd_open(t); return 1; }
+        if (is_drop_field(f)) { if (ui_drop_mouse(ev, x, y, fx + FLX, ry, 220, drop_for(t, f))) { t->focus = 0 - 1; t->nd_focus = 0; return 1; } }
         else if (f == F_AUTO) { if (ui_hit(x, y, fx + FLX, ry, 300, 22)) { t->fauto = !t->fauto; return 1; } }
         else if (ui_hit(x, y, fx + FLX, ry, fw, 22)) {
-            t->focus = f; t->fcaret[f] = ui_field_hit(x, fx + FLX, fw, fv(t, f), t->fcaret[f]);
+            t->focus = f; t->fcaret[f] = ui_field_hit(x, fx + FLX, fw, fv(t, f), t->fcaret[f]); t->nd_focus = 0;
             return 1;
         }
-        if (is_path_field(f) && ui_hit(x, y, fx + FLX + fw + 8, ry, 82, 22)) {
+        if (is_path_field(f) && ui_hit(x, y, fx + FLX + fw + 8 + (f == F_DISK ? 72 : 0), ry, 82, 22)) {
             ui_ncpy(browse, fv(t, f)[0] && !same(fv(t, f), "pc") && !same(fv(t, f), "-") ? fv(t, f) : "/vm/", WK_PATH - 1);
             wk_filebox(w->id, A_BROWSE + f, 0, "*", browse, WK_PATH);
             return 1;
@@ -2732,6 +2797,7 @@ static int form_mouse(struct win *w, struct machines *t, int ev, int x, int y, i
         ++f; ++r;
     }
     ry = fy + 8 + r * FROW + 8;
+    if (t->nd_on) return newdisk_mouse(t, x, y, fx, ry);
     if (ui_hit(x, y, fx + FLX, ry, 90, 26)) { form_apply(t); return 1; }
     if (ui_hit(x, y, fx + FLX + 100, ry, 90, 26)) { form_load(t, t->sel); say(t, "As vm.cfg has it."); return 1; }
     return 0;
@@ -2937,6 +3003,13 @@ void machines_key(struct win *w, int code, int ch, int mods) {
                 return;
             }
             ++f;
+        }
+        if (t->nd_on && t->nd_focus) {
+            if (code == KEY_ENTER) nd_make(t);
+            else if (code == KEY_ESC) { t->nd_on = 0; say(t, "No new disk image."); }
+            else ui_numfield_key(t->nd_mb, 7, &t->nd_caret, code, ch, mods);
+            mark_win_dirty(w);
+            return;
         }
         if (t->focus >= first && t->focus <= last) {
             if (code == KEY_ENTER) form_apply(t);

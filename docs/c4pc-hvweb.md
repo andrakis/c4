@@ -236,7 +236,7 @@ another site's page could send, is refused with a 415).
 | `GET /api/host` | HOST's lines |
 | `GET /api/log?which=W&max=N` | the last N bytes of a log: 0 c4pc's, 1 the control machine's console, ID+1 machine ID's console |
 | `POST /api/vm`, `{"args":["create","web","64","0","c4ix-text"]}` | `vm` run with these arguments: `{"status":S,"output":"..."}`, S its exit status |
-| `POST /api/set`, `{"name":"web","key":"mb","value":"128"}` | a key of `/vm/NAME/vm.cfg`: mb (16-1024), cpus (1-8), swap, mmu and autostart (yes or no) |
+| `POST /api/set`, `{"name":"web","key":"mb","value":"128"}` | a key of `/vm/NAME/vm.cfg`: mb (16-1024), cpus (1-8), swap, mmu and autostart (yes or no), disk (an image under /vm) |
 
 `/api/vm` runs only `vm`'s own verbs: list (plain `vm`), up, start, stop [-f],
 pause, resume, info, delete (not asked again: the page asks), rename, keys,
@@ -254,6 +254,15 @@ relative one (`etc/hvweb/password`) cannot make a file root can read a guest's
 CD. Anything else is a 400, and nothing is run. A job may run 5 minutes; four
 at once; its output is kept to 16 KB (then `(cut)`). `/api/set` refuses a
 `vm.cfg` over 4 KB rather than write it back cut.
+
+**New disk image** (a machine's detail, 2026-12-27): MB (2048 offered) and
+Sparse (on), then *Make it, as its hard disk*: `vm mkdisk /vm/NAME/diskN.img MB
+[--sparse]` for the first N vm takes (it does not write over a file that is
+there, so disk0.img, vm create's, is never touched), then `/api/set` NAME
+disk that image, the machine's hard disk from its next start. Machines'
+Hardware has the same as *New...* beside the hard disk's *Browse...*
+(Make fills the field, Apply writes it). Tested under node by test-hvweb-newdisk.js (in test-hvweb-host),
+and in QEMU by test-hvweb-admin.
 
 ## The screen (SCREEN, for the view)
 

@@ -42,6 +42,9 @@
       <label>Network <input name="net" placeholder="nat, lan, none or a network"></label>
       <button>Apply (from its next start)</button>
     </form>
+    <form id="dform" class="row">New disk image <input name="mb" type="number" min="1" value="2048" size="7"> MB
+      <label><input name="sparse" type="checkbox" checked> sparse (VM 0's disk gives it what the machine writes)</label>
+      <button>Make it, as its hard disk</button></form>
     <div class="row"><input id="line" placeholder="a line for its console" size="40"><button id="send">Send</button><button id="keys">Type as keys</button></div>
     <pre id="info"></pre>
   </div>

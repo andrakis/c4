@@ -18,7 +18,9 @@
 //     id of the copy kept before the boot
 //   - a stale archive: NEW's .id beside OLD's bytes (a browser's cached
 //     copy) is read, said, and not kept as NEW, so the next boot with the
-//     real NEW unpacks it again; and no upgrade is said for it
+//     real NEW unpacks it again; and no upgrade is said for it. OLD
+//     always inflates to a size other than NEW's, which is what persist
+//     tells them apart by
 //   - the disk's own .id is "DIGEST TARSIZE" (build-images.sh)
 //
 // The kernel skew of a publish (the old site's kernel with the new disk)
@@ -71,7 +73,12 @@ const entry = (name, text) => {
 const idOf = (tgz, tar) => Buffer.from(`${createHash('sha256').update(tgz).digest('hex').slice(0, 16)} ${tar.length}\n`);
 const newTgz = new Uint8Array(readFileSync(join(DISK, 'c4ix-root.tgz')));
 const newTar = gunzipSync(newTgz);
-const oldTar = Buffer.concat([newTar.subarray(0, tarSize(newTar)), entry('etc/pgup-old-base', 'the old system\n'), Buffer.alloc(1024)]);
+// OLD: NEW's members, one file more, and the end. tar pads NEW to its 10 KB
+// record, and where that padding is just the file and the end, OLD would
+// inflate to NEW's size, and the stale archive below could not be told by
+// it (persist's id_fits compares that size): a block more of the end then
+const oldBody = Buffer.concat([newTar.subarray(0, tarSize(newTar)), entry('etc/pgup-old-base', 'the old system\n'), Buffer.alloc(1024)]);
+const oldTar = oldBody.length === newTar.length ? Buffer.concat([oldBody, Buffer.alloc(512)]) : oldBody;
 const oldTgz = new Uint8Array(gzipSync(oldTar));
 const OLD = { tgz: oldTgz, id: idOf(oldTgz, oldTar) }, NEW = { tgz: newTgz, id: idOf(newTgz, newTar) };
 const STALE = { tgz: oldTgz, id: NEW.id };

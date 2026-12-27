@@ -1698,6 +1698,8 @@ int klock_drop_slow(int *lk);
 extern struct task *task_reaplist;  // released while running, to be freed (task.c)
 extern int task_nshed;              // zombies whose memory is to be given back (task.c, task_shed_later)
 void task_shed_later(struct task *t);
+void mmu_lent_expire();                            // lent regions their owners gave up: out of the borrowers' spaces a second on
+extern int mmu_nlent;                              // ... how many wait (mmu.c, mmu_lent_keep)
 void task_lend(struct task *t, int va, int n);   // without the MMU: the owner of VA marked lent (TF_LENT)
 void         task_exit(int code);
 void         task_zombify(struct task *t, int code);  // every death: wakes its waiter

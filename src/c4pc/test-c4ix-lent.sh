@@ -14,7 +14,10 @@
 # it (test-desktop after net &). src/c4ix/tests/lenttest.c: a child fills
 # a block of its own data (as a game's frames are) and says where it is, its parent maps it, waits until the child
 # is a zombie and a while more, and reads the block back -- all of it, and
-# nothing faulted -- before reaping it.
+# nothing faulted -- before reaping it; then reads it once more, at once,
+# as the display reads a blit queued before the reap (under the MMU the
+# block stays the borrower's a second: mmu.c, mmu_lent_keep), and with the
+# MMU checks that a second on it has been given back.
 set -u
 IMAGES=${LT_IMAGES:-src/c4bb/images}
 D64=${LT_D64:-.c4pc/disk64}
@@ -32,7 +35,7 @@ run () {   # run BITS MMU
   how=$([ -n "$mmu" ] && echo "with the MMU" || echo "no MMU")
   rm -f $W/disk$bits.img
   mke2fs -q -t ext2 -b 1024 -d $W/src$bits $W/disk$bits.img 4M
-  printf '%s\n' 'wait 4 > /dev/null 2>&1' 'mount hd0 /mnt/a' 'echo "== t"' '/mnt/a/lenttest.c4r < /dev/null 2>&1' 'echo "== end"' 'exit' > $W/in.txt
+  printf '%s\n' 'wait 4 > /dev/null 2>&1' 'mount hd0 /mnt/a' 'echo "== t"' "/mnt/a/lenttest.c4r${mmu:+ mmu} < /dev/null 2>&1" 'echo "== end"' 'exit' > $W/in.txt
   if [ $bits = 32 ]; then
     timeout 600 ./c4pc-host -hz 200 $mmu -m 64 -d $IMAGES/disk --disk $W/disk$bits.img $IMAGES/c4ix32.c4r < $W/in.txt 2>&1 | tr -d '\r' > $o
   else

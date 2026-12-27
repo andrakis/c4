@@ -618,9 +618,37 @@ static void mmu_dir_free(int *d) {
     mmu_page_free((int)d);
 }
 
+// ---- lent memory outlives its owner by a moment ----
+//
+// A region lent to another space (SYS_MAPFROM) that its owner gives up --
+// it exited and was reaped, or it freed the block -- leaves the owner's
+// space at once, and the borrower's a second later (MMU_LENT_MS,
+// mmu_lent_expire from task_reap). The desktop draws a window's frames
+// from such pages until it sees by the pipe that the program has gone,
+// and a blit it queued before then is read by the display after: with
+// the pages out of its space at once, that read was the desktop's page
+// fault, and it was killed (test-desktop after net &, where the shell
+// reaped the game first: gate g4, 2026-12-27). Until then the region is
+// nobody's (no owner, no space of its own), so the borrower's next
+// SYS_MAPFROM of it is refused and that draw is black. Sixteen at most
+// wait; past that one goes at once, as all of them did before.
+#define MMU_LENT_MS 1000
+#define MMU_LENT_MAX 16
+static struct urgn *mmu_lentq[MMU_LENT_MAX];
+static int mmu_lentat[MMU_LENT_MAX];
+int mmu_nlent;
+
 void mmu_task_done(struct task *t) {
+    int k;
     if (!mmu_on || !t->mmdir) return;
     klock_take(mmu_ulock);
+    // a borrower gone first: a waiting region forgets its space
+    k = 0;
+    while (k < mmu_nlent) {
+        if (mmu_lentq[k]->peer[0] == (int *)t->mmdir) mmu_lentq[k]->peer[0] = 0;
+        if (mmu_lentq[k]->peer[1] == (int *)t->mmdir) mmu_lentq[k]->peer[1] = 0;
+        ++k;
+    }
     mmu_dir_free((int *)t->mmdir);
     klock_drop(mmu_ulock);
     t->mmdir = 0;
@@ -878,6 +906,49 @@ static int mmu_shootdown(int d);
 static void mmu_unalias(struct urgn *r);
 static void mmu_unmapcopy(struct urgn *r);
 
+// R, lent and given up by its owner: out of the owner's space and off its
+// list now, out of the borrowers' at the next mmu_lent_expire a second on.
+// 0 if the queue is full: R goes now.
+static int mmu_lent_keep(struct urgn *r) {
+    struct urgn **pp;
+    int d;
+    klock_take(mmu_ulock);
+    if (mmu_nlent >= MMU_LENT_MAX) { klock_drop(mmu_ulock); return 0; }
+    pp = (struct urgn **)&r->owner->urgns;
+    while (*pp && *pp != r) pp = &(*pp)->next;
+    if (*pp) *pp = r->next;
+    mmu_lentq[mmu_nlent] = r;
+    mmu_lentat[mmu_nlent] = __time();
+    ++mmu_nlent;
+    klock_drop(mmu_ulock);
+    d = r->dir;
+    mmu_rmap(r, 0);
+    if (d) mmu_shootdown(d);
+    r->owner = 0;
+    return 1;
+}
+
+// The regions whose second is up released (mmu_lent_keep): from task_reap,
+// at a safe point
+void mmu_lent_expire() {
+    struct urgn *r;
+    int k, now;
+    if (!mmu_nlent) return;
+    now = __time();
+    k = 0;
+    while (k < mmu_nlent) {
+        if (now - mmu_lentat[k] >= MMU_LENT_MS) {
+            klock_take(mmu_ulock);
+            r = mmu_lentq[k];
+            --mmu_nlent;
+            mmu_lentq[k] = mmu_lentq[mmu_nlent];
+            mmu_lentat[k] = mmu_lentat[mmu_nlent];
+            klock_drop(mmu_ulock);
+            mmu_release(r);
+        } else ++k;
+    }
+}
+
 static void mmu_release(struct urgn *r) {
     struct urgn **pp;
     struct fchunk *own;
@@ -885,6 +956,8 @@ static void mmu_release(struct urgn *r) {
     int k, d, al;
     // one of a fork's copies: its addresses stay the others' (mmu_unalias)
     al = r->alias != 0;
+    // lent out: the borrowers keep it a moment (mmu_lent_keep)
+    if ((r->peer[0] || r->peer[1]) && !al && r->owner && r->kind != UR_SLAB && mmu_lent_keep(r)) return;
     // out of the spaces it was lent to, which forget it before they next run
     k = 0;
     while (k < 2) {

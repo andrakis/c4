@@ -799,6 +799,8 @@ void task_reap() {
     struct task *t, *keep;
     int i, k;
     sched_lock();
+    // memory lent out whose owner gave it up a second ago (mmu.c)
+    mmu_lent_expire();
     // zombies' memory first (task_shed_later): those still on a CPU wait
     i = 0; k = 0;
     while (i < task_nshed) {

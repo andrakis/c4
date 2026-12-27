@@ -12,7 +12,9 @@
 # - c4configure in a package whose build-aux/config.guess and config.sub
 #   know no C4IX: both made /usr/share/misc's, then ./configure run by ash
 #   with CONFIG_SHELL and SHELL /bin/ash, CC c99, Busybox's tools first on
-#   PATH and the arguments given, its status c4configure's.
+#   PATH and the arguments given, its status c4configure's; and with a
+#   stack a big configure needs: one that recurses 1000 deep (ash's 256 KB
+#   default gives out near 600).
 #
 # The tools are this tree's (CFG_IMAGES, default src/c4bb/images;
 # .c4pc/disk64 at 64 bits).
@@ -36,6 +38,8 @@ echo "guess $g"
 echo "sub $($SHELL build-aux/config.sub $g)"
 echo "sed $(command -v sed)"
 echo "args $*"
+deep() { [ $1 -gt 0 ] && deep $(($1 - 1)); return 0; }
+deep 1000 && echo "deep 1000"
 exit 3
 EOF
 printf 'echo old-guess\n' > $W/src/pk/build-aux/config.guess
@@ -65,7 +69,7 @@ run () {   # run BITS: the session, then its lines against what they must be
   printf '%s\n' "uname C4IX $m C4IX" "guess $m-unknown-c4ix" "sub $m-unknown-c4ix" \
     "c4configure: build-aux/config.guess: C4IX's" "c4configure: build-aux/config.sub: C4IX's" \
     "shell /bin/ash /bin/ash" "cc c99" "guess $m-unknown-c4ix" "sub $m-unknown-c4ix" \
-    "sed /usr/busybox/mmu/bin/sed" "args --disable-dependency-tracking --prefix=/usr/local a b" "rc 3" "1" > $W/want$bits.txt
+    "sed /usr/busybox/mmu/bin/sed" "args --disable-dependency-tracking --prefix=/usr/local a b" "deep 1000" "rc 3" "1" > $W/want$bits.txt
   if [ $bits = 32 ]; then
     timeout 900 ./c4pc-host --mmu -m 64 -d $IMAGES/disk --disk $W/disk.img $IMAGES/c4ix32.c4r < $W/in.txt 2>&1 | tr -d '\r' > $o
   else

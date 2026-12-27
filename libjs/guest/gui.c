@@ -192,6 +192,15 @@ void gui_image (int id, int x, int y) { gui_cmd3(GUI_IMG, id, x, y); }
 // both when the bell next rings, and not after: draw the next frame into
 // them only once it has.
 void gui_guest (int id, int x, int y, int w, int h) { gui_cmd5(GUI_GUEST, id, x, y, w, h); }
+// BLIT32: as gui_blit8 with 32-bit pixels and no palette; read when the bell
+// next rings, and not after (plan-native-windows)
+void gui_blit32 (int x, int y, int w, int h, char *src, int pitch, int dw, int dh) {
+	int *p;
+	if (!(p = gui_frame(GUI_BLIT32, 8))) return;
+	p[0] = x; p[1] = y; p[2] = w; p[3] = h; p[4] = (int)src; p[5] = pitch;
+	p[6] = dw; p[7] = dh;
+	gui_commit();
+}
 void gui_blit8 (int x, int y, int w, int h, char *src, int pitch, int *pal, int dw, int dh) {
 	int *p;
 	if (!(p = gui_frame(GUI_BLIT8, 9))) return;

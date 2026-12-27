@@ -46,14 +46,15 @@ enum {
 	GUI_SCREEN = 0x444, GUI_SCRDROP = 0x448, GUI_SWITCH = 0x44c,
 	GUI_MODE = 0x450, GUI_MODEIX = 0x454, GUI_MODEWH = 0x458,
 	GUI_CAP_SCREENS = 16, GUI_CAP_MODES = 32,
-	GUI_CAP_GUEST = 64   // GUEST: the hypervisor's VM 0 draws a machine's screen (c4pc, the page's ?system=hv)
+	GUI_CAP_GUEST = 64,  // GUEST: the hypervisor's VM 0 draws a machine's screen (c4pc, the page's ?system=hv)
+	GUI_CAP_BLIT32 = 128 // BLIT32: 32-bit pixels from memory (plan-native-windows)
 };
 // commands
 enum {
 	GUI_CLEAR = 1, GUI_RECT = 2, GUI_RECTO = 3, GUI_LINE = 4, GUI_CIRCLE = 5, GUI_TEXT = 6,
 	GUI_PIXEL = 7, GUI_PRESENT = 8, GUI_SIZE = 9, GUI_IMGDEF = 10, GUI_IMG = 11,
 	GUI_CLIP = 12, GUI_NOCLIP = 13, GUI_TEXT2 = 14, GUI_CURSOR = 15, GUI_BLIT8 = 16,
-	GUI_GUEST = 17
+	GUI_GUEST = 17, GUI_BLIT32 = 18
 };
 // pointers for gui_cursor: the host's own, so moving it draws nothing
 // GUI_PTR_LOCK: none, and the mouse locked to the display (the browser's
@@ -113,6 +114,10 @@ void gui_text2 (int x, int y, int rgb, int size, int font, int advance, char *s,
 void gui_imgdef (int id, int w, int h, int *pixels);
 void gui_image (int id, int x, int y);
 void gui_blit8 (int x, int y, int w, int h, char *src, int pitch, int *pal, int dw, int dh);
+// w x h pixels at src, each 0x00RRGGBB in 4 bytes whatever the word, pitch
+// bytes a row (src and pitch whole pixels), drawn at (x, y) scaled to dw x dh
+// (0: as they are); where GUI_CAPS has GUI_CAP_BLIT32
+void gui_blit32 (int x, int y, int w, int h, char *src, int pitch, int dw, int dh);
 // hypervisor machine ID's screen, as it last showed, scaled into x, y, w x h
 // (GUI_CAP_GUEST: Machines' view of a machine, docs/c4pc-hypervisor.md)
 void gui_guest (int id, int x, int y, int w, int h);

@@ -54,7 +54,8 @@
 // A package's needs-base: VERSION (tools/pkgabi.py) is the oldest base whose
 // libraries export every name its programs import from them. Installing or
 // upgrading it onto an older base puts the newer base (and the kernel it
-// depends on) in first, or refuses, naming the version (base_first). A pkg
+// depends on) in first, or refuses, naming the version (base_first); an
+// ix32 package's on the 64-bit system, a newer lib32 (lib32_for). A pkg
 // from before it reads no such key and installs as it always did.
 //   --no-recommends   only what is depended on
 //
@@ -1589,6 +1590,63 @@ static int want(char *name, int top, int optional) {
     return add_plan(idx_st[k], 0, top);
 }
 
+// the lib32 there will be: the plan's (or one being planned), else the
+// installed one; its version into V, 0 where there is none
+static int installed_as(char *name, char *o);
+static int lib32_will(char *v) {
+    char p[256], n[256], *s;
+    int k;
+    k = 0;
+    while (k < nplan) {
+        field(plan_st[k], "provides", p, 256);
+        if (in_list(p, "lib32")) { field(plan_st[k], "version", v, 256); return 1; }
+        ++k;
+    }
+    k = 0;
+    while (k < nvisit) {
+        field(visit_st[k], "provides", p, 256);
+        if (in_list(p, "lib32")) { field(visit_st[k], "version", v, 256); return 1; }
+        ++k;
+    }
+    if (!installed_as("lib32", n) || !(s = installed(n))) return 0;
+    field(s, "version", v, 256);
+    free(s);
+    return v[0] != 0;
+}
+
+// the lib32 an ix32 package ST takes with it on the 64-bit system, in place
+// of base. Its needs-base: is base-32's version, whose libraries lib32-32 of
+// that version holds, so it is held against the lib32 there will be, as
+// base_first holds the others against base: none yet, the newest a
+// repository has; one too old, a newer one first, said; none new enough
+// anywhere, refused, naming both (-f: on anyway, with a warning)
+static int lib32_for(char *st) {
+    char need[256], have[256], w[256], name[256], msg[LINEW];
+    int k;
+    k = find("lib32-32", "ix32");
+    if (!lib32_will(have)) {
+        if (k < 0) return fail("lib32", "no repository has it", 0);
+        return add_plan(idx_st[k], 0, 0);
+    }
+    if (!field(st, "needs-base", need, 256) || !need[0] || vercmp(have, need) >= 0) return 0;
+    field(st, "name", name, 256);
+    if (force) {
+        if (!progress) uprintf("%s: warning: %s needs lib32 %s or newer, and this system has lib32-32 %s: installed anyway (-f)\n", me, name, need, have);
+        return 0;
+    }
+    ustpcpy(ustpcpy(ustpcpy(ustpcpy(msg, "needs lib32 "), need), " or newer, and this system has lib32-32 "), have);
+    if (k >= 0) field(idx_st[k], "version", w, 256);
+    if (k < 0 || vercmp(w, need) < 0) {
+        ustrcat(msg, ": no repository has a new enough one");
+        if (k >= 0) { ustrcat(msg, " (the newest is "); ustrcat(msg, w); ustrcat(msg, ")"); }
+        return fail(name, msg, " (-f to install it anyway)");
+    }
+    // (one already in this plan is older: another of its packages took it)
+    if (planned("lib32")) return fail(name, msg, ": the plan has the older one");
+    if (!progress) uprintf("%s: lib32-32 %s first: %s needs lib32 %s (this system has %s)\n", me, w, name, need, have);
+    return add_plan(idx_st[k], 0, 0);
+}
+
 static int add_plan(char *st, char *file, int top) {
     char name[256], deps[LINEW], w[256], v[256], *p, *inst;
     field(st, "name", name, 256);
@@ -1611,7 +1669,7 @@ static int add_plan(char *st, char *file, int top) {
     if (is32on64(st)) {
         ustrcpy(dep_arch, "ix32");
         field(st, "provides", v, 256);
-        if (!in_list(v, "lib32") && want("lib32", 0, 0) < 0) { dep_arch[0] = 0; --nvisit; return 0 - 1; }
+        if (!in_list(v, "lib32") && lib32_for(st) < 0) { dep_arch[0] = 0; --nvisit; return 0 - 1; }
     }
     while (word(&p, w, 256)) {
         if (is32on64(st) && !ustrcmp(w, "base")) continue;   // lib32 is its base here
@@ -2726,8 +2784,8 @@ static int owner(char *want_path) {
 static int base_will(char *name, char *v);
 
 static int verify(char *only) {
-    char *names[MAXPKG], path[PATHW], *s, *p, w[PATHW], u[PATHW], hex[72], bn[256], bv[256];
-    int n, k, sz, bad, got, st[4];
+    char *names[MAXPKG], path[PATHW], *s, *p, w[PATHW], u[PATHW], hex[72], bn[256], bv[256], ln[256], lv[256];
+    int n, k, sz, bad, got, st[4], hb, hl;
     n = installed_all(names);
     bad = 0;
     k = 0;
@@ -2750,15 +2808,21 @@ static int verify(char *only) {
         ++k;
     }
     // ... and none needs a newer base than the one installed (needs-base:;
-    // one installed with -f, or by a pkg from before it)
+    // one installed with -f, or by a pkg from before it); an ix32 package's
+    // on the 64-bit system, a newer lib32
     nplan = 0;
-    if (base_will(bn, bv)) {
+    nvisit = 0;
+    hb = base_will(bn, bv);
+    hl = 0;
+    if (sizeof(int) == 8 && installed_as("lib32", ln) && (s = installed(ln))) { field(s, "version", lv, 256); free(s); hl = lv[0] != 0; }
+    if (hb || hl) {
         k = 0;
         while (k < n) {
             if ((!only || !ustrcmp(only, names[k])) && (s = installed(names[k]))) {
-                if (!is32on64(s) && field(s, "needs-base", w, PATHW) && w[0] && vercmp(bv, w) < 0) {
-                    uprintf("%s: needs base %s or newer, and %s is %s: pkg upgrade %s\n", names[k], w, bn, bv, bn);
-                    ++bad;
+                if (field(s, "needs-base", w, PATHW) && w[0]) {
+                    if (!is32on64(s)) {
+                        if (hb && vercmp(bv, w) < 0) { uprintf("%s: needs base %s or newer, and %s is %s: pkg upgrade %s\n", names[k], w, bn, bv, bn); ++bad; }
+                    } else if (hl && vercmp(lv, w) < 0) { uprintf("%s: needs lib32 %s or newer, and %s is %s: pkg upgrade %s\n", names[k], w, ln, lv, ln); ++bad; }
                 }
                 free(s);
             }

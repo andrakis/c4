@@ -211,6 +211,7 @@ DEV_ARCHIVES = c4ix-root.tgz c4ix-dev.tar
 		# headers a program compiled here is built against
 		include/:
 			window.h: c4ix-window.h
+			wkapp.h: c4ix-wkapp.h
 			c4ix_user.h
 		# the boot logo splash shows while the archive unpacks, so it
 		# cannot be in the archive (src/c4ix/art): 4:3, and 16:9 for a wide

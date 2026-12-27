@@ -138,6 +138,44 @@ check(gui.dropped === 0 && gui.lostCommands === 0, 'nothing dropped either way')
   check(f2 && f2.length === f.length && f2.every((v, i) => v === f[i]), 'read a page at a time, the same pixels');
 }
 
+// ---- BLIT32, made on the host (plan-native-windows N1) -----------------
+// A 40x8 surface of 32-bit pixels (0x00RRGGBB, junk in the top byte) whose
+// rows cross a page: out as RGB pixels, top byte gone; in the page's order
+// with abgr; read a page at a time through the window the same; a part of it
+// (a damaged rectangle) by its own src and size; drawn scaled when asked; and
+// refused when src or pitch is not whole pixels, or the pitch is short.
+{
+  const g = new GuiDevice({ w: 640, h: 480 });
+  const m = createMachine({ arenaMb: 4, gui: g });
+  const a = m.arena, src = 0x20000 - 160, pitch = 48 * 4;
+  const px = (x, y) => (((x * 7 + y * 13) & 255) << 16) | ((x * 3) << 8) | (y * 29 & 255);
+  for (let y = 0; y < 8; y++) for (let x = 0; x < 40; x++) a.i32[(src + y * pitch + x * 4) >> 2] = px(x, y) | (0x5a << 24);
+  const abgr = v => (0xff000000 | ((v & 0xff) << 16) | (v & 0xff00) | ((v >> 16) & 0xff)) | 0;
+  const one = (dev, p) => { dev.blit32(p); return dev.drain(); };
+  let f = one(g, [5, 6, 40, 8, src, pitch, 0, 0]);
+  let ok = f && f[1] === CMD.RGB && f[2] === 5 && f[3] === 6 && f[4] === 40 && f[5] === 8 && f[6] === 0 && f[7] === 0;
+  for (let y = 0; ok && y < 8; y++) for (let x = 0; x < 40; x++) if (f[8 + y * 40 + x] !== px(x, y)) { ok = false; break; }
+  check(ok, 'BLIT32 comes out as RGB, 0x00RRGGBB, the top byte dropped');
+  check((g.read32(GUI.CAPS) & 128) === 128, 'CAPS says BLIT32 (128)');
+  const g2 = new GuiDevice({ w: 640, h: 480, abgr: true });
+  g2.attach(m);
+  const f1 = one(g2, [5, 6, 40, 8, src, pitch, 80, 16]);
+  ok = f1 && f1[1] === CMD.RGB && f1[6] === 80 && f1[7] === (16 | RGB_ABGR);
+  for (let y = 0; ok && y < 8; y++) for (let x = 0; x < 40; x++) if (f1[8 + y * 40 + x] !== abgr(px(x, y))) { ok = false; break; }
+  check(ok, 'with abgr, in ImageData order, scaled as asked and flagged');
+  a.uwin = 0x100000;
+  const f2 = one(g2, [5, 6, 40, 8, a.uwin + src, pitch, 80, 16]);
+  a.uwin = 0;
+  check(f2 && f2.length === f1.length && f2.every((v, i) => v === f1[i]), 'read a page at a time, the same pixels');
+  // a damaged rectangle: columns 10-29 of rows 2-5, by its own src
+  const f3 = one(g, [15, 8, 20, 4, src + 2 * pitch + 10 * 4, pitch, 0, 0]);
+  ok = f3 && f3[4] === 20 && f3[5] === 4;
+  for (let y = 0; ok && y < 4; y++) for (let x = 0; x < 20; x++) if (f3[8 + y * 20 + x] !== px(x + 10, y + 2)) { ok = false; break; }
+  check(ok, 'a part of a surface by its own src and size');
+  const refused = [[0, 0, 40, 8, src + 2, pitch, 0, 0], [0, 0, 40, 8, src, pitch + 2, 0, 0], [0, 0, 40, 8, src, 39 * 4, 0, 0], [0, 0, 0, 8, src, pitch, 0, 0]];
+  check(refused.every(p => { const r = one(g, p); return !r || !r.length; }), 'refused: src or pitch not whole pixels, a short pitch, no width');
+}
+
 // ---- frames that would only be covered -------------------------------
 // With dropCovered, a BLIT8 over the whole display drops what is queued
 // before it but the state (CLIP, NOCLIP, IMGDEF, SIZE, CURSOR); one that

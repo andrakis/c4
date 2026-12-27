@@ -962,10 +962,11 @@ docs/c4ix-install.md has the layout and how GRUB is set up.
 
 ### Version
 
-c4pc has a version of its own, apart from C4IX's (`C4IX_VERSION`, 1.1.0 in
+c4pc has a version of its own, apart from C4IX's (`C4IX_VERSION`, 1.2.0 in
 src/c4ix/c4ix.h): MAJOR.MINOR.PATCH in `src/c4pc/version.h`, kept by hand
 there and nowhere else, starting at 1.1.0 (2026-12-26), the number C4IX
-had then; from there the two move apart. It is bumped in the commit that changes a c4pc
+had then; from there the two move apart. 1.2.0 (2026-12-27) is the second
+(version.h says what grew). It is bumped in the commit that changes a c4pc
 that is published (the kernel packages' /boot, the ISO): PATCH for a fix,
 MINOR when what a machine can see or use grows (a device, a window's
 register, a hypervisor command), MAJOR when something a C4IX or a guest
@@ -1122,7 +1123,8 @@ PRESENT copies what changed to the front:
 
 - rectangles, outlines and lines on whole pixels, as a canvas strokes
   them at +0.5; circles with coverage; images over what is there by their
-  alpha; BLIT8 and framebuffer frames scaled by the nearest pixel
+  alpha; BLIT8, BLIT32 and framebuffer frames scaled by the nearest pixel
+  (BLIT32 drawn as it is reads only the rows and columns its clip leaves)
   (`imageSmoothingEnabled` false); clips as a canvas's (CLEAR inside one);
 - text in c4pc's own faces, anti-aliased and unhinted, as a browser
   draws a canvas's: `mkfont.py` reads the system's free fonts with

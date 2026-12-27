@@ -420,14 +420,15 @@ if [ ! -f $OUT/c4ix32.c4r ] || [ ! -f $PB/c4ix.c4r ] || \
     LCPIC="lc32 -c $C4IX_CELLS -O $G -fpic -c -D C4IX_SHARED -I src/c4ix/include"
     $LCPIC src/c4ix/lib/libc4ix.c .c4bb_ix_s_libc4ix.c4o > /dev/null
     $LCPIC src/c4ix/include/window.c .c4bb_ix_s_window.c4o > /dev/null
+    $LCPIC src/c4ix/include/wkapp.c .c4bb_ix_s_wkapp.c4o > /dev/null
     $LCPIC src/c4ix/include/cpustat.c .c4bb_ix_s_cpustat.c4o > /dev/null
-    ./c4rlink32 -r .c4bb_ix_s_libc4ix.c4o .c4bb_ix_s_window.c4o .c4bb_ix_s_cpustat.c4o -o .c4bb_lib/libc4ix.c4s > /dev/null
+    ./c4rlink32 -r .c4bb_ix_s_libc4ix.c4o .c4bb_ix_s_window.c4o .c4bb_ix_s_wkapp.c4o .c4bb_ix_s_cpustat.c4o -o .c4bb_lib/libc4ix.c4s > /dev/null
     $LCPIC -mfuse src/c4ix/lib/archive.c .c4bb_ix_s_arc.c4o > /dev/null
     ./c4rlink32 -r .c4bb_ix_s_arc.c4o -o .c4bb_lib/libarc.c4s > /dev/null
     $LCPIC -I libjs/guest libjs/guest/gui.c .c4bb_ix_s_gui.c4o > /dev/null
     $LCPIC -I libjs/guest libjs/guest/snd.c .c4bb_ix_s_snd.c4o > /dev/null
     ./c4rlink32 -r .c4bb_ix_s_gui.c4o .c4bb_ix_s_snd.c4o -o .c4bb_lib/libgui.c4s > /dev/null
-    for m in libc4ix window cpustat arc gui snd; do keep .c4bb_ix_s_$m.c4o lib/shared-$m.c4o; done
+    for m in libc4ix window wkapp cpustat arc gui snd; do keep .c4bb_ix_s_$m.c4o lib/shared-$m.c4o; done
     for m in libc4ix libarc libgui; do
         keep .c4bb_lib/$m.c4s lib/$m.c4s
         cp .c4bb_lib/$m.c4s $DISK/c4ix-$m.c4s
@@ -572,7 +573,7 @@ if [ ! -f $OUT/c4ix32.c4r ] || [ ! -f $PB/c4ix.c4r ] || \
     dobjs=""
     step "C4IX's desktop:"
     # (the C4IX shell's own, then the window kit's, src/winkit, which grin shares)
-    for m in shell tools host term files taskmgr apps edit hl explore wall machines netmgr installer draw ui wmcore dialog look95 look31 textgrid savers calc notepad clock; do
+    for m in shell tools host term files taskmgr apps edit hl explore wall machines netmgr installer appwin draw ui wmcore dialog look95 look31 textgrid savers calc notepad clock; do
         item $m
         src=src/c4ix/user/desktop/$m.c
         [ -f $src ] || src=src/winkit/$m.c
@@ -769,12 +770,13 @@ cp src/c4ix/include/c4ix_accel.h $DISK/c4ix_accel.h
 lc32 -c $C4IX_CELLS -O $G -P -I src/c4ix/include -I include -I . -D C4CC=1 -D __c4cc__=1 c4m.c $DISK/c4ix-c4m.c4r > /dev/null
 # what C4IX's own compilers are for (docs/c4ix-desktop.md, part three)
 cp src/c4ix/include/window.h $DISK/c4ix-window.h
+cp src/c4ix/include/wkapp.h $DISK/c4ix-wkapp.h
 # configure's config.guess and config.sub (/usr/share/misc: c4configure)
 cp src/c4ix/misc/config.guess $DISK/c4ix-config.guess
 cp src/c4ix/misc/config.sub $DISK/c4ix-config.sub
 # /usr/bin/more: Busybox's less (c4ix.vfs.txt)
 cp src/c4ix/misc/more $DISK/c4ix-more
-for f in README.txt hello.c bounce.c mouselock.c; do cp src/c4ix/examples/$f $DISK/c4ix-examples-$f; done
+for f in README.txt hello.c bounce.c mouselock.c appdemo.c; do cp src/c4ix/examples/$f $DISK/c4ix-examples-$f; done
 # c4th, the Forth that compiles images to stdout (the C4IX shell's
 # redirection is its file write), with the sources it reads.
 cp c4th32.c4r $DISK/c4th.c4r

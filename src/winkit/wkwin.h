@@ -29,6 +29,7 @@ struct win {
     int owner, action;            // a dialog: which window asked, and what for
     int tid[WK_TIMERS], tms[WK_TIMERS], tnext[WK_TIMERS];   // timers: id, period, when due
     int islot;                    // minimised as an icon (wk_min_icons): its place, 1 up; 0 none yet
+    int full, fx, fy, fw, fh;     // on the whole screen, with no chrome (wk_fullscreen); its place before
 };
 
 struct win *win_get(int i);       // the window with this number, or 0

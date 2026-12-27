@@ -20,12 +20,16 @@
  * the same bytes whichever commit they are at.
  *
  * 1.1.0 is the first (2026-12-26), the number C4IX had then: the two are
- * kept apart from here on. */
+ * kept apart from here on. 1.2.0 (2026-12-27): what a machine can use grew
+ * since the 2026-12-26 set -- a sparse guest image gives back what its guest
+ * frees (plan-trim), the 64-bit machine runs 32-bit tasks with their
+ * display, sound and windows (plan-compat32), the disks' merged writes
+ * (plan-fastdisk D5) -- so MINOR; nothing was taken away. */
 #ifndef C4PC_VERSION_H
 #define C4PC_VERSION_H
 
 #define C4PC_VERSION_MAJOR 1
-#define C4PC_VERSION_MINOR 1
+#define C4PC_VERSION_MINOR 2
 #define C4PC_VERSION_PATCH 0
 #define C4PC_VERSION_S2(x) #x
 #define C4PC_VERSION_S(x) C4PC_VERSION_S2(x)

@@ -117,6 +117,7 @@ struct term {
     int nw, nh, nat;              // the size the window last had, and since when
     int gc, gr, gat, gbad;        // the grid size it last came to, since when (0: none waiting); one there was no memory for
     char title[48];               // the window's own title, while a program's shows
+    int ho_pid, ho_in, ho_out;    // a program asked for a connection of its own (op A): done after the feed
     int ncur, nshow;
     int gcur[GLIST];              // [len, op, numbers..., text]
     int gshow[GLIST];
@@ -416,6 +417,8 @@ static void apc(char *ctx, char *abuf, int alen) {
     if (op == 'q') { gfx_mode(t, 0); return; }
     // a program in the background wants a window of its own (window.c)
     if (op == 'O') { if (n && nums[0] > 0) term_adopt(nums[0], s); return; }
+    // ... or a connection, for app windows (wkapp.c): made once the feed is done
+    if (op == 'A') { if (n >= 3 && nums[0] > 0 && !t->ho_pid) { t->ho_pid = nums[0]; t->ho_in = nums[1]; t->ho_out = nums[2]; } return; }
     if (!t->gfx) return;
     // a menu bar: a program's own window's only (a Terminal has its own)
     if (op == 'M' || op == 'I') { if (t->bare) prog_menu(t, op, n ? nums[0] : 0, s); return; }
@@ -755,6 +758,45 @@ static int shell_waits(int pid) {
     return 0;
 }
 
+// PID is task UP or a task under it (its parent's parent's ...)
+static int under(int pid, int up) {
+    int ti[TASKINFO_WORDS];
+    int i, steps, cur, found;
+    cur = pid;
+    steps = 0;
+    while (cur > 0 && steps < 32) {
+        if (cur == up) return 1;
+        found = 0;
+        i = 0;
+        while (utaskinfo(i, ti)) { if (ti[0] == cur) { cur = ti[1]; found = 1; break; } ++i; }
+        if (!found) return 0;
+        ++steps;
+    }
+    return 0;
+}
+
+// A program asked on this window's pipe for a connection of its own (op
+// A): if it is this window's program or a task under it -- a program at
+// the far end of an ssh asks with a number that is not one of ours -- it
+// gets one (appwin.c). A window of a program's own that shows nothing yet
+// is done with: its pipes go to the connection, kept open and drained, and
+// the window closes, the program's app windows in its place.
+static void handoff(struct term *t) {
+    int pid, ok;
+    pid = t->ho_pid;
+    t->ho_pid = 0;
+    if (t->ended || !under(pid, t->pid)) return;
+    if (t->bare && !t->gfx) {
+        if (!app_adopt(pid, t->ho_in, t->ho_out, t->in_w, t->out_r, !t->adopted && pid == t->pid)) return;
+        q_free(t);
+        t->ended = 1;
+        win_close(t->win);
+        return;
+    }
+    ok = app_adopt(pid, t->ho_in, t->ho_out, 0 - 1, 0 - 1, 0);
+    (void)ok;
+}
+
 // Output waiting in the pipe; never blocks.
 void term_tick(struct win *w) {
     struct term *t;
@@ -800,6 +842,7 @@ void term_tick(struct win *w) {
         }
         n = uavail(t->out_r);
     }
+    if (t->ho_pid) { handoff(t); if (t->ended) return; }
     // a prompt with no line editor after it: the command typed here
     if (t->pend_at == 2 && t->pending[0]) type_pending(t, 0);
     else if (t->pend_at == 1 && !got) t->pend_at = 2;
@@ -1098,6 +1141,17 @@ int term_lock_event(int *ev) {
     // keys (Ctrl+Alt+Home), or Machines loses the focus
     if (ev[0] == GUI_EV_REL && !lk_win && (f = wk_focus()) && (w = win_get(f)) && w->kind == K_VMS && machines_lock_ok(w) && !wk_modal() && !wk_menu_open())
         lk_win = f;
+    // an app window that asked for the lock (appwin.c): the same, the motion its program's
+    if (ev[0] == GUI_EV_REL && !lk_win && !app_locked() && (f = wk_focus()) && (w = win_get(f)) && app_lock_ok(w))
+        app_lock_take(w);
+    if (app_locked() && (w = win_get(app_locked()))) {
+        if (ev[0] == GUI_EV_MOVE) { app_unlock(w); wk_repoint(); return 0; }
+        if (ev[0] == GUI_EV_FOCUS && !ev[1]) { app_unlock(w); return 0; }
+        if (ev[0] == GUI_EV_REL) { app_lock_ev(w, GUI_EV_REL, ev[1], ev[2], 0); return 1; }
+        if (ev[0] == GUI_EV_DOWN || ev[0] == GUI_EV_UP) { app_lock_ev(w, ev[0], 0, 0, ev[3] & 7); return 1; }
+        if (ev[0] == GUI_EV_WHEEL) return 1;
+        return 0;
+    }
     if (lk_win && (w = win_get(lk_win)) && w->kind == K_VMS) {
         if (ev[0] == GUI_EV_MOVE) { machines_lock_ev(w, 0, 0, 0, 0); lk_win = 0; wk_repoint(); return 0; }
         if (ev[0] == GUI_EV_FOCUS && !ev[1]) { machines_lock_ev(w, 0, 0, 0, 0); lk_win = 0; desk_unlock(); return 0; }
@@ -1142,6 +1196,9 @@ int term_lock_event(int *ev) {
 void term_lock_tick() {
     struct term *t;
     struct win *w;
+    if (app_locked() && (!(w = win_get(app_locked())) || !app_lock_ok(w) || wk_focus() != app_locked())) {
+        if (w) app_unlock(w); else desk_unlock();
+    }
     if (!lk_win) return;
     if ((w = win_get(lk_win)) && w->kind == K_VMS) {
         if (!machines_lock_ok(w) || wk_focus() != lk_win || wk_modal() || wk_menu_open()) { machines_lock_ev(w, 0, 0, 0, 0); lk_win = 0; desk_unlock(); }

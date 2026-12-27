@@ -49,9 +49,10 @@ $LINK -r $T/libarc.c4o -o $T/libarc.c4l > /dev/null
 PIC="-fpic -c -D C4IX_SHARED -I src/c4ix/include"
 $LC $PIC src/c4ix/lib/libc4ix.c $T/s_libc4ix.c4o > /dev/null
 $LC $PIC src/c4ix/include/window.c $T/s_window.c4o > /dev/null
+$LC $PIC src/c4ix/include/wkapp.c $T/s_wkapp.c4o > /dev/null
 $LC $PIC src/c4ix/include/cpustat.c $T/s_cpustat.c4o > /dev/null
 mkdir -p $T/lib
-$LINK -r $T/s_libc4ix.c4o $T/s_window.c4o $T/s_cpustat.c4o -o $T/lib/libc4ix.c4s > /dev/null
+$LINK -r $T/s_libc4ix.c4o $T/s_window.c4o $T/s_wkapp.c4o $T/s_cpustat.c4o -o $T/lib/libc4ix.c4s > /dev/null
 $LC $PIC -mfuse src/c4ix/lib/archive.c $T/s_arc.c4o > /dev/null
 $LINK -r $T/s_arc.c4o -o $T/lib/libarc.c4s > /dev/null
 $LC $PIC -I libjs/guest libjs/guest/gui.c $T/s_gui.c4o > /dev/null
@@ -129,7 +130,7 @@ $LC -c -I src/c4ix/include src/c4ix/user/vfsload.c $T/u_vfsload.c4o > /dev/null
 $LINK $T/u_vfsload.c4o $T/libc4ix.c4l -o "$OUT/c4ix-vfsload.c4r" > /dev/null
 
 # ---- the desktop: its modules and the window kit's, linked together ----
-DESKTOP="shell tools host term files taskmgr apps edit hl explore wall machines netmgr installer"
+DESKTOP="shell tools host term files taskmgr apps edit hl explore wall machines netmgr installer appwin"
 WINKIT="draw ui wmcore dialog look95 look31 textgrid savers calc notepad clock"
 say "the desktop"
 DFLAGS="-c -D C4IX_SHARED -I src/c4ix/include -I src/c4ix/user/desktop -I src/winkit"
@@ -204,6 +205,7 @@ cp src/c4ix/art/c4ix-wide.c4p.gz "$OUT/c4ix-splash-wide.c4p.gz"
 cp src/c4ix/art/hv.c4p.gz "$OUT/c4ix-splash-hv.c4p.gz"
 cp src/c4ix/art/hv-wide.c4p.gz "$OUT/c4ix-splash-hv-wide.c4p.gz"
 cp src/c4ix/include/window.h "$OUT/c4ix-window.h"
+cp src/c4ix/include/wkapp.h "$OUT/c4ix-wkapp.h"
 cp src/c4ix/misc/config.guess "$OUT/c4ix-config.guess"
 cp src/c4ix/misc/config.sub "$OUT/c4ix-config.sub"
 cp src/c4ix/misc/more "$OUT/c4ix-more"
@@ -213,7 +215,7 @@ cp src/c4ix/include/c4ix_accel.h "$OUT/c4ix_accel.h"
 for n in $C4IX_USER $C4IX_ARC_USER; do cp src/c4ix/user/$n.c "$OUT/c4ix-$n.c"; done
 cat src/winkit/winkit.h src/winkit/wkwin.h src/winkit/textgrid.h src/c4ix/user/desktop/desktop.h \
     src/c4ix/user/desktop/*.c src/winkit/*.c > "$OUT/c4ix-desktop.c"
-for f in README.txt hello.c bounce.c mouselock.c; do cp src/c4ix/examples/$f "$OUT/c4ix-examples-$f"; done
+for f in README.txt hello.c bounce.c mouselock.c appdemo.c; do cp src/c4ix/examples/$f "$OUT/c4ix-examples-$f"; done
 
 # ---- the root archive: /usr, the repo as git has it, and the 64-bit
 # libraries in /usr/lib (build-images.sh's, without /build) ----

@@ -48,7 +48,10 @@ static struct tool tools[N_KINDS] = {
     [K_INST]     = { .draw = installer_draw, .mouse = installer_mouse, .key = installer_key,
                      .answer = installer_answer, .tick = installer_tick, .fast = installer_fast,
                      .ask = installer_ask_close, .close = installer_close },
-    [K_ABOUT]    = { .draw = about_draw }
+    [K_ABOUT]    = { .draw = about_draw },
+    [K_APP]      = { .draw = app_draw, .mouse = app_mouse, .key = app_key, .keyup = app_keyup,
+                     .command = app_command, .drawn = app_drawn, .close = app_close, .ask = app_ask,
+                     .pointer = app_pointer }
 };
 static struct wk_class classes[N_KINDS];
 static int ready;

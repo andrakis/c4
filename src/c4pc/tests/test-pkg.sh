@@ -44,6 +44,7 @@ python3 -I $HERE/pkgcheck.py extra $REPO $W/repo/extra > /dev/null || { echo "te
 for b in 32 64; do
   python3 -I $HERE/pkgcheck.py basereq $W/repo/nb$b $b > /dev/null || { echo "test-pkg: pkgcheck basereq failed"; exit 1; }
 done
+python3 -I $HERE/pkgcheck.py lib32req $W/repo/l32 > /dev/null || { echo "test-pkg: pkgcheck lib32req failed"; exit 1; }
 cp .c4pc/bin/c4ix-pkg.c4r $W/repo/pkg32.c4r
 # the key the packages' INDEX may be signed with (PKG_SIGN), for /etc/pkg/keys
 cp src/c4ix/pkg-keys/c4pkg.pub $W/repo/c4pkg.pub
@@ -164,6 +165,47 @@ run64 () {
   grepo $o "i doom-shareware:all" && ok "doom-shareware, arch all: installed" || bad "doom-shareware at 64 bits"
   echo; for p in vi-64 btop-64 doom-shareware; do python3 -I $HERE/pkgcheck.py has $W/t64.img $(pk $p) || fail=1; done
   PATH=$PATH:/sbin e2fsck -fn $W/t64.img > $W/fsck64.txt 2>&1 && ok "e2fsck: the target is clean" || bad "e2fsck: $(tail -3 $W/fsck64.txt)"
+}
+
+# A 32-bit package's base on the 64-bit system (needs-base:, pkg.c's
+# lib32_for), with small packages pkgcheck.py lib32req makes: n32-32, which
+# needs base 1-c4.5, into a blank target with old/ (lib32-32 1-c4.1) and
+# new/: the newest lib32, 1-c4.5, with it; lib32-32 1-c4.1 put back with -f,
+# then n32 refused where no repository has a newer one, both named; a newer
+# one in the repository: lib32-32 1-c4.5 first, said; verify after -f put the
+# old one back says n32 needs more; -f installs anyway, with a warning
+runlib32 () {
+  echo "  ---   a 32-bit package's lib32, 64 bits (c4pc-host64w, .c4pc/disk64)"
+  [ -f $W/repo/pkg64.c4r ] || { bad "no .c4pc/disk64/c4ix-pkg.c4r"; return; }
+  mke2fs -q -t ext2 -b 1024 $W/tl.img 16M
+  mke2fs -q -t ext2 -b 1024 $W/tm.img 16M
+  local r=/mnt/r/l32
+  printf '%s\n' 'mount hd0 /mnt/r' 'mount hd1 /mnt/t' 'mkdir /mnt/u' 'mount hd2 /mnt/u' 'cp /mnt/r/pkg64.c4r /bin/pkg' \
+    "pkg -R /mnt/u --repo $r/old --repo $r/new install n32" 'pkg -R /mnt/u list' 'echo ==1' \
+    "pkg -R /mnt/t --repo $r/old install lib32-32:ix32" 'pkg -R /mnt/t list' 'echo ==2' \
+    "pkg -R /mnt/t --repo $r/old --repo $r/app install n32" 'pkg -R /mnt/t list' 'echo ==3' \
+    "pkg -R /mnt/t --repo $r/new install n32" 'pkg -R /mnt/t list' 'pkg -R /mnt/t verify' 'echo ==4' \
+    "pkg -R /mnt/t --repo $r/old -f install lib32-32:ix32" 'pkg -R /mnt/t verify' 'echo ==5' \
+    "pkg -R /mnt/t remove n32-32" "pkg -R /mnt/t --repo $r/old --repo $r/app -f install n32" 'pkg -R /mnt/t list' 'echo ==6' \
+    'cd /' 'umount /mnt/u' 'umount /mnt/t' 'umount /mnt/r' 'exit' > $W/inl.txt
+  timeout 900 ./c4pc-host64w --mmu -m 192 -d .c4pc/disk64 --disk $W/repo.img --disk $W/tl.img --disk $W/tm.img .c4pc/disk64/c4ix.c4r < $W/inl.txt > $W/outl.txt 2>&1
+  local o=$W/outl.txt
+  tr -d '\r' < $o > $o.t && mv $o.t $o
+  sec () { awk -v a="==$1" -v b="==$2" '$0==a{on=1;next} $0==b{on=0} on' $o; }
+  awk '$0=="==1"{exit} {print}' $o | grep -qE "^i lib32-32:ix32 1-c4.5 " && awk '$0=="==1"{exit} {print}' $o | grep -qE "^i n32-32:ix32 1-c4.5 " \
+    && ok "n32-32 into a blank target, old/ first: the newest lib32-32 (1-c4.5) with it" || bad "blank target: $(awk '$0=="==1"{exit} {print}' $o | grep -v '^$' | tail -4 | tr '\n' ' ')"
+  local need="n32-32: needs lib32 1-c4.5 or newer, and this system has lib32-32 1-c4.1"
+  sec 1 2 | grep -qE "^i lib32-32:ix32 1-c4.1 " && ok "lib32-32 1-c4.1 into the second target" || bad "the old lib32: $(sec 1 2 | grep -v '^$' | tail -3 | tr '\n' ' ')"
+  sec 2 3 | grep -qF "$need: no repository has a new enough one (the newest is 1-c4.1)" && ! sec 2 3 | grep -q "installing n32-" \
+    && ok "n32, needing base 1-c4.5, with no newer lib32 anywhere: refused, both versions named" || bad "no newer lib32: $(sec 2 3 | grep -v '^$' | head -3 | tr '\n' ' ')"
+  sec 3 4 | grep -qF "pkg: lib32-32 1-c4.5 first: n32-32 needs lib32 1-c4.5 (this system has 1-c4.1)" \
+    && sec 3 4 | grep -qE "^i lib32-32:ix32 1-c4.5 " && sec 3 4 | grep -qE "^i n32-32:ix32 1-c4.5 " && sec 3 4 | grep -q "every file is as it was installed" \
+    && ok "a newer lib32 in the repository: lib32-32 1-c4.5 first, said, then n32-32; verify clean" || bad "lib32 first: $(sec 3 4 | grep -v '^$' | head -5 | tr '\n' ' ')"
+  sec 4 5 | grep -qF "n32-32: needs lib32 1-c4.5 or newer, and lib32-32 is 1-c4.1: pkg upgrade lib32-32" \
+    && ok "verify, lib32 put back to 1-c4.1 with -f: n32-32 needs a newer one" || bad "verify: $(sec 4 5 | grep -v '^$' | tail -3 | tr '\n' ' ')"
+  sec 5 6 | grep -qF "pkg: warning: n32-32 needs lib32 1-c4.5 or newer, and this system has lib32-32 1-c4.1: installed anyway (-f)" \
+    && sec 5 6 | grep -qE "^i n32-32:ix32 1-c4.5 " && sec 5 6 | grep -qE "^i lib32-32:ix32 1-c4.1 " \
+    && ok "-f: installed with the old lib32, with a warning naming the gap" || bad "-f: $(sec 5 6 | grep -v '^$' | head -4 | tr '\n' ' ')"
 }
 
 # The base a package needs (needs-base:, pkg.c's base_first), at 32 and at
@@ -347,7 +389,7 @@ rundesk () {
     || ok "Go > Accessories after pkg remove vi-32, the desktop still running: btop, no vi"
 }
 
-case $WHICH in 32) run32 ;; 64) run64 ;; base) runbase 32; runbase 64 ;; cd) runcd ;; qemu) runqemu ;; desk) rundesk ;;
-  *) run32; run64; runbase 32; runbase 64; runcd; runqemu; rundesk ;; esac
+case $WHICH in 32) run32 ;; 64) run64 ;; base) runbase 32; runbase 64 ;; lib32) runlib32 ;; cd) runcd ;; qemu) runqemu ;; desk) rundesk ;;
+  *) run32; run64; runbase 32; runbase 64; runlib32; runcd; runqemu; rundesk ;; esac
 [ $fail = 0 ] && [ -z "${C4_KEEP_SCRATCH:-}" ] && rm -rf "$W"   # passed: its scratch goes (failed, or C4_KEEP_SCRATCH=1: kept, for a look)
 [ $fail = 0 ] && echo "test-pkg: OK" || { echo "test-pkg: FAILED (logs in $W)"; exit 1; }

@@ -1224,7 +1224,7 @@ test-c4sc-lex: c4sc-host c4sp
 	head -n -1 $(SRCS)/c4sp/tests/expected/c4lc-tokens.txt | cmp - .c4sc_lex.txt
 	./c4sc-host tokens -conforming $(TESTS)/c4lc_lex_sample.c > .c4sc_lex.txt
 	head -n -1 $(SRCS)/c4sp/tests/expected/c4lc-tokens-conforming.txt | cmp - .c4sc_lex.txt
-	./c4sc-host tokens -count $(SRCS)/c4cc/c4cc.c | grep -q "^tokens 15392$$"
+	./c4sc-host tokens -count $(SRCS)/c4cc/c4cc.c | grep -q "^tokens 15393$$"
 	@fail=0; for f in $(C4SC_LEX_SWEEP); do \
 	   ./c4sp -R -c 33554432 $(SRCS)/c4sp/lisp/c4lc-tokens.lisp $$f > .c4sc_i.txt 2>&1; \
 	   head -n -1 .c4sc_i.txt > .c4sc_i2.txt; \
@@ -1441,7 +1441,7 @@ c4sc.c4r: $(LC64_BIN) $(C4LC_LISP) $(C4RLINK) $(C4SC_GEN) src/c4sc/c4sc-main.c \
 test-c4sc-image: c4sc.c4r c4sc-host $(C4M) c4sp
 	@# the image runs, and computes what the interpreter computes
 	$(C4M) load-c4r.c -- c4sc.c4r -c 4000000 tokens -count $(SRCS)/c4cc/c4cc.c \
-	  | grep -q "^tokens 15392$$"
+	  | grep -q "^tokens 15393$$"
 	@echo "  hosted lex: tokens 15125"
 	@# a real compile, hosted: the image it produces has to be the size
 	@# the native build produces. Bare c4m has no write syscall -- the
@@ -1976,7 +1976,7 @@ test-c4fc: c4th c4th.c4r $(C4M) c4sp c4mp c4 c4l.c $(C4RDUMP) $(C4RLINK) test_ba
 	head -n -1 src/c4sp/tests/expected/c4lc-tokens.txt | cmp - .c4fc_lex.txt
 	./c4th $(C4FC_LIB) -e ': GO 4194304 ARENA-INIT 1 CONFORMING ! S" src/tests/c4lc_lex_sample.c" LEX-FILE DUMP-TOKENS ; GO' > .c4fc_lex.txt
 	head -n -1 src/c4sp/tests/expected/c4lc-tokens-conforming.txt | cmp - .c4fc_lex.txt
-	./c4th $(C4FC_LIB) -e ': GO 33554432 ARENA-INIT S" src/c4cc/c4cc.c" LEX-FILE COUNT-TOKENS ; GO' | grep -q "^tokens 15392$$"
+	./c4th $(C4FC_LIB) -e ': GO 33554432 ARENA-INIT S" src/c4cc/c4cc.c" LEX-FILE COUNT-TOKENS ; GO' | grep -q "^tokens 15393$$"
 	@for f in $(C4FC_LEX_SWEEP); do \
 	   ./c4sp src/c4sp/lisp/c4lc-tokens.lisp $$f > .c4fc_a.txt 2>&1; \
 	   ./c4th $(C4FC_LIB) -e ": GO 67108864 ARENA-INIT S\" $$f\" LEX-FILE DUMP-TOKENS ; GO" > .c4fc_b.txt 2>&1; \
@@ -4939,6 +4939,12 @@ PHONY += test-c4ix-shebang
 test-c4ix-bigimage: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar $(LC32_BIN) $(LC64_BIN) c4rlink32 $(C4RLINK)
 	bash $(C4PC_TESTS)/test-c4ix-bigimage.sh
 PHONY += test-c4ix-bigimage
+# LW LWU SW SXW (docs/c4-32bit-access.md) in a C4IX program at 32 and 64
+# bits: the MMU's user mode, a value across a page edge, and faults where
+# nothing is mapped (test-c4ix-w32op.sh, which test-c4pc runs too)
+test-c4ix-w32op: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar $(LC32_BIN) $(LC64_BIN) c4rlink32 $(C4RLINK)
+	bash $(C4PC_TESTS)/test-c4ix-w32op.sh
+PHONY += test-c4ix-w32op
 # sh's exec (test-c4ix-shexec.sh, which test-c4pc runs too): redirections the
 # shell's own, CMD in its place; pcre2's ./configure run by sh to the end;
 # 32 and 64 bits (configure at 32)
@@ -5949,7 +5955,7 @@ TERNREUSE_REFS := gp1 2 sp2 2 sp3 2 gp4 2 arr5 1 i5 2 s6 2 bp7 2 uc8 2 gp9 1 gp1
 
 test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.c4r \
            $(LC32_BIN) $(LC64_BIN) c4m32 c4rlink32 $(C4RDUMP) c4mp $(FW_C4R) \
-           c4sp32 hello.c4r test_basic.c4r
+           c4sp32 hello.c4r test_basic.c4r c4mpg c4pc-host c4pc-host64w
 	./c4sp src/c4sp/lisp/c4lc-tokens.lisp src/tests/c4lc_lex_sample.c | cmp - src/c4sp/tests/expected/c4lc-tokens.txt
 	./c4m load-c4r.c -- c4sp.c4r src/c4sp/lisp/c4lc-tokens.lisp src/tests/c4lc_lex_sample.c | cmp - src/c4sp/tests/expected/c4lc-tokens.txt
 	./c4sp src/c4sp/lisp/c4lc-tokens.lisp -count src/c4cc/c4cc.c | grep -q "^tokens [0-9]"
@@ -5970,7 +5976,7 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	for f in src/tests/*.c; do \
 		case $$f in \
 		*/genfloat.c|*/test_illins.c) continue;; \
-		*/c4lc_pp.c|*/srcmap_probe.c|*/srcmap_link.c|*/c4lc_bfl.c|*/c4lc_typedef_paren.c|*/c4lc_edgaps.c|*/c4lc_where.c|*/c4lc_i32.c|*/c4lc_cnum.c|*/c4lc_vwide_?.c|*/c4lc_ppnum.c|*/c4lc_inclnext*.c) continue;; \
+		*/c4lc_pp.c|*/srcmap_probe.c|*/srcmap_link.c|*/c4lc_bfl.c|*/c4lc_typedef_paren.c|*/c4lc_edgaps.c|*/c4lc_where.c|*/c4lc_i32.c|*/c4lc_cnum.c|*/c4lc_vwide_?.c|*/c4lc_ppnum.c|*/c4lc_inclnext*.c|*/c4lc_w32op.c) continue;; \
 		*/oldtest_vararg*.c|*/oldvararg3.c|*/test_vprintf.c|*/vararg*.c) \
 			$(PREPROC) $$f > .c4lc_pp.c 2>/dev/null; \
 			./c4sp src/c4sp/lisp/c4lc-ast.lisp -check .c4lc_pp.c | grep -q "^parse ok" || exit 1;; \
@@ -6327,6 +6333,15 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	   node src/c4bb/sim/cli.js .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-$$t.txt || exit 1; \
 	   echo "  $$t ok, gcc's answers on c4m, c4m32, libjs and c4bb: c4lc $$fl"; \
 	 done; done
+	# LW LWU SW SXW (95-98, docs/c4-32bit-access.md), which c4lc does not
+	# emit yet: tools/opsub.py puts them into the image where
+	# src/tests/c4lc_w32op.c marks them. Every alignment, bit 31 set and
+	# clear, SW's neighbouring bytes and a, SXW around 2^31 and of negative
+	# words, a 4096-byte edge; at 64 bits on c4m, c4mpg, c4mp and
+	# c4pc-host64w, at 32 on c4m32, c4pc-host, libjs and the c4bb sim (the
+	# c4pc hosts with the MMU and without), against gcc's answers, c4lc
+	# plain and -O (src/tests/w32op.sh)
+	@W32OP_LC32="$(call lc32,)" bash src/tests/w32op.sh
 	# M7b: the C Busybox needs (docs/busybox-port.md), one golden from gcc
 	# that does not depend on the word size
 	@for fl in "" "-O" "-minline"; do \

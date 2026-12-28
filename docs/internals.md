@@ -468,6 +468,10 @@ own numbering is untouched and the numbers below hold.
 | 92 | `SH` | c4lc, c4fc: a 16-bit store | `*(short *)*sp++ = a`; `a` unchanged, as `SI` | 2026-11-13 |
 | 93 | `LSR` | c4lc, c4fc: an unsigned `>>` by a count known at run time | `a = (unsigned)*sp++ >> a`, the count modulo the word's bits | 2026-11-13 |
 | 94 | `LCU` | c4lc, c4fc: an `unsigned char` load | `a = *(unsigned char *)a`: `LC` without the sign (docs/c4-16bit.md) | 2026-11-13 |
+| 95 | `LW` | none yet (plan-lp64 L2: an LP64 `int`'s load) | `a = *(int32_t *)a`: four bytes, low first, at any address, sign-extended (docs/c4-32bit-access.md). At a 32-bit word `LI` | 2026-12-28 |
+| 96 | `LWU` | none yet (L2: `unsigned int`, `uint32_t`) | `a = *(uint32_t *)a`, zero-extended. At a 32-bit word `LI` | 2026-12-28 |
+| 97 | `SW` | none yet (L2: a 4-byte store) | `*(int32_t *)*sp++ = a`, the low four bytes; `a` unchanged, as `SI`. At a 32-bit word `SI` | 2026-12-28 |
+| 98 | `SXW` | none yet (L2: an LP64 `int`'s wrap) | `a = (int32_t)a`, bit 31 copied up. At a 32-bit word nothing | 2026-12-28 |
 
 A **named-only** opcode is one c4m knows the name of but does not
 execute. With no trap handler installed it halts with "*NAME* (opcode
@@ -477,7 +481,7 @@ mirrored table (c4mp, oisc4, c4bb, libjs) holds the same names at the
 same numbers, the debug disassembler can name them, and `c4l` can say
 what an image needs; `__opcode()` answers with a number for them, so a
 guest must feature-test with `C4I_*` bits, not by name. Opcodes at or
-above `INS_SIZE` (95 since `LCU`) are the custom range, and every kernel
+above `INS_SIZE` (99 since `SXW`; 95 from `LCU`) are the custom range, and every kernel
 and machine has a part of it: C4KE's start at `CO_BASE` (128, §4.2, the
 mailbox's at 248), C4IX's syscalls are 200 to 247 and its C4KE services
 128 to 160 (Part 10), and libjs's accelerators are `0x1000` to `0x1fff`

@@ -27,6 +27,7 @@ detail behind it. Each doc is one of three kinds:
 | [framebench.md](framebench.md) | reference, results | `tools/framebench.mjs`: the games' frame rates, lows and instructions a frame; where the heavy frames go; hand-written code against a drawing opcode; input lag |
 | [fused-opcodes.md](fused-opcodes.md) | reference | The ten fused opcodes (79–88), which host runs which, and `-mfuse` |
 | [c4-16bit.md](c4-16bit.md) | reference | Opcodes 90–94: 16-bit loads and stores, a logical shift right and an unsigned byte load, in place of c4lc's and c4fc's helpers (2026-11-13) |
+| [c4-32bit-access.md](c4-32bit-access.md) | reference | Opcodes 95–98: 4-byte loads and a store and a 4-byte sign extension (`LW LWU SW SXW`) for plan-lp64's `int` at a 64-bit word; on every machine, not yet emitted (2026-12-28) |
 | [c4mpg-design.md](c4mpg-design.md) | tracker | c4mpg, the memory-protection guard (M4 and M6 open) |
 | [oisc4-design.md](oisc4-design.md) | reference | oisc4, the one-instruction computer |
 | [c4bb-design.md](c4bb-design.md) | reference | c4bb: memory map, devices, microcode, traps, firmware, the board |

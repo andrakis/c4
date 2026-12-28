@@ -237,7 +237,10 @@ export let OPNAMES =
   'FPU ,' +
   // 90-93: 16-bit loads and store, logical shift right (docs/c4-16bit.md),
   // microcoded from the transfers the board already makes
-  'LH  ,LHU ,SH  ,LSR ,LCU ,';
+  'LH  ,LHU ,SH  ,LSR ,LCU ,' +
+  // 95-98: 4-byte loads and store, 4-byte sign extension (docs/c4-32bit-access.md),
+  // at this 32-bit word LI, LI, SI and nothing
+  'LW  ,LWU ,SW  ,SXW ,';
 export const STOCK_OPNAMES = OPNAMES;
 export function setOpnames (names) { OPNAMES = names; }
 

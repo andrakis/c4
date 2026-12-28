@@ -125,6 +125,7 @@ enum {
     FPU ,
     // 16-bit loads and store, logical shift right (docs/c4-16bit.md), run as c4m runs them
     LH  ,LHU ,SH  ,LSR ,LCU ,
+    LW  ,LWU ,SW  ,SXW ,          // 4-byte access (docs/c4-32bit-access.md)
     INS_SIZE
 };
 

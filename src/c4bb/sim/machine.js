@@ -44,7 +44,9 @@ export function setOpcodeNames (names) { setOpnames(names); rebuildOpcodeTables(
 // system controller runs it (fpu.js), which is what INFO's C4I_FPU
 // announces. It had no `op FPU` line in hw/microcode.uc until 2026-11-27,
 // so the decoder did not dispatch it and softfp's FPU path trapped.
-export const INS_SIZE = 95;
+// 99: and the 4-byte LW LWU SW SXW, 95-98 (docs/c4-32bit-access.md), at
+// this board's 32-bit word LI's and SI's microcode and a no-op.
+export const INS_SIZE = 99;
 
 // The single place that decides which opcodes carry an operand word,
 // mirroring c4m_has_operand (c4m.c:344) exactly -- including JSRI and

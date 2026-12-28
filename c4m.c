@@ -408,6 +408,11 @@ enum {
 	LH  ,LHU ,SH  ,LSR ,
 	// an unsigned char's load: LC without the sign (docs/c4-16bit.md)
 	LCU ,
+	// 4-byte loads and a store, and a 4-byte sign extension (plan-lp64,
+	// docs/c4-32bit-access.md): an int32_t and uint32_t under a 64-bit
+	// word. Four bytes, low first, at any address; SW leaves a as it was.
+	// At a 32-bit word LW and LWU are LI, SW is SI and SXW does nothing.
+	LW  ,LWU ,SW  ,SXW ,
 	// End of instructions
 	INS_SIZE,
 };
@@ -440,7 +445,9 @@ void c4m_setup_opcodes () {
 	// F3
 	"FPU ,"
 	// 16-bit loads and store, logical shift right (docs/c4-16bit.md)
-	"LH  ,LHU ,SH  ,LSR ,LCU ,";
+	"LH  ,LHU ,SH  ,LSR ,LCU ,"
+	// 4-byte access (docs/c4-32bit-access.md)
+	"LW  ,LWU ,SW  ,SXW ,";
 }
 // One place decides which opcodes carry an operand word. Everything that
 // walks code -- the debug disassembler, OPCD's refusal -- asks here.
@@ -2257,6 +2264,28 @@ int c4m_main(int argc, char **argv)
 	}
     else if (i == SH)  {
 		t = (int *)*sp++; *(char *)t = a; *((char *)t + 1) = a >> 8;      // store short
+	}
+	// 32 bits, four bytes, low first, at any address (docs/c4-32bit-access.md).
+	// LW's top byte is a char's load, so the result has the int32_t's sign;
+	// LWU masks it off at a 64-bit word (at 32 bits the mask is all ones);
+	// SW leaves a alone, as SI does; SXW copies bit 31 up, at 64 bits only.
+    else if (i == LW)  {
+		a = (*(char *)a & 255) | ((*(char *)(a + 1) & 255) << 8)
+		  | ((*(char *)(a + 2) & 255) << 16) | (*(char *)(a + 3) << 24);  // load int32_t
+	}
+    else if (i == LWU) {
+		a = ((*(char *)a & 255) | ((*(char *)(a + 1) & 255) << 8)
+		  | ((*(char *)(a + 2) & 255) << 16) | (*(char *)(a + 3) << 24))
+		  & ~((int)-1 << 16 << 16);                                       // load uint32_t
+	}
+    else if (i == SW)  {
+		t = (int *)*sp++; *(char *)t = a; *((char *)t + 1) = a >> 8;      // store int32_t
+		*((char *)t + 2) = a >> 16; *((char *)t + 3) = a >> 24;
+	}
+    else if (i == SXW) {
+		if (sizeof(int) > 4) {
+			r = sizeof(int) * 8 - 32; a = (a << r) >> r;                  // int32_t's sign
+		}
 	}
 	// a = (unsigned)*sp++ >> a, the count taken modulo the word's bits:
 	// SHR's arithmetic shift with the copies of the sign bit masked off

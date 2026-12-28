@@ -175,6 +175,7 @@ test-compat32-table  quick  needs=python  src/c4ix/compat32.tab against sys.c's 
 test-c4pc-compat-engine quick  a 32-bit task on the 64-bit engine's MMU, no C4IX: tables, traps and a fault by hand at each word (plan-compat32 C1); seconds
 test-c4ix-compat32   quick  a 32-bit program on the 64-bit C4IX under c4pc-host64w, beside a 64-bit one (plan-compat32 C2); seconds
 test-c4ix-compat32-doom full   needs=games,python  the 32-bit Doom in a 32-bit task on the 64-bit C4IX, its frame and sound (plan-compat32 C5); needs c4bb-images
+test-c4pc-forkmem    full   fork on a 64-bit machine past 768 MB: laid out in 768 MB so the user window fits; --all-memory as before; the 32-bit kernel unchanged (plan-bigva); needs c4bb-images
 test-c4ix-socketpairjs full   sptest under libjs's cli.js
 test-c4ix-reloc32    quick  the loader's relocation, the host's against its C
 test-c4ix-bigtgz     in     of=test-c4pc

@@ -217,9 +217,43 @@ void mmu_rethrow(mmu *u) { fault(u); }
 /* off, as at power-on and when a CPU is started (smp.c) */
 void mmu_reset(mmu *u) { reset(u); }
 
+/* plan-bigva: a 64-bit C4IX puts its user window above memory, under the 1 GB
+ * its two page-table levels reach (src/c4ix/mmu.c mmu_wbase). With more than
+ * 768 MB there is no room for one, and its user addresses are physical: no
+ * fork, swap or mmap. So a 64-bit machine with an MMU is laid out in its first
+ * 768 MB, and says so, until the third level (plan-bigva B2, B3) puts the
+ * window above 1 GB. --all-memory (c4pc-host, c4pc's arguments) keeps all of
+ * it as before. Once, outside c4pcw64.elf's 32-bit copy */
+#ifndef C4PC_WSECOND
+int mmu_all_memory;
+#endif
+#if WB == 8 && !defined(C4PC_WSECOND)
+enum { MMU_FIT = 768u << 20 };
+static const char *mb_str(char *b, u32 v) {
+  char t[12]; int n = 0, k = 0;
+  do { t[n++] = (char)('0' + v % 10); v /= 10; } while (v && n < 11);
+  while (n) b[k++] = t[--n];
+  b[k] = 0;
+  return b;
+}
+static void fit_window(machine *m) {
+  char b[12];
+  if (mmu_all_memory || m->size <= MMU_FIT) return;
+  machine_emits(m, "c4pc: the 64-bit C4IX uses 768 MB of this machine's ");
+  machine_emits(m, mb_str(b, m->size >> 20));
+  machine_emits(m, " MB, so that its user window fits under the 1 GB its page tables reach "
+                   "(fork, swap and mmap need it); --all-memory keeps all of it, with no window\n");
+  m->size = MMU_FIT;
+  m->stack_top = MMU_FIT - ARGS_RESERVE;
+}
+#endif
+
 mmu *mmu_new(machine *m) {
   mmu *u = xmalloc(sizeof *u);
   u->m = m;
+#if WB == 8 && !defined(C4PC_WSECOND)
+  fit_window(m);
+#endif
   if (!mmu_limit) {
     u32 win = 0x10000000u;
     if (m->size > win) win = (u32)(((uint64_t)m->size + 0x0FFFFFFFu) & ~(uint64_t)0x0FFFFFFFu);

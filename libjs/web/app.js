@@ -80,7 +80,7 @@ const RELAY_DEFAULT = SITE.relay || 'wss://relay.jaithe.dev/';
 // the ladder system has `ladder` -- so Reset Files and
 // ?persist= touch the current system's alone (docs/grin-plan.md 3.8).
 const SYSTEMS = {
-  c4ix: { label: 'C4IX', image: KERNEL('c4ix32.c4r', 'c4ix.c4r'), disk: `${DISKS}/disk`, argv: ['c4ix32.c4r', '--desktop'], persist: 'c4ix', mmu: true },
+  c4ix: { label: 'C4IX', image: KERNEL('c4ix32.c4r', 'c4ix.c4r'), disk: `${DISKS}/disk`, argv: ['c4ix32.c4r', '--desktop', '--live'], persist: 'c4ix', mmu: true },
   c4ke: { label: 'C4KE', image: KERNEL('c4ke32.c4r', 'c4ke.c4r'), disk: `${DISKS}/disk`, argv: ['c4ke32.c4r'] },
   // C4DOS on the page's own disk (build-images.sh, libjs/images/dos):
   // its AUTOEXEC.BAT starts grin, the graphical shell (docs/grin-plan.md),

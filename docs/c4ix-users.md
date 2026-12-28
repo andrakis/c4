@@ -514,3 +514,38 @@ alice's and started by `session`, `persist` root's, the console's root login lea
 her settings folder is in her home, her `persist save` is done by the daemon, bob's `shutdown` is
 refused and hers takes the machine down. Then a `login on` boot: keys typed at the greeter (a wrong
 password, then hers) give alice's desktop; the box drew its refusal; auth.log has both.
+
+**The installer's account** (NR6). Both installers ask for the person who uses the machine: the
+text one on its own screen ("4. Your account"), the graphical one on its Confirm page: a login name,
+a full name (text), the password twice (stars), "log in by itself at boot" and "ask my password
+for administrator tasks" (on by default). The password is hashed at once with Busybox's `cryptpw`
+(on its standard input) and wiped; the answers carry `user=`, `fullname=`, `pwhash=`,
+`autologin=` and `admin=` (docs/c4ix-install.md), written 0600. With a name, c4si writes the new
+disk's:
+- `/etc/passwd`, `/etc/shadow`, `/etc/group`: the system's own users and groups (below 1000, and
+  from 65534) and the person, uid 1000, a group of their own, in `wheel` and `users`. The running
+  system's people (the live CD's `live`) are not copied. **Root's password is locked** (`root:*`):
+  the person is root by doas.
+- `/etc/doas.conf` (0600): `permit persist :wheel`, or `permit nopass :wheel`.
+- `/etc/c4ix.conf`: `login on`, and `autologin NAME` where asked.
+- `/home/NAME`, theirs and 0700.
+
+An upgrade keeps `/etc/group`, `/etc/doas.conf` and `/etc/c4ix.conf` as it kept `passwd` and
+`shadow`. **An upgrade of a disk with root alone** (decision 11; `c4si --probe` says `@people
+DISK N`) offers the account too, skippably: given one, c4si adds the person as an install does,
+but leaves root's password as it was (the disk's owner may log in by it). A disk with people
+already gets none added, and a warning.
+`make test-c4pc-install` types an account into each: the text installer's (step 5: pat, logging
+in by herself) and the graphical one's (step 7: kim).
+
+**The live system's person** (NR7). The CD's live entries (the desktop's and the text consoles') and
+the web page's C4IX pass init `--live`. At each such boot init makes the system's person where /etc
+has none yet: `live`, uid 1000, its password locked, its home `/var/live` (0700, RAM: persist
+keeps it on the page), `permit nopass live` first in `/etc/doas.conf` (root's by doas with no
+password, as on every live CD), and `autologin live` in `/etc/c4ix.conf` unless it names another.
+So the live desktop and the text consoles are live's, asked nothing; the installers run c4si
+through doas without asking. The images and the packages have no `live`, and c4si does not copy
+the running system's people, so an installed disk never has one. Without the MMU the boot is
+root's as before (init says why). Not live: the CD's install entries (root's `setup` and
+`desktop --install`, as before) and the hypervisor's (Machines is root's until NR8).
+

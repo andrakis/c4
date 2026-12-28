@@ -580,6 +580,7 @@ static int owner(char *path) {
 static int mine(char *path) {
     return pat_is("/home/", 6, path) || pat_is("/root/", 6, path) || !ustrcmp(path, "/etc/rc") ||
         !ustrcmp(path, "/etc/hostname") || !ustrcmp(path, "/etc/passwd") || !ustrcmp(path, "/etc/shadow") || !ustrcmp(path, "/etc/pkg.conf") ||
+        !ustrcmp(path, "/etc/group") || !ustrcmp(path, "/etc/doas.conf") || !ustrcmp(path, "/etc/c4ix.conf") ||
         pat_is("/etc/dropbear/", 14, path);
 }
 static int left_out(char *path) {
@@ -604,6 +605,12 @@ static int a_menu = 0 - 1;              // menu=, -m: 0 short, 1 all; -1 not sai
 static int a_net = 0 - 1;               // net=, -n: 0 NAT, 1 bridged; -1 not said (as the control runs)
 static char a_disk[8], a_model[64], a_screen[16], a_hostname[64], a_default[32];
 static char a_comps[1024], a_svcs[256], a_vers[512];
+// the person (plan-nonroot.md NR6): user=, fullname=, pwhash= (a crypt
+// hash, $5$ or $6$: the password itself is never in the answers),
+// autologin=yes|no, admin=password|nopass. No user=: the disk is root's
+// alone, as before
+static char a_user[33], a_full[64], a_hash[160];
+static int a_autologin, a_nopass;
 static char ansbuf[4096];
 // VALUE of line KEY=VALUE at P (to its end) into OUT, MAX bytes
 static void val(char *p, char *out, int max) {
@@ -619,6 +626,7 @@ static int read_answers(char *path) {
     if ((n = uslurp(path, ansbuf, 4095)) < 0) return fail("the answers file cannot be read");
     ansbuf[n] = 0;
     a_screen[0] = 0; a_hostname[0] = 0; a_default[0] = 0; a_comps[0] = 0; a_svcs[0] = 0; a_vers[0] = 0; a_model[0] = 0;
+    a_user[0] = 0; a_full[0] = 0; a_hash[0] = 0; a_autologin = 0; a_nopass = 0;
     ustrcpy(a_disk, "hd0");
     p = ansbuf;
     while (*p) {
@@ -654,6 +662,11 @@ static int read_answers(char *path) {
             else if (!ustrncmp(p, "screen=", 7)) val(p + 7, a_screen, 16);
             else if (!ustrncmp(p, "timeout=", 8)) a_timeout = uatoi(p + 8);
             else if (!ustrncmp(p, "hostname=", 9)) val(p + 9, a_hostname, 64);
+            else if (!ustrncmp(p, "user=", 5)) val(p + 5, a_user, 33);
+            else if (!ustrncmp(p, "fullname=", 9)) val(p + 9, a_full, 64);
+            else if (!ustrncmp(p, "pwhash=", 7)) val(p + 7, a_hash, 160);
+            else if (!ustrncmp(p, "autologin=", 10)) { val(p + 10, v, 32); a_autologin = !ustrcmp(v, "yes"); }
+            else if (!ustrncmp(p, "admin=", 6)) { val(p + 6, v, 32); a_nopass = !ustrcmp(v, "nopass"); }
             else if (!ustrncmp(p, "eject=", 6)) a_eject = uatoi(p + 6);
             else if (!ustrncmp(p, "remove=", 7)) val(p + 7, a_remove, 1024);
             else if (!ustrncmp(p, "source=", 7)) {
@@ -1845,6 +1858,155 @@ static int write_file(char *path, char *s, int n) {
     if (n && write(fd, s, n) != n) { uclose(fd); return 0 - 1; }
     return uclose(fd);
 }
+
+// ---- the person's account (plan-nonroot.md NR6) ----
+// The system's own users come over (root, the servers', nobody: uids below
+// 1000 and from 65534), the running system's people do not (the live CD's
+// live), and the person is added: uid 1000, a group of their own, in wheel
+// and users; root's password locked (decision 1: the person acts as root by
+// doas); /etc/doas.conf the person's way to root, by their password with
+// persist or with none; /etc/c4ix.conf the console's login, and the
+// automatic one where asked; their home, theirs and 0700.
+static char acct_buf[16384], acct_out[16384], acct_keep[2048];
+static int line_uid(char *l, int field) {
+    int k;
+    k = 0;
+    while (*l && *l != 10 && k < field) { if (*l == ':') ++k; ++l; }
+    if (k < field || *l < '0' || *l > '9') return 0 - 1;
+    return uatoi(l);
+}
+static int kept_name(char *l) {
+    // is L's first field among acct_keep's " NAME " list
+    char nm[40];
+    int k;
+    k = 0;
+    while (l[k] && l[k] != ':' && l[k] != 10 && k < 38) { nm[k + 1] = l[k]; ++k; }
+    nm[0] = ' '; nm[k + 1] = ' '; nm[k + 2] = 0;
+    return has_word(acct_keep, nm + 1, k) != 0;
+}
+// FILE's system lines, then ADD: BYID 1, a uid below 1000 or from 65534 in
+// field 2 (passwd); -1, a name acct_keep has (shadow)
+static int acct_rewrite(char *file, int bygid, char *add) {
+    char *p, *q, *o;
+    int n, id, sys;
+    if ((n = uslurp(file, acct_buf, 16383)) < 0) n = 0;
+    acct_buf[n] = 0;
+    o = acct_out;
+    p = acct_buf;
+    while (*p) {
+        q = p; while (*q && *q != 10) ++q;
+        id = line_uid(p, 2);
+        sys = bygid >= 0 ? (id >= 0 && (id < 1000 || id >= 65534)) : kept_name(p);
+        if (sys && o - acct_out + (q - p) + 2 < 16000) { memcpy(o, p, q - p); o = o + (q - p); *o++ = 10; }
+        p = *q ? q + 1 : q;
+    }
+    o = ustpcpy(o, add);
+    return write_file(file, acct_out, o - acct_out);
+}
+static void acct_names() {
+    // acct_keep: " root www ... nobody " -- the system users kept
+    char *p, *q;
+    int n, id, k;
+    acct_keep[0] = ' '; acct_keep[1] = 0;
+    if ((n = uslurp("/mnt/install/etc/passwd", acct_buf, 16383)) < 0) n = 0;
+    acct_buf[n] = 0;
+    p = acct_buf;
+    while (*p) {
+        q = p; while (*q && *q != 10) ++q;
+        id = line_uid(p, 2);
+        if (id >= 0 && (id < 1000 || id >= 65534)) {
+            k = ustrlen(acct_keep);
+            while (*p != ':' && p < q && k < 2040) acct_keep[k++] = *p++;
+            acct_keep[k++] = ' '; acct_keep[k] = 0;
+        }
+        p = *q ? q + 1 : q;
+    }
+}
+// the group lines, the person added to wheel's and users' members (the
+// running system's people taken out of every list)
+static int acct_groups(char *user) {
+    char *p, *q, *o, *m, nm[40];
+    int n, id, k, any;
+    if ((n = uslurp("/mnt/install/etc/group", acct_buf, 16383)) < 0) n = 0;
+    acct_buf[n] = 0;
+    o = acct_out;
+    p = acct_buf;
+    while (*p) {
+        q = p; while (*q && *q != 10) ++q;
+        id = line_uid(p, 2);
+        if (id >= 0 && (id < 1000 || id >= 65534) && o - acct_out + (q - p) + 80 < 16000) {
+            // NAME:x:GID: then the members, each kept if a system user's
+            m = p; k = 0;
+            while (m < q && k < 3) { if (*m == ':') ++k; ++m; }
+            memcpy(o, p, m - p); o = o + (m - p);
+            any = 0;
+            while (m < q) {
+                k = 0;
+                while (m < q && *m != ',' && k < 38) nm[k++] = *m++;
+                nm[k] = 0;
+                if (m < q) ++m;
+                if (k && has_word(acct_keep, nm, k)) { if (any) *o++ = ','; o = ustpcpy(o, nm); any = 1; }
+            }
+            if (ustarts(p, "wheel:") || ustarts(p, "users:")) { if (any) *o++ = ','; o = ustpcpy(o, user); }
+            *o++ = 10;
+        }
+        p = *q ? q + 1 : q;
+    }
+    o = ustpcpy(o, user); o = ustpcpy(o, ":x:1000:\n");
+    return write_file("/mnt/install/etc/group", acct_out, o - acct_out);
+}
+static int write_account() {
+    char line[400], *o;
+    int k, bad;
+    if (!a_user[0]) return 0;
+    bad = 0;
+    k = 0;
+    while (a_user[k]) { if (!((a_user[k] >= 'a' && a_user[k] <= 'z') || (a_user[k] >= '0' && a_user[k] <= '9') || a_user[k] == '_' || a_user[k] == '-')) bad = 1; ++k; }
+    if (bad || a_user[0] == '-' || !ustrcmp(a_user, "root")) return fail("user= is a name of a-z, 0-9, _ and -, not root's");
+    if (a_hash[0] != '$' || (a_hash[1] != '5' && a_hash[1] != '6') || a_hash[2] != '$') return fail("pwhash= is a crypt hash ($5$... or $6$...)");
+    k = 0;
+    while (a_full[k]) { if (a_full[k] == ':') a_full[k] = ' '; ++k; }
+    step("account", "your account, and root's password locked");
+    acct_names();
+    if (has_word(acct_keep, a_user, ustrlen(a_user))) return fail("user= is one of the system's own users");
+    o = line; o = ustpcpy(o, a_user); o = ustpcpy(o, ":x:1000:1000:"); o = ustpcpy(o, a_full); o = ustpcpy(o, ":/home/");
+    o = ustpcpy(o, a_user); o = ustpcpy(o, ":/bin/sh\n"); *o = 0;
+    if (acct_rewrite("/mnt/install/etc/passwd", 1, line) < 0) return fail("/etc/passwd could not be written");
+    // shadow: the kept users' lines, root's locked, the person's hash
+    o = line; o = ustpcpy(o, a_user); o = ustpcpy(o, ":"); o = ustpcpy(o, a_hash); o = ustpcpy(o, ":::::::\n"); *o = 0;
+    if (acct_rewrite("/mnt/install/etc/shadow", 0 - 1, line) < 0) return fail("/etc/shadow could not be written");
+    // root's password locked on an install; on an upgrade (decision 11) it
+    // stays as it was: the disk's owner may log in as root by it
+    if (!upgrade && (k = uslurp("/mnt/install/etc/shadow", acct_buf, 16383)) > 0) {
+        acct_buf[k] = 0;
+        if (ustarts(acct_buf, "root:")) {
+            o = acct_out; o = ustpcpy(o, "root:*:::::::\n");
+            k = 0; while (acct_buf[k] && acct_buf[k] != 10) ++k;
+            if (acct_buf[k]) o = ustpcpy(o, acct_buf + k + 1);
+            write_file("/mnt/install/etc/shadow", acct_out, o - acct_out);
+        }
+    }
+    uchmod("/mnt/install/etc/shadow", 384);
+    if (acct_groups(a_user) < 0) return fail("/etc/group could not be written");
+    o = line; o = ustpcpy(o, "# /etc/doas.conf (man doas.conf): the wheel group may act as anyone, by\n");
+    o = ustpcpy(o, a_nopass ? "# no password (the installer's choice).\npermit nopass :wheel\n"
+                            : "# their own password, asked again after 5 minutes (persist).\npermit persist :wheel\n");
+    *o = 0;
+    if (write_file("/mnt/install/etc/doas.conf", line, o - line) < 0) return fail("/etc/doas.conf could not be written");
+    uchmod("/mnt/install/etc/doas.conf", 384);
+    o = line; o = ustpcpy(o, "login on\n");
+    if (a_autologin) { o = ustpcpy(o, "autologin "); o = ustpcpy(o, a_user); o = ustpcpy(o, "\n"); }
+    *o = 0;
+    if (write_file("/mnt/install/etc/c4ix.conf", line, o - line) < 0) return fail("/etc/c4ix.conf could not be written");
+    uchmod("/mnt/install/etc/c4ix.conf", 420);
+    umkdir("/mnt/install/home");
+    o = line; o = ustpcpy(o, "/mnt/install/home/"); o = ustpcpy(o, a_user); *o = 0;
+    umkdir2(line, 448 | UMODE_GIVEN);
+    uchown(line, 1000, 1000, 0);
+    uchmod(line, 448);
+    if (progress) uprintf("@account %s%s\n", a_user, a_autologin ? " autologin" : "");
+    return 0;
+}
 // a service's boot script line, and whether it is the line's of service S
 static char *svc_line(char *s) {
     if (!ustrcmp(s, "sshd")) return "dropbear -p 22";
@@ -2266,6 +2428,15 @@ static int put_system1(char *disk, int d, int p1, char *dev1, int guest) {
     if (answered && !upgrade && write_rc() < 0) warn("/etc/rc could not be written");
     if (write_apps() < 0) warn("/etc/desktop.apps could not be written");
     if (a_hostname[0]) { k = ustrlen(a_hostname); a_hostname[k] = 10; write_file("/mnt/install/etc/hostname", a_hostname, k + 1); a_hostname[k] = 0; }
+    // decision 11: an upgrade adds the person only to a disk with nobody but
+    // root and the system's users
+    if (answered && upgrade && a_user[0]) {
+        int pn, pk;
+        pk = 0;
+        if ((pn = uslurp("/mnt/install/etc/passwd", acct_buf, 16383)) > 0) { acct_buf[pn] = 0; pk = count_people(acct_buf); }
+        if (pk > 0) warn("the disk has its people already: user= is not added on an upgrade");
+        else if (write_account() < 0) return 1;
+    } else if (answered && !upgrade && write_account() < 0) return 1;
     if (write_conf(disk) < 0) warn("/etc/install.conf could not be written");
     pub_pkgconf(guest, boot_disc());
     if (bypkg) src_pkgconf();
@@ -2525,6 +2696,20 @@ static int up_main(char *disk, int d, int yes, int guest, int hvdef) {
 }
 
 // a disk's /etc/install.conf, which probe read into text: a line each
+// the people in passwd text P: lines whose uid is 1000 to 65533
+static int count_people(char *p) {
+    int n, k, id;
+    char *q;
+    n = 0;
+    while (*p) {
+        q = p; k = 0;
+        while (*q && *q != 10 && k < 2) { if (*q == ':') ++k; ++q; }
+        if (k == 2 && *q >= '0' && *q <= '9') { id = uatoi(q); if (id >= 1000 && id < 65534) ++n; }
+        while (*p && *p != 10) ++p;
+        if (*p) ++p;
+    }
+    return n;
+}
 static void had_lines(char *nm) {
     char *p, *q;
     int c;
@@ -2540,7 +2725,7 @@ static void had_lines(char *nm) {
 // --probe: the disks, the system, the components and versions (above)
 static int probe() {
     char nm[8], model[64], sys[16], fl[64], t[16];
-    int k, n, ro, sectors, parts, t1, d, st, size, hadn;
+    int k, n, ro, sectors, parts, t1, d, st, size, hadn, people;
     n = ndisks();
     uprintf("@word %d\n@lm %d\n@hv %d\n@bridged %d\n@guest %d\n@cd %d\n", word, (__c4_info() & C4I_LM) != 0,
         (__c4_info() & C4I_HV) != 0, ctl_bridged(), (__c4_info() & C4I_HVG) != 0, boot_disc());
@@ -2555,6 +2740,7 @@ static int probe() {
             ustrcat(fl, ",parts="); ustrcat(fl, uitoa(parts, t));
             ustrcpy(sys, parts ? "other" : "none");
             hadn = 0;
+            people = 0 - 1;
             if (t1 == 0x83 && !disk_busy(nm)) {
                 umkdir("/mnt"); umkdir("/mnt/probe");
                 if (ksys(SYS_MOUNT, 8 + d * 4, (int)"/mnt/probe", 1) >= 0) {
@@ -2565,12 +2751,15 @@ static int probe() {
                             if (menu_is64(buf)) ustrcpy(sys, "c4ix64");
                         }
                         if ((k = uslurp("/mnt/probe/etc/install.conf", text, 16383)) > 0) { text[k] = 0; hadn = k; }
+                        // its people (decision 11: an upgrade offers the account to a disk with none)
+                        if ((k = uslurp("/mnt/probe/etc/passwd", buf, BUFSZ - 1)) > 0) { buf[k] = 0; people = count_people(buf); }
                     }
                     ksys(SYS_UMOUNT, (int)"/mnt/probe", 0, 0);
                 }
             }
             uprintf("@disk %s %d %s %s %s\n", nm, sectors, fl, sys, model);
             if (hadn) had_lines(nm);
+            if (people >= 0) uprintf("@people %s %d\n", nm, people);
         }
         ++d;
     }

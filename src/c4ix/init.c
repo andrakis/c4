@@ -284,6 +284,75 @@ static int login_on() {
     }
     return 0;
 }
+// ---- a live system's person (plan-nonroot.md NR7) ----
+// --live (the CD's live entries, the page): the system's person is `live`,
+// uid 1000, made here at each boot where /etc has none yet -- the images and
+// the packages have no live of their own, so an installed disk never gets
+// one -- with no password (locked), its home /var/live (RAM, which persist
+// keeps on the page), root's by doas with no password asked (as every live
+// CD's user is), and `autologin live` (NR2, NR3) unless /etc/c4ix.conf names
+// another. It changes nothing that is there.
+static char live_buf[16384];
+static int live_read(char *path) {
+    int fd, n;
+    if ((fd = sys_open(path, C4IX_O_RDONLY)) < 0) return 0;
+    n = sys_read(fd, live_buf, 16383);
+    sys_close(fd);
+    if (n < 0) n = 0;
+    live_buf[n] = 0;
+    return n;
+}
+// a line of LIVE_BUF (N bytes) starts with P
+static int live_has(int n, char *p) {
+    int i, bol;
+    i = 0; bol = 1;
+    while (i < n) {
+        if (bol && init_starts(live_buf + i, p)) return 1;
+        bol = live_buf[i] == 10;
+        ++i;
+    }
+    return 0;
+}
+static void live_put(int fd, char *s) {
+    int k;
+    k = 0; while (s[k]) ++k;
+    sys_write(fd, s, k);
+}
+static void live_add(char *path, char *line, int mode) {
+    int fd, k;
+    if ((fd = sys_open2(path, C4IX_O_WRONLY + C4IX_O_CREAT + C4IX_O_APPEND, mode)) < 0) { kprintf("init: --live: cannot write %s\n", path); return; }
+    k = 0; while (line[k]) ++k;
+    sys_write(fd, line, k);
+    sys_close(fd);
+}
+static void live_setup() {
+    struct vnode *vn;
+    int n, fd;
+    n = live_read("/etc/passwd");
+    if (!live_has(n, "live:")) {
+        // uid 1000 is the live system's own: none of another there already
+        if (live_has(n, "x:1000:")) { kprintf("init: --live: uid 1000 is another's here: no live user\n"); return; }
+        live_add("/etc/passwd", "live:x:1000:1000:the live system:/var/live:/bin/sh\n", 420);
+        live_add("/etc/shadow", "live:*:::::::\n", 384);
+        live_add("/etc/group", "live:x:1000:\n", 420);
+    }
+    vfs_mkdir("/var");
+    if ((vn = vfs_lookup("/var/live")) || (vn = vfs_mkdir("/var/live"))) {
+        if (!vn->uid) { vn->uid = 1000; vn->gid = 1000; vn->mode = 448 | 4096; }
+    }
+    // root's by doas, no password: the first rule, before the shipped one
+    n = live_read("/etc/doas.conf");
+    if (!live_has(n, "permit nopass live")) {
+        if ((fd = sys_open2("/etc/doas.conf", C4IX_O_WRONLY + C4IX_O_CREAT + C4IX_O_TRUNC, 384)) >= 0) {
+            live_put(fd, "# the live system's person (init --live, plan-nonroot NR7)\npermit nopass live\n");
+            if (n) sys_write(fd, live_buf, n);
+            sys_close(fd);
+        }
+    }
+    n = live_read("/etc/c4ix.conf");
+    if (!live_has(n, "autologin ")) live_add("/etc/c4ix.conf", "autologin live\n", 420);
+}
+
 // the `autologin NAME` line's NAME (a user's name as adduser takes it: a-z,
 // 0-9, _ and -, at most 32), or 0: none, `autologin off`, or not a name
 static char auto_name[40];   // 33 used; a multiple of 8 so c4lc and c4fc lay out bss alike
@@ -432,12 +501,13 @@ int init_main(int argc, int argv) {
     char *vav[4];
     char *cmds[4];
     char *home, *root, *au, *dau;
-    int gdesk;
+    int gdesk, live;
     int i, desktop, notop, devtree, single, nv, shargc, ncmd, k, vrc, hd, dm;
 
     av = (char **)argv;
     i = 1;
     desktop = 0;
+    live = 0;
     notop = 0;
     single = 0;
     devtree = 0;
@@ -483,6 +553,8 @@ int init_main(int argc, int argv) {
             // no /etc/rc, so none of the servers it starts, no sntp -- for
             // a system whose boot script or a server stops it coming up
             else if (i < argc && init_is(av[i], "--single")) { single = 1; ++i; k = 1; }
+            // --live (NR7): the CD's live entries, the page: the person is `live`
+            else if (i < argc && init_is(av[i], "--live")) { live = 1; ++i; k = 1; }
             else if (i + 1 < argc && init_is(av[i], "--home")) { home = av[i + 1]; i = i + 2; k = 1; }
             else if (i + 1 < argc && init_is(av[i], "--root")) { root = av[i + 1]; i = i + 2; k = 1; }
             // --relocheck: the loader's relocation, made by the host (CX_RELOC),
@@ -606,6 +678,8 @@ int init_main(int argc, int argv) {
         // root's (root's console is `console login off`), and not without
         // the MMU, where no user but root may log in (plan-users decision
         // 7): there the boot is as it would be without the line
+        // NR7: a live system's person, made before /etc/c4ix.conf is read
+        if (live && !single) { live_setup(); conf_n = 0 - 1; }
         au = conf_autologin();
         if (au && au[0] == 'r' && au[1] == 'o' && au[2] == 'o' && au[3] == 't' && !au[4]) {
             kprintf("init: autologin root: not done (root's console is console login off)\n");

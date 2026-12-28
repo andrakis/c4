@@ -1325,6 +1325,110 @@ int shm_unlink(char *name) {
     if (!shm_path(name, buf)) { errno = EINVAL; return -1; }
     return unlink(buf);
 }
+
+// ---- System V shared memory (sys/shm.h, K2) ----
+// A segment is /tmp/.sysvshm.ID, ID its key (an IPC_PRIVATE one a number of
+// its own), mapped MAP_SHARED. IPC_RMID takes the key away at once, as
+// Linux's: the file is unlinked, or, while mapped (C4IX keeps a mapped
+// file's name), renamed out of the way and unlinked by this process's last
+// shmdt of it, where that can be; a segment another process still maps
+// stays in /tmp until it can go.
+#include <sys/shm.h>
+enum { SHM_SLOTS = 32, SHM_GONE = 8 };
+static struct { char *addr; size_t len; int id; int refs; } shm_att[SHM_SLOTS];
+static char shm_gone[SHM_GONE][48];
+static int shm_npriv, shm_ngone;
+static void sysv_path(char *buf, int id) { sprintf(buf, "/tmp/.sysvshm.%d", id); }
+int shmget(key_t key, size_t size, int flag) {
+    char p[48];
+    struct stat st;
+    int fd, ex, id, tries;
+    tries = 0;
+    for (;;) {
+        if (key == IPC_PRIVATE) {
+            id = (getpid() % 100000) * 1000 + (++shm_npriv % 1000) + 1;
+            flag = flag | IPC_CREAT | IPC_EXCL;
+        } else id = key;
+        if (id <= 0) { errno = EINVAL; return -1; }
+        sysv_path(p, id);
+        ex = stat(p, &st) == 0;
+        if (ex && key == IPC_PRIVATE && ++tries < 1000) continue;
+        break;
+    }
+    if (ex && (flag & IPC_CREAT) && (flag & IPC_EXCL)) { errno = EEXIST; return -1; }
+    if (!ex && !(flag & IPC_CREAT)) { errno = ENOENT; return -1; }
+    if (ex) {
+        if ((size_t) st.st_size < size) { errno = EINVAL; return -1; }
+        return id;
+    }
+    if (size == 0) { errno = EINVAL; return -1; }
+    if ((fd = open(p, O_RDWR | O_CREAT | O_EXCL, flag & 0777)) < 0) return -1;
+    if (ftruncate(fd, size) < 0) { close(fd); unlink(p); return -1; }
+    close(fd);
+    return id;
+}
+void *shmat(int id, const void *addr, int flag) {
+    char p[48];
+    struct stat st;
+    int fd, i;
+    char *m, *a;
+    a = (char *) addr;
+    if (a && (flag & SHM_RND)) a = a - ((long) a % SHMLBA);
+    // attached already: the same mapping, counted (C4IX gives a second
+    // map of one file in a process pages of its own)
+    if (!a)
+        for (i = 0; i < SHM_SLOTS; i++)
+            if (shm_att[i].addr && shm_att[i].id == id) { ++shm_att[i].refs; return shm_att[i].addr; }
+    sysv_path(p, id);
+    if ((fd = open(p, (flag & SHM_RDONLY) ? O_RDONLY : O_RDWR)) < 0) { errno = EINVAL; return (void *) -1; }
+    if (fstat(fd, &st) < 0) { close(fd); return (void *) -1; }
+    m = (char *) mmap(a, st.st_size, (flag & SHM_RDONLY) ? PROT_READ : PROT_READ | PROT_WRITE,
+                      MAP_SHARED | (a ? MAP_FIXED : 0), fd, 0);
+    close(fd);
+    if (m == (char *) MAP_FAILED) return (void *) -1;
+    for (i = 0; i < SHM_SLOTS; i++)
+        if (!shm_att[i].addr) { shm_att[i].addr = m; shm_att[i].len = st.st_size; shm_att[i].id = id; shm_att[i].refs = 1; break; }
+    return m;
+}
+int shmdt(const void *addr) {
+    int i;
+    for (i = 0; i < SHM_SLOTS; i++)
+        if (shm_att[i].addr && shm_att[i].addr == (char *) addr) {
+            if (--shm_att[i].refs > 0) return 0;
+            munmap(shm_att[i].addr, shm_att[i].len);
+            shm_att[i].addr = 0;
+            // what IPC_RMID renamed, now perhaps mapped no more
+            for (i = 0; i < shm_ngone; i++) if (shm_gone[i][0] && unlink(shm_gone[i]) == 0) shm_gone[i][0] = 0;
+            return 0;
+        }
+    errno = EINVAL;
+    return -1;
+}
+int shmctl(int id, int cmd, struct shmid_ds *buf) {
+    char p[48];
+    struct stat st;
+    int i;
+    sysv_path(p, id);
+    if (stat(p, &st) < 0) { errno = EINVAL; return -1; }
+    if (cmd == IPC_RMID) {
+        if (unlink(p) == 0) return 0;
+        i = shm_ngone < SHM_GONE ? shm_ngone++ : 0;
+        sprintf(shm_gone[i], "/tmp/.sysvshm.%d.rm%d", id, getpid());
+        return rename(p, shm_gone[i]);
+    }
+    if (cmd == IPC_STAT) {
+        memset(buf, 0, sizeof(*buf));
+        buf->shm_perm.__key = id;
+        buf->shm_perm.uid = buf->shm_perm.cuid = st.st_uid;
+        buf->shm_perm.gid = buf->shm_perm.cgid = st.st_gid;
+        buf->shm_perm.mode = st.st_mode & 0777;
+        buf->shm_segsz = st.st_size;
+        return 0;
+    }
+    if (cmd == IPC_SET) return chmod(p, buf->shm_perm.mode & 0777);
+    errno = EINVAL;
+    return -1;
+}
 int madvise(void *addr, size_t len, int advice) { return mman(KM_ADVISE, (long)addr, (long)len, advice, 0, 0, 0) < 0 ? -1 : 0; }
 // ... its error, not errno
 int posix_madvise(void *addr, size_t len, int advice) { return madvise(addr, len, advice) < 0 ? errno : 0; }

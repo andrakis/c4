@@ -29,6 +29,7 @@
 #include <sys/resource.h>
 #include <sys/mman.h>
 #include <netinet/in.h>
+#include <sys/shm.h>
 
 int by_value(int *a, int *b) { return *a - *b; }
 static int assert_with_ndebug(void);
@@ -408,6 +409,33 @@ int main(int argc, char **argv) {
             kept, bad, un, gone);
     }
 
+    {
+        // System V shared memory (K2): a private segment, a keyed one, two
+        // attachments of it, its record, and IPC_RMID while attached
+        int pid1, kid, k2, ex, again, rm, gone, nid, dt, bad;
+        char *a, *b, *c;
+        struct shmid_ds ds;
+        pid1 = shmget(IPC_PRIVATE, 8192, IPC_CREAT | 0600);
+        a = (char *) shmat(pid1, 0, 0);
+        strcpy(a + 5000, "sysv");
+        shmdt(a);
+        a = (char *) shmat(pid1, 0, 0);
+        kid = shmget(54321, 4096, IPC_CREAT | IPC_EXCL | 0600);
+        ex = shmget(54321, 4096, IPC_CREAT | IPC_EXCL | 0600) < 0 && errno == EEXIST;
+        again = shmget(54321, 1000, 0) == kid;
+        b = (char *) shmat(kid, 0, 0);
+        c = (char *) shmat(kid, 0, SHM_RDONLY);
+        strcpy(b + 10, "both");
+        shmctl(kid, IPC_STAT, &ds);
+        rm = shmctl(kid, IPC_RMID, 0);
+        gone = shmget(54321, 4096, 0) < 0 && errno == ENOENT;
+        nid = shmget(54321, 4096, IPC_CREAT | IPC_EXCL | 0600);
+        printf("sysv shm: private '%s', excl %d, again %d, two maps '%s', stat %d %o, rmid %d, gone %d, new %d\n",
+            a + 5000, ex, again, c + 10, (int) ds.shm_segsz, ds.shm_perm.mode, rm, gone, nid == kid);
+        dt = shmdt(b) + shmdt(c) + shmdt(a);
+        bad = shmdt(a) < 0 && errno == EINVAL;
+        printf("sysv shm: detached %d, again %d, removed %d %d\n", dt, bad, shmctl(nid, IPC_RMID, 0), shmctl(pid1, IPC_RMID, 0));
+    }
     // chroot, last: /tmp/jail the root -- a file in it by its new name,
     // /tmp beyond reach, ".." stopping at "/", and getcwd from there
     {

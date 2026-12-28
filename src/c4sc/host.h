@@ -76,6 +76,9 @@ extern int *L_p_58msbf;                 // -mms-bitfields: MS bit-field layout
 extern int *L_p_58uchar;                // -funsigned-char: plain char unsigned
 extern int *L_p_58shortenums;           // -fshort-enums: an enum as small as its values
 extern int *L_p_58lp64;                 // -mlp64: LP64 data model (plan-lp64 L2a)
+extern int *L_c4r_58lp64;
+extern int *L_gen_58lp64;
+extern int *L_tree_58lp64;
 extern int *L_parse_58lean;             // the first pass may leave helpers out
 int *L_parse_58program (int *a0);
 extern int *L_c4r_58v3;

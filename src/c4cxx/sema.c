@@ -21,6 +21,7 @@ struct Sym {
 	// S_VAR: a function's own variable or parameter (not static) whose
 	// address is not taken, which gcc keeps in a register (-fargs-rtl)
 	int reg;
+	struct TmplInfo *ti;	// S_TMPL (X2): the template
 };
 enum { S_VAR, S_FUNC, S_TYPEDEF, S_ENUMC,
 	// C++: a class's members, in its scope
@@ -56,6 +57,20 @@ struct Method {
 	// M5
 	int is_virtual, pure;
 	struct Slot *slot;	// its vtable slot, when virtual
+	int is_const;		// X2: f () const, an overload of its own
+};
+
+// X2: a polymorphic base's subobject at OFF in a class, not on its primary
+// chain, so with a vtable pointer of its own (THD's Query_arena): B's vtable
+// type, made for the class (C__vtbl_N), the members from the class to it
+typedef struct Site Site;
+struct Site {
+	Site *next;
+	struct Class *b;
+	int off;
+	Field *path[16];
+	int npath;
+	Token *vtbl;
 };
 
 // a vtable slot (plan section 3.2): a field of struct X__vt, typed as the
@@ -67,6 +82,7 @@ struct Slot {
 	Method *m;		// the class's final overrider
 	Ty *fty;		// the introducer's type
 	int index, is_dtor;
+	int is_ddel;		// X2: the deleting destructor's (_ddel)
 };
 
 struct Class {
@@ -78,18 +94,68 @@ struct Class {
 	int needs_ctor, needs_dtor;
 	int anon;		// anonymous members named so far (_u0, _u1, ...)
 	// M5
-	Class *base;		// its one base class, the member _b
+	Class *base;		// the base whose member _b is first (offset 0), or 0
+	// X2: every base in order, and its member in C (_b, _bN), 0 for an
+	// empty base, which takes no room; the polymorphic base whose vtable
+	// pointer is the class's; no data and no vtable
+	Class *bases[8];
+	Field *bfield[8];
+	int nbases;
+	Class *primary;
+	int empty;
+	struct Method *icopy;	// its implicit copy constructor, made in this unit
+	struct Site *sites;	// X2: its other vtable pointers' places (secondary
+				// polymorphic bases), and their vtables
 	int poly;		// has a vtable (its _vp is its own, or in _b)
 	Class *root;		// the polymorphic class whose first member is _vp
 	Slot *slots;		// the vtable's, the base's first
 	Ty *vt;			// struct X__vt
 	Method *key;		// the key function, whose unit defines X__vtbl; or 0
+	Slot *ddel;		// X2: its deleting destructor's slot, or 0
+	// X2: an instantiation of a class template: its template, its arguments,
+	// and the template's name (which a constructor's init list may use)
+	struct TmplInfo *ti;
+	struct Inst *inst;
+	Token *tname;
+};
+
+// ---- C++: templates (X2, plan section 8) ----
+//
+// A template is kept as its tokens (parse.c). Each instantiation copies them,
+// the template's name made the instance's (X_I<args>_E), a type parameter a
+// typedef of its argument written in the C (X_I<args>_E__T), a value
+// parameter its number, and parses and types the copy at file scope, printed
+// before the declaration that needed it.
+
+typedef struct Inst Inst;
+struct Inst {
+	Inst *next;
+	char *key;		// the arguments, mangled
+	Token *cname;		// its name in C
+	Ty *rec;		// a class's
+	Sym *fn;		// a function's
+	int nargs;
+	Ty *args[16];		// a type argument, or 0 for a value
+	long long vals[16];
+};
+
+typedef struct TmplInfo TmplInfo;
+struct TmplInfo {
+	Template *tm;		// the template (its definition, once there is one)
+	int is_func;
+	Template *specs[64];	// explicit specializations
+	int nspecs;
+	Template *members[256];	// members defined outside the class, X<T>::f
+	int nmembers;
+	Inst *insts;
+	Node *pattern;		// a function template's declaration, its
+				// parameters as types (for deduction)
 };
 
 // an object to destroy when its scope ends: a local, or a member (in a
 // destructor)
 typedef struct Obj Obj;
-struct Obj { Obj *next; Class *cls; Token *var; Field *member; };
+struct Obj { Obj *next; Class *cls; Token *var; Field *member; int self; int index; };	// self: an empty base, at this; index: element INDEX-1 of an array (X2)
 
 // a scope that destructors run at the end of
 typedef struct CScope CScope;
@@ -97,6 +163,7 @@ struct CScope { CScope *up; int kind; Obj *objs; };
 enum { CS_BLOCK, CS_LOOP, CS_SWITCH, CS_FUNC };
 
 static CScope *cs;
+static Class *enum_owner;	// X2: the class whose body's enums are being typed
 static Class *cur_class;	// in a member function of
 static Method *cur_method;
 static Ty *cur_ret;		// the function's return type
@@ -202,8 +269,13 @@ static Class *class_of (Ty *t)
 // is D the class B, or derived from it?
 static int derives (Class *d, Class *b)
 {
-	for (; d; d = d->base)
-		if (d == b)
+	int i;
+	if (!d)
+		return 0;
+	if (d == b)
+		return 1;
+	for (i = 0; i < d->nbases; i++)
+		if (derives (d->bases[i], b))
 			return 1;
 	return 0;
 }
@@ -252,6 +324,9 @@ static void pragma (Token *t)
 static void expr (Node *n);
 static void member (Node *n);
 static void stmt (Node *n);
+static Ty *instantiate_class (Sym *y, TArg *targs, Token *at);
+static Sym *instantiate_function (Sym *y, TArg *targs, Node *args, Token *at);
+static void pmf_call (Node *n);
 static Ty *spec_type (Spec *sp);
 static Ty *decl_type (Spec *sp, Type *t);
 static void initializer (Init *in, Ty *ty);
@@ -511,13 +586,148 @@ static Class *ptr_class (Ty *t)
 	return t && is_ptr (t) ? class_of (t->base) : 0;
 }
 
+static Token *hidden_local (Class *k, int ptr, Token *at);
+static int simple (Node *n);
+static Node *clone (Node *n);
+static Node *num_node (Token *at, long long v);
+static Node *copy_node (Node *n);
+
+// X2: the members from class D down to its base B (D's base member, then
+// that base's, ...) in PATH, *N of them, with 0 for a step through an empty
+// base (which has none); 1 if B is a base of D
+static int base_path (Class *d, Class *b, Field **path, int *n)
+{
+	int i;
+	if (d == b)
+		return 1;
+	for (i = 0; i < d->nbases; i++) {
+		int k = *n;
+		if (k >= 16)
+			return 0;
+		path[(*n)++] = d->bfield[i];
+		if (base_path (d->bases[i], b, path, n))
+			return 1;
+		*n = k;
+	}
+	return 0;
+}
+
+// the offset of D's base B in it
+static int base_offset (Class *d, Class *b)
+{
+	Field *path[16];
+	int n = 0, i, off = 0;
+	if (!base_path (d, b, path, &n))
+		return 0;
+	for (i = 0; i < n && path[i]; i++)
+		off += path[i]->offset;
+	return off;
+}
+
+// can the pointer N not be 0? (this, &x)
+static int never_null (Node *n)
+{
+	return (n->kind == ND_IDENT && equal (n->tok, "this")) || (n->kind == ND_PREFIX && equal (n->op, "&"));
+}
+
+// N (a pointer to D) evaluated once: N itself if it may be read twice, else
+// the hidden local *TMP, given N in *ASG (tmp = N)
+static Node *once (Node *n, Class *d, Token **tmp, Node **asg)
+{
+	Node *v;
+	*tmp = 0;
+	*asg = 0;
+	if (never_null (n) || simple (n))
+		return n;
+	*tmp = hidden_local (d, 1, n->tok);
+	v = mk_ident (n->tok, xstrndup ((*tmp)->loc, (*tmp)->len));
+	expr (v);
+	*asg = mk (ND_ASSIGN, n->tok);
+	(*asg)->op = make_ident (n->tok, "=");
+	(*asg)->lhs = v;
+	(*asg)->rhs = n;
+	(*asg)->ty = v->ty;
+	v = mk_ident (n->tok, xstrndup ((*tmp)->loc, (*tmp)->len));
+	expr (v);
+	return v;
+}
+
+// X ? E : 0, of type TO (X: P, or TMP = P)
+static Node *unless_null (Node *x, Node *e, Ty *to)
+{
+	Node *c = mk (ND_COND, e->tok);
+	c->cond = x;
+	c->then = e;
+	c->els = num_node (e->tok, 0);
+	c->ty = to;
+	return c;
+}
+
+// N, a pointer to class D, as the pointer TO to its base B, which is not at
+// offset 0 (X2): &N->_b1._b..., and 0 for 0 unless N cannot be 0
+static void to_base (Node *n, Class *d, Class *b, Ty *to)
+{
+	Field *path[16];
+	int np = 0, i;
+	Node *orig = copy_node (n), *p, *m, *asg, *next = n->next;
+	Token *tmp;
+	base_path (d, b, path, &np);
+	p = once (orig, d, &tmp, &asg);
+	m = clone (p);
+	for (i = 0; i < np && path[i]; i++) {
+		Node *mem = mk (ND_MEMBER, n->tok);
+		mem->lhs = m;
+		mem->op = make_ident (n->tok, i ? "." : "->");
+		mem->name = path[i]->name;
+		member (mem);
+		m = mem;
+	}
+	take_address (m);
+	tcast (m, unqualified (to));
+	if (!never_null (orig))
+		m = unless_null (asg ? asg : clone (p), m, unqualified (to));
+	m->next = next;
+	*n = *m;
+}
+
+// N, a pointer to D's base B at an offset, as the pointer TO to D (X2):
+// (struct D *) ((char *) N - offset), and 0 for 0
+static void from_base (Node *n, Class *d, Class *b, Ty *to)
+{
+	Node *orig = copy_node (n), *p, *m, *asg, *sub, *next = n->next;
+	Token *tmp;
+	p = once (orig, b, &tmp, &asg);
+	m = clone (p);
+	tcast (m, pointer_to (ty_char));
+	sub = mk (ND_BINARY, n->tok);
+	sub->op = make_ident (n->tok, "-");
+	sub->lhs = m;
+	sub->rhs = num_node (n->tok, base_offset (d, b));
+	sub->ty = m->ty;
+	tcast (sub, unqualified (to));
+	m = sub;
+	if (!never_null (orig))
+		m = unless_null (asg ? asg : clone (p), m, unqualified (to));
+	m->next = next;
+	*n = *m;
+}
+
 // C++'s conversion that C lacks (M5): a pointer to a derived class as a
-// pointer to its base, a cast at offset 0 (plan section 3.2)
+// pointer to its base, a cast at offset 0 (plan section 3.2); at another
+// offset, the base's member's address (X2)
 static void conv (Node *n, Ty *to)
 {
-	if (!n->ty || !to || !is_ptr (to) || !strictly_derives (ptr_class (n->ty), class_of (to->base)))
+	Class *d, *b;
+	if (!n->ty || !to || !is_ptr (to))
 		return;
-	tcast (n, unqualified (to));
+	d = ptr_class (n->ty);
+	b = class_of (to->base);
+	if (!strictly_derives (d, b))
+		return;
+	if (base_offset (d, b))
+		to_base (n, d, b, to);
+	else
+		tcast (n, unqualified (to));
 }
 
 // N bound to a reference of type REF: its address, or a const reference's
@@ -531,8 +741,12 @@ static void bind_ref (Node *n, Ty *ref)
 	}
 	if (n->lvalue && !n->bitfield && strictly_derives (class_of (n->ty), class_of (ref->base))) {
 		// a derived object as its base
+		Class *d = class_of (n->ty), *b = class_of (ref->base);
 		take_address (n);
-		tcast (n, pointer_to (ref->base));
+		if (base_offset (d, b))
+			to_base (n, d, b, pointer_to (ref->base));
+		else
+			tcast (n, pointer_to (ref->base));
 		return;
 	}
 	if (!(ref->base->qual & Q_CONST))
@@ -616,9 +830,36 @@ static Node *member_addr (Field *f, Token *at)
 	return n;
 }
 
+// &this->F[I] or &VAR[I] (X2: an array of objects, element by element)
+static Node *element_addr (Field *f, Token *var, int i, Token *at)
+{
+	Node *e = mk (ND_INDEX, at), *base;
+	if (f) {
+		base = mk (ND_MEMBER, at);
+		base->lhs = mk_this (at);
+		base->op = make_ident (at, "->");
+		base->name = f->name;
+	} else
+		base = mk (ND_IDENT, make_ident (at, xstrndup (var->loc, var->len)));
+	e->lhs = base;
+	e->rhs = mk (ND_NUM, make_ident (at, xformat ("%d", i)));
+	expr (e);
+	take_address (e);
+	return e;
+}
+
 static Node *dtor_call (Obj *o, Token *at)
 {
-	return special_call (o->cls->dtor, o->member ? member_addr (o->member, at) : var_addr (o->var, at), 0, at);
+	Node *a;
+	if (o->self) {
+		// an empty base, which has no member: at this
+		a = mk_this (at);
+		tcast (a, pointer_to (o->cls->rec));
+	} else if (o->index)
+		a = element_addr (o->member, o->var, o->index - 1, at);
+	else
+		a = o->member ? member_addr (o->member, at) : var_addr (o->var, at);
+	return special_call (o->cls->dtor, a, 0, at);
 }
 
 // the destructor calls on leaving scopes up to one of KIND (CS_LOOP for
@@ -738,6 +979,7 @@ static void mangle_ty (Buf *b, Ty *t, Token *at)
 	case T_LDOUBLE: buf_char (b, 'e'); return;
 	case T_PTR: buf_char (b, 'P'); mangle_ty (b, t->base, at); return;
 	case T_REF: buf_char (b, 'R'); mangle_ty (b, t->base, at); return;
+	case T_MEMPTR: buf_char (b, 'M'); mangle_ty (b, t->mrec, at); mangle_ty (b, t->base, at); return;
 	case T_ARRAY: buf_fmt (b, "A%d_", t->len < 0 ? 0 : t->len); mangle_ty (b, t->base, at); return;
 	case T_FUNC:
 		buf_char (b, 'F');
@@ -796,10 +1038,42 @@ static int same_params (Ty *a, Ty *b, int skip_a, int skip_b)
 // string literal as char *; R_PROMOTE; R_CONVERT; R_ELLIPSIS. -1: not at all
 enum { R_EXACT, R_QUAL, R_LITERAL, R_PROMOTE, R_CONVERT, R_ELLIPSIS };
 
+// a character constant of one character ('a', '\0'), which C++ types char
+static int one_char (Node *a)
+{
+	char *p;
+	int n = 0;
+	if (a->kind != ND_CHAR)
+		return 0;
+	p = a->tok->loc;
+	if (*p == 'L' || *p == 'u' || *p == 'U')
+		return 0;
+	for (p++; *p && *p != '\''; n++) {
+		if (*p == '\\') {
+			p++;
+			if (*p == 'x') {
+				p++;
+				while (isxdigit ((unsigned char)*p))
+					p++;
+			} else if (*p >= '0' && *p <= '7') {
+				int k = 0;
+				while (k < 3 && *p >= '0' && *p <= '7')
+					p++, k++;
+			} else
+				p++;
+		} else
+			p++;
+	}
+	return n == 1;
+}
+
 static int rank_val (Node *a, Ty *to)
 {
 	Ty *from = unqualified (decay (a->ty));
 	to = unqualified (to);
+	// C++: 'x' is a char (an int to C, as c4cxx types it for the C); X2
+	if (opt_cplusplus && one_char (a))
+		from = ty_char;
 	if (same_type (from, to))
 		return R_EXACT;
 	if (is_ptr (to)) {
@@ -995,6 +1269,136 @@ static Token *cname_tok (Token *at, Token *cname)
 
 // a constructor of class K, chosen for ARGS, called on the object at ADDR;
 // 0 if QUIET and none fits
+// ---- C++: the implicit copy constructor (X2) ----
+
+static Method *copy_ctor (Class *k, Token *at);
+static Ty *fn_ty (Ty *ret, int n, Ty *p0, Ty *p1, Ty *p2, Ty *p3);
+static Node *raw (Token *at, char *text);
+static void append (Node **list, Node *n);
+
+// K's own copy constructor, K (const K &) or K (K &), or 0
+static Method *user_copy (Class *k)
+{
+	Method *m;
+	for (m = k->methods; m; m = m->next)
+		if (m->is_ctor && m->fty && m->fty->nparams == 2 && m->fty->params[1]->kind == T_REF &&
+		    m->fty->params[1]->base->def == k->rec->def)
+			return m;
+	return 0;
+}
+
+// does copying a K need more than its bytes? (a copy constructor of its
+// own, its bases' or members', or a vtable pointer)
+static int copy_nontrivial (Class *k)
+{
+	Field *f;
+	int i;
+	if (!k)
+		return 0;
+	if (user_copy (k) || k->poly)
+		return 1;
+	for (i = 0; i < k->nbases; i++)
+		if (copy_nontrivial (k->bases[i]))
+			return 1;
+	for (f = k->rec->def->fields; f; f = f->next) {
+		Ty *t = f->ty;
+		while (t->kind == T_ARRAY)
+			t = t->base;
+		if (f->name && !f->anon && copy_nontrivial (class_of (t)))
+			return 1;
+	}
+	return 0;
+}
+
+// the implicit copy constructor, once in the unit: static struct K *K__Cc
+// (struct K *this, const struct K *o) { *this = *o; then the bases' and
+// members' own copy constructors over their bytes; the vtable pointer;
+// return this; }
+static Method *implicit_copy (Class *k, Token *at)
+{
+	Method *m;
+	Buf b = {0};
+	Field *f;
+	int i;
+	if (k->icopy)
+		return k->icopy;
+	if (!cur_top)
+		error_at (at, "an implicit copy constructor needed here is not supported");
+	m = xalloc (sizeof *m);
+	m->name = k->name;
+	m->owner = k;
+	m->is_ctor = 1;
+	m->cname = make_ident (at, xformat ("%.*s__Cc", k->name->len, k->name->loc));
+	m->fty = fn_ty (pointer_to (k->rec), 2, pointer_to (k->rec), ref_to (qualified (k->rec, Q_CONST)), 0, 0);
+	k->icopy = m;
+	buf_fmt (&b, "static struct %.*s *%.*s (struct %.*s *this, const struct %.*s *o) { *this = *o;", k->name->len, k->name->loc,
+	         m->cname->len, m->cname->loc, k->name->len, k->name->loc, k->name->len, k->name->loc);
+	for (i = 0; i < k->nbases; i++) {
+		Class *bc = k->bases[i];
+		Method *cc;
+		if (!k->bfield[i] || !copy_nontrivial (bc))
+			continue;
+		cc = copy_ctor (bc, at);
+		buf_fmt (&b, " %.*s (&this->%.*s, (struct %.*s *) &o->%.*s);", cc->cname->len, cc->cname->loc, k->bfield[i]->name->len,
+		         k->bfield[i]->name->loc, bc->name->len, bc->name->loc, k->bfield[i]->name->len, k->bfield[i]->name->loc);
+	}
+	for (f = k->rec->def->fields; f; f = f->next) {
+		Class *fc;
+		Method *cc;
+		if (!f->name || f->anon)
+			continue;
+		if (f->ty->kind == T_ARRAY && copy_nontrivial (class_of (f->ty->base)))
+			error_at (at, "copying '%.*s', whose member '%.*s' is an array of objects with copy constructors, is not supported",
+			          k->name->len, k->name->loc, f->name->len, f->name->loc);
+		fc = class_of (f->ty);
+		if (!fc || !copy_nontrivial (fc))
+			continue;
+		cc = copy_ctor (fc, at);
+		buf_fmt (&b, " %.*s (&this->%.*s, (struct %.*s *) &o->%.*s);", cc->cname->len, cc->cname->loc, f->name->len, f->name->loc,
+		         fc->name->len, fc->name->loc, f->name->len, f->name->loc);
+	}
+	if (k->poly) {
+		// the vtable pointer: the root's member, through the primary bases
+		Buf path = {0};
+		Class *r;
+		buf_add (&path, "", 0);
+		for (r = k; r != r->root; r = r->primary)
+			buf_str (&path, "_b.");
+		buf_fmt (&b, " this->%s_vp = (const struct %.*s__vt *) &%.*s__vtbl;", path.p, k->root->name->len, k->root->name->loc,
+		         k->name->len, k->name->loc);
+		// and the secondary ones (X2)
+		{
+			Site *st;
+			for (st = k->sites; st; st = st->next) {
+				Buf sp = {0};
+				int j;
+				buf_add (&sp, "", 0);
+				for (j = 0; j < st->npath; j++)
+					buf_fmt (&sp, "%.*s.", st->path[j]->name->len, st->path[j]->name->loc);
+				for (r = st->b; r != r->root; r = r->primary)
+					buf_str (&sp, "_b.");
+				buf_fmt (&b, " this->%s_vp = (const struct %.*s__vt *) &%.*s;", sp.p, st->b->root->name->len,
+				         st->b->root->name->loc, st->vtbl->len, st->vtbl->loc);
+			}
+		}
+	}
+	buf_str (&b, " return this; }");
+	// its prototype before what needs it, its definition after (the class
+	// is complete there, though the copy is in one of its own functions)
+	append (&cur_top->pre, raw (at, xformat ("static struct %.*s *%.*s (struct %.*s *, const struct %.*s *);",
+	                                          k->name->len, k->name->loc, m->cname->len, m->cname->loc, k->name->len,
+	                                          k->name->loc, k->name->len, k->name->loc)));
+	append (&cur_top->post, raw (at, b.p));
+	return m;
+}
+
+// K's copy constructor: its own, or the implicit one
+static Method *copy_ctor (Class *k, Token *at)
+{
+	Method *m = user_copy (k);
+	return m ? m : implicit_copy (k, at);
+}
+
 static Node *ctor_call (Class *k, Node *addr, Node *args, Token *at, int quiet)
 {
 	Cand c[64];
@@ -1005,7 +1409,21 @@ static Node *ctor_call (Class *k, Node *addr, Node *args, Token *at, int quiet)
 		expr (a);
 	if (!n)
 		error_at (at, "'%.*s' has no constructor", k->name->len, k->name->loc);
-	i = choose (c, n, args, at, xformat ("%.*s::%.*s", k->name->len, k->name->loc, k->name->len, k->name->loc), quiet);
+	i = choose (c, n, args, at, xformat ("%.*s::%.*s", k->name->len, k->name->loc, k->name->len, k->name->loc), 1);
+	if (i < 0 && args && !args->next && args->lvalue && derives (class_of (args->ty), k) && (!quiet || copy_nontrivial (k))) {
+		// a copy, by the implicit copy constructor (X2): K__Cc (addr, &v)
+		m = implicit_copy (k, at);
+		call = mk (ND_CALL, at);
+		fn = mk (ND_IDENT, cname_tok (at, m->cname));
+		fn->ty = m->fty;
+		addr->next = args;
+		call->lhs = fn;
+		call->args = addr;
+		finish_call (call, m->fty);
+		return mk_stmt (call);
+	}
+	if (i < 0 && !quiet)
+		choose (c, n, args, at, xformat ("%.*s::%.*s", k->name->len, k->name->loc, k->name->len, k->name->loc), 0);
 	if (i < 0)
 		return 0;
 	m = c[i].m;
@@ -1114,6 +1532,37 @@ static Token *hidden_local (Class *k, int ptr, Token *at)
 	return x->name;
 }
 
+// X2: a hidden local of the function of any type T C can name
+static Token *hidden_local_ty (Ty *t, Token *at)
+{
+	Decl *x;
+	Node *d;
+	Spec *sp;
+	char *text = ty_str (t, "");
+	if (!fn_scope)
+		error_at (at, "a temporary outside a function is not supported");
+	if (!text)
+		error_at (at, "a temporary of a type C cannot name");
+	x = xalloc (sizeof *x);
+	sp = xalloc (sizeof *sp);
+	sp->tok = at;
+	sp->words = xalloc (sizeof (Token *));
+	sp->words[0] = make_ident (at, text);
+	sp->nwords = 1;
+	sp->rty = t;
+	x->spec = sp;
+	x->type = &sema_base;
+	x->name = make_ident (at, xformat ("__c4x_t%d", n_temps++));
+	x->tok = at;
+	x->first_of_spec = 1;
+	x->rty = t;
+	add_sym (fn_scope, x->name, S_VAR, t);
+	d = mk (ND_DECL, at);
+	d->decl = x;
+	append (&fn_temps, d);
+	return x->name;
+}
+
 // can N be evaluated twice? (no calls, assignments, ++ or --)
 static int simple (Node *n)
 {
@@ -1147,12 +1596,21 @@ static Node *clone (Node *n)
 // in a hidden local first unless it is simple
 static void virtual_call (Node *n, Method *m, Node *obj)
 {
-	Class *c = ptr_class (obj->ty);
+	Class *c = ptr_class (obj->ty), *x;
 	Slot *s = m->slot;
 	Token *at = n->tok;
 	Node *vp, *fn, *pre = 0;
 	if (!c || !c->poly)
 		error_at (at, "a virtual call on what is not a pointer to a polymorphic class");
+	// X2: a virtual of a base off the primary chain: through that base's
+	// subobject and vtable
+	for (x = c; x && x != m->owner; x = x->primary)
+		;
+	if (!x && derives (c, m->owner)) {
+		conv (obj, pointer_to (m->owner->rec));
+		virtual_call (n, m, obj);
+		return;
+	}
 	if (!simple (obj)) {
 		Token *t = hidden_local (c, 1, at);
 		Node *lhs = mk_ident (at, xstrndup (t->loc, t->len));
@@ -1192,6 +1650,46 @@ static void virtual_call (Node *n, Method *m, Node *obj)
 	}
 }
 
+// X2: Q's implicit copy assignment, called by name (Base::operator= (rhs),
+// obj.operator= (rhs)), of a class without one of its own: *(struct Q *)
+// OBJ = *(struct Q *) &rhs, OBJ a pointer
+static void implicit_assign (Node *n, Class *q, Node *obj)
+{
+	Node *next = n->next, *a = n->args, *lhs, *d;
+	Token *at = n->tok;
+	if (!a || a->next)
+		error_at (at, "'%.*s::operator=' called with other than one argument", q->name->len, q->name->loc);
+	expr (a);
+	if (!a->lvalue || !derives (class_of (a->ty), q))
+		error_at (at, "'%.*s::operator=' of what is not a '%.*s'", q->name->len, q->name->loc, q->name->len, q->name->loc);
+	take_address (a);
+	tcast (a, pointer_to (q->rec));
+	d = mk (ND_PREFIX, at);
+	d->op = make_ident (at, "*");
+	d->lhs = a;
+	d->ty = q->rec;
+	d->lvalue = 1;
+	tcast (obj, pointer_to (q->rec));
+	lhs = mk (ND_PREFIX, at);
+	lhs->op = make_ident (at, "*");
+	lhs->lhs = obj;
+	lhs->ty = q->rec;
+	lhs->lvalue = 1;
+	memset (n, 0, sizeof *n);
+	n->kind = ND_ASSIGN;
+	n->tok = at;
+	n->op = make_ident (at, "=");
+	n->lhs = lhs;
+	n->rhs = d;
+	n->ty = q->rec;
+	n->next = next;
+}
+
+static int is_assign_name (Token *t)
+{
+	return equal (t, "operator=");
+}
+
 // a member function call, obj.f(...), p->f(...), f(...) in a member
 // function, or X::f(...): to Class__f (this, ...), or through the vtable
 // when f is virtual (and not called as X::f). 0 if N is not one.
@@ -1202,6 +1700,31 @@ static int method_call (Node *n)
 	Sym *y = 0;
 	Cand cs[64];
 	int nc, i;
+	if (f->kind == ND_IDENT && f->qual && !equal (f->qual, "::") && is_assign_name (f->tok)) {
+		Class *q = class_named (f->qual);
+		if (!find_in (q->scope, f->tok)) {
+			if (!cur_class || !derives (cur_class, q))
+				error_at (f->tok, "'%.*s::operator=' called outside its class", q->name->len, q->name->loc);
+			implicit_assign (n, q, mk_this (f->tok));
+			return 1;
+		}
+	}
+	if (f->kind == ND_MEMBER && is_assign_name (f->name)) {
+		Class *q;
+		Node *o;
+		expr (f->lhs);
+		o = f->lhs;
+		q = equal (f->op, "->") ? ptr_class (o->ty) : class_of (o->ty);
+		if (q && !find_in (q->scope, f->name)) {
+			if (!equal (f->op, "->")) {
+				if (!o->lvalue)
+					error_at (o->tok, "operator= called on a class rvalue");
+				take_address (o);
+			}
+			implicit_assign (n, q, o);
+			return 1;
+		}
+	}
 	if (f->kind == ND_MEMBER) {
 		Ty *o;
 		Class *c;
@@ -1239,6 +1762,36 @@ static int method_call (Node *n)
 	for (a = n->args; a; a = a->next)
 		expr (a);
 	nc = method_set (m->owner, m->name, 0, cs, 64);
+	{
+		// X2: a const object takes only the const overloads; any other
+		// takes its own over a const one of the same parameters
+		int kconst, j, k;
+		if (f->kind == ND_MEMBER) {
+			// the object's pointer (obj.f's taken by now)
+			Ty *o = decay (f->lhs->ty);
+			if (is_ptr (o))
+				o = o->base;
+			kconst = (o->qual & Q_CONST) != 0;
+			if (f->lhs->kind == ND_IDENT && equal (f->lhs->tok, "this") && cur_method && cur_method->is_const)
+				kconst = 1;
+		} else
+			kconst = cur_method && cur_method->is_const;
+		for (j = k = 0; j < nc; j++) {
+			int drop = 0, q;
+			if (cs[j].m && cs[j].m->is_static)
+				;
+			else if (kconst && cs[j].m && !cs[j].m->is_const)
+				drop = 1;
+			else if (!kconst && cs[j].m && cs[j].m->is_const)
+				for (q = 0; q < nc; q++)
+					if (q != j && cs[q].m && !cs[q].m->is_const && same_params (cs[q].f, cs[j].f, cs[q].skip, cs[j].skip))
+						drop = 1;
+			if (!drop)
+				cs[k++] = cs[j];
+		}
+		if (k)
+			nc = k;
+	}
 	i = nc == 1 ? 0 : choose (cs, nc, n->args, f->kind == ND_MEMBER ? f->name : f->tok,
 	                          xformat ("%.*s::%s", m->owner->name->len, m->owner->name->loc, c_name (m->name)), 0);
 	m = cs[i].m;
@@ -1378,8 +1931,53 @@ static void call (Node *n)
 {
 	Node *a;
 	Ty *f;
+	if (opt_cplusplus && n->lhs->kind == ND_BINARY && (equal (n->lhs->op, ".*") || equal (n->lhs->op, "->*"))) {
+		pmf_call (n);
+		return;
+	}
+	if (opt_cplusplus && n->lhs->kind == ND_MEMBER && n->lhs->name->len > 1 && n->lhs->name->loc[0] == '~') {
+		// p->~X (), o.X::~X (): an explicit destructor call (X2); of a type
+		// without one (mem_root_array.h's p->~Element_type () of a pointer),
+		// nothing but the object's value
+		Node *f = n->lhs, *obj = f->lhs, *next = n->next;
+		Class *k;
+		expr (obj);
+		if (!equal (f->op, "->")) {
+			if (!obj->lvalue)
+				error_at (n->tok, "an explicit destructor call on what is not an lvalue");
+			take_address (obj);
+		}
+		k = ptr_class (obj->ty);
+		if (k && k->dtor) {
+			if (k->dtor->slot && !f->qual) {
+				n->args = 0;
+				virtual_call (n, k->dtor, obj);
+			} else {
+				Node *c = special_call (k->dtor, obj, 0, n->tok)->lhs;
+				c->next = next;
+				*n = *c;
+			}
+		} else {
+			tcast (obj, ty_void);
+			obj->next = next;
+			*n = *obj;
+		}
+		return;
+	}
 	if (opt_cplusplus && method_call (n))
 		return;
+	if (opt_cplusplus && n->lhs->kind == ND_IDENT && !n->lhs->qual) {
+		// a function template's: its instantiation for these arguments (X2)
+		Sym *y = find_sym (n->lhs->tok);
+		if (y && y->kind == S_TMPL && y->ti && y->ti->is_func) {
+			Sym *f;
+			for (a = n->args; a; a = a->next)
+				expr (a);
+			f = instantiate_function (y, n->lhs->targs, n->args, n->lhs->tok);
+			n->lhs->tok = cname_tok (n->lhs->tok, f->name);
+			n->lhs->targs = 0;
+		}
+	}
 	if (opt_cplusplus && n->lhs->kind == ND_IDENT && (!n->lhs->qual || equal (n->lhs->qual, "::"))) {
 		// a function, of its overloads the one the arguments pick
 		Node *fn = n->lhs;
@@ -1523,15 +2121,17 @@ static void member (Node *n)
 		}
 		if (y && y->kind == S_METHOD)
 			error_at (n->name, "a member function not called (pointers to members are not supported)");
-		if (c && !y && (y = find_sym (n->name)) && y->kind == S_ENUMC) {
-			// obj.kFoo: a nested enum's enumerator (at file scope)
+		if (c && ((y && y->kind == S_ENUMC) || (!y && (y = find_sym (n->name)) && y->kind == S_ENUMC))) {
+			// obj.kFoo: a nested enum's enumerator (in the class's scope, X2;
+			// at file scope too)
 			Node *next = n->next;
-			Token *name = n->name;
 			memset (n, 0, sizeof *n);
 			n->kind = ND_IDENT;
-			n->tok = name;
+			n->tok = y->cname ? cname_tok (y->name, y->cname) : y->name;
+			n->ty = y->ty;
+			n->is_const = 1;
+			n->val = y->val;
 			n->next = next;
-			expr (n);
 			return;
 		}
 		error_at (n->name, "no member named '%.*s'", n->name->len, n->name->loc);
@@ -1601,9 +2201,21 @@ static int anon_path (Node *n, Ty *o)
 	return 0;
 }
 
+static void lower_memptr_decl (Decl *d);
+static int has_memptr (Ty *t);
+
 static Ty *type_name_type (Decl *d)
 {
-	return decl_type (d->spec, d->type);
+	Ty *t;
+	if (d->real_ty)
+		return d->real_ty;
+	t = decl_type (d->spec, d->type);
+	if (opt_cplusplus && has_memptr (t)) {
+		// a type name with a pointer to a member in it, as C writes it (X2)
+		d->rty = t;
+		lower_memptr_decl (d);
+	}
+	return t;
 }
 
 // ---- C++: new, delete and the runtime, libc4cxx (M5, plan section 3.7) ----
@@ -1630,7 +2242,190 @@ static void rt_decls (Token *at)
 	                                "void __c4x_delete (void *); void __c4x_delete_d (void *, void (*) (void *)); "
 	                                "void __c4x_delete_v (void *, int); "
 	                                "void __c4x_delete_vec (void *, unsigned int, void (*) (void *)); "
-	                                "void __c4x_pure (void);"));
+	                                "void __c4x_delete_dd (void *, int); void __c4x_pure (void);"));
+}
+
+// ---- C++: pointers to members (X2) ----
+
+static int pmf_declared;	// struct __c4x_pmf printed in this unit
+
+static void pmf_decl (Token *at)
+{
+	if (pmf_declared)
+		return;
+	if (!cur_top)
+		error_at (at, "a pointer to a member function here is not supported");
+	pmf_declared = 1;
+	append (&cur_top->pre, raw (at, "struct __c4x_pmf { void *f; int adj; };"));
+}
+
+static int has_memptr (Ty *t)
+{
+	for (; t; t = t->kind == T_PTR || t->kind == T_ARRAY || t->kind == T_REF ? t->base : 0)
+		if (t->kind == T_MEMPTR)
+			return 1;
+	return 0;
+}
+
+// D, of a type with a pointer to a member in it, written as C writes it:
+// `ulong SV::*offset` as `int offset`, `bool (Item::*p) (uchar *)` as
+// `struct __c4x_pmf p`, the declarator's pointers and arrays above it kept
+static void lower_memptr_decl (Decl *d)
+{
+	Type **at = &d->type, *t;
+	Spec *old = d->spec, *sp;
+	for (t = d->type; t && t->kind != TY_MEMPTR && t->kind != TY_BASE; t = t->base) {
+		if (t->kind == TY_FUNC)
+			error_at (d->tok, "a function returning a pointer to a member is not supported");
+		at = &t->base;
+	}
+	if (!t || t->kind != TY_MEMPTR)
+		return;
+	d->real_ty = d->rty ? d->rty : decl_type (d->spec, d->type);
+	sp = xalloc (sizeof *sp);
+	sp->tok = old->tok;
+	sp->storage = old->storage;
+	sp->qual = t->qual & (Q_CONST | Q_VOLATILE);
+	sp->extern_c = old->extern_c;
+	if (t->base && t->base->kind == TY_FUNC) {
+		pmf_decl (d->tok);
+		sp->kind = SP_STRUCT;
+		sp->tag = make_ident (d->tok, "__c4x_pmf");
+	} else {
+		sp->words = xalloc (sizeof (Token *));
+		sp->words[0] = make_ident (d->tok, "int");
+		sp->nwords = 1;
+	}
+	*at = &sema_base;
+	if (d->next && d->next->spec == old)
+		d->next->first_of_spec = 1;
+	d->spec = sp;
+	d->first_of_spec = 1;
+}
+
+// &X::m: a data member's offset, or a member function's
+// (struct __c4x_pmf) { (void *) X__f, 0 }, and for a virtual one 1 + 4 *
+// its slot; 1 if N was one (and is typed)
+static int member_pointer (Node *n)
+{
+	Node *id = n->lhs, *next = n->next;
+	Class *k;
+	Sym *y;
+	Token *at = n->tok;
+	if (id->kind != ND_IDENT || !id->qual || equal (id->qual, "::"))
+		return 0;
+	k = class_named (id->qual);
+	y = find_in (k->scope, id->tok);
+	if (!y || (y->kind != S_FIELD && !(y->kind == S_METHOD && !y->m->is_static)))
+		return 0;
+	if (y->kind == S_FIELD) {
+		int off = 0;
+		Field *f = find_field (k->rec, id->tok, &off);
+		if (!f || f->bit_width >= 0)
+			error_at (at, "a pointer to a bit-field");
+		memset (n, 0, sizeof *n);
+		n->kind = ND_NUM;
+		n->tok = make_ident (at, xformat ("%d", off));
+		n->ty = memptr_to (f->ty, k->rec);
+		n->is_const = 1;
+		n->val = off;
+		n->next = next;
+		return 1;
+	}
+	{
+		Method *m = y->m;
+		Cand c[4];
+		Ty *f;
+		if (method_set (m->owner, m->name, 0, c, 4) > 1)
+			error_at (at, "a pointer to an overloaded member function is not supported");
+		pmf_decl (at);
+		f = func_type (m->fty->base);
+		f->params = m->fty->params + 1;
+		f->nparams = m->fty->nparams - 1;
+		f->variadic = m->fty->variadic;
+		memset (n, 0, sizeof *n);
+		n->kind = ND_IDENT;
+		n->tok = make_ident (at, m->slot ? xformat ("((struct __c4x_pmf) { (void *) %d, 0 })", 1 + 4 * m->slot->index) :
+		                     xformat ("((struct __c4x_pmf) { (void *) %.*s, 0 })", m->cname->len, m->cname->loc));
+		n->ty = memptr_to (f, m->owner->rec);
+		n->next = next;
+		return 1;
+	}
+}
+
+// o.*pm or p->*pm of a data member: *(T *) ((char *) &o + pm)
+static void data_member_at (Node *n)
+{
+	Node *obj = n->lhs, *pm = n->rhs, *sum, *next = n->next;
+	Token *at = n->tok;
+	Ty *mt = pm->ty;
+	if (equal (n->op, ".*")) {
+		if (!obj->lvalue)
+			error_at (at, "'.*' of what is not an lvalue");
+		take_address (obj);
+	}
+	tcast (obj, pointer_to (ty_char));
+	sum = mk (ND_BINARY, at);
+	sum->op = make_ident (at, "+");
+	sum->lhs = obj;
+	sum->rhs = pm;
+	sum->ty = obj->ty;
+	tcast (sum, pointer_to (mt->base));
+	memset (n, 0, sizeof *n);
+	n->kind = ND_PREFIX;
+	n->tok = at;
+	n->op = make_ident (at, "*");
+	n->lhs = sum;
+	n->ty = mt->base;
+	n->lvalue = 1;
+	n->next = next;
+}
+
+// (p->*pm) (args) or (o.*pm) (args): N becomes ND_PMFCALL, which emit writes
+// as the call through the function, or through the vtable slot, with this
+// adjusted (both p and pm simple)
+static void pmf_call (Node *n)
+{
+	Node *b = n->lhs, *obj = b->lhs, *pm = b->rhs, *a;
+	Token *at = n->tok;
+	Ty *mt, *f, *fp;
+	int i;
+	expr (obj);
+	expr (pm);
+	mt = pm->ty;
+	if (mt->kind != T_MEMPTR || mt->base->kind != T_FUNC)
+		error_at (at, "a call through what is not a pointer to a member function");
+	if (equal (b->op, ".*")) {
+		if (!obj->lvalue)
+			error_at (at, "'.*' of what is not an lvalue");
+		take_address (obj);
+	}
+	conv (obj, pointer_to (mt->mrec));
+	if (!simple (obj) || !simple (pm))
+		error_at (at, "a call through a pointer to a member function of other than simple operands is not supported");
+	// the function's type in C: this first
+	f = func_type (mt->base->base);
+	f->nparams = mt->base->nparams + 1;
+	f->params = xalloc (sizeof (Ty *) * (f->nparams + 1));
+	f->params[0] = pointer_to (mt->mrec);
+	for (i = 0; i < mt->base->nparams; i++)
+		f->params[i + 1] = mt->base->params[i];
+	f->variadic = mt->base->variadic;
+	fp = pointer_to (f);
+	for (a = n->args; a; a = a->next)
+		expr (a);
+	{
+		// the arguments as the member function's type takes them (this aside)
+		Node call = *n;
+		call.args = n->args;
+		finish_call (&call, mt->base);
+		n->args = call.args;
+		n->ty = call.ty;
+	}
+	n->kind = ND_PMFCALL;
+	n->lhs = obj;
+	n->rhs = pm;
+	n->tok = make_ident (at, ty_str (fp, ""));
 }
 
 // a function type RET (P0, P1, ...), N parameters
@@ -1701,6 +2496,165 @@ static Node *special_ptr (Method *m, Token *at)
 	return n;
 }
 
+// X2: K's operator new or delete (its own, or a base's): the method, or 0
+static Method *class_op (Class *k, const char *name, Token *at)
+{
+	Sym *y;
+	if (!k)
+		return 0;
+	y = find_in (k->scope, make_ident (at, name));
+	return y && y->kind == S_METHOD ? y->m : 0;
+}
+
+// K's usual deallocation function NAME: operator delete (void *), or else
+// operator delete (void *, size_t); 0 if K has neither of its own
+static Method *usual_delete (Class *k, const char *name, Token *at)
+{
+	Method *m = class_op (k, name, at), *two = 0;
+	Cand c[64];
+	int n, i;
+	if (!m)
+		return 0;
+	n = method_set (m->owner, m->name, 0, c, 64);
+	for (i = 0; i < n; i++) {
+		Ty *f = c[i].f;
+		if (f->nparams == 1 && is_void_ptr (f->params[0]))
+			return c[i].m;
+		if (f->nparams == 2 && is_void_ptr (f->params[0]) && f->params[1]->kind == T_UINT)
+			two = c[i].m;
+	}
+	return two;
+}
+
+// a call of the allocation function NAME with ARGS (typed; the size first):
+// K's, a static member, if it has one, else the global one; 0 if neither
+static Node *alloc_call (Class *k, const char *name, Node *args, Token *at)
+{
+	Cand c[64];
+	int nc, i;
+	Method *m = class_op (k, name, at);
+	Node *call = mk (ND_CALL, at), *fn;
+	if (m) {
+		nc = method_set (m->owner, m->name, 0, c, 64);
+		i = choose (c, nc, args, at, xformat ("%.*s::%s", m->owner->name->len, m->owner->name->loc, name), 0);
+		m = c[i].m;
+		fn = mk (ND_IDENT, cname_tok (at, m->cname));
+		fn->ty = m->fty;
+		call->lhs = fn;
+		call->args = args;
+		finish_call (call, m->fty);
+		return call;
+	}
+	nc = func_set (file_scope, make_ident (at, name), c, 64);
+	if (!nc)
+		return 0;
+	i = choose (c, nc, args, at, name, 0);
+	fn = mk (ND_IDENT, cname_tok (at, c[i].y->cname ? c[i].y->cname : c[i].y->name));
+	fn->ty = c[i].y->ty;
+	call->lhs = fn;
+	call->args = args;
+	finish_call (call, c[i].y->ty);
+	return call;
+}
+
+// X2: new (args) T, and new T of a class with its own operator new: the
+// storage from that operator new (or the global one these arguments pick);
+// a class built in it by its constructor unless it is 0, as a throw ()
+// operator new gives for no memory: (__c4x_tN = (struct K *) K__op_new__j...
+// (sizeof (struct K), args)) ? K__C__... (__c4x_tN, ...) : 0
+static void new_placed (Node *n, Ty *t, Class *k, Node *size)
+{
+	Token *at = n->tok;
+	Node *next = n->next, *r, *a;
+	const char *name = n->is_array ? "operator new[]" : "operator new";
+	if (n->is_array) {
+		Node *mul = mk (ND_BINARY, at);
+		if (k && (k->needs_ctor || k->needs_dtor))
+			error_at (at, "new (args) T[n], or of a class's own operator new[], of a class with a constructor or destructor is not supported");
+		if (n->functional)
+			error_at (at, "new T[n] (...) is not supported");
+		expr (n->rhs);
+		mul->op = make_ident (at, "*");
+		mul->lhs = n->rhs;
+		mul->rhs = size;
+		expr (mul);
+		size = mul;
+	}
+	for (a = n->place; a; a = a->next)
+		expr (a);
+	size->next = n->place;
+	r = alloc_call (k, name, size, at);
+	if (!r)
+		error_at (at, "no %s takes these arguments", name);
+	tcast (r, pointer_to (t));
+	if (k && k->ctor && !n->is_array) {
+		if (fn_scope) {
+			Token *tmp = hidden_local (k, 1, at);
+			Node *v = mk_ident (at, xstrndup (tmp->loc, tmp->len)), *v2, *asg, *ctor, *c;
+			expr (v);
+			asg = mk (ND_ASSIGN, at);
+			asg->op = make_ident (at, "=");
+			asg->lhs = v;
+			asg->rhs = r;
+			asg->ty = v->ty;
+			v2 = mk_ident (at, xstrndup (tmp->loc, tmp->len));
+			expr (v2);
+			ctor = ctor_call (k, v2, n->args, at, 0)->lhs;
+			c = mk (ND_COND, at);
+			c->cond = asg;
+			c->then = ctor;
+			c->els = num_node (at, 0);
+			c->ty = ctor->ty;
+			r = c;
+		} else
+			r = ctor_call (k, r, n->args, at, 0)->lhs;
+	} else if (n->functional && !(k && k->ctor) && !n->is_array) {
+		// new (p) T (v) of a type without a constructor (mem_root_array.h's
+		// new (new_p) Element_type (*old_p)): (__c4x_tN = (T *) alloc,
+		// *__c4x_tN = v, __c4x_tN); and T () is 0
+		Token *tmp = hidden_local_ty (pointer_to (t), at);
+		Node *v, *asg, *set, *dv, *c1, *c2, *val = n->args;
+		if (val && val->next)
+			error_at (at, "new (args) T (a, b) of a type without a constructor");
+		if (!val)
+			val = num_node (at, 0);
+		else
+			expr (val);
+		v = mk_ident (at, xstrndup (tmp->loc, tmp->len));
+		expr (v);
+		asg = mk (ND_ASSIGN, at);
+		asg->op = make_ident (at, "=");
+		asg->lhs = v;
+		asg->rhs = r;
+		asg->ty = v->ty;
+		dv = mk (ND_PREFIX, at);
+		dv->op = make_ident (at, "*");
+		dv->lhs = mk_ident (at, xstrndup (tmp->loc, tmp->len));
+		expr (dv->lhs);
+		dv->ty = t;
+		dv->lvalue = 1;
+		conv (val, t);
+		set = mk (ND_ASSIGN, at);
+		set->op = make_ident (at, "=");
+		set->lhs = dv;
+		set->rhs = val;
+		set->ty = unqualified (t);
+		c1 = mk (ND_COMMA, at);
+		c1->lhs = asg;
+		c1->rhs = set;
+		c1->ty = set->ty;
+		c2 = mk (ND_COMMA, at);
+		c2->lhs = c1;
+		c2->rhs = mk_ident (at, xstrndup (tmp->loc, tmp->len));
+		expr (c2->rhs);
+		c2->ty = c2->rhs->ty;
+		r = c2;
+	} else if (n->functional && !(k && k->ctor))
+		error_at (at, "new (args) T[n] (...) is not supported");
+	r->next = next;
+	*n = *r;
+}
+
 // new T, new T (args), new T[n]: the storage from __c4x_new, and a class
 // built by its constructor, K__C__codes ((struct K *) __c4x_new (sizeof
 // (struct K)), args), which returns it
@@ -1716,6 +2670,10 @@ static void new_expr (Node *n)
 	size = mk (ND_SIZEOF_TYPE, at);
 	size->decl = n->decl;
 	expr (size);
+	if (n->place || class_op (k, n->is_array ? "operator new[]" : "operator new", at)) {
+		new_placed (n, t, k, size);
+		return;
+	}
 	if (n->is_array) {
 		Node *cnt = n->rhs;
 		expr (cnt);
@@ -1771,7 +2729,63 @@ static void delete_expr (Node *n)
 	if (!is_ptr (t))
 		error_at (at, "delete of what is not a pointer");
 	k = class_of (t->base);
-	if (n->is_array && k && k->needs_dtor)
+	if (usual_delete (k, n->is_array ? "operator delete[]" : "operator delete", at)) {
+		// X2: the class's own operator delete (Sql_alloc's, whose storage is
+		// a MEM_ROOT's): through the deleting destructor when the
+		// destructor is virtual, so that it is the dynamic class's
+		Method *od = usual_delete (k, "operator delete", at);
+		if (n->is_array)
+			error_at (at, "delete[] of a class with its own operator delete[] is not supported");
+		if (k->dtor && k->dtor->slot) {
+			if (!k->ddel)
+				error_at (at, "delete of '%.*s', whose virtual destructor has no deleting destructor", k->name->len, k->name->loc);
+			r = rt_call ("__c4x_delete_dd", fn_ty (ty_void, 2, void_ptr (), ty_int, 0, 0),
+			             list2 (p, num_node (at, k->ddel->index)), at);
+		} else {
+			// K::~K (p) if it has one, and K::operator delete (p [, sizeof (K)]);
+			// p evaluated once, and not 0 for the destructor
+			Node *q = p, *call, *fn = mk (ND_IDENT, cname_tok (at, od->cname)), *arg;
+			Token *tmp = 0;
+			if (k->needs_dtor && !simple (p)) {
+				Node *v, *asg;
+				tmp = hidden_local (k, 1, at);
+				v = mk_ident (at, xstrndup (tmp->loc, tmp->len));
+				expr (v);
+				asg = mk (ND_ASSIGN, at);
+				asg->op = make_ident (at, "=");
+				asg->lhs = v;
+				asg->rhs = p;
+				asg->ty = v->ty;
+				q = asg;
+			}
+			arg = tmp ? mk_ident (at, xstrndup (tmp->loc, tmp->len)) : clone (p);
+			expr (arg);
+			tcast (arg, void_ptr ());
+			if (od->fty->nparams == 2)
+				arg->next = class_size (k, at);
+			fn->ty = od->fty;
+			call = mk (ND_CALL, at);
+			call->lhs = fn;
+			call->args = arg;
+			finish_call (call, od->fty);
+			r = call;
+			if (k->needs_dtor) {
+				Node *d = special_call (k->dtor, tmp ? mk_ident (at, xstrndup (tmp->loc, tmp->len)) : clone (p), 0, at)->lhs;
+				Node *both = mk (ND_COMMA, at), *c = mk (ND_COND, at), *z = num_node (at, 0);
+				if (tmp)
+					expr (d->args);
+				both->lhs = d;
+				both->rhs = call;
+				both->ty = ty_void;
+				tcast (z, ty_void);
+				c->cond = q;
+				c->then = both;
+				c->els = z;
+				c->ty = ty_void;
+				r = c;
+			}
+		}
+	} else if (n->is_array && k && k->needs_dtor)
 		r = rt_call ("__c4x_delete_vec", fn_ty (ty_void, 3, void_ptr (), ty_uint, pointer_to (fn_ty (ty_void, 1, void_ptr (), 0, 0, 0)), 0),
 		             list2 (p, list2 (class_size (k, at), special_ptr (k->dtor, at))), at);
 	else if (!n->is_array && k && k->dtor && k->dtor->slot)
@@ -1831,12 +2845,14 @@ static void expr (Node *n)
 		if (y->kind == S_TYPEDEF)
 			error_at (n->tok, "a type where a value should be");
 		if (y->kind == S_TMPL)
-			error_at (n->tok, "'%.*s': function templates are parsed but not instantiated yet", n->tok->len, n->tok->loc);
+			error_at (n->tok, "'%.*s', a template, used other than called or with <arguments>", n->tok->len, n->tok->loc);
 		n->ty = y->ty;
 		if (y->kind == S_ENUMC) {
 			n->ty = opt_cplusplus ? y->ty : ty_int;	// C++: its enum's type
 			n->is_const = 1;
 			n->val = y->val;
+			if (y->cname)
+				n->tok = cname_tok (n->tok, y->cname);	// X2
 		} else if (y->kind == S_VAR) {
 			n->lvalue = 1;
 			if (y->reg)
@@ -1853,8 +2869,16 @@ static void expr (Node *n)
 			deref_ref (n);
 		return;
 	case ND_BINARY:
-		if (equal (n->op, ".*") || equal (n->op, "->*"))
-			error_at (n->op, "pointers to members are parsed but not supported yet");
+		if (equal (n->op, ".*") || equal (n->op, "->*")) {
+			expr (n->lhs);
+			expr (n->rhs);
+			if (n->rhs->ty->kind != T_MEMPTR)
+				error_at (n->op, "'%.*s' of what is not a pointer to a member", n->op->len, n->op->loc);
+			if (n->rhs->ty->base->kind == T_FUNC)
+				error_at (n->op, "a pointer to a member function other than called");
+			data_member_at (n);
+			return;
+		}
 		if (opt_cplusplus && op_call (n, n->op, n->lhs, n->rhs))
 			return;
 		binary (n);
@@ -1887,6 +2911,8 @@ static void expr (Node *n)
 		n->ty = unqualified (decay (n->rhs->ty));
 		return;
 	case ND_PREFIX:
+		if (opt_cplusplus && equal (n->op, "&") && member_pointer (n))
+			return;
 		if (opt_cplusplus && !equal (n->op, "&") && op_call (n, n->op, n->lhs, 0))
 			return;
 		expr (n->lhs);
@@ -1957,6 +2983,22 @@ static void expr (Node *n)
 		expr (n->lhs);
 		n->ty = unqualified (type_name_type (n->decl));
 		n->cvar = n->lhs->cvar;
+		if (opt_cplusplus && is_ptr (n->ty) && n->lhs->ty && is_ptr (decay (n->lhs->ty))) {
+			// X2: between a class and its base at an offset, (T *) and
+			// static_cast<T *> adjust the pointer as C++'s cast does
+			Class *tc = ptr_class (n->ty), *fc = ptr_class (n->lhs->ty);
+			if (tc && fc && tc != fc && (strictly_derives (fc, tc) ? base_offset (fc, tc) : strictly_derives (tc, fc) ? base_offset (tc, fc) : 0)) {
+				Node *x = n->lhs, *next = n->next;
+				Ty *to = n->ty;
+				if (strictly_derives (fc, tc))
+					to_base (x, fc, tc, to);
+				else
+					from_base (x, tc, fc, to);
+				x->next = next;
+				*n = *x;
+				return;
+			}
+		}
 		if (n->lhs->is_const && is_integer (n->ty)) {
 			n->is_const = 1;
 			n->val = truncate (n->lhs->val, n->ty);
@@ -2069,8 +3111,6 @@ static void expr (Node *n)
 			n->val = 8;
 		return;
 	case ND_NEW:
-		if (n->place)
-			error_at (n->tok, "new (args) T is parsed but not supported yet");
 		new_expr (n);
 		return;
 	case ND_DELETE:
@@ -2354,6 +3394,7 @@ static Method *new_method (Class *c, Decl *m, int is_ctor, int is_dtor, int is_s
 	me->is_static = is_static;
 	me->inline_body = m->body != 0;
 	me->owner = c;
+	me->is_const = m->type && m->type->kind == TY_FUNC && m->type->const_method;
 	// for now: mangled once its type is known (cxx_record)
 	me->cname = make_ident (m->tok, is_ctor ? xformat ("%.*s__C", n->len, n->loc) :
 	                                is_dtor ? xformat ("%.*s__D", n->len, n->loc) :
@@ -2401,32 +3442,65 @@ static int attr_aligned (Attr *a);
 
 // the base clause, `: public Base {`: one base, not virtual. Its members
 // are the class's until the class's own hide them.
+static int accept_tok (Token **t, const char *s)
+{
+	if (!equal (*t, s))
+		return 0;
+	*t = (*t)->next;
+	return 1;
+}
+
 static void base_class (Class *c, Token *t)
 {
 	Sym *y;
-	while (equal (t, "public") || equal (t, "protected") || equal (t, "private"))
-		t = t->next;
-	if (equal (t, "virtual"))
-		error_at (t, "virtual base classes are not supported");
-	if (t->kind != TK_IDENT)
-		error_at (t, "expected a base class");
-	c->base = class_named (t);
-	if (!c->base->rec->def->complete)
-		error_at (t, "'%.*s' is incomplete as a base class", t->len, t->loc);
-	t = t->next;
-	if (equal (t, ","))
-		error_at (t, "multiple inheritance is not supported");
-	if (!equal (t, "{"))
-		error_at (t, "expected '{' after the base class");
-	for (y = c->base->scope->syms; y; y = y->next) {
-		Sym *x = add_sym (c->scope, y->name, y->kind, y->ty);
-		x->val = y->val;
-		x->has_val = y->has_val;
-		x->is_tagname = y->is_tagname;
-		x->m = y->m;
-		x->cname = y->cname;
-		x->c_link = y->c_link;
+	int i;
+	// X2: each base of the list, `: public A, private B<T>`, not virtual
+	for (;;) {
+		Class *b;
+		while (equal (t, "public") || equal (t, "protected") || equal (t, "private"))
+			t = t->next;
+		if (equal (t, "virtual"))
+			error_at (t, "virtual base classes are not supported");
+		if (t->kind != TK_IDENT)
+			error_at (t, "expected a base class");
+		y = find_sym (t);
+		if (y && y->kind == S_TMPL && y->ti && !y->ti->is_func && equal (t->next, "<")) {
+			// a base X<args> (X2): its instantiation
+			Token *after, *at = t;
+			TArg *ta = parse_targs_at (t->next, &after);
+			b = class_of (instantiate_class (y, ta, at));
+			if (!b->rec->def->complete)
+				error_at (at, "'%.*s<...>' is incomplete as a base class", at->len, at->loc);
+			t = after;
+		} else {
+			b = class_named (t);
+			if (!b->rec->def->complete)
+				error_at (t, "'%.*s' is incomplete as a base class", t->len, t->loc);
+			t = t->next;
+		}
+		for (i = 0; i < c->nbases; i++)
+			if (c->bases[i] == b)
+				error_at (t, "'%.*s' is a base twice", b->name->len, b->name->loc);
+		if (c->nbases == 8)
+			error_at (t, "more than 8 base classes");
+		c->bases[c->nbases++] = b;
+		if (!accept_tok (&t, ","))
+			break;
 	}
+	if (!equal (t, "{"))
+		error_at (t, "expected '{' after the base classes");
+	// their members are the class's (the first base's found first, the
+	// class's own before them all)
+	for (i = c->nbases - 1; i >= 0; i--)
+		for (y = c->bases[i]->scope->syms; y; y = y->next) {
+			Sym *x = add_sym (c->scope, y->name, y->kind, y->ty);
+			x->val = y->val;
+			x->has_val = y->has_val;
+			x->is_tagname = y->is_tagname;
+			x->m = y->m;
+			x->cname = y->cname;
+			x->c_link = y->c_link;
+		}
 }
 
 // a member the class has in C only: _b (the base) or _vp (the vtable)
@@ -2459,13 +3533,42 @@ static Field *field_named (Class *c, const char *name)
 
 // the slots: the base's, each overridden where the class declares a
 // function of its name and parameters, then the class's new virtuals
+// does ME of class C override a virtual of any of C's bases (X2: of a
+// secondary one too, which makes it virtual, as C++ has it)?
+static int overrides_in (Class *b, Method *me)
+{
+	Slot *s;
+	int i;
+	if (!b->poly)
+		return 0;
+	for (s = b->slots; s; s = s->next)
+		if (me->is_dtor ? s->is_dtor : !s->is_dtor && !s->is_ddel && s->m && same_tok (s->m->name, me->name) &&
+		    same_params (s->fty, me->fty, 1, 1) && s->m->is_const == me->is_const)
+			return 1;
+	for (i = 0; i < b->nbases; i++)
+		if (overrides_in (b->bases[i], me))
+			return 1;
+	return 0;
+}
+
+static int overrides_any (Class *c, Method *me)
+{
+	int i;
+	if (me->is_ctor || me->is_static)
+		return 0;
+	for (i = 0; i < c->nbases; i++)
+		if (overrides_in (c->bases[i], me))
+			return 1;
+	return 0;
+}
+
 static void vtable_slots (Class *c)
 {
 	Slot head = {0}, *cur = &head, *s, *b;
 	Method *me;
 	int n = 0;
-	if (c->base && c->base->poly)
-		for (b = c->base->slots; b; b = b->next) {
+	if (c->primary)
+		for (b = c->primary->slots; b; b = b->next) {
 			s = xalloc (sizeof *s);
 			*s = *b;
 			s->next = 0;
@@ -2473,14 +3576,15 @@ static void vtable_slots (Class *c)
 			n++;
 		}
 	for (me = c->methods; me; me = me->next) {
-		int declared = (me->decl->spec->storage & ST_VIRTUAL) || me->decl->pure;
+		int declared = (me->decl->spec->storage & ST_VIRTUAL) || me->decl->pure || overrides_any (c, me);
 		if (me->is_ctor || me->is_static) {
 			if (declared)
 				error_at (me->decl->tok, "a constructor or static member function declared virtual");
 			continue;
 		}
 		for (s = head.next; s; s = s->next)
-			if (me->is_dtor ? s->is_dtor : !s->is_dtor && same_tok (s->m->name, me->name) && same_params (s->fty, me->fty, 1, 1))
+			if (me->is_dtor ? s->is_dtor : !s->is_dtor && !s->is_ddel && same_tok (s->m->name, me->name) &&
+			    same_params (s->fty, me->fty, 1, 1) && s->m->is_const == me->is_const)
 				break;
 		if (!s && declared) {
 			s = xalloc (sizeof *s);
@@ -2499,6 +3603,36 @@ static void vtable_slots (Class *c)
 			// Itanium's key function: the first virtual neither pure nor inline
 			if (!c->key && !me->pure && !me->inline_body && !(me->decl->spec->storage & ST_INLINE))
 				c->key = me;
+		}
+	}
+	// X2: a deleting destructor, when the destructor is virtual and the
+	// class has its own operator delete: delete p then frees by the dynamic
+	// class's operator delete (X__DD, made in cxx_record)
+	{
+		Slot *ds = 0, *dd = 0;
+		for (s = head.next; s; s = s->next) {
+			if (s->is_dtor)
+				ds = s;
+			if (s->is_ddel)
+				dd = s;
+		}
+		if (ds && usual_delete (c, "operator delete", ds->name)) {
+			Method *m = xalloc (sizeof *m);
+			if (!dd) {
+				dd = xalloc (sizeof *dd);
+				dd->name = make_ident (ds->name, "_ddel");
+				dd->fty = ds->fty;
+				dd->is_ddel = 1;
+				dd->index = n++;
+				cur = cur->next = dd;
+			}
+			m->name = dd->name;
+			m->owner = c;
+			m->fty = ds->fty;
+			m->cname = make_ident (ds->name, xformat ("%.*s__DD", c->name->len, c->name->loc));
+			m->is_virtual = 1;
+			dd->m = m;
+			c->ddel = dd;
 		}
 	}
 	c->slots = head.next;
@@ -2551,6 +3685,179 @@ static char *vtbl_text (Class *c, const char *storage)
 	return b.p;
 }
 
+// ---- X2: secondary polymorphic bases: their vtables and thunks ----
+
+// the places of X's polymorphic bases not on the primary chain, at OFF in C
+// through PATH (X's own vtable pointer is counted already)
+static void collect_sites (Class *c, Class *x, int off, Field **path, int np, Site ***tail, int *k)
+{
+	int i, j;
+	for (i = 0; i < x->nbases; i++) {
+		Class *b = x->bases[i];
+		Field *f = x->bfield[i];
+		Field *p2[16];
+		if (!b->poly || !f)
+			continue;
+		if (np >= 15)
+			error_at (c->name, "bases nested too deep");
+		for (j = 0; j < np; j++)
+			p2[j] = path[j];
+		p2[np] = f;
+		if (b != x->primary) {
+			Site *s = xalloc (sizeof *s);
+			s->b = b;
+			s->off = off + f->offset;
+			for (j = 0; j <= np; j++)
+				s->path[j] = p2[j];
+			s->npath = np + 1;
+			s->vtbl = make_ident (c->name, xformat ("%.*s__vtbl_%d", c->name->len, c->name->loc, (*k)++));
+			**tail = s;
+			*tail = &s->next;
+		}
+		collect_sites (c, b, off + f->offset, p2, np + 1, tail, k);
+	}
+}
+
+// the final overrider in C of slot SL of the base at site S: a method of a
+// class on the path from C to it, C's first, and that class; or 0 (the
+// base's own entry stands)
+static Method *site_overrider (Class *c, Site *st, Slot *sl, Class **in)
+{
+	Class *x = c;
+	int i = 0;
+	for (;;) {
+		Method *me;
+		if (x == st->b)
+			return 0;
+		if (sl->is_ddel && x->ddel) {
+			*in = x;
+			return x->ddel->m;
+		}
+		for (me = x->methods; me; me = me->next)
+			if (sl->is_dtor ? me->is_dtor : !sl->is_ddel && !me->is_dtor && !me->is_ctor && !me->is_static && sl->m &&
+			    same_tok (sl->m->name, me->name) && same_params (sl->fty, me->fty, 1, 1) && sl->m->is_const == me->is_const) {
+				*in = x;
+				return me;
+			}
+		if (i >= st->npath)
+			return 0;
+		// on to the base the path goes through
+		{
+			int j;
+			Class *next = 0;
+			for (j = 0; j < x->nbases; j++)
+				if (x->bfield[j] == st->path[i])
+					next = x->bases[j];
+			if (!next)
+				return 0;
+			x = next;
+			i++;
+		}
+	}
+}
+
+static Token *thunks_made[512];
+static int n_thunks;
+
+// a thunk to M (of class X, B's subobject at OFF in it), for slot SL:
+// static RET M__thnOFF (struct R *p, A1 a1, ...) { return M ((struct X *)
+// ((char *) p - OFF), a1, ...); }, once in the unit, after the class (POST)
+static Token *thunk (Method *m, Class *x, int off, Slot *sl, Node *post_of)
+{
+	Token *name = make_ident (m->cname, xformat ("%.*s__thn%d", m->cname->len, m->cname->loc, off));
+	Buf ps = {0}, as = {0};
+	Ty *f = sl->fty;
+	char *head;
+	int i;
+	for (i = 0; i < n_thunks; i++)
+		if (same_tok (thunks_made[i], name))
+			return name;
+	if (f->variadic)
+		error_at (m->cname, "a thunk to a variadic function is not supported");
+	buf_str (&ps, ty_str (f->params[0], "p"));
+	for (i = 1; i < f->nparams; i++) {
+		char *an = xformat ("a%d", i);
+		buf_fmt (&ps, ", %s", ty_str (f->params[i], an));
+		buf_fmt (&as, ", %s", an);
+	}
+	head = ty_str (f->base, xformat ("%.*s (%s)", name->len, name->loc, ps.p));
+	if (!head)
+		error_at (m->cname, "a thunk of a type C cannot name");
+	append (&post_of->post, raw (m->cname, xformat ("static %s { %s%.*s ((struct %.*s *) ((char *) p - %d)%s); }", head,
+	        f->base->kind == T_VOID ? "" : "return ", m->cname->len, m->cname->loc, x->name->len, x->name->loc, off,
+	        as.p ? as.p : "")));
+	if (n_thunks < 512)
+		thunks_made[n_thunks++] = name;
+	return name;
+}
+
+// the secondary vtables' texts, [static] const struct B__vt C__vtbl_N = {...};
+// (STORAGE), their thunks before them in POST_OF's post
+static char *site_vtbls (Class *c, const char *storage, int define, Node *post_of)
+{
+	Buf b = {0};
+	Site *st;
+	buf_add (&b, "", 0);
+	for (st = c->sites; st; st = st->next) {
+		Slot *sl;
+		if (!define) {
+			buf_fmt (&b, " extern const struct %.*s__vt %.*s;", st->b->name->len, st->b->name->loc, st->vtbl->len, st->vtbl->loc);
+			continue;
+		}
+		buf_fmt (&b, " %sconst struct %.*s__vt %.*s = {", storage, st->b->name->len, st->b->name->loc, st->vtbl->len,
+		         st->vtbl->loc);
+		for (sl = st->b->slots; sl; sl = sl->next) {
+			Class *in = 0;
+			Method *o = site_overrider (c, st, sl, &in);
+			Token *e;
+			if (o)
+				e = thunk (o, in, base_offset (in, st->b), sl, post_of);
+			else
+				e = sl->m->pure ? make_ident (st->vtbl, "__c4x_pure") : sl->m->cname;
+			buf_fmt (&b, " (%s) %.*s,", slot_type (sl, ""), e->len, e->loc);
+		}
+		buf_str (&b, " };");
+	}
+	return b.p;
+}
+
+// the statements that set the secondary vtable pointers: this->_b1._vp =
+// (const struct R__vt *) &C__vtbl_N
+static Node *set_sites (Class *c, Token *at)
+{
+	Node head = {0}, *cur = &head;
+	Site *st;
+	for (st = c->sites; st; st = st->next) {
+		Node *m = mk_this (at), *v, *asg, *vp;
+		int i;
+		for (i = 0; i < st->npath; i++) {
+			Node *mem = mk (ND_MEMBER, at);
+			mem->lhs = m;
+			mem->op = make_ident (at, i ? "." : "->");
+			mem->name = st->path[i]->name;
+			member (mem);
+			m = mem;
+		}
+		vp = mk (ND_MEMBER, at);
+		vp->lhs = m;
+		vp->op = make_ident (at, ".");
+		vp->name = make_ident (at, "_vp");
+		member (vp);
+		v = mk_ident (at, xstrndup (st->vtbl->loc, st->vtbl->len));
+		v->ty = qualified (st->b->vt, Q_CONST);
+		v->lvalue = 1;
+		take_address (v);
+		tcast (v, unqualified (vp->ty));
+		asg = mk (ND_ASSIGN, at);
+		asg->op = make_ident (at, "=");
+		asg->lhs = vp;
+		asg->rhs = v;
+		asg->ty = unqualified (vp->ty);
+		cur = cur->next = mk_stmt (asg);
+	}
+	return head.next;
+}
+
 // this->_vp = (const struct Root__vt *) &X__vtbl
 static Node *set_vp (Class *c, Token *at)
 {
@@ -2578,6 +3885,7 @@ static void cxx_record (Spec *sp, Ty *rec, int pack)
 	Field head = {0}, *cur = &head, *f;
 	Decl kh = {0}, *kc = &kh, *m, *next;
 	Method *me;
+	Class *saved_owner;
 	int has_virtual = 0;
 	c->name = sp->tag;
 	c->rec = rec;
@@ -2589,13 +3897,20 @@ static void cxx_record (Spec *sp, Ty *rec, int pack)
 	for (m = sp->members; m; m = m->next)
 		if (!m->is_pragma && m->spec && m->type && m->type->kind == TY_FUNC && ((m->spec->storage & ST_VIRTUAL) || m->pure))
 			has_virtual = 1;
-	c->poly = has_virtual || (c->base && c->base->poly);
+	{
+		// the primary base: the first polymorphic one, whose vtable pointer
+		// is the class's (X2)
+		int i;
+		for (i = 0; i < c->nbases && !c->primary; i++)
+			if (c->bases[i]->poly)
+				c->primary = c->bases[i];
+
+	}
+	c->poly = has_virtual || c->primary;
 	if (c->poly) {
-		if (c->base && !c->base->poly)
-			error_at (sp->tok, "a class with virtual functions whose base has none is not supported");
 		if (!c->name || in_function || !cur_top)
 			error_at (sp->tok, "a local or unnamed class with virtual functions is not supported");
-		c->root = c->base ? c->base->root : c;
+		c->root = c->primary ? c->primary->root : c;
 		c->vt = new_ty (T_STRUCT, -1, 1);
 		c->vt->def = c->vt;
 		c->vt->tag = make_ident (sp->tok, xformat ("%.*s__vt", c->name->len, c->name->loc));
@@ -2611,12 +3926,27 @@ static void cxx_record (Spec *sp, Ty *rec, int pack)
 		s->rty = c->vt;
 		kc = kc->next = hidden_member (s, ptr_type (&sema_base), "_vp", sp->tok, pointer_to (qualified (c->vt, Q_CONST)), &cur);
 	}
-	if (c->base) {
-		// struct Base _b, first
-		Spec *s = class_spec (c->base, sp->tok);
-		s->rty = c->base->rec;
-		kc = kc->next = hidden_member (s, &sema_base, "_b", sp->tok, c->base->rec, &cur);
+	{
+		// the bases (X2): the primary first, as _b; then the others in their
+		// order, _b (the first, without a primary) or _bN; an empty base, as
+		// Itanium's, takes no room and has no member
+		int i, pass;
+		for (pass = 0; pass < 2; pass++)
+			for (i = 0; i < c->nbases; i++) {
+				Class *b = c->bases[i];
+				Spec *s;
+				if ((pass == 0) != (b == c->primary) || b->empty)
+					continue;
+				s = class_spec (b, sp->tok);
+				s->rty = b->rec;
+				kc = kc->next = hidden_member (s, &sema_base, c->base ? xformat ("_b%d", i) : "_b", sp->tok, b->rec, &cur);
+				c->bfield[i] = cur;
+				if (!c->base)
+					c->base = b;
+			}
 	}
+	saved_owner = enum_owner;
+	enum_owner = c;
 	for (m = sp->members; m; m = next) {
 		Spec *ms = m->spec;
 		next = m->next;
@@ -2697,9 +4027,12 @@ static void cxx_record (Spec *sp, Ty *rec, int pack)
 		f->name = m->name;
 		f->bit_width = m->width ? (int)const_value (m->width) : -1;
 		f->ty = m->rty = decl_type (ms, m->type);
+		if (has_memptr (f->ty))
+			lower_memptr_decl (m);	// X2
 		cur = cur->next = f;
 		kc = kc->next = m;
 	}
+	enum_owner = saved_owner;
 	if (!head.next && sp->kind == SP_STRUCT && sp->tag) {
 		// a class with no data is one byte in C++ (and an empty struct none
 		// in GNU C): Blood's CFX and CCheatMgr, g++'s size
@@ -2710,6 +4043,7 @@ static void cxx_record (Spec *sp, Ty *rec, int pack)
 		s->nwords = 1;
 		s->rty = ty_char;
 		kc = kc->next = hidden_member (s, &sema_base, "_e", sp->tok, ty_char, &cur);
+		c->empty = !c->poly;	// as a base, it takes no room (X2)
 	}
 	// the data members are the struct; each declaration group printed from
 	// the first that is left
@@ -2736,12 +4070,24 @@ static void cxx_record (Spec *sp, Ty *rec, int pack)
 	}
 	add_fields (c, rec);
 	for (f = rec->fields; f; f = f->next) {
-		if (f->ty->kind == T_ARRAY && (needs (f->ty, 0) || needs (f->ty, 1)))
-			error_at (f->name ? f->name : sp->tok, "arrays of objects with constructors or destructors are not supported yet");
+		if (f->ty->kind == T_ARRAY && (needs (f->ty, 0) || needs (f->ty, 1)) &&
+		    (f->ty->base->kind == T_ARRAY || f->ty->len < 1 || f->ty->len > 64))
+			error_at (f->name ? f->name : sp->tok, "arrays of objects with constructors or destructors are supported of one dimension, 1 to 64 long");
 		if (needs (f->ty, 0))
 			c->needs_ctor = 1;
 		if (needs (f->ty, 1))
 			c->needs_dtor = 1;
+	}
+	{
+		// an empty base has no member, but may have a constructor or
+		// destructor (Sql_alloc's), which the class's calls (X2)
+		int i;
+		for (i = 0; i < c->nbases; i++) {
+			if (c->bases[i]->needs_ctor)
+				c->needs_ctor = 1;
+			if (c->bases[i]->needs_dtor)
+				c->needs_dtor = 1;
+		}
 	}
 	if (c->ctor || c->poly)
 		c->needs_ctor = 1;	// a polymorphic class's sets _vp
@@ -2762,11 +4108,14 @@ static void cxx_record (Spec *sp, Ty *rec, int pack)
 		me->fty = decl_type (x->spec, x->type);
 		for (o = c->methods; o != me; o = o->next)
 			if (o->is_ctor == me->is_ctor && o->is_dtor == me->is_dtor && (me->is_ctor || same_tok (o->name, me->name)) &&
-			    same_params (o->fty, me->fty, !o->is_static, !me->is_static))
+			    same_params (o->fty, me->fty, !o->is_static, !me->is_static) && o->is_const == me->is_const)
 				error_at (me->decl->tok, "a member function declared twice");
-		// its name in C: X__name__codes, X__C__codes, X__D (plan section 3.4)
+		// its name in C: X__name__codes, X__C__codes, X__D (plan section 3.4),
+		// and a const one's with K after (X2)
 		if (!me->is_dtor)
 			me->cname = mangled (me->decl->tok, xstrndup (me->cname->loc, me->cname->len), me->fty, !me->is_static);
+		if (me->is_const)
+			me->cname = make_ident (me->cname, xformat ("%.*sK", me->cname->len, me->cname->loc));
 		x->name = cname_tok (x->name, me->cname);
 		declaration (x, 1);
 		// constructors and destructors are found as the class's (method_set,
@@ -2784,13 +4133,39 @@ static void cxx_record (Spec *sp, Ty *rec, int pack)
 		// (funcdef)
 		Slot *s;
 		vtable_slots (c);
+		if (c->ddel) {
+			// static void X__DD (struct Root *p) { Owner__D ((struct Owner *) p);
+			// X__op_delete__Pvj ((void *) p, sizeof (struct X)); }
+			Slot *ds;
+			Method *od = usual_delete (c, "operator delete", sp->tok);
+			char *param = ty_str (c->ddel->fty->params[0], "p");
+			for (ds = c->slots; ds && !ds->is_dtor; ds = ds->next)
+				;
+			append (&cur_top->post, raw (sp->tok, xformat ("static void %.*s (%s) { %.*s ((struct %.*s *) p); %.*s ((void *) p%s); }",
+			        c->ddel->m->cname->len, c->ddel->m->cname->loc, param, ds->m->cname->len, ds->m->cname->loc,
+			        ds->m->owner->name->len, ds->m->owner->name->loc, od->cname->len, od->cname->loc,
+			        od->fty->nparams == 2 ? xformat (", sizeof (struct %.*s)", c->name->len, c->name->loc) : "")));
+		}
 		append (&cur_top->post, raw (sp->tok, vt_struct_text (c)));
 		for (s = c->slots; s; s = s->next)
 			if (s->m->pure)
 				rt_decls (sp->tok);
+		{
+			// X2: the secondary polymorphic bases' places and vtables
+			Site **tail = &c->sites;
+			Field *path[16];
+			int k = 0;
+			collect_sites (c, c, 0, path, 0, &tail, &k);
+			if (c->sites)
+				rt_decls (sp->tok);
+		}
 		append (&cur_top->post, raw (sp->tok, c->key ? xformat ("extern const struct %.*s__vt %.*s__vtbl;", c->name->len,
 		                                                        c->name->loc, c->name->len, c->name->loc) :
 		                                               vtbl_text (c, "static ")));
+		if (c->sites) {
+			char *t = site_vtbls (c, c->key ? "" : "static ", !c->key, cur_top);
+			append (&cur_top->post, raw (sp->tok, t));
+		}
 	}
 	for (me = c->methods; me; me = me->next) {
 		Node *n;
@@ -2832,7 +4207,24 @@ static Ty *record (Spec *sp)
 			Sym *y;
 			if (e->value)
 				v = const_value (e->value);
-			y = add_sym (sc, e->name, S_ENUMC, opt_cplusplus ? rec : ty_int);
+			if (opt_cplusplus && enum_owner) {
+				// X2: a class's enum: its enumerators in the class's scope, and
+				// where the class is under their own names, as Watcom-era code
+				// takes them, unless the name is taken there (Alter_drop's
+				// KEY against the typedef KEY): then C names it Class__name
+				Sym *z = find_in (sc, e->name);
+				y = add_sym (enum_owner->scope, e->name, S_ENUMC, rec);
+				y->val = v;
+				if (z && z->kind != S_ENUMC) {
+					y->cname = make_ident (e->name, xformat ("%.*s__%.*s", enum_owner->name->len, enum_owner->name->loc,
+					                                         e->name->len, e->name->loc));
+					e->name = y->cname;
+				} else {
+					y = add_sym (sc, e->name, S_ENUMC, rec);
+					y->val = v;
+				}
+			} else
+				y = add_sym (sc, e->name, S_ENUMC, opt_cplusplus ? rec : ty_int);
 			y->val = v;
 			e->val = v;
 			if (v < 0)
@@ -2899,11 +4291,32 @@ static Ty *spec_type (Spec *sp)
 	Ty *t = 0;
 	if (sp->rty)
 		return sp->rty;
-	if (sp->kind != SP_WORDS)
+	if (sp->kind == SP_TYPEOF) {
+		if (sp->typeof_type)
+			t = type_name_type (sp->typeof_type);
+		else {
+			expr (sp->typeof_expr);
+			t = sp->typeof_expr->ty;
+		}
+	} else if (sp->kind != SP_WORDS)
 		t = record (sp);
-	else if (sp->has_targs)
-		error_at (sp->words[0], "'%.*s<...>': class templates are parsed but not instantiated yet", sp->words[0]->len,
-		          sp->words[0]->loc);
+	else if (sp->has_targs) {
+		// X<args>: the instantiation, which C names by its tag
+		Sym *y = find_sym (sp->words[0]);
+		if (!y || y->kind != S_TMPL || !y->ti || y->ti->is_func)
+			error_at (sp->words[0], "'%.*s' is not a class template", sp->words[0]->len, sp->words[0]->loc);
+		t = instantiate_class (y, sp->targs, sp->words[0]);
+		// a words array of its own: copies of the Spec share the old one
+		{
+			Token **w = xalloc (sizeof (Token *));
+			w[0] = cname_tok (sp->words[0], t->def->tag);
+			sp->words = w;
+			sp->nwords = 1;
+		}
+		sp->has_targs = 0;
+		sp->targs = 0;
+		sp->kw = t->kind == T_UNION ? "union" : "struct";
+	}
 	else if (sp->is_typedef_name) {
 		Sym *y = find_sym (sp->words[0]);
 		if (!y || y->kind != S_TYPEDEF)
@@ -2935,8 +4348,13 @@ static Ty *chain (Spec *sp, Type *t)
 		return qualified (pointer_to (chain (sp, t->base)), t->qual & (Q_CONST | Q_VOLATILE));
 	if (t->kind == TY_REF)
 		return ref_to (chain (sp, t->base));
-	if (t->kind == TY_MEMPTR)
-		error_at (t->cls, "pointers to members are parsed but not supported yet");
+	if (t->kind == TY_MEMPTR) {
+		// X::*, of X declared, complete or not yet (item.h's Item_processor)
+		Sym *y = find_sym (t->cls);
+		if (!y || y->kind != S_TYPEDEF || (y->ty->kind != T_STRUCT && y->ty->kind != T_UNION))
+			error_at (t->cls, "'%.*s' is not a class", t->cls->len, t->cls->loc);
+		return qualified (memptr_to (chain (sp, t->base), y->ty->def), t->qual & (Q_CONST | Q_VOLATILE));
+	}
 	if (t->kind == TY_ARRAY) {
 		int len = t->len ? (int)const_value (t->len) : -1;
 		return array_of (chain (sp, t->base), len);
@@ -2954,7 +4372,9 @@ static Ty *chain (Spec *sp, Type *t)
 			f->nparams = n;
 			n = 0;
 			for (p = t->params; p; p = p->next) {
-				p->rty = adjust_param (decl_type (p->spec, p->type));
+				p->rty = p->real_ty ? p->real_ty : adjust_param (decl_type (p->spec, p->type));
+				if (opt_cplusplus && has_memptr (p->rty) && !p->real_ty)
+					lower_memptr_decl (p);	// X2
 				if (p->init) {
 					// C++: a default argument
 					if (!f->defaults)
@@ -2990,8 +4410,17 @@ static void cxx_function (Decl *d, Ty *t)
 				same = y;
 				break;
 			}
-			if (clink && y->c_link)
-				error_at (d->name, "two extern \"C\" functions of one name");
+			if (clink && y->c_link) {
+				// a C function has one name: declared again with other
+				// parameters (MySQL's stpcpy (char *, const char *)
+				// against C4IX's libc.h (char *, char *)), it is the one
+				// function, of its first type; the later declaration is
+				// left out of the C (X2)
+				d->name = cname_tok (d->name, y->cname ? y->cname : y->name);
+				d->rty = y->ty;
+				d->omit = 1;
+				return;
+			}
 		}
 	if (same) {
 		// default arguments add up over the declarations (Blood's header
@@ -3139,8 +4568,38 @@ static void class_object (Decl *d, Ty *t, int top)
 		// in the unit's initializer, and destroyed, last first, after main
 		Class *k = class_of (t->base);
 		int i;
+		if (!top && !global && k && t->len > 0 && t->len <= 64 && !d->init && !d->has_args) {
+			// a local array of objects (X2): built after its declaration,
+			// element by element, and destroyed at its scope's end, the last
+			// first
+			Node *all = 0;
+			for (i = 0; i < t->len; i++) {
+				if (k->needs_ctor) {
+					Node *call = ctor_call (k, elem_addr (d->name, i, d->tok), 0, d->tok, 0)->lhs;
+					if (all) {
+						Node *cm = mk (ND_COMMA, d->tok);
+						cm->lhs = all;
+						cm->rhs = call;
+						cm->ty = call->ty;
+						all = cm;
+					} else
+						all = call;
+				}
+				if (k->needs_dtor) {
+					Obj *o = xalloc (sizeof *o);
+					o->cls = k;
+					o->var = d->name;
+					o->index = i + 1;
+					o->next = cs->objs;
+					cs->objs = o;
+				}
+			}
+			if (all)
+				d->ctor = mk_stmt (all);
+			return;
+		}
 		if (!top || !k || t->len < 0 || t->len > 4096 || d->init || d->has_args)
-			error_at (d->name, "arrays of objects with constructors or destructors are supported only as globals, of one dimension, without initializers");
+			error_at (d->name, "arrays of objects with constructors or destructors are supported as globals, or as locals of 1 to 64, of one dimension, without initializers");
 		for (i = 0; i < t->len; i++) {
 			if (k->needs_ctor) {
 				Node *call = ctor_call (k, elem_addr (d->name, i, d->tok), 0, d->tok, 0);
@@ -3225,7 +4684,11 @@ static void declaration (Decl *d, int top)
 			// static; the member's linkage is the class's
 			d->spec->storage &= ~ST_STATIC;
 		}
-		t = decl_type (d->spec, d->type);
+		t = d->real_ty ? d->real_ty : decl_type (d->spec, d->type);
+		if (opt_cplusplus && has_memptr (t) && !d->real_ty) {
+			d->rty = t;
+			lower_memptr_decl (d);	// X2
+		}
 		if (d->spec->storage & ST_TYPEDEF) {
 			Ty *rec = t;
 			add_sym (sc, d->name, S_TYPEDEF, t);
@@ -3427,39 +4890,140 @@ static void stmt (Node *n)
 
 // C++: a constructor's members, in declaration order: from its init list,
 // or by their own constructors
+// an anonymous union's or struct's member of a class, named in C (_u0)
+static int anon_member (Field *f)
+{
+	return f->anon && f->name && f->name->len >= 2 && !strncmp (f->name->loc, "_u", 2) &&
+	       (f->ty->kind == T_STRUCT || f->ty->kind == T_UNION);
+}
+
+// X2: which of C's bases an init list's NAME builds: by its class name, its
+// template's (List_iterator_fast<Item_field> (...)), or a typedef of it
+// (my_decimal's decimal_t); -1 if none
+static int init_base (Class *c, Token *name)
+{
+	Sym *ty = 0;
+	int i;
+	for (i = 0; i < c->nbases; i++) {
+		Class *b = c->bases[i];
+		if (same_tok (name, b->name) || (b->tname && same_tok (name, b->tname)))
+			return i;
+	}
+	ty = find_sym (name);
+	if (ty && ty->kind == S_TYPEDEF)
+		for (i = 0; i < c->nbases; i++)
+			if (class_of (ty->ty) == c->bases[i])
+				return i;
+	return -1;
+}
+
+// the address of C's base I in a member function of C: &this->_bN, or for
+// an empty base, which has no member, (struct B *) this
+static Node *base_addr (Class *c, int i, Token *at)
+{
+	Node *n;
+	if (c->bfield[i])
+		return member_addr (c->bfield[i], at);
+	n = mk_this (at);
+	tcast (n, pointer_to (c->bases[i]->rec));
+	return n;
+}
+
+// C++: a constructor's members, in declaration order: from its init list,
+// or by their own constructors
 static Node *ctor_inits (Class *c, MemInit *inits, Token *at)
 {
 	Node head = {0}, *cur = &head;
-	MemInit *mi, *bi = 0;
+	MemInit *mi, *bm[8];
 	Field *f;
+	int i;
+	memset (bm, 0, sizeof bm);
 	for (mi = inits; mi; mi = mi->next) {
-		if (c->base && same_tok (mi->name, c->base->name)) {
-			bi = mi;
+		if ((i = init_base (c, mi->name)) >= 0) {
+			bm[i] = mi;
 			continue;
 		}
 		for (f = c->rec->def->fields; f; f = f->next)
 			if (f->name && !f->anon && same_tok (f->name, mi->name))
 				break;
+			else if (anon_member (f) && find_field (f->ty, mi->name, 0))
+				break;	// a member of an anonymous union (partition_info's list_array)
 		if (!f)
-			error_at (mi->name, "'%.*s' is neither a member nor the base of '%.*s'",
+			error_at (mi->name, "'%.*s' is neither a member nor a base of '%.*s'",
 			          mi->name->len, mi->name->loc, c->name->len, c->name->loc);
 	}
-	// the base first, by the init list's constructor or its default one;
-	// then _vp, so that virtual calls from here on are the class's own
-	if (c->base && c->base->ctor)
-		cur = cur->next = ctor_call (c->base, member_addr (field_named (c, "_b"), at), bi ? bi->args : 0, bi ? bi->name : at, 0);
-	else if (bi && bi->args)
-		error_at (bi->name, "'%.*s' has no constructor", bi->name->len, bi->name->loc);
-	if (c->poly)
+	// the bases first, in their order, by the init list's constructors or
+	// their default ones; then _vp, so that virtual calls from here on are
+	// the class's own
+	for (i = 0; i < c->nbases; i++) {
+		Class *b = c->bases[i];
+		MemInit *bi = bm[i];
+		if (b->ctor)
+			cur = cur->next = ctor_call (b, base_addr (c, i, at), bi ? bi->args : 0, bi ? bi->name : at, 0);
+		else if (bi && bi->args && !bi->args->next && c->bfield[i]) {
+			// a base without a constructor built as a copy (X2): this->_bN =
+			// *(struct Base *) &v, of the base or a class derived from it
+			Node *v = bi->args, *lhs, *asg, *d;
+			expr (v);
+			if (!v->lvalue || !derives (class_of (v->ty), b))
+				error_at (bi->name, "'%.*s' has no constructor, and is built from what is not one", bi->name->len, bi->name->loc);
+			take_address (v);
+			tcast (v, pointer_to (b->rec));
+			d = mk (ND_PREFIX, bi->name);
+			d->op = make_ident (bi->name, "*");
+			d->lhs = v;
+			d->ty = b->rec;
+			d->lvalue = 1;
+			lhs = mk (ND_MEMBER, bi->name);
+			lhs->lhs = mk_this (bi->name);
+			lhs->op = make_ident (bi->name, "->");
+			lhs->name = c->bfield[i]->name;
+			expr (lhs);
+			asg = mk (ND_ASSIGN, bi->name);
+			asg->op = make_ident (bi->name, "=");
+			asg->lhs = lhs;
+			asg->rhs = d;
+			asg->ty = lhs->ty;
+			cur = cur->next = mk_stmt (asg);
+		} else if (bi && bi->args && c->bfield[i])
+			error_at (bi->name, "'%.*s' has no constructor", bi->name->len, bi->name->loc);
+	}
+	if (c->poly) {
 		cur = cur->next = set_vp (c, at);
+		if (c->sites) {
+			cur->next = set_sites (c, at);
+			while (cur->next)
+				cur = cur->next;
+		}
+	}
 	for (f = c->rec->def->fields; f; f = f->next) {
 		Class *fc = class_of (f->ty);
-		if (!f->name || f->anon)
+		Field *target = f;
+		if (anon_member (f)) {
+			// members of an anonymous union or struct, by their own names (X2)
+			for (mi = inits; mi; mi = mi->next)
+				if ((target = find_field (f->ty, mi->name, 0)))
+					break;
+			if (!mi)
+				continue;
+			fc = class_of (target->ty);
+			if (fc && fc->needs_ctor)
+				error_at (mi->name, "a member with a constructor in an anonymous union");
+		} else if (!f->name || f->anon)
 			continue;
-		for (mi = inits; mi; mi = mi->next)
-			if (same_tok (f->name, mi->name))
-				break;
-		if (fc && fc->needs_ctor)
+		else
+			for (mi = inits; mi; mi = mi->next)
+				if (same_tok (f->name, mi->name))
+					break;
+		if (f->ty->kind == T_ARRAY && needs (f->ty, 0) && target == f) {
+			// each element by its default constructor (X2: item.h's dec_buf)
+			Class *ec = class_of (f->ty->base);
+			int k;
+			if (mi)
+				error_at (mi->name, "an array of objects in an init list is not supported");
+			for (k = 0; k < f->ty->len; k++)
+				cur = cur->next = ctor_call (ec, element_addr (f, 0, k, at), 0, at, 0);
+		} else if (fc && fc->needs_ctor)
 			cur = cur->next = ctor_call (fc, member_addr (f, at), mi ? mi->args : 0, mi ? mi->name : at, 0);
 		else if (mi) {
 			Node *lhs = mk (ND_MEMBER, mi->name), *a = mi->args, *asg;
@@ -3471,8 +5035,8 @@ static Node *ctor_inits (Class *c, MemInit *inits, Token *at)
 			}
 			lhs->lhs = mk_this (mi->name);
 			lhs->op = make_ident (mi->name, "->");
-			lhs->name = f->name;
-			if (f->ty->kind == T_REF) {
+			lhs->name = target == f ? f->name : mi->name;
+			if (target->ty->kind == T_REF && target == f) {
 				// the pointer underneath
 				lhs->ty = pointer_to (f->ty->base);
 				lhs->lvalue = 1;
@@ -3539,16 +5103,25 @@ static void function_body (Node *n, Class *c, Method *m)
 		// the members' destructors, last first, after the body, and the
 		// base's after them
 		Field *f;
-		if (c->base && c->base->needs_dtor) {
-			Obj *o = xalloc (sizeof *o);
-			o->cls = c->base;
-			o->member = field_named (c, "_b");
-			cs->objs = o;
-		}
+		int i;
+		// the bases', last first, after the members' (X2: each base)
+		for (i = 0; i < c->nbases; i++)
+			if (c->bases[i]->needs_dtor) {
+				Obj *o = xalloc (sizeof *o);
+				o->cls = c->bases[i];
+				o->member = c->bfield[i];
+				o->self = !c->bfield[i];
+				o->next = cs->objs;
+				cs->objs = o;
+			}
 		if (c->poly) {
 			// _vp the class's own again: virtual calls in the body are its
-			Node *v = set_vp (c, n->body->tok);
-			v->next = n->body->body;
+			// (and the secondary ones, X2)
+			Node *v = set_vp (c, n->body->tok), *t;
+			v->next = set_sites (c, n->body->tok);
+			for (t = v; t->next; t = t->next)
+				;
+			t->next = n->body->body;
 			n->body->body = v;
 		}
 		for (f = c->rec->def->fields; f; f = f->next) {
@@ -3559,6 +5132,17 @@ static void function_body (Node *n, Class *c, Method *m)
 				o->member = f;
 				o->next = cs->objs;
 				cs->objs = o;
+			} else if (f->name && !f->anon && f->ty->kind == T_ARRAY && needs (f->ty, 1)) {
+				// an array of objects: the last element first (X2)
+				int k;
+				for (k = 0; k < f->ty->len; k++) {
+					Obj *o = xalloc (sizeof *o);
+					o->cls = class_of (f->ty->base);
+					o->member = f;
+					o->index = k + 1;
+					o->next = cs->objs;
+					cs->objs = o;
+				}
 			}
 		}
 	}
@@ -3600,7 +5184,8 @@ static void funcdef (Node *n)
 		for (m = c->methods; m; m = m->next)
 			if ((d->is_ctor ? m->is_ctor : d->is_dtor ? m->is_dtor :
 			     !m->is_ctor && !m->is_dtor && same_tok (m->name, d->name)) &&
-			    same_params (m->fty, dt, !m->is_static, 0))
+			    same_params (m->fty, dt, !m->is_static, 0) &&
+			    m->is_const == (d->type && d->type->kind == TY_FUNC && d->type->const_method))
 				break;
 		if (!m)
 			error_at (d->name, "'%.*s' is not a member function of '%.*s'", d->name->len, d->name->loc,
@@ -3609,12 +5194,592 @@ static void funcdef (Node *n)
 			error_at (d->name, "a member function defined twice");
 		n->decl = lowered (c, m, d, d->spec->storage & ~(ST_STATIC | ST_VIRTUAL | ST_INLINE | ST_EXPLICIT));
 		function_body (n, c, m);
-		if (m == c->key)
-			// the class's vtable, in the unit of its key function
+		if (m == c->key) {
+			// the class's vtable, in the unit of its key function (and its
+			// secondary ones, X2)
 			append (&n->post, raw (d->tok, vtbl_text (c, "")));
+			if (c->sites)
+				append (&n->post, raw (d->tok, site_vtbls (c, "", 1, n)));
+		}
 		return;
 	}
 	function_body (n, 0, 0);
+}
+
+// ---- C++: instantiating templates (X2) ----
+
+static int in_list_storage (Token *t)
+{
+	return equal (t, "static") || equal (t, "inline") || equal (t, "extern") || equal (t, "typedef");
+}
+
+static int has_body (Template *tm)
+{
+	Token *t;
+	for (t = tm->start; t && t != tm->end; t = t->next)
+		if (equal (t, "{"))
+			return 1;
+	return 0;
+}
+
+static int nparams_of (Template *tm)
+{
+	TParam *p;
+	int n = 0;
+	for (p = tm->params; p; p = p->next)
+		n++;
+	return n;
+}
+
+// the tokens of a default argument, copied, ending in TK_EOF
+static Token *copy_range (Token *start, Token *end)
+{
+	Token head = {0}, *cur = &head, *t;
+	for (t = start; t && t != end && t->kind != TK_EOF; t = t->next)
+		cur = cur->next = copy_token (t);
+	t = copy_token (end ? end : start);
+	t->kind = TK_EOF;
+	t->len = 0;
+	cur->next = t;
+	return head.next;
+}
+
+// the arguments of TARGS for TM's parameters (defaults filling the rest), as
+// types (TYPES[i]) and values (VALS[i], TYPES[i] 0); their number
+static int eval_targs (Template *tm, TArg *targs, Ty **types, long long *vals, Token *at)
+{
+	TParam *p;
+	TArg *a = targs;
+	int n = 0;
+	for (p = tm->params; p; p = p->next, n++) {
+		TArg *x = a;
+		if (n >= 16)
+			error_at (at, "more than 16 template parameters");
+		if (a)
+			a = a->next;
+		else if (p->def)
+			x = parse_targ_from (copy_range (p->def, p->def_end), p->is_type);
+		else
+			error_at (at, "too few arguments for the template '%.*s'", tm->name->len, tm->name->loc);
+		if (p->is_type) {
+			if (!x->type)
+				error_at (at, "a template's argument %d is a type", n + 1);
+			types[n] = type_name_type (x->type);
+			vals[n] = 0;
+		} else {
+			if (!x->expr)
+				error_at (at, "a template's argument %d is a value", n + 1);
+			types[n] = 0;
+			vals[n] = const_value (x->expr);
+		}
+	}
+	if (a)
+		error_at (at, "too many arguments for the template '%.*s'", tm->name->len, tm->name->loc);
+	return n;
+}
+
+static char *targs_key (int n, Ty **types, long long *vals, Token *at)
+{
+	Buf b = {0};
+	int i;
+	buf_add (&b, "", 0);
+	for (i = 0; i < n; i++)
+		if (types[i])
+			mangle_ty (&b, types[i], at);
+		else if (vals[i] < 0)
+			buf_fmt (&b, "Ln%lldE", -vals[i]);
+		else
+			buf_fmt (&b, "L%lldE", vals[i]);
+	return b.p;
+}
+
+// an explicit specialization's arguments, mangled (once): template<> class
+// X<4> { ... }, its tokens' X<4>
+static char *spec_key (Template *sp)
+{
+	Ty *types[16];
+	long long vals[16];
+	Token *after;
+	TArg *a, *t;
+	int n = 0;
+	if (sp->key)
+		return sp->key;
+	a = parse_targs_at (sp->name->next, &after);
+	for (t = a; t; t = t->next, n++) {
+		if (n >= 16)
+			error_at (sp->name, "more than 16 template arguments");
+		types[n] = t->type ? type_name_type (t->type) : 0;
+		vals[n] = t->type ? 0 : const_value (t->expr);
+	}
+	sp->key = targs_key (n, types, vals, sp->name);
+	return sp->key;
+}
+
+// a parameter's name in the instance: a typedef of its argument, written in
+// the C before the instance and known to the parser and to sema
+static Token *param_type (Token *inst, Token *pname, Ty *ty, Node *outer, Token *at)
+{
+	Token *t = make_ident (at, xformat ("%.*s__%.*s", inst->len, inst->loc, pname->len, pname->loc));
+	char *text;
+	if (find_in (file_scope, t))
+		return t;
+	text = ty_str (ty, xstrndup (t->loc, t->len));
+	if (!text)
+		error_at (at, "a template argument of a type C cannot name");
+	add_sym (file_scope, t, S_TYPEDEF, ty);
+	parse_declare_type (t);
+	append (&outer->pre, raw (at, xformat ("typedef %s;", text)));
+	return t;
+}
+
+// TM's tokens copied for an instance: its parameters (PARAMS, by position)
+// as the instance's typedefs or numbers; the template's name TNAME, where it
+// is not followed by <args>, as CNAME; and if STRIP, `TNAME <args>` (a
+// specialization's head, or X<T>:: before an outside member's name) as CNAME
+static Token *instance_tokens (Template *tm, Token *tname, Token *cname, Token **ptoks, long long *vals, int np,
+                               int strip, Token *rename_at)
+{
+	Token head = {0}, *cur = &head, *t, *prev = 0;
+	for (t = tm->start; t && t != tm->end && t->kind != TK_EOF; t = t->next) {
+		Token *c = copy_token (t);
+		int member = prev && (equal (prev, ".") || equal (prev, "->") || equal (prev, "::"));
+		prev = t;
+		if (t == rename_at) {
+			// a function template's own name: the instance's
+			c->loc = cname->loc;
+			c->len = cname->len;
+			cur = cur->next = c;
+			continue;
+		}
+		if (t->kind == TK_IDENT && !member) {
+			TParam *p;
+			int i = 0;
+			for (p = tm->params; p && i < np; p = p->next, i++)
+				if (p->name && t->len == p->name->len && !memcmp (t->loc, p->name->loc, t->len))
+					break;
+			if (p && i < np) {
+				if (ptoks[i]) {
+					c->loc = ptoks[i]->loc;
+					c->len = ptoks[i]->len;
+				} else if (vals[i] >= 0) {
+					c->kind = TK_NUM;
+					c->loc = xformat ("%lld", vals[i]);
+					c->len = strlen (c->loc);
+				} else {
+					// (-5)
+					Token *a = copy_token (t), *m = copy_token (t), *z = copy_token (t);
+					a->kind = TK_PUNCT; a->loc = "("; a->len = 1;
+					m->kind = TK_PUNCT; m->loc = "-"; m->len = 1;
+					c->kind = TK_NUM; c->loc = xformat ("%lld", -vals[i]); c->len = strlen (c->loc);
+					z->kind = TK_PUNCT; z->loc = ")"; z->len = 1;
+					cur = cur->next = a;
+					cur = cur->next = m;
+					cur = cur->next = c;
+					cur = cur->next = z;
+					continue;
+				}
+				cur = cur->next = c;
+				continue;
+			}
+			if (tname && same_tok (t, tname)) {
+				if (strip && equal (t->next, "<")) {
+					// X <args> [::]: the instance's name
+					int d = 0;
+					Token *u = t->next;
+					do {
+						if (equal (u, "<")) d++;
+						else if (equal (u, ">")) d--;
+						else if (equal (u, ">>")) d -= 2;
+						u = u->next;
+					} while (d > 0 && u->kind != TK_EOF);
+					c->loc = cname->loc;
+					c->len = cname->len;
+					cur = cur->next = c;
+					// go on after the '>'
+					for (; t->next != u; t = t->next)
+						;
+					prev = t;
+					continue;
+				}
+				if (!equal (t->next, "<")) {
+					c->loc = cname->loc;
+					c->len = cname->len;
+				}
+			}
+		}
+		cur = cur->next = c;
+	}
+	t = copy_token (tm->end ? tm->end : tm->start);
+	t->kind = TK_EOF;
+	t->len = 0;
+	cur->next = t;
+	return head.next;
+}
+
+// a declaration parsed again, typed at file scope as if it came before
+// OUTER, and printed before it
+static void sema_instance (Node *n, Node *outer)
+{
+	Scope *saved_sc = sc;
+	Class *saved_class = cur_class;
+	Method *saved_method = cur_method;
+	Ty *saved_ret = cur_ret;
+	CScope *saved_cs = cs;
+	int saved_in = in_function, saved_pack = pack_cur;
+	Scope *saved_fn = fn_scope;
+	Node *saved_temps = fn_temps;
+	sc = file_scope;
+	cur_class = 0;
+	cur_method = 0;
+	cur_ret = 0;
+	cs = 0;
+	in_function = 0;
+	fn_scope = 0;
+	fn_temps = 0;
+	pack_cur = 0;
+	cur_top = n;
+	if (n->kind == ND_FUNCDEF)
+		funcdef (n);
+	else if (n->kind == ND_DECL)
+		declaration (n->decl, 1);
+	else
+		error_at (n->tok, "an instantiation of what is not a class or function");
+	cur_top = outer;
+	sc = saved_sc;
+	cur_class = saved_class;
+	cur_method = saved_method;
+	cur_ret = saved_ret;
+	cs = saved_cs;
+	in_function = saved_in;
+	pack_cur = saved_pack;
+	fn_scope = saved_fn;
+	fn_temps = saved_temps;
+	append (&outer->pre, n);
+}
+
+static void instantiate_member (TmplInfo *ti, Template *m, Inst *in, Node *outer);
+
+// X<TARGS>: its instantiation (made once in a unit)
+static Ty *instantiate_class (Sym *y, TArg *targs, Token *at)
+{
+	TmplInfo *ti = y->ti;
+	Template *src = 0;
+	Ty *types[16], *rec;
+	Token *ptoks[16];
+	long long vals[16];
+	Inst *in;
+	Node *outer = cur_top, *n;
+	TParam *p;
+	char *key;
+	int np, i, kind = T_STRUCT;
+	if (!ti->tm)
+		error_at (at, "the class template '%.*s' is not declared", at->len, at->loc);
+	if (!outer)
+		error_at (at, "a template instantiated outside a declaration");
+	np = eval_targs (ti->tm, targs, types, vals, at);
+	key = targs_key (np, types, vals, at);
+	for (in = ti->insts; in; in = in->next)
+		if (!strcmp (in->key, key))
+			return in->rec;
+	for (i = 0; i < ti->nspecs; i++)
+		if (!strcmp (spec_key (ti->specs[i]), key))
+			src = ti->specs[i];
+	if (!src)
+		src = ti->tm;
+	if (!has_body (src))
+		error_at (at, "'%.*s<...>' is declared but not defined", at->len, at->loc);
+	in = xalloc (sizeof *in);
+	in->key = key;
+	in->cname = make_ident (at, xformat ("%.*s_I%s_E", ti->tm->name->len, ti->tm->name->loc, key));
+	in->nargs = np;
+	for (i = 0; i < np; i++) {
+		in->args[i] = types[i];
+		in->vals[i] = vals[i];
+	}
+	in->next = ti->insts;
+	ti->insts = in;
+	{
+		Token *t = src->start;
+		while (in_list_storage (t))
+			t = t->next;
+		if (equal (t, "union"))
+			kind = T_UNION;
+	}
+	// the class, incomplete until its body is typed, so that it may name itself
+	rec = new_ty (kind, -1, 1);
+	rec->def = rec;
+	rec->tag = in->cname;
+	{
+		Scope *saved = sc;
+		sc = file_scope;
+		add_tag (in->cname, rec);
+		sc = saved;
+	}
+	in->rec = rec;
+	// the parameters' typedefs (a specialization has none of its own)
+	for (p = src == ti->tm ? ti->tm->params : 0, i = 0; p; p = p->next, i++)
+		ptoks[i] = types[i] && p->name ? param_type (in->cname, p->name, types[i], outer, at) : 0;
+	n = parse_decl_from (instance_tokens (src, ti->tm->name, in->cname, ptoks, vals, src == ti->tm ? np : 0,
+	                                      src != ti->tm, 0), 0, 0);
+	sema_instance (n, outer);
+	if (!rec->cls || !rec->complete)
+		error_at (at, "'%.*s<...>' did not become a class", at->len, at->loc);
+	rec->cls->ti = ti;
+	rec->cls->inst = in;
+	rec->cls->tname = ti->tm->name;
+	// its members defined outside the class so far
+	for (i = 0; i < ti->nmembers; i++)
+		instantiate_member (ti, ti->members[i], in, outer);
+	return rec;
+}
+
+// template <class T> ... X<T>::f (...) { ... } for the instance IN
+static void instantiate_member (TmplInfo *ti, Template *m, Inst *in, Node *outer)
+{
+	Token *ptoks[16];
+	TParam *p;
+	int i, np = nparams_of (m);
+	Node *n;
+	if (np != in->nargs)
+		error_at (m->tok, "a member of '%.*s' outside its class with %d template parameters, not %d", ti->tm->name->len,
+		          ti->tm->name->loc, np, in->nargs);
+	for (p = m->params, i = 0; p; p = p->next, i++)
+		ptoks[i] = in->args[i] && p->name ? param_type (in->cname, p->name, in->args[i], outer, m->tok) : 0;
+	n = parse_decl_from (instance_tokens (m, ti->tm->name, in->cname, ptoks, in->vals, np, 1, 0), 0, 0);
+	sema_instance (n, outer);
+}
+
+static int tparam_index (Template *tm, Token *name)
+{
+	TParam *p;
+	int i = 0;
+	for (p = tm->params; p; p = p->next, i++)
+		if (p->name && same_tok (p->name, name))
+			return i;
+	return -1;
+}
+
+// does a type written with SP name one of TM's parameters?
+static int dependent (Template *tm, Spec *sp)
+{
+	TArg *ta;
+	if (sp->kind != SP_WORDS || !sp->nwords)
+		return 0;
+	if (sp->is_typedef_name && tparam_index (tm, sp->words[0]) >= 0)
+		return 1;
+	for (ta = sp->targs; ta; ta = ta->next)
+		if ((ta->type && dependent (tm, ta->type->spec)) ||
+		    (ta->expr && ta->expr->kind == ND_IDENT && tparam_index (tm, ta->expr->tok) >= 0))
+			return 1;
+	return 0;
+}
+
+// deduction (X2): what the parameter's type, as written (SP and the
+// declarator chain T), says of TM's parameters, against an argument of type
+// A; 0 if they disagree
+static int deduce (Template *tm, Spec *sp, Type *t, Ty *a, int top, Ty **types, long long *vals, int *bound)
+{
+	if (!dependent (tm, sp))
+		return 1;	// says nothing; the call's conversions decide
+	if (t && t->kind == TY_REF)
+		return deduce (tm, sp, t->base, a, 0, types, vals, bound);
+	if (t && t->kind == TY_PTR) {
+		a = decay (a);
+		if (!is_ptr (a))
+			return 0;
+		return deduce (tm, sp, t->base, a->base, 0, types, vals, bound);
+	}
+	if (t && t->kind != TY_BASE)
+		return 1;	// arrays, functions, members: nothing deduced from them
+	if (sp->kind == SP_WORDS && sp->is_typedef_name && sp->nwords == 1 && !sp->has_targs) {
+		int i = tparam_index (tm, sp->words[0]), q;
+		Ty *b;
+		if (i < 0)
+			return 1;
+		if (top)
+			a = decay (a);
+		q = a->qual & ~sp->qual & (Q_CONST | Q_VOLATILE);
+		b = qualified (unqualified (a), top ? 0 : q);
+		if (bound[i] == 2)
+			return 1;	// given (f<char> (...)): the argument converts
+		if (bound[i])
+			return same_type (types[i], b) && (types[i]->qual & (Q_CONST | Q_VOLATILE)) == (b->qual & (Q_CONST | Q_VOLATILE));
+		types[i] = b;
+		bound[i] = 1;
+		return 1;
+	}
+	if (sp->has_targs) {
+		// X<T> against an instance of X
+		Class *k = class_of (a);
+		Sym *y = find_sym (sp->words[0]);
+		TArg *ta;
+		int j = 0;
+		if (!y || y->kind != S_TMPL || !k || !k->ti || k->ti != y->ti)
+			return 0;
+		for (ta = sp->targs; ta; ta = ta->next, j++) {
+			if (j >= k->inst->nargs)
+				return 0;
+			if (ta->type && k->inst->args[j]) {
+				if (!deduce (tm, ta->type->spec, ta->type->type, k->inst->args[j], 0, types, vals, bound))
+					return 0;
+			} else if (ta->expr && ta->expr->kind == ND_IDENT && !k->inst->args[j]) {
+				int i = tparam_index (tm, ta->expr->tok);
+				if (i >= 0 && bound[i] != 2) {
+					if (bound[i] && vals[i] != k->inst->vals[j])
+						return 0;
+					vals[i] = k->inst->vals[j];
+					bound[i] = 1;
+				}
+			}
+		}
+	}
+	return 1;
+}
+
+// f (ARGS) of the function template of Y, with TARGS given: the
+// instantiation's function (made once in a unit)
+static Sym *instantiate_function (Sym *y, TArg *targs, Node *args, Token *at)
+{
+	TmplInfo *ti = y->ti;
+	Template *tm = ti->tm;
+	Ty *types[16];
+	Token *ptoks[16];
+	long long vals[16];
+	int bound[16], np = nparams_of (tm), i;
+	Inst *in;
+	Node *outer = cur_top, *n, *a;
+	Decl *d, *pd;
+	TParam *p;
+	TArg *ta;
+	char *key;
+	Sym *f;
+	if (np > 16)
+		error_at (at, "more than 16 template parameters");
+	if (!outer)
+		error_at (at, "a template instantiated outside a declaration");
+	memset (bound, 0, sizeof bound);
+	memset (types, 0, sizeof types);
+	memset (vals, 0, sizeof vals);
+	// the arguments given, f<int> (...)
+	for (ta = targs, p = tm->params, i = 0; ta && p; ta = ta->next, p = p->next, i++) {
+		if (p->is_type) {
+			if (!ta->type)
+				error_at (at, "a template's argument %d is a type", i + 1);
+			types[i] = type_name_type (ta->type);
+		} else {
+			if (!ta->expr)
+				error_at (at, "a template's argument %d is a value", i + 1);
+			vals[i] = const_value (ta->expr);
+		}
+		bound[i] = 2;
+	}
+	if (ta)
+		error_at (at, "too many template arguments");
+	// the rest from the call's arguments
+	if (!ti->pattern) {
+		Token *names[16];
+		int k = 0;
+		for (p = tm->params; p; p = p->next)
+			if (p->is_type && p->name)
+				names[k++] = p->name;
+		ti->pattern = parse_decl_from (copy_range (tm->start, tm->end), names, k);
+	}
+	d = ti->pattern->decl;
+	if (!d || !d->type || d->type->kind != TY_FUNC)
+		error_at (at, "the function template '%.*s' is not a function", at->len, at->loc);
+	for (pd = d->type->params, a = args; pd && a; pd = pd->next, a = a->next)
+		if (!deduce (tm, pd->spec, pd->type, a->ty, 1, types, vals, bound))
+			error_at (at, "the arguments of '%.*s' disagree about its template parameters", at->len, at->loc);
+	for (p = tm->params, i = 0; p; p = p->next, i++)
+		if (!bound[i]) {
+			TArg *x;
+			if (!p->def)
+				error_at (at, "'%.*s': its template parameter %d is not deduced", at->len, at->loc, i + 1);
+			x = parse_targ_from (copy_range (p->def, p->def_end), p->is_type);
+			if (p->is_type)
+				types[i] = type_name_type (x->type);
+			else
+				vals[i] = const_value (x->expr);
+		}
+	key = targs_key (np, types, vals, at);
+	for (in = ti->insts; in; in = in->next)
+		if (!strcmp (in->key, key))
+			return in->fn;
+	in = xalloc (sizeof *in);
+	in->key = key;
+	in->cname = make_ident (at, xformat ("%.*s_I%s_E", tm->name->len, tm->name->loc, key));
+	in->nargs = np;
+	for (i = 0; i < np; i++) {
+		in->args[i] = types[i];
+		in->vals[i] = vals[i];
+	}
+	in->next = ti->insts;
+	ti->insts = in;
+	for (p = tm->params, i = 0; p; p = p->next, i++)
+		ptoks[i] = p->is_type && p->name ? param_type (in->cname, p->name, types[i], outer, at) : 0;
+	n = parse_decl_from (instance_tokens (tm, 0, in->cname, ptoks, vals, np, 0, tm->name), 0, 0);
+	// in each unit that uses it
+	if (n->decl && n->decl->spec)
+		n->decl->spec->storage = (n->decl->spec->storage & ~(ST_INLINE | ST_EXTERN)) | ST_STATIC;
+	sema_instance (n, outer);
+	f = find_in (file_scope, in->cname);
+	if (!f || f->kind != S_FUNC)
+		error_at (at, "'%.*s<...>' did not become a function", at->len, at->loc);
+	in->fn = f;
+	return f;
+}
+
+// a template's declaration, as sema meets it at file scope
+static void register_template (Node *n)
+{
+	Template *tm = n->tmpl;
+	Sym *y;
+	int i;
+	switch (tm->kind) {
+	case TM_CLASS: case TM_FUNC:
+		if (tm->name->kind != TK_IDENT)
+			error_at (tm->tok, "a template of what has no name");
+		y = find_in (file_scope, tm->name);
+		if (!y || y->kind != S_TMPL) {
+			y = add_sym (file_scope, tm->name, S_TMPL, ty_void);
+			y->ti = xalloc (sizeof (TmplInfo));
+		}
+		if (!y->ti->tm || has_body (tm))
+			y->ti->tm = tm;
+		y->ti->is_func = tm->kind == TM_FUNC;
+		return;
+	case TM_SPEC:
+		if (tm->params)
+			error_at (tm->tok, "partial specializations are not supported");
+		if (!equal (tm->name->next, "<"))
+			error_at (tm->tok, "explicit specializations of function templates are not supported");
+		y = find_in (file_scope, tm->name);
+		if (!y || y->kind != S_TMPL || y->ti->is_func)
+			error_at (tm->name, "a specialization of '%.*s', which is not a class template", tm->name->len, tm->name->loc);
+		if (y->ti->nspecs == 64)
+			error_at (tm->tok, "more than 64 specializations of one template");
+		y->ti->specs[y->ti->nspecs++] = tm;
+		return;
+	case TM_MEMBER:
+		y = find_in (file_scope, tm->qual);
+		if (y && y->kind == S_TMPL && !y->ti->is_func) {
+			// X<T>::f: for each instance there is, and those to come
+			Inst *in;
+			if (y->ti->nmembers == 256)
+				error_at (tm->tok, "more than 256 members of one class template outside it");
+			y->ti->members[y->ti->nmembers++] = tm;
+			for (in = y->ti->insts; in; in = in->next)
+				instantiate_member (y->ti, tm, in, n);
+			return;
+		}
+		// a member template of a class (THD::binlog_prepare_pending_rows_event):
+		// instantiated where it is called (not yet)
+		return;
+	case TM_INST:
+		// template class X<Y>;: the instantiations are made where they are used
+		(void)i;
+		return;
+	}
 }
 
 // C++: the unit's global objects constructed before main, and destroyed
@@ -3647,6 +5812,8 @@ void sema (Node *unit)
 	init_tail = &init_stmts;
 	fini_stmts = 0;
 	rt_declared = 0;
+	pmf_declared = 0;
+	n_thunks = 0;
 	for (n = unit; n; n = n->next) {
 		cur_top = n;
 		// X1: in an unnamed namespace, functions and objects are the unit's
@@ -3660,11 +5827,8 @@ void sema (Node *unit)
 			funcdef (n);
 		else if (n->kind == ND_PRAGMA)
 			pragma (n->tok);
-		else if (n->kind == ND_TEMPLATE) {
-			// X1: kept as its tokens, to be instantiated where used (not yet)
-			if (n->tmpl->kind == TM_FUNC && n->tmpl->name->kind == TK_IDENT)
-				add_sym (sc, n->tmpl->name, S_TMPL, ty_void);
-		}
+		else if (n->kind == ND_TEMPLATE)
+			register_template (n);	// X2
 		else
 			declaration (n->decl, 1);
 		last = n;

@@ -596,6 +596,69 @@ their shapes) and `p_members.cpp` (pointers to members, placement new,
 class `operator new`, explicit destructor calls). The refusals
 `e_template.cpp`, `e_tclass.cpp`, `e_memptr.cpp`, `e_namespace.cpp`.
 
+### X2, first part: what MySQL's headers need (2026-12-28)
+
+What the sweep of MySQL's units (`mysql-units.sh -translate -c4ix`) asked
+for next, in its order; each with a program in `tests/` that prints as g++
+`-m32`'s does, through gcc and through c4lc on c4m32:
+
+- **Templates instantiated** (plan section 8, `t_tmpl1.cpp`): a use
+  `X<args>` copies the template's tokens, its name made the instance's
+  (`List_I4Item_E`), a type parameter a typedef of its argument that the C
+  declares (`List_I4Item_E__T`), a value parameter its number; the copy is
+  parsed and typed at file scope and printed before the declaration that
+  needed it, once in a unit. Explicit specializations are chosen by their
+  arguments (`Bitmap<64>`), defaults fill missing arguments, members
+  defined outside the class (`template <class T> T *List<T>::nth (int)`)
+  are made for each instance, a base `X<args>` and its init list entry by
+  the template's name work. Function templates deduce from `T`, `T *`,
+  `const T &` and `X<T> &`, or take `f<int> (...)`, and are static in each
+  unit. Not yet: member templates (`THD::binlog_prepare_pending_rows_event`),
+  partial specializations (refused), function specializations (refused).
+- **`new` and `delete`** (`t_mi1.cpp`): `new (args) T` and a class's own
+  `operator new`, by overload resolution, then the constructor only if the
+  storage is not 0 (MySQL's `operator new`s are `throw ()`: 0 for no
+  memory); `delete` of a class with its own `operator delete` calls it, and
+  through a virtual destructor its deleting destructor (`X__DD`, the vtable
+  slot `_ddel`), so that the dynamic class's operator delete gets the
+  storage. The runtime gained `__c4x_delete_dd`.
+- **Several bases and Itanium's layout, first part** (`t_mi1.cpp`): a
+  polymorphic class over a base without virtuals (`handler : Sql_alloc`,
+  `st_lex : Query_tables_list`), with its own vtable pointer first; an empty
+  base takes no room (as Itanium's); several bases with data, each at its
+  offset (`_bN`); conversions to a base at an offset are `&p->_bN` (0 kept
+  0), and casts back subtract the offset; every base built and destroyed in
+  order, an empty one at `this`. Sizes agree with g++'s in the tests.
+- **A second polymorphic base** (`t_mi2.cpp`: THD : Statement : ilink,
+  Query_arena; Item_splocal's Settable_routine_parameter): each such
+  base's subobject has a vtable of its own for the class (`C__vtbl_N`),
+  whose entries overridden above it are thunks adjusting `this`
+  (`X__f__codes__thnN`); constructors, destructors and the implicit copy set
+  those vtable pointers; a virtual call of such a base's function on the
+  derived class goes through its subobject; a function overriding such a
+  base's virtual is virtual. Not yet: `delete` through a pointer to such a
+  base (it frees at the subobject's address), virtual bases (refused).
+- **`const` overloads** (`t_const1.cpp`): `f () const` is a function of its
+  own (`X__f__vK`); a const object takes only const ones, `this` in a const
+  member function is const, and otherwise the non-const one wins.
+- **Pointers to members** (`t_pm1.cpp`): a data member's is its offset
+  (`int` in C), a member function's `struct __c4x_pmf { void *f; int adj;
+  }`, `f` the function or 1 + 4 times its vtable slot; `&X::m`, `.*`,
+  `->*`, and calls through them, virtual or not (`Item::walk`).
+- **The implicit copy constructor** (`t_arr1.cpp`), made once in a unit
+  when a copy needs more than the bytes: the bytes, then the copy
+  constructors of bases and members that have them, and the vtable pointer.
+- **Arrays of objects** as members (`my_decimal dec_buf[3]`) and locals,
+  element by element (up to 64), destroyed last first; members of an
+  anonymous union in an init list; a base named by a typedef and built as a
+  copy (`my_decimal : decimal_t`); `Base::operator=` by name, of a class
+  without one, as a struct assignment.
+- A C function declared again with other parameters (MySQL's `stpcpy`
+  against libc.h's) is the one function, of its first type; `__typeof`;
+  `__builtin_offsetof` and `__alignof__` written as their values for c4lc.
+
+`mysql-units.sh -translate -c4ix`: 79 of 135 units translate, from 3. Of the rest, 27 stop at a `goto` out of a scope with destructors, 20 at `table_def`'s constructors, and the others at one thing each (temporaries with destructors, `new (root) T[n]` of a class, the address of an overloaded function, a member template).
+
 ## Files
 
 | file | what |

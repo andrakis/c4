@@ -13,7 +13,12 @@ enum {
 	T_VOID, T_BOOL, T_CHAR, T_SCHAR, T_UCHAR, T_SHORT, T_USHORT, T_INT, T_UINT,
 	T_LONG, T_ULONG, T_LLONG, T_ULLONG, T_FLOAT, T_DOUBLE, T_LDOUBLE,
 	T_ENUM, T_PTR, T_ARRAY, T_FUNC, T_STRUCT, T_UNION,
-	T_REF		// C++: a reference, which is a pointer underneath
+	T_REF,		// C++: a reference, which is a pointer underneath
+	T_MEMPTR	// C++ (X2): a pointer to a member of class mrec, of type base:
+			// a data member's is its offset (int, -1 for none); a
+			// member function's (base a T_FUNC, without this) is
+			// struct __c4x_pmf { void *f; int adj; }, f the function
+			// or 1 + 4 * its vtable slot
 };
 
 struct Class;
@@ -49,6 +54,7 @@ struct Ty {
 	int is_unsigned_enum;	// T_ENUM: all values >= 0 (gcc then makes it unsigned int)
 	struct Class *cls;	// C++: a class's members, constructors and the rest
 	const char *cname;	// gcc's own type, which C names only so (__builtin_va_list)
+	Ty *mrec;		// T_MEMPTR: the class
 };
 
 extern Ty *ty_void, *ty_bool, *ty_char, *ty_schar, *ty_uchar, *ty_short, *ty_ushort,
@@ -59,6 +65,7 @@ void types_init (void);
 Ty *new_ty (int kind, int size, int align);
 Ty *pointer_to (Ty *t);
 Ty *ref_to (Ty *t);
+Ty *memptr_to (Ty *t, Ty *rec);	// X2: a pointer to a member of REC of type T
 Ty *array_of (Ty *t, int len);
 Ty *func_type (Ty *ret);
 Ty *qualified (Ty *t, int qual);	// a copy with these qualifiers added

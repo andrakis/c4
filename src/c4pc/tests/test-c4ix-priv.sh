@@ -57,7 +57,7 @@ if command -v mke2fs > /dev/null; then
   has "root: a sector of hd0 read: 0" disk.txt "root reads a disk's sector"
   has "alice: a sector of hd0 read: -1" disk.txt "... a user does not"
   n=0
-  for t in mount umount mkfs shutdown hostname date ifconfig persist vm; do grep -q "^$t: only root may " $W/disk.txt && n=$((n + 1)) || echo "        $t did not say so"; done
+  for t in mount umount mkfs shutdown hostname date ifconfig persist vm; do grep -q "^$t: only root" $W/disk.txt && n=$((n + 1)) || echo "        $t did not say so"; done
   [ $n = 9 ] && ok "mount, umount, mkfs, shutdown, hostname, date, ifconfig, persist and vm: only root may" || bad "$n of 9 tools said only root may"
   grep -qE '^hd0 ext2 .* /mnt/a$' $W/disk.txt && ! grep -qiE 'page fault|killed' $W/disk.txt && ok "df and mount list for a user, nothing faulted" || bad "df or mount for a user ($W/disk.txt)"
   has "old" disk.txt "the disk still mounted, the machine still up"

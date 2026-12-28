@@ -2842,11 +2842,13 @@ static void ide_grid() {
     wk_grid(ide_size, &ide_fs, &ide_cw, &ide_ch);
 }
 
+static char ipath[300];        // ide.cfg's (desk_cfg: root's /etc, a user's ~/.config/c4ix)
 static void ide_load() {
     int fd, n, i, v;
     ide_loaded = 1;
     n = 0;
-    if ((fd = uopen("/etc/ide.cfg", O_RD)) >= 0) { n = uread(fd, icfg, 60); uclose(fd); }
+    desk_cfg(ipath, "ide.cfg");
+    if ((fd = uopen(ipath, O_RD)) >= 0) { n = uread(fd, icfg, 60); uclose(fd); }
     if (n < 0) n = 0;
     icfg[n] = 0;
     i = 0;
@@ -2863,7 +2865,8 @@ static void ide_load() {
 
 static void ide_save() {
     int fd;
-    if ((fd = uopen("/etc/ide.cfg", O_WR + O_CREATE + O_TRUNCATE)) < 0) return;
+    desk_cfg(ipath, "ide.cfg");
+    if ((fd = uopen(ipath, O_WR + O_CREATE + O_TRUNCATE)) < 0) return;
     ui_cpy(icfg, "scheme ");
     ui_num(icfg + ui_len(icfg), ide_scheme);
     ui_cat(icfg, ide_vim ? " input 1 font " : " input 0 font ");

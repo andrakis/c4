@@ -16,8 +16,8 @@ cedb runs as: cedb
 c4exporter runs as: nobody
 ftpd's anonymous logins as: ftp
 console autologin (root): works
-persist save: rc 1: persist: only root may save the changes
-shutdown (not the seat): rc 1: shutdown: only root may stop the machine
+persist save: rc 1: persist: nothing keeps the changes here (no persist -d), and only root may save them
+shutdown (not the seat): rc 1: shutdown: only root, or the person at the machine (its seat), may stop it
 vm list: rc 1: vm: only root may run the hypervisor's machines
 ifconfig (show): works
 ifconfig (set): rc 1: ifconfig: only root may set the gateway
@@ -44,4 +44,4 @@ her own home: works
 the seat after login -f alice: seat uid N
 desktop runs as: alice
 desktop said: desktop: running on the display. Go > Exit Desktop to come back here.
-persist save (the seat): rc 1: persist: only root may save the changes
+persist save (the seat): rc 1: persist: nothing keeps the changes here (no persist -d), and only root may save them

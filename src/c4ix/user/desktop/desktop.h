@@ -99,6 +99,9 @@ void tasks_tick(struct win *w);
 void tasks_answer(struct win *w, int action, int yes);
 
 // ---- machines.c: Machines, the hypervisor's machines (c4pc --hv) ----
+char *desk_env(char *name);              // the environment's NAME, or 0 (shell.c)
+void desk_cfg(char *out, char *name);    // a setting's file: /etc's (root) or ~/.config/c4ix's (NR3)
+int  machines_hv_may();                  // the hypervisor's registers are this desktop's to touch
 int machines_before_power(char *cmd);     // Shut Down / Restart with guests running: 1 if Machines took it
 int  machines_open();
 int  machines_games_ok();              // the hypervisor runs 32-bit machines: the Games icon (plan-mixedword)

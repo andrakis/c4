@@ -70,7 +70,7 @@ static int nmove;
 static int pal[8] = { 0x4e9be0, 0xe0904e, 0x5cc05c, 0xd05c8c, 0xb08ce0, 0xd0c04c, 0x4cc0c0, 0xc06040 };
 
 // in one store (hvcall.h: nothing comes between, plan-spflush)
-static int hv(int c, int a0, int a1, int a2, int a3) { return hv_call(c, a0, a1, a2, a3); }
+static int hv(int c, int a0, int a1, int a2, int a3) { return machines_hv_may() ? hv_call(c, a0, a1, a2, a3) : 0 - 1; }
 static int same(char *a, char *b) { while (*a && *a == *b) { ++a; ++b; } return *a == *b; }
 static char *nname(struct netmgr *t, int k) { return t->nname + k * 16; }
 static char *pname(struct netmgr *t, int k) { return t->pname + k * NAMEW; }
@@ -335,10 +335,12 @@ int netmgr_open() {
     S(w)->focus = 0 - 1; S(w)->form_for = 0 - 9;
     if (!(__c4_info() & C4I_HV_BIT)) say(S(w), "No hypervisor here: GRUB's \"C4PC hypervisor\" entries boot one.");
     else {
-        if (__c4_info() & 0x80000) uioperm(UIOPERM_DEV);
-        refresh(S(w));
-        if (!S(w)->nn) say(S(w), "This c4pc has no networks of its own (an older c4pc).");
-        else say(S(w), "Ready.");
+        if (!machines_hv_may()) say(S(w), "Networks drives the hypervisor, which only root may: as another user, vm through doas (doas vm network).");
+        else {
+            refresh(S(w));
+            if (!S(w)->nn) say(S(w), "This c4pc has no networks of its own (an older c4pc).");
+            else say(S(w), "Ready.");
+        }
     }
     mark_dirty();
     return i;

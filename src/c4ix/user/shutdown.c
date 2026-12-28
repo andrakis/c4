@@ -15,6 +15,14 @@
 enum { SYS_SHUTDOWN = 254 };
 
 static int ksys(int num, int a, int b, int c) { return __c4_opcode(c, b, a, num); }
+extern int __c4ix_sys(int num, int a, int b, int c);   // libc4ix
+
+// root, or the person at the machine: the seat's user (plan-nonroot.md NR3)
+static int may() {
+    if (!ugeteuid()) return 1;
+    return __c4ix_sys(SYS_CRED, CR_SEAT, 0 - 1, 0) == __c4ix_sys(SYS_CRED, CR_ID, 0, 0) &&
+           __c4ix_sys(SYS_CRED, CR_ID, 0, 0) != 0;
+}
 
 int main(int argc, char **argv) {
     int how, k;
@@ -26,7 +34,7 @@ int main(int argc, char **argv) {
         else { ufprintf(STDERR, "usage: shutdown [-r]   (-r: restart the machine instead)\n"); return 1; }
         ++k;
     }
-    if (!uroot("shutdown", "stop the machine")) return 1;
+    if (!may()) { ufprintf(STDERR, "shutdown: only root, or the person at the machine (its seat), may stop it\n"); return 1; }
     if (ksys(SYS_SHUTDOWN, how, 0, 0) < 0) { ufprintf(STDERR, "shutdown: already shutting down\n"); return 1; }
     return 0;
 }

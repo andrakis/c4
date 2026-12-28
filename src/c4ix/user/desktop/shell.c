@@ -128,9 +128,59 @@ static int cfg_num(char *s, int *v) {
     *v = neg ? 0 - n : n;
     return k;
 }
+// ---- whose settings (plan-nonroot.md NR3) ----
+// root's are the machine's, in /etc as before; anyone else's are their own,
+// in ~/.config/c4ix, where the desktop's first start copies the machine's
+// over once (desk_cfg_init), so a person upgraded from root's desktop keeps
+// its scheme and wallpaper
+char *desk_env(char *name) {
+    char **e;
+    int n;
+    n = ui_len(name);
+    if (!(e = uenviron())) return 0;
+    while (*e) { if (!memcmp(*e, name, n) && (*e)[n] == '=') return *e + n + 1; ++e; }
+    return 0;
+}
+static char cfg_dir[256];
+// NAME's file into OUT (256): /etc/NAME for root, else ~/.config/c4ix/NAME
+void desk_cfg(char *out, char *name) {
+    if (!cfg_dir[0]) ui_cpy(cfg_dir, "/etc");
+    ui_cpy(out, cfg_dir);
+    ui_cat(out, "/");
+    ui_cat(out, name);
+}
+static void desk_cfg_seed(char *name) {
+    char from[300], to[300], *buf;
+    int n, fd, st[8];
+    desk_cfg(to, name);
+    ui_cpy(from, "/etc/");
+    ui_cat(from, name);
+    if (ustat(to, st) == 0 || ustat(from, st) < 0 || st[1] > 4096) return;
+    if (!(buf = wk_alloc(4097))) return;
+    if ((n = uslurp(from, buf, 4096)) > 0 && (fd = uopen(to, O_WR + O_CREATE + O_TRUNCATE)) >= 0) {
+        write(fd, buf, n);
+        uclose(fd);
+    }
+    wk_free(buf);
+}
+static void desk_cfg_init() {
+    char *home;
+    if (!ugeteuid() || !(home = desk_env("HOME")) || !home[0] || ui_len(home) > 200) { ui_cpy(cfg_dir, "/etc"); return; }
+    ui_cpy(cfg_dir, home);
+    ui_cat(cfg_dir, "/.config");
+    umkdir(cfg_dir);
+    ui_cat(cfg_dir, "/c4ix");
+    umkdir(cfg_dir);
+    desk_cfg_seed("desktop.cfg");
+    desk_cfg_seed("notepad.cfg");
+    desk_cfg_seed("ide.cfg");
+}
+
 static void theme_load() {
     int fd, n, i, v, h, k;
-    if ((fd = uopen("/etc/desktop.cfg", O_RD)) < 0) return;
+    char path[300];
+    desk_cfg(path, "desktop.cfg");
+    if ((fd = uopen(path, O_RD)) < 0) return;
     memset(cfg, 0, 160);
     n = uread(fd, cfg, 143);
     uclose(fd);
@@ -165,8 +215,10 @@ static void theme_load() {
 }
 static void theme_save() {
     int fd;
+    char path[300];
     umkdir("/etc");
-    if ((fd = uopen("/etc/desktop.cfg", O_WR + O_CREATE + O_TRUNCATE)) < 0) return;
+    desk_cfg(path, "desktop.cfg");
+    if ((fd = uopen(path, O_WR + O_CREATE + O_TRUNCATE)) < 0) return;
     ui_cpy(cfg, "scheme ");
     ui_num(cfg + ui_len(cfg), cur_scheme);
     ui_cat(cfg, " bg ");
@@ -354,7 +406,10 @@ static int vmw_pull(char **s, int *n) {
 }
 static void vmw_clip_init() {
     if (vmw_find() < 0) return;
-    if (__c4_info() & VD_C4I_MMU) uioperm(UIOPERM_DEV);
+    // the drive's registers are root's (plan-users U3): a user's desktop
+    // touching them would be ended, so it goes without the host's clipboard
+    // (plan-nonroot NR3)
+    if ((__c4_info() & VD_C4I_MMU) && uioperm(UIOPERM_DEV) < 0) return;
     wk_clip_host.push = vmw_push;
     wk_clip_host.pull = vmw_pull;
 }
@@ -493,6 +548,7 @@ static struct go_item start_items[] = {
     { "Restart", GO_CMD, 0, "reboot" }, { "Shut Down", GO_CMD, 0, "shutdown" }, { "Exit Desktop", GO_OFF }
 };
 static int n_start;
+static char notepad_path[300];
 // The rows of every menu but Go, each menu's together (games_load)
 static struct go_item game_items[N_GAMES];
 static int n_games, n_menus;
@@ -1365,6 +1421,7 @@ int main(int argc, char **argv) {
     if (!(region = ualloc(ring))) { printf("desktop: no memory for the display's ring\n"); udisplay_give(); return 1; }
     vmw_clip_init();                   // the host's clipboard, under VMware
     theme_apply();                     // the default scheme, unless the file names one
+    desk_cfg_init();                   // whose settings: root's /etc, a user's ~/.config/c4ix
     theme_load();
     // at the size Settings chose: 800x600 unless the file names another
     if (!gui_attach(region, ring, size_w[cur_size], size_h[cur_size])) { printf("desktop: the display refused the ring\n"); udisplay_give(); return 1; }
@@ -1394,11 +1451,19 @@ int main(int argc, char **argv) {
     notepad_filebox = 1;
     notepad_filter = "All Files (*)|*|Text Documents (*.txt)|*.txt|C Source (*.c;*.h)|*.c;*.h";
     // its Format menu's choices, kept beside the desktop's and the IDE's
-    notepad_cfg = "/etc/notepad.cfg";
+    desk_cfg(notepad_path, "notepad.cfg");
+    notepad_cfg = notepad_path;
     umkdir("/etc");
     wk_init(&shell);
     wall_pick();                       // the picture for this desktop and screen (wall.c)
     icon_k = 0 - 1;
+    // a session's desktop (/bin/session, NR3): Exit Desktop is Log Out
+    if (desk_env("C4IX_SESSION")) {
+        int gi;
+        gi = 0;
+        while (gi < (int)(sizeof start_items / sizeof start_items[0])) { if (start_items[gi].kind == GO_OFF) start_items[gi].label = "Log Out"; ++gi; }
+        printf("desktop: running on the display, %s's. Go > Log Out ends the session.\n", desk_env("USER") ? desk_env("USER") : "a user");
+    } else
     printf("desktop: running on the display. Go > Exit Desktop to come back here.\n");
 
     if (inst) { installer_repo(inst_repo, inst_ca); installer_start(inst_up, inst_dry, inst_keys); }

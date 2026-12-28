@@ -262,7 +262,20 @@ static char *c_label[N_CF] = { "Name", "System", "ISO file", "Memory (MB)", "CPU
                                "Swap image (MB, 0: none)", "Start at boot" };
 
 // in one store (hvcall.h: nothing comes between, plan-spflush)
-static int hv(int c, int a0, int a1, int a2, int a3) { return hv_call(c, a0, a1, a2, a3); }
+// The hypervisor's registers are a device's, root's alone under the MMU
+// (plan-users U3): a desktop of anyone else that touched them would be
+// ended. 1 if this one may (asked once: its user does not change), else 0;
+// Machines then says so (plan-nonroot NR3; NR8 runs it as root)
+static int hv_may = 0 - 1;
+int machines_hv_may() {
+    if (hv_may < 0) {
+        if (!(__c4_info() & C4I_HV_BIT)) hv_may = 0;
+        else if (!(__c4_info() & 0x80000)) hv_may = 1;
+        else hv_may = uioperm(UIOPERM_DEV) == 0;
+    }
+    return hv_may;
+}
+static int hv(int c, int a0, int a1, int a2, int a3) { return machines_hv_may() ? hv_call(c, a0, a1, a2, a3) : 0 - 1; }
 
 static int same(char *a, char *b) { while (*a && *a == *b) { ++a; ++b; } return *a == *b; }
 static char *fv(struct machines *t, int k) { return t->fv + k * 128; }
@@ -593,6 +606,7 @@ static void refresh(struct machines *t) {
     int k, id, n, now, dt, st, i;
     long long c, up0, idle0;
     char nm[64];
+    if (!machines_hv_may()) return;
     now = __time();
     dt = t->at_ms ? now - t->at_ms : 0;
     t->at_ms = now;
@@ -1150,8 +1164,7 @@ int machines_before_power(char *cmd) {
     int n, id, st, i;
     struct win *w;
     struct machines *t;
-    if (!(__c4_info() & C4I_HV_BIT)) return 0;
-    if (__c4_info() & 0x80000) uioperm(UIOPERM_DEV);
+    if (!machines_hv_may()) return 0;
     n = 0; id = 1;
     while (id < *(int *)R_COUNT) {
         st = hv(C_STATE, id, 0, 0, 0);
@@ -1191,7 +1204,7 @@ int machines_games_ok() {
     char w[40];
     if (!(__c4_info() & C4I_HV_BIT)) return 0;
     if (sizeof(int) == 4) return 1;
-    if (__c4_info() & 0x80000) uioperm(UIOPERM_DEV);
+    if (!machines_hv_may()) return 0;
     if (hv(C_HOST, (int)host_buf, sizeof host_buf, 0, 0) < 0) return 0;
     return line_get(host_buf, "words", w, 40) && w[0] == '3' && w[1] == '2';
 }
@@ -1221,9 +1234,9 @@ int machines_open() {
     if (!(__c4_info() & C4I_HV_BIT)) say(S(w), "No hypervisor here: GRUB's \"C4PC hypervisor\" entries boot one.");
     else {
         // the hypervisor's window is a device's: the desktop may read it
-        // only once it has asked (under the MMU)
-        if (__c4_info() & 0x80000) uioperm(UIOPERM_DEV);
-        refresh(S(w)); say(S(w), "Ready.");
+        // only once it has asked (under the MMU), and only root may ask
+        if (!machines_hv_may()) say(S(w), "Machines drives the hypervisor, which only root may: as another user, vm through doas (doas vm list).");
+        else { refresh(S(w)); say(S(w), "Ready."); }
     }
     S(w)->sel = S(w)->n > CTL + 1 ? CTL + 1 : 0;
     mark_dirty();

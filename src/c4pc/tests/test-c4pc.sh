@@ -336,6 +336,8 @@ bash src/c4pc/tests/test-c4ix-reloc.sh || fail=1
 bash src/c4pc/tests/test-c4ix-users.sh || fail=1
 # A user who is not root: what she may do (test-c4ix-nonroot.sh, plan-nonroot.md NR0)
 bash src/c4pc/tests/test-c4ix-nonroot.sh || fail=1
+# The desktop as a user: autologin on a desktop boot (test-c4ix-session.sh, plan-nonroot.md NR3)
+bash src/c4pc/tests/test-c4ix-session.sh || fail=1
 # FIFOs (test-c4ix-fifo.sh): 32 and 64 bits
 bash src/c4pc/tests/test-c4ix-fifo.sh || fail=1
 # Pipes' bound: 64 KB, EAGAIN, EPIPE, PIPE_BUF (test-c4ix-pipe.sh): 32 and 64 bits

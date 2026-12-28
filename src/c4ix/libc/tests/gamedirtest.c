@@ -40,6 +40,11 @@ int main() {
     mkdir("/tmp/gdsys/zz/id1", 0755);
     put("/tmp/gdsys/zz/id1/pak0.pak", 2 * 1048576);
     put("/tmp/gdsys/zz/id1/config.cfg", 30);
+    put("/tmp/gdsys/zz/game.c", 40);                // the repository's, on the CD and the page
+    put("/tmp/gdsys/zz/README.md", 40);
+    mkdir("/tmp/gdsys/zz/source", 0755);
+    put("/tmp/gdsys/zz/source/main.c", 50);
+    chmod("/tmp/gdsys/zz/source", 0755);
     chmod("/tmp/gdsys", 0755); chmod("/tmp/gdsys/zz", 0755); chmod("/tmp/gdsys/zz/id1", 0755);
     setenv("C4GAMES_DIR", "/tmp/gdsys", 1);
     setenv("HOME", "/root", 1);
@@ -64,6 +69,12 @@ int main() {
     check(is_link(q), "... its big file linked");
     strcpy(q, d); strcat(q, "/id1/config.cfg");
     check(is_file(q, 1000), "... its small one copied");
+    strcpy(q, d); strcat(q, "/game.c");
+    check(is_link(q), "... a source linked, however small");
+    strcpy(q, d); strcat(q, "/README.md");
+    check(is_link(q), "... and a paper");
+    strcpy(q, d); strcat(q, "/source");
+    check(is_link(q), "... a folder of sources linked, not made");
     d = c4_gamedir("zz");
     n = 0;
     if ((fd = open(p, O_RDONLY)) >= 0) { char b[8]; n = read(fd, b, 8); close(fd); }

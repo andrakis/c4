@@ -522,9 +522,12 @@ changed into `/usr/games/NAME`:
 - for root, or where there is no `HOME` (the bare machine, C4DOS), the game's own folder, as before;
 - for anyone else `~/.local/share/games/NAME`, made and filled once from the game's folder: its
   small files (up to 1 MB: settings, saved games from before) copied, so the game writes them as the
-  person's; its data linked; a folder in it (Quake's `id1`) made and filled the same way, one level
-  down. What the game's folder gains later is added at the next start; what the person has is never
-  replaced. `C4GAMES_DIR` names another place than `/usr/games`.
+  person's; its data linked; a folder in it (Quake's `id1`, Rise of the Triad's `darkwar`) made and
+  filled the same way, one level down. Sources and their papers (`.c`, `.h`, `README`, `LICENSE` and
+  the like) are linked however small, and so is a folder that has any: on the CD and the page
+  `/usr/games/NAME` is also the game's repository, for the IDE's Code tab. What the game's folder
+  gains later is added at the next start; what the person has is never replaced. `C4GAMES_DIR` names
+  another place than `/usr/games`.
 
 Doom, Wolfenstein 3D, Rise of the Triad (and its registered `darkwar`), Tyrian, Quake, Duke Nukem 3D,
 Shadow Warrior and Blood do so (their forks' `c4` branches). Not changed: the `-home`/`--home`

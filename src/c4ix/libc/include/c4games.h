@@ -9,9 +9,12 @@
 // makes and fills once from the game's folder: its small files (up to 1 MB:
 // settings, old saved games) copied, so that the game may write them as its
 // own, and the rest (its data) linked, read where they are. A folder in the
-// game's folder (Quake's id1) is made and filled the same way, one level
-// down. A file the game's folder gains later (a package's) is linked or
-// copied at the next start; what the person has is never replaced.
+// game's folder (Quake's id1, Rise of the Triad's darkwar) is made and
+// filled the same way, one level down. Sources and their papers are linked
+// however small (on the CD and the page /usr/games/NAME is also the game's
+// repository, for the IDE's Code tab), and so is a folder that has any. A
+// file the game's folder gains later (a package's) is linked or copied at
+// the next start; what the person has is never replaced.
 //
 // The game's folder as it was, where that is the one to use: root's (it can
 // write there), or no home (the bare machine, C4DOS: no users), or anything
@@ -47,6 +50,32 @@ static int c4g_copy(const char *from, const char *to) {
     if (!ok) unlink(to);
     return ok;
 }
+// a source or a paper of the repository's (by its name), never a game's
+// settings or saves: 1
+static int c4g_source(const char *n) {
+    static const char *ext[] = { "c", "h", "cc", "cpp", "cxx", "hpp", "hh", "inc", "s", "S", "asm",
+        "md", "txt", "TXT", "mk", "sh", "py", "js", "mjs", "json", "build", "cmake", "in", "am", "ac",
+        "m4", "yml", "yaml", "html", "css", "patch", "diff", "lisp", "1", "6", 0 };
+    static const char *whole[] = { "Makefile", "makefile", "COPYING", "LICENSE", "LICENCE", "AUTHORS",
+        "CHANGES", "ChangeLog", "NEWS", "INSTALL", "TODO", 0 };
+    const char *x = strrchr(n, '.');
+    int i;
+    for (i = 0; whole[i]; i++) if (!strcmp(n, whole[i])) return 1;
+    if (!strncmp(n, "README", 6)) return 1;
+    if (!x || x == n) return 0;
+    for (i = 0; ext[i]; i++) if (!strcmp(x + 1, ext[i])) return 1;
+    return 0;
+}
+// a folder with a source or a paper in it: 1
+static int c4g_hassrc(const char *dir) {
+    struct dirent *e;
+    DIR *d;
+    int has = 0;
+    if (!(d = opendir(dir))) return 0;
+    while (!has && (e = readdir(d))) if (e->d_name[0] != '.' && c4g_source(e->d_name)) has = 1;
+    closedir(d);
+    return has;
+}
 // TO (a folder of the person's) given what FROM (the game's) has and it
 // has not: DEPTH folders down at most
 static void c4g_fill(const char *from, const char *to, int depth) {
@@ -62,9 +91,9 @@ static void c4g_fill(const char *from, const char *to, int depth) {
         strcpy(b, to); strcat(b, "/"); strcat(b, e->d_name);
         if (lstat(b, &st) == 0 || stat(a, &st) != 0) continue;     // the person's already, or gone
         if (S_ISDIR(st.st_mode)) {
-            if (depth > 0 && mkdir(b, 0755) == 0) c4g_fill(a, b, depth - 1);
+            if (depth > 0 && !c4g_hassrc(a) && mkdir(b, 0755) == 0) c4g_fill(a, b, depth - 1);
             else usymlink(a, b);
-        } else if (S_ISREG(st.st_mode) && st.st_size <= C4G_SMALL) c4g_copy(a, b);
+        } else if (S_ISREG(st.st_mode) && st.st_size <= C4G_SMALL && !c4g_source(e->d_name)) c4g_copy(a, b);
         else usymlink(a, b);
     }
     closedir(d);

@@ -112,7 +112,9 @@ static void flushin() {
 
 static void tmp() {
     FILE *f;
+    fpos_t at;
     char line[40];
+    int c1, c2;
     f = tmpfile();
     printf("tmpfile: %s", f ? "made" : "none");
     fputs("in the tmpfile\n", f);
@@ -120,6 +122,13 @@ static void tmp() {
     line[0] = 0;
     fgets(line, 40, f);
     printf(", read back: %s", line);
+    // fgetpos and fsetpos: back to a place, and on from there (flex's tables)
+    rewind(f);
+    fgetc(f); fgetc(f); fgetc(f);
+    c1 = fgetpos(f, &at);
+    fgets(line, 40, f);
+    c2 = fsetpos(f, &at);
+    printf("fgetpos %d fsetpos %d, then: %c\n", c1, c2, fgetc(f));
     fclose(f);
 }
 

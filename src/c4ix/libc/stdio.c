@@ -1224,6 +1224,16 @@ int fseeko(FILE *f, off_t off, int whence) {
     return r;
 }
 
+// fgetpos and fsetpos: ftello's and fseeko's place, as an fpos_t (flex's
+// tables writer goes back to a header's size by them)
+int fgetpos(FILE *f, fpos_t *pos) {
+    off_t at;
+    if ((at = ftello(f)) < 0) return -1;
+    pos->__pos = at;
+    return 0;
+}
+int fsetpos(FILE *f, fpos_t *pos) { return fseeko(f, pos->__pos, SEEK_SET); }
+
 void rewind(FILE *f) {
     stdio_lock(f);
     rewind__u(f);

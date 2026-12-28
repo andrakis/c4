@@ -836,6 +836,11 @@ long  ftell(FILE *f);
 int   fseek(FILE *f, long off, int whence);
 off_t ftello(FILE *f);          // ftell and fseek with an off_t: past 2 GB too (ftell's long says -1 there)
 int   fseeko(FILE *f, off_t off, int whence);
+// C's place in a FILE, and getting there again: ftello's and fseeko's
+// offset (one locale, a byte a character: no conversion state to keep)
+typedef struct __c4ix_fpos { off_t __pos; } fpos_t;
+int   fgetpos(FILE *f, fpos_t *pos);
+int   fsetpos(FILE *f, fpos_t *pos);
 void  rewind(FILE *f);
 int   sscanf(char *s, char *fmt, ...);
 int   fscanf(FILE *f, char *fmt, ...);

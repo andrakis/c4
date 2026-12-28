@@ -2959,3 +2959,32 @@ at each remainder, labels in an `if`'s block, a nested block, a `while`'s
 body and just before a `}`, two in a row, a nested default, and a switch
 in a nested block with nested labels of its own.
 
+### 14.41 Long long values in a brace initializer, with casts (2026-12-28)
+
+A global's brace element is folded one of two ways. An integer constant
+expression goes to `p:initconst`, whose evaluator works on all of a long
+long's 64 bits at 32 bits (E1). Anything with a string, a float, an `&`,
+a name that is no constant or a type name goes to `p:cfold`, which also
+folds addresses but works in the word. A cast is a type name, so at 32
+bits `{ "admin", ((AclMode) (1 << 9) & 0xFFFFFFFF) << 32 }`, AclMode an
+unsigned long long, had its shift done in the word: 512, not 512 << 32.
+PostgreSQL's `role_priv_map[]` holds `ACL_GRANT_OPTION_FOR(ACL_CREATE)`
+so, and `pg_has_role(..., 'MEMBER WITH ADMIN OPTION')` answered as
+'MEMBER' did (its privileges test; study-mariadb.md, gaps X1 and F14).
+
+**c4lc** (`c4lc-parse.lisp`): at 32 bits `p:foldscan` takes a cast to an
+integer type (int, unsigned, long, short, char, signed, qualifiers, or a
+typedef of an integer type: `p:intcast-end`) for no type name, and an `&`
+after an operand for the binary one, not an address (`p:foldscan/p`'s PO):
+so such an element is an integer constant expression still, and
+`p:initconst` folds it. At 64 bits a long long is the word, `p:cfold` gets
+it right, and nothing changes there (`p:initconst` does not yet type a
+cast to unsigned long long at 64 bits as `p:cfold` does).
+
+**c4fc** has no long long.
+
+`src/tests/c4lc_llinit.c` (test-c4lc-vla, gcc's golden): PostgreSQL's
+table, mixed members with negative and shifted long longs and casts to
+short and unsigned char, an array of unsigned long longs built with casts,
+and a scalar for comparison.
+

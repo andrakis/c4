@@ -419,7 +419,13 @@ check(until(() => frame.some(t => /(^|\s)c4ix@c4ix:\/\$/.test(t.s) && t.y > head
 type('echo lines-again\n');
 check(until(() => has('lines-again')), 'and the Terminal edits lines again', screen());
 type('top\n');
-check(until(() => has(/^top - up /), 800), 'top again', screen());
+// The first top's last screen is still above the prompt (q quits it,
+// above): a header there is not this top's. Its own fills the Terminal,
+// no prompt under its header. Waiting for any header, the Ctrl-C could
+// come while the shell's editor still had the keys, typed after "top"
+// as a ^C byte, which top reads and ignores (gate g18b, its disk's
+// packages making the shell a moment slower)
+check(until(() => has(/^top - up /) && !frame.some(t => /(^|\s)c4ix@c4ix:\/\$/.test(t.s) && t.y > headY()), 800), 'top again', screen());
 key('c', 2, 67);
 // top may be stopped partway through a line, and the shell doesn't start
 // its prompt on a fresh one, so the prompt can follow what top had written

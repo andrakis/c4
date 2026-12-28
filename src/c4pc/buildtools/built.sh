@@ -9,8 +9,8 @@
 # rules remake aclocal.m4, configure, the Makefile.ins and the manuals
 # (pdpmake takes a target as new as a prerequisite as out of date, so one
 # time for all is not enough). Each DEP's staged tree (.c4pc/built/DEP/ix32,
-# m4 for flex and bison) goes onto the disk too, and the session puts it
-# into C4IX's tree before the build. The session runs ports/NAME/c4/build.sh
+# m4 for flex and bison) goes onto the disk too, its usr/bin first on the
+# build's PATH (/mnt/a/deps/usr/bin). The session runs ports/NAME/c4/build.sh
 # under ash (c4configure, make, make install DESTDIR=/mnt/a/stage); the
 # stage comes back to .c4pc/built/NAME/ix32 and the build's log to
 # .c4pc/built/NAME/build32.log.
@@ -60,10 +60,9 @@ mke2fs -q -t ext2 -b 1024 -N 65536 -d $W/src $W/disk.img ${BUILT_MB:-256}M || ex
 fi
 {
   echo 'mount hd0 /mnt/a'
-  echo 'cp -r /mnt/a/deps/. /'
   echo "cd /mnt/a/$N"
   # its output to the session too, as it goes, and to the disk
-  echo "${C}PATH=/usr/busybox/mmu/bin:/usr/busybox/bin:/bin ash -c 'ash c4/build.sh /mnt/a/stage; echo BUILT-EXIT \$?' < /dev/null 2>&1 | tee /mnt/a/build.log"
+  echo "${C}PATH=/mnt/a/deps/usr/bin:/usr/busybox/mmu/bin:/usr/busybox/bin:/bin ash -c 'ash c4/build.sh /mnt/a/stage; echo BUILT-EXIT \$?' < /dev/null 2>&1 | tee /mnt/a/build.log"
   echo 'cd /'
   echo 'umount /mnt/a'
   echo 'exit'

@@ -1,6 +1,7 @@
 // sys/resource.h -- limits and usage: the structs and names, for the
-// programs that mention them. C4IX keeps neither: getrlimit says there is
-// no limit, and setrlimit accepts and keeps nothing (posix.c)
+// programs that mention them. Of the limits C4IX keeps the stack's
+// (RLIMIT_STACK: a task's own, and what its spawns get, posix.c); the rest
+// are unlimited, and setrlimit accepts and keeps nothing of them.
 
 #ifndef __C4IX_SYS_RESOURCE_H
 #define __C4IX_SYS_RESOURCE_H 1
@@ -10,8 +11,18 @@
 typedef unsigned long rlim_t;
 struct rlimit { rlim_t rlim_cur; rlim_t rlim_max; };
 #define RLIM_INFINITY (~0UL)
-enum { RLIMIT_CPU = 0, RLIMIT_FSIZE = 1, RLIMIT_DATA = 2, RLIMIT_STACK = 3, RLIMIT_CORE = 4,
-       RLIMIT_RSS = 5, RLIMIT_NPROC = 6, RLIMIT_NOFILE = 7, RLIMIT_MEMLOCK = 8, RLIMIT_AS = 9 };
+// macros, as C's headers have them: a program asks #ifdef RLIMIT_STACK
+// (Busybox's ulimit builds its options so)
+#define RLIMIT_CPU     0
+#define RLIMIT_FSIZE   1
+#define RLIMIT_DATA    2
+#define RLIMIT_STACK   3
+#define RLIMIT_CORE    4
+#define RLIMIT_RSS     5
+#define RLIMIT_NPROC   6
+#define RLIMIT_NOFILE  7
+#define RLIMIT_MEMLOCK 8
+#define RLIMIT_AS      9
 struct rusage {
     struct timeval ru_utime;
     struct timeval ru_stime;

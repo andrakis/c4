@@ -1,0 +1,8 @@
+local: 63 0 401
+global: 112
+typedef and array: 44 152
+member: 10 lock 307, 91
+cast from a table: 6 lock 402, sum 603
+first name: sqlite
+a string: 115
+direct still: 72 2 lock 101

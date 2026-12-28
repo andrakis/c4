@@ -2498,6 +2498,30 @@
 ;; ... the types its arguments take; nil, as written
 (define g:fnps (lambda (t)
 	(if (g:fnty? t) (g:third (p:assoc t p:fnsigs)) nil)))
+;; ... and when the function is variadic, its named parameters and the va
+;; slot (c4lc-parse's ARGC), else false
+(define g:fnva (lambda (t)
+	(if (g:fnty? t)
+		(begin
+			(define a (index (p:assoc t p:fnsigs) 3))
+			(if (= a nil) false a))
+	false)))
+;; A call through a pointer to a variadic function (14.40): the T words
+;; pushed so far, past its named ones, bundled through __c4cc_make_va as
+;; g:call/n bundles a direct call's -- the va pointer the last argument,
+;; in the slot after the named ones. Gives what is left pushed, ARGC.
+(define g:vafname "a call through a pointer to a variadic function")
+(define g:vabundle (lambda (t argc)
+	(begin
+		(define mv (g:find "__c4cc_make_va"))
+		(if (if mv (if (= (g:second mv) 'fun) true (= (g:second mv) 'ext)) false) nil
+			(g:die "vararg support requires __c4cc_make_va, include stdarg.h"))
+		(g:emit (list 'IMM (+ (- t argc) 1)))
+		(g:emit '(PSH))
+		(g:emit (list 'JSR (g:funref mv)))
+		(g:emit (list 'ADJ (+ (- t argc) 2)))
+		(g:emit '(PSH))
+		argc)))
 ;; ... and what a call by name gives: a function's type, a variable's
 ;; through g:fnret. The pointers aside, as ever, the variable's own type.
 (define g:callty (lambda (s)
@@ -2827,10 +2851,14 @@
 		(define cl (g:second s))
 		;; a known function's parameters (types, masks) for the const check
 		(define kf (if (= cl 'fun) true (= cl 'ext)))
-		(define t0 (g:pushargs (tail (tail e)) 0
+		;; a variable holding a pointer to a variadic function (14.40)
+		(define pva (if kf false (g:fnva (g:third s))))
+		(define t00 (g:pushargs (tail (tail e)) 0
 			(if kf (index s 8) (g:fnps (g:third s))) (if kf (index s 9) nil)
 			;; a call through a variable holding a pointer: its arguments as written
-			(if (if (= cl (quote loc)) true (if (= cl (quote glo)) true (= cl (quote extg)))) "a call through a pointer" n)))		(define rty (g:callty s))
+			(if (if (= cl (quote loc)) true (if (= cl (quote glo)) true (= cl (quote extg))))
+				(if pva g:vafname "a call through a pointer") n)))
+		(define t0 (if pva (g:vabundle t00 pva) t00))		(define rty (g:callty s))
 		(define llr (if kf (g:sret? rty) (if (g:fnty? (g:third s)) (g:sret? rty) false)))
 		(define rtmp (if llr (if (g:ll? rty) (g:ltemp) (g:ltempw (g:pw rty))) 0))
 		(define t t0)
@@ -2931,8 +2959,12 @@
 (define g:callexpr/2 (lambda (e tgt)
 	(begin
 		(define rty (g:typeof e))
-		(define t0 (g:pushargs (tail (tail e)) 0 (g:fnps (g:typeof tgt)) nil
-			"a call through a pointer"))
+		;; a pointer to a variadic function: the extra arguments bundled
+		;; (14.40), before the return pointer and the return address
+		(define va (g:fnva (g:typeof tgt)))
+		(define t00 (g:pushargs (tail (tail e)) 0 (g:fnps (g:typeof tgt)) nil
+			(if va g:vafname "a call through a pointer")))
+		(define t0 (if va (g:vabundle t00 va) t00))
 		;; a double's, a long long's and a struct's value comes back through
 		;; the caller's pointer, as g:call/n passes it
 		(define llr (g:sret? rty))

@@ -2959,3 +2959,34 @@ at each remainder, labels in an `if`'s block, a nested block, a `while`'s
 body and just before a `}`, two in a row, a nested default, and a switch
 in a nested block with nested labels of its own.
 
+### 14.40 Calls through pointers to variadic functions (2026-12-28)
+
+A direct call to a variadic function passes the arguments past the named
+ones as c4cc did: `__c4cc_make_va` bundles them, and the va pointer it
+gives fills the one slot after the named parameters, where the callee's
+`va_start` looks. A call through a pointer passed every argument as
+written, and a pointer's type did not say whether the function was
+variadic, so a variadic function called that way took its first extra
+argument for its va pointer. SQLite calls libc's `fcntl` through
+`osFcntl`, a pointer from its syscall table cast to `int (*)(int, int,
+...)`, and a file lock's `struct flock *` was read as a va pointer: a
+page fault at the first file database (study-mariadb.md, gap F12).
+
+**c4lc**: a parameter list with `...` is always parsed (`p:vaparams?`) and
+gives a function pointer type of its own, whose `p:fnsigs` entry carries
+ARGC, its named parameters and the va slot (`p:newfnty/va`; `p:fnfind`
+keeps variadic and plain signatures apart). A call through a pointer of
+that type, a variable's (`g:call/n`) or any other expression's
+(`g:callexpr/2`, casts included), pushes the named arguments converted to
+their types and the rest with C's default promotions, then bundles the
+rest as a direct call does (`g:vabundle`). Only units that call through
+such a pointer compile differently.
+
+**c4fc** still passes them as written.
+
+`src/tests/c4lc_vaptr.c` (test-c4lc, through the preprocessor beside
+c4lc_vwide's, plain, -O and -minline at 32 and 64 bits; gcc's golden): local, global,
+typedef, array and struct-member pointers, SQLite's generic table cast
+back at the call, fcntl's shape (two named, a pointer written through),
+a string, no extra argument at all, and direct calls as before.
+

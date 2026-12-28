@@ -5970,7 +5970,7 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	for f in src/tests/*.c; do \
 		case $$f in \
 		*/genfloat.c|*/test_illins.c) continue;; \
-		*/c4lc_pp.c|*/srcmap_probe.c|*/srcmap_link.c|*/c4lc_bfl.c|*/c4lc_typedef_paren.c|*/c4lc_edgaps.c|*/c4lc_where.c|*/c4lc_i32.c|*/c4lc_cnum.c|*/c4lc_vwide_?.c|*/c4lc_ppnum.c|*/c4lc_inclnext*.c) continue;; \
+		*/c4lc_pp.c|*/srcmap_probe.c|*/srcmap_link.c|*/c4lc_bfl.c|*/c4lc_typedef_paren.c|*/c4lc_edgaps.c|*/c4lc_where.c|*/c4lc_i32.c|*/c4lc_cnum.c|*/c4lc_vwide_?.c|*/c4lc_vaptr.c|*/c4lc_ppnum.c|*/c4lc_inclnext*.c) continue;; \
 		*/oldtest_vararg*.c|*/oldvararg3.c|*/test_vprintf.c|*/vararg*.c) \
 			$(PREPROC) $$f > .c4lc_pp.c 2>/dev/null; \
 			./c4sp src/c4sp/lisp/c4lc-ast.lisp -check .c4lc_pp.c | grep -q "^parse ok" || exit 1;; \
@@ -6469,6 +6469,15 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	   ./c4rlink32 .c4lc_ea.c4o .c4lc_eb.c4o -o .c4lc_e.c4r > /dev/null || exit 1; \
 	   ./c4m32 load-c4r.c -- .c4lc_e.c4r | cmp - src/c4sp/tests/expected/c4lc-vwide.txt || exit 1; \
 	   echo "  a variadic's wide parameters ok, linked at 32 and 64 bits: c4lc $$fl"; \
+	 done
+	# ... calls through pointers to variadic functions (14.40), through the
+	# preprocessor as c4lc_vwide's are: gcc's golden from the same file
+	@for fl in "" "-O" "-minline"; do \
+	   ./c4sp src/c4sp/lisp/c4lc.lisp -P $$fl $(TESTS)/c4lc_vaptr.c .c4lc_vp.c4r > /dev/null || exit 1; \
+	   ./c4m load-c4r.c -- .c4lc_vp.c4r | cmp - src/c4sp/tests/expected/c4lc-vaptr.txt || exit 1; \
+	   $(call lc32,) -P $$fl $(TESTS)/c4lc_vaptr.c .c4lc_vp.c4r > /dev/null || exit 1; \
+	   ./c4m32 load-c4r.c -- .c4lc_vp.c4r | cmp - src/c4sp/tests/expected/c4lc-vaptr.txt || exit 1; \
+	   echo "  calls through pointers to variadic functions ok at 32 and 64 bits: c4lc $$fl"; \
 	 done
 	# ... and -mfuse, whose STL and POPA come from the code generator: only c4mp and
 	# libjs have the fused opcodes

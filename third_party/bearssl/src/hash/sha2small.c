@@ -91,7 +91,7 @@ br_sha2small_round(const unsigned char *buf, uint32_t *val)
 
 	cx = cx_find();
 	if (cx) {
-		cx_sha256(cx, (int)val, (int)buf, 1);
+		cx_sha256(cx, (long)val, (long)buf, 1);
 		return;
 	}
 	br_range_dec32be(w, 16, buf);
@@ -228,7 +228,7 @@ sha2small_update(br_sha224_context *cc, const void *data, size_t len)
 
 			if (cx) {
 				clen = len & ~(size_t)63;
-				cx_sha256(cx, (int)cc->val, (int)buf,
+				cx_sha256(cx, (long)cc->val, (long)buf,
 					(int)(clen / 64));
 				buf += clen;
 				len -= clen;

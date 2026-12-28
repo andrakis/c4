@@ -31,7 +31,7 @@ in a build by any other compiler.
  
 +	cx = cx_find();
 +	if (cx) {
-+		cx_sha512(cx, (int)val, (int)buf, 1);
++		cx_sha512(cx, (long)val, (long)buf, 1);
 +		return;
 +	}
  	br_range_dec64be(w, 16, buf);
@@ -46,7 +46,7 @@ in a build by any other compiler.
 +
 +			if (cx) {
 +				clen = len & ~(size_t)127;
-+				cx_sha512(cx, (int)cc->val, (int)buf,
++				cx_sha512(cx, (long)cc->val, (long)buf,
 +					(int)(clen / 128));
 +				buf += clen;
 +				len -= clen;
@@ -83,7 +83,7 @@ in a build by any other compiler.
  
 +	cx = cx_find();
 +	if (cx) {
-+		cx_sha256(cx, (int)val, (int)buf, 1);
++		cx_sha256(cx, (long)val, (long)buf, 1);
 +		return;
 +	}
  	br_range_dec32be(w, 16, buf);
@@ -98,7 +98,7 @@ in a build by any other compiler.
 +
 +			if (cx) {
 +				clen = len & ~(size_t)63;
-+				cx_sha256(cx, (int)cc->val, (int)buf,
++				cx_sha256(cx, (long)cc->val, (long)buf,
 +					(int)(clen / 64));
 +				buf += clen;
 +				len -= clen;

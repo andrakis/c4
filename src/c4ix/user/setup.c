@@ -264,6 +264,11 @@ static char *menus[3] = { "The default and recovery", "Every entry", "As ticked"
 static int ch_net;
 static char *nets[2] = { "NAT only", "Bridged" };
 static char ch_host[40];
+// the person's account (plan-nonroot.md NR6): its name, its full name, its
+// password's hash ($5$, by Busybox's cryptpw: the password is never kept),
+// whether it logs in by itself, whether acting as root asks its password
+static char ch_user[33], ch_full[64], ch_hash[160];
+static int ch_auto, ch_ask = 1;
 static int vdef = 0 - 1;               // the version the menu starts
 static int src_touched;                // the sources follow the desktop until ticked by hand
 static char *sizes[12];
@@ -1113,6 +1118,14 @@ static int write_answers(int fsize) {
         o = ustpcpy(o, "\ntimeout="); o = num(o, waits[ch_wait]);
     }
     if (ch_host[0] && ch_mode != M_UPGRADE) { o = ustpcpy(o, "\nhostname="); o = ustpcpy(o, ch_host); }
+    // the person (NR6): no password, its hash
+    if (ch_user[0] && ch_hash[0] && ch_mode != M_UPGRADE) {
+        o = ustpcpy(o, "\nuser="); o = ustpcpy(o, ch_user);
+        if (ch_full[0]) { o = ustpcpy(o, "\nfullname="); o = ustpcpy(o, ch_full); }
+        o = ustpcpy(o, "\npwhash="); o = ustpcpy(o, ch_hash);
+        o = ustpcpy(o, ch_auto ? "\nautologin=yes" : "\nautologin=no");
+        o = ustpcpy(o, ch_ask ? "\nadmin=password" : "\nadmin=nopass");
+    }
     if (ch_src != S_CD) {
         o = ustpcpy(o, "\nsource="); o = ustpcpy(o, srcw[ch_src]);
         if (repo_url) { o = ustpcpy(o, "\nrepo="); o = ustpcpy(o, repo_url); }
@@ -1121,7 +1134,8 @@ static int write_answers(int fsize) {
     o = ustpcpy(o, "\neject="); o = num(o, ch_eject && !p_guest && !dry);
     *o = 10; ++o; *o = 0;
     uunlink(answers_path);
-    if ((fd = uopen(answers_path, O_WR + O_CREATE + O_TRUNCATE)) < 0) return 0 - 1;
+    // 0600: it may hold the account's hash (NR6)
+    if ((fd = uopen3(answers_path, O_WR + O_CREATE + O_TRUNCATE, 384 | UMODE_GIVEN)) < 0) return 0 - 1;
     n = write(fd, ans, o - ans);
     uclose(fd);
     return n == o - ans ? 0 : 0 - 1;
@@ -1171,6 +1185,128 @@ static char *list_of(char *o, int svc, int max) {
     *o = 0;
     return o;
 }
+// PW's crypt hash into OUT (160): Busybox's cryptpw -m sha256, a salt of its
+// own, the password on its standard input (never an argument). 1, or 0
+static int make_hash(char *pw, char *out) {
+    char *av[4], got[200];
+    int in[2], o2[2], s0, s1, pid, n, k;
+    out[0] = 0;
+    if (upipe(in) < 0) return 0;
+    if (upipe(o2) < 0) { uclose(in[0]); uclose(in[1]); return 0; }
+    av[0] = "cryptpw"; av[1] = "-m"; av[2] = "sha256"; av[3] = 0;
+    s0 = udup(0); s1 = udup(1);
+    udup2(in[0], 0); udup2(o2[1], 1);
+    pid = spawn("/bin/busybox", 3, av);
+    udup2(s0, 0); udup2(s1, 1);
+    uclose(s0); uclose(s1); uclose(in[0]); uclose(o2[1]);
+    if (pid < 0) { uclose(in[1]); uclose(o2[0]); return 0; }
+    write(in[1], pw, ustrlen(pw));
+    write(in[1], "\n", 1);
+    uclose(in[1]);
+    n = 0;
+    while (n < 199 && (k = uread(o2[0], got + n, 199 - n)) > 0) n = n + k;
+    uclose(o2[0]);
+    uwait(pid);
+    got[n] = 0;
+    while (n > 0 && (got[n - 1] == 10 || got[n - 1] == 13)) got[--n] = 0;
+    if (n < 10 || got[0] != '$' || got[1] != '5' || n >= 159) return 0;
+    cpy(out, got, 160);
+    return 1;
+}
+// a name as adduser takes it, and not root's nor one of the system's users
+static char *bad_name(char *u) {
+    char buf[8192], *p;
+    int k, n, len;
+    if (!u[0]) return 0;
+    if (u[0] == '-' || (u[0] >= '0' && u[0] <= '9')) return "A login name starts with a letter.";
+    k = 0;
+    while (u[k]) { if (!((u[k] >= 'a' && u[k] <= 'z') || (u[k] >= '0' && u[k] <= '9') || u[k] == '_' || u[k] == '-')) return "A login name is a-z, 0-9, _ and - (lower case)."; ++k; }
+    if ((n = uslurp("/etc/passwd", buf, 8191)) > 0) {
+        buf[n] = 0; len = ustrlen(u); p = buf;
+        while (*p) {
+            if (!ustrncmp(p, u, len) && p[len] == ':') {
+                // one of the system's (uid below 1000): taken
+                k = 0; while (*p && *p != 10 && k < 2) { if (*p == ':') ++k; ++p; }
+                if (uatoi(p) < 1000 || uatoi(p) >= 65534) return "That name is one of the system's own users.";
+            }
+            while (*p && *p != 10) ++p;
+            if (*p) ++p;
+        }
+    }
+    return 0;
+}
+// ---- 4. Your account ----
+static int screen_account() {
+    char pw1[130], pw2[130], err2[80], stars[130], *why, *fld;
+    int focus, k, n, y, names[2], bsel, maxn;
+    pw1[0] = 0; pw2[0] = 0; err2[0] = 0;
+    focus = 0; bsel = 0;
+    names[0] = (int)"Next >"; names[1] = (int)"Back";
+    while (1) {
+        frame("4. Your account", "Tab: next field   Space: tick   Enter: go on   Esc: back");
+        y = 1;
+        wrap(3, y, 72, 3, "The person who uses this machine. They log in with this name and password, and act as the administrator (root) through doas: root itself has no password. Leave the name empty for a disk with root alone, as before.", A_WIN);
+        y = y + 4;
+        at(3, y, "Login name:", A_HEAD);
+        tui_textf(ox + SX + 22, oy + SY + y, ch_user, focus == 0 ? A_SEL : A_STAT, 20);
+        ++y; ++y;
+        at(3, y, "Full name:", A_HEAD);
+        tui_textf(ox + SX + 22, oy + SY + y, ch_full, focus == 1 ? A_SEL : A_STAT, 30);
+        ++y; ++y;
+        at(3, y, "Password:", A_HEAD);
+        k = 0; while (pw1[k] && k < 40) { stars[k] = '*'; ++k; } stars[k] = 0;
+        tui_textf(ox + SX + 22, oy + SY + y, stars, focus == 2 ? A_SEL : A_STAT, 20);
+        ++y; ++y;
+        at(3, y, "Again:", A_HEAD);
+        k = 0; while (pw2[k] && k < 40) { stars[k] = '*'; ++k; } stars[k] = 0;
+        tui_textf(ox + SX + 22, oy + SY + y, stars, focus == 3 ? A_SEL : A_STAT, 20);
+        ++y; ++y;
+        tui_check(ox + SX + 22, oy + SY + y, ch_auto, "log in by itself at boot", focus == 4 ? A_SEL : A_WIN); ++y;
+        tui_check(ox + SX + 22, oy + SY + y, ch_ask, "ask for my password for administrator tasks", focus == 5 ? A_SEL : A_WIN); ++y;
+        ++y;
+        if (err2[0]) at(3, y, err2, A_WARN);
+        buttons(SH - 3, names, 2, focus == 6 ? bsel : 0 - 1, 0);
+        if (focus <= 3) {
+            fld = focus == 0 ? ch_user : focus == 1 ? ch_full : focus == 2 ? pw1 : pw2;
+            n = ustrlen(fld); if (n > 20 && focus != 1) n = 20; if (n > 30) n = 30;
+            tui_cursor(ox + SX + 22 + n, oy + SY + 5 + focus * 2);
+        } else tui_nocursor();
+        tui_flush();
+        k = tui_key();
+        if (k == TUI_ESC) { tui_nocursor(); memset(pw1, 0, 130); memset(pw2, 0, 130); return GO_BACK; }
+        if (k == TUI_F1) { help("Tab moves from field to field. The login name is a-z, 0-9, _ and -; the password is typed twice and shown as stars. Space ticks a box. With no name the disk has root alone."); continue; }
+        if (k == TUI_TAB || (k == TUI_DOWN && focus != 6)) { focus = focus >= 6 ? 0 : focus + 1; continue; }
+        if (k == TUI_UP && focus > 0) { --focus; continue; }
+        if (focus == 6) {
+            if (k == TUI_LEFT || k == TUI_RIGHT) { bsel = 1 - bsel; continue; }
+            if (!tui_isenter(k)) continue;
+            if (bsel == 1) { memset(pw1, 0, 130); memset(pw2, 0, 130); return GO_BACK; }
+        } else if (focus == 4 || focus == 5) {
+            if (k == ' ') { if (focus == 4) ch_auto = !ch_auto; else ch_ask = !ch_ask; }
+            else if (tui_isenter(k)) ++focus;
+            continue;
+        } else {
+            fld = focus == 0 ? ch_user : focus == 1 ? ch_full : focus == 2 ? pw1 : pw2;
+            maxn = focus == 0 ? 32 : focus == 1 ? 60 : 128;
+            n = ustrlen(fld);
+            if ((k == 8 || k == TUI_BS) && n > 0) { fld[n - 1] = 0; err2[0] = 0; continue; }
+            if (tui_isenter(k)) { ++focus; continue; }
+            if (k >= 32 && k < 127 && n < maxn && !(focus == 1 && k == ':')) { fld[n] = k; fld[n + 1] = 0; err2[0] = 0; }
+            continue;
+        }
+        // Next: the account's fields held to their rules
+        if ((why = bad_name(ch_user))) { cpy(err2, why, 80); focus = 0; continue; }
+        if (ch_user[0]) {
+            if (!pw1[0]) { cpy(err2, "Type a password (twice).", 80); focus = 2; continue; }
+            if (ustrcmp(pw1, pw2)) { cpy(err2, "The two passwords differ: type them again.", 80); pw1[0] = 0; pw2[0] = 0; focus = 2; continue; }
+            if (!make_hash(pw1, ch_hash)) { cpy(err2, "The password could not be hashed (Busybox's cryptpw).", 80); continue; }
+        } else ch_hash[0] = 0;
+        memset(pw1, 0, 130); memset(pw2, 0, 130);
+        tui_nocursor();
+        return GO_NEXT;
+    }
+}
+
 static int screen_summary() {
     int k, focus, y, r, n, erase, nf, sw, kb, ok, swaps[3];
     char typed[16], *o;
@@ -1181,7 +1317,7 @@ static int screen_summary() {
     if (ch_swap < 0) ch_swap = d_sect[ch_disk] / 2048 >= 2048 ? 512 : 256;
     if (p_guest) ch_swap = 0;
     if (!ch_host[0]) { if ((n = uslurp("/etc/hostname", ch_host, 39)) > 0) { ch_host[n] = 0; k = 0; while (ch_host[k] && ch_host[k] != 10 && ch_host[k] != ' ') ++k; ch_host[k] = 0; } else cpy(ch_host, "c4ix", 40); }
-    frame("4. Ready?", "");
+    frame("5. Ready?", "");
     at(3, 3, "Checking it: c4si --dry-run ...", A_WIN);
     tui_flush();
     check_plan();
@@ -1191,7 +1327,7 @@ static int screen_summary() {
     names[1] = (int)"Back";
     bsel = 0;
     while (1) {
-        frame(erase ? "4. Ready to install" : "4. Ready to upgrade", "Tab: next field   Left/Right: change   Space: tick   Enter: go on   Esc: back");
+        frame(erase ? "5. Ready to install" : "5. Ready to upgrade", "Tab: next field   Left/Right: change   Space: tick   Enter: go on   Esc: back");
         y = 1;
         at(3, y, "Disk:", A_HEAD); o = msg; o = ustpcpy(o, dn(ch_disk)); o = ustpcpy(o, ", "); o = mb(o, d_sect[ch_disk] / 2048); o = ustpcpy(o, ", "); o = ustpcpy(o, model_only(ch_disk)); *o = 0;
         at(17, y, msg, A_WIN); ++y;
@@ -1568,9 +1704,12 @@ int main(int argc, char **argv) {
         else if (s == 1) r = screen_disk();
         else if (s == 2) r = screen_comps();
         else if (s == 3) r = screen_vers();
-        else if (s == 4) r = screen_summary();
-        else if (s == 5) {
-            if (run_install()) { reboot = screen_done(); r = GO_QUIT; s = 6; }
+        // an upgrade keeps the disk's people: no account to ask for (the way
+        // it came, on through it)
+        else if (s == 4) r = ch_mode == M_UPGRADE ? (r == GO_BACK ? GO_BACK : GO_NEXT) : screen_account();
+        else if (s == 5) r = screen_summary();
+        else if (s == 6) {
+            if (run_install()) { reboot = screen_done(); r = GO_QUIT; s = 7; }
             else r = GO_BACK;
         }
         if (r == GO_QUIT) break;
@@ -1578,12 +1717,12 @@ int main(int argc, char **argv) {
         if (r == GO_BACK) { if (s == 0) break; --s; if (s == 3 && p_guest) --s; }
     }
     tui_end();
-    if (s < 5) uprintf("setup: nothing was written\n");
-    else if (s == 6) {
+    if (s < 6) uprintf("setup: nothing was written\n");
+    else if (s == 7) {
         if (dry) uprintf("setup: a dry run: %s\n", plan);
         else uprintf("setup: C4IX %s on %s: %d files, %d KB (the answers: %s)\n", ch_mode == M_UPGRADE ? "upgraded" : "installed", done_disk, files, done_kb, answers_path);
         if (n_warn) uprintf("setup: %d warnings; the last: %s\n", n_warn, warns + 240);
     } else uprintf("setup: stopped: %s\n", err);
     if (reboot && !dry) { av[0] = "reboot"; av[1] = 0; k = spawn("/bin/reboot", 1, av); if (k >= 0) uwait(k); }
-    return s == 6 ? 0 : 1;
+    return s == 7 ? 0 : 1;
 }

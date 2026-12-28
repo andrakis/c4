@@ -362,13 +362,16 @@ pubconf $W/pkgconf4b.txt http://pkgs.jaithe.dev/ && grep -aqx "@repo-after http:
 # The keys go ahead of the screens: setup reads them as each one asks
 # (Welcome; Down to hd1, Reinstall; - none, then SSH and its "on at boot",
 # vi and Doom by their letters; the versions as they are but the wait,
-# 3 s; the hostname, hd1 typed; Install; Esc at the end)
+# 3 s; the account (plan-nonroot NR6): pat, Pat Test, a password twice,
+# logging in by itself, the administrator by its password; the hostname,
+# hd1 typed; Install; Esc at the end)
 BS=$'\x7f'; TAB=$'\t'
 boot s32 cd32 "expect:c4ix-sh" "sleep:2" "send:mount cdrom\\n" "sleep:2" \
   "send:setup\\n" "expect:Looking at this PC" \
   "send:\\r" "send:\\e[B\\r" "send:\\r" \
   "send:-ss \\e[B v dd \\r" \
   "send:${TAB}${TAB}\\e[D\\r" \
+  "send:pat${TAB}Pat Test${TAB}Secret1${TAB}Secret1${TAB} ${TAB}${TAB}\\r" \
   "send:$BS$BS$BS$BS$BS$BS$BS$BS$BS$BS$BS${BS}setupone${TAB}${TAB}${TAB}hd1${TAB}\\r" \
   "send:\\e" "expect:setup: C4IX installed on hd1" "sleep:2" \
   "send:cat /tmp/setup.answers\\n" "sleep:2" \
@@ -378,6 +381,15 @@ grep -aqx "components=base ssh vi doom" $W/s32.lf && ok "5: setup's answers: SSH
 grep -aqx "services=sshd" $W/s32.lf && grep -aqx "mode=reinstall" $W/s32.lf && ok "5: ... SSH on at boot, a reinstall" || bad "5: setup's services or mode"
 [ "$(md5sum < $A)" = "$sum0" ] && ok "5: hd0 is as it was" || bad "5: hd0 was written to"
 has /usr/games/doom/doom.c4r && has /bin/vi && has /bin/dropbear && ok "5: hd1 has Doom, vi, Dropbear" || bad "5: hd1 lacks Doom, vi or Dropbear"
+# the account (plan-nonroot NR6): in the answers by its hash alone; on the disk
+grep -aqx "user=pat" $W/s32.lf && grep -aqx "autologin=yes" $W/s32.lf && grep -aqx "admin=password" $W/s32.lf && grep -aq '^pwhash=\$5\$' $W/s32.lf \
+  && ! grep -aq "Secret1" $W/s32.lf && ok "5: setup's answers: the account, its password's hash and not the password" || bad "5: setup's account answers"
+dfs "cat /etc/passwd" | grep -qx "pat:x:1000:1000:Pat Test:/home/pat:/bin/sh" && ok "5: /etc/passwd: pat, 1000, her home and shell" || bad "5: /etc/passwd: '$(dfs 'cat /etc/passwd' | tr '\n' ' ')'"
+dfs "cat /etc/shadow" | grep -qx 'root:\*:::::::' && dfs "cat /etc/shadow" | grep -q '^pat:\$5\$' && ok "5: /etc/shadow: root locked, pat's hash" || bad "5: /etc/shadow"
+dfs "cat /etc/group" | grep -q '^wheel:x:10:.*pat' && dfs "cat /etc/group" | grep -qx 'pat:x:1000:' && ok "5: /etc/group: pat's own, and in wheel" || bad "5: /etc/group: '$(dfs 'cat /etc/group' | tr '\n' ' ')'"
+dfs "cat /etc/doas.conf" | grep -qx 'permit persist :wheel' && [ "$(mode /etc/doas.conf)" = 0600 ] && ok "5: /etc/doas.conf: the wheel group by its password, 0600" || bad "5: /etc/doas.conf"
+dfs "cat /etc/c4ix.conf" | grep -qx 'login on' && dfs "cat /etc/c4ix.conf" | grep -qx 'autologin pat' && ok "5: /etc/c4ix.conf: login on, autologin pat" || bad "5: /etc/c4ix.conf: '$(dfs 'cat /etc/c4ix.conf' | tr '\n' ' ')'"
+[ "$(mode /home/pat)" = 0700 ] && dfs "stat /home/pat" | grep -q 'User:  1000' && ok "5: /home/pat: hers, 0700" || bad "5: /home/pat: $(mode /home/pat)"
 has /bin/desktop || has /usr/games/quake || has /usr/src && bad "5: hd1 has what was left out (the desktop, Quake, the sources)" || ok "5: hd1 has not the desktop, Quake, the sources"
 dfs "cat /boot/grub/grub.cfg" > $W/menu5.cfg
 [ "$(entries $W/menu5.cfg)" = "$TEXT32
@@ -417,7 +429,8 @@ has /usr/games/quake && bad "6: the upgrade added Quake" || ok "6: nothing added
 # second D: the first is its group's), Sources unticked by hand (three Ss),
 # Up to the compilers unticked, D to Doom; the boot menu as it is but the
 # wait, 3 s (Tab Tab Left); the hostname over the CD's; then the dry run's
-# Plan it, or Tab to "I understand" ticked and Install; Esc closes it
+# Plan it, or Tab to "I understand" ticked, Tab on to the account (plan-
+# nonroot NR6b: kim, a password twice) and Install; Esc closes it
 # and, as -k asks, the desktop
 # The dry run's boot page also Tabs on to the menu's entries, Right: Every entry.
 K7='|}r|-dd sss{ d |~~<|############deskone'
@@ -431,7 +444,7 @@ boot g7 cd32g "expect:c4ix-sh" "sleep:2" "send:privtest as desktop --install\\n"
   "send:echo ==def; cat /tmp/installer.answers; echo ==end\\n" "expect:==end" "sleep:1" \
   "send:desktop --install -n -k '$K7A|^'\\n" "expect:installer: planned on hd1" "expect:desktop: shut down" "sleep:2" \
   "send:cat /tmp/installer.answers\\n" "sleep:2" \
-  "send:desktop --install -k '$K7~~~ |^'\\n" "expect:installer: C4IX installed on hd1" "expect:desktop: shut down" "sleep:2" \
+  "send:desktop --install -k '$K7~~~ ~kim~pass12~pass12|^'\\n" "expect:installer: C4IX installed on hd1" "expect:desktop: shut down" "sleep:2" \
   "send:shutdown\\n" "sleep:15"
 [ "$(cat $W/g7.st)" = 0 ] && ok "7: the desktop's installer ran to its end, a dry run and an install" || bad "7: the desktop's installer did not finish ($(tail -2 $W/g7-qser.out))"
 grep -aqx "mode=reinstall" $W/g7.lf && grep -aqx "components=base desktop doom" $W/g7.lf && grep -aqx "default=desktop" $W/g7.lf && grep -aqx "timeout=3" $W/g7.lf \
@@ -458,6 +471,10 @@ dfs "cat /boot/grub/grub.cfg" > $W/menu7.cfg
 [ "$(entries $W/menu7.cfg)" = "$DESK32
 $REC32" ] && head -1 $W/menu7.cfg | grep -qxF "set default=\"$DESK32\"" && ok "7: the short menu: the desktop entry and recovery, exactly" || bad "7: the menu: '$(head -1 $W/menu7.cfg)', '$(entries $W/menu7.cfg | tr '\n' '|')'"
 dfs "cat /etc/hostname" | grep -qx deskone && ok "7: the hostname typed" || bad "7: /etc/hostname: '$(dfs 'cat /etc/hostname')'"
+# the account typed on the Confirm page (NR6b)
+dfs "cat /etc/passwd" | grep -q "^kim:x:1000:1000:" && dfs "cat /etc/shadow" | grep -q '^kim:\$5\$' && dfs "cat /etc/group" | grep -q '^wheel:x:10:.*kim' \
+  && dfs "cat /etc/c4ix.conf" | grep -qx 'login on' && ! dfs "cat /etc/c4ix.conf" | grep -q autologin && [ "$(mode /home/kim)" = 0700 ] \
+  && ok "7: the account typed: kim, her hash, in wheel, login on (no autologin), her home 0700" || bad "7: the account: '$(dfs 'cat /etc/passwd' | grep kim)', '$(dfs 'cat /etc/c4ix.conf' | tr '\n' ' ')'"
 
 # ---- 8: two systems on one disk (I6) ----
 # The 32-bit CD's c4si: --probe offers the 64-bit system beside (@other,

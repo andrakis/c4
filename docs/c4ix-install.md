@@ -510,6 +510,11 @@ it.
 | `screen` | the desktop entries' size, `1024x768` if none |
 | `timeout` | seconds the menu waits |
 | `hostname` | `/etc/hostname` |
+| `user` | the person's login name (plan-nonroot NR6): a-z, 0-9, `_`, `-`, not root's nor a system user's. Without it the disk has root alone, as before |
+| `fullname` | the person's full name, `/etc/passwd`'s fifth field |
+| `pwhash` | the person's password's crypt hash (`$5$...`, or `$6$`), never the password: the installers make it with Busybox's `cryptpw` and write the answers 0600 |
+| `autologin` | `yes`: the person logs in by themselves at boot (`autologin NAME` in `/etc/c4ix.conf`) |
+| `admin` | `password` (the default: `permit persist :wheel` in `/etc/doas.conf`) or `nopass` (`permit nopass :wheel`) |
 | `eject` | 1: the CD comes out at the end |
 | `source` | `cd`, `both`, `net` or `copy` ("Where the packages come from") |
 | `repo` | the internet repository, `https://pkgs.jaithe.dev/` unless said |

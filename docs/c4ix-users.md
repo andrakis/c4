@@ -514,3 +514,24 @@ alice's and started by `session`, `persist` root's, the console's root login lea
 her settings folder is in her home, her `persist save` is done by the daemon, bob's `shutdown` is
 refused and hers takes the machine down. Then a `login on` boot: keys typed at the greeter (a wrong
 password, then hers) give alice's desktop; the box drew its refusal; auth.log has both.
+
+**The installer's account** (NR6). Both installers ask for the person who uses the machine: the
+text one on its own screen ("4. Your account"), the graphical one on its Confirm page: a login name,
+a full name (text), the password twice (stars), "log in by itself at boot" and "ask my password
+for administrator tasks" (on by default). The password is hashed at once with Busybox's `cryptpw`
+(on its standard input) and wiped; the answers carry `user=`, `fullname=`, `pwhash=`,
+`autologin=` and `admin=` (docs/c4ix-install.md), written 0600. With a name, c4si writes the new
+disk's:
+- `/etc/passwd`, `/etc/shadow`, `/etc/group`: the system's own users and groups (below 1000, and
+  from 65534) and the person, uid 1000, a group of their own, in `wheel` and `users`. The running
+  system's people (the live CD's `live`) are not copied. **Root's password is locked** (`root:*`):
+  the person is root by doas.
+- `/etc/doas.conf` (0600): `permit persist :wheel`, or `permit nopass :wheel`.
+- `/etc/c4ix.conf`: `login on`, and `autologin NAME` where asked.
+- `/home/NAME`, theirs and 0700.
+
+An upgrade keeps `/etc/group`, `/etc/doas.conf` and `/etc/c4ix.conf` as it kept `passwd` and
+`shadow`. Not yet: an upgrade of a disk with root alone offering the account (decision 11).
+`make test-c4pc-install` types an account into each: the text installer's (step 5: pat, logging
+in by herself) and the graphical one's (step 7: kim).
+

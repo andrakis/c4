@@ -1,6 +1,6 @@
 from: ports/sqlite
 package: sqlite
-arch: ix32
+arch: ix32 ix64
 files: *
 version: 3.55.0
 group: tools

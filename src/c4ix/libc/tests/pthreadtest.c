@@ -10,6 +10,9 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <pthread.h>
+#include <semaphore.h>
+#include <sys/mman.h>
+#include <sys/wait.h>
 
 #define N 4
 
@@ -102,12 +105,48 @@ static int ms_since(struct timespec *a) {
 }
 static void say(char *what, int ok) { printf("pthreadtest: %s: %s\n", what, ok ? "ok" : "FAILED"); }
 
+// semaphores (L8): three threads take 300 posts between them, each a
+// hundred; and, before any thread, two processes pass turns by two
+// semaphores in a shared map
+sem_t sem_items;
+pthread_mutex_t sem_m = PTHREAD_MUTEX_INITIALIZER;
+int sem_taken;
+static void *sem_taker(void *a) {
+    int k;
+    k = 0;
+    while (k < 100) { sem_wait(&sem_items); pthread_mutex_lock(&sem_m); ++sem_taken; pthread_mutex_unlock(&sem_m); ++k; }
+    return 0;
+}
+static void sem_processes(void) {
+    sem_t *sh;
+    int *turns, pid, k, st, v;
+    sh = (sem_t *) mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    if (sh == (sem_t *) MAP_FAILED) { say("semaphores between processes (a shared map)", 0); return; }
+    turns = (int *) (sh + 2);
+    sem_init(&sh[0], 1, 0);
+    sem_init(&sh[1], 1, 0);
+    *turns = 0;
+    pid = fork();
+    if (pid == 0) {
+        k = 0;
+        while (k < 50) { sem_wait(&sh[0]); *turns = *turns + 1; sem_post(&sh[1]); ++k; }
+        _exit(0);
+    }
+    k = 0;
+    while (k < 50) { sem_post(&sh[0]); sem_wait(&sh[1]); ++k; }
+    waitpid(pid, &st, 0);
+    say("two processes pass 50 turns by semaphores in a shared map", pid > 0 && *turns == 50);
+    sem_getvalue(&sh[0], &v);
+    say("... and each semaphore is 0 after", v == 0 && sem_trywait(&sh[1]) == -1 && errno == EAGAIN);
+}
+
 int main() {
     pthread_t t[N];
     void *r;
     int k, sum, lines, bad;
     char buf[80];
     FILE *f;
+    sem_processes();
     errno = 77;
     shared = fopen("/tmp/pthreadtest.txt", "w");
     k = 0;
@@ -204,6 +243,23 @@ int main() {
         usleep(100000);
         say("and no later sleep", ms_since(&from) >= 100);
         pthread_join(t[0], 0);
+    }
+    {
+        struct timespec when;
+        sem_init(&sem_items, 0, 0);
+        k = 0;
+        while (k < 3) { pthread_create(&t[k], 0, sem_taker, 0); ++k; }
+        k = 0;
+        while (k < 300) { sem_post(&sem_items); ++k; }
+        k = 0;
+        while (k < 3) { pthread_join(t[k], 0); ++k; }
+        say("three threads take 300 posts of a semaphore", sem_taken == 300);
+        clock_gettime(CLOCK_REALTIME, &when);
+        when.tv_nsec = when.tv_nsec + 50000000;
+        if (when.tv_nsec >= 1000000000) { when.tv_nsec = when.tv_nsec - 1000000000; ++when.tv_sec; }
+        say("a timed wait on an empty one ends ETIMEDOUT", sem_timedwait(&sem_items, &when) == -1 && errno == ETIMEDOUT);
+        sem_post(&sem_items);
+        say("and one with a post takes it", sem_timedwait(&sem_items, &when) == 0);
     }
     printf("pthreadtest: done\n");
     return 0;

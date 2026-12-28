@@ -2100,3 +2100,60 @@ int wait4(int pid, int *status, int options, struct rusage *ru) {
     return waitpid(pid, status, options);
 }
 int wait3(int *status, int options, struct rusage *ru) { return wait4(-1, status, options, ru); }
+
+// ---- POSIX semaphores (semaphore.h, L8) ----
+// The value is taken by compare-and-swap; a waiter counts itself in
+// waiters and sleeps on the value's word while it is 0, and a post wakes
+// one when any waits. Always the atomics: a waiter may be another process,
+// which a program's no-threads shortcut cannot see (docs/c4ix-threads.md).
+#include <semaphore.h>
+enum { KS_FUTEX = 268, KF_WAIT = 1, KF_WAKE = 2, KF_TIMED = 3 };
+int sem_init(sem_t *s, int pshared, unsigned int value) {
+    if ((int) value < 0) { errno = EINVAL; return -1; }
+    s->value = (int) value;
+    s->waiters = 0;
+    return 0;
+}
+int sem_destroy(sem_t *s) { return 0; }
+int sem_trywait(sem_t *s) {
+    int c;
+    for (;;) {
+        c = s->value;
+        if (c <= 0) { errno = EAGAIN; return -1; }
+        if (__c4_cas((int) &s->value, c, c - 1) == c) return 0;
+    }
+}
+int sem_wait(sem_t *s) {
+    for (;;) {
+        if (s->value > 0 && sem_trywait(s) == 0) return 0;
+        __c4_fadd((int) &s->waiters, 1);
+        __c4ix_sys(KS_FUTEX, KF_WAIT, (int) &s->value, 0);
+        __c4_fadd((int) &s->waiters, -1);
+    }
+}
+int sem_timedwait(sem_t *s, const struct timespec *when) {
+    struct timespec now;
+    int ms;
+    if (when->tv_nsec < 0 || when->tv_nsec >= 1000000000) { errno = EINVAL; return -1; }
+    for (;;) {
+        if (s->value > 0 && sem_trywait(s) == 0) return 0;
+        clock_gettime(CLOCK_REALTIME, &now);
+        ms = (int) ((when->tv_sec - now.tv_sec) * 1000 + (when->tv_nsec - now.tv_nsec) / 1000000);
+        if (ms <= 0) { errno = ETIMEDOUT; return -1; }
+        if (ms > 100000) ms = 100000;       // (the kernel's most is 37 hours: woken, it looks again)
+        __c4_fadd((int) &s->waiters, 1);
+        __c4ix_sys(KS_FUTEX, KF_TIMED + ms * 16, (int) &s->value, 0);
+        __c4_fadd((int) &s->waiters, -1);
+    }
+}
+int sem_post(sem_t *s) {
+    if (s->value == SEM_VALUE_MAX) { errno = EOVERFLOW; return -1; }
+    __c4_fadd((int) &s->value, 1);
+    if (s->waiters) __c4ix_sys(KS_FUTEX, KF_WAKE, (int) &s->value, 1);
+    return 0;
+}
+int sem_getvalue(sem_t *s, int *v) { *v = s->value; return 0; }
+sem_t *sem_open(const char *name, int oflag, ...) { errno = ENOSYS; return SEM_FAILED; }
+int sem_close(sem_t *s) { errno = ENOSYS; return -1; }
+int sem_unlink(const char *name) { errno = ENOSYS; return -1; }
+

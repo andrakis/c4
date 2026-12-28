@@ -73,14 +73,16 @@ if [ "$N" -ge 2 ]; then
     else bad "starts $N processors, an idle task each, and says how they run"; echo "$out" | grep -E 'processors|idle' | head -6; fi
 fi
 
-# The shell's wildcards, and rm -r: what a rebuild from clean needs
+# The shell's wildcards, and rm -r: what a rebuild from clean needs. After
+# it ls /tmp shows no g, and shows .doas, doas's timestamps, which the kernel
+# makes at boot (vfs.c, plan-nonroot NR5)
 out=$(printf 'mkdir /tmp/g\nmkdir /tmp/g/sub\necho a > /tmp/g/a.txt\necho b > /tmp/g/b.txt\necho c > /tmp/g/c.c\necho d > /tmp/g/sub/d.txt\necho /tmp/g/*.txt /tmp/g/?.c /tmp/g/*.none\nrm /tmp/g/*.txt\nls /tmp/g\nrm /tmp/g\nrm -r /tmp/g\nls /tmp\nexit\n' | c4ix 400000000)
 if echo "$out" | grep -qxF "/tmp/g/a.txt /tmp/g/b.txt /tmp/g/c.c /tmp/g/*.none" &&
    echo "$out" | grep -qxF "rm: /tmp/g is a directory with things in it: rm -r" &&
-   echo "$out" | grep -qxF "(/tmp is empty)" && echo "$out" | grep -qx "c.c" && echo "$out" | grep -qx "sub/" &&
+   echo "$out" | grep -qxF ".doas/" && ! echo "$out" | grep -qxF "g/" && echo "$out" | grep -qx "c.c" && echo "$out" | grep -qx "sub/" &&
    ! echo "$out" | grep -qxE "a.txt|b.txt"; then
     ok "wildcards expand, sorted; rm takes them, and rm -r a tree"
-else bad "wildcards expand, sorted; rm takes them, and rm -r a tree"; echo "$out" | grep -E 'tmp|rm|txt' | head -8; fi
+else bad "wildcards expand, sorted; rm takes them, and rm -r a tree"; echo "$out" | grep -E 'tmp|rm|txt|doas|^g/' | head -8; fi
 
 out=$(printf "wait $U\nls /usr/lib\ncat /usr/src/c4ix/user/tar.c\nexit\n" | c4ix 2000000000)
 if echo "$out" | grep -qF "unpacking c4ix-root.tgz in the background as task $U" &&

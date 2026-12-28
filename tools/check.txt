@@ -60,6 +60,7 @@ test-c4lc-stdc       quick  __STDC__ 1 and __STDC_VERSION__ 199901L from every c
 test-c4lc-vla        quick  VLAs, their words given back, and L"..." (c4fc: the wide strings)
 test-c4lc-nsgaps     quick  NetSurf's gaps: designator chains, inner-size VLAs, function-type parameters, trailing attributes, big data
 test-c4lc-opassign   in     of=test-c4lc
+test-lp64link        in     of=test-c4lc  c4rlink by data model, the LP64 hello on the bare machines (src/tests/lp64link.sh; 1 s on talos)
 test-c4fc            full
 test-c4sc            quick
 test-c4sc-run        in     of=test-c4sc
@@ -181,6 +182,8 @@ test-c4ix-bigtgz     in     of=test-c4pc
 test-c4ix-bound      in     of=test-c4pc
 test-c4ix-mmap       in     of=test-c4pc
 test-c4ix-mmapswap   in     of=test-c4pc
+test-c4ix-lp64       in     of=test-c4pc  LP64 programs in C4IX: /lib/lp64, the loader by model (130 s on talos)
+test-c4ix-w32op      in     of=test-c4pc  LW LWU SW SXW in a C4IX program under the MMU: page edges and faults (127 s on talos)
 test-c4ix-mmapswap32 hand   its 32-bit half alone, for trying a change (test-c4ix-mmapswap has both)
 test-c4ix-reloc      in     of=test-c4pc
 test-c4pc            full   needs=kvm,e2fsprogs,openssl,python,ssh with=c4pc,ports

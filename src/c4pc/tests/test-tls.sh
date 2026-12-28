@@ -124,10 +124,12 @@ if [ -f $IMAGES/disk/c4ix-netsurf.c4r ] || [ -n "${TLS_NETSURF:-}" ]; then
   printf '<html><head><title>tls</title></head><body style="margin:0;background:#ffffff">%s%s</body></html>\n' \
     '<div style="height:60px;background:#2040c0"></div>' '<p>Over https, from the test server.</p>' > $W/www/page.html
   mkdir -p $W/nshome
+  if [ ! -x .netsurf/host/netsurf ]; then bad "gcc's NetSurf is not built (make netsurf-host; make test-tls and test-c4pc build it)"; else
   HOME=$W/nshome NETSURFRES=$PWD/ports/netsurf/frontends/framebuffer/res/ timeout 300 .netsurf/host/netsurf -w 320 -h 240 \
     -s $W/ns-host.ppm "file://$(realpath $W/www/page.html)" > $W/ns-host.log 2>&1 < /dev/null
   if [ -f $W/ns-host.ppm ]; then NSOK=1 NSCRC=$(crc $W/ns-host.ppm); ok "NetSurf (gcc's) draws the page: $NSCRC"
-  else bad "gcc's NetSurf drew no page (make .netsurf/host/netsurf): $(tail -2 $W/ns-host.log | tr '\n' ' ')"; fi
+  else bad "gcc's NetSurf drew no page: $(tail -2 $W/ns-host.log | tr '\n' ' ')"; fi
+  fi
   [ -z "${TLS_NETSURF:-}" ] || cp $TLS_NETSURF $W/out32/c4ix-nstls.c4r
 fi
 

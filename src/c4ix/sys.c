@@ -739,10 +739,14 @@ int sys_open2(char *path, int flags, int mode) {
     // the host's files are root's, 0644 (U2): nobody else writes them. A
     // name that is not a host file either is ENOENT, as Linux's open says
     // (PostgreSQL's WAL setup opens a segment for writing to learn whether
-    // it is there yet, and takes only ENOENT for no)
+    // it is there yet, and takes only ENOENT for no). A drive's names ("1:",
+    // "b:") are root's alone: EACCES whether the file is there or not, as
+    // before, and not looked for (privtest)
     if (!task_isroot(t) && ((flags & 3) != C4IX_O_RDONLY || sys_drivename(path))) {
-        if ((h = open(path, 0)) < 0) return -1;
-        close(h);
+        if (!sys_drivename(path)) {
+            if ((h = open(path, 0)) < 0) return -1;
+            close(h);
+        }
         return -13;
     }
     // Mask to the flags the host may see, but O_NONBLOCK must survive:

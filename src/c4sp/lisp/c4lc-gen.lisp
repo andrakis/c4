@@ -334,6 +334,8 @@
 (define g:syms nil)
 (define g:loc 0)          ;; c4cc's loc: LEA offset base inside a function
 (define g:cons* nil)      ;; constructor labels (code L)
+(define g:conprio* nil)   ;; their priorities (p:ctorprios), the same order
+(define g:desprio* nil)   ;; the destructors'
 (define g:des* nil)       ;; destructor labels
 
 (define g:lookup (lambda (n l)
@@ -5148,9 +5150,39 @@
 			nil)
 		(set! g:syms oldsyms)
 		(if (= 1 (bit:and attrs 1))
-			(set! g:cons* (g:cons (list 'code (index s 3)) g:cons*)) nil)
+			(begin
+				(set! g:cons* (g:cons (list 'code (index s 3)) g:cons*))
+				(set! g:conprio* (g:cons (g:prio-of n p:ctorprios) g:conprio*)))
+			nil)
 		(if (= 2 (bit:and attrs 2))
-			(set! g:des* (g:cons (list 'code (index s 3)) g:des*)) nil))))
+			(begin
+				(set! g:des* (g:cons (list 'code (index s 3)) g:des*))
+				(set! g:desprio* (g:cons (g:prio-of n p:ctorprios) g:desprio*)))
+			nil))))
+
+;; a constructor's or destructor's priority (p:ctorprios), 65535 if none
+(define g:prio-of (lambda (n l)
+	(if (empty? l) 65535
+	(if (= (head (head l)) n) (g:second (head l))
+	(next g:prio-of n (tail l))))))
+;; the object's prio chunk (c4lc-design 13.3): a word for each
+;; constructor, then each destructor, in their lists' order; nothing when
+;; every one is 65535, so that an object without priorities is the bytes
+;; it was
+(define g:priochunk (lambda (cps dps)
+	(if (g:alldefault? (+ cps dps)) ""
+	(begin
+		(define all (+ cps dps))
+		(define s (string:alloc (* g:WORD (length all))))
+		(g:priowords all s 0)
+		s))))
+(define g:alldefault? (lambda (l)
+	(if (empty? l) true (if (= (head l) 65535) (next g:alldefault? (tail l)) false))))
+(define g:priowords (lambda (l s at)
+	(if (empty? l) s
+	(begin
+		(string:word! s at (head l))
+		(next g:priowords (tail l) s (+ at g:WORD))))))
 
 (define g:decl (lambda (d)
 	(begin
@@ -5346,6 +5378,8 @@
 		(set! g:syms (list))
 		(set! g:cons* (list))
 		(set! g:des* (list))
+		(set! g:conprio* (list))
+		(set! g:desprio* (list))
 		(set! g:brk nil)
 		(set! g:cont nil)
 		(set! g:swcases nil)
@@ -5410,6 +5444,7 @@
 				(set! code (g:remapext code base (list)))
 				(set! g:dpatches (g:remapdsym g:dpatches base (list))))
 			nil)
+		(set! c4r:prio (g:priochunk (g:reverse g:conprio*) (g:reverse g:desprio*)))
 		(list 2 (* 8 g:WORD) (if (if m (= (g:second m) 'fun) false) (list 'code (index m 3)) -1)
 			code
 			(string:substr g:data 0 g:dlen)

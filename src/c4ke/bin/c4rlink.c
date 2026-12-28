@@ -60,6 +60,12 @@
 //    a copy of KeyMapping no one had written.
 //  - Two non-static definitions of a function, or of a function and a
 //    global, keep the first and warn.
+//  - Constructors and destructors run in their priorities' order (an
+//    object's prio chunk, c4lc's `constructor (N)`, docs/c4lc-design.md
+//    13.3): constructors lowest first, destructors highest first, as gcc
+//    has them; of one priority (65535 unless said) in link order, as
+//    before (order_cnde). A -r library keeps the chunk; a program needs
+//    none, its lists are in the order to run.
 //  - A weak definition (ATTR_WEAK, a compiler's __attribute__((weak)),
 //    and how c4cxx makes link-once code: inline functions, template
 //    instances, vtables) gives way to a definition that is not weak; of
@@ -142,6 +148,7 @@ enum {
 };
 
 int cl_verbose, cl_debug, cl_libmode, cl_strip, cl_striptool, cl_nomap;
+int cl_wantprio;     // a -r library whose entries have priorities: write its prio chunk
 
 // A symbol attribute beside c4cc.c's ATTR_* (whose bits stop at 0x40): a
 // global with no initializer, a tentative definition, which c4lc and c4fc
@@ -388,6 +395,50 @@ static int import_symbols (int *master, int *cl) {
 	return 0;
 }
 
+// Module C4R's priority for its list entry K (its constructors first, then
+// its destructors): its prio chunk's word K, or 65535 without one
+static int prio_of (int *c4r, int k) {
+	if (!c4r[C4R_PRIO] || (k + 1) * (int)sizeof(int) > c4r[C4R_PRIOLEN]) return 65535;
+	return *(int *)((char *)c4r[C4R_PRIO] + k * (int)sizeof(int));
+}
+
+// The merged constructors (or destructors, DESC) in their priorities'
+// order, lowest first (highest first), those of one priority as they
+// were: an insertion sort, which moves nothing when all are 65535
+static void order_cnde (int *list, int n, int desc) {
+	int i, j, p, v, q;
+	i = 1;
+	while (i < n) {
+		p = list[i * C4R_CNDE__Sz + C4R_CNDE_Priority];
+		v = list[i * C4R_CNDE__Sz + C4R_CNDE_Value];
+		j = i - 1;
+		while (j >= 0) {
+			q = list[j * C4R_CNDE__Sz + C4R_CNDE_Priority];
+			if (desc ? q >= p : q <= p) break;
+			list[(j + 1) * C4R_CNDE__Sz + C4R_CNDE_Priority] = q;
+			list[(j + 1) * C4R_CNDE__Sz + C4R_CNDE_Value] = list[j * C4R_CNDE__Sz + C4R_CNDE_Value];
+			--j;
+		}
+		list[(j + 1) * C4R_CNDE__Sz + C4R_CNDE_Priority] = p;
+		list[(j + 1) * C4R_CNDE__Sz + C4R_CNDE_Value] = v;
+		++i;
+	}
+}
+
+// Does any merged entry have a priority other than 65535 (a -r library's
+// prio chunk is written then)?
+static int any_prio (int *master) {
+	int *mhdr, *l, i;
+	mhdr = (int *)master[C4R_HEADER];
+	l = (int *)master[C4R_CONSTRUCTORS];
+	i = 0;
+	while (i < mhdr[C4R_HDR_CONSTRUCTLEN]) { if (l[i * C4R_CNDE__Sz + C4R_CNDE_Priority] != 65535) return 1; ++i; }
+	l = (int *)master[C4R_DESTRUCTORS];
+	i = 0;
+	while (i < mhdr[C4R_HDR_DESTRUCTLEN]) { if (l[i * C4R_CNDE__Sz + C4R_CNDE_Priority] != 65535) return 1; ++i; }
+	return 0;
+}
+
 // Merge every module into master. Returns 0 on success.
 static int merge_c4rs (int *master, int *c4rs, int count) {
 	int *cl, *hdr, *mhdr, *c4r, c4r_index;
@@ -425,13 +476,14 @@ static int merge_c4rs (int *master, int *c4rs, int count) {
 				       (char *)cl[CL_FILE]);
 		}
 
-		// Constructors and destructors, rebased by the code offset
+		// Constructors and destructors, rebased by the code offset, each
+		// with its priority (the prio chunk's, or 65535)
 		src = (int *)c4r[C4R_CONSTRUCTORS];
 		n = hdr[C4R_HDR_CONSTRUCTLEN];
 		i = 0;
 		while (i < n) {
 			dst = (int *)master[C4R_CONSTRUCTORS] + (mhdr[C4R_HDR_CONSTRUCTLEN] * C4R_CNDE__Sz);
-			dst[C4R_CNDE_Priority] = src[C4R_CNDE_Priority];
+			dst[C4R_CNDE_Priority] = prio_of(c4r, i);
 			dst[C4R_CNDE_Value]    = src[C4R_CNDE_Value] + offsetCode;
 			mhdr[C4R_HDR_CONSTRUCTLEN] = mhdr[C4R_HDR_CONSTRUCTLEN] + 1;
 			src = src + C4R_CNDE__Sz;
@@ -442,7 +494,7 @@ static int merge_c4rs (int *master, int *c4rs, int count) {
 		i = 0;
 		while (i < n) {
 			dst = (int *)master[C4R_DESTRUCTORS] + (mhdr[C4R_HDR_DESTRUCTLEN] * C4R_CNDE__Sz);
-			dst[C4R_CNDE_Priority] = src[C4R_CNDE_Priority];
+			dst[C4R_CNDE_Priority] = prio_of(c4r, hdr[C4R_HDR_CONSTRUCTLEN] + i);
 			dst[C4R_CNDE_Value]    = src[C4R_CNDE_Value] + offsetCode;
 			mhdr[C4R_HDR_DESTRUCTLEN] = mhdr[C4R_HDR_DESTRUCTLEN] + 1;
 			src = src + C4R_CNDE__Sz;
@@ -1936,8 +1988,20 @@ static int c4r_write (int *c4r, char *file) {
 	// the same way (the last, as c4lc writes it), then a 0 tag. link_svar
 	// made the variables and link_srcmap the map, or there are none and
 	// nothing follows S.
-	if (c4r[C4R_SRCMAP] || c4r[C4R_SVARS]) {
+	if (c4r[C4R_SRCMAP] || c4r[C4R_SVARS] || cl_wantprio) {
 		writechecked(fd, "X\0\0\0\0\0\0\0", sizeof(int));
+		if (cl_wantprio) {
+			// a -r library's priorities, for the link that uses it
+			tmp = c4r__charword('p', 'r', 'i', 'o'); writechecked(fd, &tmp, sizeof(int));
+			n = (hdr[C4R_HDR_CONSTRUCTLEN] + hdr[C4R_HDR_DESTRUCTLEN]) * sizeof(int);
+			writechecked(fd, &n, sizeof(int));
+			p = (int *)c4r[C4R_CONSTRUCTORS];
+			i = 0;
+			while (i < hdr[C4R_HDR_CONSTRUCTLEN]) { tmp = p[i * C4R_CNDE__Sz + C4R_CNDE_Priority]; writechecked(fd, &tmp, sizeof(int)); ++i; }
+			p = (int *)c4r[C4R_DESTRUCTORS];
+			i = 0;
+			while (i < hdr[C4R_HDR_DESTRUCTLEN]) { tmp = p[i * C4R_CNDE__Sz + C4R_CNDE_Priority]; writechecked(fd, &tmp, sizeof(int)); ++i; }
+		}
 		if (c4r[C4R_SVARS]) {
 			tmp = c4r__charword('S', 'V', 'A', 'R'); writechecked(fd, &tmp, sizeof(int));
 			n = c4r[C4R_SVARSLEN];                 writechecked(fd, &n, sizeof(int));
@@ -2447,7 +2511,7 @@ static int common_plan (int *c4rs, int count, int nsym) {
 }
 
 int main (int argc, char **argv) {
-	int   i, endargs, endopt, failed, unresolved, inlib;
+	int   i, endargs, endopt, failed, unresolved, inlib, mergefail;
 	int  *master, *loaded;
 	int  *c4rs, *c4rs_it, c4r_alloc, c4r_pos;
 	char *spec, *arg, *outfile;
@@ -2486,6 +2550,7 @@ int main (int argc, char **argv) {
 	endargs = 0;
 	inlib = 0;
 	failed = 0;
+	mergefail = 0;
 
 	// Allocate structures
 	if (!(master = c4r_create_empty())) {
@@ -2719,7 +2784,14 @@ int main (int argc, char **argv) {
 	}
 
 	// Merge, canonicalize patch order, resolve, write
-	if (merge_c4rs(master, c4rs, c4r_pos) ||
+	if (!merge_c4rs(master, c4rs, c4r_pos)) {
+		// constructors lowest priority first, destructors highest first
+		order_cnde((int *)master[C4R_CONSTRUCTORS], hdr[C4R_HDR_CONSTRUCTLEN], 0);
+		order_cnde((int *)master[C4R_DESTRUCTORS], hdr[C4R_HDR_DESTRUCTLEN], 1);
+		cl_wantprio = cl_libmode && any_prio(master);
+	} else
+		mergefail = 1;
+	if (mergefail ||
 	    canonicalize_patches(master)) {
 		printf("%s: link failure\n", spec);
 		failed = 1;

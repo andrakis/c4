@@ -1904,6 +1904,17 @@
 			(if (= (p:kind) 'Weak) 256
 			(p:die "unknown attribute")))))
 		(p:advance)
+		;; constructor (N), destructor (N): its priority, lowest first for
+		;; constructors and last for destructors (gcc's; the object's prio
+		;; chunk, which c4rlink orders the lists by: c4lc-design 13.3)
+		(if (if (< a 3) (= (p:kind) 'Lparen) false)
+			(begin
+				(p:advance)
+				(if (= (p:kind) 'Num) nil (p:die "a constructor's or destructor's priority is a number"))
+				(set! p:attrprio (p:value))
+				(p:advance)
+				(p:expect 'Rparen ") after a priority"))
+			nil)
 		(p:expect 'Rparen ") closing attribute")
 		(p:expect 'Rparen ")) closing attribute")
 		a)))
@@ -2927,6 +2938,9 @@
 				(if (= 8 (bit:and attr 8)) (set! p:staticfns (p:cons n p:staticfns)) nil)
 				(if (= 0 (bit:and attr1 259)) nil
 					(set! p:ctorfns (p:cons (list n (bit:and attr1 259)) p:ctorfns)))
+				(if (if p:attrprio (> (bit:and attr1 3) 0) false)
+					(set! p:ctorprios (p:cons (list n p:attrprio) p:ctorprios)) nil)
+				(set! p:attrprio nil)
 				(define pq (p:pquals ps (list)))
 				(define pn (list 'proto ty n (p:ptypes ps (list)) va (+ a2 16)))
 				(if (if (= rq 0) (p:allzero? pq) false) pn
@@ -2956,6 +2970,9 @@
 				(define ls1 (if (empty? p:hiddens) ls (+ ls (p:reverse p:hiddens))))
 				;; a VLA's mark, 0 before any declaration runs: first
 				(define ls2 (if (empty? p:vlamarks) ls1 (p:cons (head ls1) (+ (p:reverse p:vlamarks) (tail ls1)))))
+				(if (if p:attrprio (> (bit:and a2 3) 0) false)
+					(set! p:ctorprios (p:cons (list n p:attrprio) p:ctorprios)) nil)
+				(set! p:attrprio nil)
 				(define a2d (p:deflinkage n a2))
 				(define a3 (if (if (empty? p:hiddens) (empty? p:vlamarks) false) a2d (bit:or a2d 128)))
 				(set! p:hiddens (list))
@@ -2976,6 +2993,8 @@
 		(define a0 (if c (bit:or a1 (p:second c)) a1))
 		(if (p:member? n p:staticfns) (bit:or a0 8) a0))))
 (define p:ctorfns nil)   ;; ((NAME BITS) ...): constructor 1, destructor 2, weak 256
+(define p:attrprio nil)  ;; the last constructor (N)'s N, for the function it is on
+(define p:ctorprios nil) ;; ((NAME N) ...): a constructor's or destructor's priority
 ;; attributes after a function's parameter list (p:untag leaves only
 ;; constructor and destructor)
 (define p:tailattrs (lambda (a)
@@ -4706,6 +4725,8 @@ static int __c4fp_hw() {
 		(set! p:enumtags (list))
 		(set! p:staticfns (list))
 		(set! p:ctorfns (list))
+		(set! p:ctorprios (list))
+		(set! p:attrprio nil)
 		(set! p:sconsts (list))
 		(set! p:locals (list))
 		(set! p:structs (list))

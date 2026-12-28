@@ -5747,6 +5747,30 @@ test-c4lc-weak: $(LC32_BIN) $(LC64_BIN) c4rlink32 c4rlink c4m32 c4m libc-bare-ob
 	@echo "test-c4lc-weak: OK"
 PHONY += test-c4lc-weak
 
+# constructor and destructor priorities (src/tests/c4lc_prio_{a,b,main}.c,
+# plan-c4cxx X6, shared with the gcc port's c4as): c4lc's constructor (N)
+# and destructor (N) are an object's prio chunk; c4rlink runs constructors
+# lowest first and destructors highest first, as gcc's build of the same
+# three files does (src/c4sp/tests/expected/c4lc-prio.txt, gcc's output),
+# in three link orders, at 32 and 64 bits, plain and -O; and through a -r
+# library, which keeps the chunk.
+test-c4lc-prio: $(LC32_BIN) $(LC64_BIN) c4rlink32 c4rlink c4m32 c4m libc-bare-objs libc-bare64-objs
+	@for bits in 32 64; do for o in "" "-O"; do \
+	  if [ $$bits = 32 ]; then lc="$(call lc32,-c 400000)"; ln=./c4rlink32; m=./c4m32; lib=.libc-bare; \
+	  else lc="$(call lc64,-c 400000)"; ln=./c4rlink; m=./c4m; lib=.libc-bare64; fi; \
+	  for u in a b main; do $$lc $$o -fno-builtin -c -I src/c4ix/libc/include src/tests/c4lc_prio_$$u.c .prio_$$u.c4o > /dev/null || exit 1; done; \
+	  for order in "a b main" "b a main" "main b a"; do \
+	    $$ln $$(for u in $$order; do printf ".prio_%s.c4o " $$u; done) $$lib/libc-*.c4o -o .prio.c4r > /dev/null && \
+	    $$m load-c4r.c -- .prio.c4r | cmp - src/c4sp/tests/expected/c4lc-prio.txt || \
+	    { echo "test-c4lc-prio: FAILED at $$bits bits '$$o', order $$order"; exit 1; }; done; \
+	  $$ln -r .prio_b.c4o .prio_a.c4o -o .prio_ab.c4o > /dev/null && \
+	  $$ln .prio_main.c4o .prio_ab.c4o $$lib/libc-*.c4o -o .prio.c4r > /dev/null && \
+	  $$m load-c4r.c -- .prio.c4r | cmp - src/c4sp/tests/expected/c4lc-prio.txt || \
+	  { echo "test-c4lc-prio: FAILED at $$bits bits '$$o', through a -r library"; exit 1; }; done; done
+	@rm -f .prio_a.c4o .prio_b.c4o .prio_main.c4o .prio_ab.c4o .prio.c4r
+	@echo "test-c4lc-prio: OK"
+PHONY += test-c4lc-prio
+
 # what && and || give (src/tests/c4lc_land.c): the last operand looked at,
 # as c4 and c4cc have it, not C's 0 or 1 -- unless -conforming is ever to
 # mean otherwise. Every compiler and every way of calling it must agree.

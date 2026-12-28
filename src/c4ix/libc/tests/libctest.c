@@ -29,9 +29,11 @@
 #include <sys/resource.h>
 #include <sys/mman.h>
 #include <netinet/in.h>
+#include <dlfcn.h>
 #include <sys/shm.h>
 
 int by_value(int *a, int *b) { return *a - *b; }
+static int dl_triple(int v) { return v * 3; }
 static int handled;
 static void on_usr(int sig) { handled = handled + 1; }
 static int assert_with_ndebug(void);
@@ -454,6 +456,27 @@ int main(int argc, char **argv) {
         sigprocmask(SIG_SETMASK, &wold, 0);
         printf("sigwait: %d %s, handler run %d\n", r, got == SIGUSR2 ? "SIGUSR2" : "?", handled);
         signal(SIGUSR2, SIG_DFL);
+    }
+    {
+        // dlopen (L9): a module the program registered, a symbol in it,
+        // one not there, and a module not linked in
+        static struct __c4ix_dlsym dsyms[] = { { "triple", (void *) dl_triple }, { 0, 0 } };
+        static struct __c4ix_dlmod dmods[] = { { "mymod", dsyms }, { 0, 0 } };
+        void *h, *nh;
+        int (*f)(int);
+        int reg, tr, miss, err1, err2;
+        char *why;
+        reg = __c4ix_dlregister(dmods);
+        h = dlopen("/usr/lib/mymod.so", RTLD_NOW);
+        f = h ? (int (*)(int)) dlsym(h, "triple") : 0;
+        tr = f ? f(14) : -1;
+        miss = dlsym(h, "nope") == 0;
+        why = dlerror();
+        printf("dlopen: register %d, handle %d, triple %d, missing %d '%s'", reg, h != 0, tr, miss, why ? why : "");
+        nh = dlopen("other.so", RTLD_NOW);
+        err1 = dlerror() != 0;
+        err2 = dlerror() == 0;
+        printf(", not linked %d, error %d, then none %d\n", nh == 0, err1, err2);
     }
     // chroot, last: /tmp/jail the root -- a file in it by its new name,
     // /tmp beyond reach, ".." stopping at "/", and getcwd from there

@@ -1342,6 +1342,54 @@ int shm_open(char *name, int oflag, int mode) {
     if (!shm_path(name, buf)) { errno = EINVAL; return -1; }
     return open(buf, oflag | O_CLOEXEC, mode);
 }
+// ---- dlopen of modules linked into the program (dlfcn.h, L9) ----
+#include <dlfcn.h>
+enum { DL_LISTS = 8 };
+static struct __c4ix_dlmod *dl_lists[DL_LISTS];
+static int dl_nlists;
+static char dl_err[200];
+static int dl_haserr;
+int __c4ix_dlregister(struct __c4ix_dlmod *mods) {
+    if (!mods || dl_nlists >= DL_LISTS) { errno = EINVAL; return -1; }
+    dl_lists[dl_nlists++] = mods;
+    return 0;
+}
+static void *dl_fail(const char *what, const char *name) {
+    snprintf(dl_err, sizeof dl_err, "%s: %s", name ? name : "(null)", what);
+    dl_haserr = 1;
+    return 0;
+}
+void *dlopen(const char *path, int mode) {
+    const char *b, *e;
+    int i, j, n;
+    struct __c4ix_dlmod *m;
+    if (!path) return dl_fail("the program itself: C4IX's dlopen finds only modules linked into it", "dlopen");
+    b = strrchr(path, '/');
+    b = b ? b + 1 : path;
+    e = strchr(b, '.');
+    n = e ? e - b : (int) strlen(b);
+    for (i = 0; i < dl_nlists; i++)
+        for (m = dl_lists[i]; m->name; m++)
+            if ((int) strlen(m->name) == n && !strncmp(m->name, b, n)) return m;
+    return dl_fail("no such module linked into this program (C4IX loads none at run time)", path);
+}
+void *dlsym(void *handle, const char *name) {
+    struct __c4ix_dlmod *m;
+    struct __c4ix_dlsym *s;
+    m = (struct __c4ix_dlmod *) handle;
+    if (!m) return dl_fail("no handle: C4IX's dlsym looks in a module dlopen gave", name);
+    for (s = m->syms; s->name; s++) if (!strcmp(s->name, name)) return s->addr;
+    snprintf(dl_err, sizeof dl_err, "%s: undefined symbol: %s", m->name, name);
+    dl_haserr = 1;
+    return 0;
+}
+int dlclose(void *handle) { return 0; }
+char *dlerror(void) {
+    if (!dl_haserr) return 0;
+    dl_haserr = 0;
+    return dl_err;
+}
+
 int shm_unlink(char *name) {
     char buf[220];
     if (!shm_path(name, buf)) { errno = EINVAL; return -1; }

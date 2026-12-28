@@ -1375,6 +1375,301 @@ static int ring_size() {
 // The display lets the mouse go, and the kit draws its pointer again
 void desk_unlock() { gui_cursor(GUI_PTR_ARROW); wk_repoint(); }
 
+// ---- the graphical login (plan-nonroot.md NR4) -------------------------------
+// desktop --greeter, root's alone: the display shows a login box and nothing
+// else -- no Go menu, no icons, no Terminal, none of the desktop's windows,
+// so nothing of root's is reachable from the keyboard but the box. /bin/session
+// -g runs it in a loop: a right name and password make it say
+// "greeter: login NAME" on its output and end, and session runs NAME's
+// desktop; Shut Down and Restart are its buttons too. The password is
+// checked by Busybox's cryptpw, given it through a pipe (never an argument,
+// which /proc/N/cmdline would show anyone), against /etc/shadow; it is
+// wiped from memory once checked. A wrong one waits 2 s, and 3 s more for
+// each one after it in a row. Each try is logged to /var/log/auth.log.
+enum { G_APPEND = 4096 };   // the kernel's C4IX_O_APPEND
+enum { G_W = 440, G_H = 250, G_NAME = 33, G_PW = 128, G_F_NAME = 0, G_F_PW = 1 };
+struct login { char name[G_NAME]; char pw[G_PW]; int cn, cp, focus, fails, wait_until; char msg[128]; };
+static int greeter_rc;
+static char g_host[64], g_hn[48];
+static char *G_NOMMU = "This machine has no MMU: only root logs in here.";
+static char g_people[200];
+
+static void g_log(char *what, char *name) {
+    int fd;
+    umkdir("/var");
+    umkdir("/var/log");
+    if ((fd = uopen3("/var/log/auth.log", O_WR + O_CREATE + G_APPEND, 384 | UMODE_GIVEN)) < 0) return;
+    write(fd, "greeter: ", 9);
+    write(fd, what, ui_len(what));
+    write(fd, " ", 1);
+    write(fd, name, ui_len(name));
+    write(fd, "\n", 1);
+    uclose(fd);
+}
+// the ':' line of FILE whose first field is NAME, into OUT (N): 1, or 0
+static int g_line(char *file, char *name, char *out, int n) {
+    char *buf, *p;
+    int k, len, got;
+    if (!(buf = wk_alloc(16385))) return 0;
+    got = 0;
+    if ((k = uslurp(file, buf, 16384)) > 0) {
+        buf[k] = 0;
+        len = ui_len(name);
+        p = buf;
+        while (*p && !got) {
+            if (!memcmp(p, name, len) && p[len] == ':') {
+                k = 0;
+                while (p[k] && p[k] != 10 && k < n - 1) { out[k] = p[k]; ++k; }
+                out[k] = 0;
+                got = 1;
+            }
+            while (*p && *p != 10) ++p;
+            if (*p) ++p;
+        }
+    }
+    memset(buf, 0, 16385);
+    wk_free(buf);
+    return got;
+}
+// field K of a ':' line, into OUT (N)
+static void g_field(char *l, int k, char *out, int n) {
+    int i;
+    while (k > 0 && *l) { if (*l == ':') --k; ++l; }
+    i = 0;
+    while (*l && *l != ':' && i < n - 1) out[i++] = *l++;
+    out[i] = 0;
+}
+// PW right for NAME: Busybox's cryptpw, the hash's method and salt, the
+// password on its standard input; its output held to the hash. 1, or 0
+static int g_check(char *name, char *pw) {
+    char line[512], hash[256], salt[160], got[256], *av[8];
+    int in[2], out[2], s0, s1, pid, n, k, last, ok;
+    if (!g_line("/etc/shadow", name, line, 512)) return 0;
+    g_field(line, 1, hash, 256);
+    memset(line, 0, 512);
+    if (hash[0] != '$' || (hash[1] != '5' && hash[1] != '6') || hash[2] != '$') return 0;
+    // the salt: between "$N$" and the last '$' (rounds=N$SALT too)
+    last = 0; k = 3;
+    while (hash[k]) { if (hash[k] == '$') last = k; ++k; }
+    if (last <= 3 || last - 3 >= 159) return 0;
+    k = 0;
+    while (k < last - 3) { salt[k] = hash[3 + k]; ++k; }
+    salt[k] = 0;
+    if (upipe(in) < 0) return 0;
+    if (upipe(out) < 0) { uclose(in[0]); uclose(in[1]); return 0; }
+    av[0] = "cryptpw"; av[1] = "-m"; av[2] = hash[1] == '5' ? "sha256" : "sha512"; av[3] = "-S"; av[4] = salt; av[5] = 0;
+    s0 = udup(0); s1 = udup(1);
+    udup2(in[0], 0); udup2(out[1], 1);
+    pid = spawn("/bin/busybox", 5, av);
+    udup2(s0, 0); udup2(s1, 1);
+    uclose(s0); uclose(s1); uclose(in[0]); uclose(out[1]);
+    if (pid < 0) { uclose(in[1]); uclose(out[0]); return 0; }
+    write(in[1], pw, ui_len(pw));
+    write(in[1], "\n", 1);
+    uclose(in[1]);
+    n = 0;
+    while (n < 255 && (k = uread(out[0], got + n, 255 - n)) > 0) n = n + k;
+    uclose(out[0]);
+    uwait(pid);
+    got[n] = 0;
+    while (n > 0 && (got[n - 1] == 10 || got[n - 1] == 13)) got[--n] = 0;
+    ok = n > 0 && ui_eq(got, hash);
+    memset(got, 0, 256);
+    memset(hash, 0, 256);
+    return ok;
+}
+// NAME may log in here: a user with a shell (not /bin/false nor nologin);
+// and, without the MMU, root alone (plan-users decision 7). 0, or what is wrong
+static char *g_may(char *name) {
+    char line[512], f[256];
+    if (!name[0]) return "Type your name.";
+    if (!g_line("/etc/passwd", name, line, 512)) return "Wrong name or password.";
+    g_field(line, 6, f, 256);
+    if (!f[0] || ui_eq(f, "/bin/false") || ui_eq(f, "/sbin/nologin") || ui_eq(f, "/usr/sbin/nologin")) return "Wrong name or password.";
+    g_field(line, 2, f, 256);
+    if (!(__c4_info() & 0x80000) && !ui_eq(f, "0")) return G_NOMMU;
+    return 0;
+}
+
+static void g_try(int w, struct login *l) {
+    char *why;
+    if (wk_now() - l->wait_until < 0) { ui_cpy(l->msg, "Wait a moment, then try again."); return; }
+    why = g_may(l->name);
+    if (!why && g_check(l->name, l->pw)) {
+        memset(l->pw, 0, G_PW);
+        g_log("logged in:", l->name);
+        printf("greeter: login %s\n", l->name);
+        greeter_rc = 0;
+        running = 0;
+        return;
+    }
+    memset(l->pw, 0, G_PW);
+    l->cp = 0;
+    g_log("refused:", l->name[0] ? l->name : "(no name)");
+    ui_cpy(l->msg, why == G_NOMMU ? why : "Wrong name or password.");
+    // 2 s, and 3 s more for each wrong one in a row after it
+    l->wait_until = wk_now() + 2000 + 3000 * l->fails;
+    ++l->fails;
+    l->focus = l->name[0] ? G_F_PW : G_F_NAME;
+}
+
+static void g_power(char *cmd) {
+    char *av[2];
+    av[0] = cmd; av[1] = 0;
+    spawn(ui_eq(cmd, "reboot") ? "/bin/reboot" : "/bin/shutdown", 1, av);
+}
+
+static void login_draw(int w, int cw, int ch, int focused) {
+    struct login *l;
+    char stars[G_PW];
+    int k;
+    l = (struct login *)wk_state(w);
+    d_rect(0, 0, cw, ch, C_FACE);
+    d_text(20, 16, C_DARK, F_BOLD, g_host);
+    d_text(20, 52, C_DARK, F_SANS, "Name:");
+    ui_field(110, 48, 300, l->name, l->cn, l->focus == G_F_NAME);
+    d_text(20, 86, C_DARK, F_SANS, "Password:");
+    k = 0;
+    while (l->pw[k] && k < G_PW - 1) { stars[k] = '*'; ++k; }
+    stars[k] = 0;
+    ui_field(110, 82, 300, stars, l->cp, l->focus == G_F_PW);
+    if (g_people[0]) d_text(20, 118, C_DARK, F_SANS, g_people);
+    if (l->msg[0]) d_text(20, 142, 0xc02020, F_SANS, l->msg);
+    ui_button(20, ch - 44, 100, 28, "Log In", 0, 1);
+    ui_button(cw - 230, ch - 44, 100, 28, "Restart", 0, 0);
+    ui_button(cw - 120, ch - 44, 100, 28, "Shut Down", 0, 0);
+}
+static void login_mouse(int w, int ev, int x, int y, int button) {
+    struct login *l;
+    int cw, ch;
+    if (ev != E_DOWN) return;
+    l = (struct login *)wk_state(w);
+    wk_size(w, &cw, &ch);
+    if (ui_hit(x, y, 110, 48, 300, 22)) l->focus = G_F_NAME;
+    else if (ui_hit(x, y, 110, 82, 300, 22)) l->focus = G_F_PW;
+    else if (ui_hit(x, y, 20, ch - 44, 100, 28)) g_try(w, l);
+    else if (ui_hit(x, y, cw - 230, ch - 44, 100, 28)) g_power("reboot");
+    else if (ui_hit(x, y, cw - 120, ch - 44, 100, 28)) g_power("shutdown");
+    wk_invalidate(w, 0, 0, 0, 0);
+}
+static void login_key(int w, int down, int code, int ch, int mods) {
+    struct login *l;
+    if (!down) return;
+    l = (struct login *)wk_state(w);
+    if (code == KEY_TAB) l->focus = l->focus == G_F_NAME ? G_F_PW : G_F_NAME;
+    else if (code == KEY_ENTER) {
+        if (l->focus == G_F_NAME && l->name[0]) l->focus = G_F_PW;
+        else g_try(w, l);
+    } else if (l->focus == G_F_NAME) {
+        // a name as adduser takes it: a-z, 0-9, _ and - (and editing keys)
+        if (ch > 32 && !((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-')) return;
+        ui_field_key(l->name, G_NAME - 1, &l->cn, code, ch, mods);
+        l->msg[0] = 0;
+    } else {
+        ui_field_key(l->pw, G_PW - 1, &l->cp, code, ch, mods);
+        l->msg[0] = 0;
+    }
+    wk_invalidate(w, 0, 0, 0, 0);
+}
+static int login_close(int w) { return 0; }   // the box stays: nothing behind it is anyone's
+static void login_timer(int w, int id) { wk_invalidate(w, 0, 0, 0, 0); }
+static void login_open(int w, char *arg) { wk_timer(w, 1, 1000); }
+static struct wk_class login_class = {
+    .kind = 0, .open = login_open, .draw = login_draw, .mouse = login_mouse, .key = login_key,
+    .close = login_close, .timer = login_timer
+};
+
+// the greeter's own shell: the desktop's colour under the box, and nothing
+// it would answer to (no menu, no keys of its own, no icons)
+static void g_desktop(int x, int y, int w, int h) { d_rect(x, y, w, h, C_DESK); }
+static void g_front() { }
+static int g_popup() { return 0; }
+static int g_mouse_front(int ev, int x, int y, int button) { return 0; }
+static void g_mouse_desk(int ev, int x, int y, int button) { }
+static int g_key(int down, int code, int ch, int mods) { return 0; }
+static int g_pointer(int x, int y) { return 0 - 1; }
+static void g_answer(int dialog, int result) { }
+static void g_resized() { wk_set_area(0, 0, wk.sw, wk.sh); wk_redraw_all(); }
+static int g_keyup(int code, int ch, int mods) { return 0; }
+static struct wk_shell greeter_shell = {
+    .desktop = g_desktop, .front = g_front, .popup = g_popup, .mouse_front = g_mouse_front,
+    .mouse_desk = g_mouse_desk, .key = g_key, .pointer = g_pointer, .answer = g_answer, .resized = g_resized,
+    .keyup = g_keyup
+};
+
+// the people who may log in, as a hint under the fields: uid 1000 up with a shell
+static void g_people_load() {
+    char *buf, *p, f[64], sh[128];
+    int n, k;
+    g_people[0] = 0;
+    if (!(buf = wk_alloc(16385))) return;
+    if ((n = uslurp("/etc/passwd", buf, 16384)) > 0) {
+        buf[n] = 0;
+        p = buf;
+        while (*p) {
+            g_field(p, 2, f, 64);
+            k = uatoi(f);
+            g_field(p, 6, sh, 128);
+            if (k >= 1000 && k < 65534 && sh[0] && !ui_eq(sh, "/bin/false")) {
+                g_field(p, 0, f, 64);
+                if (ui_len(g_people) + ui_len(f) + 3 < 190) {
+                    ui_cat(g_people, g_people[0] ? ", " : "People here: ");
+                    ui_cat(g_people, f);
+                }
+            }
+            while (*p && *p != 10) ++p;
+            if (*p) ++p;
+        }
+    }
+    wk_free(buf);
+}
+
+static int greeter_main() {
+    int *region, ev[4], k, w;
+    greeter_rc = 1;
+    if (ugeteuid()) { printf("desktop --greeter: root's alone (it runs the login on the display)\n"); return 1; }
+    if (!gui_present()) { printf("desktop: not fitted\n"); return 1; }
+    if (!udisplay_take(0)) { printf("desktop --greeter: a program has the display\n"); return 1; }
+    theme_init();
+    sizes_init();
+    ring = ring_size();
+    if (!(region = ualloc(ring))) { printf("desktop --greeter: no memory for the display's ring\n"); udisplay_give(); return 1; }
+    theme_apply();
+    desk_cfg_init();                   // root's: the machine's look (/etc/desktop.cfg)
+    theme_load();
+    if (!gui_attach(region, ring, size_w[cur_size], size_h[cur_size])) { printf("desktop --greeter: the display refused the ring\n"); udisplay_give(); return 1; }
+    gui_events(EVENTS);
+    mode_apply();
+    wk_init(&greeter_shell);
+    wk_set_area(0, 0, wk.sw, wk.sh);
+    k = uslurp("/etc/hostname", g_hn, 40);
+    if (k < 0) k = 0;
+    g_hn[k] = 0;
+    k = 0; while (g_hn[k]) { if (g_hn[k] == 10 || g_hn[k] == 13) g_hn[k] = 0; else ++k; }
+    ui_cpy(g_host, "Log in to ");
+    ui_cat(g_host, g_hn[0] ? g_hn : "C4IX");
+    g_people_load();
+    login_class.size = sizeof(struct login);
+    if ((w = wk_open(&login_class, "C4IX", G_W, G_H, WK_FIXED + WK_CENTER, 0)) < 0) { gui_detach(); udisplay_give(); return 1; }
+    printf("greeter: on the display\n");
+    running = 1;
+    wk_redraw_all();
+    while (running) {
+        while (gui_poll(ev)) wk_event(ev);
+        wk_tick();
+        if (wk_dirty()) { wk_redraw(0); wk_drawn(); }
+        if (!running) break;
+        k = wk_next_timer();
+        if (k < 0 || k > 1000) k = 1000;
+        if (k < 1) k = 1;
+        uevwait(k, gui_events_ring(), !wk_dirty());
+    }
+    wk_close_all();
+    gui_detach();
+    udisplay_give();
+    return greeter_rc;
+}
+
 int main(int argc, char **argv) {
     int *region, k, busy, secs, clock_min, last_tick, last_draw, input, start_ms, second_draw;
     int last_input, last_frame, aside, ev[4];
@@ -1387,6 +1682,8 @@ int main(int argc, char **argv) {
     // into it and the desktop ended when it closes (test-c4pc-install), -r
     // and -c the repository and its CA, as setup's (test-c4si-net)
     inst = 0; inst_up = 0; inst_dry = 0; inst_keys = 0; inst_repo = 0; inst_ca = 0;
+    // desktop --greeter: the graphical login and nothing else (NR4, above)
+    if (argc == 2 && ui_eq(argv[1], "--greeter")) return greeter_main();
     k = 1;
     while (k < argc) {
         if (ui_eq(argv[k], "--install")) inst = 1;
@@ -1395,7 +1692,7 @@ int main(int argc, char **argv) {
         else if (ui_eq(argv[k], "-k") && k + 1 < argc) { ++k; inst_keys = argv[k]; }
         else if (ui_eq(argv[k], "-r") && k + 1 < argc) { ++k; inst_repo = argv[k]; }
         else if (ui_eq(argv[k], "-c") && k + 1 < argc) { ++k; inst_ca = argv[k]; }
-        else { printf("usage: desktop [--install [-u] [-n] [-k KEYS] [-r REPO-URL] [-c CA-FILE]]\n"); return 1; }
+        else { printf("usage: desktop [--install [-u] [-n] [-k KEYS] [-r REPO-URL] [-c CA-FILE]] | desktop --greeter\n"); return 1; }
         ++k;
     }
 

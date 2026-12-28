@@ -157,6 +157,64 @@ if got:
 if p.poll() is None:
     p.kill()
 open(W + '/console.txt', 'w').write(st['s'])
+
+# ---- phase 3 (NR4): login on, no autologin: the graphical login ----
+# keys typed at the greeter (c4pc-host --events): a wrong password, then hers
+open(ld + '/c4ix-c4ix.conf', 'w').write('login on\n')
+nz['c4ix-c4ix.conf'] = os.path.getsize(ld + '/c4ix-c4ix.conf')
+outl = [('%d %s' % (nz[l.split(None, 1)[1]], l.split(None, 1)[1]) if len(l.split(None, 1)) == 2 and l.split(None, 1)[1] in nz else l)
+        for l in open(ld + '/c4ix.sizes').read().splitlines()]
+os.unlink(ld + '/c4ix.sizes')
+open(ld + '/c4ix.sizes', 'w').write('\n'.join(outl) + '\n')
+if os.path.exists(ld + '/index.json'):
+    idx = json.load(open(ld + '/index.json'))
+    for e in idx:
+        if e[0] in nz: e[1] = nz[e[0]]
+    os.unlink(ld + '/index.json')
+    json.dump(idx, open(ld + '/index.json', 'w'), separators=(',', ':'))
+ev = W + '/greet-events.txt'
+open(ev, 'w').write('\n'.join([
+    '100 wait Log in to', '200 type alice', '300 key 9 9 0', '400 type wrongpw', '500 key 13 13 0',
+    '600 wait Wrong name or password', '4000 type Wonder1', '4100 key 13 13 0']) + '\n')
+subprocess.run(['rm', '-rf', W + '/store']); os.makedirs(W + '/store')
+p, st = boot(['--gui', '1024x768', '--events', ev, '--texts', W + '/greet-texts.txt', '-d', ld, '-w', W + '/store', '--disk', img],
+             ['--desktop', '--no-top', '--home', 'hd0'])
+got = waitfor(st, r'login: $', 180)
+check(got, 'login on: the console asks for a login, the display has the graphical login', st['s'][-400:])
+if got:
+    typ(p, 'root\n'); waitfor(st, r'[Pp]assword', 25); time.sleep(3); typ(p, 'Root123\n')
+    if waitfor(st, PROMPT.pattern, 60):
+        run(p, st, 'wait 4')
+        desk = None
+        t = time.time()
+        while time.time() - t < 120 and not st['gone']:
+            r = run(p, st, 'ps')
+            desk = ps_row(r, 'desktop')
+            if desk and desk[1] == 'alice': break
+            time.sleep(3)
+        check(desk is not None and desk[1] == 'alice', "... hers: alice's desktop, the greeter's session", r)
+        r = run(p, st, 'console seat')
+        check(r == 'seat uid 1000', "... the seat hers", r)
+        r = run(p, st, 'cat /var/log/auth.log')
+        check('greeter: refused: alice' in r and 'greeter: logged in: alice' in r, "auth.log: the refusal and the login", r)
+        r = run(p, st, 'busybox ls -l /var/log/auth.log')
+        check(re.match(r'-rw------- +\d+ root +root ', r) is not None, "... root's alone", r)
+        r = run(p, st, 'ps')
+        check('cryptpw' not in r and 'Wonder1' not in r, 'no password on any command line', '')
+        n = len(st['s'])
+        typ(p, "su alice -c shutdown\n")
+        t = time.time()
+        while p.poll() is None and time.time() - t < 60: time.sleep(0.2)
+        check(p.returncode == 0, "... and her shutdown takes the machine down", st['s'][n:][-200:])
+        # what the display drew (c4pc-host --texts, written as the machine ends)
+        texts = open(W + '/greet-texts.txt').read() if os.path.exists(W + '/greet-texts.txt') else ''
+        check('Log in to' in texts, 'the greeter drew its box', texts[-200:])
+        check('Wrong name or password.' in texts, '... a wrong password: refused, and said', '')
+    else:
+        check(False, 'root logs in at the console (greeter boot)', st['s'][-300:])
+if p.poll() is None:
+    p.kill()
+open(W + '/greet-console.txt', 'w').write(st['s'])
 if fail:
     print('  (the session: %s/console.txt)' % W)
 sys.exit(fail)

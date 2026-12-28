@@ -1124,6 +1124,14 @@ int main(int argc, char **argv) {
     }
     if (k != argc) return usage();
     if (mode == 'f') {
+        // started by root (ce start, the boot's line): its own user before the
+        // store is opened or the port taken (7070 is no port of root's), or
+        // nobody where /etc/passwd has no cedb. It only reads the store, which
+        // stays root's (ceimport writes it): a broken server cannot change it
+        if (!ugeteuid() && udropto("cedb") < 0 && udropto("nobody") < 0) {
+            ufprintf(STDERR, "%s: cannot stop being root (no cedb or nobody in /etc/passwd)\n", me);
+            return 1;
+        }
         if (openstore(db, bename) < 0) return 1;
         if ((fd = listenon(port)) < 0) return 1;
         return serve_forever(fd);

@@ -334,6 +334,8 @@ bash src/c4pc/tests/test-c4ix-mmapswap.sh || fail=1
 bash src/c4pc/tests/test-c4ix-reloc.sh || fail=1
 # Users: adduser, su, passwd, login (test-c4ix-users.sh, plan-users.md U4)
 bash src/c4pc/tests/test-c4ix-users.sh || fail=1
+# A user who is not root: what she may do (test-c4ix-nonroot.sh, plan-nonroot.md NR0)
+bash src/c4pc/tests/test-c4ix-nonroot.sh || fail=1
 # FIFOs (test-c4ix-fifo.sh): 32 and 64 bits
 bash src/c4pc/tests/test-c4ix-fifo.sh || fail=1
 # Pipes' bound: 64 KB, EAGAIN, EPIPE, PIPE_BUF (test-c4ix-pipe.sh): 32 and 64 bits

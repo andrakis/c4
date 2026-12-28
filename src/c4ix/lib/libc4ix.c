@@ -179,6 +179,46 @@ int uroot(char *me, char *what) {
     ufprintf(STDERR, "%s: only root may %s\n", me, what);
     return 0;
 }
+// become user NAME for good (plan-nonroot.md NR1): a server that has had of
+// root's what it needed (its port) runs on as its own user. Its uid and gid
+// from /etc/passwd, no other group, real, effective and saved ids alike, and
+// root's way back gone (checked). 0, or -1: no such user, or refused
+int udropto(char *name) {
+    char buf[8192], *p, *q;
+    int n, len, uid, gid, id[3], g[1];
+    if ((n = uslurp("/etc/passwd", buf, 8191)) <= 0) return 0 - 1;
+    buf[n] = 0;
+    len = ustrlen(name);
+    if (len == 0) return 0 - 1;
+    p = buf;
+    while (*p) {
+        if (!ustrncmp(p, name, len) && p[len] == ':') {
+            // NAME:PASSWORD:UID:GID:...
+            q = p + len + 1;
+            while (*q && *q != ':' && *q != 10) ++q;
+            if (*q != ':' || q[1] < '0' || q[1] > '9') return 0 - 1;
+            ++q;
+            uid = uatoi(q);
+            while (*q >= '0' && *q <= '9') ++q;
+            if (*q != ':' || q[1] < '0' || q[1] > '9') return 0 - 1;
+            gid = uatoi(q + 1);
+            if (uid == 0) return 0 - 1;
+            g[0] = gid;
+            id[0] = gid; id[1] = gid; id[2] = gid;
+            if (__c4ix_syscall(SYS_CRED, CR_SETGROUPS, (int)g, 1) != 0) return 0 - 1;
+            if (__c4ix_syscall(SYS_CRED, CR_SETRESGID, (int)id, 0) != 0) return 0 - 1;
+            id[0] = uid; id[1] = uid; id[2] = uid;
+            if (__c4ix_syscall(SYS_CRED, CR_SETRESUID, (int)id, 0) != 0) return 0 - 1;
+            // root's way back: refused, or this is not what it seems
+            id[0] = 0; id[1] = 0; id[2] = 0;
+            if (__c4ix_syscall(SYS_CRED, CR_SETRESUID, (int)id, 0) == 0) return 0 - 1;
+            return ugeteuid() == uid ? 0 : 0 - 1;
+        }
+        while (*p && *p != 10) ++p;
+        if (*p) ++p;
+    }
+    return 0 - 1;
+}
 int uioperm(int bits)                 { return __c4ix_syscall(SYS_IOPERM, bits, 0, 0); }
 int umapfrom(int addr, int n)         { return __c4ix_syscall(SYS_MAPFROM, addr, n, 0); }
 int ufdgive(int pid, int fd, int to)  { return __c4ix_syscall(SYS_FDGIVE, pid, fd, to); }

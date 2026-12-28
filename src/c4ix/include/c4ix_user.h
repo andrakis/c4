@@ -158,6 +158,9 @@ int  uioperm(int bits);
 // is said and it is 0
 int  ugeteuid();
 int  uroot(char *me, char *what);
+// become user NAME for good, by /etc/passwd: its uid and gid, no other group,
+// all three ids, root's way back checked gone (plan-nonroot.md NR1). 0, or -1
+int  udropto(char *name);
 // N bytes at ADDR, a program's this task started (or one they started),
 // readable here too, at the same address: under the MMU each task's memory
 // is its own, and the desktop draws a window's framebuffer from the

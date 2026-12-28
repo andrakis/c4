@@ -227,6 +227,7 @@ test-c4ix-shexec     in     of=test-c4pc
 test-c4pc-version    in     of=test-c4pc
 test-c4ix-times      in     of=test-c4pc
 test-c4ix-users      in     of=test-c4pc
+test-c4ix-nonroot    in     of=test-c4pc
 test-c4ix-diskload   full   needs=e2fsprogs
 test-c4ix-libc64     full   libc's own tests, at 64 bits
 test-tls             in     of=test-c4pc

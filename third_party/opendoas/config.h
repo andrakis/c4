@@ -2,8 +2,8 @@
  *
  * C4IX build of OpenDoas 6.8.2 (plan-users.md U5, docs/c4ix-users.md).
  * Hand-written in place of ./configure's output: shadow authentication,
- * no PAM, no timestamp (persist needs /proc/self/stat session ids C4IX
- * does not keep), no login_cap.  c4ix libc supplies setresuid/setresgid
+ * no PAM, timestamps (persist: plan-nonroot.md NR5) in /tmp/.doas, no
+ * login_cap.  c4ix libc supplies setresuid/setresgid
  * (U1), initgroups, crypt and getspnam; the err(3) family comes from
  * c4ix/err.c; the remaining BSD helpers from libopenbsd.  parse.c was
  * generated once with byacc; see README.c4ix.
@@ -15,6 +15,13 @@
 
 #define USE_SHADOW 1
 #define DOAS_CONF "/etc/doas.conf"
+
+/* persist (plan-nonroot.md NR5): a rule's `persist` remembers the password
+   5 minutes, per login session (timestamp.c). /tmp is the RAM's on every
+   C4IX, a --root disk's too, so a boot starts with none; the kernel makes
+   /tmp/.doas, root's, 0700, at boot (vfs.c), before any user could. */
+#define USE_TIMESTAMP 1
+#define TIMESTAMP_DIR "/tmp/.doas"
 
 /* c4ix libc provides these; keep openbsd.h's prototypes out of the way
    (err.c and libc own the definitions). */

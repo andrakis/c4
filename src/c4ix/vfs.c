@@ -487,6 +487,11 @@ void vfs_init() {
     // silently conjured on first use. Everyone's, sticky (01777, U2): a
     // file in it is its owner's alone to remove or rename
     if ((vn = vfs_mkdir("/tmp"))) vn->mode = 1023 | 4096;
+    // /tmp/.doas: doas's timestamps (persist, plan-nonroot.md NR5), root's
+    // and 0700, made here before any user could make something of theirs
+    // at that name in a directory everyone writes (doas refuses one that
+    // is not root's own 0700 directory, and does not follow a link)
+    if ((vn = vfs_mkdir("/tmp/.doas"))) vn->mode = 448 | 4096;
     // /dev/null: reads end at once, writes go nowhere (VN_NULL)
     vfs_devdir = vfs_mkdir("/dev");
     if ((vn = vfs_ramfile("/dev/null"))) vn->type = VN_NULL;

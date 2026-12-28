@@ -652,7 +652,8 @@ static int exists(char *path) {
     int st[4];
     return ustat(path, st) == 0 && st[0] == 2;
 }
-// task PID there, not ended, a c4exporter (its program's name) and root's:
+// task PID there, not ended, a c4exporter (its program's name) and root's,
+// or nobody's (the server is, once it has its port: plan-nonroot.md NR1):
 // a pid file may be an old boot's (a disk's /var/run is kept) or, the old
 // one, anyone's, so be sure of what is stopped
 static int alive(int pid) {
@@ -662,7 +663,7 @@ static int alive(int pid) {
     i = 0;
     while (utaskinfo(i, info)) {
         if (info[0] == pid) {
-            if (info[2] == TS_ZOMBIE || info[TI_UID] != 0) return 0;
+            if (info[2] == TS_ZOMBIE || (info[TI_UID] != 0 && info[TI_UID] != 65534)) return 0;
             name = (char *)(info + 8);
             base = name;
             while (*name) { if (*name == '/') base = name + 1; ++name; }
@@ -849,6 +850,9 @@ int main(int argc, char **argv) {
     if (mode == 'f') {
         if (!(ob = (char *)malloc(OBMAX))) { ufprintf(STDERR, "%s: no memory\n", me); return 1; }
         if ((fd = listenon(port)) < 0) return 1;
+        // what it reads is anyone's (/proc, statfs, the network's numbers):
+        // root no more once it has its port (plan-nonroot.md NR1)
+        if (!ugeteuid() && udropto("nobody") < 0) { ufprintf(STDERR, "%s: cannot stop being root\n", me); return 1; }
         return serve_forever(fd);
     }
     if (mode == 'd') {

@@ -4150,10 +4150,10 @@ PHONY += test-c4ix-compat32
 test-c4ix-compat32-doom: c4pc-host64w c4ix.c4r .c4pc/disk64.tar
 	bash $(C4PC_TESTS)/test-c4ix-compat32-doom.sh < /dev/null
 PHONY += test-c4ix-compat32-doom
-# fork on a 64-bit machine with more memory than C4IX's user window leaves room
-# for: laid out in 768 MB, ash forks at -m 1024; --all-memory as before; the
-# 32-bit kernel unchanged (src/c4pc/tests/test-c4pc-forkmem.sh)
-test-c4pc-forkmem: c4pc-host64w c4ix.c4r .c4pc/disk64.tar c4pc-host $(C4PC_IMAGES_DEP)
+# a 64-bit C4IX's user window past 768 MB of memory, with two-page directories:
+# fork, swap and mmap at -m 1024 and -m 1536; laid out in 1.75 GB past it;
+# --all-memory as before; the 32-bit kernel unchanged (src/c4pc/tests/test-c4pc-forkmem.sh)
+test-c4pc-forkmem: c4pc-host64w c4ix.c4r .c4pc/disk64.tar c4pc-host c4sc-host c4rlink $(C4PC_IMAGES_DEP)
 	bash $(C4PC_TESTS)/test-c4pc-forkmem.sh < /dev/null
 PHONY += test-c4pc-forkmem
 c4pcw64.elf: .c4pc/w32.o .c4pc/or1k64.o $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS)) $(C4PC_SRC)/pc/pc.c $(C4PC_SRC)/pc/screen.c $(C4PC_SRC)/pc/sb16.c $(C4PC_SRC)/pc/hda.c $(C4PC_SRC)/pc/es137x.c $(C4PC_SRC)/pc/e1000.c $(C4PC_SRC)/pc/tulip.c $(C4PC_SRC)/pc/hyperv.c $(C4PC_SRC)/pc/vmbus.c $(C4PC_SRC)/pc/netvsc.c $(C4PC_SRC)/pc/storvsc.c $(C4PC_SRC)/pc/hvkbd.c $(C4PC_SRC)/pc/hvmouse.c $(C4PC_SRC)/pc/store.c $(C4PC_SRC)/pc/ata.c $(C4PC_SRC)/pc/ahci.c $(C4PC_SRC)/pc/virtio.c $(C4PC_SRC)/pc/acpi.c $(C4PC_SRC)/pc/ap.c $(C4PC_SRC)/pc/vmware.c $(C4PC_SRC)/pc/vbox.c $(C4PC_SRC)/pc/hv.c $(C4PC_SRC)/pc/hvor1k.c $(C4PC_SRC)/pc/aptramp.S $(C4PC_SRC)/pc/libc.c \

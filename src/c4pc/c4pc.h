@@ -353,6 +353,9 @@ typedef struct blkdev {
 /* ---- the MMU's registers, a window at 0x500 (mmu.c, libjs/mmu.js) ---- */
 #define MMU_BASE  0x500
 #define MMU_END   0x540
+/* ... and its second window, after the world's: MMU_DIRPAGES (mmu.c) */
+#define MMU2_BASE 0x5c0
+#define MMU2_END  0x5e0
 /* a C4IX page table entry's bits the host looks at (src/c4bb/sim/arena.js) */
 #define PTE_PIN   0x200
 #define PTE_SWAP  0x400
@@ -465,6 +468,10 @@ typedef struct mmu {
 #if WB == 8 || defined(C4PC_WSECOND)
   int w32, pte64, levels; u32 limit;
   int (*ktrap)(machine *m, int64_t type, int64_t param, int64_t handler);
+  /* the 64-bit tables' directory is two pages, 1,024 entries, and the two
+   * levels reach 2 GB (MMU_DIRPAGES 2, C4IX's mmu_dir2); 0 at reset: one
+   * page, 1 GB, as every kernel before it */
+  int dir2;
 #endif
 } mmu;
 

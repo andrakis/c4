@@ -145,6 +145,13 @@ pokes 0x500 otherwise, because on native c4m that address is memory.
                   own. Only on a 64-bit machine that has the 32-bit engine
                   (c4pcw64.elf, c4pc-host64w): elsewhere a write of 32 does
                   not take, and it reads 0. A write flushes, as PTBR's
+    0x5C0 DIRPAGES r/w the 64-bit tables' directory: 2, it is two pages in
+                  one run, 1,024 entries of 2 MB, and the two levels reach
+                  2 GB (C4IX's mmu_dir2: the window then goes above up to
+                  1.75 GB of memory); else one page, 1 GB, as at reset.
+                  Reads back 0x100 | the pages, a mark plain memory cannot
+                  give. In a second window of its own, 0x5C0-0x5DF, after
+                  the world's; a 64-bit machine's only. A write flushes
 
 ## 5. The TLB: a JS-side cache of translations
 

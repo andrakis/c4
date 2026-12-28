@@ -97,13 +97,18 @@ without the windows' offsets while they are all 0 and hands over to the
 general one, a cycle later, when one is not; mmu.c has one loop and
 counts that cycle the same way, so that the two agree to the cycle.
 
-**768 MB at 64 bits, for now.** A 64-bit C4IX puts its user window above
-memory, under the 1 GB its two page-table levels reach. With more than 768
-MB there is no room for a window, and its user addresses are physical: no
-fork, swap or mmap. So c4pc lays out a 64-bit machine that has an MMU in its
-first 768 MB, and says so at boot. `--all-memory` keeps all of it, with no
-window. The third page-table level (plan-bigva B2, B3) will put the window
-above 1 GB and lift the limit.
+**Two-page directories at 64 bits.** A 64-bit C4IX puts its user window
+above memory. Its directory is two pages in one run, 1,024 entries of 2 MB
+each: it says so through `MMU_DIRPAGES` (0x5c0, a second MMU window after
+the world's), and the walks then reach 2 GB, not 1 GB. So the window fits
+above up to 1.75 GB of memory, as at 32 bits. The register reads back with
+a mark (0x100), so a kernel on an older c4pc, whose page 0 is memory there,
+sees it is not walked so and keeps the 1 GB rules. A kernel from before it
+never writes it, and runs as it always did. Past 1.75 GB there is no room
+for a window, so c4pc lays out a 64-bit machine with an MMU in its first
+1.75 GB, and says so at boot. `--all-memory` keeps all of it, with user
+addresses physical: no fork, swap or mmap. The third page-table level
+(plan-bigva B2, B3) will put the window higher.
 
 **What differs from libjs.** No mailbox, downloads or General MIDI
 synth, so INFO says so and C4IX does without; on several CPUs at once,

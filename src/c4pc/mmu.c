@@ -28,6 +28,12 @@ enum {
    * user mode is the 32-bit engine's loop, where this program has one
    * (c4pcw64.elf, c4pc-host64w); 0, the machine's own. Reads back what took */
   MMU_WMODE = 0x53c,
+  /* the 64-bit tables' directory pages: 2, two in one run, 1,024 entries of
+   * 2 MB, the two levels reaching 2 GB; else one, 1 GB, as at reset. Reads
+   * back the pages with the mark 0x100 (an older c4pc's page 0 is memory
+   * here, which reads back what was written: the kernel tells them apart),
+   * 0 on a 32-bit machine (C4IX mmu.c mmu_dir2) */
+  MMU_DIRPAGES = 0x5c0, MMU_DIRMARK = 0x100,
 };
 enum { PTE_P = 1, PTE_W = 2, PTE_U = 4, PTE_X = 8, PTE_A = 0x20, PTE_D = 0x40 };
 /* what a fault was (FINFO): the access, and whether the page was there.
@@ -100,14 +106,20 @@ __attribute__((noreturn, noinline)) static void fault(mmu *u) {
  * indexed in 8-byte words, however wide this copy's word. The macros take
  * the machine for that; in every other build they are the constants they
  * were, and the code the same */
+#if WB == 8 && !defined(C4PC_WSECOND)
+#define DIR2(m) ((m)->mmu && (m)->mmu->dir2)
+#elif !defined(C4PC_WSECOND)
+#define DIR2(m) 0
+#endif
 #ifdef C4PC_WSECOND
 #define T64(m) ((m)->mmu && (m)->mmu->pte64)
+#define DIR2(m) (T64(m) && (m)->mmu->dir2)
 #define PT_SH(m) (T64(m) ? 3 : 2)
 #define PT_N(m) (4096 >> PT_SH(m))
 #define PT_DSHIFT(m) (24 - PT_SH(m))
 /* two levels of 8-byte entries reach 1 GB (a third, plan-bigva, more: its
  * walk is one function for both copies then, levels from the MMU) */
-#define VA_OK(m, va) (!T64(m) || (m)->mmu->levels > 2 || ((uword)(va) >> 30) == 0)
+#define VA_OK(m, va) (!T64(m) || (m)->mmu->levels > 2 || ((uword)(va) >> (30 + (m)->mmu->dir2)) == 0)
 #define ENT(m, i) (T64(m) ? ((const int64_t *)(m)->u8)[i] : (int64_t)(m)->w[i])
 #define ENT_SET(m, i, v) do { if (T64(m)) ((int64_t *)(m)->u8)[i] = (v); else (m)->w[i] = (word)(v); } while (0)
 #define ENT_N(m) ((m)->size >> PT_SH(m))
@@ -116,7 +128,7 @@ __attribute__((noreturn, noinline)) static void fault(mmu *u) {
 #define PT_N(m) (4096 / WB)
 #define PT_DSHIFT(m) (22 - (WB >> 3))
 #if WB == 8
-#define VA_OK(m, va) (((uword)(va) >> 30) == 0)
+#define VA_OK(m, va) (((uword)(va) >> (30 + DIR2(m))) == 0)
 #else
 #define VA_OK(m, va) 1
 #endif
@@ -124,7 +136,10 @@ __attribute__((noreturn, noinline)) static void fault(mmu *u) {
 #define ENT_SET(m, i, v) ((m)->w[i] = (v))
 #define ENT_N(m) ((m)->size >> WSH)
 #endif
-#define PDE_AT(m, dir, va) (((uword)(dir) >> PT_SH(m)) + (((uword)(va) >> PT_DSHIFT(m)) & (PT_N(m) - 1)))
+/* a directory's entries: a page's, or at 64 bits two pages' with
+ * MMU_DIRPAGES 2 (the WSECOND copy walks the 64-bit kernel's tables so too) */
+#define PD_N(m) (PT_N(m) << DIR2(m))
+#define PDE_AT(m, dir, va) (((uword)(dir) >> PT_SH(m)) + (((uword)(va) >> PT_DSHIFT(m)) & (PD_N(m) - 1)))
 #define PTE_AT(m, pt, va) (((uword)(pt) >> PT_SH(m)) + (((uword)(va) >> 12) & (PT_N(m) - 1)))
 
 /* an entry of the tables by index, 0 past the arena's end (a typed array's read) */
@@ -217,18 +232,18 @@ void mmu_rethrow(mmu *u) { fault(u); }
 /* off, as at power-on and when a CPU is started (smp.c) */
 void mmu_reset(mmu *u) { reset(u); }
 
-/* plan-bigva: a 64-bit C4IX puts its user window above memory, under the 1 GB
- * its two page-table levels reach (src/c4ix/mmu.c mmu_wbase). With more than
- * 768 MB there is no room for one, and its user addresses are physical: no
- * fork, swap or mmap. So a 64-bit machine with an MMU is laid out in its first
- * 768 MB, and says so, until the third level (plan-bigva B2, B3) puts the
- * window above 1 GB. --all-memory (c4pc-host, c4pc's arguments) keeps all of
- * it as before. Once, outside c4pcw64.elf's 32-bit copy */
+/* plan-bigva: a 64-bit C4IX puts its user window above memory, under the 2 GB
+ * its two-page directories let two levels reach (MMU_DIRPAGES; src/c4ix/mmu.c
+ * mmu_wbase). With more than 1.75 GB there is no room for one, and its user
+ * addresses are physical: no fork, swap or mmap. So a 64-bit machine with an
+ * MMU is laid out in its first 1.75 GB, and says so, until the third level
+ * (plan-bigva B2, B3) puts the window higher. --all-memory (c4pc-host, c4pc's
+ * arguments) keeps all of it. Once, outside c4pcw64.elf's 32-bit copy */
 #ifndef C4PC_WSECOND
 int mmu_all_memory;
 #endif
 #if WB == 8 && !defined(C4PC_WSECOND)
-enum { MMU_FIT = 768u << 20 };
+enum { MMU_FIT = 0x70000000u };
 static const char *mb_str(char *b, u32 v) {
   char t[12]; int n = 0, k = 0;
   do { t[n++] = (char)('0' + v % 10); v /= 10; } while (v && n < 11);
@@ -239,9 +254,9 @@ static const char *mb_str(char *b, u32 v) {
 static void fit_window(machine *m) {
   char b[12];
   if (mmu_all_memory || m->size <= MMU_FIT) return;
-  machine_emits(m, "c4pc: the 64-bit C4IX uses 768 MB of this machine's ");
+  machine_emits(m, "c4pc: the 64-bit C4IX uses 1792 MB of this machine's ");
   machine_emits(m, mb_str(b, m->size >> 20));
-  machine_emits(m, " MB, so that its user window fits under the 1 GB its page tables reach "
+  machine_emits(m, " MB, so that its user window fits under the 2 GB its page tables reach "
                    "(fork, swap and mmap need it); --all-memory keeps all of it, with no window\n");
   m->size = MMU_FIT;
   m->stack_top = MMU_FIT - ARGS_RESERVE;
@@ -262,6 +277,11 @@ mmu *mmu_new(machine *m) {
      * mmu_init, plan-bigva B1): the arrays reach that far at least */
     u32 end = win + 0x10000000u;
     if (end < 0x40000000u) end = 0x40000000u;
+#if WB == 8 && !defined(C4PC_WSECOND)
+    /* ... and to 2 GB where C4IX's window goes above 768 MB of memory, with
+     * two-page directories (MMU_DIRPAGES): 512 K pages, 8.5 MB a CPU */
+    if (m->size > 0x30000000u) end = 0x80000000u;
+#endif
     mmu_limit = end >> 12;
   }
 #if defined(COMPAT_WORD) || defined(C4PC_WSECOND)
@@ -322,6 +342,9 @@ word mmu_read32(mmu *u, word x) {
 #ifdef COMPAT_WORD
     case MMU_WMODE: return u->w32 ? 32 : 0;
 #endif
+#if WB == 8 && !defined(C4PC_WSECOND)
+    case MMU_DIRPAGES: return MMU_DIRMARK | (u->dir2 ? 2 : 1);
+#endif
   }
   return 0;
 }
@@ -343,6 +366,9 @@ void mmu_write32(mmu *u, word x, word v) {
      * 32-bit machine has no such register, as before */
 #ifdef COMPAT_WORD
     case MMU_WMODE: u->w32 = v == 32 && COMPAT_OK; flush(u); return;
+#endif
+#if WB == 8 && !defined(C4PC_WSECOND)
+    case MMU_DIRPAGES: u->dir2 = v == 2; flush(u); return;
 #endif
   }
 }

@@ -17,7 +17,8 @@
 // offset of its run-time path ("/lib/libc4ix.c4s"). The loader reads
 // the image, then every library it needs (and every library THOSE
 // need, each once), and resolves each module's symbol patches against
-// what the libraries export: their non-static functions and globals.
+// what the libraries export: their non-static functions and globals --
+// in its code, and in a program's data words that name them (link_dsyms).
 // Each task gets its own copy of every library's DATA, freed with the
 // task -- a library's globals, errno and stdio buffers among them,
 // belong to the task that uses them. Its CODE is shared when the
@@ -91,6 +92,7 @@ struct c4r_mod {
     int *idx;                     // its symbols by id, and their addresses (mod_index), or 0
     int *sidx; int ns, scap;      // where its symbol patches are (reloc_run), if ns <= scap
     int need[NEED_MAX]; int nneed;    // its __c4_needed symbols, as offsets into syms; -1: not noted
+    int dsym;                     // it names __c4_dsym: data words name a library's symbols (link_dsyms)
     // A cached library's, for every later load (c4r_load's caching):
     int *xt;                      // its exports' hash (mod_exports), or 0
     int *dpatch; int ndpatch;     // its data's patches alone (-3, -4), or 0
@@ -263,6 +265,7 @@ static void reloc_run(int *b, char *what) {
 // a module's patches, code words and code addresses in its own word
 static int mpat(struct c4r_mod *m, int k, int j) { return m->w32 ? rd4(m->patches + 12 * k + 4 * j) : ((int *)m->patches)[3 * k + j]; }
 static void mcode_set(struct c4r_mod *m, int i, int v) { if (m->w32) wr4((char *)m->code + 4 * i, v); else m->code[i] = v; }
+static void mdata_set(struct c4r_mod *m, int at, int v) { if (m->w32) wr4(m->data + at, v); else *(int *)(m->data + at) = v; }
 static int mcode_at(struct c4r_mod *m, int i) { return m->w32 ? (int)m->code + 4 * i : (int)(m->code + i); }
 
 static void mod_symwalk(struct c4r_mod *m) {
@@ -274,6 +277,7 @@ static void mod_symwalk(struct c4r_mod *m) {
     m->idx = t;
     m->pic = 0;
     m->nneed = 0;
+    m->dsym = 0;
     p = m->syms;
     i = 0;
     while (i < m->nsym) {
@@ -285,6 +289,7 @@ static void mod_symwalk(struct c4r_mod *m) {
             if (m->nneed >= 0 && m->nneed < NEED_MAX) { m->need[m->nneed] = p - m->syms; m->nneed = m->nneed + 1; }
             else m->nneed = 0 - 1;   // more than it notes: load_libraries looks at every symbol
         }
+        else if (len == 9 && sym_class(p) == SCLASS_GLO && loader_nameis(sym_name(p), 9, "__c4_dsym")) m->dsym = 1;
         p = sym_next(p);
         ++i;
     }
@@ -469,6 +474,7 @@ static int mod_read32(int fd, struct vnode *vn, char *path, struct c4r_mod *m, i
         else if (t == 0 - 2) wr4(code + 4 * at, (m->pic ? 0 : dbase) + v);
         else if (t == 0 - 3) wr4(data + at, ubase + 4 * v);
         else if (t == 0 - 4) wr4(data + at, dbase + v);
+        else if (t == 0 - 5) { ++k; continue; }     // a library's symbol in data: link_dsyms'
         else return mod_bad(path, "a patch of no kind there is", (int *)code, data, buf);
         ++k;
     }
@@ -1040,6 +1046,7 @@ static int load_libraries(char *path, struct c4r_mod *mods) {
 }
 
 static int mod_is_data(struct c4r_mod *m, int addr);
+static int link_dsyms(char *path, struct c4r_mod *mods, int n, int k, int *idx, int *exps, int *own);
 
 // the id of the symbol named NAME in M, or -1
 static int mod_symid(struct c4r_mod *m, char *name) {
@@ -1178,12 +1185,76 @@ static int link_modules(char *path, struct c4r_mod *mods, int n) {
             mcode_set(m, paddr, addr + pvalu);
             if (idx && ptype < m->nsym) idx[m->nsym + ptype] = addr;
         }
+        // its data words that name a library's symbol (c4rlink keeps them
+        // for a program, and says so with __c4_dsym)
+        if (bad != 2 && m->dsym) {
+            i = link_dsyms(k > 1 ? m->path : path, mods, n, k, idx, exps, own);
+            if (i) bad = i;
+        }
         if (idx && idx != m->idx) free((char *)idx);
         if (bad == 2) break;
     }
     j = 0;
     while (j < 10) { if (own[j]) free((char *)exps[j]); ++j; }
     return !bad;
+}
+
+// The DSYM patches (-5) of module K (from 1): a data word at a byte offset
+// that names a symbol, its id in the value, which a library exports -- a
+// program's table of libc's functions (SQLite's aSyscall[], study-mariadb.md
+// gap K1). The address goes into the word, as a code word's does in
+// link_modules, so `p == f` holds for one taken in code. The relocation pass
+// (reloc_c, CX_RELOC, mod_read32) leaves them alone. Returns 0, 1 having
+// named what was missing, or 2 with no memory for a library's exports.
+static int link_dsyms(char *path, struct c4r_mod *mods, int n, int k, int *idx, int *exps, int *own) {
+    struct c4r_mod *m;
+    char *s;
+    char name[128];
+    int pk, paddr, pvalu, addr, j, len, bad;
+    m = mods + k - 1;
+    bad = 0;
+    pk = 0;
+    while (pk < m->npatch) {
+        if (mpat(m, pk, 0) != 0 - 5) { ++pk; continue; }
+        paddr = mpat(m, pk, 1); pvalu = mpat(m, pk, 2);
+        ++pk;
+        if (paddr < 0 || paddr + (m->w32 ? 4 : sizeof(int)) > m->memsz + 8) {
+            kprintf("c4ix: loader: %s: a patch outside its data\n", path);
+            bad = 1;
+            continue;
+        }
+        if (idx && pvalu >= 0 && pvalu < m->nsym && idx[m->nsym + pvalu]) { mdata_set(m, paddr, idx[m->nsym + pvalu]); continue; }
+        s = idx && pvalu >= 0 && pvalu < m->nsym ? (char *)idx[pvalu] : 0;
+        if (!s && !(s = mod_symbol(m, pvalu))) {
+            kprintf("c4ix: loader: %s: a patch names symbol %d, which is not in its table\n", path, pvalu);
+            bad = 1;
+            continue;
+        }
+        addr = 0;
+        j = 1;
+        while (j < n && !addr) {
+            if (j != k - 1) {
+                if (!exps[j]) {
+                    if ((mods + j)->xt) exps[j] = (int)(mods + j)->xt;
+                    else if ((exps[j] = (int)mod_exports(mods + j))) own[j] = 1;
+                    else return loader_nomem(path, (mods + j)->nsym * 8) + 2;
+                }
+                addr = mod_export(mods + j, (int *)exps[j], sym_name(s), sym_namelen(s));
+            }
+            ++j;
+        }
+        if (!addr) {
+            len = sym_namelen(s) < 127 ? sym_namelen(s) : 127;
+            memcpy(name, sym_name(s), len);
+            name[len] = 0;
+            kprintf("c4ix: loader: %s needs '%s', which none of its libraries has\n", path, name);
+            bad = 1;
+            continue;
+        }
+        mdata_set(m, paddr, addr);
+        if (idx && pvalu >= 0 && pvalu < m->nsym) idx[m->nsym + pvalu] = addr;
+    }
+    return bad;
 }
 
 // is ADDR inside M's data?

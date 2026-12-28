@@ -29,6 +29,13 @@
 int by_value(int *a, int *b) { return *a - *b; }
 static int assert_with_ndebug(void);
 static int assert_without_ndebug(void);
+// K1: data words naming the shared libc's functions, which c4rlink keeps
+// for the loader (link_dsyms): the calls through them, and each the same
+// address as the function's taken in code
+static int (*k1_abs)(int) = abs;
+static int (*k1_tab[3])(const char *) = { atoi, 0, atoi };
+static char *(*k1_chr)(const char *, int) = strchr;
+static void *k1_addr[2] = { (void *) abs, (void *) strchr };
 int by_name(char **a, char **b) { return strcmp(*a, *b); }
 
 int main(int argc, char **argv) {
@@ -415,6 +422,8 @@ int main(int argc, char **argv) {
     // assert.h: NDEBUG decides at each inclusion (L2); 0 when the
     // argument was not evaluated, 1 when it was
     printf("assert: with NDEBUG %d, without %d\n", assert_with_ndebug(), assert_without_ndebug());
+    printf("k1: libc named in data: %d %d %s, as code's: %d %d %d\n", k1_abs(-7), k1_tab[2]("42"),
+           k1_chr("pg-sqlite", 's'), k1_addr[0] == (void *) abs, k1_addr[1] == (void *) strchr, k1_tab[1] == 0);
     printf("libctest: done\n");
     return 0;
 }

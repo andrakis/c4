@@ -131,33 +131,85 @@ static int cfg_num(char *s, int *v) {
 // ---- the administrator (plan-nonroot.md NR5b) ----
 // Root's tasks the desktop runs for a user (the installer's c4si) go
 // through doas: /etc/doas.conf says who may (the wheel group). Where doas
-// would ask for the password, the desktop asks in a box of its own and hands
-// it to `doas /bin/sh -c :` on its standard input -- doas, with no terminal
-// of its own, reads it there (as it would a person's at a Terminal) -- and
-// persist (doas.conf's) then lets the real `doas -n PROG` through without
-// asking. The password is in the desktop's memory only while it is handed on.
-// /bin/doas with AV (N words, AV[0] "doas"), PW (or 0) on its standard input:
-// its status
+// would ask for the password, the desktop asks in a box of its own and types
+// it at `doas /bin/sh -c :` on a pty of doas's own, its controlling terminal:
+// doas reads a password from /dev/tty alone, which no pipe can be. Persist
+// (doas.conf's) then lets the real `doas -n PROG` through without asking
+// (its timestamp is the desktop's: doas's parent's). The password is in the
+// desktop's memory only while it is typed.
+int __c4ix_sys(int num, int a, int b, int c);
+enum { DA_TTY = 281, DA_PTN = 5, DA_LOCK = 6, DA_SETSID = 13, DA_NONBLOCK = 2048, DA_KILL = 9, DA_SECS = 30 };
+// 1 if S has W in it
+static int da_has(char *s, char *w) {
+    int i, j;
+    i = 0;
+    while (s[i]) {
+        j = 0;
+        while (w[j] && s[i + j] == w[j]) ++j;
+        if (!w[j]) return 1;
+        ++i;
+    }
+    return 0;
+}
+// /bin/doas with AV (N words, AV[0] "doas", AV[N] 0) on a pty of its own; PW
+// (or 0) typed there once it asks ("... password:"). Its status, or -1
 static int doas_run(char **av, int n, char *pw) {
-    int in[2], s0, pid, rc;
-    if (upipe(in) < 0) return 0 - 1;
-    s0 = udup(0);
-    udup2(in[0], 0);
-    pid = spawn("/bin/doas", n, av);
-    udup2(s0, 0);
-    uclose(s0); uclose(in[0]);
-    if (pid < 0) { uclose(in[1]); return 0 - 1; }
-    if (pw) { write(in[1], pw, ui_len(pw)); write(in[1], "\n", 1); }
-    uclose(in[1]);
-    rc = uwait(pid);
-    return rc;
+    char pts[24], buf[128], seen[64];
+    int m, s, pid, st[2], k, i, ns, sent, t0, done;
+    // the pty: /dev/ptmx, unlocked, its slave /dev/pts/N
+    if ((m = uopen("/dev/ptmx", O_RDWR | DA_NONBLOCK)) < 0) return 0 - 1;
+    if (__c4ix_sys(DA_TTY, DA_LOCK, m, 0) < 0 || (k = __c4ix_sys(DA_TTY, DA_PTN, m, 0)) < 0) { uclose(m); return 0 - 1; }
+    ui_cpy(pts, "/dev/pts/");
+    i = ui_len(pts);
+    if (k >= 100) pts[i++] = '0' + k / 100 % 10;
+    if (k >= 10) pts[i++] = '0' + k / 10 % 10;
+    pts[i++] = '0' + k % 10;
+    pts[i] = 0;
+    pid = vfork();
+    if (pid == 0) {
+        // the child (vfork's: calls alone, then exec): a session of its own,
+        // whose leader opening the slave without O_NOCTTY takes it as its
+        // controlling terminal, /dev/tty; that as its 0, 1 and 2, and no more
+        __c4ix_sys(DA_TTY, DA_SETSID, 0, 0);
+        if ((s = uopen(pts, O_RDWR)) < 0) uexit(126);
+        udup2(s, 0); udup2(s, 1); udup2(s, 2);
+        k = 3;
+        while (k < 64) { uclose(k); ++k; }
+        uexecve("/bin/doas", av, uenviron());
+        uexit(127);
+    }
+    if (pid < 0) { uclose(m); return 0 - 1; }
+    ns = 0; sent = 0; done = 0; st[0] = 0 - 1; st[1] = 0;
+    t0 = wk_now();
+    while (!done) {
+        if (uwaitpid(pid, st, UWNOHANG) == pid) done = 1;
+        // what doas wrote: its last bytes kept, for its prompt
+        while ((k = uread(m, buf, 128)) > 0) {
+            i = 0;
+            while (i < k) {
+                if (ns == 63) { for (s = 0; s < 62; s++) seen[s] = seen[s + 1]; ns = 62; }
+                seen[ns++] = buf[i++];
+            }
+            seen[ns] = 0;
+        }
+        if (pw && !sent && !done && da_has(seen, "password:")) {
+            write(m, pw, ui_len(pw));
+            write(m, "\n", 1);
+            sent = 1;
+        }
+        if (!done && wk_now() - t0 > DA_SECS * 1000) { ukill(pid, DA_KILL); uwaitpid(pid, st, 0); st[0] = 0 - 1; done = 1; }
+        if (!done) umsleep(20);
+    }
+    memset(buf, 0, 128);
+    memset(seen, 0, 64);
+    uclose(m);
+    return st[1] ? 0 - 1 : st[0];
 }
 // may this desktop act as root now, asking nobody: root's, or doas -n lets it
 int desk_admin_now() {
-    char *av[5];
+    char *av[6];
     if (!ugeteuid()) return 1;
-    av[0] = "doas"; av[1] = "-n"; av[2] = "/bin/sh"; av[3] = "-c"; av[4] = 0;
-    av[4] = ":";
+    av[0] = "doas"; av[1] = "-n"; av[2] = "/bin/sh"; av[3] = "-c"; av[4] = ":"; av[5] = 0;
     return doas_run(av, 5, 0) == 0;
 }
 static char admin_pw[130];

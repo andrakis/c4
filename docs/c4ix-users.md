@@ -491,9 +491,10 @@ Where an older `/etc/passwd` (kept by an upgrade) has no such user, each is `nob
 - **Acting as the administrator** (NR5b). Install C4IX and Upgrade C4IX run `c4si`, which is root's:
   on a user's desktop the desktop asks first. Where `doas -n` would let the user through (root, a
   `nopass` rule, or `persist`'s 5 minutes) it goes on; otherwise a password box ("Installing C4IX
-  is the administrator's"), its text as stars and wiped once handed on, whose answer goes to `doas`
-  on its standard input (with no terminal of its own, doas reads it there). Persist then lets
-  `doas -n /bin/c4si ...` through, which the installer runs in place of `/bin/c4si`. A wrong
+  is the administrator's"), its text as stars and wiped once typed, whose answer the desktop types
+  at `doas` on a pty of doas's own, its controlling terminal: doas reads a password from `/dev/tty`
+  alone, which no pipe can be. Persist then lets `doas -n /bin/c4si ...` through, which the
+  installer runs in place of `/bin/c4si` (the timestamp is the desktop's, doas's parent's). A wrong
   password, or a user not in wheel, is told so. (winkit's `wk_passbox`.)
 - Machines and Networks drive the hypervisor's registers, which are root's: on a user's desktop
   they say so (`doas vm ...` works in a Terminal). The VMware clipboard is root's the same way, and

@@ -52,6 +52,7 @@ File *new_file (const char *name, char *text)
 	f->dir = slash ? xstrndup (name, (int)(slash - name) + 1) : xstrndup ("", 0);
 	f->text = text ? canonical (text) : 0;
 	f->index = ++file_count;
+	f->inc_index = -1;
 	return f;
 }
 

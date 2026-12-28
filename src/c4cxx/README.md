@@ -542,6 +542,60 @@ running in C4IX.
   `int`. g++ rejects MySQL with them, so the units' oracle uses glibc's,
   and the first step makes C4IX's right for C++.
 
+### X1, MySQL parses (2026-12-28)
+
+**All 135 of MySQL's C++ units parse** (`mysql-units.sh -parse`, with
+C4IX's headers and with glibc's), from 2 before. The plan's order changed
+here: every unit stopped at the templates in `include/my_compiler.h`, so
+the parser came first, all of it, and the sweep of MySQL's units now shows
+what sema needs next, most common first. What the parser takes now:
+
+- **Templates, kept as their tokens** (`Template` in ast.h, `ND_TEMPLATE`):
+  `template <class T, size_t N = 4>` declarations of classes and functions,
+  explicit specializations (`template<> struct my_alignment_imp<4>`), out-
+  of-line members (`template <class T> int THD::f (T *)`), member templates,
+  explicit instantiations. A class or function template's name is known to
+  the parser, so `X<args>` reads as a template-id in types, functional casts
+  and base initializers, and `f<args>`; a `>` inside the arguments closes
+  them, and `>>` closes two. Sema does not instantiate them yet: a use is
+  refused with a message.
+- **Class scopes**: a member's name hides the same name outside the class
+  in its member functions, defined in the class or as `X::f` outside, and in
+  classes derived from it (`File_parser`'s member `file_type` beside the
+  enum `file_type`). Nested types stay at file scope under their own names.
+- `static_cast`, `const_cast` and `reinterpret_cast` (lowered as C casts; to
+  a reference, `*(T *) &x`); `if (int e = f ())`; the unnamed namespace
+  (its functions and objects static); `using Base::name;` in a class; a
+  function typedef in a class; `enum X::Y` and `X::Y::Z`; `X::Y::f` defined
+  outside; `(X (a, b))` as a functional cast in parentheses.
+- **Parsed and refused for now**, each by its own message: pointers to
+  members (`ulong SV::*`, `.*`, `->*`), `new (args) T`, explicit destructor
+  calls (`p->~X ()`, `obj.X::~X ()`), a base's `X::operator= (rhs)` called by
+  name. Named namespaces are refused (MySQL has none).
+- **For glibc's headers** (the gcc oracle): `#include_next`, gcc's
+  statement expressions and `__extension__` in expressions, asm statements
+  (kept as their text), `__alignof__`, and `__builtin_offsetof (T, a.b[i])`.
+- **Fixed in passing:** a comma expression in `?:`'s middle operand is now
+  written in parentheses, which c4lc wants (`src/tests/c4lc_ternreuse.c`'s
+  output did not compile with c4lc).
+- **C4IX's libc** gained `sys/ttydefaults.h` (libedit's `readline.h` wants it).
+
+`mysql-units.sh -translate` gets 3 units through. Sema's first gaps come
+before any template is used: with C4IX's headers, libc.h's `char *stpcpy
+(char *, char *)` against MySQL's own `(char *, const char *)` (two `extern
+"C"` functions to C++, so libc.h must be made right for C++), and with
+glibc's, `__typeof`. Then templates' instantiation, in every unit.
+
+Tests (`test-cxx.sh`): `t_cxx98a.cpp` (the named casts, `if` declarations,
+the unnamed namespace, `using`, a function typedef in a class, nested types
+through two classes, a member hiding an enum, `?:` with a comma),
+`g_gnu2.cpp` (statement expressions, `__alignof__`, asm, offsetof with an
+index), and a new kind, `p_*.cpp`, programs that g++ `-fsyntax-only` and
+`c4cxx -parse` must both take: `p_templates.cpp` (MySQL's templates in
+their shapes) and `p_members.cpp` (pointers to members, placement new,
+class `operator new`, explicit destructor calls). The refusals
+`e_template.cpp`, `e_tclass.cpp`, `e_memptr.cpp`, `e_namespace.cpp`.
+
 ## Files
 
 | file | what |
@@ -550,7 +604,7 @@ running in C4IX.
 | `ast.h` | the syntax tree: `Spec` and declarator chains, statements, expressions |
 | `lex.c` | text to preprocessing tokens: line splices (CR LF too), comments, pp-numbers, prefixed literals, C++'s `::` `.*` `->*` |
 | `pp.c` | the preprocessor. Macros by Prosser's algorithm (hidesets). Stringize, paste, variadic (named, GNU comma). `#if` with `defined`, in intmax_t and uintmax_t as c4lc's and c4fc's (64 bits, unsigned kept track of, an operand that is not evaluated may divide by zero). Includes found as c4lc finds them. `#pragma` passed through. `__c4_inttypes__` predefined, and `__cplusplus` for C++ |
-| `parse.c` | C to the tree, with typedef names tracked by scope; K&R definitions, bit-fields, designated initializers, compound literals, attributes kept as their tokens. C++: class bodies, qualified names, constructors and init lists, references, default arguments, `X x (args)`, `extern "C"`, `new`/`delete`, functional casts |
+| `parse.c` | C to the tree, with typedef names tracked by scope; K&R definitions, bit-fields, designated initializers, compound literals, attributes kept as their tokens. C++: class bodies, qualified names, constructors and init lists, references, default arguments, `X x (args)`, `extern "C"`, `new`/`delete`, functional casts. X1: templates kept as their tokens and template-ids, class scopes, the named casts, pointers to members, placement new, the unnamed namespace, `using` in a class, gcc's statement expressions and asm |
 | `types.h`, `types.c` | C's types, their layout (gcc -m32's), conversions, and their names as C |
 | `sema.c` | scopes, tags, `#pragma pack`, declarations to types, expression types, constant folding. C++ (M3): classes and their scopes, member calls, constructors, destructors and their cleanups, references, default arguments, a unit's initializer. M4: mangling and overloads. M5: bases, vtables, `new` and `delete` |
 | `rt/libc4cxx.c` | the runtime c4cxx's C calls: `__c4x_new`, `__c4x_delete`, their arrays, `__c4x_pure` (outside `src/c4cxx/*.c`, which is c4cxx itself) |
@@ -567,4 +621,4 @@ running in C4IX.
 | `mysql-units.sh` | MySQL 5.1.73's 135 C++ units: `-gxx` (g++ `-m32`, the oracle), `-parse` (default), `-translate`, `-compile` (then gcc and, with `-c4ix`, c4lc); glibc's headers or `-c4ix` C4IX's. `MYSQL_DIR` is MySQL's source, `MYSQL_GEN` holds `lex_hash.h` (`make test-c4cxx-mysql`) |
 | `mysql-r0.sh` | R0: MySQL built natively by gcc and g++ `-m32` without a C++ library, and mysql-test-run on it (`build`, `mtr`, `quick`) |
 | `mysql/` | for both: `config.h` and `mysql_version.h` from MySQL's configure inside C4IX, `units.txt`, `quick.txt`, `cxxinc/new` (placement new), `shim/` (the curses declarations `client/mysql.cc` needs), `termcap-stub.c` |
-| `tests/` | the preprocessor's cases, with their output (checked against gcc -E); `t_*.cpp` programs, `m_*/` programs of several units, `e_*.cpp` refusals and `rt-gxx.cpp` (g++'s runtime) for `test-cxx.sh` |
+| `tests/` | the preprocessor's cases, with their output (checked against gcc -E); `t_*.cpp` programs, `m_*/` programs of several units, `e_*.cpp` refusals, `p_*.cpp` programs only parsed, and `rt-gxx.cpp` (g++'s runtime) for `test-cxx.sh` |

@@ -845,27 +845,33 @@ static int file_exists (const char *p)
 	return 1;
 }
 
-static char *resolve_include (Token *at, const char *name, int angle)
+// where an include is found; *INDEX the include path's place in the list
+// (-1 if not found through one). FROM: the first place to look (#include_next,
+// as gcc's: the places after the one the including file was found in)
+static char *resolve_include (Token *at, const char *name, int angle, int from, int *index)
 {
 	int i;
+	*index = -1;
 	if (name[0] == '/')
 		return file_exists (name) ? xformat ("%s", name) : 0;
-	if (!angle) {
+	if (!angle && from < 0) {
 		char *p = xformat ("%s%s", at->file->dir, name);
 		if (file_exists (p))
 			return p;
 	}
-	for (i = 0; i < n_inc_paths; i++) {
+	for (i = from < 0 ? 0 : from; i < n_inc_paths; i++) {
 		char *p = xformat ("%s%s", inc_paths[i], name);
-		if (file_exists (p))
+		if (file_exists (p)) {
+			*index = i;
 			return p;
+		}
 	}
-	if (file_exists (name))
+	if (from < 0 && file_exists (name))
 		return xformat ("%s", name);
 	return 0;
 }
 
-static Token *include_file (Token *rest, char *path, Token *at)
+static Token *include_file (Token *rest, char *path, Token *at, int index)
 {
 	char *text = read_file (path);
 	File *f;
@@ -873,6 +879,7 @@ static Token *include_file (Token *rest, char *path, Token *at)
 	if (!text)
 		error_at (at, "cannot read include: %s", path);
 	f = new_file (path, text);
+	f->inc_index = index;
 	{
 		int i;
 		for (i = 0; i < n_c_paths; i++)
@@ -1000,13 +1007,17 @@ static Token *preprocess2 (Token *t)
 				t = t->next;
 			continue;
 		}
-		if (equal (t, "include")) {
-			int angle;
+		if (equal (t, "include") || equal (t, "include_next")) {
+			int angle, index;
+			int next = equal (t, "include_next");
 			char *name = read_include_name (&t, t->next, &angle);
-			char *path = resolve_include (start, name, angle);
+			// #include_next: on from the place after this file's (glibc's
+			// limits.h, gcc's own; c4lc-design 14.34)
+			int from = next ? start->file->inc_index + 1 : -1;
+			char *path = resolve_include (start, name, angle, next && from < 0 ? 0 : from, &index);
 			if (!path)
 				error_at (start, "cannot find include: %s", name);
-			t = include_file (t, path, start);
+			t = include_file (t, path, start, index);
 			continue;
 		}
 		if (equal (t, "define")) {

@@ -536,7 +536,9 @@ static void expr (Node *n, int minprec)
 	case ND_COND:
 		expr (n->cond, 4);
 		put (" ? ");
-		expr (n->then, 1);
+		// a comma expression in the middle in parentheses: C takes it bare,
+		// c4lc does not (c4lc_ternreuse.c's f15, f17)
+		expr (n->then, 2);
 		put (" : ");
 		expr (n->els, 3);
 		break;
@@ -590,6 +592,19 @@ static void expr (Node *n, int minprec)
 		put (type_name_str (n->decl));
 		put (", ");
 		puttok (n->name);
+		{
+			Desig *d;
+			for (d = n->desig; d; d = d->next) {
+				if (d->field) {
+					put (".");
+					puttok (d->field);
+				} else {
+					put ("[");
+					expr (d->index, 1);
+					put ("]");
+				}
+			}
+		}
 		put (")");
 		break;
 	case ND_COMPLIT:
@@ -623,6 +638,15 @@ static void expr (Node *n, int minprec)
 		puttok (n->op);
 		put (" ");
 		puttok (n->name);
+		break;
+	case ND_STMTEXPR:
+		put ("(");
+		stmt (n->body);
+		put (")");
+		break;
+	case ND_ALIGNOF:
+		// its value, as c4lc has no __alignof__; unsigned, as gcc types it
+		buf_fmt (&out, "%lldu", n->val);
 		break;
 	case ND_TMPREF: {
 		// a const reference to an rvalue: a compound literal, an array of one
@@ -816,6 +840,9 @@ static void stmt (Node *n)
 		break;
 	case ND_NULL:
 		put (";");
+		break;
+	case ND_ASM:
+		puttok (n->tok);
 		break;
 	case ND_EXPR_STMT:
 		check_expr (n->lhs);
@@ -1020,6 +1047,8 @@ static void top (Node *n)
 		if (out.n && out.p[out.n - 1] != '\n')
 			nl ();
 		puttok (n->tok);
+	} else if (n->kind == ND_TEMPLATE) {
+		// a template prints nothing itself: its instantiations do (pre, post)
 	} else {
 		mark (n->tok);
 		decl_stmt (n->decl);

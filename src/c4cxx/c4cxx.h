@@ -50,6 +50,7 @@ struct File {
 	char *text;	// contents, line splices removed, LF line ends
 	int index;
 	int c_header;	// found in an -isystem directory: its declarations are C
+	int inc_index;	// the include path's place it was found in, or -1 (#include_next)
 };
 
 struct Token {

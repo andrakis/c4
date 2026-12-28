@@ -5,7 +5,9 @@
 # C4IX (294 of 356; GPL-2.0, as Busybox: README there). Each NAME.tests is
 # run on C4IX (c4pc-host --mmu, 32 and 64 bits, three machines at once) by
 # sh as ash_test's run-all runs it -- "$THIS_SH ./NAME.tests 2>&1", in its
-# directory -- and what it printed must be NAME.right.
+# directory -- and what it printed must be NAME.right. The names are those
+# found there: two are shorter than Busybox's (the README there; mkpkg
+# refuses a name an old C4IX cannot take, and src-32 holds these).
 #
 #   ash-known.txt  the tests sh does not pass yet, each with why; one that
 #                  passes is a failure too, until it is taken off the list

@@ -427,13 +427,28 @@
 	(if (empty? l) false
 	(if (= (head l) n) true
 	(next g:inlist n (tail l))))))
+;; what a builtin gives. An int, as c4cc has it, but under -mlp64 (plan-lp64
+;; L6) an int is 4 bytes and a pointer 8: there the ones that give an address
+;; are void * (char *, c4's void *) and the ones that give a machine word
+;; (another opcode's answer, a handler, an atomic's old word, the clock) are
+;; long, so their results are whole words with the types gcc's are
+(define g:sysptrs '("malloc" "realloc" "memset" "memcpy" "__c4_ops_list"
+	"__builtin_alloca" "__builtin_vla"))
+(define g:syswords '("__opcode" "__builtin" "__c4_opcode" "__c4_invoke"
+	"__c4_signal" "install_trap_handler" "__c4_cas" "__c4_xchg" "__c4_fadd"
+	"__c4_cycles" "__time"))
+(define g:systy (lambda (n)
+	(if (g:lp?)
+		(if (g:inlist n g:sysptrs) g:PTR
+		(if (g:inlist n g:syswords) g:LL g:INT))
+	g:INT)))
 (define g:sysinit (lambda (l)
 	(if (empty? l) nil
 	(begin
 		(if (if gen:nobuiltin (g:inlist (head (head l)) g:libcnames) false)
 			nil
 			(set! g:syms (g:cons
-				(list (head (head l)) 'sys g:INT (g:second (head l))) g:syms)))
+				(list (head (head l)) 'sys (g:systy (head (head l))) (g:second (head l))) g:syms)))
 		(next g:sysinit (tail l))))))
 
 ;; ---- break/continue targets ----
@@ -2881,13 +2896,13 @@
 		(if hit
 			(begin
 				(g:emit (list 'LEA (g:second hit))) (g:emit '(LI))
-				(set! g:ty g:INT))
+				(set! g:ty (g:systy "__builtin_alloca")))
 		(begin
 		(if g:allocaready nil
 			(g:die "__builtin_alloca: one a statement, not under ?: && || , or sizeof"))
 		(set! g:allocaready false)
 		(g:emit (list 'LEA g:allocas)) (g:emit '(LI))
-		(set! g:ty g:INT))))))
+		(set! g:ty (g:systy "__builtin_alloca")))))))
 ;; the entry for call e, taken out of the table, or false
 (define g:allocatake (lambda (e l acc)
 	(if (empty? l) false

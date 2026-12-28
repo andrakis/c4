@@ -5987,7 +5987,7 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	for f in src/tests/*.c; do \
 		case $$f in \
 		*/genfloat.c|*/test_illins.c) continue;; \
-		*/c4lc_pp.c|*/srcmap_probe.c|*/srcmap_link.c|*/c4lc_bfl.c|*/c4lc_typedef_paren.c|*/c4lc_edgaps.c|*/c4lc_where.c|*/c4lc_i32.c|*/c4lc_cnum.c|*/c4lc_vwide_?.c|*/c4lc_ppnum.c|*/c4lc_inclnext*.c|*/c4lc_w32op.c|*/c4lc_lp64.c|*/c4lc_lp64b.c|*/lp64_hello.c|*/lp64_stub.c) continue;; \
+		*/c4lc_pp.c|*/srcmap_probe.c|*/srcmap_link.c|*/c4lc_bfl.c|*/c4lc_typedef_paren.c|*/c4lc_edgaps.c|*/c4lc_where.c|*/c4lc_i32.c|*/c4lc_cnum.c|*/c4lc_vwide_?.c|*/c4lc_ppnum.c|*/c4lc_inclnext*.c|*/c4lc_w32op.c|*/c4lc_lp64.c|*/c4lc_lp64b.c|*/c4lc_lp64c.c|*/lp64_hello.c|*/lp64_stub.c) continue;; \
 		*/oldtest_vararg*.c|*/oldvararg3.c|*/test_vprintf.c|*/vararg*.c) \
 			$(PREPROC) $$f > .c4lc_pp.c 2>/dev/null; \
 			./c4sp src/c4sp/lisp/c4lc-ast.lisp -check .c4lc_pp.c | grep -q "^parse ok" || exit 1;; \
@@ -6225,6 +6225,24 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	   ! grep -q "different size" .c4lc_w.txt || exit 1; \
 	   ./c4m32 load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-lp64b-32.txt || exit 1; \
 	   echo "  lp64b ok, gcc -m64's int, literals, ?: and sizeof at 64 bits, gcc -m32's at 32: c4lc $$fl"; \
+	 done
+	# -mlp64's builtins (plan-lp64 L6): malloc, realloc, memset, memcpy and
+	# __builtin_alloca give a whole pointer, typed as one, and __c4_opcode a
+	# long: sizeof and arithmetic on the result as gcc's, and no warning for
+	# `char *p = malloc(n)`. One golden (each line a truth): gcc -m64's and
+	# -m32's, the Lisp and lc64 with and without -mlp64, lc32 at 32 bits
+	@for fl in "" "-O" "-minline"; do \
+	   ./c4sp src/c4sp/lisp/c4lc.lisp -P -mlp64 $$fl $(TESTS)/c4lc_lp64c.c .c4lc_b.c4r > .c4lc_w.txt || exit 1; \
+	   ! grep -q "different size" .c4lc_w.txt || exit 1; \
+	   ./c4m load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-lp64c.txt || exit 1; \
+	   for m in -mlp64 ""; do \
+	     $(call lc64,) -P $$m $$fl $(TESTS)/c4lc_lp64c.c .c4lc_b.c4r > .c4lc_w.txt || exit 1; \
+	     ! grep -q "different size" .c4lc_w.txt || exit 1; \
+	     ./c4m load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-lp64c.txt || exit 1; \
+	   done; \
+	   $(call lc32,) -P -mlp64 $$fl $(TESTS)/c4lc_lp64c.c .c4lc_b.c4r > /dev/null || exit 1; \
+	   ./c4m32 load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-lp64c.txt || exit 1; \
+	   echo "  lp64c ok, the builtins' pointers whole under -mlp64, as gcc's: c4lc $$fl"; \
 	 done
 	@rm -f .c4lc_w.txt
 	# ... and the batteries of M4 to 14.27 under -mlp64 at 64 bits, where gcc

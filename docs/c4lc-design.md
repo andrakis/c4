@@ -3064,11 +3064,20 @@ printf and scanf widths, `size_t`, malloc's alignment) are plan-lp64
 L5's, in libc's LP64 copy, /lib/lp64/libc.c4s (src/c4ix/libc/README.md,
 "Two copies"); `c4lc_vwide.c` and `c4lc_lp64b.c` read their bundle's
 words as longs under `__c4_lp64__` themselves. An enum constant past
-INT_MAX is still `int` (gcc makes it unsigned). c4lc's builtins that give
-a pointer (`malloc`, `memcpy`, `memset`, `__c4_opcode`) are typed `int`,
-so under `-mlp64` a pointer from one is its low 32 bits sign-extended
-(warned of as a cast where it is cast): right for every address below
-2 GB, as all are before plan-bigva B3.
+INT_MAX is still `int` (gcc makes it unsigned).
+
+c4lc's builtins were typed `int` (L2b's limit); since plan-lp64 L6, under
+`-mlp64` at 64 bits, those that give an address (`malloc`, `realloc`,
+`memset`, `memcpy`, `__c4_ops_list`, `__builtin_alloca`, a VLA's
+`__builtin_vla`) are `void *` (`g:sysptrs`), and those that give a machine
+word (`__c4_opcode`, `__opcode`, `__builtin`, `__c4_invoke`, `__c4_signal`,
+`install_trap_handler`, `__c4_cas`, `__c4_xchg`, `__c4_fadd`,
+`__c4_cycles`, `__time`) are `long` (`g:syswords`, `g:systy`). As `int`,
+sizeof gave 4, arithmetic on the result was an int's, cut to 32 bits (an
+address past 2 GB lost its top half), and `char *p = malloc(n)` was warned
+of. The rest stay `int`, and ILP64's and 32 bits' types are unchanged.
+Test: `c4lc_lp64c.c`, one golden for gcc -m64 and -m32 and c4lc in both
+models.
 
 Measured: the 6,432 compiles of the full compare run, without the flag,
 are the same bytes before and after (helios ~/gate/lp64/cmp-l2b.txt).

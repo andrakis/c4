@@ -1,0 +1,14 @@
+sizeof malloc 1
+sizeof realloc 1
+sizeof memcpy 1
+sizeof memset 1
+sizeof memcmp 1
+memcpy+1 1
+memset+2 1
+memcpy-p 1
+memset q 1
+bytes xxcy
+keep 1
+memset+4 1
+memcpy+3 1
+opcode 1

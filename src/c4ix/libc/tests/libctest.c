@@ -495,6 +495,17 @@ int main(int argc, char **argv) {
         setrlimit(RLIMIT_STACK, &rl);
         printf("rlimit stack: own %d, most 16 MB %d, set %d, reads back %d\n", own, mx, set, back);
     }
+    {
+        // getopt, GNU's leading '-' and '::' (Busybox's ulimit)
+        char *gv[] = { "p", "-a", "x", "-bval", "-c", "y", "-c", 0 };
+        int gc;
+        optind = 0;
+        printf("getopt gnu:");
+        while ((gc = getopt(7, gv, "-ab::c::")) != -1)
+            printf(" %c%s", gc == 1 ? '1' : gc, optarg ? optarg : "-");
+        printf(" end %d\n", optind);
+        optind = 0;
+    }
     // chroot, last: /tmp/jail the root -- a file in it by its new name,
     // /tmp beyond reach, ".." stopping at "/", and getcwd from there
     {

@@ -3076,6 +3076,9 @@ word (`__c4_opcode`, `__opcode`, `__builtin`, `__c4_invoke`, `__c4_signal`,
 sizeof gave 4, arithmetic on the result was an int's, cut to 32 bits (an
 address past 2 GB lost its top half), and `char *p = malloc(n)` was warned
 of. The rest stay `int`, and ILP64's and 32 bits' types are unchanged.
+A char pointer's difference (`p - q`, both `char *`) is a `long` under
+`-mlp64` too; it had the pointer's type, as at ILP64, so `(int)(p - q)`
+was warned of as a pointer cast.
 Test: `c4lc_lp64c.c`, one golden for gcc -m64 and -m32 and c4lc in both
 models.
 

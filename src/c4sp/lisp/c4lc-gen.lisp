@@ -2196,8 +2196,12 @@
 		(if (if (= h 'add) true (= h 'sub))
 			(if (g:isptr lt)
 				(if (= h 'add) lt
-				;; a pointer difference is a long (C's ptrdiff_t)
-				(if (if (> (g:elemsize lt) 1) (= lt rt) false) g:WLONG lt))
+				;; a pointer difference is a long (C's ptrdiff_t); a char
+				;; pointer's was the pointer's type, but under -mlp64 it
+				;; is a long too (plan-lp64 L6), as an int it meets is 4
+				;; bytes there: (int)(p - q) is no pointer cast
+				(if (if (> (g:elemsize lt) 1) (= lt rt) false) g:WLONG
+				(if (if (g:lp?) (g:isptr rt) false) g:WLONG lt)))
 			(if (g:longbin? lt rt) (g:uac lt rt)
 			(if (g:unsbin? lt rt) (g:uac lt rt) (if (g:i32bin? h lt rt e) (g:i32t) (g:sumty lt)))))
 		(if (if (= h 'shl) true (= h 'shr))
@@ -2545,7 +2549,8 @@
 						(g:emit '(MUL)))
 					nil)
 				(g:emit '(SUB))
-				(set! g:ty (g:sumty t))))
+				;; a char pointer less a pointer: a long under -mlp64 (g:bintype/2)
+				(set! g:ty (if (if (g:lp?) (if (g:isptr t) (g:isptr g:ty) false) false) g:WLONG (g:sumty t)))))
 		(begin
 			(g:emit (list opname))
 			(set! g:ty g:INT)))))))

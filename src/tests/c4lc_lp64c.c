@@ -13,6 +13,7 @@
 #endif
 
 char *keep;
+char name[8];
 
 int main() {
 	char *p = malloc(64);
@@ -54,5 +55,9 @@ int main() {
 	if (q[0] != 'o') ok = 0;
 #endif
 	printf("opcode %d\n", ok);
+	// a char pointer's difference is a long, so (int) of it is no pointer
+	// cast (plan-lp64 L6: c4lc warned of one), and it is signed
+	q = name + 3;
+	printf("chardiff %d %d %d\n", (int)(q - name) == 3, (int)(name - q) == -3, name - q < 0);
 	return 0;
 }

@@ -12,3 +12,4 @@ keep 1
 memset+4 1
 memcpy+3 1
 opcode 1
+chardiff 1 1 1

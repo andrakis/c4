@@ -41,7 +41,9 @@ P=$(realpath $W)
 # keys on the PC's keyboard (QEMU's sendkey): "echo WORD" and Enter, as qser steps in K
 keys () { K=(); local c; for c in e c h o spc $(echo "$1" | sed 's/./& /g') ret; do K+=("mon:sendkey $c" "sleep:0.1"); done; }
 keys paneok; K1=("${K[@]}"); keys leaked; K2=("${K[@]}")
-timeout 900 "$Q" $accel -smp 4 -m ${QEMU_MEM:-1024} -machine pc,vmport=off -display none -no-reboot \
+# 1536 MB: two 32-bit guests, each 128 MB and its boot archive (103 MB
+# since NetSurf and the fonts) beside VM 0 and disk.tar (as test-c4pc-net)
+timeout 900 "$Q" $accel -smp 4 -m ${QEMU_MEM:-1536} -machine pc,vmport=off -display none -no-reboot \
   -serial unix:$W/ser.sock,server=on,wait=off -monitor unix:$W/mon.sock,server=on,wait=off \
   -drive file=$W/hd.img,format=raw,if=ide,index=0 -drive file=c4pc.iso,media=cdrom,if=ide,index=2 \
   -kernel c4pc.elf -append "--hv --mmu --no-store --gui 1024x768 -- --desktop --no-top" \

@@ -4603,7 +4603,8 @@ PHONY += c4pc-dos
 # each output byte for byte the others'. Not in the gate yet.
 # ... and the 64-bit machine (test-c4pc64.sh: c4pc-host64w, c4pcw64.elf, the
 # 64-bit disk; NO_W64=1 leaves it out)
-test-c4pc: c4pc-host c4pc.elf .c4pc/disk.tar .c4pc/kernel/c4ix32.c4r .c4pc/bin/c4ix-longls.c4r $(C4PC_IMAGES_DEP) $(if $(NO_W64),,c4pc64-test-deps)
+test-c4pc: c4pc-host c4pc.elf .c4pc/disk.tar .c4pc/kernel/c4ix32.c4r .c4pc/bin/c4ix-longls.c4r $(C4PC_IMAGES_DEP) $(if $(NO_W64),,c4pc64-test-deps) \
+            $(if $(wildcard ports/netsurf/c4.mk),.netsurf/host/netsurf)
 	IMAGES=$(C4PC_IMAGES) C4IX_PROGS="$(C4IX_PROGS)" bash $(C4PC_TESTS)/test-c4pc.sh
 PHONY += test-c4pc
 # a processor's posted device writes applied before the request after them

@@ -2959,3 +2959,51 @@ at each remainder, labels in an `if`'s block, a nested block, a `while`'s
 body and just before a `}`, two in a row, a nested default, and a switch
 in a nested block with nested labels of its own.
 
+### 14.41 `-mlp64`: four-byte ints at 64 bits, storage (plan-lp64 L2a, 2026-12-28)
+
+At 64 bits c4's `int` is the word (14.1). Real 64-bit Unix is LP64: `int`,
+`unsigned`, `int32_t` and `float` are 4 bytes, `long`, pointers and
+`size_t` 8. PostgreSQL's tuples, pages and catalog structs are laid over
+those 4-byte types (~/gate/plans/plan-lp64.md, which measured why c4's own
+code stays as it is: about 8,100 places in it take `int` for a word).
+`-mlp64` gives a unit the LP64 model; `-milp64` is today's, and the
+default. At 32 bits both are ILP32 and change nothing. This is the
+storage half; what an `int`'s arithmetic gives is L2b's (14.42), so a
+value past 32 bits is cut where it is stored, as it would be in C's 4
+bytes, and not before.
+
+- **Sizes:** `int`, `unsigned`, `__c4_int32` and `float` are 4 bytes and
+  4-aligned (`p:w4?`, `t:w4?`, `g:w4?`: the parser's, the tree pass's and the
+  generator's sizes agree). Arrays and members pack by them, so struct
+  layout is gcc -m64's (`p:slayout` as before, with these sizes); a bit-field
+  of an `int` type has a 4-byte unit.
+- **Function pointers are pointers.** c4 has typed a pointer to a function
+  returning `void`, `char` or `int` as `int` (14.25). Under `-mlp64` every
+  function pointer has a type of its own (`p:fnsig`), 8 bytes, so a table of
+  them is a table of pointers.
+- **Loads and stores:** `LW` (an `int` or `int32_t`), `LWU` (an `unsigned`
+  or a `float`) and `SW`, the 4-byte opcodes (plan-lp64 L1), wherever such a
+  value is in memory: globals, members, elements, through pointers, and a
+  local or a parameter in its word slot, read and written by its low four
+  bytes there (so `*&i` and `i` agree). An `unsigned` load needs no mask:
+  `LWU` zero-extends. Initialized data writes 4 bytes for each (`g:put4`),
+  and a wide string's characters are 4 bytes (`wchar_t` is an `int`).
+- **An address cannot initialize a 4-byte int** (`int x = (int)&y;` at file
+  scope, or such an element): an error, as gcc's. A pointer's or a function
+  pointer's slot is patched as a word, as always.
+- **The image says it:** an `-mlp64` object or image is format version 4
+  (c4r.lisp's `c4r:lp64`): v3's layout, its ints 4 bytes. load-c4r.c loads
+  it; c4rlink's and the loaders' refusal to mix models is L3's.
+- **Headers** are told by `__LP64__`, `_LP64` and `__c4_lp64__`, defined
+  by both drivers (c4lc.lisp, c4sc's body.h) under `-mlp64` at 64 bits.
+
+Measured: the 6,432 compiles of the 2026-12-26 full compare run (the
+64-bit disk, the 32-bit images, the CD), without the flag, are the same
+bytes before and after (helios ~/gate/lp64/cmp-l2a.txt).
+
+Tests: `c4lc_lp64.c` (sizes, offsets, a struct's bytes, strides, extending
+loads, neighbour-keeping stores, initialized data, an address-taken local,
+bit-fields, function-pointer tables, floats, a wide string), gcc -m64's
+golden at 64 bits by the Lisp and lc64, gcc -m32's at 32, in test-c4lc
+plain, `-O` and `-minline`.
+

@@ -4117,11 +4117,17 @@
 		(set! g:dlen (+ g:dlen 1))
 		(next g:dzero (- nb 1))))))
 
-;; write brace-list values as words or bytes, zero-filling to s elements
+;; write brace-list values as words or bytes, zero-filling to s elements;
+;; bytewise is true (a byte), 2 (two bytes), 4 (four: -mlp64's int,
+;; unsigned, int32_t) or false (a word)
 (define g:delems (lambda (vs s bytewise)
 	(if (= s 0) nil
 	(begin
 		(define v (if (empty? vs) 0 (head vs)))
+		(if (= bytewise 4)
+			(begin
+				(g:put4 g:dlen v)
+				(set! g:dlen (+ g:dlen 4)))
 		(if (= bytewise 2)
 			(begin
 				(string:byte! g:data g:dlen (bit:and v 255))
@@ -4131,7 +4137,7 @@
 			(begin
 				(string:byte! g:data g:dlen v)
 				(set! g:dlen (+ g:dlen 1)))
-			(g:dword v)))
+			(g:dword v))))
 		(next g:delems (if (empty? vs) vs (tail vs)) (- s 1) bytewise)))))
 
 ;; the qualifier mask of the global being allocated (a mailbox, so the
@@ -4243,7 +4249,7 @@
 					(g:die (+ "struct arrays cannot be initialized: " n)) nil)
 				(if (> (length (g:second init)) s)
 					(g:die (+ "too many initializers for " n)) nil)
-				(g:delems (g:second init) s bytewise))
+				(g:delems (g:second init) s (if (g:w4? elem) 4 bytewise)))
 		(if (if (= (head init) 'str) (= bytewise true) false)
 			(begin				;; C drops the NUL of a string that fills the array exactly (M13)
 				(if (< s (length (g:second init)))
@@ -4255,7 +4261,7 @@
 			(begin
 				(if (< s (length (g:second init)))
 					(g:die (+ "string does not fit the array " n)) nil)
-				(g:delems (g:strbytes (g:second init) 0 (list)) s false))
+				(g:delems (g:strbytes (g:second init) 0 (list)) s (if (g:w4? elem) 4 false)))
 		(g:die (+ "unsupported array initializer for " n)))))
 		(set! g:syms (g:cons (list n 'glo ty at bytes gattrs g:gq) g:syms)))))
 ;; what an L"..." may initialize an array of: wchar_t (int), or unsigned

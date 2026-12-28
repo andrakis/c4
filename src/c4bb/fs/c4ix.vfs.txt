@@ -219,10 +219,13 @@ DEV_ARCHIVES = c4ix-root.tgz c4ix-dev.tar
 		# screen; the C4PC hypervisor's control C4IX's own (hv)
 		share/
 			# configure's config.guess and config.sub, which know C4IX
-			# (src/c4ix/misc): c4configure puts them in a package
+			# (src/c4ix/misc): c4configure puts them in a package; and
+			# config.site, what configure's own probes get wrong
+			# (c4configure gives it as CONFIG_SITE)
 			misc/:
 				config.guess: c4ix-config.guess mode(755)
 				config.sub: c4ix-config.sub mode(755)
+				config.site: c4ix-config.site
 			splash/:
 				c4ix.c4p.gz: c4ix-splash.c4p.gz
 				c4ix-wide.c4p.gz: c4ix-splash-wide.c4p.gz

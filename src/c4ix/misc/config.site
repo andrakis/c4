@@ -1,0 +1,24 @@
+# /usr/share/misc/config.site -- what an autoconf configure should know of
+# C4IX that its own probes get wrong (src/c4ix/misc; c4configure gives it
+# as CONFIG_SITE; helios ~/gate/plans/plan-buildtools.md T1).
+#
+# At 32 bits libc.h names these calls __c4ix64_NAME (their off_t is 64
+# bits: plan-2gb A4), so that an object built against the old headers does
+# not link. AC_CHECK_FUNCS links a call of the plain name with no header,
+# finds no such symbol, and says the function is missing; gnulib then
+# builds its replacements for a system without them (GNU m4: fcntl.c's
+# dupfd). They are there, through the headers that declare them. At 64
+# bits the names are the plain ones, and the answers are the same.
+: ${ac_cv_func_lseek=yes}
+: ${ac_cv_func_pread=yes}
+: ${ac_cv_func_pwrite=yes}
+: ${ac_cv_func_truncate=yes}
+: ${ac_cv_func_ftruncate=yes}
+: ${ac_cv_func_lockf=yes}
+: ${ac_cv_func_stat=yes}
+: ${ac_cv_func_lstat=yes}
+: ${ac_cv_func_fstat=yes}
+: ${ac_cv_func_fstatat=yes}
+: ${ac_cv_func_ftello=yes}
+: ${ac_cv_func_fseeko=yes}
+: ${ac_cv_func_fcntl=yes}

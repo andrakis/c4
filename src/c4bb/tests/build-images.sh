@@ -787,6 +787,7 @@ cp src/c4ix/include/wkapp.h $DISK/c4ix-wkapp.h
 # configure's config.guess and config.sub (/usr/share/misc: c4configure)
 cp src/c4ix/misc/config.guess $DISK/c4ix-config.guess
 cp src/c4ix/misc/config.sub $DISK/c4ix-config.sub
+cp src/c4ix/misc/config.site $DISK/c4ix-config.site
 # /usr/bin/more: Busybox's less (c4ix.vfs.txt)
 cp src/c4ix/misc/more $DISK/c4ix-more
 for f in README.txt hello.c bounce.c mouselock.c appdemo.c; do cp src/c4ix/examples/$f $DISK/c4ix-examples-$f; done

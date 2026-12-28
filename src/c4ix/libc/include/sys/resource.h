@@ -21,6 +21,10 @@ struct rusage {
 enum { RUSAGE_SELF = 0, RUSAGE_CHILDREN = -1 };
 enum { PRIO_PROCESS = 0, PRIO_PGRP = 1, PRIO_USER = 2 };
 int getrlimit(int resource, struct rlimit *r);
+// getrusage: the times times() knows (none of a task's own yet: 0), the
+// rest 0. PostgreSQL's ShowUsage and SQLite's shell .timer call it
+// (study-mariadb.md, gap L1)
+int getrusage(int who, struct rusage *u);
 int setrlimit(int resource, struct rlimit *r);
 
 #endif

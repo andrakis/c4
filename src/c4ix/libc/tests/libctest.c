@@ -26,6 +26,7 @@
 #include <sys/statvfs.h>
 #include <stdbool.h>
 #include <locale.h>
+#include <sys/resource.h>
 
 int by_value(int *a, int *b) { return *a - *b; }
 static int assert_with_ndebug(void);
@@ -437,6 +438,14 @@ int main(int argc, char **argv) {
             isalpha_l('a', lc) != 0, isalpha_l('1', lc) != 0, toupper_l('q', lc), strcoll_l("abc", "abd", lc) < 0,
             strxfrm_l(xb, "word", 8, lc), iswspace_l(' ', lc) != 0);
         freelocale(lc);
+        // getrusage (L1)
+        struct rusage ru;
+        int r1, r2, r3;
+        r1 = getrusage(RUSAGE_SELF, &ru);
+        r2 = getrusage(RUSAGE_CHILDREN, &ru);
+        r3 = getrusage(5, &ru);
+        printf("getrusage: self %d, children %d, times %d, 5 %d %s\n", r1, r2,
+            ru.ru_utime.tv_sec >= 0 && ru.ru_utime.tv_usec >= 0 && ru.ru_utime.tv_usec < 1000000, r3, errno == EINVAL ? "EINVAL" : "?");
     }
     printf("libctest: done\n");
     return 0;

@@ -1732,6 +1732,18 @@ int getrlimit(int resource, struct rlimit *r) {
     return 0;
 }
 int setrlimit(int resource, struct rlimit *r) { return 0; }
+int getrusage(int who, struct rusage *u) {
+    struct tms t;
+    long ut, st;
+    if (who != RUSAGE_SELF && who != RUSAGE_CHILDREN) { errno = EINVAL; return -1; }
+    memset(u, 0, sizeof(*u));
+    times(&t);
+    ut = who == RUSAGE_SELF ? t.tms_utime : t.tms_cutime;
+    st = who == RUSAGE_SELF ? t.tms_stime : t.tms_cstime;
+    u->ru_utime.tv_sec = ut / 100; u->ru_utime.tv_usec = ut % 100 * 10000;
+    u->ru_stime.tv_sec = st / 100; u->ru_stime.tv_usec = st % 100 * 10000;
+    return 0;
+}
 // the clock since boot, in CLK_TCK's hundredths; no task's own times
 clock_t times(struct tms *t) {
     struct timeval tv;

@@ -63,4 +63,5 @@ assert: with NDEBUG 0, without 1
 k1: libc named in data: 7 42 sqlite, as code's: 1 1 1
 locale_t: C 1, C.UTF-8 1, xx_YY 1 ENOENT, uselocale 1
 locale_t: isalpha_l 1 0, toupper_l Q, strcoll_l 1, strxfrm_l 4, iswspace_l 1
+getrusage: self 0, children 0, times 1, 5 -1 EINVAL
 libctest: done

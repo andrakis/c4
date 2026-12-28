@@ -32,6 +32,8 @@
 #include <sys/shm.h>
 
 int by_value(int *a, int *b) { return *a - *b; }
+static int handled;
+static void on_usr(int sig) { handled = handled + 1; }
 static int assert_with_ndebug(void);
 static int assert_without_ndebug(void);
 // K1: data words naming the shared libc's functions, which c4rlink keeps
@@ -435,6 +437,23 @@ int main(int argc, char **argv) {
         dt = shmdt(b) + shmdt(c) + shmdt(a);
         bad = shmdt(a) < 0 && errno == EINVAL;
         printf("sysv shm: detached %d, again %d, removed %d %d\n", dt, bad, shmctl(nid, IPC_RMID, 0), shmctl(pid1, IPC_RMID, 0));
+    }
+    {
+        // sigwait (L7): a blocked signal raised, then taken by sigwait, its
+        // handler not run
+        sigset_t ws, wold;
+        int got, r;
+        sigemptyset(&ws);
+        sigaddset(&ws, SIGUSR2);
+        sigprocmask(SIG_BLOCK, &ws, &wold);
+        handled = 0;
+        signal(SIGUSR2, on_usr);
+        raise(SIGUSR2);
+        got = 0;
+        r = sigwait(&ws, &got);
+        sigprocmask(SIG_SETMASK, &wold, 0);
+        printf("sigwait: %d %s, handler run %d\n", r, got == SIGUSR2 ? "SIGUSR2" : "?", handled);
+        signal(SIGUSR2, SIG_DFL);
     }
     // chroot, last: /tmp/jail the root -- a file in it by its new name,
     // /tmp beyond reach, ".." stopping at "/", and getcwd from there

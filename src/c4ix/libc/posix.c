@@ -307,6 +307,28 @@ int pause() {
     return -1;
 }
 int sigpending(sigset_t *set) { set->__bits[0] = sig_pend[0]; set->__bits[1] = sig_pend[1]; return 0; }
+// One of SET's signals, blocked as POSIX has the caller do: it waits in
+// sig_pend, and is taken from there, its handler not run (L7: psql's
+// \watch, libpq's SIGPIPE). The lowest waiting, taken by compare-and-swap,
+// as the trampoline may add another meanwhile; short sleeps until one is.
+int sigwait(sigset_t *set, int *sig) {
+    int w, b, old;
+    if (!set || !sig) return EINVAL;
+    for (;;) {
+        w = 0;
+        while (w < 2) {
+            old = sig_pend[w];
+            b = 0;
+            while (b < 32 && !((old & set->__bits[w]) & (1 << b))) ++b;
+            if (b < 32) {
+                if (__c4_cas((int) &sig_pend[w], old, old & ~(1 << b)) == old) { *sig = w * 32 + b + 1; return 0; }
+                continue;
+            }
+            ++w;
+        }
+        umsleep(10);
+    }
+}
 int sigsuspend(sigset_t *mask) {
     sigset_t old;
     int n;

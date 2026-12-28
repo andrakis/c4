@@ -164,6 +164,7 @@ static char *declarator_str (Type *t, char *inner)
 // ---- specifiers ----
 
 static void group (Decl *d, int members);
+static int in_funcdef;		// one () writes a definition's declarator (X6)
 
 static void spec (Spec *sp)
 {
@@ -252,11 +253,16 @@ static void spec (Spec *sp)
 static void one (Decl *d)
 {
 	char *s = declarator_str (d->type, d->name ? xstrndup (d->name->loc, d->name->len) : "");
+	int weak = d->spec && (d->spec->storage & ST_WEAK), fn = d->type && d->type->kind == TY_FUNC;
+	if (weak && !fn)
+		put (" __attribute__((weak))");	// X6: data's, before its name (c4lc takes it there)
 	if (*s) {
 		if (out.n && out.p[out.n - 1] != ' ')
 			put (" ");
 		put (s);
 	}
+	if (weak && fn && !in_funcdef)
+		put (" __attribute__((weak))");	// a function's, after its parameters
 	if (d->width) {
 		put (" : ");
 		const_expr (d->width, 3);
@@ -1166,8 +1172,19 @@ static void funcdef (Node *n)
 {
 	Decl *d = n->decl, *k;
 	mark (n->tok);
+	if (d->spec->storage & ST_WEAK) {
+		// X6: a weak definition says so in a prototype first: gcc takes
+		// no attribute after a definition's parameters, c4lc none before
+		// its type
+		spec (d->spec);
+		one (d);
+		put (";");
+		nl ();
+	}
 	spec (d->spec);
+	in_funcdef = 1;
 	one (d);
+	in_funcdef = 0;
 	for (k = d->kr; k; ) {
 		Decl *g = k;
 		put (" ");

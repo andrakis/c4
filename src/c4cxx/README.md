@@ -755,6 +755,27 @@ What it took, each with a program in `tests/` (`t_x3a`, `t_x3b`, `t_tmpl2`,
   where its size can be worked out ahead of the statement, and MySQL's own
   fallback is `my_malloc`.
 
+### X6: link-once code, `-flinkonce` (2026-12-29)
+
+What every unit that uses it makes, the same in each -- inline member and
+free functions, the instances of class and function templates (their
+members defined outside the class too), member templates' instances,
+implicit copy constructors and key-less vtables -- has been `static` in
+each unit: right, and one copy per unit. With `-flinkonce` it is weak
+(`__attribute__((weak))`), and c4rlink keeps one (docs/c4lc-design.md
+13.2: the first that is not weak, else the first; every unit's calls and
+vtable words moved to it), as ld does gcc's. A function's attribute is on a
+prototype written before its definition (gcc takes none after a
+definition's parameters, c4lc none before its type); data's before its
+name. A local class's code stays static (another unit's local class of the
+name is another class), and so do thunks, whose names are numbered in each
+unit, and deleting destructors.
+
+The flag is off by default: Blood's C is as before. `tests/l_once/` (three
+units sharing a header of each kind, `l_*/` runs with `-flinkonce`) prints
+as g++'s does; linked, 5,733 bytes against 9,231 static, 22 functions kept
+against 50, 35 weak copies given way. `mysql-units.sh -compile -c4ix` with `C4CXX_FLAGS=-flinkonce`: 135 of 135.
+
 ## Files
 
 | file | what |

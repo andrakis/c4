@@ -13,7 +13,7 @@
 #include "ast.h"
 
 char *opt_unit;
-int opt_short_enums, opt_ms_bitfields, opt_unsigned_char;
+int opt_short_enums, opt_ms_bitfields, opt_unsigned_char, opt_linkonce;
 
 static void usage (void)
 {
@@ -45,6 +45,8 @@ int main (int argc, char **argv)
 			opt_unsigned_char = 1;
 		else if (!strcmp (a, "-fargs-rtl"))
 			opt_args_rtl = 1;
+		else if (!strcmp (a, "-flinkonce"))
+			opt_linkonce = 1;
 		else if (!strcmp (a, "-o") && i + 1 < argc)
 			out = argv[++i];
 		else if (!strcmp (a, "-x") && i + 1 < argc) {

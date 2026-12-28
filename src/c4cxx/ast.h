@@ -53,7 +53,10 @@ struct Template {
 
 enum { ST_TYPEDEF = 1, ST_EXTERN = 2, ST_STATIC = 4, ST_AUTO = 8, ST_REGISTER = 16, ST_INLINE = 32,
 	// C++
-	ST_VIRTUAL = 64, ST_EXPLICIT = 128, ST_MUTABLE = 256 };
+	ST_VIRTUAL = 64, ST_EXPLICIT = 128, ST_MUTABLE = 256,
+	// X6 (-flinkonce): a definition every unit that uses it makes, the
+	// same in each: __attribute__((weak)), one kept by c4rlink (and ld)
+	ST_WEAK = 512 };
 enum { Q_CONST = 1, Q_VOLATILE = 2, Q_RESTRICT = 4 };
 enum { SP_WORDS, SP_STRUCT, SP_UNION, SP_ENUM,
 	SP_TYPEOF	// X2: gcc's __typeof (typeof_expr or typeof_type), glibc's headers

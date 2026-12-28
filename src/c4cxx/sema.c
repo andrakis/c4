@@ -107,6 +107,7 @@ struct Class {
 	Class *primary;
 	int empty;
 	struct Method *icopy;	// its implicit copy constructor, made in this unit
+	int local;		// X6: defined in a function (its code static in the unit)
 	struct Site *sites;	// X2: its other vtable pointers' places (secondary
 				// polymorphic bases), and their vtables
 	int poly;		// has a vtable (its _vp is its own, or in _b)
@@ -733,6 +734,7 @@ static void from_base (Node *n, Class *d, Class *b, Ty *to)
 // offset, the base's member's address (X2)
 static int is_null_const (Node *n);
 static void pmf_decl (Token *at);
+static int once_storage (struct Class *c);
 
 static void conv (Node *n, Ty *to)
 {
@@ -1502,7 +1504,8 @@ static Method *implicit_copy (Class *k, Token *at)
 	m->cname = make_ident (at, xformat ("%.*s__Cc", k->name->len, k->name->loc));
 	m->fty = fn_ty (pointer_to (k->rec), 2, pointer_to (k->rec), ref_to (qualified (k->rec, Q_CONST)), 0, 0);
 	k->icopy = m;
-	buf_fmt (&b, "static struct %.*s *%.*s (struct %.*s *this, const struct %.*s *o) { *this = *o;", k->name->len, k->name->loc,
+	buf_fmt (&b, "%sstruct %.*s *%.*s (struct %.*s *this, const struct %.*s *o) { *this = *o;",
+	         once_storage (k) == ST_WEAK ? "" : "static ", k->name->len, k->name->loc,
 	         m->cname->len, m->cname->loc, k->name->len, k->name->loc, k->name->len, k->name->loc);
 	for (i = 0; i < k->nbases; i++) {
 		Class *bc = k->bases[i];
@@ -1556,9 +1559,11 @@ static Method *implicit_copy (Class *k, Token *at)
 	buf_str (&b, " return this; }");
 	// its prototype before what needs it, its definition after (the class
 	// is complete there, though the copy is in one of its own functions)
-	append (&cur_top->pre, raw (at, xformat ("static struct %.*s *%.*s (struct %.*s *, const struct %.*s *);",
+	append (&cur_top->pre, raw (at, xformat ("%sstruct %.*s *%.*s (struct %.*s *, const struct %.*s *)%s;",
+	                                          once_storage (k) == ST_WEAK ? "" : "static ",
 	                                          k->name->len, k->name->loc, m->cname->len, m->cname->loc, k->name->len,
-	                                          k->name->loc, k->name->len, k->name->loc)));
+	                                          k->name->loc, k->name->len, k->name->loc,
+	                                          once_storage (k) == ST_WEAK ? " __attribute__((weak))" : "")));
 	append (&cur_top->post, raw (at, b.p));
 	return m;
 }
@@ -1705,6 +1710,16 @@ static int cxx_ident (Node *n)
 
 static Spec *class_spec (struct Class *c, Token *at);
 static void append (Node **list, Node *n);
+
+// X6: the storage of code every unit that uses it makes, the same in each
+// (an inline member function, a template's instance, an implicit copy, a
+// key-less vtable): static in each unit, or with -flinkonce weak, one kept
+// by c4rlink. A local class's stays static: another unit's local class of
+// that name is another class.
+static int once_storage (struct Class *c)
+{
+	return opt_linkonce && (!c || (c->name && !c->local)) ? ST_WEAK : ST_STATIC;
+}
 static Type *ptr_type (Type *base);
 
 // a hidden local of the function, of class K (or a pointer to one):
@@ -4144,7 +4159,12 @@ static char *vtbl_text (Class *c, const char *storage)
 {
 	Buf b = {0};
 	Slot *s;
-	buf_fmt (&b, "%sconst struct %.*s__vt %.*s__vtbl = {", storage, c->name->len, c->name->loc, c->name->len, c->name->loc);
+	if (!strcmp (storage, "weak"))
+		// X6: one in a program (c4lc takes the attribute before the name)
+		buf_fmt (&b, "const struct %.*s__vt __attribute__((weak)) %.*s__vtbl = {", c->name->len, c->name->loc,
+		         c->name->len, c->name->loc);
+	else
+		buf_fmt (&b, "%sconst struct %.*s__vt %.*s__vtbl = {", storage, c->name->len, c->name->loc, c->name->len, c->name->loc);
 	for (s = c->slots; s; s = s->next)
 		buf_fmt (&b, " (%s) %.*s,", slot_type (s, ""), s->m->pure ? 10 : s->m->cname->len,
 		         s->m->pure ? "__c4x_pure" : s->m->cname->loc);
@@ -4653,6 +4673,7 @@ static void cxx_record (Spec *sp, Ty *rec, int pack)
 	local = cur_top ? &cur_top->post : 0;
 	if (c->methods && !cur_top)
 		error_at (sp->tok, "a local class with member functions is not supported");
+	c->local = in_function;
 	if (c->methods && in_function) {
 		// X2b: a local class with member functions (sql_insert.cc's MY_HOOKS):
 		// its struct, prototypes and vtable before the function, at file
@@ -4680,7 +4701,7 @@ static void cxx_record (Spec *sp, Ty *rec, int pack)
 	// in the class's scope, as its members are (X3)
 	sc = c->scope;
 	for (me = c->methods; me; me = me->next)
-		method_proto (c, me, local, me->inline_body ? ST_STATIC : 0);
+		method_proto (c, me, local, me->inline_body ? once_storage (c) : 0);
 	sc = outer;
 	if (c->poly) {
 		// the vtable's type; the vtable here, static, when no function is
@@ -4716,7 +4737,7 @@ static void cxx_record (Spec *sp, Ty *rec, int pack)
 		}
 		append (local, raw (sp->tok, c->key ? xformat ("extern const struct %.*s__vt %.*s__vtbl;", c->name->len,
 		                                                        c->name->loc, c->name->len, c->name->loc) :
-		                                               vtbl_text (c, "static ")));
+		                                               vtbl_text (c, once_storage (c) == ST_WEAK ? "weak" : "static ")));
 		if (c->sites) {
 			char *t = site_vtbls (c, c->key ? "" : "static ", !c->key, cur_top);
 			append (local, raw (sp->tok, t));
@@ -4728,7 +4749,7 @@ static void cxx_record (Spec *sp, Ty *rec, int pack)
 			continue;
 		n = mk (ND_FUNCDEF, me->decl->tok);
 		sc = c->scope;	// its types as the class's (X3)
-		n->decl = lowered (c, me, me->decl, ST_STATIC);
+		n->decl = lowered (c, me, me->decl, once_storage (c));
 		n->body = me->decl->body;
 		function_body (n, c, me);
 		sc = outer;
@@ -5005,7 +5026,8 @@ static void cxx_function (Decl *d, Ty *t)
 	// C++'s inline is a definition in each unit that has it; C99's (not
 	// extern) is no definition at all: static
 	if ((d->spec->storage & ST_INLINE) && !(d->spec->storage & ST_EXTERN) && !d->cname_done)
-		d->spec->storage = (d->spec->storage & ~ST_INLINE) | ST_STATIC;
+		d->spec->storage = (d->spec->storage & ~ST_INLINE) |
+		                   ((d->spec->storage & ST_STATIC) || in_function ? ST_STATIC : once_storage (0));
 	for (y = sc->syms; y; y = y->next)
 		if (same_tok (y->name, d->name) && y->kind == S_FUNC) {
 			if (same_params (y->ty, t, 0, 0)) {
@@ -6349,6 +6371,9 @@ static void instantiate_member (TmplInfo *ti, Template *m, Inst *in, Node *outer
 	nested_names (ti->tm, in->cname);
 	n = parse_decl_from (instance_tokens (m, ti->tm->name, in->cname, ptoks, in->vals, np, 1, 0), 0, 0);
 	nest_n = 0;
+	// X6: made in every unit that has the instance: weak with -flinkonce
+	if (opt_linkonce && n->decl && n->decl->spec && n->kind == ND_FUNCDEF)
+		n->decl->spec->storage |= ST_WEAK;
 	sema_instance (n, outer);
 }
 
@@ -6478,7 +6503,8 @@ static Sym *instantiate_function (Sym *y, TArg *targs, Node *args, Token *at)
 	n = parse_decl_from (instance_tokens (tm, 0, in->cname, ptoks, vals, np, 0, tm->name), 0, 0);
 	// in each unit that uses it
 	if (n->decl && n->decl->spec)
-		n->decl->spec->storage = (n->decl->spec->storage & ~(ST_INLINE | ST_EXTERN)) | ST_STATIC;
+		n->decl->spec->storage = (n->decl->spec->storage & ~(ST_INLINE | ST_EXTERN | ST_STATIC)) |
+		                         once_storage (0);
 	sema_instance (n, outer);
 	f = find_in (file_scope, in->cname);
 	if (!f || f->kind != S_FUNC)
@@ -6538,14 +6564,14 @@ static Method *instantiate_method (Sym *y, TArg *targs, Node *args, Token *at)
 		error_at (at, "the member template '%.*s' is not a member function", tm->name->len, tm->name->loc);
 	me = new_method (c, n->decl, 0, 0, (n->decl->spec->storage & ST_STATIC) != 0);
 	sc = c->scope;
-	method_proto (c, me, &outer->pre, ST_STATIC);
+	method_proto (c, me, &outer->pre, once_storage (c));
 	sc = saved_sc;
 	in->m = me;
 	// the definition, if this unit has it
 	if (ti->tm != ti->decl) {
 		n = parse_decl_from (instance_tokens (ti->tm, 0, in->cname, ptoks, vals, np, 0, ti->tm->name), 0, 0);
 		if (n->decl && n->decl->spec)
-			n->decl->spec->storage = (n->decl->spec->storage & ~(ST_INLINE | ST_EXTERN)) | ST_STATIC;
+			n->decl->spec->storage = (n->decl->spec->storage & ~(ST_INLINE | ST_EXTERN | ST_STATIC)) | once_storage (c);
 		sema_instance (n, outer);
 	}
 	return me;

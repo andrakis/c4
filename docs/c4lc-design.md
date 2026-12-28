@@ -3059,10 +3059,16 @@ here changes (every rule below asks `p:lp?`, `g:lp?` or `t:lp?` first).
   standard output: c4sp has no standard error.
 - `sizeof L"..."` counts 4 bytes a character, `wchar_t` being an int.
 
-What is not done here: libc's `va_list` is still an `int *`, so a
-variadic's arguments are read by L4's LP64 stdarg.h; `c4lc_vwide.c` and
-`c4lc_lp64b.c` read their bundle's words as longs under `__c4_lp64__`. An
-enum constant past INT_MAX is still `int` (gcc makes it unsigned).
+What is not done here: libc's LP64 forms (`va_list` a `long *`, the
+printf and scanf widths, `size_t`, malloc's alignment) are plan-lp64
+L5's, in libc's LP64 copy, /lib/lp64/libc.c4s (src/c4ix/libc/README.md,
+"Two copies"); `c4lc_vwide.c` and `c4lc_lp64b.c` read their bundle's
+words as longs under `__c4_lp64__` themselves. An enum constant past
+INT_MAX is still `int` (gcc makes it unsigned). c4lc's builtins that give
+a pointer (`malloc`, `memcpy`, `memset`, `__c4_opcode`) are typed `int`,
+so under `-mlp64` a pointer from one is its low 32 bits sign-extended
+(warned of as a cast where it is cast): right for every address below
+2 GB, as all are before plan-bigva B3.
 
 Measured: the 6,432 compiles of the full compare run, without the flag,
 are the same bytes before and after (helios ~/gate/lp64/cmp-l2b.txt).

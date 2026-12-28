@@ -30,6 +30,80 @@ loader to resolve instead of copying the library in. On the host it is the
 same commands with `./c4sc-host32 compile ...` (or `./c4sp32 src/c4sp/lisp/c4lc.lisp ...`,
 the same compiler interpreted) and `-I src/c4ix/libc/include`.
 
+## Two copies: ILP64 and LP64 (plan-lp64 L5, 2026-12-29)
+
+On the 64-bit system a program is built in one of two data models
+(helios `~/gate/plans/plan-lp64.md`, docs/c4lc-design.md 14.41-14.42):
+ILP64, the default, where an `int` is the 8-byte word as everything else
+is, and LP64, c4lc `-mlp64` (C4IX's `cc -mlp64`), where an `int` is 4
+bytes, as gcc -m64's, and `long`, pointers and the kernel's words are 8.
+A program and its libraries are one model (c4rlink and the loader refuse
+a mix), so the 64-bit disk (src/c4pc/disk64.sh) has the libraries twice,
+from the same sources and headers:
+
+| | ILP64 | LP64 |
+|---|---|---|
+| shared, the loader maps them | `/lib/libc.c4s`, `libc4ix.c4s`, `libarc.c4s`, `libgui.c4s` | `/lib/lp64/libc.c4s`, `libc4ix.c4s`, `libarc.c4s` |
+| static, `cc -l NAME` | `/usr/lib/libc4ix.c4l`, `libarc.c4l` | `/usr/lib/lp64/libc4ix.c4l`, `libarc.c4l` |
+
+An LP64 program names `/lib/lp64/...` (c4rlink writes it), and `cc
+-mlp64` looks in the `lp64/` directories first. libgui has no LP64 copy
+(c4cc builds its sources too, and c4cc has no `long`: plan-lp64 section
+12). The 32-bit system has one copy, ILP32, which `-mlp64` does not
+change. Building an LP64 program by hand:
+
+```
+c4sc -c 65536 compile -O -mlp64 -fno-builtin -c -I /usr/include/libc prog.c prog.c4o
+c4rlink prog.c4o -l /lib/lp64/libc.c4s -o prog.c4r
+```
+
+The headers are the same files for both: c4lc defines `__c4_lp64__`
+(and `__LP64__`, `_LP64`) under `-mlp64`, and they give C's LP64 forms
+under it, the ILP64 and 32-bit ones unchanged (every 32-bit and ILP64
+object of the libraries is the same bytes as before L5, but for `-g`'s
+line rows):
+
+- `NULL` is `((void *)0)`, `offsetof` an `unsigned long`, `size_t`
+  `unsigned long` (`SIZE_MAX` `ULONG_MAX`), as `-D __C4IX_UNSIGNED_SIZE_T`
+  gives an ILP64 unit;
+- `va_list` is a `long *`: c4lc's list of a variadic's arguments is words
+  in either model, an `int`'s its low four bytes (pushed sign-extended,
+  an `unsigned`'s masked); nothing is two words, so `va_arg` needs no
+  `__c4ix_vawide`;
+- `jmp_buf` holds `long`s;
+- `wchar_t` is an `int`, 4 bytes, as on Linux; `int32_t` is `int`;
+- printf: `%d`, `%i`, `%u`, `%x`, `%o` and `%c` without a length take
+  the word's low 32 bits, signed or not, as C's `int`; `l`, `ll`, `z`,
+  `j`, `t`, `q` and `L` the whole word; `%n` stores an `int`, `%ln` a
+  `long`. libc4ix's `uprintf` (include/c4ix_fmt.h) the same for its
+  conversions;
+- scanf: `%d` and `%n` store an `int`'s 4 bytes, `%ld`, `%lld`, `%zd`,
+  `%jd` and `%td` 8, `%hd` 2, `%hhd` 1;
+- malloc's size word, and so a block's alignment, is a long: blocks are
+  on 8 bytes (`posix_memalign` asks a multiple of 8);
+- `pipe`, `pipe2`, `getgroups` and `setgroups` copy between the caller's
+  `int` array and the word array the kernel reads or writes.
+
+The records the kernel reads are words in both models (its syscalls take
+words, plan-lp64 4.6), so where a header mirrors one it says `long` (L4,
+above). The structs libc lays out itself keep their fields and take their
+LP64 sizes from their types: `struct timeval` and `struct timespec`
+(two longs), `struct sockaddr` and `sockaddr_in` (16 bytes),
+`struct flock`, `struct pollfd` and `struct iovec` are glibc x86-64's
+layouts; `struct tm` is its nine `int`s, glibc's first 36 bytes (no
+`tm_gmtoff` or `tm_zone`); `struct stat`, `struct dirent` and `struct
+msghdr` are libc's own order, which a program reads by name. A function
+pointer libc takes as a number (`qsort`'s and `bsearch`'s `int cmp`,
+`scandir`'s) is an `int` in both: under LP64 its low 32 bits, which hold
+every address while a program's memory is below 2 GB (plan-lp64 4.6; the
+same for c4lc's builtins `malloc`, `memcpy`, `memset` and `__c4_opcode`,
+typed `int`).
+
+test-c4ix-libc64 runs libctest, unixtest and nettest built LP64
+(`/bin/lp64-libctest`, `lp64-unixtest`, `lp64-nettest` on the 64-bit disk)
+beside the ILP64 ones. Inside C4IX, `BUILD.B4K` (b4ke) rebuilds the ILP64
+copy alone.
+
 ## Layout
 
 | file | what |
@@ -133,7 +207,8 @@ for `ftell`).
   `qsort` and `bsearch` take an `int`, `atexit` a `long` (a word, below).
 - `size_t` is `int`. A unit that needs it unsigned, as C has it, is compiled
   `-D __C4IX_UNSIGNED_SIZE_T=2`: `unsigned long`, the same width, so the
-  library's functions are the same to it (glib, PCRE2, mc).
+  library's functions are the same to it (glib, PCRE2, mc). Under `-mlp64`
+  it is always `unsigned long` (above, "Two copies").
 - `size_t` is `int`. `ssize_t`, `off_t`, `time_t`, `ptrdiff_t`, `blksize_t`,
   `blkcnt_t` and `suseconds_t` are `long`, as on Linux (`int` until
   2026-12-17): the same word, but at 64 bits an `int` against an `unsigned`
@@ -152,9 +227,8 @@ for `ftell`).
   a 32-bit value. At 32 bits `long` is `int` (one type), and at 64 bits
   (ILP64) the same word, differing only against an `unsigned`, so the
   change left every 32-bit object as it was; under `-mlp64` an `int` is 4
-  bytes and a `long` is still the word. Not yet (L5, the LP64 builds): the
-  varargs layer (`va_list`, `__c4cc_make_va`), printf's and scanf's
-  conversions, malloc's header, `offsetof`, `jmp_buf`, `size_t`, and the
-  calls that hand the kernel a caller's `int` array (`pipe`, `pipe2`,
-  `getgroups`, `setgroups`). libgui (`libjs/guest`) keeps `int`: c4cc32
-  builds its sources too, and c4cc has no `long`.
+  bytes and a `long` is still the word. The LP64 builds (L5: the varargs
+  layer, printf's and scanf's conversions, malloc's header, `offsetof`,
+  `jmp_buf`, `size_t`, and the calls that hand the kernel a caller's `int`
+  array) are "Two copies", above. libgui (`libjs/guest`) keeps `int`:
+  c4cc32 builds its sources too, and c4cc has no `long`.

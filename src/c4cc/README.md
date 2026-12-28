@@ -222,7 +222,9 @@ before. C4IX's `c99 -mlp64` (src/c4ix/user/cc.c) looks for `-lNAME` in
 `/usr/local/lib/lp64`, `/usr/lib/lp64` and `/lib/lp64` before
 `/usr/local/lib`, `/usr/lib` and `/lib` (after `-L`'s directories, as gcc
 puts its multilib directories), and links `/lib/lp64/libc.c4s`; `cc
--mlp64 -l NAME` takes `/usr/lib/lp64/libNAME.c4l`. A link's default model
+-mlp64 -l NAME` takes `/usr/lib/lp64/libNAME.c4l`. The 64-bit disk has
+those copies of libc, libc4ix and libarc (plan-lp64 L5,
+src/c4ix/libc/README.md, "Two copies"). A link's default model
 searches exactly as before.
 
 Objects come from `c4lc -c`, c4fc's `-c`, or plain c4cc (a prototype with

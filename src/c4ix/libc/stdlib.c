@@ -195,6 +195,7 @@ int __assert_fail(char *e, char *file, int line) {
 
 int abs(int v) { return v < 0 ? -v : v; }
 int labs(int v) { return v < 0 ? -v : v; }
+long long llabs(long long v) { return v < 0 ? -v : v; }
 
 static int digit_of(int c) {
     if (c >= '0' && c <= '9') return c - '0';

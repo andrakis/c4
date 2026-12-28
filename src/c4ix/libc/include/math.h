@@ -93,6 +93,16 @@ float atan2f(float y, float x);
 float asinf(float x);
 float acosf(float x);
 float hypotf(float x, float y);
+double rint(double x);             // to the nearest, a half to the even
+double nearbyint(double x);
+float rintf(float x);
+float nearbyintf(float x);
+int finite(double x);              // BSD's isfinite
+double asinh(double x);
+double acosh(double x);
+double atanh(double x);
+double erf(double x);
+double erfc(double x);
 
 int __c4ix_isnan(double x);
 int __c4ix_isinf(double x);

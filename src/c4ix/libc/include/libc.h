@@ -700,6 +700,7 @@ int   atexit(int fn);
 void  abort();
 int   abs(int v);
 int   labs(int v);
+long long llabs(long long v);
 int   atoi(char *s);
 int   atol(char *s);
 int   strtol(char *s, char **end, int base);

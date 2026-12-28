@@ -76,5 +76,26 @@ int main(int argc, char **argv) {
         out(14, a, 0, sin(a)); out(17, a, 0, atan(a)); out(24, a, 2, pow(a, 2)); out(24, a, -1, pow(a, -1));
         out(24, a, 0.5, pow(a, 0.5)); out(18, a, -1, atan2(a, -1)); out(8, a, 0.75, fmod(a, 0.75));
     }
+    // rint, nearbyint, the inverse hyperbolics, erf and erfc (L5): a loop
+    // of their own, after every other draw, so no earlier vector moves
+    for (i = 0; i < n; i++) {
+        a = any(); out(32, a, 0, rint(a)); out(33, a, 0, nearbyint(a));
+        a = (double)((long long)(rnd() % 4000) - 2000) / 2; out(32, a, 0, rint(a));
+        a = uni(-50, 50); out(32, a, 0, rint(a));
+        a = any(); out(34, a, 0, asinh(a)); a = uni(-10, 10); out(34, a, 0, asinh(a));
+        a = 1.0 + fabs(uni(0, 1e6)); out(35, a, 0, acosh(a)); a = uni(1, 3); out(35, a, 0, acosh(a));
+        a = uni(-1, 1); out(36, a, 0, atanh(a)); a = uni(-1e-3, 1e-3); out(36, a, 0, atanh(a));
+        a = uni(-6, 6); out(37, a, 0, erf(a)); out(38, a, 0, erfc(a));
+        a = uni(-1, 1); out(37, a, 0, erf(a)); out(38, a, 0, erfc(a));
+        a = uni(1, 27); out(38, a, 0, erfc(a));
+    }
+    {
+        static const double sq[] = { 0.0, -0.0, 0.5, -0.5, 1.5, -1.5, 2.5, -2.5, 1.0, -1.0, 1e-300,
+            4503599627370495.5, -4503599627370495.5, 1e300, INFINITY, -INFINITY, NAN };
+        for (i = 0; i < (int)(sizeof sq / sizeof sq[0]); i++) {
+            a = sq[i];
+            out(32, a, 0, rint(a)); out(34, a, 0, asinh(a)); out(37, a, 0, erf(a)); out(38, a, 0, erfc(a));
+        }
+    }
     return 0;
 }

@@ -1578,7 +1578,7 @@ enum {
 // so this is purely how many the export can describe at once.
 enum { CK_TASK_SLOTS = 128 };
 enum { CK_SIG_MAX = 64 };
-enum { CK_SIGHUP = 1, CK_SIGINT = 2, CK_SIGQUIT = 3, CK_SIGKILL = 9, CK_SIGUSR1 = 10, CK_SIGALRM = 14, CK_SIGTERM = 15, CK_SIGCHLD = 17, CK_SIGWINCH = 28 };
+enum { CK_SIGHUP = 1, CK_SIGINT = 2, CK_SIGQUIT = 3, CK_SIGKILL = 9, CK_SIGUSR1 = 10, CK_SIGPIPE = 13, CK_SIGALRM = 14, CK_SIGTERM = 15, CK_SIGCHLD = 17, CK_SIGWINCH = 28 };
 // The machine's TLEV word (libjs's ROM, at TLEV_ADDR): where a signal
 // handler returns under the MMU, which lets user mode run nothing else
 // of the kernel's

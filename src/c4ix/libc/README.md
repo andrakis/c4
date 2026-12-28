@@ -101,8 +101,9 @@ for `ftell`).
   file) fails and keeps what it had read ahead.
 - One locale, C's: a character is a byte, and `setlocale` refuses any other
   (UTF-8 comes later).
-  Signal handlers run (posix.c); SIGALRM without one is ignored, and
-  SIGPIPE is never sent.
+  Signal handlers run (posix.c); SIGALRM and SIGPIPE without one end the
+  task, as POSIX has them, and libc sends SIGPIPE for a write with no
+  reader (net.c, `__libc_wr_errno`; not for `send`'s `MSG_NOSIGNAL`).
 - `setjmp` and `longjmp` work (2026-12-20, for the MMU Busybox's ash),
   but `setjmp` only as a whole condition (`if (setjmp(b))`), not as
   `r = setjmp(b)`: `include/setjmp.h` says why. Locals are as they were

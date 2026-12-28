@@ -262,6 +262,9 @@ static int child(char *fdn) {
 }
 
 int main(int argc, char **argv) {
+    // the EPIPE answers here are a write's with SIGPIPE ignored (since
+    // c4pc-sigdfl its default ends the task, as Linux's; pipetest's sigdfl)
+    signal(SIGPIPE, SIG_IGN);
     // the program's own file, to exec: /proc/self/exe, on Linux and on
     // C4IX, whose shell finds c4ix-sptest.c4r for "sptest"
     memset(self, 0, sizeof(self));

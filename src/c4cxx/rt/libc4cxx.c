@@ -66,6 +66,17 @@ void __c4x_delete_v (void *p, int slot)
 	}
 }
 
+// delete p of a class with its own operator delete and a virtual destructor
+// (X2): its deleting destructor, SLOT, which destroys it and gives its
+// storage back by the dynamic class's operator delete
+void __c4x_delete_dd (void *p, int slot)
+{
+	if (p) {
+		void (**vt) (void *) = *(void (***) (void *))p;
+		vt[slot] (p);
+	}
+}
+
 // delete[] p of a class with a destructor: the elements last first
 void __c4x_delete_vec (void *p, unsigned int size, void (*dtor) (void *))
 {

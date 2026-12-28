@@ -48,13 +48,16 @@ struct Template {
 	Token *name;		// the class's or function's name
 	Token *qual;		// X in X<T>::f or X::f, or 0
 	Token *tok;		// `template`
+	char *key;		// X2, sema: an explicit specialization's arguments, mangled
 };
 
 enum { ST_TYPEDEF = 1, ST_EXTERN = 2, ST_STATIC = 4, ST_AUTO = 8, ST_REGISTER = 16, ST_INLINE = 32,
 	// C++
 	ST_VIRTUAL = 64, ST_EXPLICIT = 128, ST_MUTABLE = 256 };
 enum { Q_CONST = 1, Q_VOLATILE = 2, Q_RESTRICT = 4 };
-enum { SP_WORDS, SP_STRUCT, SP_UNION, SP_ENUM };
+enum { SP_WORDS, SP_STRUCT, SP_UNION, SP_ENUM,
+	SP_TYPEOF	// X2: gcc's __typeof (typeof_expr or typeof_type), glibc's headers
+};
 
 struct Enumer { Enumer *next; Token *name; Node *value; long long val; };
 
@@ -81,6 +84,8 @@ struct Spec {
 				// with this keyword ("struct") before it
 	TArg *targs;		// X1: words[0] is a class template, X<targs>
 	int has_targs;
+	Node *typeof_expr;	// SP_TYPEOF: __typeof (e)
+	Decl *typeof_type;	// or __typeof (T)
 };
 
 enum { TY_BASE, TY_PTR, TY_ARRAY, TY_FUNC, TY_REF,
@@ -131,6 +136,9 @@ struct Decl {
 	int no_body;		// sema: a method's inline body moved out of the class
 	Template *tmpl;		// X1: a member template, or a template's declaration
 	int is_using;		// X1: `using X::name;` in a class (name, qual)
+	int omit;		// X2: not written (a C function declared again otherwise)
+	struct Ty *real_ty;	// X2: its type, when its syntax was made C's (a
+				// pointer to a member's, written as int)
 };
 
 struct Desig { Desig *next; Token *field; Node *index; };
@@ -165,7 +173,11 @@ enum {
 	ND_TEMPLATE,
 	// X1, for glibc's and gcc's headers (the gcc oracle): ({ ... }) (body),
 	// an asm statement kept as its text (tok), __alignof__ (decl or lhs)
-	ND_STMTEXPR, ND_ASM, ND_ALIGNOF
+	ND_STMTEXPR, ND_ASM, ND_ALIGNOF,
+	// X2: a call through a pointer to a member function, (p->*pm) (args):
+	// lhs the object's pointer, rhs the pointer to member (both simple),
+	// args, tok's text the function pointer's type in C
+	ND_PMFCALL
 };
 
 struct Node {
@@ -209,6 +221,11 @@ struct Node {
 
 // parse.c
 Node *parse (Token *t);		// the unit: ND_DECL, ND_FUNCDEF, ND_PRAGMA in a list
+// X2: templates parsed again for their instantiations
+void parse_declare_type (Token *name);
+Node *parse_decl_from (Token *toks, Token **types, int ntypes);
+TArg *parse_targs_at (Token *lt, Token **after);
+TArg *parse_targ_from (Token *toks, int is_type);
 Token *make_ident (Token *like, const char *name);	// a made identifier where LIKE is
 extern char *opt_unit;		// the unit's file name (its initializer's name)
 // sema.c

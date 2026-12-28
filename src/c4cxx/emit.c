@@ -58,6 +58,7 @@ static Buf begin (void)
 }
 
 static void expr (Node *n, int minprec);
+static char *type_name_str (Decl *d);
 static void const_expr (Node *n, int minprec);
 static void initz (Init *in);
 static void spec (Spec *sp);
@@ -178,7 +179,14 @@ static void spec (Spec *sp)
 	if (sp->qual & Q_CONST) W ("const");
 	if (sp->qual & Q_VOLATILE) W ("volatile");
 	if (sp->qual & Q_RESTRICT) W ("restrict");
-	if (sp->kind == SP_WORDS) {
+	if (sp->kind == SP_TYPEOF) {
+		W ("__typeof__ (");
+		if (sp->typeof_type)
+			put (type_name_str (sp->typeof_type));
+		else
+			expr (sp->typeof_expr, 1);
+		put (")");
+	} else if (sp->kind == SP_WORDS) {
 		if (sp->kw)
 			W (sp->kw);	// C++: a class named by its tag
 		for (i = 0; i < sp->nwords; i++) {
@@ -270,11 +278,27 @@ static void group (Decl *d, int members)
 	for (; d && d->spec == sp && (first || !d->first_of_spec); d = d->next) {
 		if (!d->name && !d->width && d->type == 0)
 			break;
+		if (d->omit)
+			continue;
 		if (!first)
 			put (",");
 		one (d);
 		first = 0;
 	}
+}
+
+// is every declarator of the group from D left out? (X2: C functions
+// declared again with other parameters)
+static int group_omitted (Decl *d)
+{
+	Spec *sp = d->spec;
+	int first = 1;
+	if (sp->has_body)
+		return 0;
+	for (; d && d->spec == sp && (first || !d->first_of_spec); d = d->next, first = 0)
+		if (!d->omit)
+			return 0;
+	return 1;
 }
 
 // ---- initializers ----
@@ -331,7 +355,7 @@ static int prec (Node *n)
 	case ND_COND: return 3;
 	case ND_BINARY: return binprec (n->op);
 	case ND_CAST: case ND_TCAST: case ND_PREFIX: case ND_SIZEOF_TYPE: case ND_SIZEOF_EXPR: return 14;
-	case ND_POSTFIX: case ND_CALL: case ND_INDEX: case ND_MEMBER: case ND_COMPLIT: case ND_TMPREF: return 15;
+	case ND_POSTFIX: case ND_CALL: case ND_INDEX: case ND_MEMBER: case ND_COMPLIT: case ND_TMPREF: case ND_PMFCALL: return 15;
 	default: return 16;
 	}
 }
@@ -588,6 +612,11 @@ static void expr (Node *n, int minprec)
 		put (")");
 		break;
 	case ND_OFFSETOF:
+		if (n->is_const) {
+			// its value, which c4lc can take (it has no __builtin_offsetof)
+			buf_fmt (&out, "%lldu", n->val);
+			break;
+		}
 		put ("__builtin_offsetof (");
 		put (type_name_str (n->decl));
 		put (", ");
@@ -638,6 +667,32 @@ static void expr (Node *n, int minprec)
 		puttok (n->op);
 		put (" ");
 		puttok (n->name);
+		break;
+	case ND_PMFCALL:
+		// ((F) ((((int) pm.f) & 1) ? ((void **) *(void ***) ((char *) p + pm.adj))
+		// [(((int) pm.f) - 1) / 4] : pm.f)) ((char *) p + pm.adj, args) (X2)
+		put ("((");
+		puttok (n->tok);
+		put (") ((((int) (");
+		expr (n->rhs, 1);
+		put (").f) & 1) ? ((void **) *(void ***) ((char *) (");
+		expr (n->lhs, 1);
+		put (") + (");
+		expr (n->rhs, 1);
+		put (").adj))[(((int) (");
+		expr (n->rhs, 1);
+		put (").f) - 1) / 4] : (");
+		expr (n->rhs, 1);
+		put (").f)) ((void *) ((char *) (");
+		expr (n->lhs, 1);
+		put (") + (");
+		expr (n->rhs, 1);
+		put (").adj)");
+		for (a = n->args; a; a = a->next) {
+			put (", ");
+			expr (a, 2);
+		}
+		put (")");
 		break;
 	case ND_STMTEXPR:
 		put ("(");
@@ -778,6 +833,12 @@ static void decl_stmt (Decl *d)
 {
 	Decl *g = d, *k;
 	while (g) {
+		if (group_omitted (g)) {
+			g = g->next;
+			while (g && !g->first_of_spec)
+				g = g->next;
+			continue;
+		}
 		group (g, 0);
 		put (";");
 		// C++: constructor calls, in order, after the declaration

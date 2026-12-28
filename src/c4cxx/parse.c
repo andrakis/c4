@@ -302,10 +302,15 @@ static int is_nested_type (Token *t)
 	return nested_type_name (t) != 0;
 }
 
+static int is_typeof (Token *t)
+{
+	return (equal (t, "__typeof") || equal (t, "__typeof__") || equal (t, "typeof")) && equal (t->next, "(");
+}
+
 // can a type name start here (a cast, sizeof, a parameter)?
 static int is_typename_start (Token *t)
 {
-	return is_type_word (t) || in_list (t, qual_words) || equal (t, "struct") ||
+	return is_type_word (t) || in_list (t, qual_words) || equal (t, "struct") || is_typeof (t) ||
 	       equal (t, "union") || equal (t, "enum") || is_type_ident (t) || is_nested_type (t) || is_attribute (t) ||
 	       equal (t, "__extension__") || (opt_cplusplus && equal (t, "class"));
 }
@@ -538,6 +543,21 @@ static Spec *parse_spec (int allow_storage)
 		if (sp->kind == SP_WORDS && sp->nwords == 0 &&
 		    (equal (T, "struct") || equal (T, "union") || (opt_cplusplus && equal (T, "class")))) {
 			struct_spec (sp);
+			continue;
+		}
+		if (sp->kind == SP_WORDS && sp->nwords == 0 && is_typeof (T)) {
+			// __typeof (e) or __typeof (T): gcc's, as glibc's headers use it
+			int save = no_gt;
+			advance ();
+			expect ("(");
+			no_gt = 0;
+			if (is_typename_start (T))
+				sp->typeof_type = type_name ();
+			else
+				sp->typeof_expr = expr ();
+			no_gt = save;
+			expect (")");
+			sp->kind = SP_TYPEOF;
 			continue;
 		}
 		if (sp->kind == SP_WORDS && sp->nwords == 0 && equal (T, "enum")) {
@@ -2237,4 +2257,98 @@ Node *parse (Token *t)
 		cur->anon_ns = ns_sp > 0;
 	}
 	return head.next;
+}
+
+// ---- C++: templates parsed again, for sema's instantiations (X2) ----
+
+static Scope *root_scope (void)
+{
+	Scope *s = scope;
+	while (s->up)
+		s = s->up;
+	return s;
+}
+
+// NAME, a type's name at file scope (an instantiation's parameter: a typedef
+// sema writes in the C)
+void parse_declare_type (Token *name)
+{
+	Scope *saved = scope;
+	scope = root_scope ();
+	declare (name, 1);
+	scope = saved;
+}
+
+// one declaration from TOKS (ending in TK_EOF), at file scope; with NTYPES
+// names in TYPES known as types (a function template's pattern, parsed with
+// its parameters as they are)
+Node *parse_decl_from (Token *toks, Token **types, int ntypes)
+{
+	Token *saveT = T, *save_ctor = ctor_name_at;
+	Scope *saved = scope;
+	int save_link = link_sp, save_gt = no_gt, save_args = ctor_args_ok, i;
+	Node *n;
+	scope = root_scope ();
+	if (ntypes) {
+		push_scope ();
+		for (i = 0; i < ntypes; i++)
+			declare (types[i], 1);
+	}
+	link_sp = 0;
+	no_gt = 0;
+	ctor_name_at = 0;
+	ctor_args_ok = 0;
+	T = toks;
+	if (is ("template")) {
+		n = new_node (ND_TEMPLATE, T);
+		n->tmpl = template_decl ();
+	} else
+		n = declaration (1);
+	if (T->kind != TK_EOF)
+		error_at (T, "a template's declaration, parsed again, goes on past its end");
+	T = saveT;
+	scope = saved;
+	link_sp = save_link;
+	no_gt = save_gt;
+	ctor_name_at = save_ctor;
+	ctor_args_ok = save_args;
+	return n;
+}
+
+// <args> at LT, in the unit's tokens; *AFTER the token after the '>'
+TArg *parse_targs_at (Token *lt, Token **after)
+{
+	Token *saveT = T;
+	int save_gt = no_gt;
+	TArg *a;
+	T = lt;
+	no_gt = 0;
+	a = template_args ();
+	*after = T;
+	T = saveT;
+	no_gt = save_gt;
+	return a;
+}
+
+// a template argument from TOKS (a default's, ending in TK_EOF): a type, or
+// a constant expression
+TArg *parse_targ_from (Token *toks, int is_type)
+{
+	Token *saveT = T;
+	Scope *saved = scope;
+	int save_gt = no_gt;
+	TArg *a = xalloc (sizeof *a);
+	T = toks;
+	scope = root_scope ();
+	no_gt = 0;
+	if (is_type)
+		a->type = type_name ();
+	else
+		a->expr = conditional ();
+	if (T->kind != TK_EOF)
+		error_at (T, "a template parameter's default goes on past its end");
+	T = saveT;
+	scope = saved;
+	no_gt = save_gt;
+	return a;
 }

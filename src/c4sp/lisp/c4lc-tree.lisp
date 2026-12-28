@@ -115,7 +115,7 @@
 			(begin
 				(set! t:nfold (+ t:nfold 1))
 				;; word size follows the host, like c4lc-gen's g:WORD
-				(t:mknum (t:tysize (t:second e)) p:SIZE)))
+				(t:mknum (t:tysize (t:second e)) (p:szty))))
 		(if (= h 'call)
 			(t:cons 'call (t:cons (t:second e) (t:fexprs (tail (tail e)) (list))))
 		(if (= h 'comma) (t:cons 'comma (t:fexprs (tail e) (list)))
@@ -603,6 +603,11 @@
 ;; that converts (the narrow integers and uint) the conversion is written
 ;; out as a cast. char keeps c4's own behaviour.
 (define t:convty? (lambda (ty)
+	(if (if (= ty 1) (t:lp?) false) true (t:convty?/0 ty))))
+;; -mlp64's int is C's 32-bit int (c4lc-design 14.42): a wider argument is
+;; cut, as an int32's is
+(define t:lp? (lambda () (if tree:lp64 (= (sys:wordsize) 8) false)))
+(define t:convty?/0 (lambda (ty)
 	(if (= ty 512) true (if (= ty 576) true (if (= ty 640) true
 	(if (= ty 704) true (if (= ty 768) true (if (= ty 1025152) true
 	;; int32 at 64 bits (c4lc-parse's p:I32): a wider argument is cut

@@ -108,6 +108,13 @@
 (define g:lp? (lambda () (if gen:lp64 g:W64 false)))
 (define g:w4? (lambda (ty)
 	(if (g:lp?) (if (= ty g:INT) true (if (= ty g:UINT) true (if (= ty g:I32) true (= ty g:FLOAT)))) false)))
+;; -mlp64's int (c4lc-design 14.42) is C's 32-bit int: int32_t's machinery
+;; (g:I32, below), a result that can leave 32 bits cut back with SXW, and
+;; __c4_int32 is int there. g:i32? is either kind, g:i32t the type an int32
+;; operation gives; a sizeof is unsigned long (g:szty, plan-lp64 Q6)
+(define g:i32? (lambda (t) (if (= t g:I32) true (if (= t g:INT) (g:lp?) false))))
+(define g:i32t (lambda () (if (g:lp?) g:INT g:I32)))
+(define g:szty (lambda () (if (g:lp?) g:ULONG g:SIZE)))
 ;; four bytes of v at byte off of the data, low first
 (define g:put4 (lambda (off v)
 	(begin
@@ -645,9 +652,10 @@
 	(begin (g:emit '(PSH)) (g:emit (list 'IMM m)) (g:emit '(AND)))))
 ;; sign-extend the low n bits of a
 (define g:sext! (lambda (n)
+	(if (if (= n 32) (g:lp?) false) (g:emit '(SXW))
 	(begin
 		(g:emit '(PSH)) (g:emit (list 'IMM (- g:BITS n))) (g:emit '(SHL))
-		(g:emit '(PSH)) (g:emit (list 'IMM (- g:BITS n))) (g:emit '(SHR)))))
+		(g:emit '(PSH)) (g:emit (list 'IMM (- g:BITS n))) (g:emit '(SHR))))))
 ;; flip the sign bit, which turns unsigned order into signed order
 (define g:xmin! (lambda ()
 	(begin (g:emit '(PSH)) (g:emit (list 'IMM g:MIN)) (g:emit '(XOR)))))
@@ -683,8 +691,8 @@
 				(if (if (= f g:UCHAR) true (if (= f g:USHORT) true (= f g:UINT))) nil
 					(g:mask! g:M32))
 			nil)
-		(if (= t g:I32)
-			(if (if (= f g:I32) true (g:narrow? f)) nil (g:sext! 32))
+		(if (g:i32? t)
+			(if (if (g:i32? f) true (g:narrow? f)) nil (g:sext! 32))
 		;; an unsigned int made an int, on a 64-bit target: what a C with a
 		;; 32-bit int gives, the value's bit 31 its sign -- (int)4294967295u is
 		;; -1, and -u and the difference of two unsigneds can be below 0 once
@@ -711,7 +719,7 @@
 	(begin (g:emit '(PSH)) (g:llcall "__c4ll_nz" 1))))
 (define g:sconv!/2 (lambda (f t)
 	(if (= t g:CHAR) nil
-	(if (= t g:INT) (if (g:u2i? f) (g:sext! 32) nil)
+	(if (if (= t g:INT) (not (g:lp?)) false) (if (g:u2i? f) (g:sext! 32) nil)
 	(if (= t g:ULONG) nil
 	(g:convert! f t))))))
 
@@ -812,7 +820,7 @@
 	(begin
 		(define h (head x))
 		(if (= h 'str) (+ (length (g:second x)) 1)
-		(if (= h 'wstr) (* (+ (length (g:second x)) 1) g:WORD)
+		(if (= h 'wstr) (* (+ (length (g:second x)) 1) (g:wchsize))
 		;; an element or what a pointer points at, before a row decays
 		(if (if (= h 'index) true (= h 'deref)) (g:tysize (g:lvtype x))
 		(if (= h 'member) (g:membsize (g:typeof (g:second x)) (g:third x))
@@ -2012,6 +2020,9 @@
 		(define h (head it))
 		(if (if (= h 'num) (= (g:nz (index it 2)) ty) false) it
 		(if (if (= h 'llnum) (= (index it 3) ty) false) it
+		;; -mlp64's unsigned long past 2^63 (c4lc-parse's p:lpuns?)
+		(if (if (= h 'num) (if (g:lp?) (if (= (index it 2) g:ULONG) (< (g:second it) 0) false) false) false)
+			(g:fpwide (w64:iword (g:second it) 1) ty)
 		(if (if (= h 'num) (not (g:fp? (g:nz (index it 2)))) false)
 			;; (the one int with no positive: g:fpint negates)
 			(if (if (< (g:second it) 0) (= (g:second it) (- 0 (g:second it))) false)
@@ -2024,7 +2035,7 @@
 		;; a float constant initializing a double, or a double a float
 		(if (if (= h 'num) (g:fp? (g:nz (index it 2))) (= h 'llnum))
 			(p:fvalinit (p:litrat it) ty)
-		(g:die "a float or double object needs a constant initializer")))))))))
+		(g:die "a float or double object needs a constant initializer"))))))))))
 ;; a 64-bit integer (w64:) as a literal of float type ty, rounded once
 (define g:fpwide (lambda (v ty)
 	(begin
@@ -2133,7 +2144,7 @@
 		(if (if (= h 'bitnot) true (= h 'neg)) (g:unres (g:typeof (g:second e)))
 		(if (g:incdec? h) (g:lvtype (g:second e))
 		(if (= h 'cast) (g:second e)
-		(if (if (= h 'sizeof) true (if (= h 'sizeofa) true (= h 'sizeofe))) g:SIZE
+		(if (if (= h 'sizeof) true (if (= h 'sizeofa) true (= h 'sizeofe))) (g:szty)
 		(if (if (= h 'index) true (if (= h 'member) true (= h 'arrow))) (g:decay (g:lvtype e))
 		(if (= h 'cond) (g:condtype e)
 		(if (if (= h 'land) true (= h 'lor)) g:INT
@@ -2173,10 +2184,10 @@
 				;; a pointer difference is a long (C's ptrdiff_t)
 				(if (if (> (g:elemsize lt) 1) (= lt rt) false) g:WLONG lt))
 			(if (g:longbin? lt rt) (g:uac lt rt)
-			(if (g:unsbin? lt rt) (g:uac lt rt) (if (g:i32bin? h lt rt e) g:I32 (g:sumty lt)))))
+			(if (g:unsbin? lt rt) (g:uac lt rt) (if (g:i32bin? h lt rt e) (g:i32t) (g:sumty lt)))))
 		(if (if (= h 'shl) true (= h 'shr))
 			(if (g:arith? lt) (g:unres lt) g:INT)
-		(if (g:i32bin? h lt rt e) g:I32
+		(if (g:i32bin? h lt rt e) (g:i32t)
 		(if (if (g:longbin? lt rt) (not (g:cmpnode? h)) false) (g:uac lt rt)
 		(if (if (g:unsbin? lt rt)
 				(not (if (= h 'eq) true (if (= h 'ne) true (if (= h 'lt) true
@@ -2199,7 +2210,7 @@
 	false)))
 (define g:i32bin? (lambda (h lt rt e)
 	(if (g:arith? lt) (if (g:arith? rt)
-		(if (if (= (g:uac lt rt) g:I32) true
+		(if (if (g:i32? (g:uac lt rt)) true
 			(if (= lt g:I32) (if (= rt g:INT) (g:lit32? (g:third e)) false)
 			(if (= rt g:I32) (if (= lt g:INT) (g:lit32? (g:second e)) false) false)))
 			(not (if (= h 'eq) true (if (= h 'ne) true (if (= h 'lt) true
@@ -2210,9 +2221,24 @@
 		(define tt (g:typeof (g:third e)))
 		(define et (g:typeof (index e 3)))
 		(if (g:fpbin? tt et) (if (g:fp? tt) (if (g:fp? et) (g:fpuac tt et) tt) et)
+		(if (g:lp?) (g:lpcond tt et)
 		(if (g:llop? false tt et) (g:uac tt et)
 		(if (g:longbin? tt et) (g:uac tt et)
-		(if (g:unsbin? tt et) (g:uac tt et) et)))))))
+		(if (g:unsbin? tt et) (g:uac tt et) et))))))))
+;; -mlp64's ?: has C's type (6.5.15), not the else-arm's: two arithmetic arms
+;; meet in the usual arithmetic conversions, a function pointer against an
+;; integer (its null constant) is the function pointer, and so is a pointer
+;; against an integer; anything else is the else-arm's, as c4 has it
+(define g:lpcond (lambda (tt et)
+	(if (g:lpconv? tt et) (g:uac tt et)
+	(if (if (g:fnty? tt) (if (g:fnty? et) false (g:arith? et)) false) tt
+	(if (if (g:isptr tt) (g:arith? et) false) tt
+	et)))))
+;; ... the arms to convert: both arithmetic, neither a function pointer
+(define g:lpconv? (lambda (tt et)
+	(if (if (g:arith? tt) (g:arith? et) false)
+		(if (g:fnty? tt) false (not (g:fnty? et)))
+	false)))
 
 ;; ---- and what it is qualified with ----
 ;;
@@ -2254,6 +2280,34 @@
 		(if (= h 'cond) (bit:or (g:qualof (g:third e)) (g:qualof (index e 3)))
 		(if (= h 'comma) (g:qualof (g:last (tail e)))
 		0)))))))))))))
+
+;; -mlp64 (c4lc-design 14.42): gcc's warnings for a cast between a pointer
+;; and an integer of another size (-Wpointer-to-int-cast,
+;; -Wint-to-pointer-cast), a pointer being 8 bytes and an int 4. As gcc,
+;; not for a _Bool, nor for an integer constant made a pointer; a function's
+;; name (whose type c4 gives as its return type's) is a pointer
+(define g:lpwarn (lambda (what)
+	(print (+ "warning: " what " (in function " g:curfn (g:fnwhere g:curfn) ")"))))
+(define g:ptrish? (lambda (t) (if (g:isptr t) true (g:fnty? t))))
+(define g:fndesig? (lambda (x)
+	(if (= (head x) 'var)
+		(begin
+			(define s (g:find (g:second x)))
+			(if s (if (= (g:second s) 'fun) true (= (g:second s) 'ext)) false))
+	false)))
+(define g:constexpr? (lambda (x)
+	(if (= (head x) 'num) true
+	(if (if (= (head x) 'neg) true (= (head x) 'cast)) (g:constexpr? (if (= (head x) 'neg) (g:second x) (g:third x)))
+	false))))
+(define g:castwarn (lambda (f t x)
+	(if (if (if (g:ptrish? f) true (g:fndesig? x))
+			(if (g:arith? t) (if (g:fnty? t) false (if (= t g:BOOL) false (< (g:tysize t) g:WORD))) false) false)
+		(g:lpwarn "cast from pointer to integer of different size")
+	(if (if (g:ptrish? t)
+			(if (g:arith? f) (if (g:fnty? f) false (if (g:fndesig? x) false
+				(if (g:constexpr? x) false (< (g:tysize f) g:WORD)))) false) false)
+		(g:lpwarn "cast to pointer from integer of different size")
+	nil))))
 
 ;; the diagnostics, worded identically in c4fc (src/c4fc/gen.f)
 (define g:wcheck (lambda (lv what)
@@ -2297,7 +2351,7 @@
 		(if stl (g:stl! (g:second e)) (g:store! t))
 		(if (if post false (if used (= t g:UCHAR) false)) (g:mask! 255) nil)
 		(if (if post false (if used (if (= t g:UINT) g:W64 false) false)) (g:mask! g:M32) nil)
-		(if (if post false (if used (= t g:I32) false)) (g:sext! 32) nil)
+		(if (if post false (if used (g:i32? t) false)) (g:sext! 32) nil)
 		(set! g:ty t))))
 
 ;; x++ / x-- (post): as pre, then undo the adjustment in the result
@@ -2380,14 +2434,14 @@
 				(g:unsbin? t rt0))
 			(g:ubinary e opname t rt0)
 		(if (if (if (= opname 'SHL) true (= opname 'SHR))
-				(if (g:arith? t) (= (g:promote t) g:I32) false)
+				(if (g:arith? t) (g:i32? (g:promote t)) false)
 				(g:i32bin? (g:opnode opname) t rt0 e))
 			(begin
 				(g:binary/2 e opname t)
 				(if (if (= opname 'ADD) true (if (= opname 'SUB) true (if (= opname 'MUL) true
 						(if (= opname 'SHL) true (= opname 'DIV)))))
 					(g:sext! 32) nil)
-				(set! g:ty g:I32))
+				(set! g:ty (g:i32t)))
 		(begin
 			(g:binary/2 e opname t)
 			;; a long or a size among them: the word's code, its type
@@ -3282,7 +3336,7 @@
 				(g:emit '(MUL))
 				(set! g:ty (g:unres g:ty))
 				(if (if (= g:ty g:UINT) g:W64 false) (g:mask! g:M32) nil)
-				(if (= g:ty g:I32) (g:sext! 32) nil))
+				(if (g:i32? g:ty) (g:sext! 32) nil))
 		(if (= h 'preinc) (g:preincdec e 'ADD)
 		(if (= h 'predec) (g:preincdec e 'SUB)
 		(if (= h 'postinc) (g:postincdec e 'ADD 'SUB)
@@ -3298,12 +3352,13 @@
 					(g:expr (list 'ne (g:third e) (list 'llnum 0 0 (g:typeof (g:third e)))))
 				(begin
 					(g:expr (g:third e))
+					(if (g:lp?) (g:castwarn g:ty (g:second e) (g:third e)) nil)
 					(g:convert! g:ty (g:second e))))
 				(set! g:ty (g:second e)))
 		(if (g:sizeofnode? h)
 			(begin
 				(g:emit (list 'IMM (g:sizeofval e)))
-				(set! g:ty g:SIZE))
+				(set! g:ty (g:szty)))
 		(if (= h 'calle) (g:callexpr e)
 		(if (= h 'index)
 			(if (if gen:cisc (g:cisc-eligible-index? e) false)
@@ -3462,8 +3517,10 @@
 		(define tt (g:typeof (g:third e)))
 		(define et (g:typeof (index e 3)))
 		(define ll (g:llop? false tt et))
-		(define u (if ll false (g:unsbin? tt et)))
-		(define rt (g:uac tt et))
+		;; -mlp64: C's type (g:lpcond), both arms converted to it
+		(define lp (g:lp?))
+		(define u (if ll false (if lp (g:lpconv? tt et) (g:unsbin? tt et))))
+		(define rt (if lp (g:lpcond tt et) (g:uac tt et)))
 		(g:texpr (g:second e))
 		(define rm (g:rmark (g:second e)))
 		(define l1 (g:newlabel))
@@ -3477,7 +3534,7 @@
 		(g:label! l1)
 		(if ll (g:llval (index e 3)) (g:expr (index e 3)))
 		(if u (begin (g:convert! g:ty rt) (set! g:ty rt)) nil)
-		(if (if ll true (g:longbin? tt et)) (set! g:ty rt) nil)
+		(if (if ll true (if lp true (g:longbin? tt et))) (set! g:ty rt) nil)
 		(g:label! l2))))
 
 ;; ---- statements ----
@@ -3752,6 +3809,14 @@
 ;; patch the loader resolves. JMPA needs c4m at runtime, as in c4cc.
 
 (define g:swcases nil)    ;; ((V LABEL) ...) of the innermost switch
+;; -mlp64 (c4lc-design 14.42): a case's value converted to the type the
+;; switch's value promotes to, as C's: `case 0x80000000:` of an int is
+;; INT_MIN there, an int being 32 bits. g:swty is the innermost switch's
+(define g:swty 1)
+(define g:swcase (lambda (v)
+	(if (g:lp?)
+		(if (g:i32? g:swty) (p:sext v 32) (if (= g:swty g:UINT) (bit:and v g:M32) v))
+	v)))
 (define g:swdef nil)      ;; its default label, or nil
 (define g:SWRANGE 4096)
 
@@ -3772,7 +3837,7 @@
 		(define it (head items))
 		(if (= (head it) 'case)
 			(begin
-				(define v (g:second it))
+				(define v (g:swcase (g:second it)))
 				(if (g:swfind v g:swcases)
 					(g:die (+ "duplicate case value " v)) nil)
 				(define lc (g:newlabel))
@@ -3867,6 +3932,8 @@
 	(begin
 		(define here g:lineloc)
 		(g:iexpr (g:second s))
+		(define osw g:swty)
+		(set! g:swty (if (g:arith? g:ty) (g:promote g:ty) g:INT))
 		(define ld (g:newlabel))
 		(define lend (g:newlabel))
 		(define ob g:brk)
@@ -3882,6 +3949,7 @@
 		(set! g:brk ob)
 		(set! g:swcases ocases)
 		(set! g:swdef odef)
+		(set! g:swty osw)
 		(g:emit (list 'JMP (list 'code lend)))
 		(g:loopline here)
 		(g:label! ld)

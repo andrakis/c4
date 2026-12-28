@@ -5,6 +5,19 @@
 // E6). gcc wrote the golden, c4lc-vwide.txt.
 #ifndef __c4_word__
 #include <stdio.h>
+#elif defined(__c4_lp64__)
+// -mlp64 (plan-lp64 L2b): the same, the bundle's words a long's, as the
+// LP64 stdarg.h has them (plan-lp64 L4)
+long va_stack[64];
+long va_top, *va_from, *va_at, va_n;
+long *__c4cc_make_va(long count) {
+    va_n = count;
+    va_at = &count + count;
+    va_from = va_stack + va_top;
+    va_stack[va_top++] = count;
+    while (va_n--) { va_stack[va_top++] = *va_at; --va_at; }
+    return va_from;
+}
 #else
 // stdarg.h's, as include/stdarg.h has it
 int va_stack[64];

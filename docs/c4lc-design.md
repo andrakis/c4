@@ -3007,3 +3007,71 @@ bit-fields, function-pointer tables, floats, a wide string), gcc -m64's
 golden at 64 bits by the Lisp and lc64, gcc -m32's at 32, in test-c4lc
 plain, `-O` and `-minline`.
 
+### 14.42 `-mlp64`: C's int at 64 bits, semantics (plan-lp64 L2b, 2026-12-29)
+
+14.41 made `-mlp64`'s ints 4 bytes in memory and left their arithmetic
+the word's. This is the other half: under `-mlp64` on a 64-bit target the
+unit computes as gcc -m64 does. At 32 bits, and without the flag, nothing
+here changes (every rule below asks `p:lp?`, `g:lp?` or `t:lp?` first).
+
+- **`int` is C's 32-bit int.** It takes `__c4_int32`'s machinery (14.19)
+  whole: kept sign-extended in a word, a result that can leave the range
+  (`+ - * << /`, unary `-`, the value of `++x` and `--x`) cut back, and a
+  conversion to it from anything wider (a cast, an assignment, a return,
+  an inlined call's argument) cut too. The cut is `SXW` (plan-lp64 L1),
+  one instruction, where `int32_t` at ILP64 spends six. `g:i32?` (and
+  `p:i32?`) is "int32_t, or -mlp64's int"; `g:i32t` the type an int32
+  operation gives, `int` here. `__c4_int32` is `int` under `-mlp64`, as at
+  32 bits, so `int32_t` and `int` are one type, as in C. Plain and signed
+  int, enums, the implicit int and the promotions of the narrow types were
+  `p:INT` already, so `p:specdone` and the promotions needed nothing new:
+  what changed is what `p:INT` means to the generator, `p:tfold`
+  (constants fold at 32 bits) and `p:convval`.
+- **Conversions are C's.** int meets long (`p:LL`, the word) in long, and
+  long from int is the sign-extended word itself; int from long, from a
+  pointer or from an unsigned is cut and sign-extended; `unsigned` stays
+  32 bits, masked. The usual arithmetic conversions were already C's with
+  `long` a type of its own (14.23).
+- **Literals** take C's types: `-mlp64` at 64 bits turns on `lex:cnums`
+  (14.19), whatever `-conforming` says: `2147483648` and `4294967295` are
+  `long`, `0x80000000` is `unsigned`, `0x100000000` `long`,
+  `0xFFFFFFFFFFFFFFFF` `unsigned long`. An unsigned long constant past 2^63
+  keeps its type in an initializer (`p:lpuns?`), so a double it initializes
+  is its value; c4 had read its bits as a negative word.
+- **`?:` takes C's type** (`g:lpcond`), not the else-arm's (14.1): two
+  arithmetic arms meet in the usual conversions, each converted to it; a
+  pointer or a function pointer against an integer (its null constant) is
+  the pointer. So `(k ? p : 0) + 1` steps by elements and `(k ? 1L : i) * i`
+  is a long product. The parser types no `?:` beyond folding one.
+- **`sizeof` is `unsigned long`** (`p:szty`, `g:szty`; plan-lp64 Q6), C's
+  `size_t` at LP64, so `-1 < sizeof x` is false, as gcc has it. ILP64's
+  signed size (14.25) is unchanged.
+- **A case label** is converted to the type the switch's value promotes to
+  (`g:swcase`): `case 0x80000000:` of an int is INT_MIN.
+- **Warnings**, as gcc's: "cast from pointer to integer of different size"
+  (a pointer, a function pointer or a function's name made a `char`,
+  `short`, `int` or `unsigned`; not a `_Bool`) and "cast to pointer from
+  integer of different size" (one of those made a pointer, unless it is a
+  constant). They name the function and the line, and the compile goes on.
+  They are printed as c4lc's other warnings are (the const ones), on its
+  standard output: c4sp has no standard error.
+- `sizeof L"..."` counts 4 bytes a character, `wchar_t` being an int.
+
+What is not done here: libc's `va_list` is still an `int *`, so a
+variadic's arguments are read by L4's LP64 stdarg.h; `c4lc_vwide.c` and
+`c4lc_lp64b.c` read their bundle's words as longs under `__c4_lp64__`. An
+enum constant past INT_MAX is still `int` (gcc makes it unsigned).
+
+Measured: the 6,432 compiles of the full compare run, without the flag,
+are the same bytes before and after (helios ~/gate/lp64/cmp-l2b.txt).
+
+Tests: `c4lc_lp64b.c` (int wrap in globals, locals, members, elements and
+through pointers, ++ and -- and the compound assignments, folded
+constants; promotions; int against long and unsigned, in calls, returns
+and assignments; tables of function pointers; a variadic's int and long
+arguments; under `__LP64__` the literals' types, `?:`, `sizeof`'s type and
+a case label), gcc -m64 -fwrapv's golden at 64 bits by the Lisp and lc64,
+with both warnings, gcc -m32 -fwrapv's at 32 with neither, plain, `-O` and
+`-minline`; and the batteries `c4lc_m4 m9 long size fnret h16 u8 uint i32
+cnum edgaps vwide` under `-mlp64` at 64 bits against their goldens, which
+are gcc -m64's answers (test-c4lc).

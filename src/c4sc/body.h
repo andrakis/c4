@@ -378,7 +378,8 @@ int sc_compile (int argc, char **argv) {
 	sc_init_opt();
 
 	L_lex_58conforming = conf ? cell_true : cell_false;
-	L_lex_58cnums = conf ? cell_true : cell_false;
+	// -mlp64 at 64 bits: C's types for literals too (c4lc.lisp the same)
+	L_lex_58cnums = (conf || (lp64 && sizeof(void *) == 8)) ? cell_true : cell_false;
 	L_gen_58objmode = obj ? cell_true : cell_false;
 	L_gen_58cisc = cisc ? cell_true : cell_false;
 	L_gen_58fuse = fuse ? cell_true : cell_false;

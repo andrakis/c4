@@ -79,6 +79,9 @@ struct Spec {
 	// C++
 	int is_class;		// written `class`
 	int hoisted;		// X2b: a local class, printed at file scope instead
+	Token *nested_in;	// X3: X in X::Inner, a nested type's class
+	int expand;		// X3: names a typedef of an array of unknown size,
+				// which c4lc refuses: its declarations' types written out
 	Token *bases;		// after ':' in a class head (M5), to the '{'
 	int extern_c;		// inside extern "C"
 	const char *kw;		// sema: a class or enum named by its tag alone, printed
@@ -208,6 +211,7 @@ struct Node {
 	Token *qual;		// ND_IDENT: X in X::name
 	int functional;		// ND_CAST: T(args)
 	char *pmf_init;		// X2b: a member function pointer's value as an initializer, { (void *) f, 0 }
+	int pmf_cmp;		// X3: ND_BINARY == or != of member function pointers (2: against 0)
 	int is_array;		// ND_NEW: new T[n]; ND_DELETE: delete[]
 	Node *pre, *post;	// lowering: top-level nodes printed before and after
 	Node *cleanup;		// lowering: destructor calls before a return, break,

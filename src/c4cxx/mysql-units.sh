@@ -14,7 +14,8 @@
 #   -parse      c4cxx -parse (the default)
 #   -translate  c4cxx to C
 #   -compile    c4cxx to C, then gcc -m32 and c4lc (C4CXX_LC, default
-#               ./c4sc-host32) compile what it wrote
+#               ./c4sc-host32) compile what it wrote; c4lc with -fno-builtin,
+#               as C4IX's programs are (malloc and free are libc's functions)
 #   -c4ix       c4cxx reads C4IX's libc headers (as -isystem), not glibc's
 #
 # Prints each unit that fails with its first error, and a count; exit 0 only
@@ -80,7 +81,7 @@ for u in $units; do
 	elif [ $mode = -compile ] && ! gcc -m32 -std=gnu99 -fpermissive -w -c -o $W/$b.o $W/$b.c > $W/$b.gcc 2>&1; then
 		bad=$((bad + 1))
 		echo "$u: gcc: $(grep -m1 error $W/$b.gcc | cut -c1-200)" | tee -a $W/fails.txt
-	elif [ $mode = -compile ] && [ $sys = c4ix ] && ! $LC compile -P -c $W/$b.c $W/$b.c4o > $W/$b.lc 2>&1; then
+	elif [ $mode = -compile ] && [ $sys = c4ix ] && ! $LC compile -P -fno-builtin -c $W/$b.c $W/$b.c4o > $W/$b.lc 2>&1; then
 		bad=$((bad + 1))
 		echo "$u: c4lc: $(grep -v '^;;' $W/$b.lc | grep -v '^warning' | head -1 | cut -c1-200)" | tee -a $W/fails.txt
 	fi

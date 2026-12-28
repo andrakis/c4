@@ -25,6 +25,12 @@ staged tree isn't there. `test-c4ix-m4` (src/c4pc/tests, a hand test after
 byte, on what bison and flex give m4 for the tree's grammars and scanners,
 m4's examples and a frozen state.
 
+flex (T2, `make flex-built`, after m4's): its configure (188 checks) and
+make in one session of about 8 minutes. `test-c4ix-flex` (hand) holds what
+it writes to flex 2.6.4 as released, built by the host's gcc from the same
+tree: not to the host's own flex, as a distribution's may carry patches
+(Ubuntu's numbers its `#line` directives one higher than the release).
+
 What the first build found, and was mended:
 - libc: every FILE written out at exit and on return from main; fflush of
   a FILE being read; `stdio_ext.h`; `posix_spawn`; strstr in linear time
@@ -37,3 +43,7 @@ What the first build found, and was mended:
 - in the fork: `-D__C4IX_UNSIGNED_SIZE_T=1` for every unit (GNU code takes
   size_t unsigned: m4's symbol hash went negative), and two gnulib files
   that know no C4IX (error.c's `#undef fcntl`, getlocalename_l).
+- for flex: libc's `fpos_t`, `fgetpos` and `fsetpos`; in the fork,
+  flex_main's setjmp as a whole condition (C4IX's setjmp.h: not
+  `r = setjmp(b)`), and doc/Makefile.in without GNU make's order-only
+  `|`, which pdpmake takes for a target.

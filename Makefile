@@ -4878,6 +4878,15 @@ PHONY += m4-built
 test-c4ix-m4: c4pc-host c4bb-images
 	bash $(C4PC_TESTS)/test-c4ix-m4.sh
 PHONY += test-c4ix-m4
+# flex the same way, GNU m4's stage on its build's PATH (flex runs m4): after
+# make m4-built. test-c4ix-flex holds what it writes, the scanners, headers
+# and reports of the tree's .l files, to the host's flex 2.6.4
+flex-built: c4pc-host c4bb-images
+	bash $(C4PC_SRC)/buildtools/built.sh flex m4
+PHONY += flex-built
+test-c4ix-flex: c4pc-host c4bb-images
+	bash $(C4PC_TESTS)/test-c4ix-flex.sh
+PHONY += test-c4ix-flex
 # configure step 4 (test-c4ix-configure.sh, which test-c4pc runs too):
 # uname, config.guess and config.sub saying c4m32/c4m64-unknown-c4ix, and
 # c4configure putting them in a package and running its configure under ash

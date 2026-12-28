@@ -138,6 +138,11 @@
 	url = git@github.com:andrakis/c4-m4.git
 	branch = c4
 	update = none
+[submodule "flex"]
+	path = ports/flex
+	url = git@github.com:andrakis/c4-flex.git
+	branch = c4
+	update = none
 [submodule "fonts"]
 	path = ports/fonts
 	url = git@github.com:andrakis/c4-fonts.git

@@ -73,7 +73,8 @@
 //    the modules that gave way, code or data, is moved to it (weak_plan,
 //    code_ref, ref_at), and gc drops the functions left unreached. A weak
 //    extern no module defines is 0, not an error (resolve_patches); a -r
-//    library leaves it for the link that uses the library.
+//    library leaves it for the link that uses the library. A weak extern
+//    links no --start-lib member, as ld's archives (lib_add).
 //  - Symbol-typed patches (JSR to an extern function) are rewritten to CODE
 //    patches once the symbol is resolved. Any still unresolved at the end are
 //    an error, unless -r (library mode) is given.
@@ -2175,8 +2176,11 @@ static int lib_add (int *cl) {
 		if (lib_def(sym)) {
 			if (!(e = nh_find((char *)sym[C4R_SYMB_NAME], sym[C4R_SYMB_NAMELEN], 1))) { free(refd); return 1; }
 			e[NE_FLAGS] = e[NE_FLAGS] | NF_DEF;
-		} else if ((sym[C4R_SYMB_ATTRS] & ATTR_EXTERN) && !(sym[C4R_SYMB_ATTRS] & ATTR_STATIC) &&
+		} else if ((sym[C4R_SYMB_ATTRS] & ATTR_EXTERN) && !(sym[C4R_SYMB_ATTRS] & (ATTR_STATIC | ATTR_WEAK)) &&
 		           sym[C4R_SYMB_ID] >= 0 && refd[sym[C4R_SYMB_ID]]) {
+			// (a weak extern wants nothing: as ld does an archive's, a
+			// member is not linked for it, though it is resolved against
+			// one linked for another reason)
 			if (!(e = nh_find((char *)sym[C4R_SYMB_NAME], sym[C4R_SYMB_NAMELEN], 1))) { free(refd); return 1; }
 			e[NE_FLAGS] = e[NE_FLAGS] | NF_REF;
 		}

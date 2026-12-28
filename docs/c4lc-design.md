@@ -799,7 +799,9 @@ vtables), which is the same rule.
   the functions. No warning; two that are not weak are as 13.1 has them.
 - **A weak extern nothing defines is 0** in a program, in code and in data,
   and its patch goes, so that no loader moves it. A `-r` library leaves it
-  for the link that uses the library.
+  for the link that uses the library. It links no `--start-lib` member (as
+  ld does no archive's: libgcc's thread checks of pthread's functions),
+  though a member linked for another reason resolves it.
 - **c4lc does not make a weak function's body part of another:** `-O`
   neither inlines it (T3, T4: `t:noinline?`) nor tail-calls it (c4opt's
   `JSR f; LEV` -> `JMP f+2` takes the callee's ENT from this unit's copy,

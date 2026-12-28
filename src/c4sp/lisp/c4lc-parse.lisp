@@ -4069,11 +4069,14 @@ static int *__c4ll_neg(int *d, int *a) {
 		(begin
 			(define pp lex:pp)
 			(define cn lex:cnums)
+			(define ch lex:chex)
 			(set! lex:pp false)
 			(set! lex:cnums false)
+			(set! lex:chex false)
 			(define hs (lex:string-at p:fpsrc (p:helperbase "<c4lc softfp>")))
 			(set! lex:pp pp)
 			(set! lex:cnums cn)
+			(set! lex:chex ch)
 			(+ (p:droplast tokens (list)) hs))
 	tokens)))
 
@@ -4788,11 +4791,14 @@ static int __c4fp_hw() {
 		(begin
 			(define pp lex:pp)
 			(define cn lex:cnums)
+			(define ch lex:chex)
 			(set! lex:pp false)
 			(set! lex:cnums false)
+			(set! lex:chex false)
 			(define hs (lex:string-at p:llsrc (p:helperbase "<c4lc long long>")))
 			(set! lex:pp pp)
 			(set! lex:cnums cn)
+			(set! lex:chex ch)
 			(+ (p:droplast tokens (list)) hs))
 	tokens)))
 ;; ---- the helpers a unit's code needs (2026-12-23) ----

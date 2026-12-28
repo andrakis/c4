@@ -43,7 +43,7 @@ enum { KNI_IP = 7, KNI_WORDS = 24, KO_NONBLOCK = 2048, K_UDP_MAX = 1472, K_ICMP_
 // an address in host order, 0 to 2^32 - 1 in a word (-1 at 32 bits): an
 // unsigned made an int takes its sign from bit 31 (c4lc-design 14.27), so
 // ntohl(x) is made an int first and then masked: (int)ntohl(x) & ALL32
-#define ALL32 0xffffffff
+#define ALL32 0xffffffffL
 
 static int fail(int e) { errno = e; return -1; }
 

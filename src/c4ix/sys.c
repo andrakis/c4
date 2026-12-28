@@ -39,7 +39,7 @@ static int sys_rd4(int a) {
     int v;
     p = (char *)a;
     v = (p[0] & 255) | ((p[1] & 255) << 8) | ((p[2] & 255) << 16) | ((p[3] & 255) << 24);
-    if (v & 0x80000000) v = v | (0 - 1 - 0xFFFFFFFF);
+    if (v & 0x80000000L) v = v | (0 - 1 - 0xFFFFFFFFL);
     return v;
 }
 static void sys_wr4(int a, int v) { char *p; p = (char *)a; p[0] = v; p[1] = v >> 8; p[2] = v >> 16; p[3] = v >> 24; }
@@ -1780,14 +1780,14 @@ int k_setwall(int s, int ms) {
 }
 
 static unsigned rng_rotl(unsigned x, int n) {
-    x = x & 0xffffffff;
-    return ((x << n) | (x >> (32 - n))) & 0xffffffff;
+    x = x & 0xffffffffL;
+    return ((x << n) | (x >> (32 - n))) & 0xffffffffL;
 }
 static void rng_qr(unsigned *x, int a, int b, int c, int d) {
-    x[a] = (x[a] + x[b]) & 0xffffffff; x[d] = rng_rotl(x[d] ^ x[a], 16);
-    x[c] = (x[c] + x[d]) & 0xffffffff; x[b] = rng_rotl(x[b] ^ x[c], 12);
-    x[a] = (x[a] + x[b]) & 0xffffffff; x[d] = rng_rotl(x[d] ^ x[a], 8);
-    x[c] = (x[c] + x[d]) & 0xffffffff; x[b] = rng_rotl(x[b] ^ x[c], 7);
+    x[a] = (x[a] + x[b]) & 0xffffffffL; x[d] = rng_rotl(x[d] ^ x[a], 16);
+    x[c] = (x[c] + x[d]) & 0xffffffffL; x[b] = rng_rotl(x[b] ^ x[c], 12);
+    x[a] = (x[a] + x[b]) & 0xffffffffL; x[d] = rng_rotl(x[d] ^ x[a], 8);
+    x[c] = (x[c] + x[d]) & 0xffffffffL; x[b] = rng_rotl(x[b] ^ x[c], 7);
 }
 // ChaCha20's block for KEY, counter CTR and a zero nonce, into OUT[16]
 static void rng_block(unsigned *key, unsigned ctr, unsigned *out) {
@@ -1795,8 +1795,8 @@ static void rng_block(unsigned *key, unsigned ctr, unsigned *out) {
     int i;
     out[0] = 0x61707865; out[1] = 0x3320646e; out[2] = 0x79622d32; out[3] = 0x6b206574;
     i = 0;
-    while (i < 8) { out[4 + i] = key[i] & 0xffffffff; ++i; }
-    out[12] = ctr & 0xffffffff; out[13] = 0; out[14] = 0; out[15] = 0;
+    while (i < 8) { out[4 + i] = key[i] & 0xffffffffL; ++i; }
+    out[12] = ctr & 0xffffffffL; out[13] = 0; out[14] = 0; out[15] = 0;
     memcpy(x, out, sizeof(x));
     i = 0;
     while (i < 10) {
@@ -1805,7 +1805,7 @@ static void rng_block(unsigned *key, unsigned ctr, unsigned *out) {
         ++i;
     }
     i = 0;
-    while (i < 16) { out[i] = (out[i] + x[i]) & 0xffffffff; ++i; }
+    while (i < 16) { out[i] = (out[i] + x[i]) & 0xffffffffL; ++i; }
 }
 
 // the key mixed with the window's numbers and the counters (sched lock held)
@@ -1814,11 +1814,11 @@ static void rng_mix() {
     caps = world_caps();
     i = 0;
     while (i < 8) {
-        if (caps & WC_RANDOM) rng_key[i] = rng_key[i] ^ (*(int *)W_RANDOM & 0xffffffff);
+        if (caps & WC_RANDOM) rng_key[i] = rng_key[i] ^ (*(int *)W_RANDOM & 0xffffffffL);
         ++i;
     }
-    rng_key[0] = rng_key[0] ^ (__c4_cycles() & 0xffffffff);
-    rng_key[1] = rng_key[1] ^ (__time() & 0xffffffff);
+    rng_key[0] = rng_key[0] ^ (__c4_cycles() & 0xffffffffL);
+    rng_key[1] = rng_key[1] ^ (__time() & 0xffffffffL);
     rng_count = 0;
     if (!rng_ready) {
         rng_ready = (caps & WC_STRONG) ? 3 : (caps & WC_RANDOM) ? 2 : 1;
@@ -1841,7 +1841,7 @@ int rng_read(char *buf, int len) {
     if (!rng_ready || ++rng_count >= RNG_REMIX) rng_mix();
     memcpy(key, rng_key, sizeof(key));
     ctr = rng_ctr;
-    rng_ctr = (rng_ctr + nblocks + 1) & 0xffffffff;
+    rng_ctr = (rng_ctr + nblocks + 1) & 0xffffffffL;
     rng_block(key, ctr + nblocks, w);
     i = 0;
     while (i < 8) { rng_key[i] = w[i]; ++i; }

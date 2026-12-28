@@ -116,7 +116,7 @@ static int loader_word(char *p) {
 static int rd4(char *p) {
     int v;
     v = (p[0] & 255) | ((p[1] & 255) << 8) | ((p[2] & 255) << 16) | ((p[3] & 255) << 24);
-    if (v & 0x80000000) v = v | (0 - 1 - 0xFFFFFFFF);
+    if (v & 0x80000000L) v = v | (0 - 1 - 0xFFFFFFFFL);
     return v;
 }
 static void wr4(char *p, int v) { p[0] = v; p[1] = v >> 8; p[2] = v >> 16; p[3] = v >> 24; }

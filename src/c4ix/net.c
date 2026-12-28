@@ -102,7 +102,7 @@ enum {
 // An address is its 32 bits, in a word: on the 64-bit word the high half
 // is 0 (ALL is 2^32 - 1 there, -1 at 32 bits), so every address is masked
 // with ALL as it comes in
-#define ALL 0xffffffff
+#define ALL 0xffffffffL
 
 int net_up;                     // a card (C4IX_I_NET)
 int net_link;                   // its link (STATUS 1): none while unplugged (vm net NAME none)

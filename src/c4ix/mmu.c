@@ -1667,7 +1667,7 @@ static int uvp(char **v, int k, int ws) {
     if (ws != 4) return (int)v[k];
     b = (char *)v + 4 * k;
     x = (b[0] & 255) | ((b[1] & 255) << 8) | ((b[2] & 255) << 16) | ((b[3] & 255) << 24);
-    if (x & 0x80000000) x = x | (0 - 1 - 0xFFFFFFFF);
+    if (x & 0x80000000L) x = x | (0 - 1 - 0xFFFFFFFFL);
     return x;
 }
 int uveccopy(char **v, int n, int *out) {

@@ -85,7 +85,7 @@ static char *xalloc(int n) {
 // ---- numbers ----
 static int rd32u(char *b) { return (b[0] & 255) | ((b[1] & 255) << 8) | ((b[2] & 255) << 16) | ((b[3] & 255) << 24); }
 static void wr32(char *p, int v) { p[0] = v; p[1] = v >> 8; p[2] = v >> 16; p[3] = v >> 24; }
-static int sx32(int v) { v = v & M32; if (v & 0x80000000) v = v - M32 - 1; return v; }
+static int sx32(int v) { v = v & M32; if (v & 0x80000000L) v = v - M32 - 1; return v; }
 // a signed number's digits, NUL-ended, at P: its end
 static char *num(char *p, int v) {
     char t[24];
@@ -1125,7 +1125,7 @@ int main(int argc, char **argv) {
     struct vec tx;
     struct tab *x;
 
-    NONE = 0xFFFFFFFF; M32 = 0xFFFFFFFF;
+    NONE = 0xFFFFFFFFL; M32 = 0xFFFFFFFFL;
     if (sizeof(int) != 8) { ufprintf(STDERR, "%s: 64-bit C4IX only\n", me); return 1; }
     o_src = "/usr"; o_rev = "unknown"; o_made = "unknown"; o_imgg = 0; o_id = 0; do_gc = 0;
     k = 1;

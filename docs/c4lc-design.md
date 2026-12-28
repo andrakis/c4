@@ -2959,3 +2959,27 @@ at each remainder, labels in an `if`'s block, a nested block, a `while`'s
 body and just before a `}`, two in a row, a nested default, and a switch
 in a nested block with nested labels of its own.
 
+### 14.43 Hex and octal literals have C's types (2026-12-29)
+
+c4's rule (14.3) kept an unsuffixed literal a signed int however large,
+and `-conforming` gave C's types (14.19) only where it was asked for,
+which C4IX's `cc` never does. So without it `0x80000000` was -2^31 at
+32 bits: `0x80000000 / n` was negative, `0xFFFFFFFF / 7` 0, `0xF0000000
+>> 28` -1, `0x80000000 > 0` false; and at both word sizes `0xFFFFFFFF +
+(unsigned long long) 1` wrapped or did not as the word did, and `-1 <
+0xFFFFFFFF` was true (study-mariadb.md, F15).
+
+**c4lc** (`c4lc-lex.lisp`, `lex:chex`): a hex or octal literal is typed as
+`-conforming` types every literal (`lex:ctok`): unsigned int from 2^31 to
+2^32-1, then long or long long, then unsigned past the signed range, the
+`u` and `l` suffixes as C has them. A decimal literal keeps c4's rule
+without `-conforming`. The C c4lc splices in itself (`p:llsrc`,
+`p:fpsrc`) is lexed with c4's rule still (`p:withll`, `p:withfp`).
+
+**c4fc**'s lexer (`lex.f`, HEXK) types them so too, at 64 bits, its one
+word size, so its tokens stay c4lc's (test-c4fc lexes the tree with
+both). test-c4lc-vla: `c4lc_hexlit.c` (gcc's golden) at 32 and 64 bits,
+plain, -O and -minline: division, shifts, wrapping, comparisons with
+ints, negation, widening to 64 bits, octal, a table's initializer,
+literals past 32 and past 63 bits, and small ones and suffixes as
+before.

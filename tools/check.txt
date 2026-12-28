@@ -82,6 +82,7 @@ test-c4cxx           full
 known test-c4cxx /^C4CXX FAILED src\/tests\/c4lc_edgaps\.c: |^C4LC REJECTS OUTPUT src\/tests\/c4lc_vwide_[ab]\.c: / c4lc's tests of 2026-12-17 (E1, wide constants): c4cxx and c4lc on c4cxx's output do not take them yet
 test-c4cxx-blood     hand   Blood's sources are never in a public tree (docs/c4cxx-plan.md 6)
 test-c4cxx-blood-c4lc hand  as test-c4cxx-blood
+test-c4cxx-mysql     hand   MySQL 5.1.73's source is not in the tree: MYSQL_DIR (src/c4cxx/mysql-units.sh)
 test-srcmap          full
 test-task-mem        full
 test-pkgs-build      full   with=pkg
@@ -165,6 +166,7 @@ test-par-posted      quick
 test-c4pc-printf     quick
 test-c4pc-fuzz       quick  needs=iso  its discs are made by one
 test-vt              quick
+test-termfb          quick  termfb's quantiser and termin's keys, gcc and c4lc (1 s on talos)
 test-c4ix-bound32    quick
 test-c4ix-mmap32     quick
 test-c4ix-mmapjs     full   mmaptest under libjs's MMU
@@ -313,6 +315,7 @@ test-c4si-net        full   needs=kvm,e2fsprogs,openssl,python,grub with=pkg,por
 # ---- the games and the ports ----
 test-wolf3d          full   needs=games
 test-doom            full   needs=games
+test-doom-term       full   needs=games,python  `doom -term`: demo3 through termfb, played back, and in a pty (29 s on talos)
 test-tyrian          full   needs=games,here
 test-rott            full   needs=games
 test-quake           full   needs=games

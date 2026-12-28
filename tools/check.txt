@@ -214,6 +214,7 @@ test-c4ix-shcompat   in     of=test-c4pc
 test-c4ix-ashtests   in     of=test-c4pc
 test-c4ix-c99        in     of=test-c4pc
 test-c4ix-configure  in     of=test-c4pc
+test-c4ix-m4         hand   needs make m4-built first (GNU m4 built inside C4IX, 45 min: plan-buildtools.md T1); then minutes, against the host's m4 1.4.21, bison 3.8.2 and flex 2.6.4
 test-c4ix-bsdbuild   full   needs=games,e2fsprogs,m32,python   c99 -lncurses with ncurses's headers (plan-bsdbuild)
 test-c4ix-usrbin     in     of=test-c4pc
 test-c4ix-sigign     in     of=test-c4pc

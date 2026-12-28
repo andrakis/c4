@@ -310,7 +310,7 @@ static void swap_bytes(char *a, char *b, int n) {
 // up, no recursion; without memory for the merge, an insertion sort, which
 // is stable too. CMP is a function (c4lc calls any variable): cmp(a, b) < 0
 // when a sorts first.
-void qsort(char *base, int n, int size, int cmp) {
+void qsort(char *base, int n, int size, __c4_fnword cmp) {
     int width, lo, mid, hi, i, j, k;
     char *tmp, *src, *dst, *t;
     if (n < 2 || size <= 0) return;
@@ -352,7 +352,7 @@ void qsort(char *base, int n, int size, int cmp) {
     free(tmp);
 }
 
-char *bsearch(char *key, char *base, int n, int size, int cmp) {
+char *bsearch(char *key, char *base, int n, int size, __c4_fnword cmp) {
     int lo, hi, mid, r;
     lo = 0; hi = n - 1;
     while (lo <= hi) {

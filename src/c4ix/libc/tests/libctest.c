@@ -524,6 +524,22 @@ int main(int argc, char **argv) {
         printf("lp64: getgroups %d, again %d, neighbour %d\n", i >= 0, getgroups(3, gl) == i, i < 3 ? gl[3] : -9);
         if (setjmp(jb)) printf("lp64: longjmp back, %d\n", jumps);
         else { jumps = 1; longjmp(jb, 2); }
+        // the function pointers libc takes as a word take a long here, the
+        // whole address (plan-lp64 L6)
+        {
+            int ns[5]; char *nm[3]; struct dirent **dl; int k, nd, sorted;
+            ns[0] = 4; ns[1] = -2; ns[2] = 9; ns[3] = 0; ns[4] = 7;
+            qsort((char *)ns, 5, sizeof(int), (long)&by_value);
+            k = 9;
+            nm[0] = "b"; nm[1] = "c"; nm[2] = "a";
+            qsort((char *)nm, 3, sizeof(char *), (long)&by_name);
+            printf("lp64: qsort by long %d %d %d %d %d, %s%s%s, bsearch %d\n", ns[0], ns[1], ns[2], ns[3], ns[4],
+                nm[0], nm[1], nm[2], (int *)bsearch((char *)&k, (char *)ns, 5, sizeof(int), (long)&by_value) == &ns[4]);
+            nd = scandir("/", &dl, 0, (long)&alphasort);
+            sorted = nd > 1;
+            for (k = 1; k < nd; k++) if (strcmp(dl[k - 1]->d_name, dl[k]->d_name) > 0) sorted = 0;
+            printf("lp64: scandir by long: entries %d, sorted %d\n", nd > 1, sorted);
+        }
     }
 #endif
     printf("libctest: done\n");

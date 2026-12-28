@@ -54,6 +54,14 @@
 // a member's offset; c4lc and c4fc fold it in constants too (M7 B5)
 #define offsetof(T, m) ((int)&((T *)0)->m)
 #endif
+// a function pointer where libc takes one as a word (qsort's, bsearch's,
+// scandir's and atexit's): an int, the word, but under -mlp64 a long, so
+// all 8 bytes of the address arrive (plan-lp64 L6)
+#ifdef __c4_lp64__
+#define __c4_fnword long
+#else
+#define __c4_fnword int
+#endif
 #define EOF (-1)
 #define BUFSIZ 1024
 #define FILENAME_MAX 1024   // PATH_MAX
@@ -736,7 +744,7 @@ void *aligned_alloc(size_t align, size_t n);
 void *memalign(size_t align, size_t n);
 void  free(char *p);
 void  exit(int code);
-int   atexit(int fn);
+int   atexit(__c4_fnword fn);
 void  abort();
 int   abs(int v);
 int   labs(int v);
@@ -745,8 +753,8 @@ int   atoi(char *s);
 int   atol(char *s);
 int   strtol(char *s, char **end, int base);
 unsigned long strtoul(char *s, char **end, int base);
-void  qsort(char *base, int n, int size, int cmp);
-char *bsearch(char *key, char *base, int n, int size, int cmp);
+void  qsort(char *base, int n, int size, __c4_fnword cmp);
+char *bsearch(char *key, char *base, int n, int size, __c4_fnword cmp);
 char *getenv(char *name);
 int   setenv(char *name, char *value, int overwrite);
 int   unsetenv(char *name);
@@ -979,7 +987,7 @@ int dirfd(DIR *d);          // a descriptor of the directory (open's, O_DIRECTOR
 DIR *fdopendir(int fd);     // the directory FD is (fchdir's); the DIR has FD now
 // the entries FILTER takes (all, if 0), sorted by CMP, into *LIST, each and
 // the list malloc'd; their count, or -1. alphasort: by name, strcoll's order
-int scandir(char *path, struct dirent ***list, int filter, int cmp);
+int scandir(char *path, struct dirent ***list, __c4_fnword filter, __c4_fnword cmp);
 int alphasort(struct dirent **a, struct dirent **b);
 
 // ---- time ----

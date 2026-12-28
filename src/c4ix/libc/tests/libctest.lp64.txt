@@ -76,4 +76,6 @@ lp64: pipe 0, fds 1 1, neighbours -9 -9
 lp64: pipe2 0, fds 1 1, neighbours -9 -9
 lp64: getgroups 1, again 1, neighbour -9
 lp64: longjmp back, 1
+lp64: qsort by long -2 0 4 7 9, abc, bsearch 1
+lp64: scandir by long: entries 1, sorted 1
 libctest: done

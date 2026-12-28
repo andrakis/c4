@@ -562,7 +562,7 @@ int dirfd(DIR *d) {
 // sorted by CMP (qsort's, on the pointers) if there is one. A copy is as
 // long as its name needs (d_name is last), not a whole struct dirent;
 // OLD: the 64-byte dirent's, whole
-static int dir_scan(char *path, char ***list, int filter, int cmp, int old) {
+static int dir_scan(char *path, char ***list, __c4_fnword filter, __c4_fnword cmp, int old) {
     DIR *d;
     char *e, *c, **v, **nv;
     int n, cap, sz;
@@ -597,7 +597,7 @@ static int dir_scan(char *path, char ***list, int filter, int cmp, int old) {
     return n;
 }
 // scandir and alphasort (libc.h names them __scandir_l, __alphasort_l)
-int scandir(char *path, struct dirent ***list, int filter, int cmp) { return dir_scan(path, (char ***)list, filter, cmp, 0); }
+int scandir(char *path, struct dirent ***list, __c4_fnword filter, __c4_fnword cmp) { return dir_scan(path, (char ***)list, filter, cmp, 0); }
 int alphasort(struct dirent **a, struct dirent **b) { return strcoll((*a)->d_name, (*b)->d_name); }
 
 // ... and by their old names, for the programs built before M2
@@ -605,7 +605,7 @@ int alphasort(struct dirent **a, struct dirent **b) { return strcoll((*a)->d_nam
 #undef scandir
 #undef alphasort
 struct __dirent64 *readdir(DIR *d) { return dir_next64(d); }
-int scandir(char *path, struct __dirent64 ***list, int filter, int cmp) { return dir_scan(path, (char ***)list, filter, cmp, 1); }
+int scandir(char *path, struct __dirent64 ***list, __c4_fnword filter, __c4_fnword cmp) { return dir_scan(path, (char ***)list, filter, cmp, 1); }
 int alphasort(struct __dirent64 **a, struct __dirent64 **b) { return strcoll((*a)->d_name, (*b)->d_name); }
 
 // ---- getopt: POSIX's, with "--" and grouped flags ----

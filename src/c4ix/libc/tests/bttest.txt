@@ -1,0 +1,31 @@
+bttest: start
+ext: pending 5 writing 1 reading 0 readable 1 writable 1 bufsize 1
+ext: after fflush pending 0
+ext: read h, reading 1 writing 0 ahead 4
+ext: purged, ahead 0, next -1
+ext: error 0, after __fseterr 1
+ext: "r" reading 1 writing 0; locking 1
+fflush in: ab, fflush 0, the descriptor at 2, read() cde, then fgetc f
+fflush pipe: x, fflush 0, then yz
+tmpfile: made, read back: in the tmpfile
+long double: LDBL_MANT_DIG >= DBL_MANT_DIG 1, LDBL_MAX >= DBL_MAX 1, LDBL_EPSILON <= DBL_EPSILON 1
+strtold 2.5: 2.500; sqrtl 16 4 powl 2^10 1024 fabsl -3 3 floorl -2.5 -3 ceill 2.25 3
+frexpl 8: 0.5 4; ldexpl 0.75 4: 12; fmodl 7 3: 1; modfl 3.75: 0.75 3; truncl -1.5 -1 roundl 2.5 3 lroundl -2.5 -3
+sscanf %Lf: 6.125; logl 1 0 expl 0 1; copysignl -2; fminl 1 fmaxl 2
+spawned by posix_spawnp
+spawnp echo: exit 0
+pipe read: through the pipe
+dup2 and close: exit 0
+addopen: exit 0
+the file: [into a file]
+/tmp
+addchdir_np: exit 0
+posix_spawn of nothing: 2
+posix_spawnp of nothing: 2
+addclose -1: 9, adddup2 0 to 100000: 9, addopen -1: 9
+attr flags: 12 (SETSIGDEF 4 SETSIGMASK 8)
+still here
+SIGTERM ignored: exit 0
+SETSIGDEF SIGTERM: signal 15
+this one still ignores SIGTERM
+bttest: done

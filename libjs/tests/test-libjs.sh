@@ -510,6 +510,17 @@ if echo "$out" | sed -n '/^getrandom 32: /,/randtest: done/p' | cmp -s - src/c4i
     ok "randtest: getrandom, /dev/urandom, clock_gettime and time() as the date"
 else bad "randtest: getrandom, /dev/urandom, clock_gettime and time() as the date"
      echo "$out" | sed -n '/^getrandom 32: /,/randtest: done/p' | diff - src/c4ix/libc/tests/randtest.txt | head -10; fi
+
+# What GNU m4, flex and bison's gnulib ask of libc (helios
+# ~/gate/plans/plan-buildtools.md, T0): stdio_ext.h, fflush of a FILE being
+# read, tmpfile, long double, posix_spawn; bttest.txt, line by line, which
+# the host's glibc prints too
+out=$(printf 'bttest\nexit\n' | \
+      timeout 300 $LIBJS -m 64 -c 2000000000 -d $IMAGES/disk $IMAGES/c4ix32.c4r 2>/dev/null)
+if echo "$out" | sed -n '/^bttest: start/,/bttest: done/p' | cmp -s - src/c4ix/libc/tests/bttest.txt; then
+    ok "bttest: stdio_ext.h, fflush of input, tmpfile, long double, posix_spawn"
+else bad "bttest: stdio_ext.h, fflush of input, tmpfile, long double, posix_spawn"
+     echo "$out" | sed -n '/^bttest: start/,/bttest: done/p' | diff - src/c4ix/libc/tests/bttest.txt | head -10; fi
 if echo "$out" | grep -qE '^[A-Z][a-z][a-z] [A-Z][a-z][a-z] [ 0-9][0-9] [0-9][0-9]:[0-9][0-9]:[0-9][0-9] UTC 20[2-9][0-9]$'; then
     ok "date: the host's date"
 else bad "date: the host's date"; echo "$out" | grep -i -E 'date|UTC' | head -3; fi

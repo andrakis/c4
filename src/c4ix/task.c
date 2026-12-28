@@ -193,6 +193,11 @@ struct task *task_vchild(struct task *p) {
     t->cpumask = (p->tflags & TF_PINSOFT) ? 0 : p->cpumask;
     TF_PUT(t, TF_PINNED, t->cpumask);
     sched_setnice(t, p->nice);
+    // the signals P ignores, T ignores, and its execve keeps them (POSIX):
+    // libc's popen, system and posix_spawn are vfork and execve, and a child
+    // of a parent that ignores SIGTERM or SIGINT must too (bttest). Its
+    // handlers are P's image's, not its own: only the marks (ck_sig_inherit)
+    ck_sig_inherit(t, p);
     t->spawn_stack = p->spawn_stack;
     t->img_libs = p->img_libs;
     t->img_nlibs = p->img_nlibs;

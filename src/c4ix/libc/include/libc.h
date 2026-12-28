@@ -799,6 +799,7 @@ FILE **__c4ix_stderr();
 FILE *fopen(char *path, char *mode);
 FILE *freopen(char *path, char *mode, FILE *f);   // F on another file, its descriptor kept
 FILE *fdopen(int fd, char *mode);
+FILE *tmpfile();                        // "w+", a file nobody can name, gone at its last close (posix.c)
 // CMD run by /bin/sh -c, its output to read ("r") or its input to write ("w"),
 // and waited for: pclose gives its status as waitpid does (posix.c)
 FILE *popen(char *cmd, char *mode);

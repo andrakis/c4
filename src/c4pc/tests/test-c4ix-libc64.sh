@@ -45,6 +45,7 @@ lines forktest 'wait 4\nforktest\nexit\n' '^copies: the child' 'forktest: done' 
 lines regextest 'wait 4\nregextest\nexit\n' '^re BRE ' 'regextest: done' "regex, fnmatch, glob, wide characters"
 lines nettest 'wait 4\nnettest\nexit\n' '^htons 0x1234' 'nettest: done' "BSD sockets over loopback, and the names"
 lines randtest 'wait 4\nrandtest\nexit\n' '^getrandom 32: ' 'randtest: done' "getrandom, /dev/urandom, clock_gettime and time()"
+lines bttest 'wait 4\nbttest\nexit\n' '^bttest: start' 'bttest: done' "stdio_ext.h, fflush of input, tmpfile, long double, posix_spawn" "--mmu --no-mmu"
 lines ptytest 'wait 4\nptytest\nexit\n' '^pair: master' 'ptytest: done' "ptys, their line discipline, Ctrl-C, SIGWINCH, the hang-up" "--mmu --no-mmu"
 lines credtest 'wait 4\ncredtest\nexit\n' '^credtest: start' '^credtest: done' "user and group ids, set*id's rules" "--mmu --no-mmu"
 lines iconvtest 'wait 4\niconvtest\nexit\n' 'UTF-8>ISO-8859-1 ' 'iconvtest: done' "iconv, popen, posix_memalign, mkdtemp"

@@ -1969,6 +1969,51 @@
 ;; consumes `( * [qualifiers] [NAME] [[N]] ) ( ... )`; returns (NAME SIZE),
 ;; NAME false when there is none and SIZE nil when it is no array
 (define p:fnptrdecl (lambda ()
+	(if (p:fnptrnest? p:toks) (p:fnptrnest) (p:fnptrdecl/1))))
+;; `T (*(*p)(A))(B)`: p points to a function taking A that returns a
+;; pointer to a function taking B returning T -- SQLite's sqlite3_vfs.xDlSym
+;; (c4lc-design 14.38). The returned pointer's type is read from (B), after
+;; the group; the group, `(*p)(A)`, is then read as a declarator of its
+;; own, with that type for its T. Any depth: the group may be one again.
+(define p:fnptrnest? (lambda (ts)
+	(p:fnptrnest/2 (tail (tail ts)))))
+(define p:fnptrnest/2 (lambda (ts)
+	(begin
+		(define k (head (head ts)))
+		(if (if (= k 'Mul) true (if (= k 'Const) true (= k 'Volatile)))
+			(next p:fnptrnest/2 (tail ts))
+		(if (= k 'Lparen) (= (head (head (tail ts))) 'Mul) false)))))
+(define p:fnptrnest (lambda ()
+	(begin
+		(define rt (p:fnrty p:lastty))
+		(p:advance)
+		(p:advance)
+		(define stars (p:fnstars 0))
+		(p:skipquals)
+		(define inner (p:grabto 0 (list)))
+		(define ft (+ stars (p:fnsig rt)))
+		(define rest p:toks)
+		(define lt p:lastty)
+		(set! p:toks (+ inner (list (list 'Eof 0 0))))
+		(set! p:lastty ft)
+		(define r (p:fnptrdecl))
+		(set! p:lastty lt)
+		(if (= (p:kind) 'Eof) nil (p:die "bad function pointer declarator"))
+		(set! p:toks rest)
+		r)))
+;; the tokens up to the ')' that closes the group they are in, which is
+;; consumed and left out
+(define p:grabto (lambda (d acc)
+	(begin
+		(define t (head p:toks))
+		(define k (head t))
+		(if (= k 'Eof) (p:die "unterminated declarator")
+		(begin
+			(p:advance)
+			(if (if (= k 'Rparen) (= d 0) false) (p:reverse acc)
+			(next p:grabto (if (= k 'Lparen) (+ d 1) (if (= k 'Rparen) (- d 1) d))
+				(p:cons t acc))))))))
+(define p:fnptrdecl/1 (lambda ()
 	(begin
 		;; the pointer's own type says what a call through it gives, and what
 		;; goes in (p:newfnty): an unsigned, a long, a pointer. A float or a
@@ -2901,6 +2946,7 @@
 		(define ty (p:stars bt bq))
 		(define q p:sq)
 		(p:fnsplice)
+		(if (p:fnretfn? p:toks) (p:fnretfn ty attr)
 		(if (p:fnptr?)
 			(begin
 				(define fp (p:fnptrdecl))
@@ -2915,7 +2961,36 @@
 			(p:advance)
 			(if (= (p:kind) 'Lparen)
 				(p:function ty n a2 q)
-			(p:globalvar ty n a2 q)))))))
+			(p:globalvar ty n a2 q))))))))
+;; `T (*f(A))(B)`: a function f taking A that returns a pointer to a
+;; function taking B returning T -- SQLite's unixDlSym (c4lc-design 14.38).
+;; The pointer is a word, its type read from (B); (A) goes back after the
+;; name, and the declarator reads f's prototype or definition as it would
+;; have, returning that type
+(define p:fnretfn? (lambda (ts)
+	(if (= (head (head ts)) 'Lparen)
+		(if (= (head (head (tail ts))) 'Mul) (p:fnretfn/2 (tail (tail ts))) false)
+		false)))
+(define p:fnretfn/2 (lambda (ts)
+	(begin
+		(define k (head (head ts)))
+		(if (if (= k 'Mul) true (if (= k 'Const) true (= k 'Volatile)))
+			(next p:fnretfn/2 (tail ts))
+		(if (= k 'Id) (= (head (head (tail ts))) 'Lparen) false)))))
+(define p:fnretfn (lambda (ty attr)
+	(begin
+		(p:advance)
+		(p:advance)
+		(define stars (p:fnstars 0))
+		(p:skipquals)
+		(define n (p:value))
+		(set! p:nameloc (p:line))
+		(p:advance)
+		(define ps (p:grabparens 0 (list)))
+		(p:expect 'Rparen ") in a function declarator")
+		(define rt (+ stars (p:fnsig (p:fnrty ty))))
+		(set! p:toks (+ ps p:toks))
+		(p:function rt n attr 0))))
 
 ;; K&R parameter declarations (M13), between a definition's ) and its {:
 ;; int f(a, b) char *a; int b; { ... }, which Rise of the Triad's qsort

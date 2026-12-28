@@ -2900,3 +2900,36 @@ size, and the calls counted (none made). All 23 of PostgreSQL's units that
 stopped here compile: one needed the call, 21 the struct member, and
 xlog.c the operator.
 
+### 14.38 Functions that return function pointers (2026-12-28)
+
+`T (*f(A))(B)` declares a function `f` taking `A` that returns a pointer
+to a function taking `B` returning `T`; `T (*(*p)(A))(B)` declares a
+pointer to such a function. c4lc read neither: "bad global declaration"
+for the first, ") in a function pointer declarator" for the second.
+SQLite's `sqlite3_vfs.xDlSym`, `unixDlSym` and `sqlite3OsDlSym` are
+written so, and its cast of `dlsym` is the second's abstract form
+(study-mariadb.md, gap F1).
+
+**c4lc** (`c4lc-parse.lisp`): every function pointer is a word here, so
+both are read by taking the returned pointer's type from `(B)` first:
+
+- `p:fnptrdecl` sees a group in the group, `( * ( *`, and `p:fnptrnest`
+  takes the inner tokens, reads `(B)` after them as the returned
+  pointer's type, then reads the inner tokens, `(*p)(A)`, as a
+  declarator of their own with that type for their `T`. A group may be
+  one again, and the name may be missing (a cast, `sizeof`) or an
+  array. Members, locals, parameters, typedefs and type names all go
+  through `p:fnptrdecl`.
+- `p:declarator` (file scope) sees `( * NAME (` and `p:fnretfn` puts
+  `(A)` back after the name, as a function typedef's declarations do,
+  and reads `f`'s prototype or definition returning the pointer's type.
+  A block-scope prototype of such a function is still refused.
+
+Only units that stopped at such a declarator compile differently.
+
+**c4fc** reads neither still.
+
+`src/tests/c4lc_declfn.c` (test-c4lc-vla, gcc's golden): a prototype and
+a definition, a definition with none before it, struct members, a local,
+an array of them, a parameter, a cast, `sizeof`, and calls through each.
+

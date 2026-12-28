@@ -1106,10 +1106,14 @@ static int sys_execimg(struct task *t, struct task *l, char *path, char *named, 
     }
     // a thread's: the image loads, so the program is its now
     if (t != l) sys_exec_takeover(t, l);
-    // A vfork child's stack is its parent's choice for its children; any
-    // other task keeps the size it has
+    // The stack the task asked for its spawns, when it asked (setrlimit's
+    // RLIMIT_STACK, which a fork's child has of its parent: a shell's
+    // `ulimit -s` before a program it forks and execs, K9), as Linux's exec
+    // takes RLIMIT_STACK; else a vfork child's is the default, and any other
+    // task keeps the size it has
     ostack = t->stack;
-    if (t->vfparent) sched_next_stack_words = t->spawn_stack ? t->spawn_stack / sizeof(int) : 0;
+    if (t->spawn_stack) sched_next_stack_words = t->spawn_stack / sizeof(int);
+    else if (t->vfparent) sched_next_stack_words = 0;
     else sched_next_stack_words = t->stack_words;
     ok = sched_forge(t, img.entry, argc, av);
     sched_next_stack_words = 0;

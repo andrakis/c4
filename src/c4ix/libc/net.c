@@ -901,3 +901,20 @@ char *inet_ntop(int af, void *a, char *out, socklen_t n) {
     strcpy(out, buf);
     return out;
 }
+
+// ---- IPv6's names (netinet/in.h): the constants and IN6_IS_ADDR_* ----
+struct in6_addr in6addr_any = IN6ADDR_ANY_INIT;
+struct in6_addr in6addr_loopback = IN6ADDR_LOOPBACK_INIT;
+// WHAT 0: ::, 1: ::1, 2: ::ffff:a.b.c.d, 3: fe80::/10
+int __c4ix_in6is(const struct in6_addr *a, int what) {
+    int i, z;
+    unsigned char *b;
+    b = (unsigned char *) a->s6_addr;
+    if (what == 3) return b[0] == 0xfe && (b[1] & 0xc0) == 0x80;
+    z = 0;
+    i = 0;
+    while (i < (what == 2 ? 10 : 15)) { z = z | b[i]; ++i; }
+    if (what == 2) return !z && b[10] == 0xff && b[11] == 0xff;
+    return !z && b[15] == (what == 1 ? 1 : 0);
+}
+

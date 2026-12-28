@@ -28,6 +28,7 @@
 #include <locale.h>
 #include <sys/resource.h>
 #include <sys/mman.h>
+#include <netinet/in.h>
 
 int by_value(int *a, int *b) { return *a - *b; }
 static int assert_with_ndebug(void);
@@ -470,6 +471,17 @@ int main(int argc, char **argv) {
         r3 = getrusage(5, &ru);
         printf("getrusage: self %d, children %d, times %d, 5 %d %s\n", r1, r2,
             ru.ru_utime.tv_sec >= 0 && ru.ru_utime.tv_usec >= 0 && ru.ru_utime.tv_usec < 1000000, r3, errno == EINVAL ? "EINVAL" : "?");
+        // IPv6's names (L6); an AF_INET6 socket is still refused
+        struct sockaddr_in6 s6;
+        struct in6_addr mapped;
+        memset(&mapped, 0, sizeof mapped);
+        mapped.s6_addr[10] = 0xff; mapped.s6_addr[11] = 0xff; mapped.s6_addr[15] = 7;
+        s6.sin6_family = AF_INET6;
+        printf("ipv6 names: any %d %d, loopback %d %d, v4mapped %d, linklocal %d, family %d, socket %d\n",
+            IN6_IS_ADDR_UNSPECIFIED(&in6addr_any), IN6_IS_ADDR_UNSPECIFIED(&in6addr_loopback),
+            IN6_IS_ADDR_LOOPBACK(&in6addr_loopback), IN6_IS_ADDR_LOOPBACK(&in6addr_any),
+            IN6_IS_ADDR_V4MAPPED(&mapped), IN6_IS_ADDR_LINKLOCAL(&mapped), s6.sin6_family == AF_INET6,
+            socket(AF_INET6, SOCK_STREAM, 0) < 0);
     }
     printf("libctest: done\n");
     return 0;

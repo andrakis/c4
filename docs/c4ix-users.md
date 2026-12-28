@@ -514,3 +514,20 @@ alice's and started by `session`, `persist` root's, the console's root login lea
 her settings folder is in her home, her `persist save` is done by the daemon, bob's `shutdown` is
 refused and hers takes the machine down. Then a `login on` boot: keys typed at the greeter (a wrong
 password, then hers) give alice's desktop; the box drew its refusal; auth.log has both.
+
+**Games' saves** (NR9). A game's own folder, `/usr/games/NAME`, is root's (and on the CD and the
+page, the host's): a user cannot keep settings or saved games there. So each game's C4IX glue
+changes into `c4_gamedir("NAME")` (`src/c4ix/libc/include/c4games.h`, header-only) where it
+changed into `/usr/games/NAME`:
+- for root, or where there is no `HOME` (the bare machine, C4DOS), the game's own folder, as before;
+- for anyone else `~/.local/share/games/NAME`, made and filled once from the game's folder: its
+  small files (up to 1 MB: settings, saved games from before) copied, so the game writes them as the
+  person's; its data linked; a folder in it (Quake's `id1`) made and filled the same way, one level
+  down. What the game's folder gains later is added at the next start; what the person has is never
+  replaced. `C4GAMES_DIR` names another place than `/usr/games`.
+
+Doom, Wolfenstein 3D, Rise of the Triad (and its registered `darkwar`), Tyrian, Quake, Duke Nukem 3D,
+Shadow Warrior and Blood do so (their forks' `c4` branches). Not changed: the `-home`/`--home`
+modes, which play a person's own copy from `/home`, and the BSD games' score files.
+`gamedirtest` (in test-c4ix-nonroot) checks c4_gamedir as root and as a user.
+

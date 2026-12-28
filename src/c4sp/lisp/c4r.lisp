@@ -706,6 +706,10 @@
 ;; roundtrip (decode then encode) reproduces a v2 image as v2 and a v3
 ;; image as v3, byte-identically.
 (define c4r:v3 false)
+;; an -mlp64 image (plan-lp64, c4lc-design 14.41) is version 4: v3's
+;; layout, its ints 4 bytes. The compiler sets this; a roundtrip keeps a
+;; module's own version
+(define c4r:lp64 false)
 
 ;; extra in-memory data bytes beyond the module's Data string: the
 ;; word-align pad plus the BSS size the compiler segregated out (see
@@ -793,7 +797,7 @@
 
 	;; header
 	(string:byte! Out 0 67) (string:byte! Out 1 52) (string:byte! Out 2 82)
-	(string:byte! Out 3 (if EmitV3 3 Version))
+	(string:byte! Out 3 (if EmitV3 (if c4r:lp64 4 (if (= Version 4) 4 3)) Version))
 	(string:byte! Out 4 Wordbits)
 	(define I 5)
 	;; padding word (byte 5): MEMSZ in v3, else 'p' filler as asm-c4r uses

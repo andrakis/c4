@@ -100,6 +100,23 @@
 (define g:ll? (lambda (t) (if (= g:WORD 4) (if (= t g:LL) true (if (= t g:ULL) true (= t g:DOUBLE))) false)))
 (define g:BITS (* 8 g:WORD))
 (define g:W64 (= g:WORD 8))
+;; -mlp64 (c4lc-parse's p:w4?, c4lc-design 14.41): int, unsigned, int32_t
+;; and float are 4 bytes in memory, loaded with LW (signed) or LWU and
+;; stored with SW; a local or a parameter keeps its word slot, read and
+;; written there the same way
+(define gen:lp64 false)
+(define g:lp? (lambda () (if gen:lp64 g:W64 false)))
+(define g:w4? (lambda (ty)
+	(if (g:lp?) (if (= ty g:INT) true (if (= ty g:UINT) true (if (= ty g:I32) true (= ty g:FLOAT)))) false)))
+;; four bytes of v at byte off of the data, low first
+(define g:put4 (lambda (off v)
+	(begin
+		(string:byte! g:data off (bit:and v 255))
+		(string:byte! g:data (+ off 1) (bit:and (bit:shr v 8) 255))
+		(string:byte! g:data (+ off 2) (bit:and (bit:shr v 16) 255))
+		(string:byte! g:data (+ off 3) (bit:and (bit:shr v 24) 255)))))
+;; a wide character's size: wchar_t is an int
+(define g:wchsize (lambda () (if (g:lp?) 4 g:WORD)))
 (define g:WLONG (if g:W64 g:LL g:INT))    ;; long, whichever the target
 ;; a type as a .c4r symbol records it: a 64-bit target's long is int's code
 ;; there, as it always was, whatever its pointer level; and so is a
@@ -309,15 +326,17 @@
 	(begin
 		(g:dalign)
 		(define at g:dlen)
-		(define nb (* (+ (length s) 1) g:WORD))
+		(define nb (* (+ (length s) 1) (g:wchsize)))
 		(g:dneed (+ at nb))
 		(g:dwstr/2 s 0 at)
 		(set! g:dlen (+ at nb))
 		at)))
 (define g:dwstr/2 (lambda (s i at)
-	(if (>= i (length s)) (string:word! g:data (+ at (* i g:WORD)) 0)
+	(if (>= i (length s))
+		(if (g:lp?) (g:put4 (+ at (* i 4)) 0) (string:word! g:data (+ at (* i g:WORD)) 0))
 	(begin
-		(string:word! g:data (+ at (* i g:WORD)) (string:byte s i))
+		(if (g:lp?) (g:put4 (+ at (* i 4)) (string:byte s i))
+			(string:word! g:data (+ at (* i g:WORD)) (string:byte s i)))
 		(next g:dwstr/2 s (+ i 1) at)))))
 
 (define g:dpatches nil)   ;; (dcode BYTEOFF LABEL) / (ddata BYTEOFF VALOFF) /
@@ -698,6 +717,7 @@
 
 ;; loads and stores by type
 (define g:load! (lambda (ty)
+	(if (g:w4? ty) (g:emit (if (if (= ty g:INT) true (= ty g:I32)) '(LW) '(LWU)))
 	(if (if (= ty g:CHAR) true (if (= ty g:SCHAR) true (= ty g:BOOL))) (g:emit '(LC))
 	(if (= ty g:UCHAR) (g:emit '(LCU))
 	(if (= ty g:SHORT) (g:emit '(LH))
@@ -705,7 +725,7 @@
 	(if (if (if (= ty g:UINT) true (= ty g:FLOAT)) g:W64 false) (begin (g:emit '(LI)) (g:mask! g:M32))
 	(if (= ty g:I32) (begin (g:emit '(LI)) (g:sext! 32))
 	(if (g:ll? ty) nil
-	(g:emit '(LI)))))))))))
+	(g:emit '(LI))))))))))))
 ;; SC leaves in A the byte it stored as a signed char (c4's own rule, right for
 ;; char), so the value of an assignment to an unsigned char, or of its ++ or --,
 ;; has to be cut back to 0..255: (uc = 255) == 255. g:effect says when nobody wants
@@ -734,10 +754,11 @@
 (define g:stl! (lambda (lv)
 	(g:emit (list 'STL (- g:loc (index (g:find (g:second lv)) 3))))))
 (define g:store! (lambda (ty)
+	(if (g:w4? ty) (g:emit '(SW))
 	(if (g:ll? ty) (g:llcopy)
 	(if (g:bytety? ty) (g:emit '(SC))
 	(if (g:halfty? ty) (g:emit '(SH))
-	(g:emit '(SI)))))))
+	(g:emit '(SI))))))))
 
 ;; ---- struct types (L7) ----
 ;; encoding: 1024 + 64*id + 2*ptrlevel (see c4lc-parse.lisp)
@@ -776,13 +797,14 @@
 ;; storage size in bytes of a value of type ty
 (define g:tysize (lambda (ty)
 	(if (= ty g:CHAR) 1
+	(if (g:w4? ty) 4
 	(if (< ty 512) g:WORD
 	(if (g:isptr ty) g:WORD
 	(if (if (g:svalue? ty) true (g:rowty? ty)) (g:second (g:sinfo ty))
 		(if (g:bytety? ty) 1
 		(if (g:halfty? ty) 2
 		(if (if (g:ll? ty) true (= ty g:DOUBLE)) 8
-		g:WORD)))))))))
+		g:WORD))))))))))
 ;; sizeof an expression (M7b), worked out from its type without
 ;; evaluating it: a string literal is its bytes and the NUL, an array
 ;; member its whole storage, and everything else its type's size
@@ -1054,11 +1076,13 @@
 (define g:bfload! (lambda (bf)
 	(if (= (head bf) 1) (g:emit '(LCU))
 	(if (= (head bf) 2) (g:emit '(LHU))
-	(g:emit '(LI))))))
+	(if (if (= (head bf) 4) (g:lp?) false) (g:emit '(LWU))
+	(g:emit '(LI)))))))
 (define g:bfstore! (lambda (bf)
 	(if (= (head bf) 1) (g:emit '(SC))
 	(if (= (head bf) 2) (g:emit '(SH))
-	(g:emit '(SI))))))
+	(if (if (= (head bf) 4) (g:lp?) false) (g:emit '(SW))
+	(g:emit '(SI)))))))
 (define g:shift! (lambda (n op)
 	(if (> n 0)
 		(begin
@@ -4153,6 +4177,8 @@
 		;; one __c4lc_init sets (dynz, p:dyninits) is a zero, as `T x = 0;`
 		(define init (if (if (= init0 nil) false (= (head init0) 'dynz)) (list 'num 0)
 			(if (= init0 nil) nil (g:llinit (g:fpinit init0 ty) ty))))
+		(if (if (g:w4? ty) (if (= init nil) false (g:addrinit? (head init))) false)
+			(g:die (+ "-mlp64: an address does not fit the 4-byte " n)) nil)
 		(define at
 			;; no initializer -> BSS (one word); otherwise placed in data
 			(if (= init nil) (g:tballoc (if (g:ll? ty) 8 g:WORD) (g:tattrs gattrs))
@@ -4399,8 +4425,8 @@
 (define g:iwstrfill/2 (lambda (s i off)
 	(if (>= i (length s)) nil
 	(begin
-		(define at (+ off (* i g:WORD)))
-		(if (= g:imode 'put) (string:word! g:data at (string:byte s i))
+		(define at (+ off (* i (g:wchsize))))
+		(if (= g:imode 'put) (if (g:lp?) (g:put4 at (string:byte s i)) (string:word! g:data at (string:byte s i)))
 		(if (= g:imode 'local) (g:lstore g:INT at (list 'num (string:byte s i))) nil))
 		(next g:iwstrfill/2 s (+ i 1) off)))))
 (define g:iscalar (lambda (ty off it)
@@ -4416,6 +4442,8 @@
 	(begin
 		(define it (g:llinit (g:fpinit it0 ty) ty))
 		(define h (head it))
+		(if (if (= g:imode 'put) (if (g:w4? ty) (g:addrinit? h) false) false)
+			(g:die "-mlp64: an address does not fit a 4-byte element of an initializer") nil)
 		(if (= h 'llnum)
 			(if (= g:imode 'put)
 				(begin
@@ -4499,6 +4527,10 @@
 		(next g:remapdsym (tail ps) base (g:cons
 			(if (= (head p) 'dsym) (list 'dsym (g:second p) (+ base (g:third p))) p)
 			acc))))))
+;; the initializer forms that are an address (a data or code patch)
+(define g:addrinit? (lambda (h)
+	(if (= h 'str) true (if (= h 'wstr) true (if (= h 'name) true
+	(if (= h 'fnaddr) true (if (= h 'gaddr) true (= h 'sadr))))))))
 (define g:iput (lambda (ty off v)
 	(if (g:ll? ty)
 		(begin
@@ -4509,7 +4541,8 @@
 		(begin
 			(string:byte! g:data off (bit:and v 255))
 			(string:byte! g:data (+ off 1) (bit:and (bit:shr v 8) 255)))
-	(string:word! g:data off v))))))
+	(if (g:w4? ty) (g:put4 off v)
+	(string:word! g:data off v)))))))
 
 ;; ---- a local aggregate's initializer (M7b) ----
 ;;

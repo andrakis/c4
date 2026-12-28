@@ -168,6 +168,13 @@
 ;; made. c4fc has no such type: its stdint.h keeps int (c4lc predefines
 ;; __c4_int32__).
 (define p:I32 1024960)
+;; -mlp64 (plan-lp64, c4lc-design 14.41): on a 64-bit target, int,
+;; unsigned, int32_t and float are 4 bytes in memory and every function
+;; pointer is a pointer of its own type; long and pointers stay the word
+(define p:lp64 false)
+(define p:lp? (lambda () (if p:lp64 (= p:WORD 8) false)))
+(define p:w4? (lambda (ty)
+	(if (p:lp?) (if (= ty p:INT) true (if (= ty 768) true (if (= ty p:I32) true (= ty p:FLOAT)))) false)))
 (define p:fnsigs nil)
 (define p:nfnsigs 0)
 (define p:newfnty (lambda (rt pts)
@@ -928,12 +935,13 @@
 (define p:ctysize (lambda (ty)
 	(if (= ty 0) 1
 	(if (if (p:svalue? ty) true (p:rowty? ty)) (p:second (p:slay ty))
+	(if (p:w4? ty) 4
 	(if (< ty 512) p:WORD
 	(if (> (- (- ty 512) (* 64 (/ (- ty 512) 64))) 0) p:WORD
 	(if (if (= ty 512) true (if (= ty 576) true (= ty p:BOOL))) 1
 	(if (if (= ty 640) true (= ty 704)) 2
 	(if (if (= ty 896) true (if (= ty 960) true (= ty p:DOUBLE))) 8
-	p:WORD)))))))))
+	p:WORD))))))))))
 ;; ... an array type's, `sizeof (guintptr[16])` (glib's gvariant.c): V by each [N]
 (define p:constdims (lambda (v what)
 	(if (= (p:kind) 'Brak)
@@ -2143,7 +2151,7 @@
 					(p:advance)
 					(p:ptypes (head (p:params (list))) (list)))
 			(begin (p:skipparens 0) nil)))
-		(if (if hasfp true (not (= rt p:INT))) (p:newfnty rt pts) p:INT))))
+		(if (if hasfp true (if (p:lp?) true (not (= rt p:INT)))) (p:newfnty rt pts) p:INT))))
 ;; a parameter in the list at this '(': not `()` and not `(void)`
 (define p:someparams? (lambda (toks)
 	(begin

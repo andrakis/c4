@@ -75,14 +75,21 @@
 ;; compute, unsigned operands included.
 
 ;; sizeof a non-struct type, as c4lc-gen's g:tysize answers it
+;; -mlp64 (c4lc-parse's p:w4?): int, unsigned, int32_t and float in 4 bytes
+(define tree:lp64 false)
+(define t:w4? (lambda (ty)
+	(if (if tree:lp64 (= (sys:wordsize) 8) false)
+		(if (= ty 1) true (if (= ty 768) true (if (= ty 1024960) true (= ty 1025024))))
+	false)))
 (define t:tysize (lambda (ty)
 	(if (= ty 0) 1
+	(if (t:w4? ty) 4
 	(if (< ty 512) (sys:wordsize)
 	(if (> (- (- ty 512) (* 64 (/ (- ty 512) 64))) 0) (sys:wordsize)
 	(if (if (= ty 512) true (if (= ty 576) true (= ty 1025152))) 1
 	(if (if (= ty 640) true (= ty 704)) 2
 	(if (if (= ty 896) true (if (= ty 960) true (= ty 1025088))) 8
-	(sys:wordsize)))))))))
+	(sys:wordsize))))))))))
 
 (define t:binops '(add sub mul div mod shl shr band bor bxor
 	eq ne lt gt le ge))

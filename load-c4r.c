@@ -507,6 +507,7 @@ int *c4r_load_opt_real (char *file, int options) {
 			// so MEMSZ = DATALEN for it: no BSS).
 			else if (header[C4R_HDR_VERSION] &&
 			         header[C4R_HDR_VERSION] != C4R__Supported_Version &&
+			         header[C4R_HDR_VERSION] != C4R__Supported_Version + 1 &&
 			         header[C4R_HDR_VERSION] != C4R__Supported_Version - 1) {
 				printf("lc4r: error, c4r file uses version %d and we support only %d\n",
 				       header[C4R_HDR_VERSION], C4R__Supported_Version);

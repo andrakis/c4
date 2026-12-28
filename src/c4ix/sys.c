@@ -736,8 +736,15 @@ int sys_open2(char *path, int flags, int mode) {
     // where a directory should be, one that may not be searched) is not a
     // host file's name
     if ((h = vfs_lookup_err(path)) != 2) return h == 13 ? -13 : -1;   // ENOENT
-    // the host's files are root's, 0644 (U2): nobody else writes them
-    if (!task_isroot(t) && ((flags & 3) != C4IX_O_RDONLY || sys_drivename(path))) return -13;
+    // the host's files are root's, 0644 (U2): nobody else writes them. A
+    // name that is not a host file either is ENOENT, as Linux's open says
+    // (PostgreSQL's WAL setup opens a segment for writing to learn whether
+    // it is there yet, and takes only ENOENT for no)
+    if (!task_isroot(t) && ((flags & 3) != C4IX_O_RDONLY || sys_drivename(path))) {
+        if ((h = open(path, 0)) < 0) return -1;
+        close(h);
+        return -13;
+    }
     // Mask to the flags the host may see, but O_NONBLOCK must survive:
     // dropping it silently turns a caller's non-blocking descriptor
     // into a blocking one, and vfs_read on a VN_HOSTFILE goes straight

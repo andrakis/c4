@@ -193,6 +193,8 @@ static void user(int alice) {
     said("open f-oth for writing", try_open("f-oth", O_WRONLY));
     said("open f-oth with O_TRUNC", try_open("f-oth", O_RDONLY | O_TRUNC));
     said("open f-none for reading", try_open("f-none", O_RDONLY));
+    said("open nosuch (not there) for writing", try_open("nosuch", O_WRONLY));
+    said("open nosuch (not there) for reading and writing", try_open("nosuch", O_RDWR));
     said("open ownerfirst (0070, alice's) for reading", try_open("ownerfirst", O_RDONLY));
     // directories: x to look in one, r to list it, w to make or remove
     said("stat d-x/in (no x on d-x)", stat(at("d-x/in"), &st));

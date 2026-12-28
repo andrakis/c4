@@ -776,7 +776,7 @@ typedef struct __c4ix_file {
     int pos;            // read: next byte; write: bytes waiting
     int len;            // read: bytes in buf
     int ungot;          // -1, or the byte ungetc gave back
-    int lk, lkown, lkdep;   // threads: the lock, whose (its block), how deep (stdio.c)
+    long lk, lkown; int lkdep;   // threads: the lock, whose (its block), how deep (stdio.c)
 } FILE;
 // __F_DIRTY: buf holds output not yet written, pos bytes of it. Otherwise it
 // holds what was read ahead, if anything: one or the other, for "r+" and the rest

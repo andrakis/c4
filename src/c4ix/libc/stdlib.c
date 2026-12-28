@@ -23,8 +23,8 @@ static char *mal_at, *mal_end;      // what is left of the last chunk
 static int mal_chunk;               // the last one's size
 static int mal_lk;
 int __c4ix_threads();
-void umutex_lock(int *m);
-void umutex_unlock(int *m);
+void umutex_lock(long *m);
+void umutex_unlock(long *m);
 
 // the list of blocks of T bytes, their size word among them, and *T as they are
 static int mal_list(int *t) {
@@ -159,18 +159,18 @@ char *realloc(char *p, int n) {
 
 // ---- exit ----
 
-static int *atexit_fns;
+static long *atexit_fns;
 static int atexit_n;
 
-int atexit(int fn) {
-    if (!atexit_fns) atexit_fns = (int *)malloc(32 * sizeof(int));
+int atexit(long fn) {
+    if (!atexit_fns) atexit_fns = (long *)malloc(32 * sizeof(long));
     if (!atexit_fns || atexit_n >= 32) return -1;
     atexit_fns[atexit_n++] = fn;
     return 0;
 }
 
 void exit(int code) {
-    int fn;
+    long fn;
     while (atexit_n > 0) { fn = atexit_fns[--atexit_n]; fn(); }
     fflush(stdout);
     fflush(stderr);
@@ -390,7 +390,7 @@ static int env_room(int n) {
     have = env_count();
     cap = env_cap * 2;
     if (cap < n + 16) cap = n + 16;
-    if (!(v = (char **)malloc((cap + 1) * sizeof(int)))) { errno = ENOMEM; return 0; }
+    if (!(v = (char **)malloc((cap + 1) * sizeof(char *)))) { errno = ENOMEM; return 0; }
     i = 0;
     while (i < have) { v[i] = environ[i]; ++i; }
     v[have] = 0;
@@ -417,7 +417,7 @@ static int env_keep(char *s) {
     int cap;
     if (env_nmade == env_capmade) {
         cap = env_capmade * 2 + 16;
-        if (!(v = (char **)realloc((char *)env_made, cap * sizeof(int)))) { errno = ENOMEM; return 0; }
+        if (!(v = (char **)realloc((char *)env_made, cap * sizeof(char *)))) { errno = ENOMEM; return 0; }
         env_made = v;
         env_capmade = cap;
     }

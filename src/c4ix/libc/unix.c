@@ -12,11 +12,11 @@
 // name; a thread's is a word of its block (libc.h's errno)
 #undef errno
 int errno;
-int *__c4ix_tb();
+long *__c4ix_tb();
 int *__c4ix_errno() {
-    int *tb;
+    long *tb;
     tb = __c4ix_tb();
-    return tb ? tb + 4 : &errno;
+    return tb ? (int *)(tb + 4) : &errno;
 }
 #define errno (*__c4ix_errno())
 
@@ -122,7 +122,7 @@ static int path_errno(char *path) {
 }
 
 int open(char *path, int flags, ...) {
-    int fd, st[4], mode;
+    int fd; long st[4]; int mode;
     struct stat s;
     va_list ap;
     va_list walk;
@@ -179,11 +179,11 @@ void __attribute__((constructor)) __unix_write_err() { __c4ix_write_err = write_
 
 // A RAM file seeks; anything else is a pipe, the console or a host file
 off_t lseek(int fd, off_t off, int whence) {
-    int r, st[ST_WORDS], pos[2];
-    if (sizeof(int) == 4) {
+    long r, st[ST_WORDS], pos[2];
+    if (sizeof(long) == 4) {
         // two words: SYS_LSEEK64 (docs/c4ix-lfs.md), which a kernel without
         // C4IX_LFS answers too, to 2 GB less a byte
-        pos[0] = (int)off; pos[1] = (int)(off >> 32);
+        pos[0] = (long)off; pos[1] = (long)(off >> 32);
         if (ulseek64(fd, pos, whence) >= 0) return ((off_t)pos[1] << 32) | ((off_t)pos[0] & 0xFFFFFFFFll);
     } else if ((r = ulseek(fd, off, whence)) >= 0) return r;
     if (ufstat(fd, st, ST_WORDS) < 0) return fail(EBADF);
@@ -262,7 +262,7 @@ int fork() {
 
 // The kernel's exit code and signal, as POSIX encodes them in a status
 int waitpid(int pid, int *status, int options) {
-    int r, st[2];
+    int r; long st[2];
     st[0] = 0; st[1] = 0;
     if ((r = uwaitpid(pid, st, options & WNOHANG)) < 0) return fail(ECHILD);
     if (r > 0 && status) *status = st[1] ? st[1] & 127 : (st[0] & 255) << 8;
@@ -290,7 +290,7 @@ int pipe(int *fds) { return upipe(fds) < 0 ? fail(EMFILE) : 0; }
 // the kernel's errno (ENOENT, EACCES, EBUSY ...); its -1 is EPERM (U2: a
 // sticky directory's entry of someone else's) where the entry is there
 static int unlink_err(char *path, int r) {
-    int st[4];
+    long st[4];
     if (r < -1) return fail(0 - r);
     return fail(ulstat2(path, st, 1) == 0 ? EPERM : ENOENT);
 }
@@ -375,12 +375,12 @@ int access(char *path, int mode) {
 }
 
 // the kernel's record (ST_*) as a struct stat
-static void stat_fill(struct stat *s, int *st) {
+static void stat_fill(struct stat *s, long *st) {
     memset((char *)s, 0, sizeof(struct stat));
     s->st_mode = st[ST_MODE];
     // the size whole, from its two words (ST_SIZE_LO, ST_SIZE_HI): past 2 GB
     // on a disk of a kernel with C4IX_LFS
-    if (sizeof(int) == 4) s->st_size = ((off_t)st[ST_SIZE_HI] << 32) | ((off_t)st[ST_SIZE_LO] & 0xFFFFFFFFll);
+    if (sizeof(long) == 4) s->st_size = ((off_t)st[ST_SIZE_HI] << 32) | ((off_t)st[ST_SIZE_LO] & 0xFFFFFFFFll);
     else s->st_size = st[ST_SIZE];
     // its times, to the second (memset: no nanoseconds). Where the kernel
     // knows none (a host's file, a machine with no date), the order of
@@ -403,7 +403,7 @@ static void stat_fill(struct stat *s, int *st) {
 }
 
 int stat(char *path, struct stat *s) {
-    int st[ST_WORDS];
+    long st[ST_WORDS];
     if (NO_PATH(path) || ustat2(path, st, ST_WORDS) < 0) return fail(path_errno(path));
     stat_fill(s, st);
     return 0;
@@ -411,14 +411,14 @@ int stat(char *path, struct stat *s) {
 
 // a symbolic link's own record, not what it names (S_IFLNK, its target's length)
 int lstat(char *path, struct stat *s) {
-    int st[ST_WORDS];
+    long st[ST_WORDS];
     if (NO_PATH(path) || ulstat2(path, st, ST_WORDS) < 0) return fail(path_errno(path));
     stat_fill(s, st);
     return 0;
 }
 
 int fstat(int fd, struct stat *s) {
-    int st[ST_WORDS];
+    long st[ST_WORDS];
     if (ufstat(fd, st, ST_WORDS) < 0) return fail(EBADF);
     stat_fill(s, st);
     return 0;
@@ -557,13 +557,13 @@ static int dir_scan(char *path, char ***list, int filter, int cmp, int old) {
     int n, cap, sz;
     if (!(d = opendir(path))) return -1;
     cap = 16;
-    if (!(v = (char **)malloc(cap * sizeof(int)))) { closedir(d); errno = ENOMEM; return -1; }
+    if (!(v = (char **)malloc(cap * sizeof(char *)))) { closedir(d); errno = ENOMEM; return -1; }
     n = 0;
     while ((e = old ? (char *)dir_next64(d) : (char *)dir_next(d))) {
         if (filter && !filter(e)) continue;
         if (n == cap) {
             cap = cap * 2;
-            if (!(nv = (char **)realloc((char *)v, cap * sizeof(int)))) break;
+            if (!(nv = (char **)realloc((char *)v, cap * sizeof(char *)))) break;
             v = nv;
         }
         if (old) sz = sizeof(struct __dirent64);
@@ -581,7 +581,7 @@ static int dir_scan(char *path, char ***list, int filter, int cmp, int old) {
         return -1;
     }
     closedir(d);
-    if (cmp && n > 1) qsort((char *)v, n, sizeof(int), cmp);
+    if (cmp && n > 1) qsort((char *)v, n, sizeof(char *), cmp);
     *list = v;
     return n;
 }
@@ -756,7 +756,7 @@ time_t mktime(struct tm *tm) { return timegm(tm); }
 // The date where the machine has one (the kernel's SYS_CLOCK, from the
 // host: docs/c4ix-tls.md), else the seconds since the boot, as before
 time_t time(time_t *t) {
-    int s, ts[2];
+    int s; long ts[2];
     if (uclock(0, ts) == 0) s = ts[0];
     else s = __time() / 1000;
     if (t) *t = s;
@@ -766,7 +766,7 @@ time_t time(time_t *t) {
 // Linux's clocks: the realtime ones are the date (the boot's seconds on a
 // machine without one); every other the time since the start
 int clock_gettime(clockid_t id, struct timespec *tp) {
-    int ts[2];
+    long ts[2];
     if (id < 0 || id > CLOCK_BOOTTIME) return fail(EINVAL);
     if ((id != CLOCK_REALTIME && id != CLOCK_REALTIME_COARSE) || uclock(0, ts) < 0) uclock(1, ts);
     if (tp) { tp->tv_sec = ts[0]; tp->tv_nsec = ts[1]; }

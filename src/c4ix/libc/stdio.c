@@ -73,13 +73,13 @@ static int file_buf(FILE *f) {
 // whose owner is the thread's block (the first thread's is 1), so that a
 // call inside another -- vfprintf's fputc, fclose's fflush -- takes it
 // again. Nothing is locked until the program makes a thread.
-int *__c4ix_tb();
+long *__c4ix_tb();
 int __c4ix_threads();
-void umutex_lock(int *m);
-void umutex_unlock(int *m);
-static int stdio_me() { int *tb; tb = __c4ix_tb(); return tb ? (int)tb : 1; }
+void umutex_lock(long *m);
+void umutex_unlock(long *m);
+static long stdio_me() { long *tb; tb = __c4ix_tb(); return tb ? (long)tb : 1; }
 static void stdio_lock(FILE *f) {
-    int me;
+    long me;
     if (!__c4ix_threads()) return;
     me = stdio_me();
     if (f->lkown == me) { ++f->lkdep; return; }

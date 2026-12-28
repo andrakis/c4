@@ -124,13 +124,13 @@ static int dns_server_conf() {
     FILE *f;
     char line[256];
     char *w[4];
-    int n, a, v[KNI_WORDS];
+    int n, a; long v[KNI_WORDS];
     if ((f = fopen("/etc/resolv.conf", "r"))) {
         while ((n = words(f, line, 256, w, 4)) >= 0)
             if (n >= 2 && !strcmp(w[0], "nameserver") && (a = dotted(w[1]))) { fclose(f); return a; }
         fclose(f);
     }
-    if (__c4ix_sys(KS_NETCTL, 0, (int)v, KNI_WORDS) < KNI_WORDS) return 0;
+    if (__c4ix_sys(KS_NETCTL, 0, (long)v, KNI_WORDS) < KNI_WORDS) return 0;
     return v[KNI_DNS] & ALL32;
 }
 
@@ -151,7 +151,7 @@ static int dns_skip(char *r, int n, int k) {
 static int dns_query(char *name, int server, int *again) {
     char q[300], r[512];
     char *p;
-    int fd, k, lab, n, id, tries, until, w[5], an, i, type, rdlen, a, answered;
+    int fd, k, lab, n, id, tries, until; long w[5]; int an, i, type, rdlen, a, answered;
     *again = 0;
     if (!server || !*name) return 0;
     // a number nobody can guess, as the port it is asked from (net.c): an answer
@@ -175,12 +175,12 @@ static int dns_query(char *name, int server, int *again) {
     a = 0;
     answered = 0;
     for (tries = 0; tries < 2 && !a && !answered; tries++) {
-        w[0] = (int)q; w[1] = k; w[2] = server; w[3] = 53;
-        if (__c4ix_sys(KS_SENDTO, fd, (int)w, 0) < 0) break;
+        w[0] = (long)q; w[1] = k; w[2] = server; w[3] = 53;
+        if (__c4ix_sys(KS_SENDTO, fd, (long)w, 0) < 0) break;
         until = __time() + 1500;
         while (1) {
-            w[0] = (int)r; w[1] = 512; w[2] = 0; w[3] = 0; w[4] = until;
-            n = __c4ix_sys(KS_RECVFROM, fd, (int)w, 0);
+            w[0] = (long)r; w[1] = 512; w[2] = 0; w[3] = 0; w[4] = until;
+            n = __c4ix_sys(KS_RECVFROM, fd, (long)w, 0);
             if (n < 0) break;
             if (n > 512) n = 512;
             if (n < 12 || (w[2] & ALL32) != server || w[3] != 53 || (((r[0] & 255) << 8) | (r[1] & 255)) != id || !(r[2] & 128)) continue;
@@ -214,7 +214,7 @@ static int resolve(char *host) {
     h_errno = 0;
     if ((a = dotted(host))) return a;
     if ((a = hosts(host, 0, 0, 0))) return a;
-    if ((a = __c4ix_sys(KS_NETCTL, 2, (int)host, 0) & ALL32)) return a;
+    if ((a = __c4ix_sys(KS_NETCTL, 2, (long)host, 0) & ALL32)) return a;
     if ((a = dns_query(host, dns_server(), &again))) return a;
     h_errno = again ? TRY_AGAIN : HOST_NOT_FOUND;
     return 0;
@@ -518,7 +518,7 @@ struct protoent *getprotobynumber(int proto) {
 // for this machine, else c4ix, until sethostname gives another
 int gethostname(char *name, size_t len) {
     char buf[68];
-    if (__c4ix_sys(KS_HOSTNAME, 0, (int)buf, 68) < 0) strcpy(buf, "c4ix");
+    if (__c4ix_sys(KS_HOSTNAME, 0, (long)buf, 68) < 0) strcpy(buf, "c4ix");
     if (strlen(buf) + 1 > len) { errno = ENAMETOOLONG; return 0 - 1; }
     strcpy(name, buf);
     return 0;
@@ -526,6 +526,6 @@ int gethostname(char *name, size_t len) {
 
 // 1 to 64 printed characters, no blank; EINVAL for any other. Root's (EPERM)
 int sethostname(char *name, size_t len) {
-    if (len < 1 || len > 64 || __c4ix_sys(KS_HOSTNAME, 1, (int)name, (int)len) < 0) { errno = geteuid() ? EPERM : EINVAL; return 0 - 1; }
+    if (len < 1 || len > 64 || __c4ix_sys(KS_HOSTNAME, 1, (long)name, (int)len) < 0) { errno = geteuid() ? EPERM : EINVAL; return 0 - 1; }
     return 0;
 }

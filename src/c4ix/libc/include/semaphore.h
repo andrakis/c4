@@ -11,7 +11,7 @@
 #include "libc.h"
 #include <time.h>
 
-typedef struct { int value; int waiters; } sem_t;
+typedef struct { long value; long waiters; } sem_t;
 #define SEM_FAILED ((sem_t *) 0)
 #define SEM_VALUE_MAX 2147483647
 

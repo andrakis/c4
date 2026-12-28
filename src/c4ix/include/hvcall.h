@@ -14,15 +14,15 @@
 enum { HVC_A0 = 0x564, HVC_A1 = 0x568, HVC_A2 = 0x56c, HVC_A3 = 0x570, HVC_CMD = 0x574, HVC_RES = 0x578,
        HVC_UNSET = 0 - 1234567890 };
 static int hvc_records;                 // 0 not known yet, 1 the hypervisor takes records, 2 it does not
-static int hv_call(int c, int a0, int a1, int a2, int a3) {
-    int rec[6];
+static long hv_call(int c, long a0, long a1, long a2, long a3) {
+    long rec[6];
     if (hvc_records != 2) {
         rec[0] = c; rec[1] = a0; rec[2] = a1; rec[3] = a2; rec[4] = a3; rec[5] = HVC_UNSET;
-        *(int *)HVC_CMD = ((int)rec >> 2) | (1 << 31);
+        *(long *)HVC_CMD = ((long)rec >> 2) | (1 << 31);
         if (hvc_records == 1 || rec[5] != HVC_UNSET) { hvc_records = 1; return rec[5]; }
         hvc_records = 2;
     }
-    *(int *)HVC_A0 = a0; *(int *)HVC_A1 = a1; *(int *)HVC_A2 = a2; *(int *)HVC_A3 = a3;
-    *(int *)HVC_CMD = c;
-    return *(int *)HVC_RES;
+    *(long *)HVC_A0 = a0; *(long *)HVC_A1 = a1; *(long *)HVC_A2 = a2; *(long *)HVC_A3 = a3;
+    *(long *)HVC_CMD = c;
+    return *(long *)HVC_RES;
 }

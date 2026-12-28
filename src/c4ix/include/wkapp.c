@@ -12,7 +12,7 @@ int  wa_olen, wa_rec;               // ... and where the one being made starts
 char *wa_in;                        // bytes read, not yet a whole record
 int  wa_ilen;
 
-int wa_sys(int num, int a, int b, int c) { return __c4_opcode(c, b, a, num); }
+int wa_sys(int num, long a, long b, long c) { return __c4_opcode(c, b, a, num); }
 
 // a 4-byte little-endian word, the same in either word size
 void wa_put32(char *p, int v) { p[0] = v; p[1] = v >> 8; p[2] = v >> 16; p[3] = v >> 24; }
@@ -24,13 +24,13 @@ int wa_get32(char *p) {
 }
 // an address's halves
 int wa_lo(char *p) { return (int)p; }
-int wa_hi(char *p) { if (sizeof(int) == 8) return ((int)p >> 16) >> 16; return 0; }
+int wa_hi(char *p) { if (sizeof(long) == 8) return ((long)p >> 16) >> 16; return 0; }
 
 void wkapp_flush() {
     int k, r;
     k = 0;
     while (k < wa_olen && wa_fout >= 0) {
-        r = wa_sys(200, wa_fout, (int)(wa_out + k), wa_olen - k);       // SYS_WRITE
+        r = wa_sys(200, wa_fout, (long)(wa_out + k), wa_olen - k);       // SYS_WRITE
         if (r <= 0) { wa_gone = 1; break; }
         k = k + r;
     }
@@ -74,8 +74,8 @@ void wa_num(int v) {
 }
 
 int wa_isfifo(int fd) {
-    int st[8];
-    if (wa_sys(236, fd, (int)st, 8) < 0) return 0;     // SYS_FSTAT: ST_MODE in word 6
+    long st[8];
+    if (wa_sys(236, fd, (long)st, 8) < 0) return 0;     // SYS_FSTAT: ST_MODE in word 6
     return st[6] == 4534;                               // S_IFIFO | 0666
 }
 
@@ -85,7 +85,7 @@ int wa_read() {
     if (n < 0 && wa_ilen < 8) { wa_gone = 1; return 0 - 1; }
     if (n > 2 * WKAPP_REC_MAX - wa_ilen) n = 2 * WKAPP_REC_MAX - wa_ilen;
     if (n > 0) {
-        n = wa_sys(201, wa_fin, (int)(wa_in + wa_ilen), n);   // SYS_READ
+        n = wa_sys(201, wa_fin, (long)(wa_in + wa_ilen), n);   // SYS_READ
         if (n > 0) wa_ilen = wa_ilen + n;
     }
     return 0;
@@ -105,8 +105,8 @@ int wkapp_open() {
         wa_in = (char *)malloc(2 * WKAPP_REC_MAX + 64);
         if (!wa_out || !wa_in) return 0;
     }
-    wa_fin = wa_sys(202, (int)"/dev/null", 0, 0);       // SYS_OPEN
-    wa_fout = wa_sys(202, (int)"/dev/null", 0, 0);
+    wa_fin = wa_sys(202, (long)"/dev/null", 0, 0);       // SYS_OPEN
+    wa_fout = wa_sys(202, (long)"/dev/null", 0, 0);
     if (wa_fin < 0 || wa_fout < 0) { if (wa_fin >= 0) wa_sys(203, wa_fin, 0, 0); wa_fin = -1; wa_fout = -1; return 0; }
     pid = wa_sys(209, 0, 0, 0);                         // SYS_GETPID
     wa_olen = 0;
@@ -117,7 +117,7 @@ int wkapp_open() {
     wa_out[wa_olen] = 27; wa_out[wa_olen + 1] = '\\'; wa_olen = wa_olen + 2;
     n = 0;
     k = 0;
-    while (k < wa_olen) { n = wa_sys(200, 1, (int)(wa_out + k), wa_olen - k); if (n <= 0) break; k = k + n; }
+    while (k < wa_olen) { n = wa_sys(200, 1, (long)(wa_out + k), wa_olen - k); if (n <= 0) break; k = k + n; }
     wa_olen = 0;
     // the pipes, then the welcome: 5 seconds at most
     k = 0;

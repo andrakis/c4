@@ -381,6 +381,31 @@ static int mmu_valloc(int np) {
     return 0;
 }
 
+// ... from the window's top down: the highest NP free pages in a run, taken.
+// A task's big map goes there (mmu_mapnew), so that the small regions
+// next-fit puts at the bottom -- programs, heaps, stacks, a running task's
+// among them -- never sit between it and the next big one. With every
+// region next-fit, a program started after a big map was made sat past it,
+// and once the map went the window's room was in two pieces: after a 128 MB
+// map, a 380 MB one no longer fitted a 512 MB window
+static int mmu_valloc_top(int np) {
+    int i, run, k, all;
+    all = (1 << 31) | ((1 << 31) - 1);   // a word's 32 bits all set, at either word size
+    i = MMU_WINPAGES - 1; run = 0;
+    while (i >= 1) {
+        // (a word of pages all taken, at once)
+        if ((i & 31) == 31 && (mmu_vbits[i >> 5] & all) == all) { run = 0; i = i - 32; continue; }
+        if (mmu_vbits[i >> 5] & (1 << (i & 31))) run = 0;
+        else if (++run == np) {
+            k = i;
+            while (k < i + np) { mmu_vbits[k >> 5] = mmu_vbits[k >> 5] | (1 << (k & 31)); ++k; }
+            return mmu_uoff + i * MMU_PAGE;
+        }
+        --i;
+    }
+    return 0;
+}
+
 // ... the NP pages from VA, if every one of them is free: taken, 1; else 0
 static int mmu_vtake(int va, int np) {
     int i, k;
@@ -2596,8 +2621,10 @@ int mmu_window() { return mmu_on && mmu_uoff; }
 // map's object); at AT, where those addresses are free (MAP_FIXED), or
 // anywhere (AT 0). Its address, or 0. An object made anywhere leaves the
 // window's next addresses after it alone for a while (MMU_OBJGAP: the next
-// region is put past them), so that it has room to grow into (mmu_objgrow)
-enum { MMU_OBJGAP = 4096 };
+// region is put past them), so that it has room to grow into (mmu_objgrow).
+// A task's map of MMU_BIGMAP pages or more goes at the window's top
+// (mmu_valloc_top), the rest where next-fit puts them
+enum { MMU_OBJGAP = 4096, MMU_BIGMAP = 4096 };
 static int mmu_mapnew(struct task *t, int n, int at) {
     struct urgn *r;
     int np;
@@ -2610,6 +2637,7 @@ static int mmu_mapnew(struct task *t, int n, int at) {
     r->map = t ? 1 : 2;
     klock_take(mmu_ulock);
     if (at) r->va = mmu_vtake(at, np) ? at : 0;
+    else if (t && np >= MMU_BIGMAP) r->va = mmu_valloc_top(np);
     else if ((r->va = mmu_valloc(np)) && !t && mmu_vnext + MMU_OBJGAP < MMU_WINPAGES) mmu_vnext = mmu_vnext + MMU_OBJGAP;
     if (!r->va) { klock_drop(mmu_ulock); sl4b_free(mmu_rcache, (char *)r); return 0; }
     mmu_setvpg(r->va, np, r);

@@ -91,6 +91,7 @@ static int bands[8] = { 0x5fd7ff, 0xffaf5f, 0x87ff87, 0xff87d7, 0xd7d75f, 0xaf87
 struct xmod {
     char path[XPATH];
     char *buf; int bufn, W;
+    int lp64;                             // c4lc -mlp64's (.c4r version 4, plan-lp64 L3)
     int *code; int ncode; char *data; int ndata, memsz;
     int *ptype; int *pval;                // per code word: the patch on it, 0 none
     int nsym; int *sid; int *scls; int *sattr; int *sval; char **sname;
@@ -299,6 +300,7 @@ static struct xmod *xm_read(char *path, char *msg) {
     W = (b[4] & 255) / 8;
     if (W != 4 && W != 8) { ui_cpy(msg, "A word size this cannot read"); xm_free(m); return 0; }
     m->W = W;
+    m->lp64 = (b[3] & 255) == 4;
     p = 5;
     m->memsz = xm_word(m, p); p = p + W;
     if (W == 4) p = p + W;
@@ -1515,6 +1517,8 @@ void xp_draw(int *xi, int ox, int oy, int cw, int ch, int *cols, int modified, i
         else ui_cat(xb, "no source map");
         i = 1;
         while (i < x->nmod) { ui_cat(xb, i == 1 ? "; loads " : ", "); ui_ncat(xb, ui_base(x->mods[i]->path), 300); ++i; }
+        // the data model (plan-lp64 L3)
+        ui_cat(xb, m->lp64 ? "; LP64" : m->W == 8 ? "; ILP64" : "; ILP32");
     }
     else if (x->here < 0) ui_cpy(xb, "The map does not name this file");
     else ui_cpy(xb, x->opt ? "Compiled with -g -O" : "Compiled with -g");

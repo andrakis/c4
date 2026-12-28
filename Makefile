@@ -4945,6 +4945,17 @@ PHONY += test-c4ix-bigimage
 test-c4ix-w32op: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar $(LC32_BIN) $(LC64_BIN) c4rlink32 $(C4RLINK)
 	bash $(C4PC_TESTS)/test-c4ix-w32op.sh
 PHONY += test-c4ix-w32op
+# LP64 programs in C4IX (plan-lp64 L3): an LP64 hello against its stub
+# library in /lib/lp64, an ILP64 library there refused, and a 32-bit kernel
+# refusing an LP64 program (test-c4ix-lp64.sh, which test-c4pc runs too)
+test-c4ix-lp64: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar c4sc-host $(C4RLINK)
+	bash $(C4PC_TESTS)/test-c4ix-lp64.sh
+PHONY += test-c4ix-lp64
+# c4rlink and the data model, and the LP64 hello on the bare 64-bit
+# machines (src/tests/lp64link.sh, which test-c4lc runs too)
+test-lp64link: c4m c4m32 c4mp c4mpg c4pc-host c4pc-host64w $(LC32_BIN) $(LC64_BIN) c4rlink32 $(C4RLINK) $(C4RDUMP)
+	@LP64_LC64="$(call lc64,)" LP64_LC32="$(call lc32,)" bash src/tests/lp64link.sh
+PHONY += test-lp64link
 # sh's exec (test-c4ix-shexec.sh, which test-c4pc runs too): redirections the
 # shell's own, CMD in its place; pcre2's ./configure run by sh to the end;
 # 32 and 64 bits (configure at 32)
@@ -5976,7 +5987,7 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	for f in src/tests/*.c; do \
 		case $$f in \
 		*/genfloat.c|*/test_illins.c) continue;; \
-		*/c4lc_pp.c|*/srcmap_probe.c|*/srcmap_link.c|*/c4lc_bfl.c|*/c4lc_typedef_paren.c|*/c4lc_edgaps.c|*/c4lc_where.c|*/c4lc_i32.c|*/c4lc_cnum.c|*/c4lc_vwide_?.c|*/c4lc_ppnum.c|*/c4lc_inclnext*.c|*/c4lc_w32op.c|*/c4lc_lp64.c|*/c4lc_lp64b.c) continue;; \
+		*/c4lc_pp.c|*/srcmap_probe.c|*/srcmap_link.c|*/c4lc_bfl.c|*/c4lc_typedef_paren.c|*/c4lc_edgaps.c|*/c4lc_where.c|*/c4lc_i32.c|*/c4lc_cnum.c|*/c4lc_vwide_?.c|*/c4lc_ppnum.c|*/c4lc_inclnext*.c|*/c4lc_w32op.c|*/c4lc_lp64.c|*/c4lc_lp64b.c|*/lp64_hello.c|*/lp64_stub.c) continue;; \
 		*/oldtest_vararg*.c|*/oldvararg3.c|*/test_vprintf.c|*/vararg*.c) \
 			$(PREPROC) $$f > .c4lc_pp.c 2>/dev/null; \
 			./c4sp src/c4sp/lisp/c4lc-ast.lisp -check .c4lc_pp.c | grep -q "^parse ok" || exit 1;; \
@@ -6237,6 +6248,10 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	   echo "  vwide ok under -mlp64, gcc -m64's answers: c4lc $$fl"; \
 	 done
 	@rm -f .c4lc_ea.c4o .c4lc_eb.c4o .c4lc_e.c4r
+	# c4rlink and the data model (plan-lp64 L3): one model to a program,
+	# refused mixes named, an LP64 program's libraries at /lib/lp64, and an
+	# LP64 hello against its stub library on every 64-bit machine
+	@LP64_LC64="$(call lc64,)" LP64_LC32="$(call lc32,)" bash src/tests/lp64link.sh
 	# preprocessing numbers (c4lc-design 14.22): 3des_tab is one token to
 	# ## and #, and no macro's name is looked for inside it. gcc's answers,
 	# by the Lisp at 64 bits and lc32 at 32

@@ -1184,6 +1184,8 @@ int machine_boot(machine *m, const u8 *img, u32 len, int argc, char **argv) {
 
   if (len < 13 || img[0] != 'C' || img[1] != '4' || img[2] != 'R') { machine_emits(m, "c4pc: not a .c4r image\n"); return -1; }
   int version = img[3];
+  /* version 4 is c4lc -mlp64's LP64, a 64-bit image (plan-lp64 L3) */
+  if (version == 4 && WB == 4) { machine_emits(m, "c4pc: an LP64 image (c4lc -mlp64): it needs the 64-bit machine\n"); return -1; }
   if (img[4] != WBITS) {
     machine_emits(m, WB == 4 ? "c4pc: a 32-bit machine; the image is not 32-bit\n"
                              : "c4pc: a 64-bit machine; the image is not 64-bit\n");

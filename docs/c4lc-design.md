@@ -2993,7 +2993,9 @@ bytes, and not before.
   pointer's slot is patched as a word, as always.
 - **The image says it:** an `-mlp64` object or image is format version 4
   (c4r.lisp's `c4r:lp64`): v3's layout, its ints 4 bytes. load-c4r.c loads
-  it; c4rlink's and the loaders' refusal to mix models is L3's.
+  it. c4rlink links only units of one model and writes theirs, an LP64
+  program's `-l` libraries at `/lib/lp64/`, and C4IX's loader refuses a
+  library of the other model (plan-lp64 L3; src/c4cc/README.md's format).
 - **Headers** are told by `__LP64__`, `_LP64` and `__c4_lp64__`, defined
   by both drivers (c4lc.lisp, c4sc's body.h) under `-mlp64` at 64 bits.
 

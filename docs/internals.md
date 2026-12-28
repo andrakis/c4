@@ -762,7 +762,11 @@ destructors (like the `atexit` runner) after.
 
 c4cc writes format version 2. c4lc, c4fc and `c4rlink` write version 3,
 which puts a MEMSZ word in the old header padding, so uninitialized globals
-become zero-filled BSS instead of bytes in the file. Objects may also hold a
+become zero-filled BSS instead of bytes in the file. Version 4 is version
+3 in the LP64 data model, c4lc `-mlp64`'s at 64 bits (a 4-byte `int`,
+docs/c4lc-design.md 14.41): loaders map it as version 3, c4rlink and C4IX's
+loader keep a program's units and libraries to one model, and a 32-bit
+machine refuses it (src/c4cc/README.md). Objects may also hold a
 fifth patch type, -5, which c4rlink resolves, and a trailer of tagged chunks
 (SMAP, c4lc `-g`'s source map) that every loader stops before. `load-c4r.c`
 reads both versions; [src/c4cc/README.md](../src/c4cc/README.md) has the full
@@ -2006,6 +2010,15 @@ and resolves each module's patches against the libraries' exports.
   CPU-local window, so each CPU sees its own task's; under the MMU they are
   on a page user mode may read.
 - A `-fpic` library may use another library's functions, not its globals.
+
+- **One model to a program** (plan-lp64 L3). An LP64 program (c4lc
+  `-mlp64`, format version 4) names its libraries in `/lib/lp64` (c4rlink
+  writes that path), and each library loaded must be LP64 too; an ILP64
+  program's must not be. A mismatch is refused at spawn: `c4ix: loader:
+  /mnt/a/prog needs /lib/lp64/libstub.c4s, which is ILP64, and the program
+  is LP64 (c4lc -mlp64)`. A 32-bit kernel refuses an LP64 program, and
+  compat32 a version-4 32-bit one. The syscalls are words in both models,
+  so nothing else in the kernel knows the model.
 
 The shared libraries are `/lib/libc.c4s` (C4IX's C library, `src/c4ix/libc`),
 `/lib/libc4ix.c4s` (`libc4ix.c` with `window.c` and `cpustat.c`),

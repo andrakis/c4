@@ -112,7 +112,9 @@ export function readC4r(bytes) {
   const st = chunks.find(c => c.tag === 'STUB');
   const stub = st ? readStub(st.payload) : null;
 
-  return { version, wordBits, entry, code, codeHi, data, memsz, patches, cons, des, symbols, chunks, smap, svar, stub,
+  // the data model (plan-lp64 L3): version 4 is c4lc -mlp64's, LP64
+  const model = version === 4 ? 'LP64' : wordBits === 64 ? 'ILP64' : 'ILP32';
+  return { version, wordBits, model, entry, code, codeHi, data, memsz, patches, cons, des, symbols, chunks, smap, svar, stub,
            trailing: bytes.length - p, size: bytes.length };
 }
 

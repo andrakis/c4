@@ -309,6 +309,8 @@ bash src/c4pc/tests/test-c4ix-shebang.sh || fail=1
 bash src/c4pc/tests/test-c4ix-bigimage.sh || fail=1
 # LW LWU SW SXW in a C4IX program, the MMU's: page edges and faults (test-c4ix-w32op.sh)
 bash src/c4pc/tests/test-c4ix-w32op.sh || fail=1
+# LP64 programs: the loader by model, /lib/lp64, a 32-bit kernel refusing one (test-c4ix-lp64.sh)
+bash src/c4pc/tests/test-c4ix-lp64.sh || fail=1
 # sh's exec, and a ./configure that sh runs (test-c4ix-shexec.sh)
 bash src/c4pc/tests/test-c4ix-shexec.sh || fail=1
 # Modes and owners, stored and said (test-c4ix-modes.sh): 32 and 64 bits

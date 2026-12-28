@@ -65,7 +65,7 @@ const source = path => {
   return null;
 };
 const session = new Session(target, prog, { print: s => console.log(s), source });
-console.log(`c4dbg: ${target.info.engine}, ${target.info.cpus} CPU${target.info.cpus > 1 ? 's' : ''}, ${imgPath}` +
+console.log(`c4dbg: ${target.info.engine}, ${target.info.cpus} CPU${target.info.cpus > 1 ? 's' : ''}, ${imgPath} (${prog.img.model})` +
   (prog.map ? `: ${prog.map.rows.length} rows over ${prog.files.length} files` : ': no source map (compile it -g)'));
 const os = await C4ix.detect(target, prog, sysrootImages(o.sysroot || join(dirname(imgPath), 'disk'), { existsSync, readFileSync, join, basename }));
 if (os) {

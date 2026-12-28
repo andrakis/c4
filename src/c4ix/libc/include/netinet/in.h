@@ -31,6 +31,29 @@ enum { IP_TOS = 1, IP_TTL = 2, IP_MULTICAST_IF = 32, IP_MULTICAST_TTL = 33 };
 #define INET_ADDRSTRLEN  16
 #define INET6_ADDRSTRLEN 46
 
+// IPv6's names, for programs written for both families (PostgreSQL's
+// libpq and hba.c, study-mariadb.md gap L6): C4IX's sockets are IPv4's, so
+// socket(AF_INET6, ...) still fails and such a program goes on in IPv4
+struct in6_addr { unsigned char s6_addr[16]; };
+struct sockaddr_in6 {
+    sa_family_t sin6_family;    // AF_INET6
+    in_port_t sin6_port;        // network order
+    unsigned int sin6_flowinfo;
+    struct in6_addr sin6_addr;
+    unsigned int sin6_scope_id;
+};
+extern struct in6_addr in6addr_any;        // ::
+extern struct in6_addr in6addr_loopback;   // ::1
+#define IN6ADDR_ANY_INIT { { 0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0 } }
+#define IN6ADDR_LOOPBACK_INIT { { 0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,1 } }
+enum { IPV6_V6ONLY = 26 };
+int __c4ix_in6is(const struct in6_addr *a, int what);
+#define IN6_IS_ADDR_UNSPECIFIED(a) __c4ix_in6is((a), 0)
+#define IN6_IS_ADDR_LOOPBACK(a)    __c4ix_in6is((a), 1)
+#define IN6_IS_ADDR_V4MAPPED(a)    __c4ix_in6is((a), 2)
+#define IN6_IS_ADDR_LINKLOCAL(a)   __c4ix_in6is((a), 3)
+#define IN6_IS_ADDR_MULTICAST(a)   ((a)->s6_addr[0] == 0xff)
+
 unsigned int htonl(unsigned int v);
 unsigned int ntohl(unsigned int v);
 unsigned short htons(unsigned int v);

@@ -656,6 +656,33 @@ wctype_t wctype(char *name);
 int iswctype(wint_t c, wctype_t t);
 wctrans_t wctrans(char *name);
 wint_t towctrans(wint_t c, wctrans_t t);
+
+// ---- locale_t (POSIX 2008, wchar.c): the C locale, the only one ----
+// newlocale takes "C", "POSIX", "" and C.UTF-8's names, the categories any;
+// every locale_t is the C one, and each *_l function is its plain one.
+// PostgreSQL's pg_locale.c and its regex code use them (study-mariadb.md, L4)
+typedef struct __c4ix_locale *locale_t;
+#define LC_GLOBAL_LOCALE ((locale_t) -1)
+locale_t newlocale(int mask, char *name, locale_t base);   // 0 and ENOENT for any other
+locale_t duplocale(locale_t l);
+void     freelocale(locale_t l);
+locale_t uselocale(locale_t l);                            // LC_GLOBAL_LOCALE: the C one
+int isalpha_l(int c, locale_t l); int isdigit_l(int c, locale_t l); int isalnum_l(int c, locale_t l);
+int isspace_l(int c, locale_t l); int isupper_l(int c, locale_t l); int islower_l(int c, locale_t l);
+int isxdigit_l(int c, locale_t l); int isprint_l(int c, locale_t l); int ispunct_l(int c, locale_t l);
+int iscntrl_l(int c, locale_t l); int isgraph_l(int c, locale_t l); int isblank_l(int c, locale_t l);
+int toupper_l(int c, locale_t l); int tolower_l(int c, locale_t l);
+int iswalnum_l(wint_t c, locale_t l); int iswalpha_l(wint_t c, locale_t l); int iswblank_l(wint_t c, locale_t l);
+int iswcntrl_l(wint_t c, locale_t l); int iswdigit_l(wint_t c, locale_t l); int iswgraph_l(wint_t c, locale_t l);
+int iswlower_l(wint_t c, locale_t l); int iswprint_l(wint_t c, locale_t l); int iswpunct_l(wint_t c, locale_t l);
+int iswspace_l(wint_t c, locale_t l); int iswupper_l(wint_t c, locale_t l); int iswxdigit_l(wint_t c, locale_t l);
+wint_t towlower_l(wint_t c, locale_t l);
+wint_t towupper_l(wint_t c, locale_t l);
+int strcoll_l(char *a, char *b, locale_t l);
+int strxfrm_l(char *d, char *s, int n, locale_t l);
+int wcscoll_l(wchar_t *a, wchar_t *b, locale_t l);
+int mbstowcs_l(wchar_t *ws, char *s, int n, locale_t l);
+int wcstombs_l(char *s, wchar_t *ws, int n, locale_t l);
 // the columns a character takes on a terminal (musl's, after Unicode's
 // tables): 0 to 255 as this locale has them -- 1 if printable (iswprint),
 // 0 for the 0, else -1, as glibc's C locale says -- and the rest as
@@ -700,6 +727,7 @@ int   atexit(int fn);
 void  abort();
 int   abs(int v);
 int   labs(int v);
+long long llabs(long long v);
 int   atoi(char *s);
 int   atol(char *s);
 int   strtol(char *s, char **end, int base);
@@ -982,7 +1010,13 @@ int *__c4cc_make_va(int count);
 int *__c4ix_vawide(int **ap);
 #endif
 
+// assert: nothing, its argument not evaluated, where NDEBUG is defined
+// (assert.h decides it again each time it is included, as C says)
+#ifdef NDEBUG
+#define assert(e) ((void) 0)
+#else
 #define assert(e) ((e) ? 0 : __assert_fail(#e, "", 0))
+#endif
 int __assert_fail(char *e, char *file, int line);
 
 // The BSDs' names for the integer types, which glibc gives by default (its

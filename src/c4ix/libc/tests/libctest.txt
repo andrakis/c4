@@ -57,6 +57,13 @@ statvfs: / 0 getloadavg 3 lld -5000000000 17179869184 -3 400000000 17179869185
 sscanf: ll 17179869184 -5000000000
 sscanf: lln 3 77
 procnetdev: Inter-
+shm_open: made 1, again 1, kept 'kept', bad name 1, unlink 0, gone 1
 chroot: 0 cwd /sub in 1 out 1 up / dotdot 1
 stdbool: sizeof 1, 0x100 1, bit 39 1, 0 0, true 1
+assert: with NDEBUG 0, without 1
+k1: libc named in data: 7 42 sqlite, as code's: 1 1 1
+locale_t: C 1, C.UTF-8 1, xx_YY 1 ENOENT, uselocale 1
+locale_t: isalpha_l 1 0, toupper_l Q, strcoll_l 1, strxfrm_l 4, iswspace_l 1
+getrusage: self 0, children 0, times 1, 5 -1 EINVAL
+ipv6 names: any 1 0, loopback 1 0, v4mapped 1, linklocal 0, family 1, socket 1
 libctest: done

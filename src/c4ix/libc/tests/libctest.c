@@ -25,8 +25,21 @@
 #include <grp.h>
 #include <sys/statvfs.h>
 #include <stdbool.h>
+#include <locale.h>
+#include <sys/resource.h>
+#include <sys/mman.h>
+#include <netinet/in.h>
 
 int by_value(int *a, int *b) { return *a - *b; }
+static int assert_with_ndebug(void);
+static int assert_without_ndebug(void);
+// K1: data words naming the shared libc's functions, which c4rlink keeps
+// for the loader (link_dsyms): the calls through them, and each the same
+// address as the function's taken in code
+static int (*k1_abs)(int) = abs;
+static int (*k1_tab[3])(const char *) = { atoi, 0, atoi };
+static char *(*k1_chr)(const char *, int) = strchr;
+static void *k1_addr[2] = { (void *) abs, (void *) strchr };
 int by_name(char **a, char **b) { return strcmp(*a, *b); }
 
 int main(int argc, char **argv) {
@@ -372,6 +385,29 @@ int main(int argc, char **argv) {
         }
     }
 
+    {
+        // shm_open, ftruncate, a shared map, and the name again (POSIX shm)
+        int fd, fd2, bad, un, gone;
+        char *p, *q;
+        char kept[8];
+        fd = shm_open("/libctest", O_RDWR | O_CREAT | O_EXCL, 0600);
+        ftruncate(fd, 8192);
+        p = (char *) mmap(0, 8192, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        strcpy(p + 4096, "kept");
+        munmap(p, 8192);
+        close(fd);
+        fd2 = shm_open("/libctest", O_RDWR, 0);
+        q = (char *) mmap(0, 8192, PROT_READ, MAP_SHARED, fd2, 0);
+        strcpy(kept, q != (char *) MAP_FAILED ? q + 4096 : "");
+        munmap(q, 8192);
+        close(fd2);
+        bad = shm_open("/a/b", O_RDWR, 0) < 0;
+        un = shm_unlink("/libctest");
+        gone = shm_open("/libctest", O_RDWR, 0) < 0;
+        printf("shm_open: made %d, again %d, kept '%s', bad name %d, unlink %d, gone %d\n", fd >= 0, fd2 >= 0,
+            kept, bad, un, gone);
+    }
+
     // chroot, last: /tmp/jail the root -- a file in it by its new name,
     // /tmp beyond reach, ".." stopping at "/", and getcwd from there
     {
@@ -410,6 +446,50 @@ int main(int argc, char **argv) {
         b3 = big & 0xff;
         printf("stdbool: sizeof %d, 0x100 %d, bit 39 %d, 0 %d, true %d\n", (int) sizeof(bool), (int) b1, (int) b2, (int) b3, true);
     }
+    // assert.h: NDEBUG decides at each inclusion (L2); 0 when the
+    // argument was not evaluated, 1 when it was
+    printf("assert: with NDEBUG %d, without %d\n", assert_with_ndebug(), assert_without_ndebug());
+    printf("k1: libc named in data: %d %d %s, as code's: %d %d %d\n", k1_abs(-7), k1_tab[2]("42"),
+           k1_chr("pg-sqlite", 's'), k1_addr[0] == (void *) abs, k1_addr[1] == (void *) strchr, k1_tab[1] == 0);
+    {
+        // locale_t (L4): the C locale's, by any of its names
+        locale_t lc, l2;
+        char xb[8];
+        lc = newlocale(LC_ALL_MASK, "C", 0);
+        l2 = newlocale(LC_COLLATE_MASK, "xx_YY.UTF-8", 0);
+        printf("locale_t: C %d, C.UTF-8 %d, xx_YY %d %s, uselocale %d\n", lc != 0,
+            newlocale(LC_CTYPE_MASK, "C.UTF-8", 0) == lc, l2 == 0, errno == ENOENT ? "ENOENT" : "?", uselocale(lc) == LC_GLOBAL_LOCALE);
+        printf("locale_t: isalpha_l %d %d, toupper_l %c, strcoll_l %d, strxfrm_l %d, iswspace_l %d\n",
+            isalpha_l('a', lc) != 0, isalpha_l('1', lc) != 0, toupper_l('q', lc), strcoll_l("abc", "abd", lc) < 0,
+            strxfrm_l(xb, "word", 8, lc), iswspace_l(' ', lc) != 0);
+        freelocale(lc);
+        // getrusage (L1)
+        struct rusage ru;
+        int r1, r2, r3;
+        r1 = getrusage(RUSAGE_SELF, &ru);
+        r2 = getrusage(RUSAGE_CHILDREN, &ru);
+        r3 = getrusage(5, &ru);
+        printf("getrusage: self %d, children %d, times %d, 5 %d %s\n", r1, r2,
+            ru.ru_utime.tv_sec >= 0 && ru.ru_utime.tv_usec >= 0 && ru.ru_utime.tv_usec < 1000000, r3, errno == EINVAL ? "EINVAL" : "?");
+        // IPv6's names (L6); an AF_INET6 socket is still refused
+        struct sockaddr_in6 s6;
+        struct in6_addr mapped;
+        memset(&mapped, 0, sizeof mapped);
+        mapped.s6_addr[10] = 0xff; mapped.s6_addr[11] = 0xff; mapped.s6_addr[15] = 7;
+        s6.sin6_family = AF_INET6;
+        printf("ipv6 names: any %d %d, loopback %d %d, v4mapped %d, linklocal %d, family %d, socket %d\n",
+            IN6_IS_ADDR_UNSPECIFIED(&in6addr_any), IN6_IS_ADDR_UNSPECIFIED(&in6addr_loopback),
+            IN6_IS_ADDR_LOOPBACK(&in6addr_loopback), IN6_IS_ADDR_LOOPBACK(&in6addr_any),
+            IN6_IS_ADDR_V4MAPPED(&mapped), IN6_IS_ADDR_LINKLOCAL(&mapped), s6.sin6_family == AF_INET6,
+            socket(AF_INET6, SOCK_STREAM, 0) < 0);
+    }
     printf("libctest: done\n");
     return 0;
 }
+
+#define NDEBUG
+#include <assert.h>
+static int assert_with_ndebug(void) { int n = 0; assert(n++ == 99); return n; }
+#undef NDEBUG
+#include <assert.h>
+static int assert_without_ndebug(void) { int n = 0; assert(n++ == 0); return n; }

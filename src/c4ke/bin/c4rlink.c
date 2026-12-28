@@ -89,6 +89,8 @@
 // defines stays a symbol patch in the output, and the output records
 // that it needs LIB: a static global named __c4_needed whose value is
 // the data offset of LIB's run-time path, "/lib/" and LIB's base name.
+// A program's data word naming what LIB defines stays a DSYM patch (-5),
+// and a static __c4_dsym says the image has some (add_dsym).
 // C4IX's loader (src/c4ix/loader.c) reads those, loads each library,
 // and resolves the patches against what it exports. The record is a
 // symbol rather than a new section because every reader of .c4r in
@@ -151,6 +153,7 @@ enum { CL_LIBMAX = 8, CLL_STRUCT = 0, CLL_PATH, CLL_USED, CLL__Sz };
 int *cl_libs;
 int  cl_nlibs;
 int  cl_needed_at;    // where add_needed puts the next library's name
+int  cl_ndsym;        // a program's data words naming a library's symbol (add_dsym)
 
 // A module's data offset OFF, in the merged image. Every module's
 // initialized data comes first, each at its CL_OFFSET_DATA; then the
@@ -576,6 +579,28 @@ static int lib_defines (char *name, int len) {
 	return -1;
 }
 
+// A program whose data names a library's symbol (cl_ndsym) says so with a
+// static __c4_dsym, its value 0: the loader walks the patches for those
+// only when it is there, so no other image loads any slower. The symbol
+// table has room: main allocates one more spare entry for it.
+static int add_dsym (int *master) {
+	int *mhdr, *sym, n;
+	if (!cl_ndsym) return 0;
+	mhdr = (int *)master[C4R_HEADER];
+	n = mhdr[C4R_HDR_SYMBOLSLEN];
+	sym = (int *)master[C4R_SYMBOLS] + (n * C4R_SYMB__Sz);
+	sym[C4R_SYMB_ID]      = n;
+	sym[C4R_SYMB_TYPE]    = 1;                  // int
+	sym[C4R_SYMB_CLASS]   = C4R_SCLASS_Glo;
+	sym[C4R_SYMB_ATTRS]   = ATTR_STATIC;
+	sym[C4R_SYMB_NAMELEN] = 9;
+	if (!(sym[C4R_SYMB_NAME] = (int)c4r_strcpy_alloc("__c4_dsym"))) return 1;
+	sym[C4R_SYMB_VALUE]   = 0;
+	mhdr[C4R_HDR_SYMBOLSLEN] = n + 1;
+	if (cl_verbose) printf("c4rlink: %d data words name a library's symbols\n", cl_ndsym);
+	return 0;
+}
+
 // Record each library something was resolved against: its run-time path
 // in the data, and a static __c4_needed symbol pointing at it. The layout
 // (main) left room for every library's name before the BSS; nothing in the
@@ -637,9 +662,17 @@ static int resolve_patches (int *master) {
 					       sym[C4R_SYMB_NAMELEN], (char *)sym[C4R_SYMB_NAME]);
 					++unresolved;
 				}
+			} else if (!cl_libmode &&
+			           (k = lib_defines((char *)sym[C4R_SYMB_NAME], sym[C4R_SYMB_NAMELEN])) >= 0) {
+				// a shared library's symbol in a program's data word: the
+				// patch stays a DSYM, and C4IX's loader writes the address
+				// into the word (link_dsyms) -- SQLite's aSyscall[] of
+				// libc's functions (study-mariadb.md, gap K1). Not in a
+				// library's (-r): a cached library's data copies are
+				// patched from its -3/-4 patches alone (mod_data_relocate)
+				cl_libs[k * CLL__Sz + CLL_USED] = 1;
+				++cl_ndsym;
 			} else {
-				// a shared library's symbol in a data word would need the
-				// loader to patch data, which it does not yet
 				++unresolved;
 				if (!cl_libmode)
 					printf("c4rlink: undefined symbol '%.*s' (named in data)\n",
@@ -2688,8 +2721,9 @@ int main (int argc, char **argv) {
 		printf("%s: failed to allocate %d bytes for master destructors\n", spec, i);
 		return 7;
 	}
-	// CL_LIBMAX spare entries: add_needed's __c4_needed symbols
-	if (!(master[C4R_SYMBOLS] = (int)malloc((i = sizeof(int) * C4R_SYMB__Sz * (count_sym + CL_LIBMAX))))) {
+	// CL_LIBMAX spare entries: add_needed's __c4_needed symbols; and one
+	// for add_dsym's __c4_dsym
+	if (!(master[C4R_SYMBOLS] = (int)malloc((i = sizeof(int) * C4R_SYMB__Sz * (count_sym + CL_LIBMAX + 1))))) {
 		printf("%s: failed to allocate %d bytes for master symbols\n", spec, i);
 		return 8;
 	}
@@ -2714,7 +2748,7 @@ int main (int argc, char **argv) {
 		// of the image entirely.)
 		// Before the trim, so data-resident patch slots that are now
 		// zero can also fall off the end.
-		if (add_needed(master)) { printf("%s: out of memory\n", spec); return 4; }
+		if (add_needed(master) || add_dsym(master)) { printf("%s: out of memory\n", spec); return 4; }
 		if (cl_strip && hdr[C4R_HDR_SYMBOLSLEN] && !cl_striptool) {
 			k = 0;
 			while (k < cl_nlibs) { if (cl_libs[k * CLL__Sz + CLL_USED]) { cl_strip = 0; k = cl_nlibs; } ++k; }

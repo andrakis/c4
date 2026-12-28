@@ -1,0 +1,18 @@
+ptr: 1 1 1 1
+int: 1 1 1 0 2
+char: 1 1
+ll: 1 1 0
+fp: 1 1 0
+assign: 1 1
+index: 22 22
+shift: 16 4
+args: 11 0
+ret: 1 0 1 1
+nest: 1 1 2
+const: 1 1 1 0 1 0
+short: 0 1 calls 2
+tests: calls 13
+statements: calls 2
+loop 3, cond 70 80
+seek: 4 5 2 7
+seek ge: 6 7

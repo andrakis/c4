@@ -1471,8 +1471,9 @@ static void gl_walk(char *w, char *mw, int l, char **argv, int *k, int max, char
         j = ustrlen(name);
         if (l + j >= PATHW * 2 - 1) continue;
         ustrcpy(gl_path + l, name);
-        // more components: only through a directory
-        if (w[n] && (ustat(gl_path, st) < 0 || st[0] != 1)) continue;
+        // more components: only through a directory (gl_path is DIR again
+        // for the next entry's udirent)
+        if (w[n] && (ustat(gl_path, st) < 0 || st[0] != 1)) { gl_path[l] = 0; continue; }
         gl_walk(w + n, mw + n, l + j, argv, k, max, word);
         gl_path[l] = 0;
     }

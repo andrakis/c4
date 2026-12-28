@@ -24,6 +24,7 @@ bracket /tmp/fl/a.c
 bracket /tmp/fl/b.c
 not-a /tmp/fl/b.c
 not-a /tmp/fl/c.h
+through /tmp/gw/d1/f /tmp/gw/z/f
 nested 1x1y2x2y3x3y4x4y
 == break, continue, break 2, continue 2
 a=1
@@ -47,7 +48,7 @@ in inner
 out outer
 in fr arg
 uf
-src/c4ix/tests/shlang.sh: line 74: uf: not found
+src/c4ix/tests/shlang.sh: line 77: uf: not found
 == $(...) and backquotes
 [hi there]
 [back quoted]

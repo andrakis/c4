@@ -1377,3 +1377,13 @@
 
 /* Define to `unsigned int' if <sys/types.h> does not define. */
 /* #undef size_t */
+
+/* C4IX (c4cxx X2b). Its libc has isfinite but no finite (), which
+   my_global.h defines only when isfinite is not a macro and the server
+   calls by name; and no pthread_kill, for which MySQL's own fallback for
+   such systems is used: a thread is not interrupted by a signal (KILL of
+   a thread blocked in a read waits for its timeout). */
+#define finite(x) isfinite(x)
+#define pthread_kill(A,B) pthread_dummy((A) ? 0 : ESRCH)
+/* and no difftime () */
+#define difftime(a,b) ((double) (a) - (double) (b))

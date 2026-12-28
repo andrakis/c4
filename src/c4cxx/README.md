@@ -659,6 +659,59 @@ for next, in its order; each with a program in `tests/` that prints as g++
 
 `mysql-units.sh -translate -c4ix`: 79 of 135 units translate, from 3. Of the rest, 27 stop at a `goto` out of a scope with destructors, 20 at `table_def`'s constructors, and the others at one thing each (temporaries with destructors, `new (root) T[n]` of a class, the address of an overloaded function, a member template).
 
+### X2, second part: every MySQL unit translates (2026-12-28)
+
+- **`goto` out of scopes with objects to destroy** (`t_life1.cpp`,
+  MySQL's `goto err;`): the labels of a function are found first, with the
+  scopes around each; a `goto` destroys, last first, the objects of each
+  scope it leaves, and a jump back in the same scope those made since the
+  label. A label just before a declaration is written `label: ;`, as C
+  before C23 takes no declaration there.
+- **Temporaries with destructors** (`t_life2.cpp`, `String (...)`,
+  `transaction (...)`): destroyed at the end of their full expression, the
+  last made first: after an expression statement (braced, so that an `if`
+  without braces keeps them), after a declaration, and after a `return`'s
+  value is kept and before the function's own objects. Refused: in a branch
+  of `?:`, `&&` or `||` (made only sometimes), in a condition, or in a
+  global's value.
+- **An implicit constructor that cannot be made** is an error only when
+  it is used: `RPL_TABLE_LIST`'s member `table_def` has no default
+  constructor, and nothing builds an `RPL_TABLE_LIST` by default.
+- **`new (args) K[n]` and a class's own `operator new[]`** (`t_new2.cpp`,
+  `new (thd->mem_root) Copy_field[n]`): the storage from that operator,
+  each element built by the default constructor (`__c4x_build_vec` in the
+  runtime). As the Itanium ABI says, a cookie of 4 bytes (the count) comes
+  first when the class has a destructor or its `operator delete[]` takes
+  the size, as `Sql_alloc`'s does, so that the operator is asked for what
+  g++ asks for. `delete[]` of such a class is still refused.
+- **Member function templates of a class** (`t_mtmpl1.cpp`,
+  `THD::binlog_prepare_pending_rows_event`): declared in the class and
+  defined outside it, made where another member function calls them, with
+  the parameter deduced from the arguments: a member function
+  `f_I<args>_E` of the class, static in each unit. Not yet: one defined in
+  its class, or called on another object.
+- **Local classes with member functions** (`sql_insert.cc`'s `MY_HOOKS`,
+  with virtuals): the struct, prototypes and vtable go before the function
+  at file scope, the bodies after it.
+- Friend functions are declared at file scope after their class, as g++'s
+  old friend injection had it (`stringcmp`, `rb_delete_fixup`); `while (T
+  *x = e)`; a `?:` of two lvalues of one class is an lvalue; a class's own
+  unary `operator&` (`Write_on_release_cache`); the address of an
+  overloaded function, chosen by the function pointer it is assigned to;
+  a member function pointer as a static initializer
+  (`Arg_comparator::comparator_matrix`); a nested class's member functions
+  see the enclosing class's names; enumerators of two classes' enums with
+  one name (each event's `TYPE_CODE`); `T ()` of a type not a class, 0 as
+  a T (`my_thread_id ()`).
+- `mysql/config.h` gained three C4IX fallbacks: `finite` as `isfinite`,
+  `difftime` as a subtraction, and MySQL's own `pthread_kill` stand-in for
+  systems without it (a thread is not interrupted by a signal; for the
+  step that runs `mysqld`).
+
+`mysql-units.sh -translate -c4ix`: 135 of 135 units translate (X2a left
+79). Blood's C is unchanged but for `label: ;` where a label stands before
+a declaration.
+
 ## Files
 
 | file | what |

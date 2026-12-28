@@ -293,6 +293,8 @@ static int group_omitted (Decl *d)
 {
 	Spec *sp = d->spec;
 	int first = 1;
+	if (sp->hoisted && !d->name && !d->type)
+		return 1;	// a local class's definition, at file scope (X2b)
 	if (sp->has_body)
 		return 0;
 	for (; d && d->spec == sp && (first || !d->first_of_spec); d = d->next, first = 0)
@@ -307,6 +309,12 @@ static void initz (Init *in)
 {
 	InitItem *it;
 	if (!in->is_list) {
+		if (in->expr->pmf_init) {
+			// a member function pointer's value, braced: C takes no
+			// compound literal in a static initializer (X2b)
+			put (in->expr->pmf_init);
+			return;
+		}
 		const_expr (in->expr, 2);	// C++: a const variable as its value
 		return;
 	}
@@ -907,12 +915,23 @@ static void stmt (Node *n)
 		break;
 	case ND_EXPR_STMT:
 		check_expr (n->lhs);
+		if (n->cleanup) {
+			// its temporaries destroyed after it (X2b), in braces: it may be
+			// an if's or a loop's
+			put ("{ ");
+			expr (n->lhs, 1);
+			put (";");
+			cleanup (n->cleanup);
+			put (" }");
+			break;
+		}
 		expr (n->lhs, 1);
 		put (";");
 		break;
 	case ND_DECL:
 		decl_stmt (n->decl);
 		check_decls (n->decl, 0);
+		cleanup (n->cleanup);
 		break;
 	case ND_IF:
 		check_expr (n->cond);
@@ -1029,12 +1048,27 @@ static void stmt (Node *n)
 		put (";");
 		break;
 	case ND_GOTO:
+		if (n->cleanup) {
+			// the objects of the scopes it leaves, destroyed first (X2b)
+			put ("{");
+			cleanup (n->cleanup);
+			put (" goto ");
+			puttok (n->name);
+			put ("; }");
+			break;
+		}
 		put ("goto ");
 		puttok (n->name);
 		put (";");
 		break;
 	case ND_LABEL:
 		puttok (n->name);
+		if (n->body && n->body->kind == ND_DECL) {
+			// C (before C23) takes no declaration right after a label
+			put (": ;");
+			stmt (n->body);
+			break;
+		}
 		put (":");
 		sub (n->body);
 		break;

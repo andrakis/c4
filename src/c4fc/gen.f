@@ -354,6 +354,10 @@ DEFER BF-ASGN ( lhs rhs -- )
 \ then, costs no reading back. Under -O, what is left once DROP? is taken
 \ out: a cast's operand, each of a comma's operands, or nothing; and of a
 \ store to a local nothing reads (DS-SYM?), its value.
+\ a test's expression, whose value is wanted only as zero or not (14.42:
+\ an && or an || there keeps c4's code)
+VARIABLE TRUTHOF   0 TRUTHOF !
+: TGEN ( n -- )  DUP TRUTHOF !  GEN  0 TRUTHOF ! ;
 : EFFECT ( x -- ) {: x | v -- :}
    OPTIMIZE @ IF
       x DROP? IF EXIT THEN
@@ -369,6 +373,7 @@ DEFER BF-ASGN ( lhs rhs -- )
    x >TAG n_asgn = x >TAG n_opasgn = OR IF
       x >lhs @ BFI 0< 0= IF 1 VUNUSED !  x GEN EXIT THEN THEN
    x >TAG n_asgn = IF x CT t_uchar = VUNUSED ! THEN
+   x >TAG n_land = x >TAG n_lor = OR IF x TGEN EXIT THEN
    x GEN ;
 
 :M GEN n_asgn {: n | u -- :}
@@ -1038,7 +1043,7 @@ VARIABLE UFN   0 UFN !
 \ with the -1 pushed FIRST, because C4's MUL takes its left operand off
 \ the stack.
 
-:M GEN n_not   >opnd @ GEN  oPSH OP,  0 oIMM OP2,  oEQ  OP, ;M
+:M GEN n_not   >opnd @ TGEN  oPSH OP,  0 oIMM OP2,  oEQ  OP, ;M
 \ an unsigned operand stays unsigned, and a 64-bit host's uint is cut
 \ back into its 32 bits
 : UNCUT, ( n -- )  >opnd @ CT T-UNRES t_uint = W64? AND IF M32 MASK, THEN ;
@@ -1194,17 +1199,39 @@ VARIABLE RU-TAKEN   0 RU-TAKEN !
 
 \ -- short-circuit and the conditional ---------------------------------
 
-:M GEN n_lor {: n | m -- :}
-   n >lhs @ GEN   oBNZ BR, TO m   n >rhs @ GEN   m >RES ;M
-:M GEN n_land {: n | m x -- :}
-   n >lhs @ GEN   n >lhs @ RU-MARK TO x   oBZ  BR, TO m   x RU-ARM
-   n >rhs @ GEN   RU-OFF   m >RES ;M
+\ && and || (c4lc-design 14.42): C's are 1 or 0. c4's, BZ or BNZ over
+\ the right operand, leave the deciding operand's value, which a test
+\ needs and no more. Where the value is used, an operand that may be
+\ neither is made 1 or 0 (NORMB,: PSH, IMM 0, NE); where it is only
+\ tested -- TGEN's node (an if's, a loop's, ?:'s, !'s) or a statement's
+\ or a comma's that goes nowhere (EFFECT) -- the code is c4's still.
+\ 1 && b and 0 || b, kept by tree.f, are b's truth (KNUM?).
+: NORMB, ( n -- )  BOOLV? 0= IF oPSH OP,  0 oIMM OP2,  oNE OP,  RU-OFF THEN ;
+: KNUM? ( n nz -- f ) {: n nz -- f :}
+   n NUM? 0= IF 0 EXIT THEN  n >val @ 0<> nz = ;
+\ 1 && x or 0 || x as a test is x, and leaves x's value in A (RU-MARK)
+: KNUMCORE ( n -- n' ) {: n -- n' :}
+   n >TAG n_land = IF n >lhs @ -1 KNUM? IF n >rhs @ RECURSE EXIT THEN THEN
+   n >TAG n_lor = IF n >lhs @ 0 KNUM? IF n >rhs @ RECURSE EXIT THEN THEN
+   n ;
+:M GEN n_lor {: n | m t -- :}
+   n TRUTHOF @ = TO t   0 TRUTHOF !
+   n >lhs @ 0 KNUM? IF
+      n >rhs @ TGEN   t 0= IF n >rhs @ NORMB, RU-OFF THEN  EXIT THEN
+   n >lhs @ TGEN   t 0= IF n >lhs @ NORMB, THEN
+   oBNZ BR, TO m   n >rhs @ TGEN   t 0= IF n >rhs @ NORMB, THEN   m >RES ;M
+:M GEN n_land {: n | m x t -- :}
+   n TRUTHOF @ = TO t   0 TRUTHOF !
+   n >lhs @ -1 KNUM? IF
+      n >rhs @ TGEN   t 0= IF n >rhs @ NORMB, RU-OFF THEN  EXIT THEN
+   n >lhs @ TGEN   n >lhs @ KNUMCORE RU-MARK TO x   oBZ  BR, TO m   x RU-ARM
+   n >rhs @ TGEN   t 0= IF n >rhs @ NORMB, THEN   RU-OFF   m >RES ;M
 \ c4's ?: has its else-arm's type; with an unsigned arm in it both arms
 \ convert to the usual arithmetic type instead, as C says.
 : CONDU? ( n -- f )  DUP >body @ CT SWAP >else @ CT T-UNSBIN? ;
 : CONDT ( n -- t )   DUP >body @ CT SWAP >else @ CT T-UAC ;
 :M GEN n_cond {: n | m1 m2 x -- :}
-   n >cond @ GEN   n >cond @ RU-MARK TO x   oBZ BR, TO m1   x RU-ARM
+   n >cond @ TGEN   n >cond @ RU-MARK TO x   oBZ BR, TO m1   x RU-ARM
    n >body @ GEN   RU-OFF
    n CONDU? IF n >body @ CT n CONDT CONVERT, THEN
    oJMP BR, TO m2
@@ -1242,7 +1269,7 @@ CREATE CNTM MMAX CELLS ALLOT   VARIABLE CNTN   0 CNTN !
 
 :M STMT n_if {: n | m1 m2 x -- :}
    TCUR @
-   n >cond @ GEN   n >cond @ RU-MARK TO x   oBZ BR, TO m1   x RU-ARM
+   n >cond @ TGEN   n >cond @ RU-MARK TO x   oBZ BR, TO m1   x RU-ARM
    n >body @ STMT   RU-OFF
    n >else @ IF
       oJMP BR, TO m2   m1 >RES   n >else @ STMT   m2 >RES
@@ -1264,7 +1291,7 @@ CREATE CNTM MMAX CELLS ALLOT   VARIABLE CNTN   0 CNTN !
    CHERE TO top   LABEL-MARK
    -1 TO m
    n >cond @ DUP KTRUE? IF DROP ELSE
-      DUP GEN  RU-MARK  oBZ BR, TO m  RU-ARM THEN
+      DUP TGEN  RU-MARK  oBZ BR, TO m  RU-ARM THEN
    n >body @ STMT   RU-OFF
    oJMP top BACK,
    m 0< 0= IF m >RES THEN
@@ -1279,7 +1306,7 @@ CREATE CNTM MMAX CELLS ALLOT   VARIABLE CNTN   0 CNTN !
    CHERE TO cont   LABEL-MARK
    n >cond @ DUP KINT? IF
       >val @ IF oJMP top BACK, THEN
-   ELSE GEN  oBNZ top BACK, THEN
+   ELSE TGEN  oBNZ top BACK, THEN
    bb cb CHERE cont RESOLVE-LOOP
    TCUR ! ;M
 
@@ -1292,7 +1319,7 @@ CREATE CNTM MMAX CELLS ALLOT   VARIABLE CNTN   0 CNTN !
    CHERE TO top   LABEL-MARK
    -1 TO m                              \ patch 0 is a real patch index
    n >cond @ ?DUP IF DUP KTRUE? IF DROP ELSE
-      DUP GEN  RU-MARK  oBZ BR, TO m  RU-ARM THEN THEN
+      DUP TGEN  RU-MARK  oBZ BR, TO m  RU-ARM THEN THEN
    n >body @ STMT   RU-OFF
    CHERE TO cont   LABEL-MARK
    n >step @ ?DUP IF DUP ALLOCA-PRE EFFECT THEN

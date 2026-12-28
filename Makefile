@@ -5909,6 +5909,11 @@ test-c4lc-vla: c4sp $(LC32_BIN) $(LC64_BIN) c4m c4m32 c4th
 	  ./c4m load-c4r.c -- .vla_fc.c4r < /dev/null | cmp - src/c4sp/tests/expected/c4lc-wstr.txt || \
 	  { echo "test-c4lc-vla: c4fc FAILED with '$$m'"; exit 1; }; \
 	  echo "  wstr ok, gcc's answers at 64 bits: c4fc $$m"; done
+	@for m in "" "1 OPTIMIZE !" "-minline"; do \
+	  ./c4th $(C4FC_ALL) -e ": GO $$m S\" .vla_fc.c4r\" -o S\" $(TESTS)/c4fc_logval.c\" C4FC ; GO" > /dev/null 2>&1 && \
+	  ./c4m load-c4r.c -- .vla_fc.c4r < /dev/null | cmp - src/c4sp/tests/expected/c4fc-logval.txt || \
+	  { echo "test-c4lc-vla: c4fc_logval FAILED with '$$m'"; exit 1; }; \
+	  echo "  c4fc_logval ok, gcc's answers at 64 bits: c4fc $$m"; done
 	@printf 'int f(int n) {\n  int a[n];\n  return a[0];\n}\n' > .vla_fc.c
 	@./c4th $(C4FC_ALL) -e ': GO S" .vla_fc.c4r" -o S" .vla_fc.c" C4FC ; GO' 2>&1 | grep -q 'c4fc: a variable-length array' \
 	  || { echo "test-c4lc-vla: c4fc took a VLA"; exit 1; }

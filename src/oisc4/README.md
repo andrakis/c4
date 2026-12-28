@@ -120,7 +120,8 @@ Those three nested commands are the ones `test-oisc4-nested` runs.
 ## Opcodes
 
 OISC4 translates c4m's opcodes, including the 16-bit `LH LHU SH LSR LCU`
-(90–94, through the math device), and all ten fused opcodes (79–88,
+(90–94, through the math device), the 4-byte `LW LWU SW SXW` (95–98,
+[docs/c4-32bit-access.md](../../docs/c4-32bit-access.md)), and all ten fused opcodes (79–88,
 `LDL`..`POPA`, [docs/fused-opcodes.md](../../docs/fused-opcodes.md)). Fused
 support arrived in 958eeb1 and was cut down to the current ten in bbb9ec3.
 `FPU` (89) and c4mp's opcodes 66–78 (`CPUI`..`TRAW`, including `LXI`/`SXI`)

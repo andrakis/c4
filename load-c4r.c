@@ -925,6 +925,8 @@ enum {
 	FPU ,
 	// 16-bit loads and store, logical shift right (docs/c4-16bit.md)
 	LH  ,LHU ,SH  ,LSR ,LCU ,
+	// 4-byte loads and store, 4-byte sign extension (docs/c4-32bit-access.md)
+	LW  ,LWU ,SW  ,SXW ,
 	// End of instructions
 	INS_SIZE,
 };

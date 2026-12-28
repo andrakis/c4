@@ -462,6 +462,11 @@ static void bus_wr32(mmu *u, word x, word v) {
   eng_bus_wr32(u->m, (uword)x, v);
   u->m->dma_ctx = 0;
 }
+static void bus_wr4(mmu *u, word x, word v) {
+  u->m->dma_ctx = u;
+  eng_bus_wr4(u->m, (uword)x, v);
+  u->m->dma_ctx = 0;
+}
 static void bus_wr8(mmu *u, word x, word v) {
   u->m->dma_ctx = u;
   eng_bus_wr8(u->m, (uword)x, v & 0xff);
@@ -548,6 +553,53 @@ void mmu_st32(mmu *u, word x, word v) {
   if (p < 0) fault(u);
   if (m->dbg_wpw) dbg_wacc(m, (uword)p | ((uword)x & 4095), WB, 1, 0);
   m->w[((uword)p | ((uword)x & 4095)) >> WSH] = v;
+}
+
+/* LW, LWU and SW (docs/c4-32bit-access.md): four bytes, low first, at any
+ * address; mmu_ld4's value is sign-extended, LW's. At a 32-bit word they
+ * are mmu_ld32's and mmu_st32's own. At 64 bits an aligned access below
+ * 0x1000 is a register's, whole, as mmu_ld32's is there; four bytes in one
+ * page are one access; across a page edge they are four of mmu_ld8's or
+ * mmu_st8's, and a fault at any of them is the instruction's */
+word mmu_ld4(mmu *u, word x) {
+  if (WB == 4) return mmu_ld32(u, x);
+  machine *m = u->m;
+  if ((uword)x < 0x1000) {
+    if (!(x & 3) && !(m->smp && x >= LOCAL_BASE && x < LOCAL_END)) {
+      if (!low_ok(u, x, FK_READ)) { refuse(u, x, FK_READ | FK_PRESENT); fault(u); }
+      return (i32)bus_rd32(u, x);
+    }
+  } else if ((x & 4095) <= 4092) {
+    word p = page(u, x, FK_READ);
+    if (p < 0) fault(u);
+    uword y = (uword)p | ((uword)x & 4095);
+    if (m->dbg_wpr) dbg_wacc(m, y, 4, 2, 0);
+    i32 v; memcpy(&v, m->u8 + y, 4);
+    return v;
+  }
+  u32 v = 0;
+  for (int k = 0; k < 4; k++) v |= (u32)(mmu_ld8(u, (word)((uword)x + (uword)k)) & 255) << (8 * k);
+  return (i32)v;
+}
+void mmu_st4(mmu *u, word x, word v) {
+  if (WB == 4) { mmu_st32(u, x, v); return; }
+  machine *m = u->m;
+  if ((uword)x < 0x1000) {
+    if (!(x & 3) && !(m->smp && x >= LOCAL_BASE && x < LOCAL_END)) {
+      if (!low_ok(u, x, FK_WRITE)) { refuse(u, x, FK_WRITE | FK_PRESENT); fault(u); }
+      if (is_rom(x, 4)) { eng_rom_store(m, x, (i32)v); return; }
+      bus_wr4(u, x, v);
+      return;
+    }
+  } else if ((x & 4095) <= 4092) {
+    word p = page(u, x, FK_WRITE);
+    if (p < 0) fault(u);
+    uword y = (uword)p | ((uword)x & 4095);
+    if (m->dbg_wpw) dbg_wacc(m, y, 4, 1, 0);
+    u32 w = (u32)v; memcpy(m->u8 + y, &w, 4);
+    return;
+  }
+  for (int k = 0; k < 4; k++) mmu_st8(u, (word)((uword)x + (uword)k), v >> (8 * k));
 }
 
 /* ---------------------------------------------------------------- */
@@ -654,6 +706,10 @@ static void opcd(mmu *u, word op) {
     case OP_SH: x = mmu_ld32(u, sp); mmu_st8(u, x, a); mmu_st8(u, (word)((uword)x + 1), a >> 8); sp += WB; break;
     case OP_LSR: x = mmu_ld32(u, sp); a = (word)((uword)x >> (a & (WBITS - 1))); sp += WB; break;
     case OP_LCU: a = mmu_ld8(u, a) & 255; break;
+    case OP_LW: a = (i32)mmu_ld4(u, a); break;
+    case OP_LWU: a = (word)(u32)mmu_ld4(u, a); break;
+    case OP_SW: x = mmu_ld32(u, sp); mmu_st4(u, x, a); sp += WB; break;
+    case OP_SXW: a = (word)(i32)a; break;
     case OP_PSH: mmu_st32(u, sp - WB, a); sp -= WB; break;
     case OP_LIP: a = mmu_ld32(u, a); mmu_st32(u, sp - WB, a); sp -= WB; break;
     case OP_ADDL: x = (word)((uword)mmu_ld32(u, sp) + (uword)a); a = mmu_ld32(u, x); sp += WB; break;
@@ -782,6 +838,10 @@ __attribute__((noinline)) static int p_wr16(mmu *u, word x, word v) {
   CATCH_END(u);
   return 0;
 }
+/* four bytes (LW, LWU, SW): a fault at any raises it from the instruction's
+ * start, as p_rd16's does; p_rd4's value is sign-extended */
+__attribute__((noinline)) static word p_rd4(mmu *u, word x) { CATCH_BEGIN(u) word v = mmu_ld4(u, x); CATCH_END(u); return v; }
+__attribute__((noinline)) static int p_wr4(mmu *u, word x, word v) { CATCH_BEGIN(u) mmu_st4(u, x, v); CATCH_END(u); return 0; }
 /* a frame word (bp-relative) or a stack word outside the window */
 #define s_rd p_rd32
 #define s_wr p_wr32

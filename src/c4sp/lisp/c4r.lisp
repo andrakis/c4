@@ -83,7 +83,10 @@
 	;; Appended.
 	LH LHU SH LSR
 	;; an unsigned char's load. Appended.
-	LCU))
+	LCU
+	;; 4-byte loads and store, 4-byte sign extension
+	;; (docs/c4-32bit-access.md). Appended.
+	LW LWU SW SXW))
 (define c4r:nops (length c4r:ops))
 
 ;; does opcode n take an operand word? LEA..ADJ are 0..7; JSRI 61 JSRS 62;

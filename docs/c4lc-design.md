@@ -2862,3 +2862,41 @@ such a comma compile differently.
 and SQLite's macro shapes, an assignment in the middle, a middle not taken
 (its calls not made), and a nested one.
 
+### 14.37 `sizeof` of a call in a constant expression (2026-12-28)
+
+A constant expression may ask `sizeof` of any expression, which names a type
+and is not evaluated: `sizeof (f (x))` is the size of what `f` returns,
+and `f` is not called. c4lc's constant folder (`p:ctyof`) typed variables,
+members, `[ ]`, `*`, `&`, casts and `++`/`--`, and stopped at a call: "sizeof
+of this expression is not a constant here". PostgreSQL without
+`_Static_assert` checks its list macros' types with `StaticAssertStmt`'s
+fallback, `((void) sizeof (struct { int static_assert_failure : COND ? 1 :
+-1; }))`, and `dlist_container (T, m, dlist_tail_node (&h))` puts
+`sizeof (dlist_tail_node (&h))` in that width: 23 of its units
+(study-mariadb.md, gap F4).
+
+**c4lc** (`c4lc-parse.lisp`): each prototype and definition notes its
+name and return type (`p:fnrets`, emptied with `p:gvars` for each unit),
+and `p:ctyof` types a `call` node by it. A call to a function not declared
+before it stops, as before, with its name. A call through a pointer
+(`calle`) is not typed here. And `&p->m` of a struct member, which the list
+macros ask of their head (`sizeof (&lock->procLocks)`): `p:carray?` took
+any member whose record has a byte count for an array, and a struct
+member's has one too; it is an array only when its type is not a struct's
+(`p:svalue?`). And an operator's result (`p:ctyop`): PostgreSQL's
+`pg_atomic` macros ask `sizeof (startptr + count)`, two 64-bit unsigneds,
+whose sum C makes an `unsigned long long`: a pointer's type for `+` and `-`
+on one, `int` for a pointer difference, then the floats, the long longs,
+and `p:uac` for the rest; a shift is its left operand promoted, a
+comparison or `&&` an `int`, a number its own type.
+
+**c4fc**: its bit-field widths take a constant expression without `sizeof`
+of an expression (unchanged).
+
+`src/tests/c4lc_szcall.c` (test-c4lc-vla, gcc's golden): PostgreSQL's
+assertion as it expands, with calls, members, a local, `&` of a struct
+member and a null pointer's member, in a bit-field's width and an array's
+size, and the calls counted (none made). All 23 of PostgreSQL's units that
+stopped here compile: one needed the call, 21 the struct member, and
+xlog.c the operator.
+

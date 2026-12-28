@@ -1011,13 +1011,54 @@
 		;; here is its element's pointer
 		(if (if (= h 'addr) (not (p:carray? (p:second e) what)) false)
 			(+ (p:ctyof (p:second e) what) p:PTR)
-		(p:die (+ what ": sizeof of this expression is not a constant here"))))))))))))
+		;; a call (14.37): its function's return type, the call not made.
+		;; PostgreSQL's StaticAssertStmt without _Static_assert asks
+		;; sizeof (dlist_tail_node (...)) in a bit-field's width
+		(if (= h 'call) (p:fnret (p:second e) what)
+		;; an operator's result, as C's conversions make it: PostgreSQL's
+		;; pg_atomic macros ask sizeof (startptr + count), two uint64s
+		(if (p:member?/atom h '(add sub mul div mod band bor bxor)) (p:ctyop h e what)
+		(if (p:member?/atom h '(shl shr)) (p:ctyprom (p:ctyof (p:second e) what))
+		(if (p:member?/atom h '(eq ne lt gt le ge land lor)) p:INT
+		(if (= h 'num) (if (= (length e) 3) (p:third e) p:INT)
+		(p:die (+ what ": sizeof of this expression is not a constant here")))))))))))))))))
+;; a pointer type: one star or more on any base (p:PTR is 2 a level, and
+;; every base is 0, 1 or a multiple of 64)
+(define p:cptr? (lambda (t) (>= (bit:and t 63) 2)))
+;; an integer or floating type promoted, long long and unsigned long long kept
+(define p:ctyprom (lambda (t)
+	(if (if (= t p:LL) true (if (= t p:ULL) true (if (= t p:DOUBLE) true (= t p:FLOAT)))) t (p:promote t))))
+;; the type of A op B for an arithmetic operator: a pointer's, or C's usual
+;; conversions (p:uac, with the long longs and the floats it leaves out)
+(define p:ctyop (lambda (h e what)
+	(begin
+		(define ta (p:ctyof (p:second e) what))
+		(define tb (p:ctyof (p:third e) what))
+		(if (if (p:cptr? ta) (p:member?/atom h '(add sub)) false) (if (if (= h 'sub) (p:cptr? tb) false) p:INT ta)
+		(if (if (p:cptr? tb) (= h 'add) false) tb
+		(if (if (= ta p:DOUBLE) true (= tb p:DOUBLE)) p:DOUBLE
+		(if (if (= ta p:FLOAT) true (= tb p:FLOAT)) p:FLOAT
+		(if (if (= ta p:ULL) true (= tb p:ULL)) p:ULL
+		(if (if (= ta p:LL) true (= tb p:LL)) p:LL
+		(p:uac ta tb))))))))))
+;; the functions declared so far, for sizeof of a call in a constant:
+;; ((NAME RETURN-TYPE) ...)
+(define p:fnrets (list))
+(define p:fnret (lambda (n what)
+	(begin
+		(define f (p:assoc n p:fnrets))
+		(if f (p:second f) (p:die (+ what (+ ": sizeof of a call to " (+ n ", not declared before it"))))))))
 ;; an array that expression e names (a variable or a member)
 (define p:carray? (lambda (e what)
 	(begin
 		(define h (head e))
 		(if (= h 'var) (if (= (p:third (p:gvar (p:second e) what)) nil) false true)
-		(if (if (= h 'member) true (= h 'arrow)) (if (= (index (p:membrec e what) 3) nil) false true)
+		;; a member's BYTES is set for an array and for a struct (14.37):
+		;; a struct is no array, and &s->m is a pointer to it
+		(if (if (= h 'member) true (= h 'arrow))
+			(begin
+				(define r (p:membrec e what))
+				(if (= (index r 3) nil) false (not (p:svalue? (p:third r)))))
 		false)))))
 
 ;; a static const scalar named by the current token, or false
@@ -2926,12 +2967,14 @@
 				(if (= 8 (bit:and attr 8)) (set! p:staticfns (p:cons n p:staticfns)) nil)
 				(if (= 0 (bit:and attr1 3)) nil
 					(set! p:ctorfns (p:cons (list n (bit:and attr1 3)) p:ctorfns)))
+				(set! p:fnrets (p:cons (list n ty) p:fnrets))
 				(define pq (p:pquals ps (list)))
 				(define pn (list 'proto ty n (p:ptypes ps (list)) va (+ a2 16)))
 				(if (if (= rq 0) (p:allzero? pq) false) pn
 					(+ pn (list rq pq))))
 			(begin
-				(p:expect 'Lbrace "function body")				(set! p:locals (p:paramnames ps (list)))
+				(p:expect 'Lbrace "function body")
+				(set! p:fnrets (p:cons (list n ty) p:fnrets))				(set! p:locals (p:paramnames ps (list)))
 				(set! p:lvars (p:pvars ps (list)))
 				(set! p:curfn n)
 				(set! p:srenames (list))
@@ -4709,6 +4752,7 @@ static int __c4fp_hw() {
 		(set! p:structs (list))
 		(set! p:slayouts (list))
 		(set! p:gvars (list))
+		(set! p:fnrets (list))
 		(set! p:rows (list))
 		(set! p:inner nil)
 		(set! p:dyninits (list))

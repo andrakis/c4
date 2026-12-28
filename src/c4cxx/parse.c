@@ -1177,6 +1177,32 @@ static Node *function_body (Decl *d)
 	return body;
 }
 
+// X2b: friend functions, declared at file scope after the class's
+// declaration, as g++'s friend injection did (MySQL's stringcmp,
+// rb_delete_fixup and foreign_key_prefix are declared only so); none in a
+// template's instance
+static Node *friends, **friends_end = &friends;
+static int no_friends;
+static Node *declaration (int top);
+
+// a friend declaration that declares a function: no class, no operator, no
+// body (those are skipped as before)
+static int friend_function (Token *t)
+{
+	int depth = 0;
+	if (equal (t, "class") || equal (t, "struct") || equal (t, "union") || equal (t, "template"))
+		return 0;
+	for (; t->kind != TK_EOF; t = t->next) {
+		if (depth == 0 && equal (t, ";"))
+			return 1;
+		if (equal (t, "operator") || equal (t, "{") || equal (t, "::"))
+			return 0;
+		if (equal (t, "(")) depth++;
+		if (equal (t, ")")) depth--;
+	}
+	return 0;
+}
+
 // skip to the ';' that ends a declaration (friend), keeping to its braces
 static void skip_declaration (void)
 {
@@ -1217,6 +1243,14 @@ static Decl *class_members (Token *cname)
 			continue;
 		}
 		if (is ("friend")) {
+			if (!no_friends && friend_function (T->next)) {
+				Node *n;
+				advance ();
+				n = declaration (1);
+				*friends_end = n;
+				friends_end = &n->next;
+				continue;
+			}
 			skip_declaration ();
 			continue;
 		}
@@ -1525,6 +1559,28 @@ static int is_label (void)
 	return T->kind == TK_IDENT && !is_keyword (T) && equal (T->next, ":") && !is_typedef_name (T);
 }
 
+// C++: a condition's declaration, `T x = e` up to its ')' (X1)
+static Node *condition_decl (void)
+{
+	Node *d;
+	Decl *x = xalloc (sizeof *x);
+	x->tok = T;
+	x->spec = parse_spec (0);
+	x->first_of_spec = 1;
+	x->type = declarator (&base_type, &x->name);
+	if (!x->name)
+		error_at (x->tok, "expected a name in the condition's declaration");
+	declare (x->name, 0);
+	expect ("=");
+	x->init = xalloc (sizeof (Init));
+	x->init->tok = T;
+	x->init->expr = assign ();
+	expect (")");
+	d = new_node (ND_DECL, x->tok);
+	d->decl = x;
+	return d;
+}
+
 static Node *stmt (void)
 {
 	Token *t = T;
@@ -1543,23 +1599,9 @@ static Node *stmt (void)
 		if (opt_cplusplus && is_decl_start (T)) {
 			// if (int e = f ()) ...: { int e = f (); if (e) ... } (X1)
 			Node *b = new_node (ND_BLOCK, t), *d;
-			Decl *x = xalloc (sizeof *x);
 			push_scope ();
-			x->tok = T;
-			x->spec = parse_spec (0);
-			x->first_of_spec = 1;
-			x->type = declarator (&base_type, &x->name);
-			if (!x->name)
-				error_at (x->tok, "expected a name in the condition's declaration");
-			declare (x->name, 0);
-			expect ("=");
-			x->init = xalloc (sizeof (Init));
-			x->init->tok = T;
-			x->init->expr = assign ();
-			expect (")");
-			d = new_node (ND_DECL, x->tok);
-			d->decl = x;
-			n->cond = new_node (ND_IDENT, x->name);
+			d = condition_decl ();
+			n->cond = new_node (ND_IDENT, d->decl->name);
 			n->then = stmt ();
 			if (accept ("else"))
 				n->els = stmt ();
@@ -1578,6 +1620,23 @@ static Node *stmt (void)
 	if (accept ("while")) {
 		n = new_node (ND_WHILE, t);
 		expect ("(");
+		if (opt_cplusplus && is_decl_start (T)) {
+			// while (T *x = e) s: for (;;) { T *x = e; if (x) ; else break; s }
+			// (X2b: List_iterator's `while (TABLE_LIST *tbl= li++)`)
+			Node *f = new_node (ND_FOR, t), *b = new_node (ND_BLOCK, t), *d, *i;
+			push_scope ();
+			d = condition_decl ();
+			i = new_node (ND_IF, t);
+			i->cond = new_node (ND_IDENT, d->decl->name);
+			i->then = new_node (ND_NULL, t);
+			i->els = new_node (ND_BREAK, t);
+			d->next = i;
+			i->next = stmt ();
+			pop_scope ();
+			b->body = d;
+			f->body = b;
+			return f;
+		}
 		n->cond = expr ();
 		expect (")");
 		n->body = stmt ();
@@ -2255,6 +2314,14 @@ Node *parse (Token *t)
 		}
 		cur = cur->next = declaration (1);
 		cur->anon_ns = ns_sp > 0;
+		if (friends) {
+			// the class's friend functions, after it (X2b)
+			cur->next = friends;
+			while (cur->next)
+				cur = cur->next;
+			friends = 0;
+			friends_end = &friends;
+		}
 	}
 	return head.next;
 }
@@ -2299,11 +2366,13 @@ Node *parse_decl_from (Token *toks, Token **types, int ntypes)
 	ctor_name_at = 0;
 	ctor_args_ok = 0;
 	T = toks;
+	no_friends++;
 	if (is ("template")) {
 		n = new_node (ND_TEMPLATE, T);
 		n->tmpl = template_decl ();
 	} else
 		n = declaration (1);
+	no_friends--;
 	if (T->kind != TK_EOF)
 		error_at (T, "a template's declaration, parsed again, goes on past its end");
 	T = saveT;

@@ -85,6 +85,7 @@ test-c4cxx-blood-c4lc hand  as test-c4cxx-blood
 test-srcmap          full
 test-task-mem        full
 test-pkgs-build      full   with=pkg
+test-mkpkg-tree      quick  needs=python   mkpkg's packages from a staged tree (plan-buildtools.md B4), a made-up port, seconds
 
 # ---- C4KE and C4DOS ----
 test-b4ke            full

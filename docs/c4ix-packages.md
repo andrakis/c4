@@ -101,7 +101,13 @@ packages:
 
 So a game you own plays from your files in /home/NAME without the
 shareware package. It reaches you as today: the page's Uploads, or scp.
-Every game and port also has a `NAME-source` package, arch `all`, group
+A port built inside C4IX by its own `./configure` and make (GNU m4,
+flex, bison: helios `~/gate/plans/plan-buildtools.md`) comes from a staged
+tree instead (`tree:` in pkgs/README.md): `make install DESTDIR=...` in
+the machine, the tree brought out to the host, its paths C4IX's.
+`tools/test-mkpkg-tree.py` (`make test-mkpkg-tree`) checks that on a
+made-up port; such a port has no `NAME-source` package, as its fork is
+its source. Every other game and port has one, arch `all`, group
 `sources`: the repository's files at /usr/games/NAME or /usr/ports/NAME,
 where the IDE's Code tab finds them. Super Blit Kart has no package at
 all (`omit: yes`): the licence on its art is not settled, so it stays on

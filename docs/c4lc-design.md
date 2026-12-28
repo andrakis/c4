@@ -2959,3 +2959,34 @@ at each remainder, labels in an `if`'s block, a nested block, a `while`'s
 body and just before a `}`, two in a row, a nested default, and a switch
 in a nested block with nested labels of its own.
 
+### 14.42 && and || are 1 or 0 (2026-12-29)
+
+c4's `a && b` is `a; BZ L; b; L:` and its `a || b` `a; BNZ L; b; L:`,
+which leave in A the operand that decided: `s && 5` was 5, `!s || 7` 7,
+and `p || n > 0`, with p a pointer, p. C has 1 or 0 (6.5.13, 6.5.14). A
+test needs no more than c4's, and most of these are tests; a value is
+another thing. SQLite's index range scan (where.c) looks its seek opcode
+up as `aStartOp[(start_constraints<<2) + (startEq<<1) + bRev]`, with
+`start_constraints = pRangeStart || nEq>0` and `startEq = !pRangeStart
+|| pRangeStart->eOperator & (WO_LE|WO_GE)`: the pointer, shifted, read
+far past the table, and a `select ... where y > 1` on an index killed
+sqlite3 at both word sizes (study-mariadb.md, F16).
+
+**c4lc** (`c4lc-gen.lisp`): where an && or || has its value used, an
+operand that may be other than 1 or 0 (anything but a comparison, a `!`,
+or a float, whose truth is a comparison) is made 1 or 0 (`g:normbool!`:
+PSH, IMM 0, NE): for &&, the right one (a left one that decides is 0
+already); for ||, both, the left before its BNZ. A test's expression
+(`g:texpr`: an if's, a loop's, ?:'s and !'s, `g:truthof`) and a
+statement's whose value goes nowhere (`g:effect/0`) have c4's code
+still. `c4lc-tree.lisp`: `1 && b` and `0 || b` fold to b only when b is
+1 or 0 itself, else stay for the generator, which makes them b alone in
+a test, as before, and b's 1 or 0 elsewhere; `5 || b` is 1, `0 && b` 0.
+
+c4fc is not changed here. test-c4lc's `c4lc_l2.c`, whose output must be
+c4cc's (c4's own compiler, c4's values), prints `x != 0` for its
+`x = 0 || side(8)`. test-c4lc-vla: `c4lc_logval.c` (gcc's golden,
+at 32 and 64 bits, plain, -O and -minline): values assigned, returned,
+passed, indexed, shifted, summed, from pointers, ints, chars, long longs
+and floats, nested, with constants, short-circuiting counted; the same in
+tests; SQLite's lookup.

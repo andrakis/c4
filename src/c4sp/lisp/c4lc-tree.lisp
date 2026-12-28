@@ -167,25 +167,39 @@
 				(t:fexpr (t:third e))))
 		(list 'cond c (t:fexpr (t:third e)) (t:fexpr (index e 3)))))))
 
-;; c4's a && b: BZ over b -- yields b's value when a is truthy, else
-;; a's value (0)
+;; a && b and a || b with a constant a (14.42): C's value is 1 or 0. A
+;; constant that decides is that, 0 or 1; else the value is b's truth,
+;; which b is itself only when b is 1 or 0 (a comparison, a !), and
+;; otherwise stays `1 && b` or `0 || b`, which the generator makes b alone
+;; in a test and b's 1 or 0 where it is used (c4lc-gen.lisp, g:knum?). That is no fold:
+;; t:nfold is not counted, nor is it folded again.
+(define t:boolval? (lambda (b)
+	(if (= 'list (typeof b))
+		(if (= (head b) 'lognot) true
+		(if (= (head b) 'eq) true (if (= (head b) 'ne) true (if (= (head b) 'lt) true
+		(if (= (head b) 'gt) true (if (= (head b) 'le) true (= (head b) 'ge)))))))
+	false)))
 (define t:fland (lambda (e)
 	(begin
 		(define a (t:fexpr (t:second e)))
 		(if (t:num? a)
+			(if (= (t:second a) 0)
+				(begin (set! t:nfold (+ t:nfold 1)) (list 'num 0))
 			(begin
-				(set! t:nfold (+ t:nfold 1))
-				(if (= (t:second a) 0) a (t:fexpr (t:third e))))
+				(define b (t:fexpr (t:third e)))
+				(if (t:boolval? b) (begin (set! t:nfold (+ t:nfold 1)) b)
+				(list 'land (list 'num 1) b))))
 		(list 'land a (t:fexpr (t:third e)))))))
-
-;; c4's a || b: BNZ over b -- yields a's value when truthy, else b's
 (define t:flor (lambda (e)
 	(begin
 		(define a (t:fexpr (t:second e)))
 		(if (t:num? a)
-			(begin
-				(set! t:nfold (+ t:nfold 1))
-				(if (= (t:second a) 0) (t:fexpr (t:third e)) a))
+			(if (= (t:second a) 0)
+				(begin
+					(define b (t:fexpr (t:third e)))
+					(if (t:boolval? b) (begin (set! t:nfold (+ t:nfold 1)) b)
+					(list 'lor (list 'num 0) b)))
+			(begin (set! t:nfold (+ t:nfold 1)) (list 'num 1)))
 		(list 'lor a (t:fexpr (t:third e)))))))
 
 (define t:flognot (lambda (e)

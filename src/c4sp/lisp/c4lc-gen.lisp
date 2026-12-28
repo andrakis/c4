@@ -1431,10 +1431,34 @@
 	(g:texpr/2 e))))
 (define g:texpr/2 (lambda (e)
 	(begin
+		(set! g:truthof e)
 		(g:expr e)
+		(set! g:truthof nil)
 		(if (g:ll? g:ty)
 			(begin (g:emit '(PSH)) (g:llcall "__c4ll_nz" 1) (set! g:ty g:INT))
 		nil))))
+;; && and || (14.42): C's are 1 or 0. c4's, BZ or BNZ over the right
+;; operand, leave the deciding operand's value, which a test needs and no
+;; more. So where the value is used, an operand that may be neither 1 nor 0
+;; is made 1 or 0; where it is only tested -- the expression g:texpr has
+;; (G:TRUTHOF: an if's, a loop's, ?:'s, !'s) or a statement's whose value
+;; goes nowhere -- the code is c4's still.
+(define g:truthof nil)
+(define g:boolval? (lambda (x)
+	(if (g:cmpnode? (head x)) true
+	(if (= (head x) 'lognot) true
+	(if g:fpon (g:fp? (g:typeof x)) false)))))
+;; a constant int literal, nonzero (NZ true) or 0
+(define g:knum? (lambda (x nz)
+	(if (= (head x) 'num)
+		(if (g:fp? (g:typeof x)) false
+		(if nz (if (= (g:second x) 0) false true) (= (g:second x) 0)))
+	false)))
+(define g:normbool! (lambda (x)
+	(if (g:boolval? x) nil
+	(begin
+		(g:emit '(PSH)) (g:emit '(IMM 0)) (g:emit '(NE))
+		(set! g:reuse nil)))))
 ;; two words onto the stack for a call, the high one first
 (define g:llpush (lambda (e)
 	(begin
@@ -3125,7 +3149,9 @@
 		(if (= h 'assign)
 			(if (= (g:lvtype (g:second x)) g:UCHAR) (set! g:vunused true) nil)
 		nil)))
-		(g:expr x))))
+		(if (if (= h 'land) true (= h 'lor)) (set! g:truthof x) nil)
+		(g:expr x)
+		(set! g:truthof nil))))
 
 ;; (opassign L (op L R)): a[i++] += x. L's address goes in a temporary, once,
 ;; and the rest is the plain form over *temporary, (ltempv OFF TYPE) being that
@@ -3303,30 +3329,55 @@
 				(g:memberaddr e true)
 				(if g:lastarray nil (g:load! g:ty)))
 		(if (= h 'cond) (g:condexpr e)
+		(if (if (= h 'land) (g:knum? (g:second e) true) false)
+			;; 1 && b, kept by c4lc-tree.lisp: b's truth
+			(begin
+				(define truth (if g:truthof (= g:truthof e) false))
+				(set! g:truthof nil)
+				(g:texpr (g:third e))
+				(if truth nil (g:normbool! (g:third e)))
+				(set! g:reuse nil)
+				(set! g:ty g:INT))
+		(if (if (= h 'lor) (g:knum? (g:second e) false) false)
+			;; 0 || b, the same
+			(begin
+				(define truth (if g:truthof (= g:truthof e) false))
+				(set! g:truthof nil)
+				(g:texpr (g:third e))
+				(if truth nil (g:normbool! (g:third e)))
+				(set! g:reuse nil)
+				(set! g:ty g:INT))
 		(if (= h 'land)
 			(begin
+				(define truth (if g:truthof (= g:truthof e) false))
+				(set! g:truthof nil)
 				(g:texpr (g:second e))
 				(define rm (g:rmark (g:second e)))
 				(define l (g:newlabel))
 				(g:emit (list 'BZ (list 'code l)))
 				(g:rarm! rm)
 				(g:texpr (g:third e))
+				(if truth nil (g:normbool! (g:third e)))
 				(set! g:reuse nil)
 				(g:label! l)
 				(set! g:ty g:INT))
 		(if (= h 'lor)
 			(begin
+				(define truth (if g:truthof (= g:truthof e) false))
+				(set! g:truthof nil)
 				(g:texpr (g:second e))
+				(if truth nil (g:normbool! (g:second e)))
 				(define l2 (g:newlabel))
 				(g:emit (list 'BNZ (list 'code l2)))
 				(g:texpr (g:third e))
+				(if truth nil (g:normbool! (g:third e)))
 				(g:label! l2)
 				(set! g:ty g:INT))
 		(if (= h 'comma) (g:comma (tail e))
 			(begin
 				(define b (g:assoc/atom h g:binops))
 				(if b (g:binary e (g:second b))
-				(g:die (+ "bad expression node: " (+ "" h))))))))))))))))))))))))))))))))))))))))))
+				(g:die (+ "bad expression node: " (+ "" h))))))))))))))))))))))))))))))))))))))))))))
 
 (define g:varexpr (lambda (n)
 	(begin

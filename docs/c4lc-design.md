@@ -780,6 +780,33 @@ stops a link.
 in c4lc and in c4fc, and the two still emit the same bytes (c4fc's side
 is in [c4fc-design.md](c4fc-design.md), "Integer types").
 
+
+### 13.2 Weak symbols (2026-12-29, plan-c4cxx X6)
+
+`__attribute__((weak))`, between a declarator's stars and its name or after
+a prototype's parameters, as `constructor` goes, sets the symbol's
+`ATTR_WEAK` (0x100). The gcc port's assembler (c4as) is to set the same bit
+for `.weak` and for every global symbol of a `.comdat` group, and c4cxx for
+its link-once code (inline functions, template instances, key-less
+vtables), which is the same rule.
+
+- **A weak definition gives way (c4rlink, `weak_plan`).** Of a name's
+  definitions, the first that is not weak is kept, or else the first weak
+  one. Every reference of the units whose copy gave way moves to it: calls
+  and other code addresses (`code_ref`, an exact entry), code addresses in
+  data (vtables), and a global's data references (as a tentative
+  definition's, `ref_at`). Their own copies stay, unreached, and gc drops
+  the functions. No warning; two that are not weak are as 13.1 has them.
+- **A weak extern nothing defines is 0** in a program, in code and in data,
+  and its patch goes, so that no loader moves it. A `-r` library leaves it
+  for the link that uses the library.
+- **c4lc does not make a weak function's body part of another:** `-O`
+  neither inlines it (T3, T4: `t:noinline?`) nor tail-calls it (c4opt's
+  `JSR f; LEV` -> `JMP f+2` takes the callee's ENT from this unit's copy,
+  and c4rlink moves only calls to the entry).
+- c4fc drops the attribute with the others it has no use for (not yet
+  refused). `test-c4lc-weak`: three units, three link orders, 32 and 64
+  bits, plain and `-O`.
 ### 14.1 The types
 
 | type | code (+2 per `*`) | `sizeof` | value range |

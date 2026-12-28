@@ -5727,6 +5727,26 @@ test-c4lc-opassign: $(LC32_BIN) c4rlink32 libc-bare-objs
 	@echo "test-c4lc-opassign: OK"
 PHONY += test-c4lc-opassign
 
+# weak definitions and externs (src/tests/c4lc_weak_{a,b,main}.c, plan-c4cxx
+# X6, shared with the gcc port's c4as): __attribute__((weak)) is ATTR_WEAK
+# (0x100) on the symbol; c4rlink keeps a definition that is not weak over
+# weak ones, else the first weak one, moves every unit's calls, tail calls
+# and code addresses in data to it, and makes a weak extern nothing
+# defines 0. The same answers in three link orders, at 32 and 64 bits,
+# plain and -O (where a weak function is neither inlined nor tail-called).
+test-c4lc-weak: $(LC32_BIN) $(LC64_BIN) c4rlink32 c4rlink c4m32 c4m libc-bare-objs libc-bare64-objs
+	@for bits in 32 64; do for o in "" "-O"; do \
+	  if [ $$bits = 32 ]; then lc="$(call lc32,-c 400000)"; ln=./c4rlink32; m=./c4m32; lib=.libc-bare; \
+	  else lc="$(call lc64,-c 400000)"; ln=./c4rlink; m=./c4m; lib=.libc-bare64; fi; \
+	  for u in a b main; do $$lc $$o -fno-builtin -c -I src/c4ix/libc/include src/tests/c4lc_weak_$$u.c .weak_$$u.c4o > /dev/null || exit 1; done; \
+	  for order in "a b main" "b a main" "main b a"; do \
+	    $$ln $$(for u in $$order; do printf ".weak_%s.c4o " $$u; done) $$lib/libc-*.c4o -o .weak.c4r > /dev/null && \
+	    $$m load-c4r.c -- .weak.c4r | cmp - src/c4sp/tests/expected/c4lc-weak.txt || \
+	    { echo "test-c4lc-weak: FAILED at $$bits bits '$$o', order $$order"; exit 1; }; done; done; done
+	@rm -f .weak_a.c4o .weak_b.c4o .weak_main.c4o .weak.c4r
+	@echo "test-c4lc-weak: OK"
+PHONY += test-c4lc-weak
+
 # what && and || give (src/tests/c4lc_land.c): the last operand looked at,
 # as c4 and c4cc have it, not C's 0 or 1 -- unless -conforming is ever to
 # mean otherwise. Every compiler and every way of calling it must agree.

@@ -1889,8 +1889,10 @@
 
 ;; ---- declarations ----
 
-;; __attribute__((constructor|destructor)) between stars and the name;
-;; returns the attr bit
+;; __attribute__((constructor|destructor|weak)) between stars and the
+;; name; returns the attr bit. weak is c4rlink's ATTR_WEAK (256): a
+;; definition another that is not weak replaces, or the first of weak ones
+;; alone (plan-c4cxx X6, c4cxx's link-once code)
 (define p:attribute (lambda ()
 	(begin
 		(p:advance)
@@ -1899,7 +1901,8 @@
 		(define a
 			(if (= (p:kind) 'Constructor) 1
 			(if (= (p:kind) 'Destructor) 2
-			(p:die "unknown attribute"))))
+			(if (= (p:kind) 'Weak) 256
+			(p:die "unknown attribute")))))
 		(p:advance)
 		(p:expect 'Rparen ") closing attribute")
 		(p:expect 'Rparen ")) closing attribute")
@@ -2922,8 +2925,8 @@
 			;; any, follow.
 			(begin
 				(if (= 8 (bit:and attr 8)) (set! p:staticfns (p:cons n p:staticfns)) nil)
-				(if (= 0 (bit:and attr1 3)) nil
-					(set! p:ctorfns (p:cons (list n (bit:and attr1 3)) p:ctorfns)))
+				(if (= 0 (bit:and attr1 259)) nil
+					(set! p:ctorfns (p:cons (list n (bit:and attr1 259)) p:ctorfns)))
 				(define pq (p:pquals ps (list)))
 				(define pn (list 'proto ty n (p:ptypes ps (list)) va (+ a2 16)))
 				(if (if (= rq 0) (p:allzero? pq) false) pn
@@ -2968,11 +2971,11 @@
 (define p:deflinkage (lambda (n a)
 	(begin
 		(define a1 (if (= 16 (bit:and a 16)) (- a 16) a))
-		;; a prototype's constructor or destructor is its definition's
+		;; a prototype's constructor, destructor or weak is its definition's
 		(define c (p:assoc n p:ctorfns))
 		(define a0 (if c (bit:or a1 (p:second c)) a1))
 		(if (p:member? n p:staticfns) (bit:or a0 8) a0))))
-(define p:ctorfns nil)   ;; ((NAME BITS) ...): constructor 1, destructor 2
+(define p:ctorfns nil)   ;; ((NAME BITS) ...): constructor 1, destructor 2, weak 256
 ;; attributes after a function's parameter list (p:untag leaves only
 ;; constructor and destructor)
 (define p:tailattrs (lambda (a)
@@ -3291,11 +3294,12 @@
 			(if (p:implicitint? t (tail toks))
 				(next p:untag (tail toks) (p:cons (+ (list 'Int 0) (tail (tail t))) acc))
 			(next p:untag (tail toks) acc))
-		;; constructor and destructor are keywords in an attribute alone: a
-		;; parameter's name, as glib's gthread.h has one, is a name
-		(if (if (= (head t) 'Constructor) true (= (head t) 'Destructor))
+		;; constructor, destructor and weak are keywords in an attribute
+		;; alone: a parameter's name, as glib's gthread.h has one, is a name
+		(if (if (= (head t) 'Constructor) true (if (= (head t) 'Destructor) true (= (head t) 'Weak)))
 			(next p:untag (tail toks) (p:cons (if (p:inattr? acc) t
-				(+ (list 'Id (if (= (head t) 'Constructor) "constructor" "destructor")) (tail (tail t)))) acc))
+				(+ (list 'Id (if (= (head t) 'Constructor) "constructor" (if (= (head t) 'Destructor) "destructor" "weak")))
+					(tail (tail t)))) acc))
 		(if (= (head t) 'Attribute)
 			(begin
 				(define g (p:attrgroup (tail toks) 0 false))
@@ -3322,7 +3326,7 @@
 	(begin
 		(define k (head (head toks)))
 		(define d2 (if (= k 'Lparen) (+ d 1) (if (= k 'Rparen) (- d 1) d)))
-		(define keep2 (if keep true (if (= k 'Constructor) true (= k 'Destructor))))
+		(define keep2 (if keep true (if (= k 'Constructor) true (if (= k 'Destructor) true (= k 'Weak)))))
 		(if (if (= d2 0) (= k 'Rparen) false) (list (tail toks) keep2)
 		(next p:attrgroup (tail toks) d2 keep2))))))
 

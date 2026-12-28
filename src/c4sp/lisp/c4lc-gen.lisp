@@ -3970,8 +3970,10 @@
 							(index d 4)
 							nil (g:nz (index d 6)) (index d 3) (index d 7))
 						g:syms))
+					;; (its weak bit, 256: c4rlink makes it 0 when nothing
+					;; defines it)
 					(set! g:externs (g:cons
-						(list (g:third d) (g:second d) (index d 4) 129 nil)
+						(list (g:third d) (g:second d) (index d 4) 129 nil (bit:and (g:nz (index d 5)) 256))
 						g:externs))
 					(set! g:nexterns (+ g:nexterns 1)))
 			(begin
@@ -5205,8 +5207,8 @@
 		(define x (head exts))
 		(next g:extsection (tail exts) (+ id 1)
 			(g:cons (list id (g:recty (g:second x)) (index x 3)
-				(bit:or 16 (bit:or (if (g:third x) 32 0)
-					(if (= (index x 4) nil) 0 64)))
+				(bit:or (g:nz (index x 5)) (bit:or 16 (bit:or (if (g:third x) 32 0)
+					(if (= (index x 4) nil) 0 64))))
 				(head x) 0) acc))))))
 
 ;; rewrite (OP (extph K)) operands into (OP (extern BASE+K)) symbol

@@ -2980,8 +2980,10 @@ already); for ||, both, the left before its BNZ. A test's expression
 (`g:texpr`: an if's, a loop's, ?:'s and !'s, `g:truthof`) and a
 statement's whose value goes nowhere (`g:effect/0`) have c4's code
 still. `c4lc-tree.lisp`: `1 && b` and `0 || b` fold to b only when b is
-1 or 0 itself, else stay for the generator, which makes them b alone in
-a test, as before, and b's 1 or 0 elsewhere; `5 || b` is 1, `0 && b` 0.
+1 or 0 itself, and to 1 or 0 when b is a constant (so an `if` on `1 &&
+0` is folded away, as before), else stay for the generator, which makes
+them b alone in a test, as before, and b's 1 or 0 elsewhere; `5 || b` is
+1, `0 && b` 0.
 
 c4fc is not changed here. test-c4lc's `c4lc_l2.c`, whose output must be
 c4cc's (c4's own compiler, c4's values), prints `x != 0` for its

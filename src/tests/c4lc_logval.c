@@ -34,6 +34,9 @@ int main() {
   printf("ret: %d %d %d %d\n", retand(s, 9), retand(z, 9), retor(z, 6), retor(s, 0));
   printf("nest: %d %d %d\n", n && (m || 8), (n || m) && (s || z), !(n && m) + (s && (n || 0)));
   printf("const: %d %d %d %d %d %d\n", 1 && n, 0 || n, 5 || n, 0 && n, 1 && (n > 2), 0 || (n < 2));
+  printf("const2: %d %d %d %d\n", 1 && 7, 0 || 9, 1 && 0, 0 || 0);
+  if (1 && 0) printf("never\n");
+  printf("const3: %d\n", (0 || 4) ? 70 : 80);
   calls = 0; i = f1(0) && f1(3); t = f1(4) || f1(5);
   printf("short: %d %d calls %d\n", i, t, calls);
   calls = 0; if (f1(2) && f1(0)) calls = calls + 100; if (f1(3) || f1(7)) calls = calls + 10;
@@ -45,5 +48,10 @@ int main() {
   printf("seek: %d %d %d %d\n", seekop(tp, 0, 0), seekop(tp, 0, 1), seekop(0, 0, 0), seekop(0, 2, 1));
   tm.eOperator = 8;
   printf("seek ge: %d %d\n", seekop(tp, 1, 0), seekop(tp, 1, 1));
+  /* busybox ftpd's: a constant, a pointer, then its first char */
+  z = "-la";
+  if (1 && z && z[0] == '-') printf("ftpd %c\n", z[1]);
+  z = 0;
+  if (1 && z && z[0] == '-') printf("ftpd never\n");
   return 0;
 }

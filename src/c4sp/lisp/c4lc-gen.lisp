@@ -1454,6 +1454,11 @@
 		(if (g:fp? (g:typeof x)) false
 		(if nz (if (= (g:second x) 0) false true) (= (g:second x) 0)))
 	false)))
+;; 1 && x or 0 || x as a test is x, and leaves x's value in A (g:rmark)
+(define g:knumcore (lambda (x)
+	(if (if (= (head x) 'land) (g:knum? (g:second x) true) false) (g:knumcore (g:third x))
+	(if (if (= (head x) 'lor) (g:knum? (g:second x) false) false) (g:knumcore (g:third x))
+	x))))
 (define g:normbool! (lambda (x)
 	(if (g:boolval? x) nil
 	(begin
@@ -3335,24 +3340,28 @@
 				(define truth (if g:truthof (= g:truthof e) false))
 				(set! g:truthof nil)
 				(g:texpr (g:third e))
-				(if truth nil (g:normbool! (g:third e)))
-				(set! g:reuse nil)
-				(set! g:ty g:INT))
+				(if truth nil
+				(begin
+					(g:normbool! (g:third e))
+					(set! g:reuse nil)
+					(set! g:ty g:INT))))
 		(if (if (= h 'lor) (g:knum? (g:second e) false) false)
 			;; 0 || b, the same
 			(begin
 				(define truth (if g:truthof (= g:truthof e) false))
 				(set! g:truthof nil)
 				(g:texpr (g:third e))
-				(if truth nil (g:normbool! (g:third e)))
-				(set! g:reuse nil)
-				(set! g:ty g:INT))
+				(if truth nil
+				(begin
+					(g:normbool! (g:third e))
+					(set! g:reuse nil)
+					(set! g:ty g:INT))))
 		(if (= h 'land)
 			(begin
 				(define truth (if g:truthof (= g:truthof e) false))
 				(set! g:truthof nil)
 				(g:texpr (g:second e))
-				(define rm (g:rmark (g:second e)))
+				(define rm (g:rmark (g:knumcore (g:second e))))
 				(define l (g:newlabel))
 				(g:emit (list 'BZ (list 'code l)))
 				(g:rarm! rm)

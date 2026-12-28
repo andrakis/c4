@@ -538,6 +538,19 @@ grep -aq "base-32.pkg" $W/r8.lf && grep -aqx "twosys" $W/r8.lf && ok "8: the 32-
 boot u8 cd32 "expect:c4ix-sh" "sleep:2" "send:mount cdrom\\n" "sleep:2" \
   "send:c4si -u -y hd1\\n" "expect:c4si: upgraded" "sleep:2" "send:shutdown\\n" "sleep:15"
 grep -aq "c4si: the 64-bit system beside it, " $W/u8.lf && grep -aq "c4si: upgraded" $W/u8.lf && ok "8: c4si -u: both systems upgraded" || bad "8: the upgrade: '$(grep -a '^c4si: ' $W/u8.lf | tail -4 | tr '\n' '|')'"
+# decision 11 (plan-nonroot): hd1 has root alone now; an upgrade given an
+# account adds it, root's password as it was
+mapfile -t ANS11 < <(answers /tmp/u "mode=upgrade" "disk=hd1" "components=vi ssh" "user=ivy" \
+  "'pwhash=\$5\$abcdefgh\$hY.91LYqgq8O04jXKc4WJcPTdpnpXWBlLdraEmLs3g5'" "autologin=no" "admin=nopass")
+root8=$(dfs "cat /etc/shadow" | grep '^root:')
+boot u11 cd32 "expect:c4ix-sh" "sleep:2" "send:mount cdrom\\n" "sleep:2" \
+  "send:c4si --probe\\n" "expect:@people hd1 0" "sleep:2" \
+  "${ANS11[@]}" "send:c4si -a /tmp/u --progress\\n" "expect:@done" "sleep:2" "send:shutdown\\n" "sleep:15"
+grep -aqx "@people hd1 0" $W/u11.lf && ok "8: --probe: hd1 has nobody but root and the system's users (@people hd1 0)" || bad "8: --probe's people: '$(grep -a '^@people' $W/u11.lf | tr '\n' '|')'"
+dfs "cat /etc/passwd" | grep -q '^ivy:x:1000:1000:' && dfs "cat /etc/shadow" | grep -q '^ivy:\$5\$abcdefgh\$' && dfs "cat /etc/group" | grep -q '^wheel:x:10:.*ivy' \
+  && dfs "cat /etc/doas.conf" | grep -qx 'permit nopass :wheel' && dfs "cat /etc/c4ix.conf" | grep -qx 'login on' && [ "$(mode /home/ivy)" = 0700 ] \
+  && ok "8: an upgrade of a root-only disk adds the account given (ivy, in wheel, nopass, login on, her home)" || bad "8: the upgrade's account: '$(dfs 'cat /etc/passwd' | grep ivy)', '$(dfs 'cat /etc/doas.conf' | tr '\n' ' ')'"
+[ "$(dfs "cat /etc/shadow" | grep '^root:')" = "$root8" ] && ok "8: ... root's password as it was" || bad "8: root's shadow line changed by the upgrade"
 dfs "cat /boot/grub/grub.cfg" > $W/menu8u.cfg
 [ "$(head -1 $W/menu8u.cfg)|$(entries $W/menu8u.cfg | tr '\n' '|')" = "$(head -1 $W/menu8.cfg)|$(entries $W/menu8.cfg | tr '\n' '|')" ] && grep -qE "^  multiboot \(hd0,msdos3\)/boot/c4pcw64.elf .*--root UUID=$u3( |$)" $W/menu8u.cfg \
   && ok "8: the upgraded menu as it was: both systems, the 64-bit one first" || bad "8: the upgraded menu: '$(head -1 $W/menu8u.cfg)', '$(entries $W/menu8u.cfg | tr '\n' '|')'"

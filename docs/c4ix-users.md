@@ -531,7 +531,10 @@ disk's:
 - `/home/NAME`, theirs and 0700.
 
 An upgrade keeps `/etc/group`, `/etc/doas.conf` and `/etc/c4ix.conf` as it kept `passwd` and
-`shadow`. Not yet: an upgrade of a disk with root alone offering the account (decision 11).
+`shadow`. **An upgrade of a disk with root alone** (decision 11; `c4si --probe` says `@people
+DISK N`) offers the account too, skippably: given one, c4si adds the person as an install does,
+but leaves root's password as it was (the disk's owner may log in by it). A disk with people
+already gets none added, and a warning.
 `make test-c4pc-install` types an account into each: the text installer's (step 5: pat, logging
 in by herself) and the graphical one's (step 7: kim).
 

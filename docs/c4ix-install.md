@@ -510,7 +510,7 @@ it.
 | `screen` | the desktop entries' size, `1024x768` if none |
 | `timeout` | seconds the menu waits |
 | `hostname` | `/etc/hostname` |
-| `user` | the person's login name (plan-nonroot NR6): a-z, 0-9, `_`, `-`, not root's nor a system user's. Without it the disk has root alone, as before |
+| `user` | the person's login name (plan-nonroot NR6): a-z, 0-9, `_`, `-`, not root's nor a system user's. Without it the disk has root alone, as before. On an upgrade, added only to a disk with nobody of uid 1000 up (`@people DISK 0`), root's password kept |
 | `fullname` | the person's full name, `/etc/passwd`'s fifth field |
 | `pwhash` | the person's password's crypt hash (`$5$...`, or `$6$`), never the password: the installers make it with Busybox's `cryptpw` and write the answers 0600 |
 | `autologin` | `yes`: the person logs in by themselves at boot (`autologin NAME` in `/etc/c4ix.conf`) |

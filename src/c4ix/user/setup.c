@@ -149,6 +149,7 @@ static int p_word, p_lm, p_hv, p_bridged, p_guest, p_cd, p_pkgs, probed;
 static int nd;
 static char d_name[MAXD * 8], d_sys[MAXD * 16], d_model[MAXD * 72], d_date[MAXD * 16];
 static int d_sect[MAXD], d_ro[MAXD], d_busy[MAXD], d_store[MAXD], d_parts[MAXD], d_conf[MAXD];
+static int d_people[MAXD];             // @people: the disk's people (-1: not a C4IX disk); decision 11
 static char d_comps[MAXD * 1024], d_vers[MAXD * 256], d_def[MAXD * 32], d_screen[MAXD * 16];
 static int d_timeout[MAXD], d_other[MAXD];
 // two systems (I6): the other word's, where c4si can put it beside this
@@ -397,9 +398,13 @@ static int probe() {
             }
             word_of(plines, 4, dsys(d), 16);
             cpy(dmodel(d), after(plines, 5), 72);
-            d_date[d * 16] = 0; d_conf[d] = 0;
+            d_date[d * 16] = 0; d_conf[d] = 0; d_people[d] = 0 - 1;
             d_comps[d * 1024] = 0; d_vers[d * 256] = 0; d_def[d * 32] = 0; d_screen[d * 16] = 0; d_timeout[d] = 0 - 1; d_other[d] = 0;
             ++nd;
+        }
+        else if (!ustrncmp(plines, "@people ", 8)) {
+            word_of(plines, 1, t, 32);
+            if ((d = disk_of(t)) >= 0) d_people[d] = uatoi(after(plines, 2));
         }
         else if (!ustrncmp(plines, "@had ", 5)) {
             // @had NAME KEY=VALUE: its /etc/install.conf
@@ -1119,7 +1124,7 @@ static int write_answers(int fsize) {
     }
     if (ch_host[0] && ch_mode != M_UPGRADE) { o = ustpcpy(o, "\nhostname="); o = ustpcpy(o, ch_host); }
     // the person (NR6): no password, its hash
-    if (ch_user[0] && ch_hash[0] && ch_mode != M_UPGRADE) {
+    if (ch_user[0] && ch_hash[0] && (ch_mode != M_UPGRADE || d_people[ch_disk] == 0)) {
         o = ustpcpy(o, "\nuser="); o = ustpcpy(o, ch_user);
         if (ch_full[0]) { o = ustpcpy(o, "\nfullname="); o = ustpcpy(o, ch_full); }
         o = ustpcpy(o, "\npwhash="); o = ustpcpy(o, ch_hash);
@@ -1245,7 +1250,8 @@ static int screen_account() {
     while (1) {
         frame("4. Your account", "Tab: next field   Space: tick   Enter: go on   Esc: back");
         y = 1;
-        wrap(3, y, 72, 3, "The person who uses this machine. They log in with this name and password, and act as the administrator (root) through doas: root itself has no password. Leave the name empty for a disk with root alone, as before.", A_WIN);
+        if (ch_mode == M_UPGRADE) wrap(3, y, 72, 3, "This disk has root alone. Add the person who uses it: they log in with this name and password, and act as the administrator through doas; root's password stays as it is. Leave the name empty to upgrade with root alone.", A_WIN);
+        else wrap(3, y, 72, 3, "The person who uses this machine. They log in with this name and password, and act as the administrator (root) through doas: root itself has no password. Leave the name empty for a disk with root alone, as before.", A_WIN);
         y = y + 4;
         at(3, y, "Login name:", A_HEAD);
         tui_textf(ox + SX + 22, oy + SY + y, ch_user, focus == 0 ? A_SEL : A_STAT, 20);
@@ -1706,7 +1712,8 @@ int main(int argc, char **argv) {
         else if (s == 3) r = screen_vers();
         // an upgrade keeps the disk's people: no account to ask for (the way
         // it came, on through it)
-        else if (s == 4) r = ch_mode == M_UPGRADE ? (r == GO_BACK ? GO_BACK : GO_NEXT) : screen_account();
+        // (decision 11: an upgrade of a disk with root alone asks, skippably)
+        else if (s == 4) r = ch_mode == M_UPGRADE && d_people[ch_disk] != 0 ? (r == GO_BACK ? GO_BACK : GO_NEXT) : screen_account();
         else if (s == 5) r = screen_summary();
         else if (s == 6) {
             if (run_install()) { reboot = screen_done(); r = GO_QUIT; s = 7; }

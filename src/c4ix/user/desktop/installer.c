@@ -157,6 +157,7 @@ static int p_word, p_lm, p_hv, p_bridged, p_guest, p_cd, p_pkgs, probed;
 static int nd;
 static char d_name[MAXD * 8], d_sys[MAXD * 16], d_model[MAXD * 72], d_date[MAXD * 16];
 static int d_sect[MAXD], d_ro[MAXD], d_busy[MAXD], d_store[MAXD], d_parts[MAXD], d_conf[MAXD];
+static int d_people[MAXD];             // @people (decision 11)
 static char d_comps[MAXD * 1024], d_vers[MAXD * 256], d_def[MAXD * 32], d_screen[MAXD * 16];
 static int d_timeout[MAXD], d_other[MAXD];
 // two systems (I6): the other word's, where c4si can put it beside this
@@ -630,7 +631,7 @@ static int write_answers() {
     }
     if (ch_host[0] && ch_mode != M_UPGRADE) { o = ustpcpy(o, "\nhostname="); o = ustpcpy(o, ch_host); }
     // the person (NR6b): its password's hash, made once and the password wiped
-    if (erase() && acc_user[0] && acc_ok()) {
+    if (acc_offered() && acc_user[0] && acc_ok()) {
         if (!acc_hash[0] && acc_make_hash(acc_pw1, acc_hash)) { memset(acc_pw1, 0, 130); memset(acc_pw2, 0, 130); }
         if (acc_hash[0]) {
             o = ustpcpy(o, "\nuser="); o = ustpcpy(o, acc_user);
@@ -715,9 +716,13 @@ static void probe_line(char *pl) {
         }
         word_of(pl, 4, dsys(d), 16);
         cpy(dmodel(d), after(pl, 5), 72);
-        d_date[d * 16] = 0; d_conf[d] = 0;
+        d_date[d * 16] = 0; d_conf[d] = 0; d_people[d] = 0 - 1;
         d_comps[d * 1024] = 0; d_vers[d * 256] = 0; d_def[d * 32] = 0; d_screen[d * 16] = 0; d_timeout[d] = 0 - 1; d_other[d] = 0;
         ++nd;
+    }
+    else if (!ustrncmp(pl, "@people ", 8)) {
+        word_of(pl, 1, t, 32);
+        if ((d = disk_of(t)) >= 0) d_people[d] = uatoi(after(pl, 2));
     }
     else if (!ustrncmp(pl, "@had ", 5)) {
         word_of(pl, 1, t, 32);
@@ -1201,7 +1206,9 @@ static int acc_ok() {
     while (acc_user[k]) { if (!((acc_user[k] >= 'a' && acc_user[k] <= 'z') || (acc_user[k] >= '0' && acc_user[k] <= '9') || acc_user[k] == '_' || acc_user[k] == '-')) return 0; ++k; }
     return (acc_pw1[0] && !ustrcmp(acc_pw1, acc_pw2)) || acc_hash[0];
 }
-static int can_go() { return plan_ok && job == J_NONE && (!erase() || understood || dry) && (!erase() || acc_ok()); }
+// the account offered: an install, or an upgrade of a disk with root alone (decision 11)
+static int acc_offered() { return erase() || (ch_disk >= 0 && d_people[ch_disk] == 0); }
+static int can_go() { return plan_ok && job == J_NONE && (!erase() || understood || dry) && (!acc_offered() || acc_ok()); }
 static void page_confirm(int x, int y, int w, int h, int foc) {
     int ry, n, r, sw, kb, lx;
     char *o;
@@ -1282,12 +1289,13 @@ static void page_confirm(int x, int y, int w, int h, int foc) {
         if (understood) wrap(x, ry, w, 2, "Pressing Install erases the disk: its partitions and their files.", C_RED);
         else wrap(x, ry, w, 2, "Tick this (Space) to install: everything on the disk now goes, its partitions and their files.", C_RED);
     } else if (!erase()) wrap(x, ry, w, 2, ngoing() ? "Your own files are kept. What is listed as removed is taken off the disk." : "Nothing is erased: your files are kept.", C_DARK);
-    if (erase()) {
+    if (acc_offered()) {
         char stars[130];
         int k;
         ry = ry + 40;
         d_text(x, ry, C_DARK, F_BOLD, "Your account");
-        d_text(x + 110, ry, C_DARK, F_SANS, "(you act as root by doas; root has no password. No name: root alone)");
+        d_text(x + 110, ry, C_DARK, F_SANS, erase() ? "(you act as root by doas; root has no password. No name: root alone)"
+                                                    : "(this disk has root alone: add its person, or leave it empty)");
         ry = ry + 20;
         acc_fields_y = ry;
         d_text(x, ry + 4, C_DARK, foc == 4 ? F_BOLD : F_SANS, "Login name:");
@@ -1576,7 +1584,7 @@ void installer_key(struct win *w, int code, int ch, int mods) {
                 if (focus == 1 && (!erase() || p_guest)) continue;
                 if (focus == 2 && p_guest) continue;
                 if (focus == 3 && (!erase() || dry || !plan_ok)) continue;
-                if (focus >= 4 && !erase()) continue;
+                if (focus >= 4 && !acc_offered()) continue;
                 break;
             }
         } else if (focus == 0 && erase()) {
@@ -1587,10 +1595,10 @@ void installer_key(struct win *w, int code, int ch, int mods) {
         } else if (focus == 1) { if (code == KEY_LEFT) set_swap(dswap.sel - 1); if (code == KEY_RIGHT) set_swap(dswap.sel + 1); }
         else if (focus == 2 && ch == ' ' && !dry) ch_eject = !ch_eject;
         else if (focus == 3 && ch == ' ') understood = !understood;
-        else if (focus == 4 && erase()) {
+        else if (focus == 4 && acc_offered()) {
             if ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-' || code == KEY_BACK || code == KEY_DEL || code == KEY_LEFT || code == KEY_RIGHT || code == KEY_HOME || code == KEY_END)
                 ui_field_key(acc_user, 32, &acc_caret[0], code, ch, mods);
-        } else if ((focus == 5 || focus == 6) && erase()) {
+        } else if ((focus == 5 || focus == 6) && acc_offered()) {
             // a password changed: its hash made again
             if (acc_hash[0]) { acc_hash[0] = 0; acc_pw1[0] = 0; acc_pw2[0] = 0; acc_caret[1] = 0; acc_caret[2] = 0; }
             ui_field_key(focus == 5 ? acc_pw1 : acc_pw2, 128, &acc_caret[focus - 4], code, ch, mods);
@@ -1712,7 +1720,7 @@ void installer_mouse(struct win *w, int ev, int x, int y, int cw, int ch) {
         }
         if (!p_guest) { if (ui_hit(x, y, px, ry, 300, 16) && !dry) { ch_eject = !ch_eject; focus = 2; } ry = ry + 24; }
         if (erase() && !dry && ui_hit(x, y, px, ry, 400, 16)) { understood = !understood; focus = 3; }
-        if (erase() && acc_fields_y) {
+        if (acc_offered() && acc_fields_y) {
             ry = acc_fields_y;
             if (ui_hit(x, y, px + 110, ry, 180, 22)) focus = 4;
             ry = ry + 26;

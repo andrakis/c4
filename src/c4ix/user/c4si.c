@@ -1975,7 +1975,9 @@ static int write_account() {
     // shadow: the kept users' lines, root's locked, the person's hash
     o = line; o = ustpcpy(o, a_user); o = ustpcpy(o, ":"); o = ustpcpy(o, a_hash); o = ustpcpy(o, ":::::::\n"); *o = 0;
     if (acct_rewrite("/mnt/install/etc/shadow", 0 - 1, line) < 0) return fail("/etc/shadow could not be written");
-    if ((k = uslurp("/mnt/install/etc/shadow", acct_buf, 16383)) > 0) {
+    // root's password locked on an install; on an upgrade (decision 11) it
+    // stays as it was: the disk's owner may log in as root by it
+    if (!upgrade && (k = uslurp("/mnt/install/etc/shadow", acct_buf, 16383)) > 0) {
         acct_buf[k] = 0;
         if (ustarts(acct_buf, "root:")) {
             o = acct_out; o = ustpcpy(o, "root:*:::::::\n");
@@ -2426,7 +2428,15 @@ static int put_system1(char *disk, int d, int p1, char *dev1, int guest) {
     if (answered && !upgrade && write_rc() < 0) warn("/etc/rc could not be written");
     if (write_apps() < 0) warn("/etc/desktop.apps could not be written");
     if (a_hostname[0]) { k = ustrlen(a_hostname); a_hostname[k] = 10; write_file("/mnt/install/etc/hostname", a_hostname, k + 1); a_hostname[k] = 0; }
-    if (answered && !upgrade && write_account() < 0) return 1;
+    // decision 11: an upgrade adds the person only to a disk with nobody but
+    // root and the system's users
+    if (answered && upgrade && a_user[0]) {
+        int pn, pk;
+        pk = 0;
+        if ((pn = uslurp("/mnt/install/etc/passwd", acct_buf, 16383)) > 0) { acct_buf[pn] = 0; pk = count_people(acct_buf); }
+        if (pk > 0) warn("the disk has its people already: user= is not added on an upgrade");
+        else if (write_account() < 0) return 1;
+    } else if (answered && !upgrade && write_account() < 0) return 1;
     if (write_conf(disk) < 0) warn("/etc/install.conf could not be written");
     pub_pkgconf(guest, boot_disc());
     if (bypkg) src_pkgconf();
@@ -2686,6 +2696,20 @@ static int up_main(char *disk, int d, int yes, int guest, int hvdef) {
 }
 
 // a disk's /etc/install.conf, which probe read into text: a line each
+// the people in passwd text P: lines whose uid is 1000 to 65533
+static int count_people(char *p) {
+    int n, k, id;
+    char *q;
+    n = 0;
+    while (*p) {
+        q = p; k = 0;
+        while (*q && *q != 10 && k < 2) { if (*q == ':') ++k; ++q; }
+        if (k == 2 && *q >= '0' && *q <= '9') { id = uatoi(q); if (id >= 1000 && id < 65534) ++n; }
+        while (*p && *p != 10) ++p;
+        if (*p) ++p;
+    }
+    return n;
+}
 static void had_lines(char *nm) {
     char *p, *q;
     int c;
@@ -2701,7 +2725,7 @@ static void had_lines(char *nm) {
 // --probe: the disks, the system, the components and versions (above)
 static int probe() {
     char nm[8], model[64], sys[16], fl[64], t[16];
-    int k, n, ro, sectors, parts, t1, d, st, size, hadn;
+    int k, n, ro, sectors, parts, t1, d, st, size, hadn, people;
     n = ndisks();
     uprintf("@word %d\n@lm %d\n@hv %d\n@bridged %d\n@guest %d\n@cd %d\n", word, (__c4_info() & C4I_LM) != 0,
         (__c4_info() & C4I_HV) != 0, ctl_bridged(), (__c4_info() & C4I_HVG) != 0, boot_disc());
@@ -2716,6 +2740,7 @@ static int probe() {
             ustrcat(fl, ",parts="); ustrcat(fl, uitoa(parts, t));
             ustrcpy(sys, parts ? "other" : "none");
             hadn = 0;
+            people = 0 - 1;
             if (t1 == 0x83 && !disk_busy(nm)) {
                 umkdir("/mnt"); umkdir("/mnt/probe");
                 if (ksys(SYS_MOUNT, 8 + d * 4, (int)"/mnt/probe", 1) >= 0) {
@@ -2726,12 +2751,15 @@ static int probe() {
                             if (menu_is64(buf)) ustrcpy(sys, "c4ix64");
                         }
                         if ((k = uslurp("/mnt/probe/etc/install.conf", text, 16383)) > 0) { text[k] = 0; hadn = k; }
+                        // its people (decision 11: an upgrade offers the account to a disk with none)
+                        if ((k = uslurp("/mnt/probe/etc/passwd", buf, BUFSZ - 1)) > 0) { buf[k] = 0; people = count_people(buf); }
                     }
                     ksys(SYS_UMOUNT, (int)"/mnt/probe", 0, 0);
                 }
             }
             uprintf("@disk %s %d %s %s %s\n", nm, sectors, fl, sys, model);
             if (hadn) had_lines(nm);
+            if (people >= 0) uprintf("@people %s %d\n", nm, people);
         }
         ++d;
     }

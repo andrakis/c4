@@ -1040,6 +1040,7 @@ int  vfs_statfs(char *path, int *out);    // ext2_statfs's, and the device; -1 i
 int  vfs_sync();
 extern int vfs_wb_due;         // the ms by which writes held back (vfs.c's write-behind) must be on the disk; 0 none
 void vfs_wb_tick();            // ... written now, and committed
+void vfs_keep_big(struct vnode *vn, int max);  // a disk's file up to MAX kept in RAM while there is room (plan-editors-speed)
 void vfs_umount_all();                 // at shutdown: every disk written and marked clean
 int  vfs_chmod(char *path, int mode);
 char *host_name();

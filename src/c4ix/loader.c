@@ -551,6 +551,9 @@ static int mod_read(char *path, struct c4r_mod *m) {
             loader_xuid = vn->uid;
             loader_xgid = vn->gid;
         }
+        // a disk's program kept in RAM while there is room: its next exec
+        // reads no disk (vfs.c, vfs_keep_big)
+        if (vn) { sched_lock(); vfs_keep_big(vn, 33554432); sched_unlock(); }
     }
     if (!vn && (fd = open(path, 0)) >= 0) {
         // The host says nothing of a file's size, so it is read twice:

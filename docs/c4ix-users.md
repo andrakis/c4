@@ -403,7 +403,10 @@ as) and `keepenv`. doas refuses to run at all if the config is writable by group
 owned by anyone but root -- which U2's permission checks make real.
 
 **Authentication** is `/etc/shadow` (`getspnam` + `crypt`), no PAM. The password is read from the
-terminal only (`/dev/tty` with `RPP_REQUIRE_TTY`, as upstream), so a script cannot pipe one in.
+terminal only (`/dev/tty` with `RPP_REQUIRE_TTY`, as upstream), so a script cannot pipe one in:
+`/dev/tty` is the controlling terminal (a pty's, an ssh login's; or the console, for a task on it)
+and, with neither -- the desktop Terminal's pipes, a script run with its output in a file -- opening
+it fails (ENXIO, as Linux), and doas says "a tty is required".
 doas logs each command it runs and each refusal.
 
 **`persist`** (plan-nonroot NR5): a rule with it asks once, then not again for 5 minutes in the

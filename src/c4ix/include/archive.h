@@ -40,13 +40,13 @@ int arc_crc32(int crc, char *buf, int len);
 int arc_gunzip(char *in, int inlen, char **out, int *outlen);
 
 // The same, a window at a time, for output too big to hold: PUT is a
-// function (c4lc calls any variable; pass (int)&fn), put(buf, len), that
+// function (c4lc calls any variable; pass (long)&fn), put(buf, len), that
 // takes each piece in order and returns LEN, or anything else to stop.
 // Memory: 256 KB beside the input. The output's size, or -1 and arc_error.
-int arc_gunzip_to(char *in, int inlen, int put);
+int arc_gunzip_to(char *in, int inlen, long put);
 // arc_gunzip_to, reading PATH as it goes rather than from memory; returns
 // ARC_NOTGZ, having put nothing, where PATH is not gzip
-int arc_gunzip_file(char *path, int put);
+int arc_gunzip_file(char *path, long put);
 
 // Raw deflate data into OUT, which holds at most OUTCAP bytes.
 // Returns the bytes written, or -1. *USED gets the input consumed.

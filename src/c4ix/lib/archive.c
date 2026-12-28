@@ -109,7 +109,7 @@ int in_short;              // set when the input ran out mid-stream
 int in_fd; int in_cap;
 // Streaming (arc_gunzip_to): OUT_BUF is a window, and what goes out of it
 // goes to OUT_SINK, a function; OUT_DONE bytes have, their CRC OUT_CRC
-int out_sink; int out_done; int out_crc;
+long out_sink; int out_done; int out_crc;
 
 // The lengths and distances: base values and extra bits, RFC 1951 3.2.5.
 int lbase[29] = { 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31,
@@ -128,9 +128,9 @@ int clorder[19] = { 16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1
 // in canonical order, FAST[the next 9 stream bits] = symbol * 16 + its
 // length for every code of 9 bits or fewer (0 where none fits).
 struct huff {
-    int *count;
-    int *symbol;
-    int *fast;
+    long *count;
+    long *symbol;
+    long *fast;
 };
 
 struct huff *lencode;
@@ -142,9 +142,9 @@ int *lengths;              // scratch: code lengths being read
 static struct huff *huff_new(int nsym) {
     struct huff *h;
     h = (struct huff *)ualloc(sizeof(struct huff));
-    h->count = (int *)ualloc((MAXBITS + 1) * sizeof(int));
-    h->symbol = (int *)ualloc(nsym * sizeof(int));
-    h->fast = (int *)ualloc(FASTSIZE * sizeof(int));
+    h->count = (long *)ualloc((MAXBITS + 1) * sizeof(long));
+    h->symbol = (long *)ualloc(nsym * sizeof(long));
+    h->fast = (long *)ualloc(FASTSIZE * sizeof(long));
     return h;
 }
 
@@ -183,7 +183,7 @@ static int in_need(int n) {
 // The window is full: all but the last 32 KB, which a match may still
 // reach back into, go to the sink, and those 32 KB to the window's start
 static int out_flush() {
-    int n, put;
+    int n; long put;
     if (!(put = out_sink)) return arc_fail("output overflows its size");
     n = out_pos - WINDOW;
     out_crc = arc_crc32(out_crc, out_buf, n);
@@ -313,11 +313,11 @@ static int decode(struct huff *h) {
 // the state in CX_ST and back into it; then a turn of the C here, which
 // sees to the edge, and the host again. A bad code stops it before the
 // turn that has it, so the C finds it and says so as it always did.
-static int cx_st[14];
+static long cx_st[14];
 
 static int codes(struct huff *lc, struct huff *dc) {
     int sym, len, dist, e, l, bb, bc, ip, il, op, oc, cxb;
-    int *lfast, *dfast, *st;
+    long *lfast, *dfast, *st;
     char *ib, *ob, *from;
 
     lfast = lc->fast; dfast = dc->fast;
@@ -328,8 +328,8 @@ static int codes(struct huff *lc, struct huff *dc) {
     while (1) {
         if (cxb && op + 258 <= oc && il - ip >= 16) {
             st[0] = bb; st[1] = bc; st[2] = ip; st[3] = il; st[4] = op; st[5] = oc;
-            st[6] = (int)ib; st[7] = (int)ob; st[8] = (int)lfast; st[9] = (int)dfast;
-            st[10] = (int)lc->count; st[11] = (int)lc->symbol; st[12] = (int)dc->count; st[13] = (int)dc->symbol;
+            st[6] = (long)ib; st[7] = (long)ob; st[8] = (long)lfast; st[9] = (long)dfast;
+            st[10] = (long)lc->count; st[11] = (long)lc->symbol; st[12] = (long)dc->count; st[13] = (long)dc->symbol;
             e = cx_inflate(cxb, st);
             bb = st[0]; bc = st[1]; ip = st[2]; op = st[4];
             if (e == 1) break;              // the end of the block
@@ -567,7 +567,7 @@ int arc_gunzip(char *in, int inlen, char **out, int *outlen) {
     return 0;
 }
 
-int arc_gunzip_to(char *in, int inlen, int put) {
+int arc_gunzip_to(char *in, int inlen, long put) {
     int pos, n, used;
     char *buf;
 
@@ -594,7 +594,7 @@ int arc_gunzip_to(char *in, int inlen, int put) {
 // bytes at a time, instead of all of it into memory first: a first boot
 // without the MMU held the 4.3 MB root archive and the desktop at once.
 // ARC_NOTGZ if PATH is not gzip, and nothing went to PUT.
-int arc_gunzip_file(char *path, int put) {
+int arc_gunzip_file(char *path, long put) {
     int fd, pos, n, used, crc, size;
     char *buf, *in;
 
@@ -665,7 +665,7 @@ static int arc_count(char *path) {
 // buffer with the 4 MB one still held to copy from, 12 MB at once, and a
 // first boot without the MMU needed 20 MB where 12 had done.
 char *arc_readfile(char *path, int *plen) {
-    int st[4], fd, got, n;
+    long st[4]; int fd, got, n;
     char *buf;
     if (ustat(path, st) < 0 || st[0] != 2) {
         // not in the VFS: the host may still have it (uopen falls back)
@@ -769,7 +769,7 @@ static int put_file(char *path, char *data, int len) {
 // one entry: list it, or write it out
 static int entry(char *dest, char *name, int isdir, char *data, int size, int mode, int verbose, int mtime, int fmode) {
     char path[C4IX_PATH_MAX];
-    int tv[4];
+    long tv[4];
     if (mode != ARC_LIST && dest_path(path, dest, name) < 0) return 0 - 1;
     if (mode == ARC_LIST) {
         uprintf("%s%s %d\n", name, isdir ? "/" : "", size);
@@ -797,7 +797,7 @@ static int entry(char *dest, char *name, int isdir, char *data, int size, int mo
 // holding TARGET; what was there (a file, a link) goes first
 static int link_entry(char *dest, char *name, char *target, int mode, int verbose) {
     char path[C4IX_PATH_MAX], dir[C4IX_PATH_MAX];
-    int slash, i, st[4];
+    int slash, i; long st[4];
     if (mode != ARC_LIST && dest_path(path, dest, name) < 0) return 0 - 1;
     if (mode == ARC_LIST) {
         uprintf("%s -> %s\n", name, target);

@@ -2933,3 +2933,29 @@ Only units that stopped at such a declarator compile differently.
 a definition, a definition with none before it, struct members, a local,
 an array of them, a parameter, a cast, `sizeof`, and calls through each.
 
+### 14.39 Case labels in blocks inside the switch (2026-12-28)
+
+C allows a `case` or `default` label anywhere in a switch's statement,
+not only at the top level of its braces: Duff's device puts them in a
+`do` loop's body, and SQLite's amalgamation puts some in an `if`'s block.
+c4lc took them only at the top level, as c4cc did, and stopped at one in
+a block: "semicolon" (study-mariadb.md, gap F3, whose stand-in was
+`nestfix.py`).
+
+**c4lc** (`c4lc-parse.lisp`): while the parser is in a switch's body
+(`p:swdepth`), `p:stmt` reads a case or default label as a label of its
+own, `$caseN` (`p:nestedcase`), and records it for the innermost switch.
+`p:switchstmt` then begins the switch's items with `case C: goto $caseN;`
+for each. So the generator, the optimizer and the inliner see a goto and
+a label, which they all handled already (M7b): a function with one is not
+inlined, and no branch with a label in it is dropped as dead. A switch in
+a nested block keeps its own labels. Only units that stopped at such a
+label compile differently.
+
+**c4fc** still takes them at the top level only.
+
+`src/tests/c4lc_nestcase.c` (test-c4lc-vla, gcc's golden): Duff's device
+at each remainder, labels in an `if`'s block, a nested block, a `while`'s
+body and just before a `}`, two in a row, a nested default, and a switch
+in a nested block with nested labels of its own.
+

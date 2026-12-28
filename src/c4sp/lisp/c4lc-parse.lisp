@@ -1745,6 +1745,8 @@
 		(if (= k 'Lbrace) (p:block)
 		(if (= k 'Semi) (begin (p:advance) '(empty))
 		(if (= k 'Do) (p:dostmt)
+		(if (if (> p:swdepth 0) (if (= k 'Case) true (= k 'Default)) false)
+			(p:nestedcase k)
 		;; goto and labels (M7b). `goto` is no keyword in this lexer or
 		;; c4fc's, so the statement is known by its shape: goto NAME ;
 		(if (if (= k 'Id) (if (= (p:value) "goto") (= (head (head (tail p:toks))) 'Id) false) false)
@@ -1776,7 +1778,7 @@
 		(begin
 			(define e (p:fullexpr))
 			(p:expect 'Semi "semicolon")
-			(list 'expr e))))))))))))))))))))
+			(list 'expr e)))))))))))))))))))))
 
 ;; `_Static_assert ( CONST [, "message"] ) ;` (E1, C2: glib's ghash.c,
 ;; gtree.c, gbytes.c; C23's static_assert, which assert.h may make of it,
@@ -1902,8 +1904,16 @@
 			(p:expect 'Semi "semicolon after return")
 			(list 'return e))))))
 
-;; switch (expr) { case C: ... default: ... }: case/default only at
-;; the top level of the switch braces, exactly as c4cc
+;; switch (expr) { case C: ... default: ... }: the switch's items are the
+;; labels and statements at the top level of its braces. A case or default
+;; label in a block inside them (Duff's device; SQLite's amalgamation; C
+;; allows one anywhere in the switch's statement) is a label of its own,
+;; `$caseN` (p:nestedcase), and the switch's items begin with `case C:
+;; goto $caseN;` for each (c4lc-design 14.39). A function with one is no
+;; inliner's, as with any label.
+(define p:swdepth 0)       ;; switches the parser is in
+(define p:swnested nil)    ;; the innermost one's nested labels: ((NAME ITEM)...)
+(define p:ncase 0)
 (define p:switchstmt (lambda ()
 	(begin
 		(p:advance)
@@ -1911,7 +1921,38 @@
 		(define c (p:fullexpr))
 		(p:expect 'Rparen "close paren after switch value")
 		(p:expect 'Lbrace "open brace after switch")
-		(p:cons 'switch (p:cons c (p:switchbody (list)))))))
+		(define outer p:swnested)
+		(set! p:swnested (list))
+		(set! p:swdepth (+ p:swdepth 1))
+		(define items (p:switchbody (list)))
+		(set! p:swdepth (- p:swdepth 1))
+		(define nested p:swnested)
+		(set! p:swnested outer)
+		(p:cons 'switch (p:cons c (+ (p:swjumps nested (list)) items))))))
+;; `case C: goto $caseN;` for each nested label, in the order they came
+(define p:swjumps (lambda (ns acc)
+	(if (empty? ns) acc
+	(next p:swjumps (tail ns)
+		(p:cons (p:second (head ns)) (p:cons (list 'goto (head (head ns))) acc))))))
+;; at a case or default label in a block inside the switch's braces: it
+;; labels the statement after it, or an empty one before a '}'
+(define p:nestedcase (lambda (k)
+	(begin
+		(p:advance)
+		(define item
+			(if (= k 'Case)
+				(begin
+					(define v (p:const "'case'"))
+					(p:expect 'Colon "colon after case")
+					(list 'case v))
+			(begin
+				(p:expect 'Colon "colon after default")
+				'(default))))
+		(set! p:ncase (+ p:ncase 1))
+		(define ln (+ "$case" (+ "" p:ncase)))
+		(set! p:swnested (p:cons (list ln item) p:swnested))
+		(list 'labeled ln
+			(if (= (p:kind) 'Rbrace) '(empty) (p:stmt))))))
 (define p:switchbody (lambda (acc)
 	(begin
 		(define k (p:kind))

@@ -17,7 +17,7 @@ CD $(ROOT)
 MKDIR $(OUT)/libc
 MKDIR $(OUT)/lib
 MKDIR $(OUT)/bin
-DEPS $(OUT)/libc/string.c4o : src/c4ix/libc/string.c $(H)
+DEPS $(OUT)/libc/string.c4o : src/c4ix/libc/string.c src/c4ix/libc/musl/strstr.c src/c4ix/libc/musl/memmem.c $(H)
 RUN $(LCF) src/c4ix/libc/string.c $(OUT)/libc/string.c4o
 DEPS $(OUT)/libc/stdlib.c4o : src/c4ix/libc/stdlib.c $(H)
 RUN $(LCF) src/c4ix/libc/stdlib.c $(OUT)/libc/stdlib.c4o

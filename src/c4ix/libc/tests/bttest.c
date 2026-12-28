@@ -1,7 +1,9 @@
 // bttest -- what the build tools (GNU m4, flex, bison: helios
 // ~/gate/plans/plan-buildtools.md, T0) and the gnulib they carry ask of
 // libc: stdio_ext.h's look into a FILE, fflush of a FILE being read,
-// tmpfile, long double (which is double to c4lc), and posix_spawn with its
+// tmpfile, long double (which is double to c4lc), strstr and memmem in
+// linear time (T1), exit and fflush(0) flushing every FILE (T1), and
+// posix_spawn with its
 // file actions and attributes. Its output is compared with bttest.txt
 // (libjs/tests/test-libjs.sh at 32 bits, test-c4ix-libc64.sh at 64), and
 // the host's gcc and glibc print the same (gcc -m32 -D_GNU_SOURCE):
@@ -231,13 +233,87 @@ static void spawn() {
     posix_spawnattr_destroy(&at);
 }
 
+// strstr and memmem (musl's Two-Way, T1): the places, against glibc's, and
+// a haystack that a quadratic search takes 32 M steps over: what gnulib's
+// "strstr works in linear time" asks, with alarm as its watchdog
+static int at(char *h, char *p) { return p ? (int)(p - h) : -1; }
+static void strs() {
+    char *h, *n, *a, *b, *c;
+    int i;
+    h = "the quick brown fox jumps over the lazy dog, the quick brown fox";
+    printf("strstr: %d %d %d %d %d %d\n", at(h, strstr(h, "quick")), at(h, strstr(h, "fox")),
+           at(h, strstr(h, "")), at(h, strstr(h, "dog, the")), at(h, strstr(h, "cat")), at(h, strstr(h, "x")));
+    // each haystack one string: gcc keeps one copy of equal literals, c4lc one each
+    a = "abababababc"; b = "aaaaab"; c = "abcabcabd";
+    printf("strstr periodic: %d %d %d\n", at(a, strstr(a, "ababc")), at(b, strstr(b, "aab")), at(c, strstr(c, "abcabd")));
+    a = "a\0b\0c";
+    printf("memmem: %d %d %d %d\n", at(h, memmem(h, 64, "lazy", 4)), at(h, memmem(h, 10, "brown", 5)),
+           at(h, memmem(h, 64, "", 0)), at(a, memmem(a, 5, "\0c", 2)));
+    h = malloc(65537);
+    n = malloc(1026);
+    i = 0;
+    while (i < 65536) { h[i] = 'a'; ++i; }
+    h[65536] = 0;
+    i = 0;
+    while (i < 1024) { n[i] = 'a'; ++i; }
+    n[1024] = 'b';
+    n[1025] = 0;
+    printf("strstr 64 KB of a, 1 KB of a then b: %d", at(h, strstr(h, n)));
+    h[65535] = 'b';
+    printf(", with b at the end: %d; memmem %d\n", at(h, strstr(h, n)), at(h, memmem(h, 65536, n, 1025)));
+    free(h);
+    free(n);
+}
+
+// exit and fflush(0) write out every FILE (T1): a child that never closes
+// the file it wrote (as Busybox sed's w FILE), and fflush(0) of a FILE
+static int fsize(char *path) {
+    int fd, n, k;
+    char b[512];
+    n = 0;
+    if ((fd = open(path, O_RDONLY)) < 0) return -1;
+    while ((k = read(fd, b, 512)) > 0) n = n + k;
+    close(fd);
+    return n;
+}
+static void flushall(char *self) {
+    FILE *f;
+    char *av[4];
+    pid_t pid;
+    int r;
+    av[0] = self; av[1] = "noclose"; av[2] = "/tmp/bt-noclose"; av[3] = 0;
+    fflush(stdout);
+    r = posix_spawnp(&pid, self, 0, 0, av, environ);
+    status("a child that never closes its file", r, pid);
+    printf("its file: %d bytes\n", fsize("/tmp/bt-noclose"));
+    unlink("/tmp/bt-noclose");
+    f = fopen("/tmp/bt-flush0", "w");
+    fputs("abc", f);
+    r = fflush(0);
+    printf("fflush(0): %d, the file %d bytes\n", r, fsize("/tmp/bt-flush0"));
+    fclose(f);
+    unlink("/tmp/bt-flush0");
+}
+
 int main(int argc, char **argv) {
+    FILE *f;
+    int i;
+    // the child of flushall: 2,500 bytes, the file never closed, main returns
+    if (argc == 3 && !strcmp(argv[1], "noclose")) {
+        f = fopen(argv[2], "w");
+        i = 0;
+        while (i < 2496) { fputc('a' + i % 26, f); ++i; }
+        fputs("end\n", f);
+        return 0;
+    }
     printf("bttest: start\n");
     ext();
     flushin();
     tmp();
     ldbl();
+    strs();
     spawn();
+    flushall(argv[0]);
     printf("bttest: done\n");
     return 0;
 }

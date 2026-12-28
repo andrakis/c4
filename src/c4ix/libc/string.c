@@ -180,16 +180,30 @@ char *strrchr(char *s, int c) {
     return r;
 }
 
-char *strstr(char *h, char *n) {
-    int k;
-    if (!*n) return h;
-    k = strlen(n);
-    while (*h) {
-        if (*h == *n && !strncmp(h, n, k)) return h;
-        ++h;
-    }
-    return 0;
-}
+// strstr and memmem: musl 1.2.5's (musl/strstr.c, musl/memmem.c, MIT; its
+// README), Two-Way, linear in the haystack. The loops here before were
+// quadratic, and gnulib's configure (GNU m4's: plan-buildtools.md T1)
+// times strstr with alarm(5) as its watchdog, which on C4IX ends nothing
+// (SIGALRM's default does nothing here): configure waited for ever. Each
+// sees size_t unsigned, as musl's code wants (its ip = -1 wraps), under
+// its own name; libc's own prototypes call them
+#define size_t unsigned long
+#define strstr __musl_strstr
+#define memmem __musl_memmem
+#undef MAX
+#undef MIN
+#include "musl/strstr.c"
+#undef MAX
+#undef MIN
+#undef BITOP
+#include "musl/memmem.c"
+#undef MAX
+#undef MIN
+#undef BITOP
+#undef strstr
+#undef memmem
+#undef size_t
+char *strstr(char *h, char *n) { return __musl_strstr(h, n); }
 
 char *strdup(char *s) {
     char *r;
@@ -286,17 +300,11 @@ char *strcasestr(char *h, char *n) {
 }
 
 // N's NN bytes in H's HN, or 0; an empty N is at H, as glibc has it
+// (musl's, above, linear time)
 char *memmem(char *h, int hn, char *n, int nn) {
-    char *end;
     if (nn <= 0) return h;
     if (hn < nn) return 0;
-    end = h + hn - nn;
-    while (h <= end) {
-        if (!(h = memchr(h, n[0] & 255, end - h + 1))) return 0;
-        if (!memcmp(h, n, nn)) return h;
-        ++h;
-    }
-    return 0;
+    return (char *)__musl_memmem(h, hn, n, nn);
 }
 
 static char *strtok_save;

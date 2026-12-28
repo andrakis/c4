@@ -4,8 +4,8 @@
 // goes out a write() at a time: when it fills, at a newline on a line-
 // buffered stream (stdout when it is a terminal... and C4IX's consoles
 // and pipes are all terminals as far as this library can tell, so stdout
-// is line-buffered), at fflush and fclose, and at exit. stderr is not
-// buffered at all. Input reads a buffer's worth at a time.
+// is line-buffered), at fflush and fclose, and at exit: every FILE open
+// then, as C has it (fflush(0) too). stderr is not buffered at all. Input reads a buffer's worth at a time.
 //
 // fseek and ftell move a FILE over lseek, dropping what it had read ahead
 // or writing out what it had waiting; fread takes what the buffer holds
@@ -38,6 +38,7 @@ FILE **__c4ix_stdin() { return &stdin; }
 FILE **__c4ix_stdout() { return &stdout; }
 FILE **__c4ix_stderr() { return &stderr; }
 
+static void file_add(FILE *f);
 static FILE *file_new(int fd, int flags) {
     FILE *f;
     if (!(f = (FILE *)malloc(sizeof(FILE)))) return 0;
@@ -49,6 +50,7 @@ static FILE *file_new(int fd, int flags) {
     f->ungot = -1;
     // its lock: malloc's memory is not zeroed without the MMU
     f->lk = 0; f->lkown = 0; f->lkdep = 0;
+    file_add(f);
     return f;
 }
 
@@ -92,10 +94,57 @@ static void stdio_unlock(FILE *f) {
     if (--f->lkdep == 0) { f->lkown = 0; umutex_unlock(&f->lk); }
 }
 
+// Every FILE open, for fflush(0) and exit, which C has write out what each
+// holds. Before, only stdout's and stderr's went: a program that never
+// closed what it wrote -- Busybox sed's `w FILE`, which gnulib's headers
+// are made by (GNU m4's build: plan-buildtools.md T1) -- lost its last
+// buffer, the file cut at a multiple of BUFSIZ. The list has its own lock
+// once there are threads
+static FILE **file_all;
+static int file_n, file_cap, file_lk;
+static void file_add(FILE *f) {
+    FILE **n;
+    if (__c4ix_threads()) umutex_lock(&file_lk);
+    if (file_n == file_cap) {
+        n = (FILE **)realloc((char *)file_all, (file_cap ? file_cap * 2 : 16) * sizeof(FILE *));
+        if (n) { file_all = n; file_cap = file_cap ? file_cap * 2 : 16; }
+    }
+    if (file_n < file_cap) file_all[file_n++] = f;
+    if (__c4ix_threads()) umutex_unlock(&file_lk);
+}
+static void file_drop(FILE *f) {
+    int i;
+    if (__c4ix_threads()) umutex_lock(&file_lk);
+    i = 0;
+    while (i < file_n && file_all[i] != f) ++i;
+    if (i < file_n) file_all[i] = file_all[--file_n];
+    if (__c4ix_threads()) umutex_unlock(&file_lk);
+}
+static int fflush__u(FILE *f);
+// what every FILE has written and not sent: fflush(0). Not what one read
+// ahead, which POSIX leaves alone there (glibc's too). Each under its lock
+static int flush_all() {
+    FILE *f;
+    int i, r;
+    r = 0;
+    i = 0;
+    while (1) {
+        if (__c4ix_threads()) umutex_lock(&file_lk);
+        f = i < file_n ? file_all[i] : 0;
+        if (__c4ix_threads()) umutex_unlock(&file_lk);
+        if (!f) break;
+        stdio_lock(f);
+        if (fflush__u(f) == EOF) r = EOF;
+        stdio_unlock(f);
+        ++i;
+    }
+    return r;
+}
+
 
 static int fflush__u(FILE *f) {
     int n, w;
-    if (!f) { fflush(stdout); fflush(stderr); return 0; }
+    if (!f) return flush_all();
     if (!(f->flags & __F_DIRTY)) return 0;
     f->flags = f->flags & ~__F_DIRTY;
     if (f->pos == 0) return 0;
@@ -651,6 +700,7 @@ FILE *fdopen(int fd, char *mode) {
 static int fclose__u(FILE *f) {
     int r;
     if (!f) return EOF;
+    file_drop(f);
     r = fflush(f);
     if (close(f->fd) < 0) r = EOF;
     if (f->flags & __F_OWNBUF) free(f->buf);
@@ -1015,7 +1065,7 @@ static int fflush_in(FILE *f) {
 
 int fflush(FILE *f) {
     int r;
-    if (!f) return fflush__u(f);       // every FILE: each locked in its own call
+    if (!f) return flush_all();        // every FILE: each locked in its own call
     stdio_lock(f);
     r = fflush__u(f);
     if (r == 0) r = fflush_in(f);

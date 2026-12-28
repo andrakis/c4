@@ -106,12 +106,21 @@ enum {
 // a program may include both
 #define O_NOFOLLOW 131072
 
-// varargs, libc4ix's own copy (the kernel's lives in its own image)
+// varargs, libc4ix's own copy (the kernel's lives in its own image). Under
+// -mlp64 (plan-lp64) the list is still words, so a long's
+#ifdef __c4_lp64__
+#define va_list long *
+#define va_arg(AP, TYPE)   (AP = AP + 1, *((TYPE *) (AP - 1)))
+#define va_start(AP, LAST) (AP = *((long **)&LAST - 1), va_arg(AP, long))
+#define va_end(AP)         (AP = AP - 1, __c4ix_uva_adj(1 + va_arg(AP, long)))
+long *__c4cc_make_va(long count);
+#else
 #define va_list int *
 #define va_arg(AP, TYPE)   (AP = AP + 1, *((TYPE *) (AP - 1)))
 #define va_start(AP, LAST) (AP = *(&LAST - 1), va_arg(AP, int))
 #define va_end(AP)         (AP = AP - 1, __c4ix_uva_adj(1 + va_arg(AP, int)))
 int *__c4cc_make_va(int count);
+#endif
 void __c4ix_uva_adj(int n);
 
 // NOTE the u-prefixes. A prototype cannot shadow a c4lc builtin:

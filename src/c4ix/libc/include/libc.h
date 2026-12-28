@@ -28,19 +28,32 @@
 //
 // Two departures a C programmer will notice. A function pointer is an
 // int here -- c4lc calls any variable -- so qsort and atexit take one.
-// And size_t is int, as every word is. The types that are a signed long on
+// And size_t is int, as every word is (unsigned long under -mlp64, below).
+// The types that are a signed long on
 // LP64 Unix (ssize_t, off_t, time_t ...) are long here too: the same word,
 // but at 64 bits an int less an unsigned int is unsigned, in 32 bits, and a
 // long less one is a long (docs/c4lc-design.md 14.23). tail seeks to
 // `current - off * 65536`, and lost its place while off_t was int.
 //
+// An LP64 program (c4lc -mlp64 at 64 bits, plan-lp64; c4lc defines
+// __c4_lp64__) gets C's forms where they differ: NULL is ((void *)0),
+// offsetof an unsigned long, size_t unsigned long, va_list a long * (the
+// list is words), jmp_buf of longs. Its int is 4 bytes, its long, pointers
+// and the kernel's words 8, and it links against the LP64 copy of this
+// library, /lib/lp64/libc.c4s (README.md, "Two copies").
+//
 
 #ifndef __C4IX_LIBC_H
 #define __C4IX_LIBC_H 1
 
+#ifdef __c4_lp64__
+#define NULL ((void *)0)
+#define offsetof(T, m) ((unsigned long)&((T *)0)->m)
+#else
 #define NULL 0
 // a member's offset; c4lc and c4fc fold it in constants too (M7 B5)
 #define offsetof(T, m) ((int)&((T *)0)->m)
+#endif
 #define EOF (-1)
 #define BUFSIZ 1024
 #define FILENAME_MAX 1024   // PATH_MAX
@@ -94,8 +107,8 @@
 // __C4IX_UNSIGNED_SIZE_T: a unit that needs it unsigned, as C has it (musl's,
 // whose -1 is "no limit"; glib, PCRE2, vim, mc). A long: the word's width, the
 // same to the library's functions, where an unsigned int wraps at 32 bits on
-// the 64-bit machine too
-#ifndef __C4IX_UNSIGNED_SIZE_T
+// the 64-bit machine too. Under -mlp64 it is always that: C's size_t at LP64
+#if !defined(__C4IX_UNSIGNED_SIZE_T) && !defined(__c4_lp64__)
 typedef int size_t;
 #else
 typedef unsigned long size_t;
@@ -768,6 +781,32 @@ int   mkstemps(char *tmpl, int suffixlen);   // its XXXXXX before SUFFIXLEN byte
 char *mktemp(char *tmpl);                // a name nobody has, made nothing: TMPL ("" if none)
 int   mallopt(int param, int value);       // accepted, and nothing done
 
+// ---- varargs, as libc4ix does them (c4ix_user.h) ----
+// c4lc gathers a variadic call's arguments into a list of words, its count
+// first (__c4cc_make_va), and hands the function its address in the slot
+// after its last named argument
+// (the functions' declarations are at the end, where they always were: an
+// object lists what it calls in the order its unit declares them)
+#ifndef va_start
+#define __C4IX_LIBC_VA 1
+#ifdef __c4_lp64__
+// LP64: the list is still words, a long each; an int's (or a char's, a
+// short's, an unsigned's) is its low four bytes, as c4lc pushed it
+// sign-extended or masked, and nothing is two words
+#define va_list long *
+#define va_arg(AP, TYPE)   (*((TYPE *) (AP = AP + 1, AP - 1)))
+#define va_start(AP, LAST) (AP = *((long **)&LAST - 1), va_arg(AP, long))
+#else
+#define va_list int *
+// a long long or a double on a 32-bit machine is two words of the list, the
+// high one first
+#define va_arg(AP, TYPE)   (*((TYPE *) (sizeof(TYPE) == 2 * sizeof(int) ? __c4ix_vawide(&(AP)) : (AP = AP + 1, AP - 1))))
+#define va_start(AP, LAST) (AP = *((int **)&LAST - 1), va_arg(AP, int))   // (LAST may be a double)
+#endif
+#define va_end(AP)         ((void)0)   // its list goes with the call it was made for (libc4ix.c)
+#define va_copy(D, S)      (D = S)
+#endif
+
 // ---- stdio ----
 typedef struct __c4ix_file {
     int fd;
@@ -839,20 +878,20 @@ void  rewind(FILE *f);
 int   sscanf(char *s, char *fmt, ...);
 int   fscanf(FILE *f, char *fmt, ...);
 int   scanf(char *fmt, ...);
-int   vsscanf(char *s, char *fmt, int *ap);
-int   vfscanf(FILE *f, char *fmt, int *ap);
-int   vscanf(char *fmt, int *ap);
+int   vsscanf(char *s, char *fmt, va_list ap);
+int   vfscanf(FILE *f, char *fmt, va_list ap);
+int   vscanf(char *fmt, va_list ap);
 
 int printf(char *fmt, ...);
 int fprintf(FILE *f, char *fmt, ...);
 int sprintf(char *s, char *fmt, ...);
 int snprintf(char *s, int n, char *fmt, ...);
-int vprintf(char *fmt, int *ap);
-int vfprintf(FILE *f, char *fmt, int *ap);
-int vsprintf(char *s, char *fmt, int *ap);
-int vsnprintf(char *s, int n, char *fmt, int *ap);
+int vprintf(char *fmt, va_list ap);
+int vfprintf(FILE *f, char *fmt, va_list ap);
+int vsprintf(char *s, char *fmt, va_list ap);
+int vsnprintf(char *s, int n, char *fmt, va_list ap);
 int dprintf(int fd, char *fmt, ...);
-int vasprintf(char **out, char *fmt, int *ap);
+int vasprintf(char **out, char *fmt, va_list ap);
 int asprintf(char **out, char *fmt, ...);
 
 // ... the _unlocked names, which are the same: a FILE is one task's
@@ -997,17 +1036,14 @@ int clock_getres(clockid_t id, struct timespec *res);
 ssize_t getrandom(void *buf, size_t len, unsigned flags);
 int getentropy(void *buf, size_t len);
 
-// ---- varargs, as libc4ix does them (c4ix_user.h) ----
-#ifndef va_start
-#define va_list int *
-// a long long or a double on a 32-bit machine is two words of the list, the
-// high one first
-#define va_arg(AP, TYPE)   (*((TYPE *) (sizeof(TYPE) == 2 * sizeof(int) ? __c4ix_vawide(&(AP)) : (AP = AP + 1, AP - 1))))
-#define va_start(AP, LAST) (AP = *((int **)&LAST - 1), va_arg(AP, int))   // (LAST may be a double)
-#define va_end(AP)         ((void)0)   // its list goes with the call it was made for (libc4ix.c)
-#define va_copy(D, S)      (D = S)
+// ---- varargs: the functions under the macros (stdio, above) ----
+#ifdef __C4IX_LIBC_VA
+#ifdef __c4_lp64__
+long *__c4cc_make_va(long count);
+#else
 int *__c4cc_make_va(int count);
 int *__c4ix_vawide(int **ap);
+#endif
 #endif
 
 // assert: nothing, its argument not evaluated, where NDEBUG is defined

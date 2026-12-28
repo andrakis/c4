@@ -49,7 +49,9 @@
 // the user window where that is more (mmu.c mmu_init, plan-bigva B1), or
 // what --data-max said (init.c)
 int loader_memmax = 268435456;
-enum { C4R_BUF_MAX = 33554432,    // a 32 MB image limit (vim at 64 bits is 25): Duke Nukem 3D is over 4
+enum { C4R_BUF_MAX = 268435456,   // a 256 MB image limit, what a program's data may ask for
+                                  // (loader_memmax): PostgreSQL's postgres is 41 MB at 32
+                                  // bits, vim at 64 is 25, Duke Nukem 3D is over 4
                                   // (games/duke3d), and the buffer is only as
                                   // big as the file after its code (below)
        LIB_MAX = 8,               // libraries one program may load, in all

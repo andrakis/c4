@@ -286,7 +286,7 @@ static int login_on() {
 }
 // the `autologin NAME` line's NAME (a user's name as adduser takes it: a-z,
 // 0-9, _ and -, at most 32), or 0: none, `autologin off`, or not a name
-static char auto_name[33];
+static char auto_name[40];   // 33 used; a multiple of 8 so c4lc and c4fc lay out bss alike
 static char *conf_autologin() {
     char *buf;
     int n, i, bol, j, k;

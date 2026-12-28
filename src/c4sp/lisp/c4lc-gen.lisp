@@ -638,11 +638,12 @@
 (define g:convert! (lambda (f t)
 	(if (if (g:fp? f) true (g:fp? t))
 		(if (= f t) nil (g:die "internal: a float or double converted without its helper"))
+;; a long long made a _Bool is 0 or 1 by both its words, as its truth is
+	;; (g:texpr): never its low word, which a 64-bit mask may leave 0
 	(if (g:ll? f)
 		(if (g:ll? t) nil
-		(begin
-			(if (= t g:BOOL) (g:die "a long long made a _Bool without a cast") nil)
-			(g:emit '(LI)) (g:convert! (if (= f g:ULL) g:UINT g:INT) t)))
+		(if (= t g:BOOL) (g:llbool!)
+		(begin (g:emit '(LI)) (g:convert! (if (= f g:ULL) g:UINT g:INT) t))))
 	(if (g:ll? t) (g:die "internal: a long long is made before its operand, not after")
 	(g:convert!/2 f t))))))
 (define g:convert!/2 (lambda (f t)
@@ -683,10 +684,12 @@
 	(if (if (g:fp? f) true (g:fp? t)) (g:convert! f t)
 	(if (g:ll? f)
 		(if (g:ll? t) nil
-		(begin
-			(if (= t g:BOOL) (g:die "a long long made a _Bool without a cast") nil)
-			(g:emit '(LI)) (g:sconv! (if (= f g:ULL) g:UINT g:INT) t)))
+		(if (= t g:BOOL) (g:llbool!)
+		(begin (g:emit '(LI)) (g:sconv! (if (= f g:ULL) g:UINT g:INT) t))))
 	(g:sconv!/2 f t)))))
+;; the long long in A (where its words are) made 0 or 1
+(define g:llbool! (lambda ()
+	(begin (g:emit '(PSH)) (g:llcall "__c4ll_nz" 1))))
 (define g:sconv!/2 (lambda (f t)
 	(if (= t g:CHAR) nil
 	(if (= t g:INT) (if (g:u2i? f) (g:sext! 32) nil)

@@ -1,0 +1,19 @@
+duff 1: a..................
+duff 5: abcde..............
+duff 9: abcdefghi..........
+duff 13: abcdefghijklm......
+duff 17: abcdefghijklmnopq..
+classify 0: -1 -1
+classify 1: 11 12
+classify 2: 2 2
+classify 3: 35 35
+classify 4: 5 5
+classify 5: 5 5
+classify 6: 0 212
+classify 7: 100 312
+classify 8: 1000 1008
+classify 9: 1000 1000
+classify 10: -1 -1
+nested 0: 131 121 141
+nested 1: 100 100 100
+nested 2: 0 0 0

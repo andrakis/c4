@@ -58,4 +58,5 @@ sscanf: ll 17179869184 -5000000000
 sscanf: lln 3 77
 procnetdev: Inter-
 chroot: 0 cwd /sub in 1 out 1 up / dotdot 1
+stdbool: sizeof 1, 0x100 1, bit 39 1, 0 0, true 1
 libctest: done

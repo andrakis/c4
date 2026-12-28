@@ -1,0 +1,11 @@
+init: 1 1 0 1 1 1
+assign hi: 1
+assign 0: 0
+assign top bit: 1
+member: 1 7
+or-assign: 1
+return: 1 0 1 0
+argument: 1 0
+has_le: 0 1 0
+truth: 3
+sizeof(_Bool): 1

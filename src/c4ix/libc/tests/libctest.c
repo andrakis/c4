@@ -24,6 +24,7 @@
 #include <shadow.h>
 #include <grp.h>
 #include <sys/statvfs.h>
+#include <stdbool.h>
 
 int by_value(int *a, int *b) { return *a - *b; }
 int by_name(char **a, char **b) { return strcmp(*a, *b); }
@@ -396,6 +397,18 @@ int main(int argc, char **argv) {
         f = open("../../in.txt", O_RDONLY);
         printf(" dotdot %d\n", f >= 0);
         close(f);
+    }
+    {
+        // stdbool.h: a byte, and 0 or 1 whatever is stored (F9)
+        bool b1, b2, b3;
+        unsigned long long m;
+        int big;
+        big = 0x100;
+        m = 0x0000008000000000ULL;
+        b1 = big;
+        b2 = m;
+        b3 = big & 0xff;
+        printf("stdbool: sizeof %d, 0x100 %d, bit 39 %d, 0 %d, true %d\n", (int) sizeof(bool), (int) b1, (int) b2, (int) b3, true);
     }
     printf("libctest: done\n");
     return 0;

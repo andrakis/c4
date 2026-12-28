@@ -35,4 +35,12 @@ this one still ignores SIGTERM
 a child that never closes its file: exit 0
 its file: 2500 bytes
 fflush(0): 0, the file 3 bytes
+slash stat: f/ 20 d/ 0 l2f/ 20 l2d/ 0 lstat l2f/ 20 lstat l2d/ dir 1
+slash open: f/ 20 d/ 0 new/ creat 21 fopen f/ 20
+slash rename: f/ x 20 l2f/ x 20 f x/ 20 d/ d2 0 d2 d/ 0
+slash rmdir: f/ 20 e/./ 22 e/. 22 e/ 0
+slash link: f nf/ 2 l2f/ nf 20 f l2f 17
+slash symlink: a nl/ 2 a l2f/ 17 a d/ 17
+slash readlink: l2f/ 20 l2d/ 22 l2f 0
+slash mkfifo: np/ 2 f/ 17 d/ 17
 bttest: done

@@ -21,6 +21,7 @@
 #include <signal.h>
 #include <spawn.h>
 #include <sys/wait.h>
+#include <sys/stat.h>
 
 extern char **environ;
 
@@ -295,6 +296,50 @@ static void flushall(char *self) {
     unlink("/tmp/bt-flush0");
 }
 
+// A path ending in '/' names a directory or nothing (POSIX; T1): gnulib's
+// configure checks stat, lstat, open, rename, rmdir, link, symlink,
+// readlink and mkfifo for it, and replaces each that does not. Each
+// call's result and errno, as Linux gives them
+static void sl(char *what, int r) { printf(" %s %d", what, r < 0 ? errno : 0); }
+static void slashes() {
+    struct stat st;
+    char buf[16];
+    int fd;
+    mkdir("/tmp/bt-sl", 493);
+    chdir("/tmp/bt-sl");
+    put("f", "x");
+    mkdir("d", 493);
+    symlink("f", "l2f");
+    symlink("d", "l2d");
+    printf("slash stat:");
+    sl("f/", stat("f/", &st)); sl("d/", stat("d/", &st)); sl("l2f/", stat("l2f/", &st)); sl("l2d/", stat("l2d/", &st));
+    sl("lstat l2f/", lstat("l2f/", &st));
+    printf(" lstat l2d/ dir %d", lstat("l2d/", &st) == 0 && S_ISDIR(st.st_mode));
+    printf("\nslash open:");
+    sl("f/", fd = open("f/", O_RDONLY)); if (fd >= 0) close(fd);
+    sl("d/", fd = open("d/", O_RDONLY)); if (fd >= 0) close(fd);
+    sl("new/ creat", fd = open("new/", O_CREAT | O_WRONLY, 420)); if (fd >= 0) close(fd);
+    printf(" fopen f/ %d", fopen("f/", "r") ? 0 : errno);
+    printf("\nslash rename:");
+    sl("f/ x", rename("f/", "x")); sl("l2f/ x", rename("l2f/", "x")); sl("f x/", rename("f", "x/"));
+    sl("d/ d2", rename("d/", "d2")); sl("d2 d/", rename("d2", "d/"));
+    printf("\nslash rmdir:");
+    mkdir("e", 493);
+    sl("f/", rmdir("f/")); sl("e/./", rmdir("e/./")); sl("e/.", rmdir("e/.")); sl("e/", rmdir("e/"));
+    printf("\nslash link:");
+    sl("f nf/", link("f", "nf/")); sl("l2f/ nf", link("l2f/", "nf")); sl("f l2f", link("f", "l2f"));
+    printf("\nslash symlink:");
+    sl("a nl/", symlink("a", "nl/")); sl("a l2f/", symlink("a", "l2f/")); sl("a d/", symlink("a", "d/"));
+    printf("\nslash readlink:");
+    sl("l2f/", (int)readlink("l2f/", buf, 16)); sl("l2d/", (int)readlink("l2d/", buf, 16)); sl("l2f", (int)readlink("l2f", buf, 16) == 1 ? 0 : -1);
+    printf("\nslash mkfifo:");
+    sl("np/", mkfifo("np/", 384)); sl("f/", mkfifo("f/", 384)); sl("d/", mkfifo("d/", 384));
+    printf("\n");
+    unlink("l2f"); unlink("l2d"); unlink("f"); unlink("nf"); unlink("np"); rmdir("d"); rmdir("e"); rmdir("new");
+    chdir("/");
+    rmdir("/tmp/bt-sl");
+}
+
 int main(int argc, char **argv) {
     FILE *f;
     int i;
@@ -314,6 +359,7 @@ int main(int argc, char **argv) {
     strs();
     spawn();
     flushall(argv[0]);
+    slashes();
     printf("bttest: done\n");
     return 0;
 }

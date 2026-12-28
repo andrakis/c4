@@ -1058,9 +1058,12 @@ int fchdir(int fd) {
 }
 // PATH made a symbolic link to TARGET, a path that need not be there (the
 // kernel's SYS_SYMLINK): EEXIST, ENOENT, ENOTDIR, ENOSPC, EROFS ...
+int __c4ix_slash(char *p);          // unix.c: PATH ends in '/' (a directory, or nothing)
+int __c4ix_slash_new(char *path);   // ... for a name to make: EEXIST or ENOENT
 int symlink(char *target, char *path) {
     int r;
     if (!target || !path || !path[0] || !target[0]) { errno = ENOENT; return -1; }
+    if (__c4ix_slash(path)) return __c4ix_slash_new(path);
     if ((r = usymlink(target, path)) < 0) { errno = 0 - r; return -1; }
     return 0;
 }
@@ -1100,8 +1103,16 @@ ssize_t readlinkat(int dirfd, char *path, char *buf, int n) {
     return readlink(path, buf, n);
 }
 ssize_t readlink(char *path, char *buf, int n) {
+    struct stat st;
     int k;
     if (!path || !path[0]) { errno = ENOENT; return -1; }
+    // "LINK/" is what the link names, which is no link: EINVAL for a
+    // directory, ENOTDIR for anything else (Linux's)
+    if (__c4ix_slash(path)) {
+        if (stat(path, &st) < 0) return -1;
+        errno = S_ISDIR(st.st_mode) ? EINVAL : ENOTDIR;
+        return -1;
+    }
     if (n <= 0) { errno = EINVAL; return -1; }
     if ((k = __c4ix_sys(KS_READLINK, (int)path, (int)buf, n)) >= 0) return k;
     errno = k < -1 ? 0 - k : ENOENT;
@@ -1596,6 +1607,7 @@ int fchmod(int fd, mode_t mode) {
 int mkfifo(char *path, mode_t mode) {
     int r;
     if (!path || !path[0]) { errno = ENOENT; return -1; }
+    if (__c4ix_slash(path)) return __c4ix_slash_new(path);
     if ((r = __c4ix_sys(291, (int)path, 4096 | (mode & 4095), 0)) < 0) { errno = r == -1 ? EPERM : 0 - r; return -1; }
     return 0;
 }

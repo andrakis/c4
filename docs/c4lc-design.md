@@ -2959,3 +2959,41 @@ at each remainder, labels in an `if`'s block, a nested block, a `while`'s
 body and just before a `}`, two in a row, a nested default, and a switch
 in a nested block with nested labels of its own.
 
+### 14.40 The difference of two char pointers (2026-12-28)
+
+`p - q` of two pointers of one type is C's `ptrdiff_t`, a `long`: the word,
+signed (`g:WLONG`; an `int` on a 32-bit target, where the two are one type).
+c4lc made it so for every element size but one: with `char *`, `unsigned
+char *` and `void *` (void is char), whose difference needs no division, it
+kept the pointers' own type, in `g:typeof` and in `g:expr` alike. The number
+was right; what it met was not. Against an `unsigned int` a pointer is no
+`long`, so at 64 bits `(p - q) < 1u` and `(p - q) * u` took the unsigned
+answer where C takes the signed one, and `sizeof (p - q)` was a pointer's
+size (the same 8, by luck). Found by plan-lp64's measurement, where it made
+`(int)(s - q + 1)` look like a pointer cut to an int (~/gate/plans/plan-lp64.md
+section 8). c4fc's type rule (`CT` of `n_bin`, gen.f) had the same test and
+has the same fix; its code was already right.
+
+The difference itself is still one `SUB`. What changed, over every compile
+of the 2026-12-26 full compare run (6,432: the 64-bit disk, the 32-bit
+images, the CD), by the compiler before and after (helios ~/gate/lp64,
+cmp.sh and cmp-new.txt): 6,282 are the same bytes, 100 fail alike before and
+after (their inputs are made in other trees), and 50 differ, 20 at 64 bits
+and 30 at 32, none failing:
+
+- 33 only reorder: an operand that is a difference is now a `long`, so it is
+  no longer moved to the left as a pointer is (strlcat, Dropbear's compat.c,
+  Busybox's ash, vim, c4m.c, the c4bb firmware);
+- 7 are 2 or 3 words shorter for the same reason (`5 + (last - in)` is no
+  longer stepped as a pointer: zlib's inffast, pcre2, mc, NetSurf, Simon
+  Tatham's net.c), and 4 one `ADD` longer, a constant no longer folded into
+  a pointer's step (vim's userfunc.c and message.c at both sizes);
+- 6 now give C's answer where they did not: at 32 bits a difference widened
+  to a `long long` takes its sign (vim's evalfunc.c and strings.c, eight
+  sites of `(varnumber_T)(p - q)`, whose high word was 0); against an
+  `unsigned long` it orders as unsigned (vim's highlight.c at both sizes,
+  NetSurf's libnsbmp); and divided by a `size_t` it divides unsigned, by the
+  helper (glib's gqsort.c), as C has it.
+
+Tests: `c4lc_pdiff.c`, gcc -m32's and -m64's goldens, in test-c4lc plain,
+`-O` and `-minline`, and in `C4FC_GEN_SWEEP`.

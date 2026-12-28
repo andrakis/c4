@@ -25,6 +25,7 @@
 #include <grp.h>
 #include <sys/statvfs.h>
 #include <stdbool.h>
+#include <locale.h>
 
 int by_value(int *a, int *b) { return *a - *b; }
 static int assert_with_ndebug(void);
@@ -424,6 +425,19 @@ int main(int argc, char **argv) {
     printf("assert: with NDEBUG %d, without %d\n", assert_with_ndebug(), assert_without_ndebug());
     printf("k1: libc named in data: %d %d %s, as code's: %d %d %d\n", k1_abs(-7), k1_tab[2]("42"),
            k1_chr("pg-sqlite", 's'), k1_addr[0] == (void *) abs, k1_addr[1] == (void *) strchr, k1_tab[1] == 0);
+    {
+        // locale_t (L4): the C locale's, by any of its names
+        locale_t lc, l2;
+        char xb[8];
+        lc = newlocale(LC_ALL_MASK, "C", 0);
+        l2 = newlocale(LC_COLLATE_MASK, "xx_YY.UTF-8", 0);
+        printf("locale_t: C %d, C.UTF-8 %d, xx_YY %d %s, uselocale %d\n", lc != 0,
+            newlocale(LC_CTYPE_MASK, "C.UTF-8", 0) == lc, l2 == 0, errno == ENOENT ? "ENOENT" : "?", uselocale(lc) == LC_GLOBAL_LOCALE);
+        printf("locale_t: isalpha_l %d %d, toupper_l %c, strcoll_l %d, strxfrm_l %d, iswspace_l %d\n",
+            isalpha_l('a', lc) != 0, isalpha_l('1', lc) != 0, toupper_l('q', lc), strcoll_l("abc", "abd", lc) < 0,
+            strxfrm_l(xb, "word", 8, lc), iswspace_l(' ', lc) != 0);
+        freelocale(lc);
+    }
     printf("libctest: done\n");
     return 0;
 }

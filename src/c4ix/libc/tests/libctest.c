@@ -27,6 +27,7 @@
 #include <stdbool.h>
 #include <locale.h>
 #include <sys/resource.h>
+#include <sys/mman.h>
 
 int by_value(int *a, int *b) { return *a - *b; }
 static int assert_with_ndebug(void);
@@ -381,6 +382,29 @@ int main(int argc, char **argv) {
             nd[k > 0 ? k : 0] = 0;
             printf("procnetdev: %s\n", nd);
         }
+    }
+
+    {
+        // shm_open, ftruncate, a shared map, and the name again (POSIX shm)
+        int fd, fd2, bad, un, gone;
+        char *p, *q;
+        char kept[8];
+        fd = shm_open("/libctest", O_RDWR | O_CREAT | O_EXCL, 0600);
+        ftruncate(fd, 8192);
+        p = (char *) mmap(0, 8192, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        strcpy(p + 4096, "kept");
+        munmap(p, 8192);
+        close(fd);
+        fd2 = shm_open("/libctest", O_RDWR, 0);
+        q = (char *) mmap(0, 8192, PROT_READ, MAP_SHARED, fd2, 0);
+        strcpy(kept, q != (char *) MAP_FAILED ? q + 4096 : "");
+        munmap(q, 8192);
+        close(fd2);
+        bad = shm_open("/a/b", O_RDWR, 0) < 0;
+        un = shm_unlink("/libctest");
+        gone = shm_open("/libctest", O_RDWR, 0) < 0;
+        printf("shm_open: made %d, again %d, kept '%s', bad name %d, unlink %d, gone %d\n", fd >= 0, fd2 >= 0,
+            kept, bad, un, gone);
     }
 
     // chroot, last: /tmp/jail the root -- a file in it by its new name,

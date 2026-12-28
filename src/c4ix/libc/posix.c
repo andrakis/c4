@@ -1305,6 +1305,26 @@ void *mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off) {
 int munmap(void *addr, size_t len) { return mman(KM_UNMAP, (long)addr, (long)len, 0, 0, 0, 0) < 0 ? -1 : 0; }
 int mprotect(void *addr, size_t len, int prot) { return mman(KM_PROTECT, (long)addr, (long)len, prot, 0, 0, 0) < 0 ? -1 : 0; }
 int msync(void *addr, size_t len, int flags) { return mman(KM_SYNC, (long)addr, (long)len, flags, 0, 0, 0) < 0 ? -1 : 0; }
+// shm_open's NAME made a path: EINVAL for none, or one with another '/'
+static char *shm_path(char *name, char *buf) {
+    char *s;
+    if (!name || *name != '/' || !name[1] || strlen(name) > 200) return 0;
+    s = name + 1;
+    while (*s) { if (*s == '/') return 0; ++s; }
+    strcpy(buf, "/tmp/.shm.");
+    strcat(buf, name + 1);
+    return buf;
+}
+int shm_open(char *name, int oflag, int mode) {
+    char buf[220];
+    if (!shm_path(name, buf)) { errno = EINVAL; return -1; }
+    return open(buf, oflag | O_CLOEXEC, mode);
+}
+int shm_unlink(char *name) {
+    char buf[220];
+    if (!shm_path(name, buf)) { errno = EINVAL; return -1; }
+    return unlink(buf);
+}
 int madvise(void *addr, size_t len, int advice) { return mman(KM_ADVISE, (long)addr, (long)len, advice, 0, 0, 0) < 0 ? -1 : 0; }
 // ... its error, not errno
 int posix_madvise(void *addr, size_t len, int advice) { return madvise(addr, len, advice) < 0 ? errno : 0; }

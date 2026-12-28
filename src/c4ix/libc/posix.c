@@ -792,7 +792,7 @@ int execvp(char *file, char **argv) {
 // stack, since a vfork child's memory is its parent's. execle's environment
 // comes after the 0.
 enum { EXECL_MAX = 256 };
-static int execl_argv(char **argv, char *arg0, int **ap) {
+static int execl_argv(char **argv, char *arg0, va_list *ap) {
     int n;
     argv[0] = arg0;
     n = 0;
@@ -1023,12 +1023,25 @@ static int set_re(int op, int base, int r, int e) {
 int setreuid(uid_t r, uid_t e) { return set_re(KC_SETRESUID, 0, r, e); }
 int setregid(gid_t r, gid_t e) { return set_re(KC_SETRESGID, 3, r, e); }
 // the supplementary groups: root's to set
+#ifdef __c4_lp64__
+// (LP64, plan-lp64: the kernel reads N words, copied from the caller's ints;
+// past KC_NGROUPS it says EINVAL, as for any program)
+int setgroups(int n, int *list) {
+    long w[KC_NGROUPS]; int k;
+    if (n < 0) { errno = EINVAL; return -1; }
+    k = 0;
+    while (k < n && k < KC_NGROUPS) { w[k] = list[k]; ++k; }
+    if ((k = __c4ix_sys(KS_CRED, KC_SETGROUPS, (long)w, n)) < 0) return cred_fail(k);
+    return 0;
+}
+#else
 int setgroups(int n, int *list) {
     int k;
     if (n < 0) { errno = EINVAL; return -1; }
     if ((k = __c4ix_sys(KS_CRED, KC_SETGROUPS, (long)list, n)) < 0) return cred_fail(k);
     return 0;
 }
+#endif
 // USER's groups from /etc/group, GROUP first (getgrouplist), the first
 // KC_NGROUPS of them if there are more
 int initgroups(char *user, int group) {
@@ -1716,7 +1729,7 @@ int setlogmask(int mask) {
     if (mask) log_mask = mask;
     return old;
 }
-void vsyslog(int pri, char *fmt, int *ap) {
+void vsyslog(int pri, char *fmt, va_list ap) {
     char buf[600];
     int n;
     if (!(log_mask & LOG_MASK(pri & LOG_PRIMASK))) return;
@@ -1740,12 +1753,25 @@ void syslog(int pri, char *fmt, ...) {
 }
 
 // ---- groups, limits, times ----
+#ifdef __c4_lp64__
+// (LP64, plan-lp64: the kernel writes words, copied to the caller's ints;
+// it has KC_NGROUPS at most)
+int getgroups(int n, gid_t *list) {
+    long w[KC_NGROUPS]; int k, i;
+    if (n < 0) { errno = EINVAL; return -1; }
+    if ((k = __c4ix_sys(KS_CRED, KC_GETGROUPS, (long)w, n > KC_NGROUPS ? KC_NGROUPS : n)) < 0) { errno = EINVAL; return -1; }
+    i = 0;
+    while (n > 0 && i < k) { list[i] = w[i]; ++i; }
+    return k;
+}
+#else
 int getgroups(int n, gid_t *list) {
     int k;
     if (n < 0) { errno = EINVAL; return -1; }
     if ((k = __c4ix_sys(KS_CRED, KC_GETGROUPS, (long)list, n)) < 0) { errno = EINVAL; return -1; }
     return k;
 }
+#endif
 int getrlimit(int resource, struct rlimit *r) {
     r->rlim_cur = RLIM_INFINITY;
     r->rlim_max = RLIM_INFINITY;
@@ -2052,11 +2078,23 @@ int dup3(int oldfd, int newfd, int flags) {
     return r;
 }
 // a pipe with O_CLOEXEC and O_NONBLOCK on both ends (SYS_PIPE's flags)
+#ifdef __c4_lp64__
+// (LP64, plan-lp64: the kernel's two words, the caller's two ints)
+int pipe2(int *fds, int flags) {
+    long w[2];
+    if (flags & ~(O_CLOEXEC | O_NONBLOCK)) { errno = EINVAL; return -1; }
+    if (__c4ix_sys(212, (long)w, flags, 0) < 0) { errno = EMFILE; return -1; }
+    fds[0] = w[0];
+    fds[1] = w[1];
+    return 0;
+}
+#else
 int pipe2(int *fds, int flags) {
     if (flags & ~(O_CLOEXEC | O_NONBLOCK)) { errno = EINVAL; return -1; }
     if (__c4ix_sys(212, (long)fds, flags, 0) < 0) { errno = EMFILE; return -1; }
     return 0;
 }
+#endif
 // /proc/loadavg's three averages
 double strtod(char *s, char **end);
 int getloadavg(double *loadavg, int nelem) {

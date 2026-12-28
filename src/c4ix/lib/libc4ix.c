@@ -339,20 +339,28 @@ enum { UVA_STACK = 1024, UVA_WIDE = 1024, UVA_TOP = 1026, UVA_WORDS = 1027 };
 // starts again at the bottom, over the oldest, never past the end.
 // On the stack: where it was made, the list before it, then what va_start
 // reads, the count and the arguments.
-static int *uva_stack;
+// A word of it: an int, the word, but under -mlp64 (plan-lp64), where an int
+// is 4 bytes, a long. c4lc's list is words either way, and so are the places
+// kept here (sp, an address)
+#ifdef __c4_lp64__
+typedef long uva_w;
+#else
+typedef int uva_w;
+#endif
+static uva_w *uva_stack;
 static int  uva_vptr;
 
 static long *uthr_tb();
-int *__c4cc_make_va(int count) {
-    long *tb; int *st, *m, *arg, vp, sp, top;
+uva_w *__c4cc_make_va(uva_w count) {
+    long *tb; uva_w *st, *m, *arg; int vp; uva_w sp; int top;
     // &count is a fixed frame slot, so the call below cannot disturb
     // the argument walk that follows it.
     if (!uva_ready) libc4ix_ready();
     // a thread's own: its block's stack and place in it (threads, below)
     tb = uthr_tb();
-    st = tb ? (int *)tb[0] : uva_stack;
+    st = tb ? (uva_w *)tb[0] : uva_stack;
     vp = tb ? tb[1] : uva_vptr;
-    sp = (int)(&count + count);
+    sp = (uva_w)(&count + count);
     top = st[UVA_TOP];
     while (top && st[top - 1] <= sp) { vp = top - 1; top = st[top]; }
     if (vp < 0 || vp + count + 3 > UVA_STACK) { vp = 0; top = 0; }
@@ -376,10 +384,10 @@ void __c4ix_uva_adj(int n) { }
 // *AP, and where it is with its low word first. That is a copy, in two words
 // past the stack's end, the thread's own as the stack is: good until the
 // next one, and va_arg reads it at once.
-int *__c4ix_vawide(int **ap) {
-    long *tb; int *d, *p;
+uva_w *__c4ix_vawide(uva_w **ap) {
+    long *tb; uva_w *d, *p;
     if (!uva_ready) libc4ix_ready();
-    d = ((tb = uthr_tb()) ? (int *)tb[0] : uva_stack) + UVA_WIDE;
+    d = ((tb = uthr_tb()) ? (uva_w *)tb[0] : uva_stack) + UVA_WIDE;
     p = *ap;
     *ap = p + 2;
     d[0] = p[1];
@@ -666,7 +674,7 @@ static int fmt_slen(int to, char *s, int max) {
 // the arguments is how many there are (__c4cc_make_va), so a format that
 // asks for more gets 0s, not what lies past them. Returns characters
 // written.
-static int uformat(int fd, char *fmt, int *walk) {
+static int uformat(int fd, char *fmt, uva_w *walk) {
     char *fe;
     int n;
 
@@ -746,8 +754,8 @@ int uthread_create(long fn, long arg, int stack) {
     if (!uthr_slot) uthr_slot = (long *)__c4ix_syscall(SYS_THREAD, 6, 0, 0);
     if (!uthr_slot) return 0 - 1;
     if (!(tb = (long *)malloc(TB_N * sizeof(long)))) return 0 - 1;
-    if (!(tb[TB_VA] = (long)malloc(UVA_WORDS * sizeof(int)))) { free((char *)tb); return 0 - 1; }
-    ((int *)tb[TB_VA])[UVA_TOP] = 0;
+    if (!(tb[TB_VA] = (long)malloc(UVA_WORDS * sizeof(uva_w)))) { free((char *)tb); return 0 - 1; }
+    ((uva_w *)tb[TB_VA])[UVA_TOP] = 0;
     tb[TB_VP] = 0;
     tb[TB_ERRNO] = 0;
     tb[TB_KEYS] = 0;
@@ -1111,8 +1119,8 @@ int pthread_once(long *o, long fn)             { uonce(o, fn); return 0; }
 static void libc4ix_ready() {
     if (uva_ready) return;
     uva_ready = 1;
-    uva_stack = malloc(sizeof(int) * UVA_WORDS);
-    memset(uva_stack, 0, sizeof(int) * UVA_WORDS);
+    uva_stack = malloc(sizeof(uva_w) * UVA_WORDS);
+    memset(uva_stack, 0, sizeof(uva_w) * UVA_WORDS);
     uva_vptr = 0;
 }
 

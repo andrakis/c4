@@ -286,7 +286,18 @@ int dup2(int fd, int to) {
     if (r != fd) __libc_net_dup(fd, r);
     return r;
 }
+#ifdef __c4_lp64__
+// LP64 (plan-lp64): the kernel writes two words, and the caller has two ints
+int pipe(int *fds) {
+    long w[2];
+    if (upipe(w) < 0) return fail(EMFILE);
+    fds[0] = w[0];
+    fds[1] = w[1];
+    return 0;
+}
+#else
 int pipe(int *fds) { return upipe(fds) < 0 ? fail(EMFILE) : 0; }
+#endif
 // the kernel's errno (ENOENT, EACCES, EBUSY ...); its -1 is EPERM (U2: a
 // sticky directory's entry of someone else's) where the entry is there
 static int unlink_err(char *path, int r) {

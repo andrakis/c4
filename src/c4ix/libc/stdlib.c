@@ -4,7 +4,7 @@
 // services for a protected task: a trap into the kernel) a chunk at a time,
 // and gives small blocks out of it here; a large one is the VM's own block.
 // One word in front of each block holds its size, which is all realloc and
-// free need. (The VM's own realloc opcode is not one a protected task may use.)
+// free need (a long under -mlp64, below). (The VM's own realloc opcode is not one a protected task may use.)
 
 #include "sys.h"
 #include "libc.h"
@@ -17,8 +17,16 @@
 // end of the last chunk. Chunks grow from 4 KB to 32 as the program asks, and
 // are not given back before it ends. The bytes are on 8-byte boundaries.
 // With threads (docs/c4ix-threads.md) a lock goes round each call.
+// The size word and the link, and so a block's bytes' alignment, are a word:
+// an int, which is the word, but under -mlp64 (plan-lp64), where an int is 4
+// bytes, a long: 8 bytes, and the bytes on 8
+#ifdef __c4_lp64__
+typedef long mal_w;
+#else
+typedef int mal_w;
+#endif
 enum { MAL_SMALL = 1024, MAL_LISTS = 29 };
-static int *mal_free[MAL_LISTS];
+static mal_w *mal_free[MAL_LISTS];
 static char *mal_at, *mal_end;      // what is left of the last chunk
 static int mal_chunk;               // the last one's size
 static int mal_lk;
@@ -39,8 +47,8 @@ static int mal_list(int *t) {
     return k + n - 5;
 }
 
-static int *mal_new(int t) {
-    int *w;
+static mal_w *mal_new(int t) {
+    mal_w *w;
     if (mal_end - mal_at < t) {
         if (mal_chunk < 32768) mal_chunk = mal_chunk ? mal_chunk * 2 : 4096;
         // 16 short of the pages it would fill, for what the allocator keeps by it
@@ -51,29 +59,29 @@ static int *mal_new(int t) {
         }
         mal_end = mal_at + mal_chunk - 16;
         // a block's bytes, after its size word, on 8
-        while (((int)mal_at + sizeof(int)) & 7) ++mal_at;
+        while (((mal_w)mal_at + sizeof(mal_w)) & 7) ++mal_at;
         if (mal_end - mal_at < t) return 0;
     }
-    w = (int *)mal_at;
+    w = (mal_w *)mal_at;
     mal_at = mal_at + t;
     return w;
 }
 
 char *malloc(int n) {
-    int *p, k, t, mt;
+    mal_w *p; int k, t, mt;
     if (n < 0) { errno = ENOMEM; return 0; }
-    t = n + sizeof(int);
+    t = n + sizeof(mal_w);
     if (t > MAL_SMALL) {
-        p = (int *)__libc_malloc(t);
+        p = (mal_w *)__libc_malloc(t);
         if (!p) { errno = ENOMEM; return 0; }
         p[0] = n;
         return (char *)(p + 1);
     }
-    if (t < 2 * sizeof(int)) t = 2 * sizeof(int);      // room for a free one's link
+    if (t < 2 * sizeof(mal_w)) t = 2 * sizeof(mal_w);      // room for a free one's link
     if (t <= 128) { t = (t + 7) & ~7; k = t >> 3; }    // (mal_list's answer)
     else k = mal_list(&t);
     if ((mt = __c4ix_threads())) umutex_lock(&mal_lk);
-    if ((p = mal_free[k])) mal_free[k] = (int *)p[1];
+    if ((p = mal_free[k])) mal_free[k] = (mal_w *)p[1];
     else p = mal_new(t);
     if (mt) umutex_unlock(&mal_lk);
     if (!p) { errno = ENOMEM; return 0; }
@@ -82,15 +90,15 @@ char *malloc(int n) {
 }
 
 // W, a block at its size word, given back
-static void mal_give(int *w) {
+static void mal_give(mal_w *w) {
     int t, k, mt;
-    t = w[0] + sizeof(int);
+    t = w[0] + sizeof(mal_w);
     if (t > MAL_SMALL) { __libc_free((char *)w); return; }
-    if (t < 2 * sizeof(int)) t = 2 * sizeof(int);
+    if (t < 2 * sizeof(mal_w)) t = 2 * sizeof(mal_w);
     if (t <= 128) { t = (t + 7) & ~7; k = t >> 3; }
     else k = mal_list(&t);
     if ((mt = __c4ix_threads())) umutex_lock(&mal_lk);
-    w[1] = (int)mal_free[k];
+    w[1] = (mal_w)mal_free[k];
     mal_free[k] = w;
     if (mt) umutex_unlock(&mal_lk);
 }
@@ -98,28 +106,28 @@ static void mal_give(int *w) {
 // An aligned block (posix_memalign) is inside one of malloc's: the word
 // before it is how far back that one is, below 0 as no size is
 void free(char *p) {
-    int *w;
+    mal_w *w;
     if (!p) return;
-    w = (int *)p - 1;
-    if (*w < 0) w = (int *)(p + *w) - 1;
+    w = (mal_w *)p - 1;
+    if (*w < 0) w = (mal_w *)(p + *w) - 1;
     mal_give(w);
 }
 
 int posix_memalign(void **out, size_t align, size_t n) {
     char *p, *q;
-    if (align < (int)sizeof(int) || (align & (align - 1))) return EINVAL;
-    if (n < 0 || n > INT_MAX - align - 64 || !(p = malloc(n + align + 2 * sizeof(int)))) return ENOMEM;
+    if (align < (int)sizeof(mal_w) || (align & (align - 1))) return EINVAL;
+    if (n < 0 || n > INT_MAX - align - 64 || !(p = malloc(n + align + 2 * sizeof(mal_w)))) return ENOMEM;
     // past p, for the two words before it: n, and the way back to p
-    q = (char *)(((int)p + 2 * sizeof(int) + align - 1) & ~(align - 1));
-    ((int *)q)[-2] = n;
-    ((int *)q)[-1] = p - q;
+    q = (char *)(((mal_w)p + 2 * sizeof(mal_w) + align - 1) & ~(align - 1));
+    ((mal_w *)q)[-2] = n;
+    ((mal_w *)q)[-1] = p - q;
     *out = q;
     return 0;
 }
 void *memalign(size_t align, size_t n) {
     void *p;
     int r;
-    if ((r = posix_memalign(&p, align < (int)sizeof(int) ? sizeof(int) : align, n))) { errno = r; return 0; }
+    if ((r = posix_memalign(&p, align < (int)sizeof(mal_w) ? sizeof(mal_w) : align, n))) { errno = r; return 0; }
     return p;
 }
 void *aligned_alloc(size_t align, size_t n) { return memalign(align, n); }
@@ -136,19 +144,19 @@ char *realloc(char *p, int n) {
     int old, t, u;
     if (!p) return malloc(n);
     if (n == 0) { free(p); return 0; }
-    old = ((int *)p)[-1];
-    if (old < 0) old = ((int *)p)[-2];
+    old = ((mal_w *)p)[-1];
+    if (old < 0) old = ((mal_w *)p)[-2];
     if (n <= old) return p;
     // a small block's size is its list's: there may be room where it is
-    if (((int *)p)[-1] >= 0 && n + sizeof(int) <= MAL_SMALL) {
-        t = old + sizeof(int);
-        if (t < 2 * sizeof(int)) t = 2 * sizeof(int);
+    if (((mal_w *)p)[-1] >= 0 && n + sizeof(mal_w) <= MAL_SMALL) {
+        t = old + sizeof(mal_w);
+        if (t < 2 * sizeof(mal_w)) t = 2 * sizeof(mal_w);
         mal_list(&t);
-        if (n + sizeof(int) <= t) {
+        if (n + sizeof(mal_w) <= t) {
             // (the size word may grow only within its list)
-            u = n + sizeof(int);
+            u = n + sizeof(mal_w);
             mal_list(&u);
-            if (u == t) { ((int *)p)[-1] = n; return p; }
+            if (u == t) { ((mal_w *)p)[-1] = n; return p; }
         }
     }
     if (!(q = malloc(n))) return 0;

@@ -37,6 +37,9 @@
 
 #ifndef __C4IX_LIBC_H
 #define __C4IX_LIBC_H 1
+#if defined(__cplusplus) && defined(__c4_gcc__)
+extern "C" {
+#endif
 
 #if defined(__c4_gcc__)
 #ifdef __cplusplus
@@ -1173,4 +1176,7 @@ char *rindex(char *s, int c);
 #endif
 #endif
 
+#if defined(__cplusplus) && defined(__c4_gcc__)
+}
+#endif
 #endif // __C4IX_LIBC_H

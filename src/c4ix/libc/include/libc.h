@@ -982,7 +982,13 @@ int *__c4cc_make_va(int count);
 int *__c4ix_vawide(int **ap);
 #endif
 
+// assert: nothing, its argument not evaluated, where NDEBUG is defined
+// (assert.h decides it again each time it is included, as C says)
+#ifdef NDEBUG
+#define assert(e) ((void) 0)
+#else
 #define assert(e) ((e) ? 0 : __assert_fail(#e, "", 0))
+#endif
 int __assert_fail(char *e, char *file, int line);
 
 // The BSDs' names for the integer types, which glibc gives by default (its

@@ -27,6 +27,8 @@
 #include <stdbool.h>
 
 int by_value(int *a, int *b) { return *a - *b; }
+static int assert_with_ndebug(void);
+static int assert_without_ndebug(void);
 int by_name(char **a, char **b) { return strcmp(*a, *b); }
 
 int main(int argc, char **argv) {
@@ -410,6 +412,16 @@ int main(int argc, char **argv) {
         b3 = big & 0xff;
         printf("stdbool: sizeof %d, 0x100 %d, bit 39 %d, 0 %d, true %d\n", (int) sizeof(bool), (int) b1, (int) b2, (int) b3, true);
     }
+    // assert.h: NDEBUG decides at each inclusion (L2); 0 when the
+    // argument was not evaluated, 1 when it was
+    printf("assert: with NDEBUG %d, without %d\n", assert_with_ndebug(), assert_without_ndebug());
     printf("libctest: done\n");
     return 0;
 }
+
+#define NDEBUG
+#include <assert.h>
+static int assert_with_ndebug(void) { int n = 0; assert(n++ == 99); return n; }
+#undef NDEBUG
+#include <assert.h>
+static int assert_without_ndebug(void) { int n = 0; assert(n++ == 0); return n; }

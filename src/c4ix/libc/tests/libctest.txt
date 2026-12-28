@@ -62,6 +62,7 @@ sysv shm: private 'sysv', excl 1, again 1, two maps 'both', stat 4096 600, rmid 
 sysv shm: detached 0, again 1, removed 0 0
 sigwait: 0 SIGUSR2, handler run 0
 dlopen: register 0, handle 1, triple 42, missing 1 'mymod: undefined symbol: nope', not linked 1, error 1, then none 1
+rlimit stack: own 1, most 16 MB 1, set 0, reads back 1
 chroot: 0 cwd /sub in 1 out 1 up / dotdot 1
 stdbool: sizeof 1, 0x100 1, bit 39 1, 0 0, true 1
 assert: with NDEBUG 0, without 1

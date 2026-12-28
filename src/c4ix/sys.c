@@ -2710,8 +2710,12 @@ static int sys_call(int num, int *u, int *pre) {
     case SYS_RELAZY:   return vfs_relazy((char *)args[0], (char *)args[1], args[2]);
     // The stack the caller's later spawns get, in bytes; 0 for the
     // default. A compiler on a big source wants more than the default
-    // and every task paying for that would be most of the memory.
+    // and every task paying for that would be most of the memory. Asked
+    // with -1, the caller's own stack's size; with -2, what its spawns
+    // get (0: the default): getrlimit's RLIMIT_STACK (K9)
     case SYS_STACK:
+        if (t && args[0] == 0 - 1) return t->stack_words * sizeof(int);
+        if (t && args[0] == 0 - 2) return t->spawn_stack;
         if (!t || args[0] < 0 || args[0] > C4IX_STACK_MAX) return -1;
         t->spawn_stack = args[0];
         return 0;

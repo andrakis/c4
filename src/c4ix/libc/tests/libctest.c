@@ -478,6 +478,23 @@ int main(int argc, char **argv) {
         err2 = dlerror() == 0;
         printf(", not linked %d, error %d, then none %d\n", nh == 0, err1, err2);
     }
+    {
+        // RLIMIT_STACK (K9): the task's own stack (the default's size
+        // differs by word), the kernel's most, and what spawns get read back
+        struct rlimit rl, r2;
+        int own, mx, set, back;
+        getrlimit(RLIMIT_STACK, &rl);
+        own = rl.rlim_cur != RLIM_INFINITY && rl.rlim_cur >= 262144;
+        mx = rl.rlim_max == 16777216;
+        r2.rlim_cur = 4194304;
+        r2.rlim_max = rl.rlim_max;
+        set = setrlimit(RLIMIT_STACK, &r2);
+        r2.rlim_cur = 0;
+        getrlimit(RLIMIT_STACK, &r2);
+        back = r2.rlim_cur == 4194304;
+        setrlimit(RLIMIT_STACK, &rl);
+        printf("rlimit stack: own %d, most 16 MB %d, set %d, reads back %d\n", own, mx, set, back);
+    }
     // chroot, last: /tmp/jail the root -- a file in it by its new name,
     // /tmp beyond reach, ".." stopping at "/", and getcwd from there
     {

@@ -1920,12 +1920,33 @@ int getgroups(int n, gid_t *list) {
     if ((k = __c4ix_sys(KS_CRED, KC_GETGROUPS, (int)list, n)) < 0) { errno = EINVAL; return -1; }
     return k;
 }
+// RLIMIT_STACK (K9). A task's stack is fixed when it is made: the
+// kernel's default (256 KB at 32 bits, 512 at 64) or what its parent asked
+// for its spawns (SYS_STACK). setrlimit asks that for this task's spawns,
+// and a vfork child's exec, as ash's `ulimit -s 4096` before a program;
+// getrlimit answers it once asked, else the task's own stack, so a program
+// sees the stack it was given (PostgreSQL's max_stack_depth check). The
+// most is the kernel's, 16 MB. The other limits stay unlimited.
+enum { KS_STACK = 228, KS_STACKMAX = 16777216 };
 int getrlimit(int resource, struct rlimit *r) {
+    long s;
     r->rlim_cur = RLIM_INFINITY;
     r->rlim_max = RLIM_INFINITY;
+    if (resource == RLIMIT_STACK) {
+        s = __c4ix_sys(KS_STACK, 0 - 2, 0, 0);
+        if (s <= 0) s = __c4ix_sys(KS_STACK, 0 - 1, 0, 0);
+        if (s > 0) { r->rlim_cur = s; r->rlim_max = KS_STACKMAX; }   // (a kernel before K9: unlimited)
+    }
     return 0;
 }
-int setrlimit(int resource, struct rlimit *r) { return 0; }
+int setrlimit(int resource, struct rlimit *r) {
+    unsigned long c;
+    if (resource != RLIMIT_STACK) return 0;
+    c = r->rlim_cur;
+    if (c == RLIM_INFINITY || c > KS_STACKMAX) c = KS_STACKMAX;
+    if (__c4ix_sys(KS_STACK, (int) c, 0, 0) < 0) { errno = EINVAL; return -1; }
+    return 0;
+}
 int getrusage(int who, struct rusage *u) {
     struct tms t;
     long ut, st;

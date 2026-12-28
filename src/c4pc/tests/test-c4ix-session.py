@@ -215,6 +215,69 @@ if got:
 if p.poll() is None:
     p.kill()
 open(W + '/greet-console.txt', 'w').write(st['s'])
+
+# ---- phases 4 and 5 (NR7): --live, the CD's and the page's ----
+# the overlay's /etc/c4ix.conf empty: --live adds `autologin live` itself
+os.unlink(ld + '/c4ix-c4ix.conf')
+open(ld + '/c4ix-c4ix.conf', 'w').write('\n')
+nz['c4ix-c4ix.conf'] = 1
+# ... and no alice nor bob: uid 1000 is the live system's (root keeps its password)
+for f, text in (('c4ix-passwd', passwd), ('c4ix-shadow', shadow), ('c4ix-group', group)):
+    keep = [l for l in text.split('\n') if l and not re.match(r'^(alice|bob):', l)]
+    keep = [re.sub(r'([:,])(alice|bob)(?=,|$)', lambda m: m.group(1), l).replace(':,', ':').rstrip(',') for l in keep]
+    os.unlink(ld + '/' + f)
+    open(ld + '/' + f, 'w').write('\n'.join(keep) + '\n')
+    nz[f] = os.path.getsize(ld + '/' + f)
+outl = [('%d %s' % (nz[l.split(None, 1)[1]], l.split(None, 1)[1]) if len(l.split(None, 1)) == 2 and l.split(None, 1)[1] in nz else l)
+        for l in open(ld + '/c4ix.sizes').read().splitlines()]
+os.unlink(ld + '/c4ix.sizes')
+open(ld + '/c4ix.sizes', 'w').write('\n'.join(outl) + '\n')
+if os.path.exists(ld + '/index.json'):
+    idx = json.load(open(ld + '/index.json'))
+    for e in idx:
+        if e[0] in nz: e[1] = nz[e[0]]
+    os.unlink(ld + '/index.json')
+    json.dump(idx, open(ld + '/index.json', 'w'), separators=(',', ':'))
+LPROMPT = r'(^|\n)live@[a-z0-9]+:[^\n]*\$ $'
+p, st = boot(['-d', ld], ['--live'])
+got = waitfor(st, LPROMPT, 180)
+check(got and not re.search(r'login: $', st['s'], re.M), '--live: the console is live\'s, nothing typed', st['s'][-300:])
+if got:
+    r = run(p, st, 'id')
+    check(r.startswith('uid=1000(live) gid=1000(live)'), '... uid 1000, live', r)
+    r = run(p, st, 'doas -n id')
+    check('uid=0(root)' in r, "... root's by doas, no password asked", r)
+    r = run(p, st, 'busybox ls -ld /var/live')
+    check(re.match(r'drwx------ +\d+ live +live ', r) is not None, '... her home /var/live, hers, 0700', r)
+    r = run(p, st, 'grep -c "^autologin live" /etc/c4ix.conf; grep -c "^live:" /etc/passwd'.replace('"', "'"))
+    check(r.split() == ['1', '1'], '... /etc: autologin live and live, once each', r)
+    n = len(st['s']); typ(p, 'exit\n')
+    check(waitfor(st, r'login: $', 40), '... and once she leaves, login: (once a boot)', st['s'][n:][-200:])
+typ(p, '\x04'); time.sleep(1)
+if p.poll() is None: p.kill()
+open(W + '/live-console.txt', 'w').write(st['s'])
+p, st = boot(['--gui', '1024x768', '-d', ld, '-w', W + '/store'], ['--desktop', '--no-top', '--live'])
+got = waitfor(st, r'login: $', 180)
+check(got, '--live --desktop: the console asks (the display is live\'s)', st['s'][-300:])
+if got:
+    typ(p, 'root\n'); waitfor(st, r'[Pp]assword', 25); time.sleep(3); typ(p, 'Root123\n')
+    if waitfor(st, PROMPT.pattern, 60):
+        run(p, st, 'wait 4')
+        desk = None
+        t = time.time()
+        while time.time() - t < 90 and not st['gone']:
+            r = run(p, st, 'ps')
+            desk = ps_row(r, 'desktop')
+            if desk and desk[1] == 'live': break
+            time.sleep(3)
+        check(desk is not None and desk[1] == 'live', "... live's desktop", r)
+        n = len(st['s'])
+        typ(p, "su live -c shutdown\n")
+        t = time.time()
+        while p.poll() is None and time.time() - t < 60: time.sleep(0.2)
+        check(p.returncode == 0, "... her shutdown takes the machine down", st['s'][n:][-200:])
+if p.poll() is None: p.kill()
+open(W + '/livedesk-console.txt', 'w').write(st['s'])
 if fail:
     print('  (the session: %s/console.txt)' % W)
 sys.exit(fail)

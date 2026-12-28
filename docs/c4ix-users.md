@@ -538,3 +538,14 @@ already gets none added, and a warning.
 `make test-c4pc-install` types an account into each: the text installer's (step 5: pat, logging
 in by herself) and the graphical one's (step 7: kim).
 
+**The live system's person** (NR7). The CD's live entries (the desktop's and the text consoles') and
+the web page's C4IX pass init `--live`. At each such boot init makes the system's person where /etc
+has none yet: `live`, uid 1000, its password locked, its home `/var/live` (0700, RAM: persist
+keeps it on the page), `permit nopass live` first in `/etc/doas.conf` (root's by doas with no
+password, as on every live CD), and `autologin live` in `/etc/c4ix.conf` unless it names another.
+So the live desktop and the text consoles are live's, asked nothing; the installers run c4si
+through doas without asking. The images and the packages have no `live`, and c4si does not copy
+the running system's people, so an installed disk never has one. Without the MMU the boot is
+root's as before (init says why). Not live: the CD's install entries (root's `setup` and
+`desktop --install`, as before) and the hypervisor's (Machines is root's until NR8).
+

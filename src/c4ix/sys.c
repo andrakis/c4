@@ -2318,6 +2318,8 @@ static int sys_call(int num, int *u, int *pre) {
     args = u;
     // writes held back 5 s (vfs.c's write-behind) go now: a busy machine's look
     if (vfs_wb_due && __time() - vfs_wb_due >= 0) vfs_wb_tick();
+    // ... and ext2's commits held back 250 ms (ext2.c)
+    if (ext2_commit_due && __time() - ext2_commit_due >= 0) vfs_e2_tick();
     // a 32-bit program's: U its words on its stack (the steps' progress, RECVFROM's record)
     if (pre) { k[0] = pre[0]; k[1] = pre[1]; k[2] = pre[2]; k[3] = pre[3]; args = k; }
     if (mmu_on && t && t->privs == PRIV_USER) {

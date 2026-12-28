@@ -2979,7 +2979,7 @@ PHONY += $(GAMES_ALL:%=test-%) $(PORTS_ALL:%=test-%)
 # memory and processors allow, longest first (tools/suite.mjs); its logs
 # and result.txt are in .suite/, and what it learns of each test --
 # time, peak memory, processors -- in .suite-stats.json, for the next run.
-SUITE := test test-c4lc test-c4fc test-srcmap test-c4sc test-c4sc32 test-c4sc-self test-c4sc-lex test-c4sc-image          test-c4bb test-c4bb-climb test-c4rstrip test-oisc4          test-c4ix test-c4ix-smp test-c4ix-c4ke test-c4ix-rebuild test-persist          test-c4dos test-c4dos-heap test-c4dos-c4fc test-c4dos-c4ix32 test-grin test-libc-bare          test-libjs test-libjs-ladder test-pkgs-build test-pkg $(GAMES_ALL:%=test-%) $(PORTS_ALL:%=test-%)
+SUITE := test test-c4lc test-c4fc test-srcmap test-c4sc test-c4sc32 test-c4sc-self test-c4sc-lex test-c4sc-image          test-c4bb test-c4bb-climb test-c4rstrip test-oisc4          test-c4ix test-c4ix-smp test-c4ix-c4ke test-c4ix-rebuild test-persist          test-c4dos test-c4dos-heap test-c4dos-c4fc test-c4dos-c4ix32 test-grin test-libc-bare test-libc-prio          test-libjs test-libjs-ladder test-pkgs-build test-pkg $(GAMES_ALL:%=test-%) $(PORTS_ALL:%=test-%)
 print-suite:
 	@echo $(SUITE)
 suite:
@@ -3263,6 +3263,17 @@ PHONY += test-pgup
 # and opendir, readdir and stat (dirtest.c) there and under C4DOS,
 # against gcc's build of the same; and signal() and raise() (sigtest.c),
 # with Ctrl+C sent by libjs/tests/test-bare-signal.mjs.
+# test-libc-prio: libc's constructors (priority 100) before a program's, in a
+# static link against the bare libc: a program's constructor can print
+test-libc-prio: libc-bare-objs c4rlink32 $(C4LC_LISP) | $(LC32_BIN)
+	@rm -rf .libc_p && mkdir -p .libc_p
+	@$(call lc32,-c 400000) -O -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/ctorprio.c .libc_p/ctorprio.c4o > /dev/null
+	@./c4rlink32 .libc_p/ctorprio.c4o --start-lib .libc-bare/libc-*.c4o -o .libc_p/ctorprio.c4r > /dev/null
+	@cd .libc_p && node ../libjs/cli.js -m 64 ctorprio.c4r > out.txt
+	@printf 'constructor 200: environ ready\nconstructor: stdout ready\nmain\ndestructor\n' | cmp -s - .libc_p/out.txt \
+	  || { echo "test-libc-prio: wrong order or output:"; cat .libc_p/out.txt; exit 1; }
+	@echo "test-libc-prio: OK"
+PHONY += test-libc-prio
 test-libc-bare: libc-bare-objs c4rlink32 c4dos32.c4r $(C4LC_LISP) | $(LC32_BIN)
 	@rm -rf .libc_t && mkdir -p .libc_t && cp src/c4ix/libc/tests/scantest.c .libc_t/
 	@$(call lc32,-c 400000) -O -fno-builtin -c -I src/c4ix/libc/include .libc_t/scantest.c .libc_t/scantest.c4o > /dev/null

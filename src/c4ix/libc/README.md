@@ -129,8 +129,8 @@ for `ftell`).
   function that called `vfork`. `fflush` before a `vfork`, as Busybox does.
 - Modes, uids and gids are made up: the VFS has none.
 - `time()` is seconds since boot.
-- A function pointer is an `int`, since c4lc calls any variable. So `qsort`,
-  `bsearch` and `atexit` take one.
+- A function pointer is held in a number, since c4lc calls any variable:
+  `qsort` and `bsearch` take an `int`, `atexit` a `long` (a word, below).
 - `size_t` is `int`. A unit that needs it unsigned, as C has it, is compiled
   `-D __C4IX_UNSIGNED_SIZE_T=2`: `unsigned long`, the same width, so the
   library's functions are the same to it (glib, PCRE2, mc).
@@ -139,3 +139,22 @@ for `ftell`).
   2026-12-17): the same word, but at 64 bits an `int` against an `unsigned`
   is unsigned, 32 bits of it, where a `long` is not (docs/c4lc-design.md
   14.23). Busybox's `tail -n` lost its place in a file by it.
+- Words are `long` (plan-lp64 L4, 2026-12-29). Where libc, libc4ix
+  (`src/c4ix/lib`), libarc and the headers under `src/c4ix/include` mean a
+  machine word they say `long`: a pointer kept in a number (`(long)p`), a
+  syscall's arguments (`__c4ix_sys`, `sys.h`), the kernel's records
+  (`ST_*`, the poll triples, `SOCKINFO`, `SENDTO`, the cred, tty, clock and
+  task records: `long st[ST_WORDS]`, `long *out`), a thread's block and
+  TLS slot, a mutex, condition, once and key (`pthread.h`'s types, `sem_t`,
+  a `FILE`'s lock), CX_INFLATE's state and tables, the machine's registers
+  (`*(long *)`), and `sizeof(long)` where a size is a word's, `sizeof(long)
+  == 8` for "the 64-bit machine". `int` is C's int: a count, an fd, a flag,
+  a 32-bit value. At 32 bits `long` is `int` (one type), and at 64 bits
+  (ILP64) the same word, differing only against an `unsigned`, so the
+  change left every 32-bit object as it was; under `-mlp64` an `int` is 4
+  bytes and a `long` is still the word. Not yet (L5, the LP64 builds): the
+  varargs layer (`va_list`, `__c4cc_make_va`), printf's and scanf's
+  conversions, malloc's header, `offsetof`, `jmp_buf`, `size_t`, and the
+  calls that hand the kernel a caller's `int` array (`pipe`, `pipe2`,
+  `getgroups`, `setgroups`). libgui (`libjs/guest`) keeps `int`: c4cc32
+  builds its sources too, and c4cc has no `long`.

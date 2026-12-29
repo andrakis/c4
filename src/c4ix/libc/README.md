@@ -49,10 +49,15 @@ from the same sources and headers:
 An LP64 program names `/lib/lp64/...` (c4rlink writes it), and `cc
 -mlp64` looks in the `lp64/` directories first. A port's library is there
 twice the same way: ncurses's (plan-lp64 L8a, ports/ncurses's
-`c4-images.sh`), `/lib/libncurses.c4s` and `/lib/lp64/libncurses.c4s`. With
-`PORTS_LP64=1` the disk's Busybox, Dropbear, fetch (L6), ncurses's tests,
-vim and btop (L8a) are LP64 programs; nano, mc, NetSurf and the other ports
-are ILP64 still. libgui (`libjs/guest`) has its LP64 copy since
+`c4-images.sh`), `/lib/libncurses.c4s` and `/lib/lp64/libncurses.c4s`. The
+static libraries a port links whole, zlib's, PCRE2's and glib's (L8c), are
+built twice too, `.zlib/64` and `.zlib/lp64` and so on, and kept for the
+links in the 64-bit disk's build (`.c4pc/d64/lib` and `.c4pc/d64/lib/lp64`),
+as is libc's `libiconv.c4l`, whose LP64 copy (L8c) glib's users link; none
+of these is on the disk itself. With `PORTS_LP64=1` the disk's Busybox,
+Dropbear, fetch (L6), ncurses's tests, vim and btop (L8a), nano and mc (L8c)
+are LP64 programs; NetSurf (32-bit only so far) and the other ports are
+ILP64 still. libgui (`libjs/guest`) has its LP64 copy since
 plan-lp64 L8b, when c4cc, which builds its sources too, learnt `long`.
 The 32-bit system has one copy, ILP32, which `-mlp64` does not
 change. Building an LP64 program by hand:

@@ -17,7 +17,9 @@
 # cc -mlp64's -l; /lib/lp64/libgui.c4s (L8b: its words long, now that
 # c4cc, which builds its sources too, takes long). A port's LP64 library
 # (ncurses's, plan-lp64 L8a: its c4-images.sh) is
-# $OUT/c4ix-lp64-libNAME.c4s, and /lib/lp64/libNAME.c4s on the disk.
+# $OUT/c4ix-lp64-libNAME.c4s, and /lib/lp64/libNAME.c4s on the disk; a port's
+# static one (zlib's, PCRE2's, glib's: L8c) is kept in $T/lib/lp64 for what
+# links with it here, as its ILP64 one is in $T/lib, with libiconv's LP64 copy.
 #
 #   OUT=dir   where the disk is made (default .c4pc/disk64), as a folder;
 #             the Makefile tars it into .c4pc/disk64.tar
@@ -107,6 +109,10 @@ $LC $LP -fpic -c -I src/c4ix/include src/c4ix/lib/libc4ix.c $T/lp64/libc_u.c4o >
 $LINK -r $(for m in string stdlib stdio unix fp math net netdb posix wchar regcomp regexec tremem fnmatch crypt users musl opcodes u; do echo $T/lp64/libc_$m.c4o; done) \
     -o $T/lib/lp64/libc.c4s > /dev/null
 for m in libc4ix libarc libgui libc; do cp $T/lib/lp64/$m.c4s "$OUT/c4ix-lp64-$m.c4s"; done
+# ... and libiconv's, static, for the LP64 programs that convert text (glib's
+# users: plan-lp64 L8c)
+$LC $LP -conforming -fno-builtin -c -I src/c4ix/libc/include -I src/c4ix/libc src/c4ix/libc/iconv.c $T/lp64/iconv.c4o > /dev/null
+$LINK -r $T/lp64/iconv.c4o -o $T/lib/lp64/libiconv.c4l > /dev/null
 
 # ---- the programs (build-images.sh's C4IX_USER and C4IX_ARC_USER) ----
 # (and the 32-bit disk's C4PC_IX_NEW, the Makefile's). The hypervisor's vm,

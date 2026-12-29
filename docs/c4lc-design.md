@@ -3330,7 +3330,7 @@ Tests: `c4lc_pdiff.c`, gcc -m32's and -m64's goldens, in test-c4lc plain,
 `-O` and `-minline`, and in `C4FC_GEN_SWEEP`.
 
 
-### 14.45 `-mlp64`: a local int array's initializer, 4 bytes an element (plan-lp64 L7, 2026-12-29)
+### 14.49 `-mlp64`: a local int array's initializer, 4 bytes an element (plan-lp64 L7, 2026-12-29)
 
 A block-scope array given a brace list (or `L"..."`) is filled by stores
 after ENT (`g:eminit/0`): bytes for a char array, two bytes for a short

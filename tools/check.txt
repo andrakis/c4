@@ -11,7 +11,7 @@
 #       in     run by another (of=), as part of it
 #       hand   by neither, for the reason given
 # needs: what this machine must have (suite.mjs NEEDS says how it looks):
-#       kvm qemu e2fsprogs grub iso openssl ssh net python m32 games, and
+#       kvm qemu e2fsprogs grub iso openssl ssh net python m32 c4gcc games, and
 #       here: it needs this machine, so through Argus it runs here and
 #       nowhere else: it reads data outside the tree (~/..., of this
 #       machine's own), or runs programs built here against this machine's
@@ -355,4 +355,5 @@ test-vim             full   needs=games,here
 test-glib            full   needs=games
 test-mc              full   needs=games,here
 test-pdpmake         full   needs=games,e2fsprogs,m32
-test-sqlite          full   needs=games,e2fsprogs,m32
+test-sqlite          full   needs=games,e2fsprogs,m32,c4gcc
+test-sqlite-c4lc     full   needs=games,e2fsprogs,m32,c4gcc  the 32-bit sqlite3 by c4lc (SQ_COMPILER=c4lc), kept tested while gcc's ships (plan-gccpkg)

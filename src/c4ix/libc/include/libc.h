@@ -900,7 +900,11 @@ FILE *fdopen(int fd, const char *mode);
 FILE *tmpfile();                        // "w+", a file nobody can name, gone at its last close (posix.c)
 // CMD run by /bin/sh -c, its output to read ("r") or its input to write ("w"),
 // and waited for: pclose gives its status as waitpid does (posix.c)
+#ifndef __c4_gcc__
 FILE *popen(char *cmd, char *mode);
+#else
+FILE *popen(const char *cmd, const char *mode);
+#endif
 int  pclose(FILE *f);
 int   fclose(FILE *f);
 int   fflush(FILE *f);

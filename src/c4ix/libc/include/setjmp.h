@@ -22,7 +22,13 @@ typedef struct __c4ix_jmp { int __w[8]; } jmp_buf;
 typedef struct __c4ix_jmp { int __w[8]; } jmp_buf[1];
 #endif
 typedef jmp_buf sigjmp_buf;
+#ifdef __c4_gcc__
+// gcc: it returns twice, so nothing is kept across it that a longjmp makes
+// stale (plan-gccpkg; the VM keeps every local in memory anyway)
+int __c4ix_setjmp(jmp_buf *b) __attribute__((returns_twice));
+#else
 int __c4ix_setjmp(jmp_buf *b);
+#endif
 void __c4ix_longjmp(jmp_buf *b, int v);
 #define setjmp(b) __c4ix_setjmp(&(b))
 #define longjmp(b, v) __c4ix_longjmp(&(b), v)

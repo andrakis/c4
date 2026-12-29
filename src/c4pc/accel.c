@@ -461,6 +461,28 @@ int accel_op_name(word op, char *out, int max) {
  * processor's each (accel.h ACC_SPEND) */
 void acc_over(machine *m) { c4_longjmp(over_jb[m->acc_k & 31], 1); }
 
+/* The c4str module's operations straight from the run loops (engine-loop.h,
+ * mmu-loop.h): they only read the guest's memory, through the processor's
+ * own pages, so they need neither the device lock sys() takes nor, under
+ * --parallel, CPU 0 (par.c), and a call was the lock, sys()'s checks and
+ * two setjmps for a strlen of a few bytes (plan-editors-speed, item 5).
+ * The result in m->a and 0; -1 for any other number (sys() takes it), and
+ * while the debugger looks (its watchpoints see the long way's reads). A
+ * page that faults leaves by the caller's way out, as a load would. */
+int accel_fast(machine *m, word op) {
+  static int k = -1;
+  if (k < 0) { k = NMODS; for (int i = 0; i < NMODS; i++) if (MODS[i].ops == acc_c4str) k = i; }
+  word r = op - ACC_BASE - ACC_SLOT;
+  if (!m->accel || m->dbgp || r < 0 || (r >> 8) != k || (r & 255) >= acc_c4str_n) return -1;
+  if (c4_setjmp(over_jb[m->acc_k & 31])) {
+    machine_emits(m, "c4pc: an accelerator's operation went on too long, and was ended\n");
+    m->a = 0;
+    return 0;
+  }
+  m->a = acc_c4str[r & 255](m);
+  return 0;
+}
+
 /* sys(): ACC_FIND, ACC_OS, or an operation; -1 for a number nobody has,
  * which is then a custom opcode like any other */
 int accel_op(machine *m, word op) {

@@ -322,6 +322,11 @@ static int RUN_NAME(mmu *u, i64 max_cycles) {
         /* fall through */
       default: {
         SAVEP(pc);
+        if (op >= ACC_BASE && op < ACC_END && fast_user(u, op, pc - WB, sp, bp, a) == 0) {
+          FAULTED();
+          a = m->a;
+          break;
+        }
         int s = sys_user(u, op, pc - WB, sp, bp, a);
         LOAD();
         cycle = m->cycle;

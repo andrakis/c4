@@ -360,7 +360,11 @@ int  euidaccess(char *path, int mode);
 unsigned int sleep(unsigned int s);
 int  usleep(int us);
 void _exit(int code);
+#ifndef __c4_gcc__
 int  link(char *path, char *newpath);
+#else
+int  link(const char *path, const char *newpath);
+#endif
 int  truncate(char *path, off_t len);
 int  ftruncate(int fd, off_t len);
 // posix.c's: the task's user and group ids are the kernel's (SYS_CRED,
@@ -1007,7 +1011,12 @@ int asprintf(char **out, const char *fmt, ...);
 // ---- getopt ----
 extern char *optarg;
 extern int optind, opterr, optopt;
+#ifndef __c4_gcc__
 int getopt(int argc, char **argv, char *opts);
+#else
+// POSIX's prototype, as ports that bring their own getopt declare it
+int getopt(int argc, char * const *argv, const char *opts);
+#endif
 // GNU's: --name, --name=value and --name value, a name shortened as far as
 // it is not ambiguous. optind = 0 starts over, as glibc has it; OPTS may
 // start with + or -, which are taken as read (no arguments are permuted)
@@ -1020,7 +1029,11 @@ struct option {
 #define no_argument  0
 #define required_argument 1
 #define optional_argument 2
+#ifndef __c4_gcc__
 int getopt_long(int argc, char **argv, char *opts, struct option *lo, int *idx);
+#else
+int getopt_long(int argc, char * const *argv, const char *opts, const struct option *lo, int *idx);
+#endif
 
 // ---- dirent ----
 // A name whole, up to NAME_MAX (plan-longnames M2), and last, as Linux's,

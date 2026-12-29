@@ -123,6 +123,16 @@ int main(int argc, char **argv) {
         }
         ++i;
     }
+    // the two-argument long double wrappers: each the double function's
+    // value exactly, with a second argument that is not a whole number
+    // (written once as `long double x, y`, which made y an int)
+    if (copysignl(1.5L, -0.25L) != copysign(1.5, -0.25)) { printf("copysignl wrong\n"); bad = 1; }
+    if (hypotl(3.5L, 0.5L) != hypot(3.5, 0.5)) { printf("hypotl wrong\n"); bad = 1; }
+    if (fmodl(7.0L, 2.5L) != fmod(7.0, 2.5)) { printf("fmodl wrong\n"); bad = 1; }
+    if (fminl(3.0L, 2.5L) != fmin(3.0, 2.5)) { printf("fminl wrong\n"); bad = 1; }
+    if (fmaxl(2.0L, 2.5L) != fmax(2.0, 2.5)) { printf("fmaxl wrong\n"); bad = 1; }
+    if (powl(2.0L, 0.5L) != pow(2.0, 0.5)) { printf("powl wrong\n"); bad = 1; }
+    if (atan2l(0.5L, 0.25L) != atan2(0.5, 0.25)) { printf("atan2l wrong\n"); bad = 1; }
     printf("mathtest: %s\n", bad ? "FAILED" : "OK");
     return bad;
 }

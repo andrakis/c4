@@ -6040,6 +6040,17 @@ test-c4lc-vla: c4sp $(LC32_BIN) $(LC64_BIN) c4m c4m32 c4th
 	@./c4th $(C4FC_ALL) -e ': GO S" .vla_fc.c4r" -o S" .vla_fc.c" C4FC ; GO' 2>&1 | grep -q 'c4fc: a variable-length array' \
 	  || { echo "test-c4lc-vla: c4fc took a VLA"; exit 1; }
 	@echo "  c4fc refuses a VLA, by name"
+	@printf 'long double f(long double x, y) { return x; }\n' > .noty.c
+	@$(call lc64,) -c .noty.c .noty.c4o 2>&1 | grep -q "the parameter y has no type, in a list whose x has one" \
+	  || { echo "test-c4lc-vla: c4lc took a parameter with no type beside a typed one"; exit 1; }
+	@printf 'int g(a, int b) { return b; }\n' > .noty.c
+	@$(call lc32,) -c .noty.c .noty.c4o 2>&1 | grep -q "the parameter a has no type, in a list whose b has one" \
+	  || { echo "test-c4lc-vla: c4lc took a name before a typed parameter"; exit 1; }
+	@printf 'int h(a, b) char *a; { return *a + b; }\nint main() { return h("x", 1) - 121; }\n' > .noty.c
+	@$(call lc64,) .noty.c .noty.c4r > /dev/null && ./c4m load-c4r.c -- .noty.c4r < /dev/null \
+	  || { echo "test-c4lc-vla: c4lc refused a K&R list of names"; exit 1; }
+	@rm -f .noty.c .noty.c4o .noty.c4r
+	@echo "  a parameter with no type beside a typed one refused, by name; K&R's names as before"
 	@rm -f .vla_i.c4r .vla64.c4r .vla32.c4r .vla_fc.c4r .vla_fc.c
 	@echo "test-c4lc-vla: OK"
 PHONY += test-c4lc-vla

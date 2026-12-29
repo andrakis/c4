@@ -3,9 +3,11 @@
 // stack, between two instructions, after which a call that was waiting
 // waits again (SA_RESTART, whatever sa_flags say). Blocking is the
 // library's: a blocked signal waits until sigprocmask lets it through.
-// With no handler, SIGHUP, SIGINT, SIGQUIT, SIGTERM and SIGKILL end the
-// task and the rest do nothing (SIGALRM and SIGPIPE included, which POSIX
-// makes fatal).
+// With no handler, SIGHUP, SIGINT, SIGQUIT, SIGTERM, SIGKILL, SIGALRM and
+// SIGPIPE end the task (the last two since c4pc-sigdfl, as POSIX has them),
+// and the rest do nothing. libc sends SIGPIPE for a write with no reader
+// (a pipe, FIFO or socketpair, a connection over), but for send's
+// MSG_NOSIGNAL; ignored, the write says EPIPE alone.
 
 #ifndef __C4IX_SIGNAL_H
 #define __C4IX_SIGNAL_H 1

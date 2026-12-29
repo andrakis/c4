@@ -8,6 +8,9 @@
 // (study-mariadb.md).
 #ifndef __C4IX_DLFCN_H
 #define __C4IX_DLFCN_H 1
+#if defined(__cplusplus) && defined(__c4_gcc__)
+extern "C" {
+#endif
 #include "libc.h"
 #define RTLD_LAZY     1
 #define RTLD_NOW      2
@@ -22,4 +25,7 @@ void *dlopen(const char *path, int mode);
 void *dlsym(void *handle, const char *name);
 int   dlclose(void *handle);
 char *dlerror(void);
+#if defined(__cplusplus) && defined(__c4_gcc__)
+}
+#endif
 #endif

@@ -7,6 +7,9 @@
 // stack's size and the detach state are taken and not kept).
 #ifndef __C4IX_PTHREAD_H
 #define __C4IX_PTHREAD_H 1
+#if defined(__cplusplus) && defined(__c4_gcc__)
+extern "C" {
+#endif
 #include "time.h"
 
 typedef long pthread_t;
@@ -37,7 +40,7 @@ typedef long pthread_rwlockattr_t;
 #define PTHREAD_KEYS_MAX         128
 #define PTHREAD_DESTRUCTOR_ITERATIONS 4
 
-int  pthread_create(pthread_t *t, pthread_attr_t *attr, void *(*fn)(void *), void *arg);
+int  pthread_create(pthread_t *t, const pthread_attr_t *attr, void *(*fn)(void *), void *arg);
 int  pthread_join(pthread_t t, void **ret);
 int  pthread_detach(pthread_t t);
 void pthread_exit(void *v);
@@ -46,10 +49,10 @@ int  pthread_equal(pthread_t a, pthread_t b);
 int  pthread_attr_init(pthread_attr_t *a);
 int  pthread_attr_destroy(pthread_attr_t *a);
 int  pthread_attr_setstacksize(pthread_attr_t *a, size_t n);     // EINVAL below PTHREAD_STACK_MIN
-int  pthread_attr_getstacksize(pthread_attr_t *a, size_t *n);
+int  pthread_attr_getstacksize(const pthread_attr_t *a, size_t *n);
 int  pthread_attr_setdetachstate(pthread_attr_t *a, int s);
-int  pthread_attr_getdetachstate(pthread_attr_t *a, int *s);
-int  pthread_mutex_init(pthread_mutex_t *m, pthread_mutexattr_t *attr);
+int  pthread_attr_getdetachstate(const pthread_attr_t *a, int *s);
+int  pthread_mutex_init(pthread_mutex_t *m, const pthread_mutexattr_t *attr);
 int  pthread_mutex_destroy(pthread_mutex_t *m);
 int  pthread_mutex_lock(pthread_mutex_t *m);
 int  pthread_mutex_trylock(pthread_mutex_t *m);
@@ -57,19 +60,19 @@ int  pthread_mutex_unlock(pthread_mutex_t *m);
 int  pthread_mutexattr_init(pthread_mutexattr_t *a);
 int  pthread_mutexattr_destroy(pthread_mutexattr_t *a);
 int  pthread_mutexattr_settype(pthread_mutexattr_t *a, int type);
-int  pthread_mutexattr_gettype(pthread_mutexattr_t *a, int *type);
-int  pthread_cond_init(pthread_cond_t *c, pthread_condattr_t *attr);
+int  pthread_mutexattr_gettype(const pthread_mutexattr_t *a, int *type);
+int  pthread_cond_init(pthread_cond_t *c, const pthread_condattr_t *attr);
 int  pthread_cond_destroy(pthread_cond_t *c);
 int  pthread_cond_wait(pthread_cond_t *c, pthread_mutex_t *m);
 // ETIMEDOUT once the condition's clock (CLOCK_REALTIME, or its attribute's) is past WHEN
-int  pthread_cond_timedwait(pthread_cond_t *c, pthread_mutex_t *m, struct timespec *when);
+int  pthread_cond_timedwait(pthread_cond_t *c, pthread_mutex_t *m, const struct timespec *when);
 int  pthread_cond_signal(pthread_cond_t *c);
 int  pthread_cond_broadcast(pthread_cond_t *c);
 int  pthread_condattr_init(pthread_condattr_t *a);
 int  pthread_condattr_destroy(pthread_condattr_t *a);
 int  pthread_condattr_setclock(pthread_condattr_t *a, clockid_t id);    // CLOCK_REALTIME or CLOCK_MONOTONIC
-int  pthread_condattr_getclock(pthread_condattr_t *a, clockid_t *id);
-int  pthread_rwlock_init(pthread_rwlock_t *l, pthread_rwlockattr_t *attr);
+int  pthread_condattr_getclock(const pthread_condattr_t *a, clockid_t *id);
+int  pthread_rwlock_init(pthread_rwlock_t *l, const pthread_rwlockattr_t *attr);
 int  pthread_rwlock_destroy(pthread_rwlock_t *l);
 int  pthread_rwlock_rdlock(pthread_rwlock_t *l);
 int  pthread_rwlock_tryrdlock(pthread_rwlock_t *l);
@@ -82,6 +85,9 @@ int  pthread_once(pthread_once_t *o, void (*fn)(void));
 int  pthread_key_create(pthread_key_t *key, void (*dtor)(void *));
 int  pthread_key_delete(pthread_key_t key);
 void *pthread_getspecific(pthread_key_t key);
-int  pthread_setspecific(pthread_key_t key, void *v);
+int  pthread_setspecific(pthread_key_t key, const void *v);
 
+#if defined(__cplusplus) && defined(__c4_gcc__)
+}
+#endif
 #endif

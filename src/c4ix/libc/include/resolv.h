@@ -6,6 +6,9 @@
 
 #ifndef __C4IX_RESOLV_H
 #define __C4IX_RESOLV_H 1
+#if defined(__cplusplus) && defined(__c4_gcc__)
+extern "C" {
+#endif
 #include "libc.h"
 #include <netinet/in.h>
 
@@ -31,4 +34,7 @@ extern struct __res_state _res;
 #define RES_DNSRCH 512
 int res_init();
 
+#if defined(__cplusplus) && defined(__c4_gcc__)
+}
+#endif
 #endif

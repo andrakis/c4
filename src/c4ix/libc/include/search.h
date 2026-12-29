@@ -12,6 +12,9 @@
 
 #ifndef __C4IX_SEARCH_H
 #define __C4IX_SEARCH_H 1
+#if defined(__cplusplus) && defined(__c4_gcc__)
+extern "C" {
+#endif
 #include "libc.h"
 
 typedef enum { preorder, postorder, endorder, leaf } VISIT;
@@ -22,4 +25,7 @@ void *tdelete(const void *key, void **rootp, int (*compar)(const void *, const v
 void twalk(const void *root, void (*action)(const void *, VISIT, int));
 void tdestroy(void *root, void (*freekey)(void *));
 
+#if defined(__cplusplus) && defined(__c4_gcc__)
+}
+#endif
 #endif

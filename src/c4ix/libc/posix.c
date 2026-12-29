@@ -1603,6 +1603,26 @@ void __c4ix_longjmp(jmp_buf *b, int v) {
     sj_jump(b, v ? v : 1);
 }
 
+// ... and by their own names, which gcc's setjmp.h declares as functions:
+// C++'s std::longjmp is one (plan-gccpkg G3), and gcc's SJLJ exceptions
+// call setjmp by name. The same code, the same three words: setjmp is
+// __c4ix_setjmp again, not a call to it, which would keep its own frame.
+// libgcc's c4sjlj.S has the same pair, for a program with no libc.
+#undef setjmp
+#undef longjmp
+int setjmp(jmp_buf *b) {
+    long *f, *w;
+    f = (long *)&b - 2;
+    w = (long *)b;
+    w[0] = f[0];
+    w[1] = f[1];
+    w[2] = (long)f;
+    return 0;
+}
+void longjmp(jmp_buf *b, int v) {
+    sj_jump(b, v ? v : 1);
+}
+
 // ---- time ----
 
 struct tm *localtime_r(time_t *t, struct tm *out) { return gmtime_r(t, out); }

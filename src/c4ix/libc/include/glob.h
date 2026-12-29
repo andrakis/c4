@@ -3,6 +3,9 @@
 
 #ifndef __C4IX_GLOB_H
 #define __C4IX_GLOB_H 1
+#if defined(__cplusplus) && defined(__c4_gcc__)
+extern "C" {
+#endif
 #include "libc.h"
 
 typedef struct {
@@ -33,4 +36,7 @@ void globfree(glob_t *g);
 #define GLOB_NOMATCH 3
 #define GLOB_NOSYS   4
 
+#if defined(__cplusplus) && defined(__c4_gcc__)
+}
+#endif
 #endif

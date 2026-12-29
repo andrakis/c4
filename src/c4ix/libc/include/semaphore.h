@@ -8,6 +8,9 @@
 
 #ifndef __C4IX_SEMAPHORE_H
 #define __C4IX_SEMAPHORE_H 1
+#if defined(__cplusplus) && defined(__c4_gcc__)
+extern "C" {
+#endif
 #include "libc.h"
 #include <time.h>
 
@@ -26,4 +29,7 @@ sem_t *sem_open(const char *name, int oflag, ...);           // ENOSYS
 int sem_close(sem_t *s);                                     // ENOSYS
 int sem_unlink(const char *name);                            // ENOSYS
 
+#if defined(__cplusplus) && defined(__c4_gcc__)
+}
+#endif
 #endif

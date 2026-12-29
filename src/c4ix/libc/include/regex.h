@@ -4,6 +4,9 @@
 
 #ifndef __C4IX_REGEX_H
 #define __C4IX_REGEX_H 1
+#if defined(__cplusplus) && defined(__c4_gcc__)
+extern "C" {
+#endif
 #include "libc.h"
 
 typedef ssize_t regoff_t;
@@ -51,4 +54,7 @@ int regexec(const regex_t *preg, const char *string, size_t nmatch, regmatch_t *
 void regfree(regex_t *preg);
 size_t regerror(int errcode, const regex_t *preg, char *errbuf, size_t errbuf_size);
 
+#if defined(__cplusplus) && defined(__c4_gcc__)
+}
+#endif
 #endif

@@ -3,6 +3,9 @@
 
 #ifndef __C4IX_FNMATCH_H
 #define __C4IX_FNMATCH_H 1
+#if defined(__cplusplus) && defined(__c4_gcc__)
+extern "C" {
+#endif
 #include "libc.h"
 
 #define FNM_PATHNAME    0x1
@@ -17,4 +20,7 @@
 
 int fnmatch(const char *pattern, const char *string, int flags);
 
+#if defined(__cplusplus) && defined(__c4_gcc__)
+}
+#endif
 #endif

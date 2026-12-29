@@ -27,6 +27,9 @@
 // its session (no public-key work): tls_conn_session_resumed says so.
 #ifndef C4IX_TLS_H
 #define C4IX_TLS_H
+#if defined(__cplusplus) && defined(__c4_gcc__)
+extern "C" {
+#endif
 
 #include <stddef.h>
 #include <sys/types.h>
@@ -118,4 +121,7 @@ const char *tls_c4_refusal(struct tls_c4_x509 *x, int err);
 void tls_c4_x509_free(struct tls_c4_x509 *x);
 #endif
 
+#if defined(__cplusplus) && defined(__c4_gcc__)
+}
+#endif
 #endif

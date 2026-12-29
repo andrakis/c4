@@ -3,6 +3,9 @@
 
 #ifndef __C4IX_POLL_H
 #define __C4IX_POLL_H 1
+#if defined(__cplusplus) && defined(__c4_gcc__)
+extern "C" {
+#endif
 #include "libc.h"
 
 typedef unsigned int nfds_t;
@@ -22,4 +25,7 @@ struct pollfd { int fd; short events; short revents; };
 
 int poll(struct pollfd *fds, nfds_t n, int ms);
 
+#if defined(__cplusplus) && defined(__c4_gcc__)
+}
+#endif
 #endif

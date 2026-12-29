@@ -4,6 +4,9 @@
 
 #ifndef __C4IX_SYS_UTSNAME_H
 #define __C4IX_SYS_UTSNAME_H 1
+#if defined(__cplusplus) && defined(__c4_gcc__)
+extern "C" {
+#endif
 #include "../libc.h"
 
 struct utsname {
@@ -16,4 +19,7 @@ struct utsname {
 };
 int uname(struct utsname *u);
 
+#if defined(__cplusplus) && defined(__c4_gcc__)
+}
+#endif
 #endif

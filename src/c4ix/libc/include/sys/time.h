@@ -5,6 +5,9 @@
 
 #ifndef __C4IX_SYS_TIME_H
 #define __C4IX_SYS_TIME_H 1
+#if defined(__cplusplus) && defined(__c4_gcc__)
+extern "C" {
+#endif
 #include "../libc.h"
 
 struct timeval { long tv_sec; long tv_usec; };
@@ -12,14 +15,14 @@ struct timezone { int tz_minuteswest; int tz_dsttime; };
 int gettimeofday(struct timeval *tv, struct timezone *tz);
 // a file's times, its access and modification (TV 0: now), by name, by
 // name not following a link at the end, by fd (posix.c)
-int utimes(char *path, struct timeval *tv);
-int lutimes(char *path, struct timeval *tv);
+int utimes(const char *path, struct timeval *tv);
+int lutimes(const char *path, struct timeval *tv);
 int futimes(int fd, struct timeval *tv);
 // the date set (CLOCK_REALTIME's: date -s, sntp)
-int settimeofday(struct timeval *tv, struct timezone *tz);
+int settimeofday(const struct timeval *tv, const struct timezone *tz);
 struct itimerval { struct timeval it_interval; struct timeval it_value; };
 enum { ITIMER_REAL = 0, ITIMER_VIRTUAL = 1, ITIMER_PROF = 2 };
-int setitimer(int which, struct itimerval *nv, struct itimerval *ov);
+int setitimer(int which, const struct itimerval *nv, struct itimerval *ov);
 int getitimer(int which, struct itimerval *cur);
 // BSD's timeval arithmetic, as glibc has it
 #define timerisset(t)    ((t)->tv_sec || (t)->tv_usec)
@@ -37,4 +40,7 @@ int getitimer(int which, struct itimerval *cur);
 // which it needs
 #include "select.h"
 
+#if defined(__cplusplus) && defined(__c4_gcc__)
+}
+#endif
 #endif

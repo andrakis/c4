@@ -5,6 +5,9 @@
 
 #ifndef __C4IX_SYS_RESOURCE_H
 #define __C4IX_SYS_RESOURCE_H 1
+#if defined(__cplusplus) && defined(__c4_gcc__)
+extern "C" {
+#endif
 #include "../libc.h"
 #include <sys/time.h>
 
@@ -36,6 +39,9 @@ int getrlimit(int resource, struct rlimit *r);
 // rest 0. PostgreSQL's ShowUsage and SQLite's shell .timer call it
 // (study-mariadb.md, gap L1)
 int getrusage(int who, struct rusage *u);
-int setrlimit(int resource, struct rlimit *r);
+int setrlimit(int resource, const struct rlimit *r);
 
+#if defined(__cplusplus) && defined(__c4_gcc__)
+}
+#endif
 #endif

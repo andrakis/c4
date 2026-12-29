@@ -520,6 +520,10 @@ if echo "$out" | sed -n '/^getrandom 32: /,/randtest: done/p' | cmp -s - src/c4i
     ok "randtest: getrandom, /dev/urandom, clock_gettime and time() as the date"
 else bad "randtest: getrandom, /dev/urandom, clock_gettime and time() as the date"
      echo "$out" | sed -n '/^getrandom 32: /,/randtest: done/p' | diff - src/c4ix/libc/tests/randtest.txt | head -10; fi
+# ... and that run's `date`, the host's (the bttest run below has none)
+if echo "$out" | grep -qE '^[A-Z][a-z][a-z] [A-Z][a-z][a-z] [ 0-9][0-9] [0-9][0-9]:[0-9][0-9]:[0-9][0-9] UTC 20[2-9][0-9]$'; then
+    ok "date: the host's date"
+else bad "date: the host's date"; echo "$out" | grep -i -E 'date|UTC' | head -3; fi
 
 # What GNU m4, flex and bison's gnulib ask of libc (helios
 # ~/gate/plans/plan-buildtools.md, T0): stdio_ext.h, fflush of a FILE being
@@ -531,9 +535,6 @@ if echo "$out" | sed -n '/^bttest: start/,/bttest: done/p' | cmp -s - src/c4ix/l
     ok "bttest: stdio_ext.h, fflush of input, tmpfile, long double, posix_spawn"
 else bad "bttest: stdio_ext.h, fflush of input, tmpfile, long double, posix_spawn"
      echo "$out" | sed -n '/^bttest: start/,/bttest: done/p' | diff - src/c4ix/libc/tests/bttest.txt | head -10; fi
-if echo "$out" | grep -qE '^[A-Z][a-z][a-z] [A-Z][a-z][a-z] [ 0-9][0-9] [0-9][0-9]:[0-9][0-9]:[0-9][0-9] UTC 20[2-9][0-9]$'; then
-    ok "date: the host's date"
-else bad "date: the host's date"; echo "$out" | grep -i -E 'date|UTC' | head -3; fi
 
 # Pseudo-terminals (docs/c4ix-ssh.md, S1): a pair, the kernel's line
 # discipline (cooked lines and their echo, raw with VMIN and VTIME, the

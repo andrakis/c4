@@ -175,7 +175,7 @@ if os.path.exists(ld + '/index.json'):
 ev = W + '/greet-events.txt'
 open(ev, 'w').write('\n'.join([
     '100 wait Log in to', '200 type alice', '300 key 9 9 0', '400 type wrongpw', '500 key 13 13 0',
-    '600 wait Wrong name or password', '4000 type Wonder1', '4100 key 13 13 0']) + '\n')
+    '600 wait Wrong name or password', '60000 type Wonder1', '60100 key 13 13 0']) + '\n')
 subprocess.run(['rm', '-rf', W + '/store']); os.makedirs(W + '/store')
 p, st = boot(['--gui', '1024x768', '--events', ev, '--texts', W + '/greet-texts.txt', '-d', ld, '-w', W + '/store', '--disk', img],
              ['--desktop', '--no-top', '--home', 'hd0'])
@@ -186,13 +186,20 @@ if got:
     if waitfor(st, PROMPT.pattern, 60):
         run(p, st, 'wait 4')
         desk = None
+        first = None
         t = time.time()
-        while time.time() - t < 120 and not st['gone']:
+        while time.time() - t < 180 and not st['gone']:
             r = run(p, st, 'ps')
             desk = ps_row(r, 'desktop')
+            if desk and first is None: first = (desk[1], r)
             if desk and desk[1] == 'alice': break
             time.sleep(3)
+        # (her password is typed a minute in: the box is up when root looks)
+        check(first is not None and first[0] == 'greeter', "the login box runs as greeter, not root (ps)", first[1] if first else r)
         check(desk is not None and desk[1] == 'alice', "... hers: alice's desktop, the greeter's session", r)
+        # (her desktop says so on the console as it starts: past that first)
+        waitfor(st, r"desktop: running on the display, alice's[^\n]*\n", 60)
+        run(p, st, 'true')
         r = run(p, st, 'console seat')
         check(r == 'seat uid 1000', "... the seat hers", r)
         r = run(p, st, 'cat /var/log/auth.log')
@@ -201,6 +208,10 @@ if got:
         check(re.match(r'-rw------- +\d+ root +root ', r) is not None, "... root's alone", r)
         r = run(p, st, 'ps')
         check('cryptpw' not in r and 'Wonder1' not in r, 'no password on any command line', '')
+        r = run(p, st, 'busybox grep greeter /etc/passwd')
+        check(r == 'greeter:x:83:83:the graphical login:/nonexistent:/bin/false', "the greeter: uid 83, no shell", r)
+        r = run(p, st, 'busybox grep greeter /etc/shadow')
+        check(r == 'greeter:*:::::::', "... its password locked", r)
         n = len(st['s'])
         typ(p, "su alice -c shutdown\n")
         t = time.time()

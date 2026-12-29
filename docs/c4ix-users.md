@@ -491,19 +491,27 @@ Where an older `/etc/passwd` (kept by an upgrade) has no such user, each is `nob
 
 **The graphical login** (NR4). A desktop boot that logs in at all -- `console login on`, or
 `autologin` -- has `/bin/session -g` on the display, for good: it runs `desktop --greeter`, which
-shows a login box and nothing else (no Go menu, no icons, no Terminal: nothing of root's is
-reachable from it but the box), and runs the session of whoever the box lets in, then the box
-again once they log out. With `autologin alice` the first session is hers, asked nothing (once a
-boot). The box:
+shows a login box and nothing else (no Go menu, no icons, no Terminal), and runs the session of
+whoever the box lets in, then the box again once they log out. With `autologin alice` the first
+session is hers, asked nothing (once a boot).
+
+The box is not root's. `session -g` runs it as the `greeter` user (uid 83, group 83, no shell, its
+password locked; `nobody` on a system upgraded from before, whose `/etc` has no greeter), giving it
+the seat so that it may draw, with a pipe each way and nothing else: it cannot read `/etc/shadow`
+and can only ask. The box:
 - takes a name (a-z, 0-9, `_`, `-`) and a password, shown as stars, and lists the people
   (uid 1000 up with a shell);
-- checks the password with Busybox's `cryptpw` against `/etc/shadow`, given it on its standard
-  input, never as an argument (`/proc/N/cmdline` is anyone's to read), and wipes it once checked;
-- after a wrong one waits 2 s, and 3 s more for each one after it in a row; says "Wrong name or
-  password." either way; without the MMU only root logs in;
-- logs each try to `/var/log/auth.log` (0600 root's): `greeter: refused: NAME`, `greeter: logged
-  in: NAME`;
-- has Restart and Shut Down (it is root's).
+- sends them up its pipe to `session` (`try NAME`, then the password's line), wipes the password,
+  and shows the answer: `ok` (it ends, and `session` takes the seat back and starts their
+  desktop) or `no WHY`;
+- asks `session` for Restart and Shut Down.
+
+`session`, root's, does the rest: it checks the password with Busybox's `cryptpw` against
+`/etc/shadow`, given it on its standard input, never as an argument (`/proc/N/cmdline` is anyone's
+to read), and wipes it once checked; after a wrong one it holds the next try back 2 s, and 3 s more
+for each one after it in a row, whatever the box does; it says "Wrong name or password." either
+way, and without the MMU lets only root in; it logs each try to `/var/log/auth.log` (0600 root's):
+`greeter: refused: NAME`, `greeter: logged in: NAME`.
 
 U7's `/tmp/c4ix-desktop` marker, which had a root console login start the desktop, is gone. A
 desktop boot with neither line is root's desktop, as before.
@@ -513,7 +521,9 @@ with `autologin alice`, a store and alice's home on an ext2 disk, and checks: th
 alice's and started by `session`, `persist` root's, the console's root login leaves her the seat,
 her settings folder is in her home, her `persist save` is done by the daemon, bob's `shutdown` is
 refused and hers takes the machine down. Then a `login on` boot: keys typed at the greeter (a wrong
-password, then hers) give alice's desktop; the box drew its refusal; auth.log has both.
+password, then hers a minute later) give alice's desktop; meanwhile `ps` shows the box as
+`greeter`, not root; the box drew its refusal; auth.log has both, and the greeter user is uid 83
+with no shell and a locked password.
 
 **The installer's account** (NR6). Both installers ask for the person who uses the machine: the
 text one on its own screen ("4. Your account"), the graphical one on its Confirm page: a login name,

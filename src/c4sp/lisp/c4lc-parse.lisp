@@ -1506,9 +1506,14 @@
 		(begin
 			(define e (p:expr 21))
 			(if (= (head e) 'var) (p:sizeofname (p:second e))
+			;; an array compound literal, (cmpd N T* COUNT INIT): its
+			;; value is its storage's address, but its size is the array's
+			;; -- gnulib's and bison's ARRAY_CARDINALITY ((T []) {...})
+			(if (if (= (head e) 'cmpd) (not (= (index e 3) nil)) false)
+				(list 'mul (list 'sizeof (- (p:third e) p:PTR)) (list 'num (index e 3)))
 			(begin
 				(define rs (p:vlarowsize e))
-				(if rs rs (list 'sizeofe e)))))))))
+				(if rs rs (list 'sizeofe e))))))))))
 
 ;; parenthesized: cast, or (expr[, expr...]). A cast begins with a
 ;; type keyword or a typedef name -- the registries disambiguate

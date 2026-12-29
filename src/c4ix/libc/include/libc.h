@@ -895,7 +895,11 @@ FILE *fdopen(int fd, const char *mode);
 #endif
 // CMD run by /bin/sh -c, its output to read ("r") or its input to write ("w"),
 // and waited for: pclose gives its status as waitpid does (posix.c)
+#ifndef __c4_gcc__
 FILE *popen(char *cmd, char *mode);
+#else
+FILE *popen(const char *cmd, const char *mode);
+#endif
 int  pclose(FILE *f);
 int   fclose(FILE *f);
 int   fflush(FILE *f);

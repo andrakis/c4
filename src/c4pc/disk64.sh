@@ -14,7 +14,8 @@
 # LP64 programs (a 4-byte int; c4lc -mlp64, cc -mlp64), in lp64/ beside
 # each: /lib/lp64/libc.c4s, libc4ix.c4s and libarc.c4s, which the loader
 # maps for an LP64 program, and /usr/lib/lp64/libc4ix.c4l and libarc.c4l,
-# cc -mlp64's -l. libgui has no LP64 copy (c4cc builds its sources too).
+# cc -mlp64's -l; and /lib/lp64/libgui.c4s (L8b: its words long, now that
+# c4cc, which builds its sources too, takes long).
 #
 #   OUT=dir   where the disk is made (default .c4pc/disk64), as a folder;
 #             the Makefile tars it into .c4pc/disk64.tar
@@ -94,13 +95,16 @@ $LC $LP $PIC src/c4ix/include/cpustat.c $T/lp64/s_cpustat.c4o > /dev/null
 $LINK -r $T/lp64/s_libc4ix.c4o $T/lp64/s_window.c4o $T/lp64/s_wkapp.c4o $T/lp64/s_cpustat.c4o -o $T/lib/lp64/libc4ix.c4s > /dev/null
 $LC $LP $PIC -mfuse src/c4ix/lib/archive.c $T/lp64/s_arc.c4o > /dev/null
 $LINK -r $T/lp64/s_arc.c4o -o $T/lib/lp64/libarc.c4s > /dev/null
+$LC $LP $PIC -I libjs/guest libjs/guest/gui.c $T/lp64/s_gui.c4o > /dev/null
+$LC $LP $PIC -I libjs/guest libjs/guest/snd.c $T/lp64/s_snd.c4o > /dev/null
+$LINK -r $T/lp64/s_gui.c4o $T/lp64/s_snd.c4o -o $T/lib/lp64/libgui.c4s > /dev/null
 par "$LP -fno-builtin -fpic -c -I src/c4ix/libc/include -I src/c4ix/libc" lp64/libc_ src/c4ix/libc string stdlib stdio unix fp math net netdb posix wchar regcomp regexec tremem fnmatch users musl
 $LC $LP -conforming -fno-builtin -fpic -c -I src/c4ix/libc/include -I src/c4ix/libc src/c4ix/libc/crypt.c $T/lp64/libc_crypt.c4o > /dev/null
 $LC $LP -fpic -c src/c4ix/libc/opcodes.c $T/lp64/libc_opcodes.c4o > /dev/null
 $LC $LP -fpic -c -I src/c4ix/include src/c4ix/lib/libc4ix.c $T/lp64/libc_u.c4o > /dev/null
 $LINK -r $(for m in string stdlib stdio unix fp math net netdb posix wchar regcomp regexec tremem fnmatch crypt users musl opcodes u; do echo $T/lp64/libc_$m.c4o; done) \
     -o $T/lib/lp64/libc.c4s > /dev/null
-for m in libc4ix libarc libc; do cp $T/lib/lp64/$m.c4s "$OUT/c4ix-lp64-$m.c4s"; done
+for m in libc4ix libarc libgui libc; do cp $T/lib/lp64/$m.c4s "$OUT/c4ix-lp64-$m.c4s"; done
 
 # ---- the programs (build-images.sh's C4IX_USER and C4IX_ARC_USER) ----
 # (and the 32-bit disk's C4PC_IX_NEW, the Makefile's). The hypervisor's vm,
@@ -229,7 +233,7 @@ cp c4ke.c4r "$OUT/c4ke.c4r"
 say "the manifest (c4ix.vfs.txt)"
 sed -e 's/^BIN_ALL = .*/BIN_ALL = '"$(echo $C4IX_USER $C4IX_ARC_USER vmd cedb ce ceimport c4sp desktop c4m busybox busybox-mmu dropbearmulti sftp-server fetch hvweb | tr -s ' ')"'/' \
     -e 's/^TOOLS = .*/TOOLS = c4cc c4rlink c4rdump cpp c4sc/' \
-    -e 's|^\t\tlibgui.c4s: c4ix-libgui.c4s$|&\n\t\t# the LP64 copies (plan-lp64 L5): what an LP64 program loads\n\t\tlp64/:\n\t\t\tlibc4ix.c4s: c4ix-lp64-libc4ix.c4s\n\t\t\tlibc.c4s: c4ix-lp64-libc.c4s\n\t\t\tlibarc.c4s: c4ix-lp64-libarc.c4s|' \
+    -e 's|^\t\tlibgui.c4s: c4ix-libgui.c4s$|&\n\t\t# the LP64 copies (plan-lp64 L5): what an LP64 program loads\n\t\tlp64/:\n\t\t\tlibc4ix.c4s: c4ix-lp64-libc4ix.c4s\n\t\t\tlibc.c4s: c4ix-lp64-libc.c4s\n\t\t\tlibarc.c4s: c4ix-lp64-libarc.c4s\n\t\t\tlibgui.c4s: c4ix-lp64-libgui.c4s|' \
     -e 's|^\t\tgetpasstest: c4ix-getpasstest.c4r$|&\n\t\tlp64-libctest: c4ix-lp64-libctest.c4r\n\t\tlp64-unixtest: c4ix-lp64-unixtest.c4r\n\t\tlp64-nettest: c4ix-lp64-nettest.c4r|' \
     -e 's|^\t#@ce$|\tvar/:\n\t\tce/:\n\t\t\twww/:\n\t\t\t\tindex.html: c4ix-ce-index.html\n\t\t\t\tce.js: c4ix-ce-ce.js\n\t\t\t\tce-lib.js: c4ix-ce-ce-lib.js\n\t\t\t\tce.css: c4ix-ce-ce.css\n\t\t\tlib/:\n\t\t\t\tapi.lisp: c4ix-ce-api.lisp|' \
     src/c4bb/fs/c4ix.vfs.txt > $T/c4ix.vfs.in

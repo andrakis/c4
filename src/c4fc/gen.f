@@ -195,7 +195,7 @@ VARIABLE VUNUSED   0 VUNUSED !
    n >op @ oADD = n >op @ oSUB = OR IF
       lt T-PTR? IF
          n >op @ oADD = IF lt EXIT THEN
-         lt T-STEP 1 > n >rhs @ CT lt = AND IF t_wlong EXIT THEN  lt EXIT THEN
+         n >rhs @ CT lt = IF t_wlong EXIT THEN  lt EXIT THEN
       lt n >rhs @ CT T-LONGBIN? IF lt n >rhs @ CT T-UAC EXIT THEN
       lt n >rhs @ CT T-UNSBIN? IF lt n >rhs @ CT T-UAC EXIT THEN
       lt T-SUMTY EXIT THEN

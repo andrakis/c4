@@ -2225,11 +2225,11 @@
 		(if (if (= h 'add) true (= h 'sub))
 			(if (g:isptr lt)
 				(if (= h 'add) lt
-				;; a pointer difference is a long (C's ptrdiff_t); a char
-				;; pointer's was the pointer's type, but under -mlp64 it
-				;; is a long too (plan-lp64 L6), as an int it meets is 4
-				;; bytes there: (int)(p - q) is no pointer cast
-				(if (if (> (g:elemsize lt) 1) (= lt rt) false) g:WLONG
+				;; a pointer difference is a long (C's ptrdiff_t), a char
+				;; pointer's too (c4lc-design 14.44); under -mlp64 a char
+				;; pointer less another pointer as well (plan-lp64 L6): (int)(p - q)
+				;; is no pointer cast there
+				(if (= lt rt) g:WLONG
 				(if (if (g:lp?) (g:isptr rt) false) g:WLONG lt)))
 			(if (g:longbin? lt rt) (g:uac lt rt)
 			(if (g:unsbin? lt rt) (g:uac lt rt) (if (g:i32bin? h lt rt e) (g:i32t) (g:sumty lt)))))
@@ -2563,12 +2563,15 @@
 				(g:emit '(ADD))
 				(set! g:ty (g:sumty t)))
 		(if (= opname 'SUB)
-			(if (if (if (g:isptr t) (> es 1) false) (= t g:ty) false)
-				(begin        ;; ptr - ptr: difference in elements
+			(if (if (g:isptr t) (= t g:ty) false)
+				(begin        ;; ptr - ptr: difference in elements, a long
 					(g:emit '(SUB))
-					(g:emit '(PSH))
-					(g:emit (list 'IMM es))
-					(g:emit '(DIV))
+					(if (> es 1)
+						(begin
+							(g:emit '(PSH))
+							(g:emit (list 'IMM es))
+							(g:emit '(DIV)))
+						nil)
 					(set! g:ty g:WLONG))
 			(begin
 				(if (> es 1)

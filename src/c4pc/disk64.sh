@@ -14,8 +14,10 @@
 # LP64 programs (a 4-byte int; c4lc -mlp64, cc -mlp64), in lp64/ beside
 # each: /lib/lp64/libc.c4s, libc4ix.c4s and libarc.c4s, which the loader
 # maps for an LP64 program, and /usr/lib/lp64/libc4ix.c4l and libarc.c4l,
-# cc -mlp64's -l; and /lib/lp64/libgui.c4s (L8b: its words long, now that
-# c4cc, which builds its sources too, takes long).
+# cc -mlp64's -l; /lib/lp64/libgui.c4s (L8b: its words long, now that
+# c4cc, which builds its sources too, takes long). A port's LP64 library
+# (ncurses's, plan-lp64 L8a: its c4-images.sh) is
+# $OUT/c4ix-lp64-libNAME.c4s, and /lib/lp64/libNAME.c4s on the disk.
 #
 #   OUT=dir   where the disk is made (default .c4pc/disk64), as a folder;
 #             the Makefile tars it into .c4pc/disk64.tar
@@ -185,7 +187,8 @@ $LINK $(for m in $DESKTOP $WINKIT fp; do echo $T/d_$m.c4o; done) \
 # objects are kept outside $T ----
 # PORTS_LP64=1 (plan-lp64 L6): Busybox, Dropbear and fetch LP64 (c4lc
 # -mlp64, against /lib/lp64/libc.c4s), their objects in directories of their
-# own (lp in the name), so the default's are kept
+# own (lp in the name), so the default's are kept; and (L8a) ncurses's
+# tests, vim and btop, by their c4-images.sh, their objects in $T/lp64
 PL=; PLIBC=$T/lib/libc.c4s
 [ "${PORTS_LP64:-}" = 1 ] && { PL=lp; PLIBC=$T/lib/lp64/libc.c4s; }
 say "Busybox's network applets${PL:+ (LP64)}"
@@ -231,9 +234,12 @@ cp c4ke.c4r "$OUT/c4ke.c4r"
 
 # ---- the manifest: the 32-bit disk's, less what this disk has not ----
 say "the manifest (c4ix.vfs.txt)"
+# the ports' LP64 libraries (above): /lib/lp64/libNAME.c4s each
+LP64_PORTLIBS=$(cd "$OUT" && ls c4ix-lp64-lib*.c4s | sed 's/^c4ix-lp64-//; s/\.c4s$//' | grep -vx 'libc\|libc4ix\|libarc\|libgui' |
+    sed 's|.*|\\n\\t\\t\\t&.c4s: c4ix-lp64-&.c4s|' | tr -d '\n')
 sed -e 's/^BIN_ALL = .*/BIN_ALL = '"$(echo $C4IX_USER $C4IX_ARC_USER vmd cedb ce ceimport c4sp desktop c4m busybox busybox-mmu dropbearmulti sftp-server fetch hvweb | tr -s ' ')"'/' \
     -e 's/^TOOLS = .*/TOOLS = c4cc c4rlink c4rdump cpp c4sc/' \
-    -e 's|^\t\tlibgui.c4s: c4ix-libgui.c4s$|&\n\t\t# the LP64 copies (plan-lp64 L5): what an LP64 program loads\n\t\tlp64/:\n\t\t\tlibc4ix.c4s: c4ix-lp64-libc4ix.c4s\n\t\t\tlibc.c4s: c4ix-lp64-libc.c4s\n\t\t\tlibarc.c4s: c4ix-lp64-libarc.c4s\n\t\t\tlibgui.c4s: c4ix-lp64-libgui.c4s|' \
+    -e 's|^\t\tlibgui.c4s: c4ix-libgui.c4s$|&\n\t\t# the LP64 copies (plan-lp64 L5): what an LP64 program loads\n\t\tlp64/:\n\t\t\tlibc4ix.c4s: c4ix-lp64-libc4ix.c4s\n\t\t\tlibc.c4s: c4ix-lp64-libc.c4s\n\t\t\tlibarc.c4s: c4ix-lp64-libarc.c4s\n\t\t\tlibgui.c4s: c4ix-lp64-libgui.c4s'"$LP64_PORTLIBS"'|' \
     -e 's|^\t\tgetpasstest: c4ix-getpasstest.c4r$|&\n\t\tlp64-libctest: c4ix-lp64-libctest.c4r\n\t\tlp64-unixtest: c4ix-lp64-unixtest.c4r\n\t\tlp64-nettest: c4ix-lp64-nettest.c4r|' \
     -e 's|^\t#@ce$|\tvar/:\n\t\tce/:\n\t\t\twww/:\n\t\t\t\tindex.html: c4ix-ce-index.html\n\t\t\t\tce.js: c4ix-ce-ce.js\n\t\t\t\tce-lib.js: c4ix-ce-ce-lib.js\n\t\t\t\tce.css: c4ix-ce-ce.css\n\t\t\tlib/:\n\t\t\t\tapi.lisp: c4ix-ce-api.lisp|' \
     src/c4bb/fs/c4ix.vfs.txt > $T/c4ix.vfs.in

@@ -4269,8 +4269,9 @@ C4PC_IX_NEW := mount umount df cp mkfs chmod shutdown reboot c4si setup cc nice 
 # testing went out with programs an older compiler had made. (The recipe runs
 # each time; the file, and so its date, changes only when they have.)
 # PORTS_LP64=1 (plan-lp64 L6): disk64's Busybox, Dropbear and fetch LP64
-# (disk64.sh), and test-dropbear's and test-tls's 64-bit programs; the disk
-# is made again when it changes
+# (disk64.sh), and test-dropbear's and test-tls's 64-bit programs; and (L8a)
+# disk64's ncurses tests (nctest), vim and btop, by their c4-images.sh. The
+# disk is made again when it changes
 .c4pc/d64-ports.id: FORCE
 	@mkdir -p .c4pc; s="PORTS_LP64=$(PORTS_LP64)"; [ "$$s" = "$$(cat $@ 2> /dev/null)" ] || echo "$$s" > $@
 .c4pc/cc32.id: c4sc-host32 c4rlink32 FORCE

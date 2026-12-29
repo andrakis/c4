@@ -39,7 +39,7 @@ enum { C4I_HV_BIT = 0x400000 };       // the hypervisor's control C4IX (a guest'
 
 // dialog results reach the window that asked through its answer hook
 enum { A_NONE = 0, A_DELETE = 1, A_RENAME = 2, A_NEWDIR = 3, A_OPEN = 4, A_SAVEAS = 5,
-       A_RUN = 6, A_ENDPROC = 7 };
+       A_RUN = 6, A_ENDPROC = 7, A_ADMIN = 8 };
 
 #define wm_mods (wk.mods)     // the modifiers held now, for a click
 extern int wm_button;         // the button of the last press: 0 the left, 2 the right (tools.c)
@@ -127,7 +127,8 @@ void netmgr_tick(struct win *w);
 void netmgr_answer(struct win *w, int action, int yes);
 
 // ---- installer.c: Install C4IX, the graphical installer (c4si does the work) ----
-int  installer_open(int up);              // up: an upgrade first (Go's Upgrade C4IX...)
+int  installer_open(int up);
+void desk_admin_install(int up);        // ... as the administrator: at once for root, else doas (NR5b)              // up: an upgrade first (Go's Upgrade C4IX...)
 int  installer_start(int up, int dry, char *keys);   // desktop --install [-u] [-n] [-k KEYS]
 void installer_repo(char *url, char *ca);           // ... [-r URL] [-c CA]: the repository, as setup's -r and -c
 int  installer_before_power(char *cmd);   // Shut Down / Restart while it installs: 1 if it took it

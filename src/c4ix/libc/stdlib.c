@@ -438,7 +438,7 @@ static int env_keep(char *s) {
 }
 
 // libc's copy of what execve gave (the kernel's), before main
-void __attribute__((constructor)) __env_init() {
+void __attribute__((constructor (100))) __env_init() {
     char **e;
     int n, k;
     e = uenviron();

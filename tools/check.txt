@@ -118,6 +118,7 @@ test-c4ix-rebuild    full
 test-minroot         full   with=pkg   the minimal root archive: its size, a 32 MB boot with no drive, cc, and pkg install build from the disk
 test-c4ix-smp        full
 test-libc-bare       quick  needs=m32
+test-libc-prio       quick  libc's constructors before a program's in a static link
 
 # ---- the breadboard and libjs ----
 test-c4bb            full

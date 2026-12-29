@@ -58,11 +58,11 @@ static void crc_init() {
         while (k < 8) {
             // c >> 1 as an unsigned shift: mask off what an arithmetic
             // shift would have copied down from the sign bit
-            if (c & 1) c = 0xEDB88320 ^ ((c >> 1) & 0x7FFFFFFF);
+            if (c & 1) c = 0xEDB88320L ^ ((c >> 1) & 0x7FFFFFFF);
             else c = (c >> 1) & 0x7FFFFFFF;
             ++k;
         }
-        crc_table[n] = c & 0xFFFFFFFF;
+        crc_table[n] = c & 0xFFFFFFFFL;
         ++n;
     }
 }
@@ -92,9 +92,9 @@ int arc_crc32(int crc, char *buf, int len) {
     if (!crc_table) crc_init();
     t = crc_table;
     e = buf + len;
-    crc = (crc ^ 0xFFFFFFFF) & 0xFFFFFFFF;
+    crc = (crc ^ 0xFFFFFFFFL) & 0xFFFFFFFFL;
     while (buf < e) crc = t[(crc ^ *buf++) & 255] ^ ((crc >> 8) & 0x00FFFFFF);
-    return (crc ^ 0xFFFFFFFF) & 0xFFFFFFFF;
+    return (crc ^ 0xFFFFFFFFL) & 0xFFFFFFFFL;
 }
 
 // ---- the inflater's state ----
@@ -528,7 +528,7 @@ static int inflate_from(char *out, int outcap, int *used) {
 // ---- gzip, RFC 1952 ----
 
 static int le32(char *p) {
-    return ((p[0] & 255) | ((p[1] & 255) << 8) | ((p[2] & 255) << 16) | ((p[3] & 255) << 24)) & 0xFFFFFFFF;
+    return ((p[0] & 255) | ((p[1] & 255) << 8) | ((p[2] & 255) << 16) | ((p[3] & 255) << 24)) & 0xFFFFFFFFL;
 }
 
 // Where a gzip member's deflate data starts, or -1

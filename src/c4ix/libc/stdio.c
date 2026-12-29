@@ -54,8 +54,12 @@ static FILE *file_new(int fd, int flags) {
     return f;
 }
 
-// stdin, stdout and stderr exist before main does
-void __attribute__((constructor)) __stdio_init() {
+// stdin, stdout and stderr exist before main does, and before a program's
+// own constructors: libc's run at priority 100, which gcc keeps for the
+// implementation, and a program's at 101 and up (docs/c4lc-design.md 13.3).
+// A shared libc.c4s's run first anyway (C4IX's loader); this is for static
+// links (the bare machine, C4DOS)
+void __attribute__((constructor (100))) __stdio_init() {
     stdin = file_new(0, __F_READ);
     stdout = file_new(1, __F_WRITE | __F_LINE);
     stderr = file_new(2, __F_WRITE | __F_UNBUF);
@@ -886,8 +890,8 @@ static int fmt_core(struct sink *k, char *fmt, int *ap) {
             v = va_arg(ap, int);
             n = 0;
             if ((c == 'd' || c == 'i') && v < 0) { n = 1; v = 0 - v; }
-            hi = (v >> 16 >> 16) & 0xFFFFFFFF;
-            lo = v & 0xFFFFFFFF;
+            hi = (v >> 16 >> 16) & 0xFFFFFFFFL;
+            lo = v & 0xFFFFFFFFL;
             if (c == 'd' || c == 'i') fmt_int(k, hi, lo, n, 10, 0, left, zero, plus, space, 0, width, prec);
             else if (c == 'u') fmt_int(k, hi, lo, 0, 10, 0, left, zero, 0, 0, 0, width, prec);
             else if (c == 'o') fmt_int(k, hi, lo, 0, 8, 0, left, zero, 0, 0, alt, width, prec);

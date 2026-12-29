@@ -164,6 +164,10 @@ enum {
 	// other program this struct, and so its code, is as it was
 	C4R_SVARS,          // char *: its payload, or 0
 	C4R_SVARSLEN,       // its length in bytes
+	// and the prio chunk's (plan-c4cxx X6, docs/c4lc-design.md 13.3): a
+	// word for each constructor, then each destructor, their priorities
+	C4R_PRIO,           // char *: its payload, or 0
+	C4R_PRIOLEN,        // its length in bytes
 #endif
 	C4R__Sz
 };
@@ -377,6 +381,10 @@ void c4r_read_trailer (int fd, int *c4r, char *buffer, int wordbytes) {
 		else if (tag == c4r__charword('S', 'V', 'A', 'R') && !c4r[C4R_SVARS]) {
 			c4r[C4R_SVARS] = (int)p;
 			c4r[C4R_SVARSLEN] = len;
+		}
+		else if (tag == c4r__charword('p', 'r', 'i', 'o') && !c4r[C4R_PRIO]) {
+			c4r[C4R_PRIO] = (int)p;
+			c4r[C4R_PRIOLEN] = len;
 		}
 #endif
 		else free(p);
@@ -763,6 +771,7 @@ int *c4r_load_opt_real (char *file, int options) {
 					if (c4r[C4R_SRCMAP]) free((char *)c4r[C4R_SRCMAP]);
 #ifdef LOADC4R_SVAR
 					if (c4r[C4R_SVARS]) free((char *)c4r[C4R_SVARS]);
+					if (c4r[C4R_PRIO]) free((char *)c4r[C4R_PRIO]);
 #endif
 					free((char *)c4r[C4R_FILENAME]);
 				} else {
@@ -853,6 +862,7 @@ void c4r_free (int *c4r) {
 	if (c4r[C4R_SRCMAP]) { free((char *)c4r[C4R_SRCMAP]); c4r[C4R_SRCMAP] = 0; }
 #ifdef LOADC4R_SVAR
 	if (c4r[C4R_SVARS]) { free((char *)c4r[C4R_SVARS]); c4r[C4R_SVARS] = 0; }
+	if (c4r[C4R_PRIO]) { free((char *)c4r[C4R_PRIO]); c4r[C4R_PRIO] = 0; }
 #endif
 	if (c4r[C4R_DESTRUCTORS]) {
 		if (c4r_debug) printf("lc4r: freeing destructors @ 0x%X\n", c4r[C4R_CONSTRUCTORS]);

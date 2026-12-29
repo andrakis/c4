@@ -22,6 +22,7 @@ struct Sym {
 	// address is not taken, which gcc keeps in a register (-fargs-rtl)
 	int reg;
 	struct TmplInfo *ti;	// S_TMPL (X2): the template
+	int expand;		// S_TYPEDEF (X3): of an array of unknown size
 };
 enum { S_VAR, S_FUNC, S_TYPEDEF, S_ENUMC,
 	// C++: a class's members, in its scope
@@ -33,7 +34,7 @@ typedef struct Tag Tag;
 struct Tag { Tag *next; Token *name; Ty *ty; };
 
 typedef struct Scope Scope;
-struct Scope { Scope *up; Sym *syms; Tag *tags; };
+struct Scope { Scope *up; Sym *syms; Tag *tags; int is_class; };
 
 static Scope *sc, *file_scope;
 static int pack_cur, pack_stack[64], pack_sp;
@@ -106,6 +107,7 @@ struct Class {
 	Class *primary;
 	int empty;
 	struct Method *icopy;	// its implicit copy constructor, made in this unit
+	int local;		// X6: defined in a function (its code static in the unit)
 	struct Site *sites;	// X2: its other vtable pointers' places (secondary
 				// polymorphic bases), and their vtables
 	int poly;		// has a vtable (its _vp is its own, or in _b)
@@ -176,7 +178,8 @@ static Ty *fn_target;	// X2b: the type an expression is assigned to, for an over
 // destroy them is being typed, and how deep in a branch of ?:, && or ||
 static Obj *full_temps;
 static int temps_ok, cond_branch;
-static Class *enum_owner;	// X2: the class whose body's enums are being typed
+static Class *enum_owner;
+static Scope *enum_where;	// X3: where enum_owner is (its enumerators are there too)	// X2: the class whose body's enums are being typed
 static Class *cur_class;	// in a member function of
 static Method *cur_method;
 static Ty *cur_ret;		// the function's return type
@@ -729,9 +732,43 @@ static void from_base (Node *n, Class *d, Class *b, Ty *to)
 // C++'s conversion that C lacks (M5): a pointer to a derived class as a
 // pointer to its base, a cast at offset 0 (plan section 3.2); at another
 // offset, the base's member's address (X2)
+static int is_null_const (Node *n);
+static void pmf_decl (Token *at);
+static int once_storage (struct Class *c);
+
 static void conv (Node *n, Ty *to)
 {
 	Class *d, *b;
+	if (opt_cplusplus && n->ty && to && to->kind == T_MEMPTR && n->ty->kind != T_MEMPTR && is_null_const (n)) {
+		// X3: a null member pointer: a member function's { 0, 0 }, a data
+		// member's -1, as the Itanium ABI has them (sql_class.cc's op= 0)
+		Token *at = n->tok;
+		Node *next = n->next;
+		if (to->base->kind == T_FUNC) {
+			pmf_decl (at);
+			memset (n, 0, sizeof *n);
+			n->kind = ND_IDENT;
+			n->pmf_init = "{ (void *) 0, 0 }";
+			n->tok = make_ident (at, "((struct __c4x_pmf) { (void *) 0, 0 })");
+		} else {
+			memset (n, 0, sizeof *n);
+			n->kind = ND_NUM;
+			n->tok = make_ident (at, "-1");
+			n->is_const = 1;
+			n->val = -1;
+		}
+		n->ty = to;
+		n->next = next;
+		return;
+	}
+	if (opt_cplusplus && n->ty && to && to->kind == T_BOOL && !n->is_const &&
+	    (n->ty->kind == T_LLONG || n->ty->kind == T_ULLONG || n->ty->kind == T_FLOAT ||
+	     n->ty->kind == T_DOUBLE || n->ty->kind == T_LDOUBLE)) {
+		// X3: c4lc makes a bool of these only through a cast (set_var.cc's
+		// thd->sql_log_bin_toplevel = thd->options & OPTION_BIN_LOG)
+		tcast (n, ty_bool);
+		return;
+	}
 	if (!n->ty || !to || !is_ptr (to))
 		return;
 	d = ptr_class (n->ty);
@@ -1467,7 +1504,8 @@ static Method *implicit_copy (Class *k, Token *at)
 	m->cname = make_ident (at, xformat ("%.*s__Cc", k->name->len, k->name->loc));
 	m->fty = fn_ty (pointer_to (k->rec), 2, pointer_to (k->rec), ref_to (qualified (k->rec, Q_CONST)), 0, 0);
 	k->icopy = m;
-	buf_fmt (&b, "static struct %.*s *%.*s (struct %.*s *this, const struct %.*s *o) { *this = *o;", k->name->len, k->name->loc,
+	buf_fmt (&b, "%sstruct %.*s *%.*s (struct %.*s *this, const struct %.*s *o) { *this = *o;",
+	         once_storage (k) == ST_WEAK ? "" : "static ", k->name->len, k->name->loc,
 	         m->cname->len, m->cname->loc, k->name->len, k->name->loc, k->name->len, k->name->loc);
 	for (i = 0; i < k->nbases; i++) {
 		Class *bc = k->bases[i];
@@ -1521,9 +1559,11 @@ static Method *implicit_copy (Class *k, Token *at)
 	buf_str (&b, " return this; }");
 	// its prototype before what needs it, its definition after (the class
 	// is complete there, though the copy is in one of its own functions)
-	append (&cur_top->pre, raw (at, xformat ("static struct %.*s *%.*s (struct %.*s *, const struct %.*s *);",
+	append (&cur_top->pre, raw (at, xformat ("%sstruct %.*s *%.*s (struct %.*s *, const struct %.*s *)%s;",
+	                                          once_storage (k) == ST_WEAK ? "" : "static ",
 	                                          k->name->len, k->name->loc, m->cname->len, m->cname->loc, k->name->len,
-	                                          k->name->loc, k->name->len, k->name->loc)));
+	                                          k->name->loc, k->name->len, k->name->loc,
+	                                          once_storage (k) == ST_WEAK ? " __attribute__((weak))" : "")));
 	append (&cur_top->post, raw (at, b.p));
 	return m;
 }
@@ -1599,18 +1639,28 @@ static int cxx_ident (Node *n)
 	if (!y)
 		return 0;
 	switch (y->kind) {
-	case S_FIELD:
+	case S_FIELD: {
+		// X3: B::m in a class derived from B, which has an m of its own
+		// (Item_func_set_user_var's Item::name): this as a B *
+		Class *q = n->qual && !equal (n->qual, "::") ? class_named (n->qual) : 0;
+		Node *self;
 		if (!cur_class)
 			error_at (name, "a data member used without an object");
+		self = mk_this (name);
+		if (q && q != cur_class && strictly_derives (cur_class, q)) {
+			expr (self);
+			to_base (self, cur_class, q, pointer_to (q->rec));
+		}
 		memset (n, 0, sizeof *n);
 		n->kind = ND_MEMBER;
 		n->tok = name;
-		n->lhs = mk_this (name);
+		n->lhs = self;
 		n->op = make_ident (name, "->");
 		n->name = name;
 		n->next = next;
 		member (n);
 		return 1;
+	}
 	case S_SVAR:
 		n->tok = make_ident (name, xstrndup (y->cname->loc, y->cname->len));
 		n->qual = 0;
@@ -1660,6 +1710,16 @@ static int cxx_ident (Node *n)
 
 static Spec *class_spec (struct Class *c, Token *at);
 static void append (Node **list, Node *n);
+
+// X6: the storage of code every unit that uses it makes, the same in each
+// (an inline member function, a template's instance, an implicit copy, a
+// key-less vtable): static in each unit, or with -flinkonce weak, one kept
+// by c4rlink. A local class's stays static: another unit's local class of
+// that name is another class.
+static int once_storage (struct Class *c)
+{
+	return opt_linkonce && (!c || (c->name && !c->local)) ? ST_WEAK : ST_STATIC;
+}
 static Type *ptr_type (Type *base);
 
 // a hidden local of the function, of class K (or a pointer to one):
@@ -1996,6 +2056,35 @@ static void binary (Node *n)
 		expr (n->rhs);
 	l = operand_ty (n->lhs);
 	r = operand_ty (n->rhs);
+	if (opt_cplusplus && (equal (op, "==") || equal (op, "!=")) && l->kind != r->kind &&
+	    ((l->kind == T_MEMPTR && l->base->kind != T_FUNC) || (r->kind == T_MEMPTR && r->base->kind != T_FUNC))) {
+		// X3: a data member pointer against 0: its null is -1
+		if (l->kind == T_MEMPTR)
+			conv (n->rhs, l);
+		else
+			conv (n->lhs, r);
+	}
+	if (opt_cplusplus && (equal (op, "==") || equal (op, "!=")) &&
+	    ((l->kind == T_MEMPTR && l->base->kind == T_FUNC) || (r->kind == T_MEMPTR && r->base->kind == T_FUNC))) {
+		// X3: member function pointers compared (item_cmpfunc.cc's
+		// func == &Arg_comparator::compare_string): emit writes it
+		if (!(l->kind == T_MEMPTR && r->kind == T_MEMPTR)) {
+			if (r->kind == T_MEMPTR) {
+				Node *x = n->lhs;
+				n->lhs = n->rhs;
+				n->rhs = x;
+			}
+			if (!is_null_const (n->rhs))
+				error_at (n->tok, "a member function pointer compared with what is not one");
+			n->pmf_cmp = 2;
+		} else {
+			if (!simple (n->lhs) || !simple (n->rhs))
+				error_at (n->tok, "member function pointers compared, of other than variables (each is read twice)");
+			n->pmf_cmp = 1;
+		}
+		n->ty = ty_int;
+		return;
+	}
 	if (equal (op, "&&") || equal (op, "||") || equal (op, "==") || equal (op, "!=") ||
 	    equal (op, "<") || equal (op, ">") || equal (op, "<=") || equal (op, ">=")) {
 		n->ty = ty_int;
@@ -2512,8 +2601,11 @@ static void lower_memptr_decl (Decl *d)
 }
 
 // &X::m: a data member's offset, or a member function's
-// (struct __c4x_pmf) { (void *) X__f, 0 }, and for a virtual one 1 + 4 *
-// its slot; 1 if N was one (and is typed)
+// (struct __c4x_pmf) { (void *) X__f, 0 }, and for a virtual one { (void
+// *) slot, 1 }: as the Itanium ABI's ARM variant, the virtual bit in adj,
+// the adjustment of this above it (X3: the Itanium base puts the bit in f,
+// which takes functions at even addresses, which C does not promise; gcc
+// -O0 put one at an odd one); 1 if N was one (and is typed)
 static int member_pointer (Node *n)
 {
 	Node *id = n->lhs, *next = n->next;
@@ -2553,7 +2645,7 @@ static int member_pointer (Node *n)
 		f->variadic = m->fty->variadic;
 		memset (n, 0, sizeof *n);
 		n->kind = ND_IDENT;
-		n->pmf_init = m->slot ? xformat ("{ (void *) %d, 0 }", 1 + 4 * m->slot->index) :
+		n->pmf_init = m->slot ? xformat ("{ (void *) %d, 1 }", m->slot->index) :
 		              xformat ("{ (void *) %.*s, 0 }", m->cname->len, m->cname->loc);
 		n->tok = make_ident (at, xformat ("((struct __c4x_pmf) %s)", n->pmf_init));
 		n->ty = memptr_to (f, m->owner->rec);
@@ -3162,6 +3254,14 @@ static void expr (Node *n)
 			n->lvalue = 1;
 			if (y->reg)
 				n->regflag = &y->reg;
+			if (opt_cplusplus && n->ty->kind == T_ARRAY && (n->ty->base->kind == T_STRUCT || n->ty->base->kind == T_UNION) &&
+			    !n->ty->base->def->complete && sc != fn_scope) {
+				// X3: an array of a struct the unit has not completed
+				// (sql_repl.cc's my_long_options): C may know it only as
+				// char[] (complete_pending), so as a pointer, cast
+				tcast (n, pointer_to (n->ty->base));
+				return;
+			}
 			if (y->has_val) {
 				// a const integer with a constant initializer: a constant to
 				// c4lc, and in C++; not in C (gcc is not asked about it)
@@ -3612,6 +3712,27 @@ static int attr_aligned (Attr *a)
 // ---- C++: a class's definition ----
 
 static void declaration (Decl *d, int top);
+
+// X3: declarations C takes only once a struct is complete (an array of it);
+// those of a struct the unit never completes are char[] where they were
+// declared (sema's end), and their uses casts to the struct's pointer
+typedef struct Pending Pending;
+struct Pending { Pending *next; Decl *d; Ty *rec; Node *top; };
+static Pending *pending;
+
+static void complete_pending (Ty *rec)
+{
+	Pending **p = &pending;
+	while (*p) {
+		if ((*p)->rec == rec && cur_top) {
+			Node *n = mk (ND_DECL, (*p)->d->tok);
+			n->decl = (*p)->d;
+			append (&cur_top->post, n);
+			*p = (*p)->next;
+		} else
+			p = &(*p)->next;
+	}
+}
 static void function_body (Node *n, Class *c, Method *m);
 
 static void append (Node **list, Node *n)
@@ -3994,9 +4115,28 @@ static void vtable_slots (Class *c)
 	}
 }
 
+static int n_rettypes;
+
 static char *slot_type (Slot *s, const char *inner)
 {
-	char *t = ty_str (pointer_to (s->fty), inner);
+	Ty *f = s->fty;
+	char *t;
+	if (f->base && f->base->kind == T_PTR && !f->base->cname && f->base->base->kind == T_FUNC) {
+		// X3: a slot returning a function pointer (sql_analyse.h's
+		// tree_walk_action collect_enum ()): c4lc parses no pointer to a
+		// function returning one, so the return type is a typedef of its own
+		Ty *r = xalloc (sizeof *r), *g = xalloc (sizeof *g);
+		char *name = xformat ("__c4x_ret%d", n_rettypes++), *text = ty_str (f->base, name);
+		if (!text || !cur_top)
+			error_at (s->name, "a virtual function of a type that cannot be named in C");
+		append (&cur_top->pre, raw (s->name, xformat ("typedef %s;", text)));
+		*r = *f->base;
+		r->cname = name;
+		*g = *f;
+		g->base = r;
+		s->fty = f = g;
+	}
+	t = ty_str (pointer_to (f), inner);
 	if (!t)
 		error_at (s->name, "a virtual function of a type that cannot be named in C");
 	return t;
@@ -4019,7 +4159,12 @@ static char *vtbl_text (Class *c, const char *storage)
 {
 	Buf b = {0};
 	Slot *s;
-	buf_fmt (&b, "%sconst struct %.*s__vt %.*s__vtbl = {", storage, c->name->len, c->name->loc, c->name->len, c->name->loc);
+	if (!strcmp (storage, "weak"))
+		// X6: one in a program (c4lc takes the attribute before the name)
+		buf_fmt (&b, "const struct %.*s__vt __attribute__((weak)) %.*s__vtbl = {", c->name->len, c->name->loc,
+		         c->name->len, c->name->loc);
+	else
+		buf_fmt (&b, "%sconst struct %.*s__vt %.*s__vtbl = {", storage, c->name->len, c->name->loc, c->name->len, c->name->loc);
 	for (s = c->slots; s; s = s->next)
 		buf_fmt (&b, " (%s) %.*s,", slot_type (s, ""), s->m->pure ? 10 : s->m->cname->len,
 		         s->m->pure ? "__c4x_pure" : s->m->cname->loc);
@@ -4252,6 +4397,28 @@ static void method_proto (Class *c, Method *me, Node **out, int storage)
 	append (out, n);
 }
 
+// X3: a type defined in class C's body (with a member or alone): its tag
+// where the class is (OUTER), as Watcom-era code and friends outside take
+// it, and in the class's scope, so that the class finds its own first;
+// when the name is taken where the class is (Item::Type and Statement's),
+// C names it Class__name
+static Ty *nested_spec (Class *c, Spec *ms, Scope *outer)
+{
+	Token *orig = ms->tag;
+	Scope *in_class = sc;
+	Ty *nt;
+	if (ms->rty || !orig || !ms->has_body || ms->kind == SP_WORDS)
+		return spec_type (ms);
+	sc = outer;
+	if (find_tag (orig, 1) && c->name)
+		ms->tag = make_ident (orig, xformat ("%.*s__%.*s", c->name->len, c->name->loc, orig->len, orig->loc));
+	nt = spec_type (ms);
+	sc = c->scope;
+	add_tag (orig, nt->def ? nt->def : nt);
+	sc = in_class;
+	return nt;
+}
+
 static void cxx_record (Spec *sp, Ty *rec, int pack)
 {
 	Class *c = xalloc (sizeof *c);
@@ -4259,6 +4426,7 @@ static void cxx_record (Spec *sp, Ty *rec, int pack)
 	Decl kh = {0}, *kc = &kh, *m, *next;
 	Method *me;
 	Class *saved_owner;
+	Scope *saved_where, *outer;
 	int has_virtual = 0;
 	Node **local;
 	c->name = sp->tag;
@@ -4266,6 +4434,7 @@ static void cxx_record (Spec *sp, Ty *rec, int pack)
 	rec->cls = c;
 	c->scope = xalloc (sizeof (Scope));
 	c->scope->up = sc;
+	c->scope->is_class = 1;
 	if (sp->bases)
 		base_class (c, sp->bases);
 	for (m = sp->members; m; m = m->next)
@@ -4320,7 +4489,13 @@ static void cxx_record (Spec *sp, Ty *rec, int pack)
 			}
 	}
 	saved_owner = enum_owner;
+	saved_where = enum_where;
 	enum_owner = c;
+	enum_where = sc;
+	// X3: the members typed in the class's scope, so that its own nested
+	// types are found before another class's of the same name
+	outer = sc;
+	sc = c->scope;
 	for (m = sp->members; m; m = next) {
 		Spec *ms = m->spec;
 		next = m->next;
@@ -4359,9 +4534,10 @@ static void cxx_record (Spec *sp, Ty *rec, int pack)
 				// a nested type: where the class is; names in its member
 				// functions found in the class too (X2b: Geometry's
 				// ci_collection in Geometry::Class_info's constructor)
-				Ty *nt = spec_type (ms);
-				Class *nc = class_of (nt);
-				if (nc && nc != c && nc->scope->up == c->scope->up)
+				Ty *nt = nested_spec (c, ms, outer);
+				Class *nc;
+				nc = class_of (nt);
+				if (nc && nc != c && nc->scope->up == outer)
 					nc->scope->up = c->scope;
 				hoist (m);
 			}
@@ -4371,7 +4547,9 @@ static void cxx_record (Spec *sp, Ty *rec, int pack)
 			Decl *x = xalloc (sizeof *x);
 			*x = *m;
 			x->next = 0;
+			sc = outer;
 			declaration (x, 0);
+			sc = c->scope;
 			hoist (x);
 			continue;
 		}
@@ -4383,7 +4561,9 @@ static void cxx_record (Spec *sp, Ty *rec, int pack)
 		}
 		if (ms->storage & ST_STATIC) {
 			// a static data member: the global Class__name
-			Ty *t = decl_type (ms, m->type);
+			Ty *t;
+			nested_spec (c, ms, outer);
+			t = decl_type (ms, m->type);
 			Sym *y = add_sym (c->scope, m->name, S_SVAR, t);
 			Node *n = mk (ND_DECL, m->tok);
 			Decl *x = xalloc (sizeof *x);
@@ -4414,13 +4594,16 @@ static void cxx_record (Spec *sp, Ty *rec, int pack)
 		f = xalloc (sizeof *f);
 		f->name = m->name;
 		f->bit_width = m->width ? (int)const_value (m->width) : -1;
+		nested_spec (c, ms, outer);	// struct X { ... } x; (X3)
 		f->ty = m->rty = decl_type (ms, m->type);
 		if (has_memptr (f->ty))
 			lower_memptr_decl (m);	// X2
 		cur = cur->next = f;
 		kc = kc->next = m;
 	}
+	sc = outer;
 	enum_owner = saved_owner;
+	enum_where = saved_where;
 	if (!head.next && sp->kind == SP_STRUCT && sp->tag) {
 		// a class with no data is one byte in C++ (and an empty struct none
 		// in GNU C): Blood's CFX and CCheatMgr, g++'s size
@@ -4447,6 +4630,8 @@ static void cxx_record (Spec *sp, Ty *rec, int pack)
 	}
 	rec->fields = head.next;
 	layout (rec, has_attr (sp->tag_attrs, "packed") || has_attr (sp->tag_attrs, "__packed__") ? 1 : pack);
+	if (pending)
+		complete_pending (rec);
 	{
 		int al = attr_aligned (sp->tag_attrs);
 		if (attr_aligned (sp->attrs) > al)
@@ -4488,6 +4673,7 @@ static void cxx_record (Spec *sp, Ty *rec, int pack)
 	local = cur_top ? &cur_top->post : 0;
 	if (c->methods && !cur_top)
 		error_at (sp->tok, "a local class with member functions is not supported");
+	c->local = in_function;
 	if (c->methods && in_function) {
 		// X2b: a local class with member functions (sql_insert.cc's MY_HOOKS):
 		// its struct, prototypes and vtable before the function, at file
@@ -4512,8 +4698,11 @@ static void cxx_record (Spec *sp, Ty *rec, int pack)
 		local = &cur_top->pre;
 	}
 	// prototypes for all, then the bodies written in the class
+	// in the class's scope, as its members are (X3)
+	sc = c->scope;
 	for (me = c->methods; me; me = me->next)
-		method_proto (c, me, local, me->inline_body ? ST_STATIC : 0);
+		method_proto (c, me, local, me->inline_body ? once_storage (c) : 0);
+	sc = outer;
 	if (c->poly) {
 		// the vtable's type; the vtable here, static, when no function is
 		// its key, or else declared, and defined with the key function
@@ -4548,7 +4737,7 @@ static void cxx_record (Spec *sp, Ty *rec, int pack)
 		}
 		append (local, raw (sp->tok, c->key ? xformat ("extern const struct %.*s__vt %.*s__vtbl;", c->name->len,
 		                                                        c->name->loc, c->name->len, c->name->loc) :
-		                                               vtbl_text (c, "static ")));
+		                                               vtbl_text (c, once_storage (c) == ST_WEAK ? "weak" : "static ")));
 		if (c->sites) {
 			char *t = site_vtbls (c, c->key ? "" : "static ", !c->key, cur_top);
 			append (local, raw (sp->tok, t));
@@ -4559,9 +4748,11 @@ static void cxx_record (Spec *sp, Ty *rec, int pack)
 		if (!me->inline_body)
 			continue;
 		n = mk (ND_FUNCDEF, me->decl->tok);
-		n->decl = lowered (c, me, me->decl, ST_STATIC);
+		sc = c->scope;	// its types as the class's (X3)
+		n->decl = lowered (c, me, me->decl, once_storage (c));
 		n->body = me->decl->body;
 		function_body (n, c, me);
+		sc = outer;
 		if (me->deleted)
 			continue;	// not usable: its prototype only (X2b)
 		append (&cur_top->post, n);
@@ -4583,9 +4774,29 @@ static Ty *record (Spec *sp)
 		rec->tag = sp->tag;
 		if (kind == T_ENUM)
 			rec->complete = 1;
-		if (sp->tag)
+		if (sp->tag) {
+			// C++: struct X named first in a class's member, without its
+			// body, is declared where the class is, not in the class
+			// (X3: TABLE_LIST's struct st_nested_join *nested_join)
+			Scope *saved = sc;
+			if (opt_cplusplus && !sp->has_body)
+				while (sc->is_class && sc->up)
+					sc = sc->up;
 			add_tag (sp->tag, rec);
+			if (opt_cplusplus && !sp->has_body && kind != T_ENUM && cur_top && sc == file_scope && saved != sc)
+				append (&cur_top->pre, raw (sp->tok, xformat ("%s %.*s;", kind == T_UNION ? "union" : "struct",
+				                                              sp->tag->len, sp->tag->loc)));
+			sc = saved;
+		}
+		if (opt_cplusplus && sp->tag && !sp->has_body && kind != T_ENUM && cur_top && sc == file_scope)
+			// X3: struct X named first without its body (a friend's
+			// parameter, opt_range.h's st_table_ref): declared before, as
+			// C++ has it at file scope and C would scope it to the prototype
+			append (&cur_top->pre, raw (sp->tok, xformat ("%s %.*s;", kind == T_UNION ? "union" : "struct",
+			                                              sp->tag->len, sp->tag->loc)));
 	}
+	if (opt_cplusplus && sp->tag && rec->tag && !same_tok (sp->tag, rec->tag))
+		sp->tag = rec->tag;	// X3: a nested type C names Class__name
 	if (!sp->has_body)
 		return rec;
 	if (kind == T_ENUM) {
@@ -4602,7 +4813,8 @@ static Ty *record (Spec *sp)
 				// takes them, unless the name is taken there (Alter_drop's
 				// KEY against the typedef KEY, or another class's enumerator,
 				// as each Rows_log_event's TYPE_CODE): then C names it Class__name
-				Sym *z = find_in (sc, e->name);
+				Scope *ws = enum_where ? enum_where : sc;
+				Sym *z = find_in (ws, e->name);
 				y = add_sym (enum_owner->scope, e->name, S_ENUMC, rec);
 				y->val = v;
 				if (z) {
@@ -4610,7 +4822,7 @@ static Ty *record (Spec *sp)
 					                                         e->name->len, e->name->loc));
 					e->name = y->cname;
 				} else {
-					y = add_sym (sc, e->name, S_ENUMC, rec);
+					y = add_sym (ws, e->name, S_ENUMC, rec);
 					y->val = v;
 				}
 			} else
@@ -4708,12 +4920,33 @@ static Ty *spec_type (Spec *sp)
 		sp->kw = t->kind == T_UNION ? "union" : "struct";
 	}
 	else if (sp->is_typedef_name) {
-		Sym *y = find_sym (sp->words[0]);
+		Sym *y = 0;
+		if (opt_cplusplus && sp->nested_in) {
+			// X::Inner: X's own first (X3: Statement::Pos, not Item::Pos)
+			Sym *q = find_sym (sp->nested_in);
+			Class *k = q && q->kind == S_TYPEDEF ? class_of (q->ty) : 0;
+			if (k)
+				y = find_in (k->scope, sp->words[0]);
+			if (y && y->kind != S_TYPEDEF)
+				y = 0;
+		}
+		if (!y)
+			y = find_sym (sp->words[0]);
 		if (!y || y->kind != S_TYPEDEF)
 			error_at (sp->words[0], "not a type");
 		t = y->ty;
-		if (y->is_tagname)
+		if (y->expand)
+			sp->expand = 1;
+		if (y->is_tagname) {
 			sp->kw = t->kind == T_ENUM ? "enum" : t->kind == T_UNION ? "union" : "struct";
+			if (t->def && t->def->tag && !same_tok (t->def->tag, sp->words[0])) {
+				// X3: a nested type C names Class__name; its own words
+				Token **w = xalloc (sp->nwords * sizeof *w);
+				memcpy (w, sp->words, sp->nwords * sizeof *w);
+				w[0] = cname_tok (sp->words[0], t->def->tag);
+				sp->words = w;
+			}
+		}
 	} else
 		t = arith_type (sp);
 	t = qualified (t, sp->qual & (Q_CONST | Q_VOLATILE));
@@ -4793,7 +5026,8 @@ static void cxx_function (Decl *d, Ty *t)
 	// C++'s inline is a definition in each unit that has it; C99's (not
 	// extern) is no definition at all: static
 	if ((d->spec->storage & ST_INLINE) && !(d->spec->storage & ST_EXTERN) && !d->cname_done)
-		d->spec->storage = (d->spec->storage & ~ST_INLINE) | ST_STATIC;
+		d->spec->storage = (d->spec->storage & ~ST_INLINE) |
+		                   ((d->spec->storage & ST_STATIC) || in_function ? ST_STATIC : once_storage (0));
 	for (y = sc->syms; y; y = y->next)
 		if (same_tok (y->name, d->name) && y->kind == S_FUNC) {
 			if (same_params (y->ty, t, 0, 0)) {
@@ -5083,16 +5317,45 @@ static void declaration (Decl *d, int top)
 		}
 		if (d->spec->storage & ST_TYPEDEF) {
 			Ty *rec = t;
-			add_sym (sc, d->name, S_TYPEDEF, t);
+			Sym *ty = add_sym (sc, d->name, S_TYPEDEF, t);
+			if (opt_cplusplus && t->kind == T_ARRAY && t->len < 0) {
+				// X3: typedef struct st_mysql_plugin builtin_plugin[]
+				// (sql_builtin.cc), which c4lc refuses: left out, and the
+				// declarations naming it written with their types
+				ty->expand = 1;
+				d->omit = 1;
+			}
 			if ((rec->kind == T_STRUCT || rec->kind == T_UNION || rec->kind == T_ENUM) && !rec->def->tag &&
 			    !rec->def->name)
 				rec->def->name = xstrndup (d->name->loc, d->name->len);
 			d->rty = t;
 			continue;
 		}
+		if (opt_cplusplus && d->spec->expand)
+			d->rty = t;	// emit writes its type out (X3)
 		if (opt_cplusplus && t->kind == T_FUNC) {
 			cxx_function (d, t);
 			continue;
+		}
+		if (opt_cplusplus && top && !d->init && cur_top && t->kind == T_ARRAY &&
+		    (t->base->kind == T_STRUCT || t->base->kind == T_UNION) && !t->base->def->complete) {
+			// X3: extern struct my_option my_long_options[], of a struct not
+			// complete yet: C refuses it, so it is written once the struct
+			// is (or not at all, if the unit never completes it)
+			Pending *p = xalloc (sizeof *p);
+			Decl *x = xalloc (sizeof *x);
+			Spec *s2 = xalloc (sizeof *s2);
+			*x = *d;
+			*s2 = *d->spec;
+			x->spec = s2;
+			x->next = 0;
+			x->first_of_spec = 1;
+			p->d = x;
+			p->rec = t->base->def;
+			p->top = cur_top;
+			p->next = pending;
+			pending = p;
+			d->omit = 1;
 		}
 		if (opt_cplusplus && d->has_args && !class_of (t)) {
 			// int x(5)
@@ -5501,6 +5764,20 @@ static Node *ctor_inits (Class *c, MemInit *inits, Token *at)
 			} else {
 				expr (lhs);
 				expr (a);
+				if ((lhs->ty->qual & Q_CONST) && lhs->ty->kind != T_ARRAY) {
+					// a const member, initialized: C takes no assignment to
+					// it, so *(T *) &this->m = v (X3: my_locale_st's
+					// const bool is_ascii)
+					Ty *u = unqualified (lhs->ty);
+					Node *d = mk (ND_PREFIX, mi->name);
+					take_address (lhs);
+					tcast (lhs, pointer_to (u));
+					d->op = make_ident (mi->name, "*");
+					d->lhs = lhs;
+					d->ty = u;
+					d->lvalue = 1;
+					lhs = d;
+				}
 			}
 			asg = mk (ND_ASSIGN, mi->name);
 			asg->op = make_ident (mi->name, "=");
@@ -5650,7 +5927,13 @@ static void funcdef (Node *n)
 		// a member function defined outside its class
 		Class *c = class_named (d->qual);
 		Method *m;
-		Ty *dt = decl_type (d->spec, d->type);
+		Scope *saved = sc;
+		Ty *dt;
+		// its parameters' types are looked up in the class (X3: Statement's
+		// Type, not Item's)
+		sc = c->scope;
+		dt = decl_type (d->spec, d->type);
+		sc = saved;
 		for (m = c->methods; m; m = m->next)
 			if ((d->is_ctor ? m->is_ctor : d->is_dtor ? m->is_dtor :
 			     !m->is_ctor && !m->is_dtor && same_tok (m->name, d->name)) &&
@@ -5806,6 +6089,50 @@ static Token *param_type (Token *inst, Token *pname, Ty *ty, Node *outer, Token 
 // as the instance's typedefs or numbers; the template's name TNAME, where it
 // is not followed by <args>, as CNAME; and if STRIP, `TNAME <args>` (a
 // specialization's head, or X<T>:: before an outside member's name) as CNAME
+// X3: a class template's nested types and typedefs, which C has at file
+// scope: each instance's under its own name, Inst__name (sql_profile.h's
+// Queue<T>::queue_item, one struct per instance). While NEST_N, the copies
+// instance_tokens makes rename them
+static Token *nest_names[32];
+static int nest_n;
+static Token *nest_inst;
+
+static void nested_names (Template *tm, Token *inst)
+{
+	Token *t;
+	int depth = 0, started = 0;
+	nest_n = 0;
+	nest_inst = inst;
+	for (t = tm->start; t && t != tm->end && t->kind != TK_EOF; t = t->next) {
+		if (equal (t, "{")) {
+			depth++;
+			started = 1;
+			continue;
+		}
+		if (equal (t, "}")) {
+			depth--;
+			continue;
+		}
+		if (!started || depth != 1 || nest_n == 32)
+			continue;
+		if ((equal (t, "struct") || equal (t, "class") || equal (t, "union") || equal (t, "enum")) &&
+		    t->next->kind == TK_IDENT && (equal (t->next->next, "{") || equal (t->next->next, ":")))
+			nest_names[nest_n++] = t->next;
+		else if (equal (t, "typedef")) {
+			Token *u, *last = 0;
+			int paren = 0, d = 0;
+			for (u = t->next; u && u != tm->end && u->kind != TK_EOF && !(d == 0 && equal (u, ";")); u = u->next) {
+				if (equal (u, "{") || equal (u, "(") || equal (u, "<")) d++, paren |= equal (u, "(");
+				else if (equal (u, "}") || equal (u, ")") || equal (u, ">")) d--;
+				else if (d == 0 && u->kind == TK_IDENT)
+					last = u;
+			}
+			if (last && !paren)
+				nest_names[nest_n++] = last;
+		}
+	}
+}
+
 static Token *instance_tokens (Template *tm, Token *tname, Token *cname, Token **ptoks, long long *vals, int np,
                                int strip, Token *rename_at)
 {
@@ -5820,6 +6147,19 @@ static Token *instance_tokens (Template *tm, Token *tname, Token *cname, Token *
 			c->len = cname->len;
 			cur = cur->next = c;
 			continue;
+		}
+		if (t->kind == TK_IDENT && !member && nest_n) {
+			int k;
+			for (k = 0; k < nest_n; k++)
+				if (same_tok (t, nest_names[k]))
+					break;
+			if (k < nest_n) {
+				char *x = xformat ("%.*s__%.*s", nest_inst->len, nest_inst->loc, t->len, t->loc);
+				c->loc = x;
+				c->len = strlen (x);
+				cur = cur->next = c;
+				continue;
+			}
 		}
 		if (t->kind == TK_IDENT && !member) {
 			TParam *p;
@@ -6000,8 +6340,10 @@ static Ty *instantiate_class (Sym *y, TArg *targs, Token *at)
 	// the parameters' typedefs (a specialization has none of its own)
 	for (p = src == ti->tm ? ti->tm->params : 0, i = 0; p; p = p->next, i++)
 		ptoks[i] = types[i] && p->name ? param_type (in->cname, p->name, types[i], outer, at) : 0;
+	nested_names (src, in->cname);
 	n = parse_decl_from (instance_tokens (src, ti->tm->name, in->cname, ptoks, vals, src == ti->tm ? np : 0,
 	                                      src != ti->tm, 0), 0, 0);
+	nest_n = 0;
 	sema_instance (n, outer);
 	if (!rec->cls || !rec->complete)
 		error_at (at, "'%.*s<...>' did not become a class", at->len, at->loc);
@@ -6026,7 +6368,12 @@ static void instantiate_member (TmplInfo *ti, Template *m, Inst *in, Node *outer
 		          ti->tm->name->loc, np, in->nargs);
 	for (p = m->params, i = 0; p; p = p->next, i++)
 		ptoks[i] = in->args[i] && p->name ? param_type (in->cname, p->name, in->args[i], outer, m->tok) : 0;
+	nested_names (ti->tm, in->cname);
 	n = parse_decl_from (instance_tokens (m, ti->tm->name, in->cname, ptoks, in->vals, np, 1, 0), 0, 0);
+	nest_n = 0;
+	// X6: made in every unit that has the instance: weak with -flinkonce
+	if (opt_linkonce && n->decl && n->decl->spec && n->kind == ND_FUNCDEF)
+		n->decl->spec->storage |= ST_WEAK;
 	sema_instance (n, outer);
 }
 
@@ -6156,7 +6503,8 @@ static Sym *instantiate_function (Sym *y, TArg *targs, Node *args, Token *at)
 	n = parse_decl_from (instance_tokens (tm, 0, in->cname, ptoks, vals, np, 0, tm->name), 0, 0);
 	// in each unit that uses it
 	if (n->decl && n->decl->spec)
-		n->decl->spec->storage = (n->decl->spec->storage & ~(ST_INLINE | ST_EXTERN)) | ST_STATIC;
+		n->decl->spec->storage = (n->decl->spec->storage & ~(ST_INLINE | ST_EXTERN | ST_STATIC)) |
+		                         once_storage (0);
 	sema_instance (n, outer);
 	f = find_in (file_scope, in->cname);
 	if (!f || f->kind != S_FUNC)
@@ -6215,15 +6563,15 @@ static Method *instantiate_method (Sym *y, TArg *targs, Node *args, Token *at)
 	if (n->kind != ND_DECL || !n->decl || !n->decl->type || n->decl->type->kind != TY_FUNC)
 		error_at (at, "the member template '%.*s' is not a member function", tm->name->len, tm->name->loc);
 	me = new_method (c, n->decl, 0, 0, (n->decl->spec->storage & ST_STATIC) != 0);
-	sc = file_scope;
-	method_proto (c, me, &outer->pre, ST_STATIC);
+	sc = c->scope;
+	method_proto (c, me, &outer->pre, once_storage (c));
 	sc = saved_sc;
 	in->m = me;
 	// the definition, if this unit has it
 	if (ti->tm != ti->decl) {
 		n = parse_decl_from (instance_tokens (ti->tm, 0, in->cname, ptoks, vals, np, 0, ti->tm->name), 0, 0);
 		if (n->decl && n->decl->spec)
-			n->decl->spec->storage = (n->decl->spec->storage & ~(ST_INLINE | ST_EXTERN)) | ST_STATIC;
+			n->decl->spec->storage = (n->decl->spec->storage & ~(ST_INLINE | ST_EXTERN | ST_STATIC)) | once_storage (c);
 		sema_instance (n, outer);
 	}
 	return me;
@@ -6383,7 +6731,9 @@ void sema (Node *unit)
 	fini_stmts = 0;
 	rt_declared = 0;
 	pmf_declared = 0;
+	pending = 0;
 	n_thunks = 0;
+	n_rettypes = 0;
 	for (n = unit; n; n = n->next) {
 		cur_top = n;
 		// X1: in an unnamed namespace, functions and objects are the unit's
@@ -6404,6 +6754,13 @@ void sema (Node *unit)
 		last = n;
 	}
 	cur_top = 0;
+	{
+		// X3: arrays of structs this unit never completes, as char[]
+		Pending *p;
+		for (p = pending; p; p = p->next)
+			append (&p->top->pre, raw (p->d->name, xformat ("extern char %.*s[];", p->d->name->len, p->d->name->loc)));
+		pending = 0;
+	}
 	if (last && init_stmts)
 		append (&last->post, unit_function ("init", "constructor", init_stmts));
 	if (last && fini_stmts)

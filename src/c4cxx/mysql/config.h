@@ -65,7 +65,11 @@
 #define HAVE_ALARM 1
 
 /* Define to 1 if you have `alloca', as a function or macro. */
-#define HAVE_ALLOCA 1
+/* C4IX (c4cxx X3): c4lc makes an alloca only where its size can be worked
+   out ahead of the statement (not, say, under ?: with a size read through
+   a pointer, as sql_insert.cc's my_safe_alloca), so MySQL's own fallback is
+   used: my_alloca is my_malloc, my_afree my_free */
+/* #undef HAVE_ALLOCA */
 
 /* Define to 1 if you have <alloca.h> and it should be used (not on Ultrix).
    */
@@ -108,7 +112,10 @@
 /* #undef HAVE_BMOVE */
 
 /* bool is not defined by all C++ compilators */
-/* #undef HAVE_BOOL */
+/* HAVE_BOOL is configure's test of the C++ compiler, which C4IX's run (a C
+   compiler only) did not have: C++ has bool, so my_global.h must not
+   typedef it (c4cxx X3) */
+#define HAVE_BOOL 1
 
 /* Define to 1 if isinf() uses 80-bit register for intermediate values */
 /* #undef HAVE_BROKEN_ISINF */

@@ -365,7 +365,8 @@ static void sig_restore() {
 }
 // a program that returns from main never calls uexit: its image's
 // destructors run, here and under C4DOS
-void __attribute__((destructor)) __bare_sig_fini() { sig_restore(); }
+// libc goes last (priority 100: docs/c4lc-design.md 13.3)
+void __attribute__((destructor (100))) __bare_sig_fini() { sig_restore(); }
 
 int signal(int sig, int h) {
     int old;

@@ -270,5 +270,5 @@ void launch(int kind) {
     else if (kind == K_ABOUT) about_open();
     else if (kind == K_VMS) machines_open();
     else if (kind == K_NETS) netmgr_open();
-    else if (kind == K_INST) installer_open(0);
+    else if (kind == K_INST) desk_admin_install(0);
 }

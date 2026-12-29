@@ -202,6 +202,7 @@ int   wk_now();                       // milliseconds of machine time
 // dialogs: the answer reaches the owner's class, or the shell's for 0
 void  wk_msgbox(int owner, int dialog, char *title, char *text, int buttons);
 void  wk_inputbox(int owner, int dialog, char *title, char *prompt, char *buf, int max);
+void  wk_passbox(int owner, int dialog, char *title, char *prompt, char *buf, int max);   // its text as stars, wiped after
 void  wk_filebox(int owner, int dialog, int save, char *pattern, char *buf, int max);
                                       // buf: the start folder or name in, the path chosen out;
                                       // pattern: "*", "*.c;*.h", or types and their patterns,

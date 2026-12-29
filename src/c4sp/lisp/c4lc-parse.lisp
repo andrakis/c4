@@ -1992,8 +1992,10 @@
 
 ;; ---- declarations ----
 
-;; __attribute__((constructor|destructor)) between stars and the name;
-;; returns the attr bit
+;; __attribute__((constructor|destructor|weak)) between stars and the
+;; name; returns the attr bit. weak is c4rlink's ATTR_WEAK (256): a
+;; definition another that is not weak replaces, or the first of weak ones
+;; alone (plan-c4cxx X6, c4cxx's link-once code)
 (define p:attribute (lambda ()
 	(begin
 		(p:advance)
@@ -2002,8 +2004,20 @@
 		(define a
 			(if (= (p:kind) 'Constructor) 1
 			(if (= (p:kind) 'Destructor) 2
-			(p:die "unknown attribute"))))
+			(if (= (p:kind) 'Weak) 256
+			(p:die "unknown attribute")))))
 		(p:advance)
+		;; constructor (N), destructor (N): its priority, lowest first for
+		;; constructors and last for destructors (gcc's; the object's prio
+		;; chunk, which c4rlink orders the lists by: c4lc-design 13.3)
+		(if (if (< a 3) (= (p:kind) 'Lparen) false)
+			(begin
+				(p:advance)
+				(if (= (p:kind) 'Num) nil (p:die "a constructor's or destructor's priority is a number"))
+				(set! p:attrprio (p:value))
+				(p:advance)
+				(p:expect 'Rparen ") after a priority"))
+			nil)
 		(p:expect 'Rparen ") closing attribute")
 		(p:expect 'Rparen ")) closing attribute")
 		a)))
@@ -3113,8 +3127,11 @@
 			;; any, follow.
 			(begin
 				(if (= 8 (bit:and attr 8)) (set! p:staticfns (p:cons n p:staticfns)) nil)
-				(if (= 0 (bit:and attr1 3)) nil
-					(set! p:ctorfns (p:cons (list n (bit:and attr1 3)) p:ctorfns)))
+				(if (= 0 (bit:and attr1 259)) nil
+					(set! p:ctorfns (p:cons (list n (bit:and attr1 259)) p:ctorfns)))
+				(if (if p:attrprio (> (bit:and attr1 3) 0) false)
+					(set! p:ctorprios (p:cons (list n p:attrprio) p:ctorprios)) nil)
+				(set! p:attrprio nil)
 				(set! p:fnrets (p:cons (list n ty) p:fnrets))
 				(define pq (p:pquals ps (list)))
 				(define pn (list 'proto ty n (p:ptypes ps (list)) va (+ a2 16)))
@@ -3146,6 +3163,9 @@
 				(define ls1 (if (empty? p:hiddens) ls (+ ls (p:reverse p:hiddens))))
 				;; a VLA's mark, 0 before any declaration runs: first
 				(define ls2 (if (empty? p:vlamarks) ls1 (p:cons (head ls1) (+ (p:reverse p:vlamarks) (tail ls1)))))
+				(if (if p:attrprio (> (bit:and a2 3) 0) false)
+					(set! p:ctorprios (p:cons (list n p:attrprio) p:ctorprios)) nil)
+				(set! p:attrprio nil)
 				(define a2d (p:deflinkage n a2))
 				(define a3 (if (if (empty? p:hiddens) (empty? p:vlamarks) false) a2d (bit:or a2d 128)))
 				(set! p:hiddens (list))
@@ -3161,11 +3181,13 @@
 (define p:deflinkage (lambda (n a)
 	(begin
 		(define a1 (if (= 16 (bit:and a 16)) (- a 16) a))
-		;; a prototype's constructor or destructor is its definition's
+		;; a prototype's constructor, destructor or weak is its definition's
 		(define c (p:assoc n p:ctorfns))
 		(define a0 (if c (bit:or a1 (p:second c)) a1))
 		(if (p:member? n p:staticfns) (bit:or a0 8) a0))))
-(define p:ctorfns nil)   ;; ((NAME BITS) ...): constructor 1, destructor 2
+(define p:ctorfns nil)   ;; ((NAME BITS) ...): constructor 1, destructor 2, weak 256
+(define p:attrprio nil)  ;; the last constructor (N)'s N, for the function it is on
+(define p:ctorprios nil) ;; ((NAME N) ...): a constructor's or destructor's priority
 ;; attributes after a function's parameter list (p:untag leaves only
 ;; constructor and destructor)
 (define p:tailattrs (lambda (a)
@@ -3484,11 +3506,12 @@
 			(if (p:implicitint? t (tail toks))
 				(next p:untag (tail toks) (p:cons (+ (list 'Int 0) (tail (tail t))) acc))
 			(next p:untag (tail toks) acc))
-		;; constructor and destructor are keywords in an attribute alone: a
-		;; parameter's name, as glib's gthread.h has one, is a name
-		(if (if (= (head t) 'Constructor) true (= (head t) 'Destructor))
+		;; constructor, destructor and weak are keywords in an attribute
+		;; alone: a parameter's name, as glib's gthread.h has one, is a name
+		(if (if (= (head t) 'Constructor) true (if (= (head t) 'Destructor) true (= (head t) 'Weak)))
 			(next p:untag (tail toks) (p:cons (if (p:inattr? acc) t
-				(+ (list 'Id (if (= (head t) 'Constructor) "constructor" "destructor")) (tail (tail t)))) acc))
+				(+ (list 'Id (if (= (head t) 'Constructor) "constructor" (if (= (head t) 'Destructor) "destructor" "weak")))
+					(tail (tail t)))) acc))
 		(if (= (head t) 'Attribute)
 			(begin
 				(define g (p:attrgroup (tail toks) 0 false))
@@ -3515,7 +3538,7 @@
 	(begin
 		(define k (head (head toks)))
 		(define d2 (if (= k 'Lparen) (+ d 1) (if (= k 'Rparen) (- d 1) d)))
-		(define keep2 (if keep true (if (= k 'Constructor) true (= k 'Destructor))))
+		(define keep2 (if keep true (if (= k 'Constructor) true (if (= k 'Destructor) true (= k 'Weak)))))
 		(if (if (= d2 0) (= k 'Rparen) false) (list (tail toks) keep2)
 		(next p:attrgroup (tail toks) d2 keep2))))))
 
@@ -3724,24 +3747,63 @@ static int *__c4ll_neg(int *d, int *a) {
 		(if (= k 'WStr) (p:die "a wide string in a global's initializer: only by itself")
 		(p:foldscan p:toks 0))))))))))))
 ;; up to the element's end: a string, a float, an &, a type name or a name
-;; that is no constant (a sizeof's operand aside, as in p:dynscan)
-(define p:foldscan (lambda (ts d)
+;; that is no constant (a sizeof's operand aside, as in p:dynscan). At 32
+;; bits two of those are no reason (14.43): a cast to an integer type, and
+;; a binary & (one after an operand: PO). The element is then still an
+;; integer constant expression, which p:initconst folds with all of a long
+;; long's 64 bits, where p:cfold works in the word: PostgreSQL's
+;; ACL_GRANT_OPTION_FOR(ACL_CREATE), ((AclMode) x & 0xFFFFFFFF) << 32, in
+;; role_priv_map[] was x. At 64 bits a long long is the word, p:cfold is
+;; right, and nothing changes.
+(define p:foldscan (lambda (ts d) (p:foldscan/p ts d false)))
+(define p:foldscan/p (lambda (ts d po)
 	(begin
 		(define t (head ts))
 		(define k (head t))
 		(if (= k 'Eof) false
 		(if (if (= d 0) (p:ilend? k) false) false
 		(if (= k 'Sizeof)
-			(next p:foldscan
+			(next p:foldscan/p
 				(if (= (head (head (tail ts))) 'Lparen) (p:skipgroup (tail ts) 0)
 				(p:skipunary (tail ts)))
-				d)
+				d true)
+		(if (if (= p:WORD 4) (if (= k 'Lparen) (p:intcast-end (tail ts) false) false) false)
+			(next p:foldscan/p (p:intcast-end (tail ts) false) d false)
+		(if (if (= p:WORD 4) (if po (= k 'And) false) false)
+			(next p:foldscan/p (tail ts) d false)
 		(if (if (p:strtok? k) true (if (p:fptok? k) true (= k 'And))) true
 		(if (p:declstart-tok? t) true
 		(if (if (= k 'Id) (= (p:constname? (p:second t)) false) false) true
-		(next p:foldscan (tail ts)
+		(next p:foldscan/p (tail ts)
 			(if (if (= k 'Lparen) true (= k 'Brak)) (+ d 1)
-			(if (if (= k 'Rparen) true (= k 'Rbrak)) (- d 1) d))))))))))))
+			(if (if (= k 'Rparen) true (= k 'Rbrak)) (- d 1) d))
+			(p:operandtok? k)))))))))))))
+;; a token after which an & is the binary one
+(define p:operandtok? (lambda (k)
+	(if (p:numtok? k) true
+	(if (p:lltok? k) true
+	(if (= k 'Rparen) true
+	(if (= k 'Rbrak) true (= k 'Id)))))))
+;; at the tokens after a '(': the tokens after its ')' when what is between
+;; is an integer type alone -- int, unsigned, long, short, char, signed and
+;; their qualifiers, or a typedef of an integer type -- else false. SEEN: a
+;; type word was there.
+(define p:intcast-end (lambda (ts seen)
+	(begin
+		(define t (head ts))
+		(define k (head t))
+		(if (= k 'Rparen) (if seen (tail ts) false)
+		(if (if (= k 'Int) true (if (= k 'Unsigned) true (if (= k 'Long) true (if (= k 'Short) true
+		    (if (= k 'Char) true (= k 'Signed))))))
+			(next p:intcast-end (tail ts) true)
+		(if (if (= k 'Const) true (= k 'Volatile)) (next p:intcast-end (tail ts) seen)
+		(if (if (= k 'Id) (if seen false (p:inttypedef? (p:second t))) false)
+			(next p:intcast-end (tail ts) true)
+		false)))))))
+(define p:inttypedef? (lambda (n)
+	(begin
+		(define a (p:assoc n p:typedefs))
+		(if a (p:intty? (p:second a)) false))))
 (define p:foldinit (lambda ()
 	(begin
 		(define v (p:cfold (p:expr 1)))
@@ -4101,11 +4163,14 @@ static int *__c4ll_neg(int *d, int *a) {
 		(begin
 			(define pp lex:pp)
 			(define cn lex:cnums)
+			(define ch lex:chex)
 			(set! lex:pp false)
 			(set! lex:cnums false)
+			(set! lex:chex false)
 			(define hs (lex:string-at p:fpsrc (p:helperbase "<c4lc softfp>")))
 			(set! lex:pp pp)
 			(set! lex:cnums cn)
+			(set! lex:chex ch)
 			(+ (p:droplast tokens (list)) hs))
 	tokens)))
 
@@ -4820,11 +4885,14 @@ static int __c4fp_hw() {
 		(begin
 			(define pp lex:pp)
 			(define cn lex:cnums)
+			(define ch lex:chex)
 			(set! lex:pp false)
 			(set! lex:cnums false)
+			(set! lex:chex false)
 			(define hs (lex:string-at p:llsrc (p:helperbase "<c4lc long long>")))
 			(set! lex:pp pp)
 			(set! lex:cnums cn)
+			(set! lex:chex ch)
 			(+ (p:droplast tokens (list)) hs))
 	tokens)))
 ;; ---- the helpers a unit's code needs (2026-12-23) ----
@@ -4895,6 +4963,8 @@ static int __c4fp_hw() {
 		(set! p:enumtags (list))
 		(set! p:staticfns (list))
 		(set! p:ctorfns (list))
+		(set! p:ctorprios (list))
+		(set! p:attrprio nil)
 		(set! p:sconsts (list))
 		(set! p:locals (list))
 		(set! p:structs (list))

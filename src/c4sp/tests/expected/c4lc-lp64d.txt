@@ -1,0 +1,17 @@
+progress_index: 1 7 9 10 14 15
+ 3 1 0 0 0 0
+progress neighbours: 10 20 2
+e: 40 50 0
+u: 4000000000 5
+t: -1 2147483647
+s: 100 -200 300 ch: xyz
+small neighbours: 1 2 3 4 5 6
+big: 1 2 3 4 5 6 7 8 9 10 11 12
+fill: 3735928559 1 0 0 0 0 0 0 0 2 0 0 0 0 0 0 0 0 0 0
+large neighbours: 7 8 9
+floats: 1500 -2250 1000125 0
+floats neighbours: 11 12
+wide: 97 98 99 0
+wide8: 120 121 0 0
+wide neighbours: 13 14 15
+again: 109 108 107

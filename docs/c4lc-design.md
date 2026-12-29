@@ -3329,3 +3329,32 @@ and 30 at 32, none failing:
 Tests: `c4lc_pdiff.c`, gcc -m32's and -m64's goldens, in test-c4lc plain,
 `-O` and `-minline`, and in `C4FC_GEN_SWEEP`.
 
+
+### 14.45 `-mlp64`: a local int array's initializer, 4 bytes an element (plan-lp64 L7, 2026-12-29)
+
+A block-scope array given a brace list (or `L"..."`) is filled by stores
+after ENT (`g:eminit/0`): bytes for a char array, two bytes for a short
+one (`g:linit/half`), and otherwise a word a step (`g:linit/word`, LEA's
+word offsets). Under `-mlp64` an int, unsigned, int32_t, float or wchar_t
+element is 4 bytes, and its array's frame room 4 bytes an element, but its
+stores were still a word a step: element i landed at 8i, the odd elements
+were left 0, and the second half of the list was written past the array
+into the locals beside it. PostgreSQL's `index_build` has
+`const int progress_index[] = { ... }` in a block beside its `int
+save_nestlevel`, which then held 15 (`PROGRESS_SCAN_BLOCKS_TOTAL`), and
+`AtEOXact_GUC` failed its assertion (or, without asserts, the buffer pins
+went wrong later: initdb's `VACUUM FREEZE`).
+
+**c4lc** (`c4lc-gen.lisp`): such an array's mode is 4 (`g:w4?`), and
+`g:linit/w4` stores each element with SW at 4 bytes a step, as a global's
+array is laid out (`g:delems`' 4). Long lists already went by a template
+of the array's bytes (`g:ltemplate`, `g:iput`), which was right. At ILP64
+and at 32 bits nothing changes (`g:w4?` is false there).
+
+**c4fc** is ILP64 only (plan-lp64 Q8).
+
+`src/tests/c4lc_lp64d.c` (test-c4lc, one golden for gcc -m64 and -m32,
+the Lisp and lc64 with and without `-mlp64`, lc32): index_build's shape,
+int, unsigned, int32_t, short and char lists with their zero fill and
+their neighbours, a long list and a long zero fill (the template), floats,
+wide strings, and a function entered again.

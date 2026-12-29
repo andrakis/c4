@@ -5053,13 +5053,29 @@
 		(g:linit/byte val (* 2 idx) (bit:and v 255))
 		(g:linit/byte val (+ (* 2 idx) 1) (bit:and (bit:shr v 8) 255)))))
 
-;; mode: true = bytes, 2 = 16-bit halves, false = words
+;; -mlp64's 4-byte element (g:w4?: int, unsigned, int32_t, float, and so
+;; wchar_t): an SW at 4 bytes a step, as a global's array has them
+;; (g:delems' 4). A word store a step would put the elements 8 bytes apart
+;; and write past the array into its neighbours.
+(define g:linit/w4 (lambda (val idx v)
+	(begin
+		(g:emit (list 'LEA (- g:loc val)))
+		(g:emit '(PSH))
+		(g:emit (list 'IMM (* 4 idx)))
+		(g:emit '(ADD))
+		(g:emit '(PSH))
+		(if (= 'list (typeof v)) (g:emit v) (g:emit (list 'IMM v)))
+		(g:emit '(SW)))))
+
+;; mode: true = bytes, 2 = 16-bit halves, 4 = -mlp64's 4-byte elements,
+;; false = words
 (define g:linit/elems (lambda (val vs s idx bytewise)
 	(if (>= idx s) nil
 	(begin
 		(define v (if (empty? vs) 0 (head vs)))
 		(if (= bytewise 2) (g:linit/half val idx v)
-		(if bytewise (g:linit/byte val idx v) (g:linit/word val idx v)))
+		(if (= bytewise 4) (g:linit/w4 val idx v)
+		(if bytewise (g:linit/byte val idx v) (g:linit/word val idx v))))
 		(next g:linit/elems val (if (empty? vs) vs (tail vs)) s (+ idx 1) bytewise)))))
 
 ;; an array of S numbers from VS: stored one by one, every element, or
@@ -5118,7 +5134,8 @@
 			(if (= size nil) false
 			(if (g:bytety? (- (g:second d) g:PTR)) true
 			(if (g:halfty? (- (g:second d) g:PTR)) 2
-			false))))		(if (= init nil) nil
+			(if (g:w4? (- (g:second d) g:PTR)) 4
+			false)))))		(if (= init nil) nil
 		(if (= (head init) 'fpinit)
 			(begin
 				(g:emit (list 'LEA (- g:loc val)))
@@ -5173,7 +5190,7 @@
 			(begin
 				(if (< size (length (g:second init)))
 					(g:die (+ "string does not fit the array " (g:third d))) nil)
-				(g:linitarr d val (g:strbytes (g:second init) 0 (list)) size false))
+				(g:linitarr d val (g:strbytes (g:second init) 0 (list)) size bytewise))
 		(if (if (= (head init) 'agg) true (= (head init) 'braces)) (g:localaggr d val)		(g:die (+ "unsupported array initializer for " (g:third d)))))))))))))
 
 (define g:localinits (lambda (ls)

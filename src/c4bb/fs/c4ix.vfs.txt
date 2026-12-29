@@ -215,6 +215,11 @@ DEV_ARCHIVES = c4ix-root.tgz c4ix-dev.tar
 			window.h: c4ix-window.h
 			wkapp.h: c4ix-wkapp.h
 			c4ix_user.h
+			# the ports' (ports/NAME/c4ix.vfs.txt's #@in /usr/include/libc):
+			# SQLite's, for c99, read from the disk when a build opens them,
+			# not unpacked into RAM with the archive's libc/ at every boot
+			libc/:
+				#@ports-in /usr/include/libc
 		# the boot logo splash shows while the archive unpacks, so it
 		# cannot be in the archive (src/c4ix/art): 4:3, and 16:9 for a wide
 		# screen; the C4PC hypervisor's control C4IX's own (hv)

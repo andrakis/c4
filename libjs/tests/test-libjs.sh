@@ -96,15 +96,18 @@ flush () {
 
 # The images the Code Explorer lists carry source maps (Makefile, IMG_G):
 # C4IX's kernel and every c4ix-*.c4r, and the games. An image with a map
-# is longer than its body, which ends at S (c4r-body.py).
+# is longer than its body, which ends at S (c4r-body.py). The images a
+# port built with gcc, which writes no maps yet (plan-gccpkg), are the
+# Makefile's GCC_IMAGES: passed over, and named.
 part_maps () {
 if [ "$(sed -n 's/^IMG_G := //p' Makefile)" = "-g" ]; then
-    nomap=""
+    nomap=""; bygcc=""
     for f in $IMAGES/c4ix32.c4r $IMAGES/disk/c4ix-*.c4r $IMAGES/games/*.c4r; do
         [ -f "$f" ] || continue
+        case " ${GCC_IMAGES:-} " in *" ${f#$IMAGES/} "*) bygcc="$bygcc ${f#$IMAGES/}"; continue ;; esac
         [ "$(python3 -I libjs/tests/c4r-body.py $f | cut -d' ' -f2)" -lt "$(stat -c %s $f)" ] || nomap="$nomap ${f#$IMAGES/}"
     done
-    if [ -z "$nomap" ]; then ok "the explorer's images carry source maps"
+    if [ -z "$nomap" ]; then ok "the explorer's images carry source maps${bygcc:+ (built by gcc, none yet:$bygcc)}"
     else bad "the explorer's images carry source maps (none in:$nomap)"; fi
 fi
 }

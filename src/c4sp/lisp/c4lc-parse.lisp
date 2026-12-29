@@ -2701,11 +2701,21 @@
 ;;
 ;; `(void)` is no parameters at all. A parameter may have no name, as in
 ;; a prototype's `int f(int, char *)`; it gets one no source can spell.
-(define p:params (lambda (acc)
+;; A name alone is K&R's (int f(a, b) char *a; ..., p:krdecls), an int
+;; until a declaration says otherwise; but beside a parameter that has a
+;; type it is C's error, as gcc has it (14.50): `long double f(long double
+;; x, y)` is no list of names, and y is no int. TYPED and BARE: the first
+;; parameter of each kind so far.
+(define p:params (lambda (acc) (p:params/2 acc false false)))
+(define p:noty! (lambda (typed bare)
+	(if (if typed bare false)
+		(p:die (+ "the parameter " (+ bare (+ " has no type, in a list whose " (+ typed " has one")))))
+	nil)))
+(define p:params/2 (lambda (acc typed bare)
 	(begin
 		(define k (p:kind))
 		(if (= k 'Rparen)
-			(begin (p:advance) (list (p:reverse acc) false))
+			(begin (p:noty! typed bare) (p:advance) (list (p:reverse acc) false))
 		(if (if (= k 'Void) (if (empty? acc) (= (head (head (tail p:toks))) 'Rparen) false) false)
 			(begin (p:advance) (p:advance) (list (p:reverse acc) false))
 		(if (= k 'Dot)
@@ -2714,9 +2724,13 @@
 				(p:expect 'Dot "expected more dots")
 				(p:expect 'Dot "expected more dots")
 				(p:expect 'Rparen ") after ...")
+				(p:noty! (if typed typed "...") bare)
 				(list (p:reverse acc) true))
 		(begin
 			(if (= k 'Static) (p:die "parameters cannot be marked static") nil)
+			;; a name with no type before it (no type word, qualifier or
+			;; typedef's name): K&R's, or the error above
+			(define nt (if (= k 'Id) (if (p:declstart-tok? (head p:toks)) false (p:value)) false))
 			(define bt (p:basetype p:INT))
 			(define ty0 (p:stars bt p:bq))
 			(define fp (if (p:fnptr?) (p:fnptrdecl) (if (p:fnparam?) (p:fnparamdecl) false)))
@@ -2733,7 +2747,9 @@
 			(if (if (= (p:kind) 'Comma) true (= (p:kind) 'Rparen)) nil
 				(p:die "bad parameter declaration"))
 			(if (= (p:kind) 'Comma) (p:advance) nil)
-			(next p:params (p:cons (p:qnode (list ty n) q) acc)))))))))
+			(next p:params/2 (p:cons (p:qnode (list ty n) q) acc)
+				(if typed typed (if nt false n))
+				(if bare bare nt)))))))))
 
 ;; ---- static locals (M7b) ----
 ;;

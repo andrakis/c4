@@ -3152,3 +3152,21 @@ plain, -O and -minline: division, shifts, wrapping, comparisons with
 ints, negation, widening to 64 bits, octal, a table's initializer,
 literals past 32 and past 63 bits, and small ones and suffixes as
 before.
+
+### 14.50 A parameter with no type beside one with a type (2026-12-30)
+
+`long double f(long double x, y)` is no prototype C has: once one parameter
+has a type, each must (C11 6.7.6.3; gcc refuses it). c4lc took y for an
+int, as it takes a K&R list's names (`int f(a, b) char *a; ...`, M13),
+and said nothing, which hid a bug in libc's two-argument long double
+wrappers until gcc compiled them (fixed on c4pc-mathl).
+
+**c4lc** (`c4lc-parse.lisp`, `p:params/2`, `p:noty!`): a list with a
+parameter that has a type and one that is a name alone stops: "the
+parameter y has no type, in a list whose x has one". A list of names alone
+is K&R's still, an int each until `p:krdecls` says otherwise; `...` after
+names counts as a type.
+
+test-c4lc-vla: the error, with the names, for `long double f(long double
+x, y)` and for a name before a typed one, and K&R's `int f(a, b) char *a;`
+as before.

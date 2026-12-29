@@ -621,7 +621,7 @@
 ;; out as a cast. char keeps c4's own behaviour.
 (define t:convty? (lambda (ty)
 	(if (if (= ty 1) (t:lp?) false) true (t:convty?/0 ty))))
-;; -mlp64's int is C's 32-bit int (c4lc-design 14.42): a wider argument is
+;; -mlp64's int is C's 32-bit int (c4lc-design 14.46): a wider argument is
 ;; cut, as an int32's is
 (define t:lp? (lambda () (if tree:lp64 (= (sys:wordsize) 8) false)))
 (define t:convty?/0 (lambda (ty)

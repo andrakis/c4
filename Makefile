@@ -5929,7 +5929,7 @@ PHONY += test-c4lc-stdc
 # own -O and -minline (and the bytes c4lc writes: C4FC_GEN_SWEEP), and a
 # VLA refused by name. The compiled c4lc's bytes: C4SC_BACK_DIFF.
 test-c4lc-vla: c4sp $(LC32_BIN) $(LC64_BIN) c4m c4m32 c4th
-	@for t in vla wstr llbool condcomma szcall declfn nestcase logval; do for f in "" "-O" "-minline"; do \
+	@for t in vla wstr llbool condcomma szcall declfn nestcase logval llinit hexlit; do for f in "" "-O" "-minline"; do \
 	  ./c4sp src/c4sp/lisp/c4lc.lisp $$f $(TESTS)/c4lc_$$t.c .vla_i.c4r > /dev/null && \
 	  ./c4m load-c4r.c -- .vla_i.c4r < /dev/null | cmp - src/c4sp/tests/expected/c4lc-$$t.txt && \
 	  $(call lc64,) $$f $(TESTS)/c4lc_$$t.c .vla64.c4r > /dev/null && \
@@ -6218,7 +6218,7 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	   ./c4m32 load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-$$t-32.txt || exit 1; \
 	   echo "  $$t ok, gcc's answers at 32 and 64 bits: c4lc $$fl"; \
 	 done; done
-	# -mlp64's storage (c4lc-design 14.41, plan-lp64 L2a): gcc -m64's sizes,
+	# -mlp64's storage (c4lc-design 14.45, plan-lp64 L2a): gcc -m64's sizes,
 	# layouts and bytes at 64 bits, by the Lisp and by lc64; gcc -m32's at 32
 	# bits, where the flag changes nothing
 	@for fl in "" "-O" "-minline"; do \
@@ -6230,7 +6230,7 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	   ./c4m32 load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-lp64-32.txt || exit 1; \
 	   echo "  lp64 ok, gcc -m64's storage at 64 bits and gcc -m32's at 32: c4lc $$fl"; \
 	 done
-	# -mlp64's semantics (c4lc-design 14.42, plan-lp64 L2b): int is C's 32-bit
+	# -mlp64's semantics (c4lc-design 14.46, plan-lp64 L2b): int is C's 32-bit
 	# int (its wrap, promotions, int against long and unsigned, calls through
 	# function-pointer tables, a variadic's int and long arguments), C's types
 	# for literals, ?: and sizeof. gcc -m64 -fwrapv's answers at 64 bits, by

@@ -97,7 +97,7 @@
 // this repo already skips symbols it has no use for; so a dynamic
 // image keeps its symbol table, and -s is refused for one.
 //
-// The data model (plan-lp64 L3, docs/c4lc-design.md 14.41): an object
+// The data model (plan-lp64 L3, docs/c4lc-design.md 14.45): an object
 // c4lc -mlp64 wrote at 64 bits is format version 4, LP64 (int 4 bytes,
 // long and pointers a word); any other is ILP64, or ILP32 at 32 bits. One
 // program is one model, so a link of objects, members (--start-lib) or -l

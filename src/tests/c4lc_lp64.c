@@ -1,4 +1,4 @@
-// c4lc_lp64.c -- c4lc -mlp64's storage (plan-lp64 L2a, c4lc-design 14.41):
+// c4lc_lp64.c -- c4lc -mlp64's storage (plan-lp64 L2a, c4lc-design 14.45):
 // on a 64-bit target int, unsigned, int32_t and float take 4 bytes in
 // memory, long and pointers 8, and every function pointer is a pointer.
 // Sizes, offsets, the bytes of a struct, strides, loads that extend and

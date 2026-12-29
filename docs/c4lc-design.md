@@ -2990,7 +2990,99 @@ typedef, array and struct-member pointers, SQLite's generic table cast
 back at the call, fcntl's shape (two named, a pointer written through),
 a string, no extra argument at all, and direct calls as before.
 
-### 14.41 `-mlp64`: four-byte ints at 64 bits, storage (plan-lp64 L2a, 2026-12-28)
+### 14.42 && and || are 1 or 0 (2026-12-29)
+
+c4's `a && b` is `a; BZ L; b; L:` and its `a || b` `a; BNZ L; b; L:`,
+which leave in A the operand that decided: `s && 5` was 5, `!s || 7` 7,
+and `p || n > 0`, with p a pointer, p. C has 1 or 0 (6.5.13, 6.5.14). A
+test needs no more than c4's, and most of these are tests; a value is
+another thing. SQLite's index range scan (where.c) looks its seek opcode
+up as `aStartOp[(start_constraints<<2) + (startEq<<1) + bRev]`, with
+`start_constraints = pRangeStart || nEq>0` and `startEq = !pRangeStart
+|| pRangeStart->eOperator & (WO_LE|WO_GE)`: the pointer, shifted, read
+far past the table, and a `select ... where y > 1` on an index killed
+sqlite3 at both word sizes (study-mariadb.md, F16).
+
+**c4lc** (`c4lc-gen.lisp`): where an && or || has its value used, an
+operand that may be other than 1 or 0 (anything but a comparison, a `!`,
+or a float, whose truth is a comparison) is made 1 or 0 (`g:normbool!`:
+PSH, IMM 0, NE): for &&, the right one (a left one that decides is 0
+already); for ||, both, the left before its BNZ. A test's expression
+(`g:texpr`: an if's, a loop's, ?:'s and !'s, `g:truthof`) and a
+statement's whose value goes nowhere (`g:effect/0`) have c4's code
+still. `c4lc-tree.lisp`: `1 && b` and `0 || b` fold to b only when b is
+1 or 0 itself, and to 1 or 0 when b is a constant (so an `if` on `1 &&
+0` is folded away, as before), else stay for the generator, which makes
+them b alone in a test, as before, and b's 1 or 0 elsewhere; `5 || b` is
+1, `0 && b` 0.
+
+**c4fc** has the same, line for line (`gen.f`'s TGEN, NORMB,, KNUM?,
+KNUMCORE; `tree.f`'s BOOLV? and FOLD), so the two compilers' code stays
+the same; test-c4lc-vla runs `c4fc_logval.c` (no long long or floats,
+which c4fc has not) through c4fc against gcc's answers. test-c4lc's
+`c4lc_l2.c`, whose output must be
+c4cc's (c4's own compiler, c4's values), prints `x != 0` for its
+`x = 0 || side(8)`. test-c4lc-vla: `c4lc_logval.c` (gcc's golden,
+at 32 and 64 bits, plain, -O and -minline): values assigned, returned,
+passed, indexed, shifted, summed, from pointers, ints, chars, long longs
+and floats, nested, with constants, short-circuiting counted; the same in
+tests; SQLite's lookup.
+
+### 14.43 Long long values in a brace initializer, with casts (2026-12-28)
+
+A global's brace element is folded one of two ways. An integer constant
+expression goes to `p:initconst`, whose evaluator works on all of a long
+long's 64 bits at 32 bits (E1). Anything with a string, a float, an `&`,
+a name that is no constant or a type name goes to `p:cfold`, which also
+folds addresses but works in the word. A cast is a type name, so at 32
+bits `{ "admin", ((AclMode) (1 << 9) & 0xFFFFFFFF) << 32 }`, AclMode an
+unsigned long long, had its shift done in the word: 512, not 512 << 32.
+PostgreSQL's `role_priv_map[]` holds `ACL_GRANT_OPTION_FOR(ACL_CREATE)`
+so, and `pg_has_role(..., 'MEMBER WITH ADMIN OPTION')` answered as
+'MEMBER' did (its privileges test; study-mariadb.md, gaps X1 and F14).
+
+**c4lc** (`c4lc-parse.lisp`): at 32 bits `p:foldscan` takes a cast to an
+integer type (int, unsigned, long, short, char, signed, qualifiers, or a
+typedef of an integer type: `p:intcast-end`) for no type name, and an `&`
+after an operand for the binary one, not an address (`p:foldscan/p`'s PO):
+so such an element is an integer constant expression still, and
+`p:initconst` folds it. At 64 bits a long long is the word, `p:cfold` gets
+it right, and nothing changes there (`p:initconst` does not yet type a
+cast to unsigned long long at 64 bits as `p:cfold` does).
+
+**c4fc** has no long long.
+
+`src/tests/c4lc_llinit.c` (test-c4lc-vla, gcc's golden): PostgreSQL's
+table, mixed members with negative and shifted long longs and casts to
+short and unsigned char, an array of unsigned long longs built with casts,
+and a scalar for comparison.
+
+### 14.44 Hex and octal literals have C's types (2026-12-29)
+
+c4's rule (14.3) kept an unsuffixed literal a signed int however large,
+and `-conforming` gave C's types (14.19) only where it was asked for,
+which C4IX's `cc` never does. So without it `0x80000000` was -2^31 at
+32 bits: `0x80000000 / n` was negative, `0xFFFFFFFF / 7` 0, `0xF0000000
+>> 28` -1, `0x80000000 > 0` false; and at both word sizes `0xFFFFFFFF +
+(unsigned long long) 1` wrapped or did not as the word did, and `-1 <
+0xFFFFFFFF` was true (study-mariadb.md, F15).
+
+**c4lc** (`c4lc-lex.lisp`, `lex:chex`): a hex or octal literal is typed as
+`-conforming` types every literal (`lex:ctok`): unsigned int from 2^31 to
+2^32-1, then long or long long, then unsigned past the signed range, the
+`u` and `l` suffixes as C has them. A decimal literal keeps c4's rule
+without `-conforming`. The C c4lc splices in itself (`p:llsrc`,
+`p:fpsrc`) is lexed with c4's rule still (`p:withll`, `p:withfp`).
+
+**c4fc**'s lexer (`lex.f`, HEXK) types them so too, at 64 bits, its one
+word size, so its tokens stay c4lc's (test-c4fc lexes the tree with
+both). test-c4lc-vla: `c4lc_hexlit.c` (gcc's golden) at 32 and 64 bits,
+plain, -O and -minline: division, shifts, wrapping, comparisons with
+ints, negation, widening to 64 bits, octal, a table's initializer,
+literals past 32 and past 63 bits, and small ones and suffixes as
+before.
+
+### 14.45 `-mlp64`: four-byte ints at 64 bits, storage (plan-lp64 L2a, 2026-12-28)
 
 At 64 bits c4's `int` is the word (14.1). Real 64-bit Unix is LP64: `int`,
 `unsigned`, `int32_t` and `float` are 4 bytes, `long`, pointers and
@@ -2999,7 +3091,7 @@ those 4-byte types (~/gate/plans/plan-lp64.md, which measured why c4's own
 code stays as it is: about 8,100 places in it take `int` for a word).
 `-mlp64` gives a unit the LP64 model; `-milp64` is today's, and the
 default. At 32 bits both are ILP32 and change nothing. This is the
-storage half; what an `int`'s arithmetic gives is L2b's (14.42), so a
+storage half; what an `int`'s arithmetic gives is L2b's (14.46), so a
 value past 32 bits is cut where it is stored, as it would be in C's 4
 bytes, and not before.
 
@@ -3040,9 +3132,9 @@ bit-fields, function-pointer tables, floats, a wide string), gcc -m64's
 golden at 64 bits by the Lisp and lc64, gcc -m32's at 32, in test-c4lc
 plain, `-O` and `-minline`.
 
-### 14.42 `-mlp64`: C's int at 64 bits, semantics (plan-lp64 L2b, 2026-12-29)
+### 14.46 `-mlp64`: C's int at 64 bits, semantics (plan-lp64 L2b, 2026-12-29)
 
-14.41 made `-mlp64`'s ints 4 bytes in memory and left their arithmetic
+14.45 made `-mlp64`'s ints 4 bytes in memory and left their arithmetic
 the word's. This is the other half: under `-mlp64` on a 64-bit target the
 unit computes as gcc -m64 does. At 32 bits, and without the flag, nothing
 here changes (every rule below asks `p:lp?`, `g:lp?` or `t:lp?` first).
@@ -3127,45 +3219,7 @@ with both warnings, gcc -m32 -fwrapv's at 32 with neither, plain, `-O` and
 cnum edgaps vwide` under `-mlp64` at 64 bits against their goldens, which
 are gcc -m64's answers (test-c4lc).
 
-### 14.43 && and || are 1 or 0 (2026-12-29)
-
-c4's `a && b` is `a; BZ L; b; L:` and its `a || b` `a; BNZ L; b; L:`,
-which leave in A the operand that decided: `s && 5` was 5, `!s || 7` 7,
-and `p || n > 0`, with p a pointer, p. C has 1 or 0 (6.5.13, 6.5.14). A
-test needs no more than c4's, and most of these are tests; a value is
-another thing. SQLite's index range scan (where.c) looks its seek opcode
-up as `aStartOp[(start_constraints<<2) + (startEq<<1) + bRev]`, with
-`start_constraints = pRangeStart || nEq>0` and `startEq = !pRangeStart
-|| pRangeStart->eOperator & (WO_LE|WO_GE)`: the pointer, shifted, read
-far past the table, and a `select ... where y > 1` on an index killed
-sqlite3 at both word sizes (study-mariadb.md, F16).
-
-**c4lc** (`c4lc-gen.lisp`): where an && or || has its value used, an
-operand that may be other than 1 or 0 (anything but a comparison, a `!`,
-or a float, whose truth is a comparison) is made 1 or 0 (`g:normbool!`:
-PSH, IMM 0, NE): for &&, the right one (a left one that decides is 0
-already); for ||, both, the left before its BNZ. A test's expression
-(`g:texpr`: an if's, a loop's, ?:'s and !'s, `g:truthof`) and a
-statement's whose value goes nowhere (`g:effect/0`) have c4's code
-still. `c4lc-tree.lisp`: `1 && b` and `0 || b` fold to b only when b is
-1 or 0 itself, and to 1 or 0 when b is a constant (so an `if` on `1 &&
-0` is folded away, as before), else stay for the generator, which makes
-them b alone in a test, as before, and b's 1 or 0 elsewhere; `5 || b` is
-1, `0 && b` 0.
-
-**c4fc** has the same, line for line (`gen.f`'s TGEN, NORMB,, KNUM?,
-KNUMCORE; `tree.f`'s BOOLV? and FOLD), so the two compilers' code stays
-the same; test-c4lc-vla runs `c4fc_logval.c` (no long long or floats,
-which c4fc has not) through c4fc against gcc's answers. test-c4lc's
-`c4lc_l2.c`, whose output must be
-c4cc's (c4's own compiler, c4's values), prints `x != 0` for its
-`x = 0 || side(8)`. test-c4lc-vla: `c4lc_logval.c` (gcc's golden,
-at 32 and 64 bits, plain, -O and -minline): values assigned, returned,
-passed, indexed, shifted, summed, from pointers, ints, chars, long longs
-and floats, nested, with constants, short-circuiting counted; the same in
-tests; SQLite's lookup.
-
-### 14.44 The difference of two char pointers (2026-12-28)
+### 14.47 The difference of two char pointers (2026-12-28)
 
 `p - q` of two pointers of one type is C's `ptrdiff_t`, a `long`: the word,
 signed (`g:WLONG`; an `int` on a 32-bit target, where the two are one type).
@@ -3203,3 +3257,4 @@ and 30 at 32, none failing:
 
 Tests: `c4lc_pdiff.c`, gcc -m32's and -m64's goldens, in test-c4lc plain,
 `-O` and `-minline`, and in `C4FC_GEN_SWEEP`.
+

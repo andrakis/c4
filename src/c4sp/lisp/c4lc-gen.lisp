@@ -100,7 +100,7 @@
 (define g:ll? (lambda (t) (if (= g:WORD 4) (if (= t g:LL) true (if (= t g:ULL) true (= t g:DOUBLE))) false)))
 (define g:BITS (* 8 g:WORD))
 (define g:W64 (= g:WORD 8))
-;; -mlp64 (c4lc-parse's p:w4?, c4lc-design 14.41): int, unsigned, int32_t
+;; -mlp64 (c4lc-parse's p:w4?, c4lc-design 14.45): int, unsigned, int32_t
 ;; and float are 4 bytes in memory, loaded with LW (signed) or LWU and
 ;; stored with SW; a local or a parameter keeps its word slot, read and
 ;; written there the same way
@@ -108,7 +108,7 @@
 (define g:lp? (lambda () (if gen:lp64 g:W64 false)))
 (define g:w4? (lambda (ty)
 	(if (g:lp?) (if (= ty g:INT) true (if (= ty g:UINT) true (if (= ty g:I32) true (= ty g:FLOAT)))) false)))
-;; -mlp64's int (c4lc-design 14.42) is C's 32-bit int: int32_t's machinery
+;; -mlp64's int (c4lc-design 14.46) is C's 32-bit int: int32_t's machinery
 ;; (g:I32, below), a result that can leave 32 bits cut back with SXW, and
 ;; __c4_int32 is int there. g:i32? is either kind, g:i32t the type an int32
 ;; operation gives; a sizeof is unsigned long (g:szty, plan-lp64 Q6)
@@ -2226,7 +2226,7 @@
 			(if (g:isptr lt)
 				(if (= h 'add) lt
 				;; a pointer difference is a long (C's ptrdiff_t), a char
-				;; pointer's too (c4lc-design 14.44); under -mlp64 a char
+				;; pointer's too (c4lc-design 14.47); under -mlp64 a char
 				;; pointer less another pointer as well (plan-lp64 L6): (int)(p - q)
 				;; is no pointer cast there
 				(if (= lt rt) g:WLONG
@@ -2329,7 +2329,7 @@
 		(if (= h 'comma) (g:qualof (g:last (tail e)))
 		0)))))))))))))
 
-;; -mlp64 (c4lc-design 14.42): gcc's warnings for a cast between a pointer
+;; -mlp64 (c4lc-design 14.46): gcc's warnings for a cast between a pointer
 ;; and an integer of another size (-Wpointer-to-int-cast,
 ;; -Wint-to-pointer-cast), a pointer being 8 bytes and an int 4. As gcc,
 ;; not for a _Bool, nor for an integer constant made a pointer; a function's
@@ -3924,7 +3924,7 @@
 ;; patch the loader resolves. JMPA needs c4m at runtime, as in c4cc.
 
 (define g:swcases nil)    ;; ((V LABEL) ...) of the innermost switch
-;; -mlp64 (c4lc-design 14.42): a case's value converted to the type the
+;; -mlp64 (c4lc-design 14.46): a case's value converted to the type the
 ;; switch's value promotes to, as C's: `case 0x80000000:` of an int is
 ;; INT_MIN there, an int being 32 bits. g:swty is the innermost switch's
 (define g:swty 1)

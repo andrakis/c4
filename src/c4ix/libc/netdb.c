@@ -24,7 +24,7 @@ enum { KK_UDP = 1, KNI_IP = 7, KNI_DNS = 22, KNI_WORDS = 24 };
 // an address in host order, 0 to 2^32 - 1 in a word (-1 at 32 bits): an
 // unsigned made an int takes its sign from bit 31 (c4lc-design 14.27), so
 // ntohl(x) is made an int first and then masked: (int)ntohl(x) & ALL32
-#define ALL32 0xffffffff
+#define ALL32 0xffffffffL
 
 int h_errno;
 

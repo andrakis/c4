@@ -31,7 +31,7 @@
 	(define MsBf false)        ;; -mms-bitfields: MSVC's bit-field layout, as gcc's flag
 	(define UChar false)       ;; -funsigned-char: plain char unsigned, as gcc's flag
 	(define ShortEnums false)  ;; -fshort-enums: an enum as small as its values, as gcc's flag
-	(define Lp64 false)        ;; -mlp64: int 4 bytes at 64 bits (plan-lp64, c4lc-design 14.41)
+	(define Lp64 false)        ;; -mlp64: int 4 bytes at 64 bits (plan-lp64, c4lc-design 14.45)
 	(define Paths nil)
 	(define PreDefs nil)
 	(define Args argv)
@@ -187,7 +187,7 @@
 	(define In (head Args))
 	(define OutName (index Args 1))
 	(set! lex:conforming Conf)
-	;; -mlp64 at 64 bits: C's types for literals too (c4lc-design 14.42)
+	;; -mlp64 at 64 bits: C's types for literals too (c4lc-design 14.46)
 	(set! lex:cnums (if Conf true (if Lp64 (= (sys:wordsize) 8) false)))
 	(set! gen:objmode Obj)
 	(set! gen:cisc Cisc)

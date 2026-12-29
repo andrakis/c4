@@ -154,7 +154,7 @@ uninitialized globals in BSS. The loader accepts both.
 Version 4 is version 3's layout in the **LP64 data model**: c4lc `-mlp64`
 writes it at 64 bits for an object or an image whose `int` is 4 bytes and
 whose `long` and pointers are a word (plan-lp64, docs/c4lc-design.md
-14.41-14.42). The version byte is the model's only mark. Any other image is
+14.45-14.46). The version byte is the model's only mark. Any other image is
 ILP64 at 64 bits (`int`, `long` and pointers all a word) and ILP32 at 32
 bits; `-mlp64` at 32 bits writes version 3. The format and the calling
 convention are the same in both models (arguments and results are words),

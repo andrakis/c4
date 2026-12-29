@@ -1,5 +1,5 @@
 // c4lc_lp64b.c -- c4lc -mlp64's semantics (plan-lp64 L2b, c4lc-design
-// 14.42): int is C's 32-bit int at 64 bits, so its arithmetic wraps as gcc
+// 14.46): int is C's 32-bit int at 64 bits, so its arithmetic wraps as gcc
 // -fwrapv's does (globals, locals, members, elements, through pointers, the
 // values of ++ and --, compound assignments, folded constants), the narrow
 // types promote to it, and it meets long and unsigned by C's rules: long

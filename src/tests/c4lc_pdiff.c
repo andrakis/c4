@@ -1,4 +1,4 @@
-// c4lc_pdiff.c -- the difference of two char pointers (c4lc-design 14.44).
+// c4lc_pdiff.c -- the difference of two char pointers (c4lc-design 14.47).
 // It is C's ptrdiff_t, a long, as the difference of any other two pointers
 // of one type is. c4lc and c4fc gave it the pointers' own type, so against
 // an unsigned int it ordered, divided and shifted as an address would, not

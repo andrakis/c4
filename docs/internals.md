@@ -764,7 +764,7 @@ c4cc writes format version 2. c4lc, c4fc and `c4rlink` write version 3,
 which puts a MEMSZ word in the old header padding, so uninitialized globals
 become zero-filled BSS instead of bytes in the file. Version 4 is version
 3 in the LP64 data model, c4lc `-mlp64`'s at 64 bits (a 4-byte `int`,
-docs/c4lc-design.md 14.41): loaders map it as version 3, c4rlink and C4IX's
+docs/c4lc-design.md 14.45): loaders map it as version 3, c4rlink and C4IX's
 loader keep a program's units and libraries to one model, and a 32-bit
 machine refuses it (src/c4cc/README.md). Objects may also hold a
 fifth patch type, -5, which c4rlink resolves, and a trailer of tagged chunks

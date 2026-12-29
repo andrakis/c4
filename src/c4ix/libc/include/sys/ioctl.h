@@ -19,7 +19,7 @@ enum { TIOCSWINSZ = 21524 };
 // Linux's 0x5401 to 0x5404, 0x540B, 0x540E, 0x540F, 0x5410, 0x5422, 0x5429
 enum { TCGETS = 21505, TCSETS = 21506, TCSETSW = 21507, TCSETSF = 21508, TCFLSH = 21515,
        TIOCSCTTY = 21518, TIOCGPGRP = 21519, TIOCSPGRP = 21520, TIOCNOTTY = 21538, TIOCGSID = 21545 };
-#define TIOCGPTN 0x80045430
+#define TIOCGPTN 0x80045430L
 #define TIOCSPTLCK 0x40045431
 // TIOCGWINSZ and struct winsize: c4ix_user.h has them too (uioctl), and
 // whichever comes first defines them. The two sizes' requests are macros too,

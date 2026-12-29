@@ -709,7 +709,7 @@
 ;; roundtrip (decode then encode) reproduces a v2 image as v2 and a v3
 ;; image as v3, byte-identically.
 (define c4r:v3 false)
-;; an -mlp64 image (plan-lp64, c4lc-design 14.41) is version 4: v3's
+;; an -mlp64 image (plan-lp64, c4lc-design 14.45) is version 4: v3's
 ;; layout, its ints 4 bytes. The compiler sets this; a roundtrip keeps a
 ;; module's own version
 (define c4r:lp64 false)

@@ -947,8 +947,8 @@ static int fmt_core(struct sink *k, char *fmt, va_list ap) {
             v = va_arg(ap, int);
             n = 0;
             if ((c == 'd' || c == 'i') && v < 0) { n = 1; v = 0 - v; }
-            hi = (v >> 16 >> 16) & 0xFFFFFFFF;
-            lo = v & 0xFFFFFFFF;
+            hi = (v >> 16 >> 16) & 0xFFFFFFFFL;
+            lo = v & 0xFFFFFFFFL;
             if (c == 'd' || c == 'i') fmt_int(k, hi, lo, n, 10, 0, left, zero, plus, space, 0, width, prec);
             else if (c == 'u') fmt_int(k, hi, lo, 0, 10, 0, left, zero, 0, 0, 0, width, prec);
             else if (c == 'o') fmt_int(k, hi, lo, 0, 8, 0, left, zero, 0, 0, alt, width, prec);

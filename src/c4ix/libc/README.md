@@ -33,7 +33,7 @@ the same compiler interpreted) and `-I src/c4ix/libc/include`.
 ## Two copies: ILP64 and LP64 (plan-lp64 L5, 2026-12-29)
 
 On the 64-bit system a program is built in one of two data models
-(helios `~/gate/plans/plan-lp64.md`, docs/c4lc-design.md 14.41-14.42):
+(helios `~/gate/plans/plan-lp64.md`, docs/c4lc-design.md 14.45-14.46):
 ILP64, the default, where an `int` is the 8-byte word as everything else
 is, and LP64, c4lc `-mlp64` (C4IX's `cc -mlp64`), where an `int` is 4
 bytes, as gcc -m64's, and `long`, pointers and the kernel's words are 8.

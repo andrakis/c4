@@ -1,5 +1,5 @@
 // c4lc_lp64c.c -- c4lc's builtins under -mlp64 (plan-lp64 L6, c4lc-design
-// 14.42): malloc, realloc, memset, memcpy and __builtin_alloca give a
+// 14.46): malloc, realloc, memset, memcpy and __builtin_alloca give a
 // pointer, whole and typed as one, as gcc's do, and the builtins that give a
 // machine word (__c4_opcode's answer) a long. Before L6 they were int under
 // -mlp64, 4 bytes: sizeof said so, and arithmetic on the result was an int's,

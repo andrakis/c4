@@ -31,7 +31,7 @@ enum {
     NS_ORPHAN = 7, NS_LIP = 8, NS_WORDS = 9,
     TS_CLOSED = 0, TS_LISTEN = 1, TS_SYNSENT = 2, TS_SYNRCVD = 3, TS_EST = 4
 };
-#define NET_ALL 0xffffffff
+#define NET_ALL 0xffffffffL
 
 static int nsys(int num, long a, long b, long c) { return __c4_opcode(c, b, a, num); }
 // a socket: SOCK_UDP or SOCK_ICMP (echo); its fd, or -1

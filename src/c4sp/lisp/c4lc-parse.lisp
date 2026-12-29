@@ -170,14 +170,14 @@
 ;; made. c4fc has no such type: its stdint.h keeps int (c4lc predefines
 ;; __c4_int32__).
 (define p:I32 1024960)
-;; -mlp64 (plan-lp64, c4lc-design 14.41): on a 64-bit target, int,
+;; -mlp64 (plan-lp64, c4lc-design 14.45): on a 64-bit target, int,
 ;; unsigned, int32_t and float are 4 bytes in memory and every function
 ;; pointer is a pointer of its own type; long and pointers stay the word
 (define p:lp64 false)
 (define p:lp? (lambda () (if p:lp64 (= p:WORD 8) false)))
 (define p:w4? (lambda (ty)
 	(if (p:lp?) (if (= ty p:INT) true (if (= ty 768) true (if (= ty p:I32) true (= ty p:FLOAT)))) false)))
-;; ... and its semantics (c4lc-design 14.42): int is C's 32-bit int, kept
+;; ... and its semantics (c4lc-design 14.46): int is C's 32-bit int, kept
 ;; sign-extended in a word as int32_t is (p:I32's machinery, every result
 ;; that can leave the range cut back), and __c4_int32 is int there, as at
 ;; 32 bits; a sizeof is C's size_t, unsigned long (plan-lp64 Q6)
@@ -3739,24 +3739,63 @@ static int *__c4ll_neg(int *d, int *a) {
 		(if (= k 'WStr) (p:die "a wide string in a global's initializer: only by itself")
 		(p:foldscan p:toks 0))))))))))))
 ;; up to the element's end: a string, a float, an &, a type name or a name
-;; that is no constant (a sizeof's operand aside, as in p:dynscan)
-(define p:foldscan (lambda (ts d)
+;; that is no constant (a sizeof's operand aside, as in p:dynscan). At 32
+;; bits two of those are no reason (14.43): a cast to an integer type, and
+;; a binary & (one after an operand: PO). The element is then still an
+;; integer constant expression, which p:initconst folds with all of a long
+;; long's 64 bits, where p:cfold works in the word: PostgreSQL's
+;; ACL_GRANT_OPTION_FOR(ACL_CREATE), ((AclMode) x & 0xFFFFFFFF) << 32, in
+;; role_priv_map[] was x. At 64 bits a long long is the word, p:cfold is
+;; right, and nothing changes.
+(define p:foldscan (lambda (ts d) (p:foldscan/p ts d false)))
+(define p:foldscan/p (lambda (ts d po)
 	(begin
 		(define t (head ts))
 		(define k (head t))
 		(if (= k 'Eof) false
 		(if (if (= d 0) (p:ilend? k) false) false
 		(if (= k 'Sizeof)
-			(next p:foldscan
+			(next p:foldscan/p
 				(if (= (head (head (tail ts))) 'Lparen) (p:skipgroup (tail ts) 0)
 				(p:skipunary (tail ts)))
-				d)
+				d true)
+		(if (if (= p:WORD 4) (if (= k 'Lparen) (p:intcast-end (tail ts) false) false) false)
+			(next p:foldscan/p (p:intcast-end (tail ts) false) d false)
+		(if (if (= p:WORD 4) (if po (= k 'And) false) false)
+			(next p:foldscan/p (tail ts) d false)
 		(if (if (p:strtok? k) true (if (p:fptok? k) true (= k 'And))) true
 		(if (p:declstart-tok? t) true
 		(if (if (= k 'Id) (= (p:constname? (p:second t)) false) false) true
-		(next p:foldscan (tail ts)
+		(next p:foldscan/p (tail ts)
 			(if (if (= k 'Lparen) true (= k 'Brak)) (+ d 1)
-			(if (if (= k 'Rparen) true (= k 'Rbrak)) (- d 1) d))))))))))))
+			(if (if (= k 'Rparen) true (= k 'Rbrak)) (- d 1) d))
+			(p:operandtok? k)))))))))))))
+;; a token after which an & is the binary one
+(define p:operandtok? (lambda (k)
+	(if (p:numtok? k) true
+	(if (p:lltok? k) true
+	(if (= k 'Rparen) true
+	(if (= k 'Rbrak) true (= k 'Id)))))))
+;; at the tokens after a '(': the tokens after its ')' when what is between
+;; is an integer type alone -- int, unsigned, long, short, char, signed and
+;; their qualifiers, or a typedef of an integer type -- else false. SEEN: a
+;; type word was there.
+(define p:intcast-end (lambda (ts seen)
+	(begin
+		(define t (head ts))
+		(define k (head t))
+		(if (= k 'Rparen) (if seen (tail ts) false)
+		(if (if (= k 'Int) true (if (= k 'Unsigned) true (if (= k 'Long) true (if (= k 'Short) true
+		    (if (= k 'Char) true (= k 'Signed))))))
+			(next p:intcast-end (tail ts) true)
+		(if (if (= k 'Const) true (= k 'Volatile)) (next p:intcast-end (tail ts) seen)
+		(if (if (= k 'Id) (if seen false (p:inttypedef? (p:second t))) false)
+			(next p:intcast-end (tail ts) true)
+		false)))))))
+(define p:inttypedef? (lambda (n)
+	(begin
+		(define a (p:assoc n p:typedefs))
+		(if a (p:intty? (p:second a)) false))))
 (define p:foldinit (lambda ()
 	(begin
 		(define v (p:cfold (p:expr 1)))
@@ -4116,11 +4155,14 @@ static int *__c4ll_neg(int *d, int *a) {
 		(begin
 			(define pp lex:pp)
 			(define cn lex:cnums)
+			(define ch lex:chex)
 			(set! lex:pp false)
 			(set! lex:cnums false)
+			(set! lex:chex false)
 			(define hs (lex:string-at p:fpsrc (p:helperbase "<c4lc softfp>")))
 			(set! lex:pp pp)
 			(set! lex:cnums cn)
+			(set! lex:chex ch)
 			(+ (p:droplast tokens (list)) hs))
 	tokens)))
 
@@ -4835,11 +4877,14 @@ static int __c4fp_hw() {
 		(begin
 			(define pp lex:pp)
 			(define cn lex:cnums)
+			(define ch lex:chex)
 			(set! lex:pp false)
 			(set! lex:cnums false)
+			(set! lex:chex false)
 			(define hs (lex:string-at p:llsrc (p:helperbase "<c4lc long long>")))
 			(set! lex:pp pp)
 			(set! lex:cnums cn)
+			(set! lex:chex ch)
 			(+ (p:droplast tokens (list)) hs))
 	tokens)))
 ;; ---- the helpers a unit's code needs (2026-12-23) ----

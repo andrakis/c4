@@ -54,7 +54,7 @@ test-dosload         quick
 test-oisc4           quick
 test-oisc4-nested    hand   broken: oisc4-lc.c4r has MCPY, which plain c4 has not (c4l refuses it); to mend
 test-c4lc            quick
-test-c4lc-land       quick  && and || give an operand's value, not 1
+test-c4lc-land       quick  && and || give C's 1 or 0 (c4lc, c4fc); c4cc the deciding operand
 test-c4lc-uint       quick  an unsigned int made an int: bit 31 its sign at 64 bits too
 test-c4lc-stdc       quick  __STDC__ 1 and __STDC_VERSION__ 199901L from every compiler; an undeclared call refused
 test-c4lc-vla        quick  VLAs, their words given back, and L"..." (c4fc: the wide strings)

@@ -78,4 +78,5 @@ lp64: getgroups 1, again 1, neighbour -9
 lp64: longjmp back, 1
 lp64: qsort by long -2 0 4 7 9, abc, bsearch 1
 lp64: scandir by long: entries 1, sorted 1
+lp64: strtol 2147483648 0 -9223372036854775808 1 9223372036854775807, end 10, atol -5000000000, labs 5000000000
 libctest: done

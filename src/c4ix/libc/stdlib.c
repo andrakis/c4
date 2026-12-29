@@ -214,7 +214,7 @@ int __assert_fail(char *e, char *file, int line) {
 // ---- numbers ----
 
 int abs(int v) { return v < 0 ? -v : v; }
-int labs(int v) { return v < 0 ? -v : v; }
+long labs(long v) { return v < 0 ? -v : v; }
 long long llabs(long long v) { return v < 0 ? -v : v; }
 
 static int digit_of(int c) {
@@ -250,12 +250,12 @@ static unsigned long parse_num(char *s, char **end, int base, int *neg, int *big
     return v;
 }
 
-int strtol(char *s, char **end, int base) {
+long strtol(char *s, char **end, int base) {
     unsigned long v;
     int neg, big;
     v = parse_num(s, end, base, &neg, &big);
     if (big || v > (unsigned long)LONG_MAX + neg) { errno = ERANGE; return neg ? LONG_MIN : LONG_MAX; }
-    return neg ? -(int)v : (int)v;
+    return neg ? -(long)v : (long)v;
 }
 
 unsigned long strtoul(char *s, char **end, int base) {
@@ -307,7 +307,7 @@ unsigned long long strtoull(char *s, char **end, int base) {
 long long atoll(char *s) { return strtoll(s, 0, 10); }
 
 int atoi(char *s) { return strtol(s, 0, 10); }
-int atol(char *s) { return strtol(s, 0, 10); }
+long atol(char *s) { return strtol(s, 0, 10); }
 
 // ---- sorting ----
 

@@ -820,12 +820,12 @@ int   atexit(void (*fn)(void));
 #endif
 void  abort();
 int   abs(int v);
-int   labs(int v);
+long  labs(long v);
 long long llabs(long long v);
 #ifndef __c4_gcc__
 int   atoi(char *s);
-int   atol(char *s);
-int   strtol(char *s, char **end, int base);
+long  atol(char *s);            // long: as int, cut to 32 bits under -mlp64
+long  strtol(char *s, char **end, int base);     // long, as C has it (was int)
 unsigned long strtoul(char *s, char **end, int base);
 void  qsort(char *base, int n, int size, __c4_fnword cmp);
 char *bsearch(char *key, char *base, int n, int size, __c4_fnword cmp);

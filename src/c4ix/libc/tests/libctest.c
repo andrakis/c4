@@ -665,6 +665,16 @@ int main(int argc, char **argv) {
             for (k = 1; k < nd; k++) if (strcmp(dl[k - 1]->d_name, dl[k]->d_name) > 0) sorted = 0;
             printf("lp64: scandir by long: entries %d, sorted %d\n", nd > 1, sorted);
         }
+        // strtol, atol and labs give a long (plan-lp64 L7: as int they cut
+        // PostgreSQL's strtoi64 of "2147483648" to -2147483648)
+        {
+            char *e, *s1 = "2147483648"; long v1, v2, v3; int r1, r2;
+            errno = 0; v1 = strtol(s1, &e, 10); r1 = errno == ERANGE;
+            errno = 0; v2 = strtol("-9223372036854775809", 0, 0); r2 = errno == ERANGE;
+            v3 = strtol("0x7fffffffffffffff", 0, 16);
+            printf("lp64: strtol %ld %d %ld %d %ld, end %d, atol %ld, labs %ld\n", v1, r1, v2, r2, v3,
+                (int)(e - s1), atol("-5000000000"), labs(-5000000000L));
+        }
     }
 #endif
     printf("libctest: done\n");

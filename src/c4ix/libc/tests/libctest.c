@@ -12,6 +12,7 @@
 #include <errno.h>
 #include <unistd.h>
 #include <dirent.h>
+#include <glob.h>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -209,6 +210,32 @@ int main(int argc, char **argv) {
     while ((e = readdir(d))) if (!strcmp(e->d_name, "libctest.txt")) seen = e->d_type == DT_REG;
     closedir(d);
     printf("dirent: libctest.txt %s\n", seen ? "found" : "missing");
+    {
+        // "." and ".." first, directories, then the entries (K13); scandir
+        // has them too; glob's * not, and its .* only by its pattern
+        struct dirent **v;
+        glob_t g;
+        char got[64];
+        int nv, g1, g2, fd3;
+        mkdir("/tmp/ldots", 493);
+        fd3 = open("/tmp/ldots/f", O_WRONLY | O_CREAT, 420);
+        close(fd3);
+        got[0] = 0;
+        d = opendir("/tmp/ldots");
+        while ((e = readdir(d))) {
+            strcat(got, e->d_name);
+            strcat(got, e->d_type == DT_DIR ? "/ " : " ");
+        }
+        closedir(d);
+        nv = scandir("/tmp/ldots", &v, 0, (int) alphasort);
+        g1 = glob("/tmp/ldots/*", 0, 0, &g) == 0 ? (int) g.gl_pathc : -1;
+        if (g1 >= 0) globfree(&g);
+        g2 = glob("/tmp/ldots/.*", 0, 0, &g) == 0 ? (int) g.gl_pathc : -1;
+        if (g2 >= 0) globfree(&g);
+        printf("dirent dots: %sscandir %d %s %s, glob * %d .* %d\n", got, nv, nv > 1 ? v[0]->d_name : "", nv > 1 ? v[1]->d_name : "", g1, g2);
+        unlink("/tmp/ldots/f");
+        rmdir("/tmp/ldots");
+    }
     unlink("/tmp/libctest.txt");
 
     // the POSIX calls the kernel gained for Busybox (M7c; unixtest has

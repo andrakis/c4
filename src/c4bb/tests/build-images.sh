@@ -463,7 +463,7 @@ if [ ! -f $OUT/c4ix32.c4r ] || [ ! -f $PB/c4ix.c4r ] || \
     ./c4rlink32 -r .c4bb_ix_libc_iconv.c4o -o .c4bb_lib/libiconv.c4l > /dev/null
     keep .c4bb_ix_libc_iconv.c4o libc/iconv.c4o
     keep .c4bb_lib/libiconv.c4l lib/libiconv.c4l
-    say "libc's tests: libctest, pictest, unixtest, forktest, regextest, iconvtest, pthreadtest, nettest, randtest, ptytest, credtest, permtest, privtest, fdtest, mmaptest, pipetest, sptest, boundtest, getpasstest"
+    say "libc's tests: libctest, pictest, unixtest, forktest, regextest, iconvtest, pthreadtest, nettest, randtest, ptytest, credtest, gamedirtest, permtest, privtest, fdtest, mmaptest, pipetest, sptest, boundtest, getpasstest"
     # libctest exercises it (libjs/tests/test-libjs.sh compares its output)
     lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/libctest.c .c4bb_ix_u.c4o > /dev/null
     ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-libctest.c4r > /dev/null
@@ -502,6 +502,9 @@ if [ ! -f $OUT/c4ix32.c4r ] || [ ! -f $PB/c4ix.c4r ] || \
     # credtest: who a task is, its user and group ids (plan-users.md U1)
     lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/credtest.c .c4bb_ix_u.c4o > /dev/null
     ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-credtest.c4r > /dev/null
+    # gamedirtest: where a game keeps a user's saves (c4games.h, plan-nonroot NR9)
+    lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/gamedirtest.c .c4bb_ix_u.c4o > /dev/null
+    ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-gamedirtest.c4r > /dev/null
     # permtest: what root and two users may do with files (plan-users.md U2)
     lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/permtest.c .c4bb_ix_u.c4o > /dev/null
     ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-permtest.c4r > /dev/null

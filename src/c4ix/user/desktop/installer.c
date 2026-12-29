@@ -60,7 +60,17 @@ static int child_start(char **av, int n) {
     s1 = udup(1); s2 = udup(2);
     ucloexec(s1, 1); ucloexec(s2, 1);
     udup2(p[1], 1); udup2(p[1], 2); uclose(p[1]);
-    cpid = spawn("/bin/c4si", n, av);
+    // c4si is root's: as a user, through doas (the desktop asked for the
+    // administrator first, and persist lets this one through: shell.c, NR5b)
+    if (ugeteuid()) {
+        char *dv[24];
+        int k;
+        dv[0] = "doas"; dv[1] = "-n"; dv[2] = "/bin/c4si";
+        k = 1;
+        while (k < n && k < 21) { dv[k + 2] = av[k]; ++k; }
+        dv[k + 2] = 0;
+        cpid = spawn("/bin/doas", k + 2, dv);
+    } else cpid = spawn("/bin/c4si", n, av);
     udup2(s1, 1); udup2(s2, 2); uclose(s1); uclose(s2);
     if (cpid < 0) { uclose(p[0]); return 0 - 1; }
     cfd = p[0]; ceof = 0; clen = 0;

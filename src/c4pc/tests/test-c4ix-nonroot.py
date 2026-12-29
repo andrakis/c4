@@ -134,6 +134,13 @@ for t in (cedb, exp, svd):
     if t:
         run('kill ' + t[0])
 time.sleep(1)
+# a game's saves (NR9): c4_gamedir, as root then as a user (gamedirtest)
+if what == '32':
+    r = run('gamedirtest')
+    bad = [l for l in r.split('\n') if l.startswith('FAIL')]
+    note("games' saves (c4_gamedir)", 'works' if 'gamedir: 0 failed' in r else (bad[0] if bad else r.split('\n')[-1:][0]))
+else:
+    note("games' saves (c4_gamedir)", "libc's tests are not on this disk")
 run('adduser -D alice')
 run('echo alice:Wonder1 | chpasswd')
 r = run('console autologin status')

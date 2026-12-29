@@ -128,6 +128,121 @@ static int cfg_num(char *s, int *v) {
     *v = neg ? 0 - n : n;
     return k;
 }
+// ---- the administrator (plan-nonroot.md NR5b) ----
+// Root's tasks the desktop runs for a user (the installer's c4si) go
+// through doas: /etc/doas.conf says who may (the wheel group). Where doas
+// would ask for the password, the desktop asks in a box of its own and types
+// it at `doas /bin/sh -c :` on a pty of doas's own, its controlling terminal:
+// doas reads a password from /dev/tty alone, which no pipe can be. Persist
+// (doas.conf's) then lets the real `doas -n PROG` through without asking
+// (its timestamp is the desktop's: doas's parent's). The password is in the
+// desktop's memory only while it is typed.
+int __c4ix_sys(int num, int a, int b, int c);
+enum { DA_TTY = 281, DA_PTN = 5, DA_LOCK = 6, DA_SETSID = 13, DA_NONBLOCK = 2048, DA_KILL = 9, DA_SECS = 30 };
+// 1 if S has W in it
+static int da_has(char *s, char *w) {
+    int i, j;
+    i = 0;
+    while (s[i]) {
+        j = 0;
+        while (w[j] && s[i + j] == w[j]) ++j;
+        if (!w[j]) return 1;
+        ++i;
+    }
+    return 0;
+}
+// /bin/doas with AV (N words, AV[0] "doas", AV[N] 0) on a pty of its own; PW
+// (or 0) typed there once it asks ("... password:"). Its status, or -1
+static int doas_run(char **av, int n, char *pw) {
+    char pts[24], buf[128], seen[64];
+    int m, s, pid, st[2], k, i, ns, sent, t0, done;
+    // the pty: /dev/ptmx, unlocked, its slave /dev/pts/N
+    if ((m = uopen("/dev/ptmx", O_RDWR | DA_NONBLOCK)) < 0) return 0 - 1;
+    if (__c4ix_sys(DA_TTY, DA_LOCK, m, 0) < 0 || (k = __c4ix_sys(DA_TTY, DA_PTN, m, 0)) < 0) { uclose(m); return 0 - 1; }
+    ui_cpy(pts, "/dev/pts/");
+    i = ui_len(pts);
+    if (k >= 100) pts[i++] = '0' + k / 100 % 10;
+    if (k >= 10) pts[i++] = '0' + k / 10 % 10;
+    pts[i++] = '0' + k % 10;
+    pts[i] = 0;
+    pid = vfork();
+    if (pid == 0) {
+        // the child (vfork's: calls alone, then exec): a session of its own,
+        // whose leader opening the slave without O_NOCTTY takes it as its
+        // controlling terminal, /dev/tty; that as its 0, 1 and 2, and no more
+        __c4ix_sys(DA_TTY, DA_SETSID, 0, 0);
+        if ((s = uopen(pts, O_RDWR)) < 0) uexit(126);
+        udup2(s, 0); udup2(s, 1); udup2(s, 2);
+        k = 3;
+        while (k < 64) { uclose(k); ++k; }
+        uexecve("/bin/doas", av, uenviron());
+        uexit(127);
+    }
+    if (pid < 0) { uclose(m); return 0 - 1; }
+    ns = 0; sent = 0; done = 0; st[0] = 0 - 1; st[1] = 0;
+    t0 = wk_now();
+    while (!done) {
+        if (uwaitpid(pid, st, UWNOHANG) == pid) done = 1;
+        // what doas wrote: its last bytes kept, for its prompt
+        while ((k = uread(m, buf, 128)) > 0) {
+            i = 0;
+            while (i < k) {
+                if (ns == 63) { for (s = 0; s < 62; s++) seen[s] = seen[s + 1]; ns = 62; }
+                seen[ns++] = buf[i++];
+            }
+            seen[ns] = 0;
+        }
+        if (pw && !sent && !done && da_has(seen, "password:")) {
+            write(m, pw, ui_len(pw));
+            write(m, "\n", 1);
+            sent = 1;
+        }
+        if (!done && wk_now() - t0 > DA_SECS * 1000) { ukill(pid, DA_KILL); uwaitpid(pid, st, 0); st[0] = 0 - 1; done = 1; }
+        if (!done) umsleep(20);
+    }
+    memset(buf, 0, 128);
+    memset(seen, 0, 64);
+    uclose(m);
+    return st[1] ? 0 - 1 : st[0];
+}
+// may this desktop act as root now, asking nobody: root's, or doas -n lets it
+int desk_admin_now() {
+    char *av[6];
+    if (!ugeteuid()) return 1;
+    av[0] = "doas"; av[1] = "-n"; av[2] = "/bin/sh"; av[3] = "-c"; av[4] = ":"; av[5] = 0;
+    return doas_run(av, 5, 0) == 0;
+}
+static char admin_pw[130];
+static int admin_then;                 // what to do once the administrator has answered
+enum { ADM_INSTALL = 1, ADM_UPGRADE = 2 };
+static void admin_do(int what) {
+    if (what == ADM_INSTALL) installer_open(0);
+    else if (what == ADM_UPGRADE) installer_open(1);
+}
+// WHAT, as the administrator: at once if this desktop may, else after the box
+static void admin_then_do(int what, char *why) {
+    if (desk_admin_now()) { admin_do(what); return; }
+    admin_then = what;
+    admin_pw[0] = 0;
+    wk_passbox(0, A_ADMIN, "Administrator", why, admin_pw, 129);
+}
+static void admin_answer(int yes) {
+    char *av[5];
+    int rc;
+    if (!yes) { memset(admin_pw, 0, 130); return; }
+    av[0] = "doas"; av[1] = "/bin/sh"; av[2] = "-c"; av[3] = ":"; av[4] = 0;
+    rc = doas_run(av, 4, admin_pw);
+    memset(admin_pw, 0, 130);
+    if (rc == 0 && desk_admin_now()) { admin_do(admin_then); return; }
+    if (rc == 0) wk_msgbox(0, 0, "Administrator", "The password was right, but doas asks for it each time here (no persist in /etc/doas.conf): run it from a Terminal with doas.", WK_OK);
+    else wk_msgbox(0, 0, "Administrator", "Wrong password, or you may not act as the administrator (/etc/doas.conf: the wheel group).", WK_OK);
+}
+// Install C4IX (UP: Upgrade), wherever it is asked for: as the administrator
+void desk_admin_install(int up) {
+    admin_then_do(up ? ADM_UPGRADE : ADM_INSTALL, up ? "Upgrading C4IX is the administrator's. Your password:"
+                                                     : "Installing C4IX is the administrator's. Your password:");
+}
+
 // ---- whose settings (plan-nonroot.md NR3) ----
 // root's are the machine's, in /etc as before; anyone else's are their own,
 // in ~/.config/c4ix, where the desktop's first start copies the machine's
@@ -930,7 +1045,8 @@ static void start_pick(struct go_item *it) {
         if ((ui_eq(it->cmd, "shutdown") || ui_eq(it->cmd, "reboot")) && (installer_before_power(it->cmd) || machines_before_power(it->cmd))) return;
         // Install C4IX... and Upgrade C4IX...: the graphical installer's window
         // (setup, the text one, is the same choices in a Terminal)
-        if (ui_eq(it->cmd, "setup") || ui_eq(it->cmd, "setup -u")) { installer_open(it->cmd[5] != 0); return; }
+        // c4si is root's: a user's desktop asks for the administrator first (NR5b)
+        if (ui_eq(it->cmd, "setup") || ui_eq(it->cmd, "setup -u")) { desk_admin_install(it->cmd[5] != 0); return; }
         run_command(it->cmd);
     }
 }
@@ -1287,7 +1403,7 @@ static void mouse_desk(int ev, int x, int y, int b) {
     while (i < n_icons) { if (ui_hit(x, y, icon_x(i) + 14, icon_y(i) - 2, 56, 64)) k = i; ++i; }
     if (k >= 0 && k == icon_k && t - icon_t < 500) {
         if (icon_kinds[k] == 0) files_open("/");
-        else if (icon_kinds[k] == K_INSTALL) installer_open(0);       // the graphical installer (installer.c)
+        else if (icon_kinds[k] == K_INSTALL) desk_admin_install(0);       // the graphical installer (installer.c)
         else if (icon_kinds[k] == K_GAMES) machines_games();        // a 32-bit C4DOS, in Machines' view (vm games)
         else launch(icon_kinds[k]);
         icon_k = 0 - 1;
@@ -1312,6 +1428,7 @@ static int pointer(int x, int y) { return go_depth || vol_open || y >= wk.sh - T
 // a dialog no window asked: Run
 static void answer(int dialog, int yes) {
     if (dialog == A_RUN && yes && dialog_text()[0]) run_command(dialog_text());
+    if (dialog == A_ADMIN) admin_answer(yes);
 }
 
 // the screen changed size: the taskbar along its new bottom, and the picture stretched again

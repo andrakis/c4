@@ -107,7 +107,9 @@ tree instead (`tree:` in pkgs/README.md): `make install DESTDIR=...` in
 the machine, the tree brought out to the host, its paths C4IX's.
 `tools/test-mkpkg-tree.py` (`make test-mkpkg-tree`) checks that on a
 made-up port; such a port has no `NAME-source` package, as its fork is
-its source. Every other game and port has one, arch `all`, group
+its source. PostgreSQL (ports/postgres) comes the same way, from a tree
+`make postgres-built` stages on the host (gcc's build, `/usr/pgsql`): it
+is a package and not on the disk. Every other game and port has one, arch `all`, group
 `sources`: the repository's files at /usr/games/NAME or /usr/ports/NAME,
 where the IDE's Code tab finds them. Super Blit Kart has no package at
 all (`omit: yes`): the licence on its art is not settled, so it stays on

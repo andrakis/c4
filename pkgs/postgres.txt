@@ -1,0 +1,17 @@
+from: ports/postgres
+tree: .c4pc/built/postgres
+package: postgres
+arch: ix32
+files: *
+version: 17.12
+group: tools
+summary: PostgreSQL 17, the SQL database server, its client psql and its tools
+description: PostgreSQL 17.12 in /usr/pgsql: the server (bin/postgres), initdb,
+ pg_ctl, psql, pgbench, createdb, pg_isready, pg_basebackup and pg_regress,
+ with share's catalog, time zones and samples. PL/pgSQL, the snowball
+ dictionaries and the encoding conversions are in the server itself. Built
+ by gcc's C4 target (make postgres-built, ports/postgres/c4.mk); the fork
+ andrakis/c4-postgres is its source. Not on the base disk: pkg install
+ postgres. 32-bit C4IX only.
+licence: PostgreSQL
+publish: no

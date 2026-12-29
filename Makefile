@@ -4887,6 +4887,15 @@ PHONY += flex-built
 test-c4ix-flex: c4pc-host c4bb-images
 	bash $(C4PC_TESTS)/test-c4ix-flex.sh
 PHONY += test-c4ix-flex
+# GNU Bison the same way (it runs m4 too): after make m4-built.
+# test-c4ix-bison holds the parsers it writes for the tree's grammars to
+# bison 3.8.2 as released, built by gcc from the same tree
+bison-built: c4pc-host c4bb-images
+	bash $(C4PC_SRC)/buildtools/built.sh bison m4
+PHONY += bison-built
+test-c4ix-bison: c4pc-host c4bb-images
+	bash $(C4PC_TESTS)/test-c4ix-bison.sh
+PHONY += test-c4ix-bison
 # configure step 4 (test-c4ix-configure.sh, which test-c4pc runs too):
 # uname, config.guess and config.sub saying c4m32/c4m64-unknown-c4ix, and
 # c4configure putting them in a package and running its configure under ash

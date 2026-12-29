@@ -31,6 +31,11 @@ it writes to flex 2.6.4 as released, built by the host's gcc from the same
 tree: not to the host's own flex, as a distribution's may carry patches
 (Ubuntu's numbers its `#line` directives one higher than the release).
 
+bison (T3, `make bison-built`, after m4's): configure and make in one
+session of about 40 minutes. `test-c4ix-bison` (hand) holds what it
+writes to bison 3.8.2 as released, built by the host's gcc from the same
+tree, in the C locale (C4IX's only).
+
 What the first build found, and was mended:
 - libc: every FILE written out at exit and on return from main; fflush of
   a FILE being read; `stdio_ext.h`; `posix_spawn`; strstr in linear time
@@ -47,3 +52,9 @@ What the first build found, and was mended:
   flex_main's setjmp as a whole condition (C4IX's setjmp.h: not
   `r = setjmp(b)`), and doc/Makefile.in without GNU make's order-only
   `|`, which pdpmake takes for a target.
+- for bison: libc's `difftime`; c4lc's sizeof of an array compound
+  literal (it was the pointer's: bison's UNIQSTR_CONCAT kept one string);
+  in the fork, gnulib's verify() without `_Static_assert` (c4lc says it is
+  a gcc new enough, and has none) and as an extern array (c4lc can't parse
+  a function returning a pointer to an array), and c4/build.sh making the
+  generated headers (BUILT_SOURCES) before `make src/bison`.

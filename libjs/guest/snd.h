@@ -30,6 +30,8 @@
 // unless C4IX_SHARED is defined: then a program links /lib/libgui.c4s,
 // which has them too. c4cc has no #include: pass this file and snd.c as
 // sources ahead of the program, as build-images.sh does for snd-demo.c.
+// The registers, and PCM_START's record, are the machine's words: snd.c
+// writes them as long (plan-lp64 4.5), int's word at 32 bits and in ILP64.
 //
 //   if (!snd_present()) { printf("no sound card\n"); return 0; }
 //   snd_clock(1000);                       // snd_wait() in milliseconds

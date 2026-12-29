@@ -65,6 +65,7 @@
 #include "load-c4r.c"
 
 int *idstart, *idmain;
+int *idlong;   // the keyword long: it lexes as Int (next_type)
 char *p, *lp, // current position in source code
      *data,   // data/bss pointer
      *data_s; // data start
@@ -258,7 +259,7 @@ void c4cc_init_instructions() {
 		"__c4_invoke "
 		// Future use: floating point support
 		"__c4_float "
-		"void main";                                             // void type and main entry
+		"void long main";                                        // void type, long, main entry
 //	"static extern __attribute__ constructor destructor "
 //      "char else enum if int return sizeof while "
 //      "open read close putchar puts printf malloc realloc free memset memcmp memcpy stacktrace "
@@ -726,6 +727,16 @@ void next()
   }
 }
 
+// Past a type's keyword. long is the word, as int is (one type: plan-lp64
+// L8b, for window.h and gui.h, which say long where they mean a word), and
+// so is long int. Both keywords lex as Int; id, the entry the lexer found,
+// tells them apart.
+void next_type()
+{
+  if (tk == Int && id == idlong) { next(); if (tk == Int && id != idlong) next(); }
+  else next();
+}
+
 void expr(int lev)
 {
   int t, *d, *d1, *d2, i, x;
@@ -757,7 +768,7 @@ void expr(int lev)
       emit_IMM(id[emit_Length]);
       next();
     } else {
-      ty = INT; if (tk == Int) next(); else if (tk == Char) { next(); ty = CHAR; }
+      ty = INT; if (tk == Int) next_type(); else if (tk == Char) { next(); ty = CHAR; }
       while (tk == Mul) { next(); ty = ty + PTR; }
       *++e = IMM; *++e = (ty == CHAR) ? sizeof(char) : sizeof(int);
       emit_IMM((ty == CHAR) ? emit_sizeof_char() : emit_sizeof_int());
@@ -854,7 +865,7 @@ void expr(int lev)
     next();
     // Casting: (char) (int), with pointers
     if (tk == Int || tk == Char) {
-      t = (tk == Int) ? INT : CHAR; next();
+      t = (tk == Int) ? INT : CHAR; next_type();
       while (tk == Mul) { next(); t = t + PTR; }
       if (tk == ')') next(); else { printf("%d: bad cast\n", line); die(-1); }
       expr(Inc);
@@ -1400,7 +1411,7 @@ int parse () {
     attr = ATTR_NONE;
     if (tk == Static) { next(); attr = attr | ATTR_STATIC; }
     if (tk == Extern) { next(); attr = attr | ATTR_EXTERN; }
-    if (tk == Int) next();
+    if (tk == Int) next_type();
     else if (tk == Char) { next(); bt = CHAR; }
     else if (tk == Enum) {
       next();
@@ -1470,7 +1481,7 @@ int parse () {
           // printf("fun, tk now == '%c'\n", tk);
           ty = INT;
           if (tk == Static) { printf("%d: parameters cannot be marked static\n", line); die(-1); }
-          if (tk == Int) next();
+          if (tk == Int) next_type();
           else if (tk == Char) { next(); ty = CHAR; }
           while (tk == Mul) { next(); ty = ty + PTR; }
 		  // printf("xxx, tk now == %d '%c', %.*s, Id == %d\n", tk, tk, 5, p - 5, Id);
@@ -1522,7 +1533,7 @@ int parse () {
           while (tk == Int || tk == Char || tk == Static) {
             if (tk == Static) { printf("%d: static function variables not implemented\n", line); die(-1); }
             bt = (tk == Int) ? INT : CHAR;
-            next();
+            next_type();
             while (tk != ';') {
               ty = bt;
               while (tk == Mul) { next(); ty = ty + PTR; }
@@ -1978,6 +1989,11 @@ int c4cc_init () {
   }
 
   next(); id[Tk] = Char; // handle void type
+  // long is the word, as int is (plan-lp64 L8b): the same token, Int, so
+  // no token's number moves and nothing without long compiles differently.
+  // Its own entry, before main: idstart, where the image's symbols are
+  // counted from (symbol_id, asm-c4r.c), is still main.
+  next(); id[Tk] = Int; idlong = id;
   next(); idstart = id;
 
   if (!(lp = p = _p = malloc(poolsz))) { printf("could not malloc(%d) source area\n", poolsz); return -1; }

@@ -2987,7 +2987,13 @@ PORT_TESTS :=
 # The install at ~/opt/c4-gcc, else a c4-elf-gcc on the PATH; empty when
 # there is none, and a port that wants it stops and says so.
 C4_GCC ?= $(firstword $(wildcard $(HOME)/opt/c4-gcc/bin/c4-elf-gcc) $(shell command -v c4-elf-gcc 2>/dev/null))
+# GCC_IMAGES: the images a port's c4.mk built with gcc, as the images
+# folder names them (disk/c4ix-sqlite.c4r). gcc writes no source maps yet
+# (plan-gccpkg: "debug maps later"), so test-libjs's map check passes over
+# these alone; exported for it
+GCC_IMAGES :=
 include $(wildcard ports/*/c4.mk)
+export GCC_IMAGES
 ifdef WINDOWS
 # The BSD games' host builds need POSIX -- termios, pwd.h, sys/wait.h --
 # that MinGW, the only 32-bit gcc on Windows, has not got. There they

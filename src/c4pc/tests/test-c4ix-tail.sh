@@ -121,7 +121,7 @@ run () {   # run BITS: the session, then the answers against the host's
   if [ -n "$n" ] && [ "$n" -ge $want ] && [ "$n" -le $((want + 30)) ]; then
     echo "  ok    ($bits-bit) sntp -t -s sets the date: $n s, $(grep -a '^sntp: the date set' $o | head -1 | cut -d' ' -f6-7)"
   else
-    echo "  FAIL  ($bits-bit) sntp -t -s, then date +%s: '${n:-nothing}', not $want ($(grep -a '^sntp: the date set' $o | head -1))"; fail=1
+    echo "  FAIL  ($bits-bit) sntp -t -s, then date +%s: '${n:-nothing}', not $want ($(grep -a '^sntp: the date' $o | head -1))"; fail=1
   fi
 }
 

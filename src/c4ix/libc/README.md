@@ -47,7 +47,12 @@ from the same sources and headers:
 | static, `cc -l NAME` | `/usr/lib/libc4ix.c4l`, `libarc.c4l` | `/usr/lib/lp64/libc4ix.c4l`, `libarc.c4l` |
 
 An LP64 program names `/lib/lp64/...` (c4rlink writes it), and `cc
--mlp64` looks in the `lp64/` directories first. libgui has no LP64 copy
+-mlp64` looks in the `lp64/` directories first. A port's library is there
+twice the same way: ncurses's (plan-lp64 L8a, ports/ncurses's
+`c4-images.sh`), `/lib/libncurses.c4s` and `/lib/lp64/libncurses.c4s`. With
+`PORTS_LP64=1` the disk's Busybox, Dropbear, fetch (L6), ncurses's tests,
+vim and btop (L8a) are LP64 programs; nano, mc, NetSurf and the other ports
+are ILP64 still. libgui has no LP64 copy
 (c4cc builds its sources too, and c4cc has no `long`: plan-lp64 section
 12). The 32-bit system has one copy, ILP32, which `-mlp64` does not
 change. Building an LP64 program by hand:

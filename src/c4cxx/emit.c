@@ -164,6 +164,7 @@ static char *declarator_str (Type *t, char *inner)
 // ---- specifiers ----
 
 static void group (Decl *d, int members);
+static int in_funcdef;		// one () writes a definition's declarator (X6)
 
 static void spec (Spec *sp)
 {
@@ -252,11 +253,16 @@ static void spec (Spec *sp)
 static void one (Decl *d)
 {
 	char *s = declarator_str (d->type, d->name ? xstrndup (d->name->loc, d->name->len) : "");
+	int weak = d->spec && (d->spec->storage & ST_WEAK), fn = d->type && d->type->kind == TY_FUNC;
+	if (weak && !fn)
+		put (" __attribute__((weak))");	// X6: data's, before its name (c4lc takes it there)
 	if (*s) {
 		if (out.n && out.p[out.n - 1] != ' ')
 			put (" ");
 		put (s);
 	}
+	if (weak && fn && !in_funcdef)
+		put (" __attribute__((weak))");	// a function's, after its parameters
 	if (d->width) {
 		put (" : ");
 		const_expr (d->width, 3);
@@ -313,6 +319,20 @@ static void initz (Init *in)
 			// a member function pointer's value, braced: C takes no
 			// compound literal in a static initializer (X2b)
 			put (in->expr->pmf_init);
+			return;
+		}
+		if (opt_cplusplus && in->expr->is_const && !in->expr->unsure && in->expr->ty &&
+		    (in->expr->ty->kind == T_LLONG || in->expr->ty->kind == T_ULLONG) && in->expr->kind != ND_NUM) {
+			// X3: a long long constant as its value: c4lc folds no cast of
+			// one wider than a word in an initializer (mysqld.cc's
+			// (longlong) LONGLONG_MAX in my_long_options)
+			long long v = in->expr->val;
+			if (in->expr->ty->kind == T_ULLONG)
+				buf_fmt (&out, "0x%llxULL", (unsigned long long)v);
+			else if (v == (-9223372036854775807LL - 1))
+				put ("(-9223372036854775807LL - 1)");
+			else
+				buf_fmt (&out, "%lldLL", v);
 			return;
 		}
 		const_expr (in->expr, 2);	// C++: a const variable as its value
@@ -552,6 +572,29 @@ static void expr (Node *n, int minprec)
 		}
 		break;
 	case ND_BINARY:
+		if (n->pmf_cmp) {
+			// member function pointers (X3): their two words, (a.f == b.f
+			// && a.adj == b.adj), or (a.f == 0 && !(a.adj & 1)) against a
+			// null one
+			int ne = equal (n->op, "!=");
+			put (ne ? "!(" : "(");
+			expr (n->lhs, 15);
+			if (n->pmf_cmp == 2) {
+				// a virtual one's f is its slot, maybe 0; its adj is odd
+				put (".f == 0 && !(");
+				expr (n->lhs, 15);
+				put (".adj & 1))");
+				break;
+			}
+			put (".f == ");
+			expr (n->rhs, 15);
+			put (".f && ");
+			expr (n->lhs, 15);
+			put (".adj == ");
+			expr (n->rhs, 15);
+			put (".adj)");
+			break;
+		}
 		expr (n->lhs, p);
 		put (" ");
 		puttok (n->op);
@@ -677,25 +720,26 @@ static void expr (Node *n, int minprec)
 		puttok (n->name);
 		break;
 	case ND_PMFCALL:
-		// ((F) ((((int) pm.f) & 1) ? ((void **) *(void ***) ((char *) p + pm.adj))
-		// [(((int) pm.f) - 1) / 4] : pm.f)) ((char *) p + pm.adj, args) (X2)
+		// ((F) ((pm.adj & 1) ? ((void **) *(void ***) ((char *) p + (pm.adj >> 1)))
+		// [(int) pm.f] : pm.f)) ((char *) p + (pm.adj >> 1), args) (X2; X3: the
+		// virtual bit in adj, the slot in f)
 		put ("((");
 		puttok (n->tok);
-		put (") ((((int) (");
+		put (") ((((");
 		expr (n->rhs, 1);
-		put (").f) & 1) ? ((void **) *(void ***) ((char *) (");
+		put (").adj) & 1) ? ((void **) *(void ***) ((char *) (");
 		expr (n->lhs, 1);
-		put (") + (");
+		put (") + ((");
 		expr (n->rhs, 1);
-		put (").adj))[(((int) (");
+		put (").adj >> 1)))[(int) (");
 		expr (n->rhs, 1);
-		put (").f) - 1) / 4] : (");
+		put (").f] : (");
 		expr (n->rhs, 1);
 		put (").f)) ((void *) ((char *) (");
 		expr (n->lhs, 1);
-		put (") + (");
+		put (") + ((");
 		expr (n->rhs, 1);
-		put (").adj)");
+		put (").adj >> 1))");
 		for (a = n->args; a; a = a->next) {
 			put (", ");
 			expr (a, 2);
@@ -841,6 +885,25 @@ static void decl_stmt (Decl *d)
 {
 	Decl *g = d, *k;
 	while (g) {
+		if (g->spec && g->spec->expand && g->rty && !g->omit && g->name) {
+			// X3: of a typedef of an array of unknown size, which is left
+			// out: `extern struct st_mysql_plugin builtin_binlog_plugin[];`
+			char *t = ty_str (g->rty, xstrndup (g->name->loc, g->name->len));
+			if (!t)
+				error_at (g->name, "a declaration of a type C cannot name");
+			if (g->spec->storage & ST_EXTERN)
+				put ("extern ");
+			else if (g->spec->storage & ST_STATIC)
+				put ("static ");
+			put (t);
+			if (g->init) {
+				put (" = ");
+				initz (g->init);
+			}
+			put (";");
+			g = g->next;
+			continue;
+		}
 		if (group_omitted (g)) {
 			g = g->next;
 			while (g && !g->first_of_spec)
@@ -1109,8 +1172,19 @@ static void funcdef (Node *n)
 {
 	Decl *d = n->decl, *k;
 	mark (n->tok);
+	if (d->spec->storage & ST_WEAK) {
+		// X6: a weak definition says so in a prototype first: gcc takes
+		// no attribute after a definition's parameters, c4lc none before
+		// its type
+		spec (d->spec);
+		one (d);
+		put (";");
+		nl ();
+	}
 	spec (d->spec);
+	in_funcdef = 1;
 	one (d);
+	in_funcdef = 0;
 	for (k = d->kr; k; ) {
 		Decl *g = k;
 		put (" ");

@@ -643,7 +643,7 @@ for next, in its order; each with a program in `tests/` that prints as g++
   member function is const, and otherwise the non-const one wins.
 - **Pointers to members** (`t_pm1.cpp`): a data member's is its offset
   (`int` in C), a member function's `struct __c4x_pmf { void *f; int adj;
-  }`, `f` the function or 1 + 4 times its vtable slot; `&X::m`, `.*`,
+  }`, `f` the function or (X3) its vtable slot with `adj`'s low bit set; `&X::m`, `.*`,
   `->*`, and calls through them, virtual or not (`Item::walk`).
 - **The implicit copy constructor** (`t_arr1.cpp`), made once in a unit
   when a copy needs more than the bytes: the bytes, then the copy
@@ -711,6 +711,70 @@ for next, in its order; each with a program in `tests/` that prints as g++
 `mysql-units.sh -translate -c4ix`: 135 of 135 units translate (X2a left
 79). Blood's C is unchanged but for `label: ;` where a label stands before
 a declaration.
+
+### X3: every MySQL unit compiles, with gcc and with c4lc (2026-12-28)
+
+`mysql-units.sh -compile -c4ix`: gcc `-m32` and c4lc (`-fno-builtin`, as
+C4IX's programs are built) compile what c4cxx writes for each of the 135
+units. 135 of 135 units compile (X2b left them translated only; with gcc first stopped at `typedef char bool`, then c4lc took 15 minutes a unit). Blood's C changes only by `struct X;` declarations before first uses.
+
+What it took, each with a program in `tests/` (`t_x3a`, `t_x3b`, `t_tmpl2`,
+`t_nest1`):
+
+- **c4lc's preprocessor took time quadratic in `# N "file"` markers**:
+  each marker moved the line numbers of every token to the end of the
+  file, and c4cxx writes one before most declarations. It now stops at the
+  next marker, whose own delta comes from its own line, so the lines come
+  out the same (Blood's 80 units' objects, plain and `-g`, and a C corpus
+  are the same bytes). sql_db.cc's C took 15 minutes and takes 15 seconds;
+  8,000 markers 75 s and now 2.6 s.
+- **Nested types of one name in several classes** (`Item::Type`,
+  `Statement::Type`; `Field`'s and others'), which C has at file scope: the
+  first keeps its name, as Watcom-era code wants, the others are
+  `Class__name`; each class's members, prototypes and inline bodies are
+  typed in its own scope first, and `X::Inner` looks in X. A struct first
+  named in a member without its body is declared where the class is, and a
+  struct first named in a friend's parameters is declared before it (C
+  would scope it to the prototype). A class template's nested types and
+  typedefs are each instance's (`Queue_I..._E__queue_item`).
+- **Member function pointers**: compared (`==`, `!=`, against 0), set to
+  0, and in static tables; the virtual bit moved from `f` to `adj`'s low bit
+  (the Itanium ABI's ARM variant), as C does not promise functions even
+  addresses: gcc `-O0` put one at an odd one, and a call through it crashed.
+  A data member pointer's null is -1.
+- C wants or c4lc wants: a const member initialized through a cast; an
+  array of a struct not yet complete declared when the struct is (or as
+  `char[]`, cast at each use, when the unit never completes it); a typedef
+  of an array of unknown size left out and its declarations written out; a
+  `long long` constant in an initializer as its value; a `long long` or a
+  floating value made a `bool` through a cast; a virtual function returning
+  a function pointer through a typedef of the return type; `B::m` reaching
+  the base's `m` past a derived class's own.
+- `mysql/config.h`: `HAVE_BOOL` (configure's C++ test, which the C-only run
+  in C4IX could not make), and no `HAVE_ALLOCA`: c4lc makes an alloca only
+  where its size can be worked out ahead of the statement, and MySQL's own
+  fallback is `my_malloc`.
+
+### X6: link-once code, `-flinkonce` (2026-12-29)
+
+What every unit that uses it makes, the same in each -- inline member and
+free functions, the instances of class and function templates (their
+members defined outside the class too), member templates' instances,
+implicit copy constructors and key-less vtables -- has been `static` in
+each unit: right, and one copy per unit. With `-flinkonce` it is weak
+(`__attribute__((weak))`), and c4rlink keeps one (docs/c4lc-design.md
+13.2: the first that is not weak, else the first; every unit's calls and
+vtable words moved to it), as ld does gcc's. A function's attribute is on a
+prototype written before its definition (gcc takes none after a
+definition's parameters, c4lc none before its type); data's before its
+name. A local class's code stays static (another unit's local class of the
+name is another class), and so do thunks, whose names are numbered in each
+unit, and deleting destructors.
+
+The flag is off by default: Blood's C is as before. `tests/l_once/` (three
+units sharing a header of each kind, `l_*/` runs with `-flinkonce`) prints
+as g++'s does; linked, 5,733 bytes against 9,231 static, 22 functions kept
+against 50, 35 weak copies given way. `mysql-units.sh -compile -c4ix` with `C4CXX_FLAGS=-flinkonce`: 135 of 135.
 
 ## Files
 

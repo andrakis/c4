@@ -175,7 +175,7 @@ ssize_t read(int fd, char *buf, int n) {
 int __libc_wr_errno(int fd);
 extern void (*__c4ix_write_err)(int fd);
 static void write_err(int fd) { errno = __libc_wr_errno(fd); }
-void __attribute__((constructor)) __unix_write_err() { __c4ix_write_err = write_err; }
+void __attribute__((constructor (100))) __unix_write_err() { __c4ix_write_err = write_err; }
 
 // A RAM file seeks; anything else is a pipe, the console or a host file
 off_t lseek(int fd, off_t off, int whence) {

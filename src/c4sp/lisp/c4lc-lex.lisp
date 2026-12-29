@@ -105,6 +105,8 @@
 	("for" For) ("continue" Continue)
 	("static" Static) ("extern" Extern) ("__attribute__" Attribute)
 	("constructor" Constructor) ("destructor" Destructor)
+	;; __attribute__((weak)) (plan-c4cxx X6): a name elsewhere (p:untag)
+	("weak" Weak) ("__weak__" Weak)
 	("struct" Struct) ("union" Union) ("typedef" Typedef) ("do" Do)
 	("float" Float) ("double" Double)
 	;; void IS char in c4, as in c4's own symbol seeding. It has a kind

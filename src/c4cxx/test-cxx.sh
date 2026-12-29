@@ -8,7 +8,8 @@
 # and gcc -m32 confirms the types c4cxx gave the C it wrote (-check-types,
 # as test-types.sh). A program is src/c4cxx/tests/t_*.cpp, or a directory
 # src/c4cxx/tests/m_*/ of units linked in their names' order (which the
-# order their globals are built in follows). The runtime is linked in each
+# order their globals are built in follows); an l_*/ is one with c4cxx
+# -flinkonce (X6), its link-once code weak and one kept by c4rlink. The runtime is linked in each
 # way: tests/rt-gxx.cpp for g++ (new, delete), rt/libc4cxx.c for c4cxx's C.
 # A src/c4cxx/tests/w_*.cpp has Watcom's layouts, as Blood's host build:
 # -fshort-enums -mms-bitfields -funsigned-char for g++, c4cxx and gcc, and
@@ -22,7 +23,7 @@ LC=${C4CXX_LC:-./c4sc-host32}
 R=src/c4cxx
 T=$(mktemp -d)
 trap 'rm -rf $T' EXIT
-progs=${*:-$(ls -d $R/tests/t_*.cpp $R/tests/w_*.cpp $R/tests/g_*.cpp $R/tests/r_*.cpp $R/tests/m_*/)}
+progs=${*:-$(ls -d $R/tests/t_*.cpp $R/tests/w_*.cpp $R/tests/g_*.cpp $R/tests/r_*.cpp $R/tests/m_*/ $R/tests/l_*/)}
 n=0 bad=0
 mkdir $T/rt
 if ! { g++ -m32 -std=gnu++98 -fno-exceptions -fno-rtti -nostdinc++ -w -c -o $T/rt/rt-gxx.o $R/tests/rt-gxx.cpp &&
@@ -38,7 +39,8 @@ for p in $progs; do
 	mkdir $T/$b
 	ok=1 gxx= cs= c4s=
 	cf=
-	case $b in w_*) xf="-fshort-enums -mms-bitfields -funsigned-char" lc= ;; g_*) xf= lc= ;; r_*) xf= cf=-fargs-rtl lc=1 ;; *) xf= lc=1 ;; esac
+	case $b in w_*) xf="-fshort-enums -mms-bitfields -funsigned-char" lc= ;; g_*) xf= lc= ;; r_*) xf= cf=-fargs-rtl lc=1 ;;
+	l_*) xf= cf=-flinkonce lc=1 ;; *) xf= lc=1 ;; esac
 	for u in $units; do
 		v=$(basename $u .cpp)
 		# linked by gcc: there is no 32-bit libstdc++ here, and no need of one

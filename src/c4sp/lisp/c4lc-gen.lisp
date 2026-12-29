@@ -1431,10 +1431,39 @@
 	(g:texpr/2 e))))
 (define g:texpr/2 (lambda (e)
 	(begin
+		(set! g:truthof e)
 		(g:expr e)
+		(set! g:truthof nil)
 		(if (g:ll? g:ty)
 			(begin (g:emit '(PSH)) (g:llcall "__c4ll_nz" 1) (set! g:ty g:INT))
 		nil))))
+;; && and || (14.42): C's are 1 or 0. c4's, BZ or BNZ over the right
+;; operand, leave the deciding operand's value, which a test needs and no
+;; more. So where the value is used, an operand that may be neither 1 nor 0
+;; is made 1 or 0; where it is only tested -- the expression g:texpr has
+;; (G:TRUTHOF: an if's, a loop's, ?:'s, !'s) or a statement's whose value
+;; goes nowhere -- the code is c4's still.
+(define g:truthof nil)
+(define g:boolval? (lambda (x)
+	(if (g:cmpnode? (head x)) true
+	(if (= (head x) 'lognot) true
+	(if g:fpon (g:fp? (g:typeof x)) false)))))
+;; a constant int literal, nonzero (NZ true) or 0
+(define g:knum? (lambda (x nz)
+	(if (= (head x) 'num)
+		(if (g:fp? (g:typeof x)) false
+		(if nz (if (= (g:second x) 0) false true) (= (g:second x) 0)))
+	false)))
+;; 1 && x or 0 || x as a test is x, and leaves x's value in A (g:rmark)
+(define g:knumcore (lambda (x)
+	(if (if (= (head x) 'land) (g:knum? (g:second x) true) false) (g:knumcore (g:third x))
+	(if (if (= (head x) 'lor) (g:knum? (g:second x) false) false) (g:knumcore (g:third x))
+	x))))
+(define g:normbool! (lambda (x)
+	(if (g:boolval? x) nil
+	(begin
+		(g:emit '(PSH)) (g:emit '(IMM 0)) (g:emit '(NE))
+		(set! g:reuse nil)))))
 ;; two words onto the stack for a call, the high one first
 (define g:llpush (lambda (e)
 	(begin
@@ -2498,6 +2527,30 @@
 ;; ... the types its arguments take; nil, as written
 (define g:fnps (lambda (t)
 	(if (g:fnty? t) (g:third (p:assoc t p:fnsigs)) nil)))
+;; ... and when the function is variadic, its named parameters and the va
+;; slot (c4lc-parse's ARGC), else false
+(define g:fnva (lambda (t)
+	(if (g:fnty? t)
+		(begin
+			(define a (index (p:assoc t p:fnsigs) 3))
+			(if (= a nil) false a))
+	false)))
+;; A call through a pointer to a variadic function (14.40): the T words
+;; pushed so far, past its named ones, bundled through __c4cc_make_va as
+;; g:call/n bundles a direct call's -- the va pointer the last argument,
+;; in the slot after the named ones. Gives what is left pushed, ARGC.
+(define g:vafname "a call through a pointer to a variadic function")
+(define g:vabundle (lambda (t argc)
+	(begin
+		(define mv (g:find "__c4cc_make_va"))
+		(if (if mv (if (= (g:second mv) 'fun) true (= (g:second mv) 'ext)) false) nil
+			(g:die "vararg support requires __c4cc_make_va, include stdarg.h"))
+		(g:emit (list 'IMM (+ (- t argc) 1)))
+		(g:emit '(PSH))
+		(g:emit (list 'JSR (g:funref mv)))
+		(g:emit (list 'ADJ (+ (- t argc) 2)))
+		(g:emit '(PSH))
+		argc)))
 ;; ... and what a call by name gives: a function's type, a variable's
 ;; through g:fnret. The pointers aside, as ever, the variable's own type.
 (define g:callty (lambda (s)
@@ -2827,10 +2880,14 @@
 		(define cl (g:second s))
 		;; a known function's parameters (types, masks) for the const check
 		(define kf (if (= cl 'fun) true (= cl 'ext)))
-		(define t0 (g:pushargs (tail (tail e)) 0
+		;; a variable holding a pointer to a variadic function (14.40)
+		(define pva (if kf false (g:fnva (g:third s))))
+		(define t00 (g:pushargs (tail (tail e)) 0
 			(if kf (index s 8) (g:fnps (g:third s))) (if kf (index s 9) nil)
 			;; a call through a variable holding a pointer: its arguments as written
-			(if (if (= cl (quote loc)) true (if (= cl (quote glo)) true (= cl (quote extg)))) "a call through a pointer" n)))		(define rty (g:callty s))
+			(if (if (= cl (quote loc)) true (if (= cl (quote glo)) true (= cl (quote extg))))
+				(if pva g:vafname "a call through a pointer") n)))
+		(define t0 (if pva (g:vabundle t00 pva) t00))		(define rty (g:callty s))
 		(define llr (if kf (g:sret? rty) (if (g:fnty? (g:third s)) (g:sret? rty) false)))
 		(define rtmp (if llr (if (g:ll? rty) (g:ltemp) (g:ltempw (g:pw rty))) 0))
 		(define t t0)
@@ -2931,8 +2988,12 @@
 (define g:callexpr/2 (lambda (e tgt)
 	(begin
 		(define rty (g:typeof e))
-		(define t0 (g:pushargs (tail (tail e)) 0 (g:fnps (g:typeof tgt)) nil
-			"a call through a pointer"))
+		;; a pointer to a variadic function: the extra arguments bundled
+		;; (14.40), before the return pointer and the return address
+		(define va (g:fnva (g:typeof tgt)))
+		(define t00 (g:pushargs (tail (tail e)) 0 (g:fnps (g:typeof tgt)) nil
+			(if va g:vafname "a call through a pointer")))
+		(define t0 (if va (g:vabundle t00 va) t00))
 		;; a double's, a long long's and a struct's value comes back through
 		;; the caller's pointer, as g:call/n passes it
 		(define llr (g:sret? rty))
@@ -3125,7 +3186,9 @@
 		(if (= h 'assign)
 			(if (= (g:lvtype (g:second x)) g:UCHAR) (set! g:vunused true) nil)
 		nil)))
-		(g:expr x))))
+		(if (if (= h 'land) true (= h 'lor)) (set! g:truthof x) nil)
+		(g:expr x)
+		(set! g:truthof nil))))
 
 ;; (opassign L (op L R)): a[i++] += x. L's address goes in a temporary, once,
 ;; and the rest is the plain form over *temporary, (ltempv OFF TYPE) being that
@@ -3303,30 +3366,59 @@
 				(g:memberaddr e true)
 				(if g:lastarray nil (g:load! g:ty)))
 		(if (= h 'cond) (g:condexpr e)
+		(if (if (= h 'land) (g:knum? (g:second e) true) false)
+			;; 1 && b, kept by c4lc-tree.lisp: b's truth
+			(begin
+				(define truth (if g:truthof (= g:truthof e) false))
+				(set! g:truthof nil)
+				(g:texpr (g:third e))
+				(if truth nil
+				(begin
+					(g:normbool! (g:third e))
+					(set! g:reuse nil)
+					(set! g:ty g:INT))))
+		(if (if (= h 'lor) (g:knum? (g:second e) false) false)
+			;; 0 || b, the same
+			(begin
+				(define truth (if g:truthof (= g:truthof e) false))
+				(set! g:truthof nil)
+				(g:texpr (g:third e))
+				(if truth nil
+				(begin
+					(g:normbool! (g:third e))
+					(set! g:reuse nil)
+					(set! g:ty g:INT))))
 		(if (= h 'land)
 			(begin
+				(define truth (if g:truthof (= g:truthof e) false))
+				(set! g:truthof nil)
 				(g:texpr (g:second e))
-				(define rm (g:rmark (g:second e)))
+				(define rm (g:rmark (g:knumcore (g:second e))))
 				(define l (g:newlabel))
 				(g:emit (list 'BZ (list 'code l)))
 				(g:rarm! rm)
 				(g:texpr (g:third e))
+				(if truth nil (g:normbool! (g:third e)))
 				(set! g:reuse nil)
 				(g:label! l)
 				(set! g:ty g:INT))
 		(if (= h 'lor)
 			(begin
+				(define truth (if g:truthof (= g:truthof e) false))
+				(set! g:truthof nil)
 				(g:texpr (g:second e))
+				(if truth nil (g:normbool! (g:second e)))
 				(define l2 (g:newlabel))
 				(g:emit (list 'BNZ (list 'code l2)))
 				(g:texpr (g:third e))
+				(if truth nil (g:normbool! (g:third e)))
 				(g:label! l2)
 				(set! g:ty g:INT))
 		(if (= h 'comma) (g:comma (tail e))
 			(begin
 				(define b (g:assoc/atom h g:binops))
 				(if b (g:binary e (g:second b))
-				(g:die (+ "bad expression node: " (+ "" h))))))))))))))))))))))))))))))))))))))))))
+				(g:die (+ "bad expression node: " (+ "" h))))))))))))))))))))))))))))))))))))))))))))
 
 (define g:varexpr (lambda (n)
 	(begin

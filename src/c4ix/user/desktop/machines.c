@@ -265,7 +265,9 @@ static char *c_label[N_CF] = { "Name", "System", "ISO file", "Memory (MB)", "CPU
 // The hypervisor's registers are a device's, root's alone under the MMU
 // (plan-users U3): a desktop of anyone else that touched them would be
 // ended. 1 if this one may (asked once: its user does not change), else 0;
-// Machines then says so (plan-nonroot NR3; NR8 runs it as root)
+// Machines then says so (plan-nonroot NR3). NR8: so it stays, the hypervisor's
+// desktop being root's (its CD entries pass no --live); Machines as a root
+// program of its own is a later plan (plan-machines-split)
 static int hv_may = 0 - 1;
 int machines_hv_may() {
     if (hv_may < 0) {

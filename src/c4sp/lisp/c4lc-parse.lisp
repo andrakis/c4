@@ -155,7 +155,9 @@
 ;; entry in p:fnsigs is (TYPE RETURN PARAMS), for what a call through it
 ;; makes of its arguments and of what comes back (c4lc-gen's g:tgtret).
 ;; Two of the same signature are the same type. Any other function pointer
-;; stays an int.
+;; stays an int. A variadic one's entry is (TYPE RETURN PARAMS ARGC), ARGC
+;; its named parameters and the va slot after them, which a call through
+;; it fills as a direct call does (c4lc-gen's g:vabundle; 14.40).
 (define p:FN0 1025216)
 ;; int32_t on a 64-bit target (c4lc-design 14.19): a signed integer of
 ;; exactly 32 bits, kept in a word sign-extended -- every load extends
@@ -172,19 +174,31 @@
 (define p:nfnsigs 0)
 (define p:newfnty (lambda (rt pts)
 	(begin
-		(define old (p:fnfind rt pts p:fnsigs))
+		(define old (p:fnfind rt pts nil p:fnsigs))
 		(if old old
 		(begin
 			(define ty (+ p:FN0 (* 64 p:nfnsigs)))
 			(set! p:nfnsigs (+ p:nfnsigs 1))
 			(set! p:fnsigs (p:cons (list ty rt pts) p:fnsigs))
 			ty)))))
-(define p:fnfind (lambda (rt pts l)
+;; ... a variadic one's, PTS its named parameters' types
+(define p:newfnty/va (lambda (rt pts)
+	(begin
+		(define argc (+ (length pts) 1))
+		(define old (p:fnfind rt pts argc p:fnsigs))
+		(if old old
+		(begin
+			(define ty (+ p:FN0 (* 64 p:nfnsigs)))
+			(set! p:nfnsigs (+ p:nfnsigs 1))
+			(set! p:fnsigs (p:cons (list ty rt pts argc) p:fnsigs))
+			ty)))))
+;; the type of that signature, variadic or not as VA (nil, or its ARGC)
+(define p:fnfind (lambda (rt pts va l)
 	(if (empty? l) false
 	(begin
 		(define s (head l))
-		(if (if (= (p:second s) rt) (p:samepts? (p:third s) pts) false) (head s)
-		(next p:fnfind rt pts (tail l)))))))
+		(if (if (= (p:second s) rt) (if (p:samepts? (p:third s) pts) (= (index s 3) va) false) false) (head s)
+		(next p:fnfind rt pts va (tail l)))))))
 ;; nil (a list not read) or the same types in the same order
 (define p:samepts? (lambda (a b)
 	(if (if (= a nil) true (= b nil)) (if (= a nil) (= b nil) false)
@@ -2140,15 +2154,28 @@
 		;; called by br_multihash_out (docs/c4ix-tls.md). A struct first
 		;; named in a parsed list is given an id here; c4fc, which takes no
 		;; floats or long longs, skips the list
-		(define hasfp (if (p:fpparams? p:toks 0) true
-			(if (= p:WORD 4) (p:someparams? p:toks) false)))
+		;; A list with `...` is always parsed, and gives a type of its own:
+		;; a call through it bundles what comes after the named ones (14.40)
+		(define va (p:vaparams? p:toks 0))
+		(define hasfp (if va true (if (p:fpparams? p:toks 0) true
+			(if (= p:WORD 4) (p:someparams? p:toks) false))))
 		(define pts
 			(if hasfp
 				(begin
 					(p:advance)
 					(p:ptypes (head (p:params (list))) (list)))
 			(begin (p:skipparens 0) nil)))
-		(if (if hasfp true (not (= rt p:INT))) (p:newfnty rt pts) p:INT))))
+		(if va (p:newfnty/va rt pts)
+		(if (if hasfp true (not (= rt p:INT))) (p:newfnty rt pts) p:INT)))))
+;; a `...` in the parameter list at this '(' (its own, not a parameter's)
+(define p:vaparams? (lambda (toks d)
+	(begin
+		(define k (head (head toks)))
+		(if (= k 'Eof) false
+		(if (= k 'Lparen) (next p:vaparams? (tail toks) (+ d 1))
+		(if (= k 'Rparen) (if (= d 1) false (next p:vaparams? (tail toks) (- d 1)))
+		(if (if (= k 'Dot) (= d 1) false) true
+		(next p:vaparams? (tail toks) d))))))))
 ;; a parameter in the list at this '(': not `()` and not `(void)`
 (define p:someparams? (lambda (toks)
 	(begin

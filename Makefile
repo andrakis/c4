@@ -2979,7 +2979,7 @@ BSD_HOST_CC := $(subst -m32 , ,$(BSD_HOST_CC))
 PDC_HOST_CC := $(subst -m32 , ,$(PDC_HOST_CC))
 endif
 GAMES_ALL  :=wolf3d doom tyrian rott quake duke3d sw blood frotz advent puzzles ace sbk pdcurses bsdgames
-PORTS_ALL  :=neatvi nano vim glib mc zlib netsurf pdpmake
+PORTS_ALL  :=neatvi nano vim glib mc zlib netsurf pdpmake sqlite
 c4bb-images: libc-bare-objs grin-objs grin-apps grin-netapps dosnet32 $(GAME_OBJS) $(PORT_OBJS)
 $(filter-out $(GAME_TESTS),$(GAMES_ALL:%=test-%)):
 	@echo "$@: skipped, games/$(@:test-%=%) is not here (games/README.md)"
@@ -4154,6 +4154,17 @@ PHONY += test-c4ix-compat32
 test-c4ix-compat32-doom: c4pc-host64w c4ix.c4r .c4pc/disk64.tar
 	bash $(C4PC_TESTS)/test-c4ix-compat32-doom.sh < /dev/null
 PHONY += test-c4ix-compat32-doom
+# a 64-bit C4IX's user window past 768 MB of memory, with two-page directories:
+# fork, swap and mmap at -m 1024 and -m 1536; laid out in 1.75 GB past it;
+# --all-memory as before; the 32-bit kernel unchanged (src/c4pc/tests/test-c4pc-forkmem.sh)
+test-c4pc-forkmem: c4pc-host64w c4ix.c4r .c4pc/disk64.tar c4pc-host c4sc-host c4rlink $(C4PC_IMAGES_DEP)
+	bash $(C4PC_TESTS)/test-c4pc-forkmem.sh < /dev/null
+PHONY += test-c4pc-forkmem
+# the window's room after a big map went: a task's big map at the window's top,
+# so that a 380 MB map fits a 512 MB window after a 128 MB one (src/c4pc/tests/test-c4ix-mapgap.sh)
+test-c4ix-mapgap: c4pc-host64w c4ix.c4r .c4pc/disk64.tar c4sc-host c4rlink
+	bash $(C4PC_TESTS)/test-c4ix-mapgap.sh < /dev/null
+PHONY += test-c4ix-mapgap
 c4pcw64.elf: .c4pc/w32.o .c4pc/or1k64.o $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS)) $(C4PC_SRC)/pc/pc.c $(C4PC_SRC)/pc/screen.c $(C4PC_SRC)/pc/sb16.c $(C4PC_SRC)/pc/hda.c $(C4PC_SRC)/pc/es137x.c $(C4PC_SRC)/pc/e1000.c $(C4PC_SRC)/pc/tulip.c $(C4PC_SRC)/pc/hyperv.c $(C4PC_SRC)/pc/vmbus.c $(C4PC_SRC)/pc/netvsc.c $(C4PC_SRC)/pc/storvsc.c $(C4PC_SRC)/pc/hvkbd.c $(C4PC_SRC)/pc/hvmouse.c $(C4PC_SRC)/pc/store.c $(C4PC_SRC)/pc/ata.c $(C4PC_SRC)/pc/ahci.c $(C4PC_SRC)/pc/virtio.c $(C4PC_SRC)/pc/acpi.c $(C4PC_SRC)/pc/ap.c $(C4PC_SRC)/pc/vmware.c $(C4PC_SRC)/pc/vbox.c $(C4PC_SRC)/pc/hv.c $(C4PC_SRC)/pc/hvor1k.c $(C4PC_SRC)/pc/aptramp.S $(C4PC_SRC)/pc/libc.c \
 	$(C4PC_SRC)/pc/boot64.S $(C4PC_SRC)/pc/link.ld $(C4PC_HDRS) .c4pc/fontfallback.c .c4pc/opltables.c
 	gcc $(C4PC_BARE64_CFLAGS) -DC4PC_W64 -DC4PC_MIXED -nostdlib -no-pie -Wl,-T,$(C4PC_SRC)/pc/link.ld -Wl,--build-id=none \
@@ -5931,7 +5942,7 @@ PHONY += test-c4lc-stdc
 # own -O and -minline (and the bytes c4lc writes: C4FC_GEN_SWEEP), and a
 # VLA refused by name. The compiled c4lc's bytes: C4SC_BACK_DIFF.
 test-c4lc-vla: c4sp $(LC32_BIN) $(LC64_BIN) c4m c4m32 c4th
-	@for t in vla wstr llbool condcomma szcall declfn nestcase; do for f in "" "-O" "-minline"; do \
+	@for t in vla wstr llbool condcomma szcall declfn nestcase logval; do for f in "" "-O" "-minline"; do \
 	  ./c4sp src/c4sp/lisp/c4lc.lisp $$f $(TESTS)/c4lc_$$t.c .vla_i.c4r > /dev/null && \
 	  ./c4m load-c4r.c -- .vla_i.c4r < /dev/null | cmp - src/c4sp/tests/expected/c4lc-$$t.txt && \
 	  $(call lc64,) $$f $(TESTS)/c4lc_$$t.c .vla64.c4r > /dev/null && \
@@ -5945,6 +5956,11 @@ test-c4lc-vla: c4sp $(LC32_BIN) $(LC64_BIN) c4m c4m32 c4th
 	  ./c4m load-c4r.c -- .vla_fc.c4r < /dev/null | cmp - src/c4sp/tests/expected/c4lc-wstr.txt || \
 	  { echo "test-c4lc-vla: c4fc FAILED with '$$m'"; exit 1; }; \
 	  echo "  wstr ok, gcc's answers at 64 bits: c4fc $$m"; done
+	@for m in "" "1 OPTIMIZE !" "-minline"; do \
+	  ./c4th $(C4FC_ALL) -e ": GO $$m S\" .vla_fc.c4r\" -o S\" $(TESTS)/c4fc_logval.c\" C4FC ; GO" > /dev/null 2>&1 && \
+	  ./c4m load-c4r.c -- .vla_fc.c4r < /dev/null | cmp - src/c4sp/tests/expected/c4fc-logval.txt || \
+	  { echo "test-c4lc-vla: c4fc_logval FAILED with '$$m'"; exit 1; }; \
+	  echo "  c4fc_logval ok, gcc's answers at 64 bits: c4fc $$m"; done
 	@printf 'int f(int n) {\n  int a[n];\n  return a[0];\n}\n' > .vla_fc.c
 	@./c4th $(C4FC_ALL) -e ': GO S" .vla_fc.c4r" -o S" .vla_fc.c" C4FC ; GO' 2>&1 | grep -q 'c4fc: a variable-length array' \
 	  || { echo "test-c4lc-vla: c4fc took a VLA"; exit 1; }
@@ -6006,7 +6022,7 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	for f in src/tests/*.c; do \
 		case $$f in \
 		*/genfloat.c|*/test_illins.c) continue;; \
-		*/c4lc_pp.c|*/srcmap_probe.c|*/srcmap_link.c|*/c4lc_bfl.c|*/c4lc_typedef_paren.c|*/c4lc_edgaps.c|*/c4lc_where.c|*/c4lc_i32.c|*/c4lc_cnum.c|*/c4lc_vwide_?.c|*/c4lc_ppnum.c|*/c4lc_inclnext*.c) continue;; \
+		*/c4lc_pp.c|*/srcmap_probe.c|*/srcmap_link.c|*/c4lc_bfl.c|*/c4lc_typedef_paren.c|*/c4lc_edgaps.c|*/c4lc_where.c|*/c4lc_i32.c|*/c4lc_cnum.c|*/c4lc_vwide_?.c|*/c4lc_vaptr.c|*/c4lc_ppnum.c|*/c4lc_inclnext*.c) continue;; \
 		*/oldtest_vararg*.c|*/oldvararg3.c|*/test_vprintf.c|*/vararg*.c) \
 			$(PREPROC) $$f > .c4lc_pp.c 2>/dev/null; \
 			./c4sp src/c4sp/lisp/c4lc-ast.lisp -check .c4lc_pp.c | grep -q "^parse ok" || exit 1;; \
@@ -6505,6 +6521,15 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	   ./c4rlink32 .c4lc_ea.c4o .c4lc_eb.c4o -o .c4lc_e.c4r > /dev/null || exit 1; \
 	   ./c4m32 load-c4r.c -- .c4lc_e.c4r | cmp - src/c4sp/tests/expected/c4lc-vwide.txt || exit 1; \
 	   echo "  a variadic's wide parameters ok, linked at 32 and 64 bits: c4lc $$fl"; \
+	 done
+	# ... calls through pointers to variadic functions (14.40), through the
+	# preprocessor as c4lc_vwide's are: gcc's golden from the same file
+	@for fl in "" "-O" "-minline"; do \
+	   ./c4sp src/c4sp/lisp/c4lc.lisp -P $$fl $(TESTS)/c4lc_vaptr.c .c4lc_vp.c4r > /dev/null || exit 1; \
+	   ./c4m load-c4r.c -- .c4lc_vp.c4r | cmp - src/c4sp/tests/expected/c4lc-vaptr.txt || exit 1; \
+	   $(call lc32,) -P $$fl $(TESTS)/c4lc_vaptr.c .c4lc_vp.c4r > /dev/null || exit 1; \
+	   ./c4m32 load-c4r.c -- .c4lc_vp.c4r | cmp - src/c4sp/tests/expected/c4lc-vaptr.txt || exit 1; \
+	   echo "  calls through pointers to variadic functions ok at 32 and 64 bits: c4lc $$fl"; \
 	 done
 	# ... and -mfuse, whose STL and POPA come from the code generator: only c4mp and
 	# libjs have the fused opcodes

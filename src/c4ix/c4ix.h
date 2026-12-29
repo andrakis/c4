@@ -1578,7 +1578,7 @@ enum {
 // so this is purely how many the export can describe at once.
 enum { CK_TASK_SLOTS = 128 };
 enum { CK_SIG_MAX = 64 };
-enum { CK_SIGHUP = 1, CK_SIGINT = 2, CK_SIGQUIT = 3, CK_SIGKILL = 9, CK_SIGUSR1 = 10, CK_SIGALRM = 14, CK_SIGTERM = 15, CK_SIGCHLD = 17, CK_SIGWINCH = 28 };
+enum { CK_SIGHUP = 1, CK_SIGINT = 2, CK_SIGQUIT = 3, CK_SIGKILL = 9, CK_SIGUSR1 = 10, CK_SIGPIPE = 13, CK_SIGALRM = 14, CK_SIGTERM = 15, CK_SIGCHLD = 17, CK_SIGWINCH = 28 };
 // The machine's TLEV word (libjs's ROM, at TLEV_ADDR): where a signal
 // handler returns under the MMU, which lets user mode run nothing else
 // of the kernel's
@@ -1792,13 +1792,21 @@ enum {
     MMU_UWIN = 0x530, MMU_UDIR = 0x534, MMU_TDIR = 0x538,
     MMU_WMODE = 0x53c          // the running task's word, 32 or 0 (c4pcw64.elf, c4pc-host64w: plan-compat32)
 };
+// a directory's pages at 64 bits (c4pc's second MMU window, 0x5c0): 2, the
+// directory is two pages in one run, 1,024 entries of 2 MB, and the two
+// levels reach 2 GB; reads back MMU_DIRMARK | 2 where the machine walks
+// them so (an older c4pc's page 0 is memory there, and reads back what was
+// written: one page, 1 GB). At reset 1 (mmu.c mmu_dir2)
+enum { MMU_DIRPAGES = 0x5c0, MMU_DIRMARK = 0x100 };
 // Where user addresses start: a user page is mapped at its physical
 // address plus this, and kernel mode reaches it at either (libjs's user
 // window). Memory larger than it keeps the identity map.
 enum { MMU_UWIN_BASE = 0x10000000 };   // the window's lowest start
 // The most memory a window fits above (mmu.c mmu_wbase): its end by 2 GB,
 // as addresses are ints, at 32 bits; by 1 GB at 64, where two levels of
-// 512-entry tables reach no further. A sizeof c4lc folds, as MMU_DSHIFT
+// 512-entry tables reach no further -- with one-page directories: two-page
+// ones (MMU_DIRPAGES) reach 2 GB, and then 32 bits' rule holds (mmu.c
+// MMU_WLAST). A sizeof c4lc folds, as MMU_DSHIFT
 #define MMU_UWIN_LAST (0x70000000 - (sizeof(int) >> 3) * 0x40000000)
 // A page table entry's bit the host sets in the kernel's map (UDIR) on a
 // page the kernel or a device has used: it never goes to swap

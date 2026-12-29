@@ -153,3 +153,8 @@
 	url = git@github.com:andrakis/c4-fonts.git
 	branch = c4
 	update = none
+[submodule "sqlite"]
+	path = ports/sqlite
+	url = git@github.com:andrakis/c4-sqlite.git
+	branch = c4
+	update = none

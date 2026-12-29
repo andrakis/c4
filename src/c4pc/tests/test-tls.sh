@@ -123,7 +123,11 @@ NSOK=
 if [ -f $IMAGES/disk/c4ix-netsurf.c4r ] || [ -n "${TLS_NETSURF:-}" ]; then
   printf '<html><head><title>tls</title></head><body style="margin:0;background:#ffffff">%s%s</body></html>\n' \
     '<div style="height:60px;background:#2040c0"></div>' '<p>Over https, from the test server.</p>' > $W/www/page.html
-  mkdir -p $W/nshome
+  # gcc's NetSurf in the faces C4IX's has (the disk's c4ix-font-*, its
+  # /usr/share/fonts/c4ix), from its ~/.netsurf/c4ix as test-netsurf's
+  # does: without them it drew in its internal font, not C4IX's picture
+  rm -rf $W/nshome; mkdir -p $W/nshome/.netsurf/c4ix
+  for f in $IMAGES/disk/c4ix-font-*; do [ -f "$f" ] && cp "$f" $W/nshome/.netsurf/c4ix/${f##*/c4ix-font-}; done
   if [ ! -x .netsurf/host/netsurf ]; then bad "gcc's NetSurf is not built (make netsurf-host; make test-tls and test-c4pc build it)"; else
   HOME=$W/nshome NETSURFRES=$PWD/ports/netsurf/frontends/framebuffer/res/ timeout 300 .netsurf/host/netsurf -w 320 -h 240 \
     -s $W/ns-host.ppm "file://$(realpath $W/www/page.html)" > $W/ns-host.log 2>&1 < /dev/null

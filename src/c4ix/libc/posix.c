@@ -307,6 +307,28 @@ int pause() {
     return -1;
 }
 int sigpending(sigset_t *set) { set->__bits[0] = sig_pend[0]; set->__bits[1] = sig_pend[1]; return 0; }
+// One of SET's signals, blocked as POSIX has the caller do: it waits in
+// sig_pend, and is taken from there, its handler not run (L7: psql's
+// \watch, libpq's SIGPIPE). The lowest waiting, taken by compare-and-swap,
+// as the trampoline may add another meanwhile; short sleeps until one is.
+int sigwait(sigset_t *set, int *sig) {
+    int w, b, old;
+    if (!set || !sig) return EINVAL;
+    for (;;) {
+        w = 0;
+        while (w < 2) {
+            old = sig_pend[w];
+            b = 0;
+            while (b < 32 && !((old & set->__bits[w]) & (1 << b))) ++b;
+            if (b < 32) {
+                if (__c4_cas((int) &sig_pend[w], old, old & ~(1 << b)) == old) { *sig = w * 32 + b + 1; return 0; }
+                continue;
+            }
+            ++w;
+        }
+        umsleep(10);
+    }
+}
 int sigsuspend(sigset_t *mask) {
     sigset_t old;
     int n;
@@ -1331,10 +1353,162 @@ int shm_open(char *name, int oflag, int mode) {
     if (!shm_path(name, buf)) { errno = EINVAL; return -1; }
     return open(buf, oflag | O_CLOEXEC, mode);
 }
+// ---- dlopen of modules linked into the program (dlfcn.h, L9) ----
+#include <dlfcn.h>
+enum { DL_LISTS = 8 };
+static struct __c4ix_dlmod *dl_lists[DL_LISTS];
+static int dl_nlists;
+static char dl_err[200];
+static int dl_haserr;
+int __c4ix_dlregister(struct __c4ix_dlmod *mods) {
+    if (!mods || dl_nlists >= DL_LISTS) { errno = EINVAL; return -1; }
+    dl_lists[dl_nlists++] = mods;
+    return 0;
+}
+static void *dl_fail(const char *what, const char *name) {
+    snprintf(dl_err, sizeof dl_err, "%s: %s", name ? name : "(null)", what);
+    dl_haserr = 1;
+    return 0;
+}
+void *dlopen(const char *path, int mode) {
+    const char *b, *e;
+    int i, j, n;
+    struct __c4ix_dlmod *m;
+    if (!path) return dl_fail("the program itself: C4IX's dlopen finds only modules linked into it", "dlopen");
+    b = strrchr(path, '/');
+    b = b ? b + 1 : path;
+    e = strchr(b, '.');
+    n = e ? e - b : (int) strlen(b);
+    for (i = 0; i < dl_nlists; i++)
+        for (m = dl_lists[i]; m->name; m++)
+            if ((int) strlen(m->name) == n && !strncmp(m->name, b, n)) return m;
+    return dl_fail("no such module linked into this program (C4IX loads none at run time)", path);
+}
+void *dlsym(void *handle, const char *name) {
+    struct __c4ix_dlmod *m;
+    struct __c4ix_dlsym *s;
+    m = (struct __c4ix_dlmod *) handle;
+    if (!m) return dl_fail("no handle: C4IX's dlsym looks in a module dlopen gave", name);
+    for (s = m->syms; s->name; s++) if (!strcmp(s->name, name)) return s->addr;
+    snprintf(dl_err, sizeof dl_err, "%s: undefined symbol: %s", m->name, name);
+    dl_haserr = 1;
+    return 0;
+}
+int dlclose(void *handle) { return 0; }
+char *dlerror(void) {
+    if (!dl_haserr) return 0;
+    dl_haserr = 0;
+    return dl_err;
+}
+
 int shm_unlink(char *name) {
     char buf[220];
     if (!shm_path(name, buf)) { errno = EINVAL; return -1; }
     return unlink(buf);
+}
+
+// ---- System V shared memory (sys/shm.h, K2) ----
+// A segment is /tmp/.sysvshm.ID, ID its key (an IPC_PRIVATE one a number of
+// its own), mapped MAP_SHARED. IPC_RMID takes the key away at once, as
+// Linux's: the file is unlinked, or, while mapped (C4IX keeps a mapped
+// file's name), renamed out of the way and unlinked by this process's last
+// shmdt of it, where that can be; a segment another process still maps
+// stays in /tmp until it can go.
+#include <sys/shm.h>
+enum { SHM_SLOTS = 32, SHM_GONE = 8 };
+static struct { char *addr; size_t len; int id; int refs; } shm_att[SHM_SLOTS];
+static char shm_gone[SHM_GONE][48];
+static int shm_npriv, shm_ngone;
+static void sysv_path(char *buf, int id) { sprintf(buf, "/tmp/.sysvshm.%d", id); }
+int shmget(key_t key, size_t size, int flag) {
+    char p[48];
+    struct stat st;
+    int fd, ex, id, tries;
+    tries = 0;
+    for (;;) {
+        if (key == IPC_PRIVATE) {
+            id = (getpid() % 100000) * 1000 + (++shm_npriv % 1000) + 1;
+            flag = flag | IPC_CREAT | IPC_EXCL;
+        } else id = key;
+        if (id <= 0) { errno = EINVAL; return -1; }
+        sysv_path(p, id);
+        ex = stat(p, &st) == 0;
+        if (ex && key == IPC_PRIVATE && ++tries < 1000) continue;
+        break;
+    }
+    if (ex && (flag & IPC_CREAT) && (flag & IPC_EXCL)) { errno = EEXIST; return -1; }
+    if (!ex && !(flag & IPC_CREAT)) { errno = ENOENT; return -1; }
+    if (ex) {
+        if ((size_t) st.st_size < size) { errno = EINVAL; return -1; }
+        return id;
+    }
+    if (size == 0) { errno = EINVAL; return -1; }
+    if ((fd = open(p, O_RDWR | O_CREAT | O_EXCL, flag & 0777)) < 0) return -1;
+    if (ftruncate(fd, size) < 0) { close(fd); unlink(p); return -1; }
+    close(fd);
+    return id;
+}
+void *shmat(int id, const void *addr, int flag) {
+    char p[48];
+    struct stat st;
+    int fd, i;
+    char *m, *a;
+    a = (char *) addr;
+    if (a && (flag & SHM_RND)) a = a - ((long) a % SHMLBA);
+    // attached already: the same mapping, counted (C4IX gives a second
+    // map of one file in a process pages of its own)
+    if (!a)
+        for (i = 0; i < SHM_SLOTS; i++)
+            if (shm_att[i].addr && shm_att[i].id == id) { ++shm_att[i].refs; return shm_att[i].addr; }
+    sysv_path(p, id);
+    if ((fd = open(p, (flag & SHM_RDONLY) ? O_RDONLY : O_RDWR)) < 0) { errno = EINVAL; return (void *) -1; }
+    if (fstat(fd, &st) < 0) { close(fd); return (void *) -1; }
+    m = (char *) mmap(a, st.st_size, (flag & SHM_RDONLY) ? PROT_READ : PROT_READ | PROT_WRITE,
+                      MAP_SHARED | (a ? MAP_FIXED : 0), fd, 0);
+    close(fd);
+    if (m == (char *) MAP_FAILED) return (void *) -1;
+    for (i = 0; i < SHM_SLOTS; i++)
+        if (!shm_att[i].addr) { shm_att[i].addr = m; shm_att[i].len = st.st_size; shm_att[i].id = id; shm_att[i].refs = 1; break; }
+    return m;
+}
+int shmdt(const void *addr) {
+    int i;
+    for (i = 0; i < SHM_SLOTS; i++)
+        if (shm_att[i].addr && shm_att[i].addr == (char *) addr) {
+            if (--shm_att[i].refs > 0) return 0;
+            munmap(shm_att[i].addr, shm_att[i].len);
+            shm_att[i].addr = 0;
+            // what IPC_RMID renamed, now perhaps mapped no more
+            for (i = 0; i < shm_ngone; i++) if (shm_gone[i][0] && unlink(shm_gone[i]) == 0) shm_gone[i][0] = 0;
+            return 0;
+        }
+    errno = EINVAL;
+    return -1;
+}
+int shmctl(int id, int cmd, struct shmid_ds *buf) {
+    char p[48];
+    struct stat st;
+    int i;
+    sysv_path(p, id);
+    if (stat(p, &st) < 0) { errno = EINVAL; return -1; }
+    if (cmd == IPC_RMID) {
+        if (unlink(p) == 0) return 0;
+        i = shm_ngone < SHM_GONE ? shm_ngone++ : 0;
+        sprintf(shm_gone[i], "/tmp/.sysvshm.%d.rm%d", id, getpid());
+        return rename(p, shm_gone[i]);
+    }
+    if (cmd == IPC_STAT) {
+        memset(buf, 0, sizeof(*buf));
+        buf->shm_perm.__key = id;
+        buf->shm_perm.uid = buf->shm_perm.cuid = st.st_uid;
+        buf->shm_perm.gid = buf->shm_perm.cgid = st.st_gid;
+        buf->shm_perm.mode = st.st_mode & 0777;
+        buf->shm_segsz = st.st_size;
+        return 0;
+    }
+    if (cmd == IPC_SET) return chmod(p, buf->shm_perm.mode & 0777);
+    errno = EINVAL;
+    return -1;
 }
 int madvise(void *addr, size_t len, int advice) { return mman(KM_ADVISE, (long)addr, (long)len, advice, 0, 0, 0) < 0 ? -1 : 0; }
 // ... its error, not errno
@@ -1758,12 +1932,33 @@ int getgroups(int n, gid_t *list) {
     if ((k = __c4ix_sys(KS_CRED, KC_GETGROUPS, (int)list, n)) < 0) { errno = EINVAL; return -1; }
     return k;
 }
+// RLIMIT_STACK (K9). A task's stack is fixed when it is made: the
+// kernel's default (256 KB at 32 bits, 512 at 64) or what its parent asked
+// for its spawns (SYS_STACK). setrlimit asks that for this task's spawns,
+// and a vfork child's exec, as ash's `ulimit -s 4096` before a program;
+// getrlimit answers it once asked, else the task's own stack, so a program
+// sees the stack it was given (PostgreSQL's max_stack_depth check). The
+// most is the kernel's, 16 MB. The other limits stay unlimited.
+enum { KS_STACK = 228, KS_STACKMAX = 16777216 };
 int getrlimit(int resource, struct rlimit *r) {
+    long s;
     r->rlim_cur = RLIM_INFINITY;
     r->rlim_max = RLIM_INFINITY;
+    if (resource == RLIMIT_STACK) {
+        s = __c4ix_sys(KS_STACK, 0 - 2, 0, 0);
+        if (s <= 0) s = __c4ix_sys(KS_STACK, 0 - 1, 0, 0);
+        if (s > 0) { r->rlim_cur = s; r->rlim_max = KS_STACKMAX; }   // (a kernel before K9: unlimited)
+    }
     return 0;
 }
-int setrlimit(int resource, struct rlimit *r) { return 0; }
+int setrlimit(int resource, struct rlimit *r) {
+    unsigned long c;
+    if (resource != RLIMIT_STACK) return 0;
+    c = r->rlim_cur;
+    if (c == RLIM_INFINITY || c > KS_STACKMAX) c = KS_STACKMAX;
+    if (__c4ix_sys(KS_STACK, (int) c, 0, 0) < 0) { errno = EINVAL; return -1; }
+    return 0;
+}
 int getrusage(int who, struct rusage *u) {
     struct tms t;
     long ut, st;

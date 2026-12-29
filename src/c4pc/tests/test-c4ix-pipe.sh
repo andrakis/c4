@@ -12,7 +12,7 @@
 # mixed, a writer waiting told EPIPE when the reader goes, a poll for POLLOUT
 # woken by the read that makes room. At 32 bits and at 64:
 #   - without the MMU, where fork is ENOSYS: every line but the cases that
-#     need a child (slow:, atomic:, wait:);
+#     need a child (slow:, atomic:, wait:, sigdfl:);
 #   - with it, on one processor and on two: every line.
 # PIPE_JS=1: under libjs's cli.js instead, at 32 bits, with the MMU and
 # without.
@@ -33,7 +33,7 @@ same () {   # same OUT WANT WHAT
 }
 rm -rf $W && mkdir -p $W
 echo "  ---   pipes"
-grep -v -E '^(slow|atomic|wait):' $EXP > $W/want-nofork.txt
+grep -v -E '^(slow|atomic|wait|sigdfl):' $EXP > $W/want-nofork.txt
 printf '%s\n' 'wait 4' 'pipetest /tmp nofork' 'exit' > $W/in-nofork.txt
 printf '%s\n' 'wait 4' 'pipetest /tmp' 'exit' > $W/in.txt
 run () {   # run BITS IN OUT ARGS...: a session

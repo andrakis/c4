@@ -253,6 +253,7 @@ int  ulazyfile(char *path, char *host, int size); // a RAM file read from the ho
 // take back. Its stamp stays. 0, or -1: changed, or not a file
 int  urelazy(char *path, char *host, int stamp);
 int  ustack(int bytes);           // stack size for tasks this one spawns from now on; 0 the default
+                                  // (-1: the caller's own stack's size; -2: what its spawns get)
 // The POSIX process and file calls (docs/busybox-port.md §4). vfork's
 // child shares this task's memory and must leave by uexecve or uexit,
 // never by returning from the function that called vfork; the parent

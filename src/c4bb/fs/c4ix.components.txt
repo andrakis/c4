@@ -232,6 +232,17 @@ depends: devel
 # and while the installer offered it, every install from the CD failed
 hidden: yes
 
+name: sqlite
+group: tools
+summary: SQLite
+description: SQLite's shell, sqlite3: SQL databases in a file each, made,
+ queried and changed from the command line, with JSON, window functions
+ and the math functions.
+port: sqlite
+# as make's: the live disk's alone until its package is published
+# (pkgs/sqlite.txt has publish: no, the user's to decide)
+hidden: yes
+
 name: src
 group: development
 summary: Sources (/usr/src)

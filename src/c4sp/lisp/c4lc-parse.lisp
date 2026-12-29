@@ -3313,11 +3313,42 @@
 ;; no constant up to the next , or ; (a sizeof's operand aside: c4lc-
 ;; parse's p:constsizeof answers sizeof of a global)
 (define p:endtok? (lambda (k) (if (= k 'Comma) true (= k 'Semi))))
+;; Under -mlp64 libc's NULL is ((void *)0) (libc.h), which p:init takes as
+;; 0, as it always has in braces: so `static T *p = NULL;` is no start-up
+;; initializer there, but a zero in the data, as `= 0` is. Set by
+;; __c4lc_init instead, it was set after a constructor of a unit before it
+;; had stored the global (glib's quark table, NULL again after glib_init:
+;; plan-lp64 L8c). Only under -mlp64, where NULL has that form; the other
+;; models' objects are the bytes they were.
+(define p:lpnull? (lambda ()
+	(if (p:lp?)
+		(begin
+			(define r (p:nullcast p:toks))
+			(if r (p:endtok? (head (head r))) false))
+		false)))
+;; the tokens after `(void *)0` or `((void *)0)` at TS, or false
+(define p:nullcast (lambda (ts)
+	(if (= (head (head ts)) 'Lparen)
+		(if (= (head (head (tail ts))) 'Void)
+			(if (= (head (index ts 2)) 'Mul)
+				(if (= (head (index ts 3)) 'Rparen)
+					(if (= (head (index ts 4)) 'Num)
+						(if (= (p:second (index ts 4)) 0) (tail (tail (tail (tail (tail ts))))) false)
+					false)
+				false)
+			false)
+		(if (= (head (head (tail ts))) 'Lparen)
+			(begin
+				(define r (p:nullcast (tail ts)))
+				(if r (if (= (head (head r)) 'Rparen) (tail r) false) false))
+			false))
+	false)))
 (define p:dyninit? (lambda ()
 	(begin
 		(define k (p:kind))
 		(define k2 (head (head (tail p:toks))))
 		(if (p:strtok? k) false
+		(if (p:lpnull?) false
 		;; &a[k] is a + k, set at start-up (Doom's `boolean *mousebuttons =
 		;; &mousearray[1];`)
 		(if (= k 'And) (if (= k2 'Id) (if (p:endtok? (head (head (tail (tail p:toks))))) false true) true)
@@ -3325,7 +3356,7 @@
 		(if (if (= k 'Id) (p:endtok? k2) false) false
 		(if (if (p:fptok? k) (p:endtok? k2) false) false
 		(if (if (= k 'Sub) (if (p:fptok? k2) (p:endtok? (head (head (tail (tail p:toks))))) false) false) false
-		(p:dynscan p:toks 0))))))))))
+		(p:dynscan p:toks 0)))))))))))
 (define p:dynscan (lambda (ts d)
 	(begin
 		(define t (head ts))

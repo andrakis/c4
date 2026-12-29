@@ -627,14 +627,21 @@ static int optpos;
 
 int getopt(int argc, char **argv, char *opts) {
     char *a, *p;
-    int c;
+    int c, inorder;
     optarg = 0;
     if (optind == 0) { optind = 1; optpos = 0; }       // glibc's way to start over
-    if (*opts == '+' || *opts == '-') ++opts;           // GNU's: no permuting, which this never does
+    // GNU's '+': no permuting, which this never does; and '-': each
+    // argument that is no option comes back in its place, as option 1 with
+    // it in optarg (Busybox's ulimit: `ulimit -s 4096` is -s, then 4096)
+    inorder = *opts == '-';
+    if (*opts == '+' || *opts == '-') ++opts;
     if (optind >= argc) return -1;
     a = argv[optind];
     if (optpos == 0) {
-        if (a[0] != '-' || a[1] == 0) return -1;
+        if (a[0] != '-' || a[1] == 0) {
+            if (inorder) { optarg = a; ++optind; return 1; }
+            return -1;
+        }
         if (a[1] == '-' && a[2] == 0) { ++optind; return -1; }
         optpos = 1;
     }
@@ -645,6 +652,12 @@ int getopt(int argc, char **argv, char *opts) {
         if (opterr && opts[0] != ':') fprintf(stderr, "%s: unknown option -- %c\n", argv[0], c);
         if (!a[optpos]) { ++optind; optpos = 0; }
         return '?';
+    }
+    // GNU's '::': an argument only in the same word, else none
+    if (p[1] == ':' && p[2] == ':') {
+        if (a[optpos]) optarg = a + optpos;
+        ++optind; optpos = 0;
+        return c;
     }
     if (p[1] == ':') {
         if (a[optpos]) optarg = a + optpos;

@@ -82,6 +82,7 @@ int sigprocmask(int how, sigset_t *set, sigset_t *old);
 int pthread_sigmask(int how, sigset_t *set, sigset_t *old);
 int sigsuspend(sigset_t *mask);
 int sigpending(sigset_t *set);               // come while blocked, and waiting
+int sigwait(sigset_t *set, int *sig);        // one of SET, blocked, taken when it waits (L7)
 int sigemptyset(sigset_t *s);
 int sigfillset(sigset_t *s);
 int sigaddset(sigset_t *s, int sig);

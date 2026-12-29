@@ -3997,6 +3997,10 @@ disk-pkgs: c4ix-pkgs
 # the names and menu lines against the disk's own, private files refused
 test-pkgs-build: c4ix-pkgs
 	python3 -I tools/test-mkpkg.py $(PKG_ARGS)
+# ... and from a staged tree (pkgs/README.md's tree:, plan-buildtools.md B4):
+# a made-up port's, in a scratch tree, with no disk and no build
+test-mkpkg-tree:
+	python3 -I tools/test-mkpkg-tree.py
 # pkgs/base-symbols.list, the table mkpkg gives each package its needs-base:
 # from (tools/pkgabi.py; docs/c4ix-packages.md, "The base a package needs"):
 # each symbol base's libraries export, with the oldest base known to have it.
@@ -4097,7 +4101,7 @@ pkg-publish: c4ix-pkgs
 	python3 -I tools/test-mkpkg.py $(PKG_ARGS) | tail -3
 	PKG_RSH='ssh -i $(PKG_SSH) -o IdentitiesOnly=yes' PKG_KEY=src/c4ix/pkg-keys/c4pkg.pub bash tools/pkg-publish.sh $(PKG_PUBLIC) .c4pc/pkgs-public \
 	  $$(git rev-parse --short=8 HEAD) $(DEST) $(PKG_PUBLIC_KEEP)
-.PHONY: c4ix-pkgs test-pkgs-build test-pkg test-pkg-keep test-pkg-boot test-pkg-kernel test-pkg-revert test-pkg-net test-pkg-hist test-pkgsets test-c4si-net pkg-repo pkg-publish
+.PHONY: c4ix-pkgs test-pkgs-build test-mkpkg-tree test-pkg test-pkg-keep test-pkg-boot test-pkg-kernel test-pkg-revert test-pkg-net test-pkg-hist test-pkgsets test-c4si-net pkg-repo pkg-publish
 # Linux on OpenRISC (plan B, pc/hvor1k.c): c4or1k's modules (its main.c
 # aside) for the kernels, with pc/or1kshim.h in native.h's place, linked
 # into one object whose every symbol objcopy prefixes or1k_ -- the ones it
@@ -4896,6 +4900,38 @@ PHONY += test-c4ix-c99
 test-c4ix-bsdbuild: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar $(if $(wildcard ports/ncurses/c4.mk),ncurses-host ncurses-terminfo)
 	bash $(C4PC_TESTS)/test-c4ix-bsdbuild.sh
 PHONY += test-c4ix-bsdbuild
+# The classic build tools built inside C4IX by their own configure and make
+# (helios ~/gate/plans/plan-buildtools.md): NAME-built runs ports/NAME's
+# c4/build.sh in a 32-bit C4IX (src/c4pc/buildtools/built.sh) and leaves the
+# staged tree in .c4pc/built/NAME/ix32 for pkgs/NAME.txt (mkpkg's tree:).
+# By hand, and before a publish: it takes half an hour and more
+m4-built: c4pc-host c4bb-images
+	bash $(C4PC_SRC)/buildtools/built.sh m4
+PHONY += m4-built
+# ... and the m4 it made against the host's m4 1.4.21, byte for byte: what
+# bison and flex give m4 for the tree's grammars and scanners, m4's examples
+# and a frozen state (src/c4pc/tests/test-c4ix-m4.sh). After make m4-built
+test-c4ix-m4: c4pc-host c4bb-images
+	bash $(C4PC_TESTS)/test-c4ix-m4.sh
+PHONY += test-c4ix-m4
+# flex the same way, GNU m4's stage on its build's PATH (flex runs m4): after
+# make m4-built. test-c4ix-flex holds what it writes, the scanners, headers
+# and reports of the tree's .l files, to the host's flex 2.6.4
+flex-built: c4pc-host c4bb-images
+	bash $(C4PC_SRC)/buildtools/built.sh flex m4
+PHONY += flex-built
+test-c4ix-flex: c4pc-host c4bb-images
+	bash $(C4PC_TESTS)/test-c4ix-flex.sh
+PHONY += test-c4ix-flex
+# GNU Bison the same way (it runs m4 too): after make m4-built.
+# test-c4ix-bison holds the parsers it writes for the tree's grammars to
+# bison 3.8.2 as released, built by gcc from the same tree
+bison-built: c4pc-host c4bb-images
+	bash $(C4PC_SRC)/buildtools/built.sh bison m4
+PHONY += bison-built
+test-c4ix-bison: c4pc-host c4bb-images
+	bash $(C4PC_TESTS)/test-c4ix-bison.sh
+PHONY += test-c4ix-bison
 # configure step 4 (test-c4ix-configure.sh, which test-c4pc runs too):
 # uname, config.guess and config.sub saying c4m32/c4m64-unknown-c4ix, and
 # c4configure putting them in a package and running its configure under ash

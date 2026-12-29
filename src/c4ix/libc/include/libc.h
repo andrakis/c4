@@ -893,6 +893,7 @@ FILE *fopen(const char *path, const char *mode);
 FILE *freopen(const char *path, const char *mode, FILE *f);
 FILE *fdopen(int fd, const char *mode);
 #endif
+FILE *tmpfile();                        // "w+", a file nobody can name, gone at its last close (posix.c)
 // CMD run by /bin/sh -c, its output to read ("r") or its input to write ("w"),
 // and waited for: pclose gives its status as waitpid does (posix.c)
 FILE *popen(char *cmd, char *mode);
@@ -936,6 +937,11 @@ long  ftell(FILE *f);
 int   fseek(FILE *f, long off, int whence);
 off_t ftello(FILE *f);          // ftell and fseek with an off_t: past 2 GB too (ftell's long says -1 there)
 int   fseeko(FILE *f, off_t off, int whence);
+// C's place in a FILE, and getting there again: ftello's and fseeko's
+// offset (one locale, a byte a character: no conversion state to keep)
+typedef struct __c4ix_fpos { off_t __pos; } fpos_t;
+int   fgetpos(FILE *f, fpos_t *pos);
+int   fsetpos(FILE *f, fpos_t *pos);
 void  rewind(FILE *f);
 #ifndef __c4_gcc__
 int   sscanf(char *s, char *fmt, ...);
@@ -1077,6 +1083,7 @@ struct tm *gmtime(time_t *t);
 struct tm *localtime(time_t *t);
 time_t mktime(struct tm *tm);
 time_t timegm(struct tm *tm);     // mktime: the time zone is UTC
+double difftime(time_t a, time_t b);  // a - b, seconds (math.c: a double)
 // the time zone, UTC's: tzset sets nothing, and these say so
 extern char *tzname[2];           // "UTC", "UTC"
 extern long timezone;             // 0

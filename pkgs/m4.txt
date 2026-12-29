@@ -1,0 +1,13 @@
+from: ports/m4
+tree: .c4pc/built/m4
+package: m4
+arch: ix32
+files: *
+version: 1.4.21
+group: tools
+summary: GNU m4, the macro processor flex, bison and autoconf run
+description: GNU m4 1.4.21 as /usr/bin/m4, with its manual page and info
+ manual. Built inside C4IX by its own configure and make (make m4-built,
+ plan-buildtools.md T1); the fork andrakis/c4-m4 is its source.
+licence: GPL-3.0-or-later
+publish: no

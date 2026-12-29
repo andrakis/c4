@@ -14,6 +14,9 @@
 // - PATH has /usr/busybox/mmu/bin and /usr/busybox/bin first, the tools a
 //   configure script calls (sed, awk, expr, ...): only while it runs.
 // - CC is c99, cc driven as gcc is, unless CC is set.
+// - CONFIG_SITE is /usr/share/misc/config.site, unless it is set: what
+//   configure's own probes get wrong on C4IX (that the calls libc.h
+//   renames at 32 bits are there: plan-buildtools.md T1).
 // - --disable-dependency-tracking first, where the script knows it and
 //   no ARG names it: automake's tracking needs GNU make, which C4IX has
 //   not, and config.status stops at its depfiles step without it.
@@ -106,6 +109,7 @@ static int isvar(char *e, char *name) {
 int main(int argc, char **argv) {
     int st[4], i, k, r, n, dt, pid, ws[2];
     char name[PATHW], **env, **old, **av, *path, *cc, *s;
+    int site;
 
     if (ustat("configure", st) < 0 || st[0] != 2) {
         ufprintf(STDERR, "c4configure: no ./configure here\n");
@@ -123,8 +127,10 @@ int main(int argc, char **argv) {
     env = (char **)ualloc(NENV * sizeof(char *));
     path = "/bin";
     cc = 0;
+    site = 0;
     k = 0;
-    while (old && *old && k < NENV - 6) {
+    while (old && *old && k < NENV - 7) {
+        if (isvar(*old, "CONFIG_SITE")) site = 1;
         if (isvar(*old, "PATH")) path = *old + 5;
         else if (isvar(*old, "CC")) { cc = *old; env[k] = *old; ++k; }
         else if (!isvar(*old, "SHELL") && !isvar(*old, "CONFIG_SHELL")) { env[k] = *old; ++k; }
@@ -134,6 +140,7 @@ int main(int argc, char **argv) {
     env[k] = "CONFIG_SHELL=/bin/ash"; ++k;
     env[k] = "SHELL=/bin/ash"; ++k;
     if (!cc) { env[k] = "CC=c99"; ++k; }
+    if (!site && ustat("/usr/share/misc/config.site", st) == 0) { env[k] = "CONFIG_SITE=/usr/share/misc/config.site"; ++k; }
     env[k] = 0;
 
     // --disable-dependency-tracking, where configure has it and ARG... not

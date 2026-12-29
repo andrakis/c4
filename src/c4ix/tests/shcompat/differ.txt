@@ -2,7 +2,6 @@
 # held to pins/NAME.txt (its record: stdout, @@stderr some|none, @@rc N) instead.
 pipe_while_read_var  the last pipeline stage runs in the shell, as ksh's (plan-shell.md D3)
 pe_hash_star         ${#@} is the count, as bash and dash; ash gives a length
-pipe_shell_stage_bounded  ash loops on EPIPE: C4IX's SIGPIPE is harmless (D8)
 exec_stdin           ash's rm cannot remove a file the shell holds open
 kill_self_term       ash on C4IX has no kill (no job control)
 kill_child_term      ash on C4IX has no kill

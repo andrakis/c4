@@ -1080,9 +1080,12 @@ int fchdir(int fd) {
 }
 // PATH made a symbolic link to TARGET, a path that need not be there (the
 // kernel's SYS_SYMLINK): EEXIST, ENOENT, ENOTDIR, ENOSPC, EROFS ...
+int __c4ix_slash(char *p);          // unix.c: PATH ends in '/' (a directory, or nothing)
+int __c4ix_slash_new(char *path);   // ... for a name to make: EEXIST or ENOENT
 int symlink(char *target, char *path) {
     int r;
     if (!target || !path || !path[0] || !target[0]) { errno = ENOENT; return -1; }
+    if (__c4ix_slash(path)) return __c4ix_slash_new(path);
     if ((r = usymlink(target, path)) < 0) { errno = 0 - r; return -1; }
     return 0;
 }
@@ -1122,8 +1125,16 @@ ssize_t readlinkat(int dirfd, char *path, char *buf, int n) {
     return readlink(path, buf, n);
 }
 ssize_t readlink(char *path, char *buf, int n) {
+    struct stat st;
     int k;
     if (!path || !path[0]) { errno = ENOENT; return -1; }
+    // "LINK/" is what the link names, which is no link: EINVAL for a
+    // directory, ENOTDIR for anything else (Linux's)
+    if (__c4ix_slash(path)) {
+        if (stat(path, &st) < 0) return -1;
+        errno = S_ISDIR(st.st_mode) ? EINVAL : ENOTDIR;
+        return -1;
+    }
     if (n <= 0) { errno = EINVAL; return -1; }
     if ((k = __c4ix_sys(KS_READLINK, (int)path, (int)buf, n)) >= 0) return k;
     errno = k < -1 ? 0 - k : ENOENT;
@@ -1770,6 +1781,7 @@ int fchmod(int fd, mode_t mode) {
 int mkfifo(char *path, mode_t mode) {
     int r;
     if (!path || !path[0]) { errno = ENOENT; return -1; }
+    if (__c4ix_slash(path)) return __c4ix_slash_new(path);
     if ((r = __c4ix_sys(291, (int)path, 4096 | (mode & 4095), 0)) < 0) { errno = r == -1 ? EPERM : 0 - r; return -1; }
     return 0;
 }
@@ -2384,3 +2396,214 @@ sem_t *sem_open(const char *name, int oflag, ...) { errno = ENOSYS; return SEM_F
 int sem_close(sem_t *s) { errno = ENOSYS; return -1; }
 int sem_unlink(const char *name) { errno = ENOSYS; return -1; }
 
+
+// ---- tmpfile and posix_spawn (helios ~/gate/plans/plan-buildtools.md, T0) ----
+
+// tmpfile: a file nobody else can name, "w+": made in /tmp by mkstemp and
+// its name unlinked at once; the file goes at its last close
+FILE *tmpfile() {
+    char name[24];
+    int fd, e;
+    FILE *f;
+    strcpy(name, "/tmp/tmpfXXXXXX");
+    if ((fd = mkstemp(name)) < 0) return 0;
+    unlink(name);
+    if (!(f = fdopen(fd, "w+"))) { e = errno; close(fd); errno = e; return 0; }
+    return f;
+}
+
+#include <spawn.h>
+
+// a file action: what the child does, in order, before execve
+enum { SPA_OPEN = 1, SPA_CLOSE, SPA_DUP2, SPA_CHDIR, SPA_FCHDIR };
+struct __c4ix_spawn_act { int op, fd, fd2, oflag, mode; char *path; };
+
+int posix_spawn_file_actions_init(posix_spawn_file_actions_t *a) {
+    a->__used = 0; a->__cap = 0; a->__acts = 0;
+    return 0;
+}
+int posix_spawn_file_actions_destroy(posix_spawn_file_actions_t *a) {
+    int i;
+    i = 0;
+    while (i < a->__used) { if (a->__acts[i].path) free(a->__acts[i].path); ++i; }
+    if (a->__acts) free((char *)a->__acts);
+    a->__used = 0; a->__cap = 0; a->__acts = 0;
+    return 0;
+}
+// a descriptor a child can have: 0 to OPEN_MAX - 1 (EBADF otherwise, as POSIX says)
+static int spa_badfd(int fd) { return fd < 0 || fd >= sysconf(_SC_OPEN_MAX); }
+static struct __c4ix_spawn_act *spa_add(posix_spawn_file_actions_t *a, int op) {
+    struct __c4ix_spawn_act *n, *p;
+    int cap;
+    if (a->__used == a->__cap) {
+        cap = a->__cap ? a->__cap * 2 : 8;
+        if (!(n = (struct __c4ix_spawn_act *)realloc((char *)a->__acts, cap * sizeof(struct __c4ix_spawn_act)))) return 0;
+        a->__acts = n;
+        a->__cap = cap;
+    }
+    p = a->__acts + a->__used;
+    ++a->__used;
+    p->op = op; p->fd = -1; p->fd2 = -1; p->oflag = 0; p->mode = 0; p->path = 0;
+    return p;
+}
+static int spa_path(posix_spawn_file_actions_t *a, int op, int fd, const char *path, int oflag, int mode) {
+    struct __c4ix_spawn_act *p;
+    char *s;
+    if (!(s = strdup((char *)path))) return ENOMEM;
+    if (!(p = spa_add(a, op))) { free(s); return ENOMEM; }
+    p->fd = fd; p->path = s; p->oflag = oflag; p->mode = mode;
+    return 0;
+}
+int posix_spawn_file_actions_addopen(posix_spawn_file_actions_t *a, int fd, const char *path, int oflag, mode_t mode) {
+    if (spa_badfd(fd)) return EBADF;
+    return spa_path(a, SPA_OPEN, fd, path, oflag, mode);
+}
+int posix_spawn_file_actions_addclose(posix_spawn_file_actions_t *a, int fd) {
+    struct __c4ix_spawn_act *p;
+    if (spa_badfd(fd)) return EBADF;
+    if (!(p = spa_add(a, SPA_CLOSE))) return ENOMEM;
+    p->fd = fd;
+    return 0;
+}
+int posix_spawn_file_actions_adddup2(posix_spawn_file_actions_t *a, int fd, int newfd) {
+    struct __c4ix_spawn_act *p;
+    if (spa_badfd(fd) || spa_badfd(newfd)) return EBADF;
+    if (!(p = spa_add(a, SPA_DUP2))) return ENOMEM;
+    p->fd = fd; p->fd2 = newfd;
+    return 0;
+}
+int posix_spawn_file_actions_addchdir(posix_spawn_file_actions_t *a, const char *path) { return spa_path(a, SPA_CHDIR, -1, path, 0, 0); }
+int posix_spawn_file_actions_addfchdir(posix_spawn_file_actions_t *a, int fd) {
+    struct __c4ix_spawn_act *p;
+    if (spa_badfd(fd)) return EBADF;
+    if (!(p = spa_add(a, SPA_FCHDIR))) return ENOMEM;
+    p->fd = fd;
+    return 0;
+}
+int posix_spawn_file_actions_addchdir_np(posix_spawn_file_actions_t *a, const char *path) { return posix_spawn_file_actions_addchdir(a, path); }
+int posix_spawn_file_actions_addfchdir_np(posix_spawn_file_actions_t *a, int fd) { return posix_spawn_file_actions_addfchdir(a, fd); }
+
+int posix_spawnattr_init(posix_spawnattr_t *at) {
+    at->__flags = 0; at->__pgrp = 0;
+    sigemptyset(&at->__sd); sigemptyset(&at->__ss);
+    return 0;
+}
+int posix_spawnattr_destroy(posix_spawnattr_t *at) { return 0; }
+int posix_spawnattr_getflags(const posix_spawnattr_t *at, short *flags) { *flags = at->__flags; return 0; }
+int posix_spawnattr_setflags(posix_spawnattr_t *at, short flags) {
+    if (flags & ~0xFF) return EINVAL;
+    at->__flags = flags;
+    return 0;
+}
+int posix_spawnattr_getpgroup(const posix_spawnattr_t *at, pid_t *pg) { *pg = at->__pgrp; return 0; }
+int posix_spawnattr_setpgroup(posix_spawnattr_t *at, pid_t pg) { at->__pgrp = pg; return 0; }
+int posix_spawnattr_getsigdefault(const posix_spawnattr_t *at, sigset_t *s) { *s = at->__sd; return 0; }
+int posix_spawnattr_setsigdefault(posix_spawnattr_t *at, const sigset_t *s) { at->__sd = *s; return 0; }
+int posix_spawnattr_getsigmask(const posix_spawnattr_t *at, sigset_t *s) { *s = at->__ss; return 0; }
+int posix_spawnattr_setsigmask(posix_spawnattr_t *at, const sigset_t *s) { at->__ss = *s; return 0; }
+
+// The child's side, between vfork and execve: it shares this program's
+// memory then (libc.h), so it changes nothing here -- not libc's signal
+// table, not environ -- only its own task's descriptors, directory, ids,
+// group and the kernel's ignored marks. 0, or the errno that stopped it
+static int spawn_child(const posix_spawn_file_actions_t *acts, const posix_spawnattr_t *at) {
+    struct __c4ix_spawn_act *p;
+    int i, fd, fl;
+    fl = at ? at->__flags : 0;
+    if (fl & POSIX_SPAWN_SETSID) { if (setsid() < 0) return errno; }
+    if (fl & POSIX_SPAWN_SETPGROUP) { if (setpgid(0, at->__pgrp) < 0) return errno; }
+    if (fl & POSIX_SPAWN_RESETIDS) {
+        if (setgid(getgid()) < 0) return errno;
+        if (setuid(getuid()) < 0) return errno;
+    }
+    if (fl & POSIX_SPAWN_SETSIGDEF) {
+        i = 1;
+        while (i < NSIG) {
+            if (i != SIGKILL && i != SIGSTOP && SIG_HAS(at->__sd.__bits, i)) __c4ix_sys(KS_SIGIGN, i, 0, 0);
+            ++i;
+        }
+    }
+    i = 0;
+    while (acts && i < acts->__used) {
+        p = acts->__acts + i;
+        if (p->op == SPA_OPEN) {
+            if ((fd = open(p->path, p->oflag, p->mode)) < 0) return errno;
+            if (fd != p->fd) {
+                if (dup2(fd, p->fd) < 0) return errno;
+                close(fd);
+            }
+        } else if (p->op == SPA_CLOSE) close(p->fd);     // EBADF ignored, as glibc does
+        else if (p->op == SPA_DUP2) {
+            // to itself: what POSIX 2024 says, its close-on-exec cleared
+            if (p->fd == p->fd2) { if (fcntl(p->fd, F_SETFD, 0) < 0) return errno; }
+            else if (dup2(p->fd, p->fd2) < 0) return errno;
+        } else if (p->op == SPA_CHDIR) { if (chdir(p->path) < 0) return errno; }
+        else if (p->op == SPA_FCHDIR) { if (fchdir(p->fd) < 0) return errno; }
+        ++i;
+    }
+    return 0;
+}
+
+// FILE along PATH, as execvp looks (the child's side): the errno of the
+// last that failed, EACCES before ENOENT
+static int spawn_path(const char *file, char *const argv[], char *const envp[]) {
+    char buf[PATH_MAX], *path, *e;
+    int n, f, err;
+    path = getenv("PATH");
+    if (!path) path = "/bin:/usr/bin";
+    f = strlen((char *)file);
+    err = ENOENT;
+    while (1) {
+        e = strchr(path, ':');
+        n = e ? e - path : strlen(path);
+        if (n + f + 2 <= PATH_MAX) {
+            if (n) { memcpy(buf, path, n); buf[n] = '/'; ++n; }
+            memcpy(buf + n, (char *)file, f + 1);
+            execve(buf, (char **)argv, (char **)envp);
+            if (errno == EACCES) err = EACCES;
+            else if (errno != ENOENT && errno != ENOTDIR && err != EACCES) err = errno;
+        }
+        if (!e) break;
+        path = e + 1;
+    }
+    return err;
+}
+
+// both: the child by vfork, its errno brought back through memory the two
+// share; a child that could not execve is waited for here, and its errno
+// is posix_spawn's answer (as glibc's)
+static int spawn_do(pid_t *pidp, const char *path, const posix_spawn_file_actions_t *acts,
+                    const posix_spawnattr_t *at, char *const argv[], char *const envp[], int usepath) {
+    volatile int err;
+    int pid, st, e;
+    e = errno;
+    err = 0;
+    if (!envp) envp = environ;
+    fflush(0);
+    if (!(pid = vfork())) {
+        err = spawn_child(acts, at);
+        if (!err) {
+            if (usepath && !strchr((char *)path, '/')) err = spawn_path(path, argv, envp);
+            else { execve((char *)path, (char **)argv, (char **)envp); err = errno; }
+        }
+        if (!err) err = ENOEXEC;
+        _exit(127);
+    }
+    if (pid < 0) { err = errno; errno = e; return err; }
+    if (err) {
+        while (waitpid(pid, &st, 0) < 0 && errno == EINTR) { }
+        errno = e;
+        return err;
+    }
+    if (pidp) *pidp = pid;
+    errno = e;
+    return 0;
+}
+int posix_spawn(pid_t *pid, const char *path, const posix_spawn_file_actions_t *acts,
+                const posix_spawnattr_t *attr, char *const argv[], char *const envp[]) {
+    return spawn_do(pid, path, acts, attr, argv, envp, 0);
+}
+int posix_spawnp(pid_t *pid, const char *file, const posix_spawn_file_actions_t *acts,
+                 const posix_spawnattr_t *attr, char *const argv[], char *const envp[]) {
+    return spawn_do(pid, file, acts, attr, argv, envp, 1);
+}

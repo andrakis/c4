@@ -40,6 +40,10 @@ echo "guess $g"
 echo "sub $($SHELL build-aux/config.sub $g)"
 echo "sed $(command -v sed)"
 echo "args $*"
+# /usr/share/misc/config.site (plan-buildtools.md T1): given, and what it says
+echo "site $CONFIG_SITE"
+. "$CONFIG_SITE"
+echo "fcntl $ac_cv_func_fcntl lseek $ac_cv_func_lseek"
 deep() { [ $1 -gt 0 ] && deep $(($1 - 1)); return 0; }
 deep 1000 && echo "deep 1000"
 exit 3
@@ -74,7 +78,8 @@ run () {   # run BITS: the session, then its lines against what they must be
   printf '%s\n' "uname C4IX $m C4IX" "guess $m-unknown-c4ix" "sub $m-unknown-c4ix" \
     "c4configure: build-aux/config.guess: C4IX's" "c4configure: build-aux/config.sub: C4IX's" \
     "shell /bin/ash /bin/ash" "cc c99" "guess $m-unknown-c4ix" "sub $m-unknown-c4ix" \
-    "sed /usr/busybox/mmu/bin/sed" "args --disable-dependency-tracking --prefix=/usr/local a b" "deep 1000" "rc 3" "1" "ulimit 4096 4096" "deep 2500" > $W/want$bits.txt
+    "sed /usr/busybox/mmu/bin/sed" "args --disable-dependency-tracking --prefix=/usr/local a b" \
+    "site /usr/share/misc/config.site" "fcntl yes lseek yes" "deep 1000" "rc 3" "1" "ulimit 4096 4096" "deep 2500" > $W/want$bits.txt
   if [ $bits = 32 ]; then
     timeout 900 ./c4pc-host --mmu -m 64 -d $IMAGES/disk --disk $W/disk.img $IMAGES/c4ix32.c4r < $W/in.txt 2>&1 | tr -d '\r' > $o
   else

@@ -1050,14 +1050,78 @@ void perror(char *s) {
 
 // ---- the FILE calls, each under its FILE's lock (threads, above) ----
 
+// fflush of a FILE being read (POSIX 2008, as glibc does): the descriptor
+// goes back to where the reader is, and what was read ahead goes, so that
+// a child given the descriptor reads on from there (m4's syscmd, gnulib's
+// fflush and freadseek). A pipe or a terminal, which can't go back
+// (ESPIPE), keeps what was read ahead
+static int fflush_in(FILE *f) {
+    int ahead;
+    if ((f->flags & __F_DIRTY) || !(f->flags & __F_READ)) return 0;
+    ahead = f->len - f->pos + (f->ungot >= 0);
+    if (ahead <= 0) return 0;
+    if (lseek(f->fd, -ahead, SEEK_CUR) < 0) return errno == ESPIPE ? 0 : EOF;
+    f->pos = 0;
+    f->len = 0;
+    f->ungot = -1;
+    return 0;
+}
+
 int fflush(FILE *f) {
     int r;
     if (!f) return flush_all();        // every FILE: each locked in its own call
     stdio_lock(f);
     r = fflush__u(f);
+    if (r == 0) r = fflush_in(f);
     stdio_unlock(f);
     return r;
 }
+
+// ---- stdio_ext.h: a look into a FILE (glibc's, Solaris's and musl's) ----
+//
+// gnulib's closeout, fpending, freading, fpurge, fseterr, freadahead,
+// freadptr and freadseek call these when the libc has them. Without them
+// gnulib reaches into the FILE of each libc it knows, and on this one stops
+// at "#error Please port gnulib ... to your platform" (m4, bison, flex).
+// Unlocked, as glibc's are
+size_t __fpending(FILE *f) { return (f->flags & __F_DIRTY) ? f->pos : 0; }   // bytes written, not yet out
+size_t __fbufsize(FILE *f) { return f->buf ? BUFSIZ : 0; }
+int __freadable(FILE *f) { return (f->flags & __F_READ) != 0; }
+int __fwritable(FILE *f) { return (f->flags & __F_WRITE) != 0; }
+// opened only to read, or read from last
+int __freading(FILE *f) {
+    if (!(f->flags & __F_READ)) return 0;
+    if (!(f->flags & __F_WRITE)) return 1;
+    return !(f->flags & __F_DIRTY) && (f->len > 0 || f->ungot >= 0 || (f->flags & __F_EOF));
+}
+// opened only to write, or written to last
+int __fwriting(FILE *f) {
+    if (!(f->flags & __F_WRITE)) return 0;
+    return !(f->flags & __F_READ) || (f->flags & __F_DIRTY) != 0;
+}
+int __flbf(FILE *f) { return (f->flags & __F_LINE) != 0; }
+// what is buffered, either way, thrown away
+void __fpurge(FILE *f) {
+    f->pos = 0;
+    f->len = 0;
+    f->ungot = -1;
+    f->flags = f->flags & ~(__F_DIRTY | __F_EOF);
+}
+int fpurge(FILE *f) { __fpurge(f); return 0; }     // the BSDs' name
+void __fseterr(FILE *f) { f->flags = f->flags | __F_ERR; }
+void _flushlbf() { fflush(stdout); }               // the line-buffered FILEs: stdout's the one
+int __fsetlocking(FILE *f, int type) { return 1; } // FSETLOCKING_INTERNAL, whatever is asked
+// musl's: bytes read ahead and not yet taken; where they are, and taking some
+size_t __freadahead(FILE *f) {
+    if (f->flags & __F_DIRTY) return 0;
+    return f->len - f->pos + (f->ungot >= 0);
+}
+char *__freadptr(FILE *f, size_t *sizep) {
+    if ((f->flags & __F_DIRTY) || f->ungot >= 0 || f->pos >= f->len) return 0;
+    *sizep = f->len - f->pos;
+    return f->buf + f->pos;
+}
+void __freadptrinc(FILE *f, size_t inc) { f->pos = f->pos + inc; }
 
 int fputc(int c, FILE *f) {
     int r;
@@ -1163,6 +1227,16 @@ int fseeko(FILE *f, off_t off, int whence) {
     stdio_unlock(f);
     return r;
 }
+
+// fgetpos and fsetpos: ftello's and fseeko's place, as an fpos_t (flex's
+// tables writer goes back to a header's size by them)
+int fgetpos(FILE *f, fpos_t *pos) {
+    off_t at;
+    if ((at = ftello(f)) < 0) return -1;
+    pos->__pos = at;
+    return 0;
+}
+int fsetpos(FILE *f, fpos_t *pos) { return fseeko(f, pos->__pos, SEEK_SET); }
 
 void rewind(FILE *f) {
     stdio_lock(f);

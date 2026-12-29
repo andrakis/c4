@@ -937,13 +937,13 @@ long double acoshl(long double x) { return acosh(x); }
 long double atanhl(long double x) { return atanh(x); }
 long double erfl(long double x) { return erf(x); }
 long double erfcl(long double x) { return erfc(x); }
-long double copysignl(long double x, y) { return copysign(x, y); }
-long double hypotl(long double x, y) { return hypot(x, y); }
-long double fmodl(long double x, y) { return fmod(x, y); }
-long double fminl(long double x, y) { return fmin(x, y); }
-long double fmaxl(long double x, y) { return fmax(x, y); }
-long double powl(long double x, y) { return pow(x, y); }
-long double atan2l(long double y, x) { return atan2(y, x); }
+long double copysignl(long double x, long double y) { return copysign(x, y); }
+long double hypotl(long double x, long double y) { return hypot(x, y); }
+long double fmodl(long double x, long double y) { return fmod(x, y); }
+long double fminl(long double x, long double y) { return fmin(x, y); }
+long double fmaxl(long double x, long double y) { return fmax(x, y); }
+long double powl(long double x, long double y) { return pow(x, y); }
+long double atan2l(long double y, long double x) { return atan2(y, x); }
 long double modfl(long double x, long double *ip) { double i, r; r = modf(x, &i); *ip = i; return r; }
 long double frexpl(long double x, int *e) { return frexp(x, e); }
 long double ldexpl(long double x, int n) { return ldexp(x, n); }

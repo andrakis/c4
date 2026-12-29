@@ -3016,7 +3016,11 @@ still. `c4lc-tree.lisp`: `1 && b` and `0 || b` fold to b only when b is
 them b alone in a test, as before, and b's 1 or 0 elsewhere; `5 || b` is
 1, `0 && b` 0.
 
-c4fc is not changed here. test-c4lc's `c4lc_l2.c`, whose output must be
+**c4fc** has the same, line for line (`gen.f`'s TGEN, NORMB,, KNUM?,
+KNUMCORE; `tree.f`'s BOOLV? and FOLD), so the two compilers' code stays
+the same; test-c4lc-vla runs `c4fc_logval.c` (no long long or floats,
+which c4fc has not) through c4fc against gcc's answers. test-c4lc's
+`c4lc_l2.c`, whose output must be
 c4cc's (c4's own compiler, c4's values), prints `x != 0` for its
 `x = 0 || side(8)`. test-c4lc-vla: `c4lc_logval.c` (gcc's golden,
 at 32 and 64 bits, plain, -O and -minline): values assigned, returned,

@@ -61,7 +61,7 @@
 // So where there is a drive, the tar it inflates to is kept there too,
 // 1:c4ix-base.tar, and 1:c4ix-base.id names the archive it came from:
 // the contents of NAME.id, a digest build-images.sh writes beside the
-// archive, or else its size. A boot whose archive has that id untars the
+// archive (with the tar's CRC-32 and size), or else its size. A boot whose archive has that id untars the
 // kept copy, and neither fetches nor inflates the archive. A new archive
 // has another id and is unpacked again; Reset Files on the page empties
 // the drive, and so does the same. Only for one archive, the root's.
@@ -100,6 +100,7 @@
 // under it looks like one, and then every program on it fails.
 
 #include "c4ix_user.h"
+#include "c4ix_net.h"
 #include "archive.h"
 
 enum {
@@ -549,18 +550,44 @@ static int restore() {
 
 // The archive's id: its NAME.id's first line, else "size N"; 0 if neither.
 //
-// The line is "DIGEST TARSIZE" since 2026-12-24 (build-images.sh): the
-// digest of the archive, and the size of the tar it inflates to, which
-// id_tar gets (-1 where the line has none: an older disk's). The page's
+// The line is "DIGEST CRC TARSIZE" since 2026-12-28 (build-images.sh):
+// the digest of the archive, the CRC-32 of the tar it inflates to (8 hex
+// digits), and that tar's size. id_tar gets the size (-1 where the line
+// has none), id_crc the CRC (id_hascrc 0 where the line has none: an older
+// disk's "DIGEST TARSIZE" of 2026-12-24, or just "DIGEST"). The page's
 // host lets a browser keep a file ten minutes without asking again, and
 // the disk's files are fetched one at a time, so a boot just after a
-// publish can read the new NAME.id beside the old archive it kept; the
-// size the archive inflates to tells them apart (unpack_keep), where the
-// archive's own size is not known before it is read (arc_readfile).
+// publish can read the new NAME.id beside the old archive it kept; what
+// the archive inflates to tells them apart (id_fits), where the archive's
+// own size is not known before it is read (arc_readfile). The size first,
+// then the CRC, which libarc works out as it inflates (arc_crc): tar pads
+// to 10 KB, so two systems a few files apart often inflate to the same
+// size (test-pgup's stale copy did, at c4pc 61c30014). The size stays
+// last on the line, where a persist before the CRC looks for it.
 static int id_tar;
+static int id_crc;
+static int id_hascrc;
+
+// Is P 8 hex digits? Their value, to id_crc
+static int crc_field(char *p) {
+    int i, c, v;
+    i = 0;
+    v = 0;
+    while (i < 8) {
+        c = p[i];
+        if (c >= '0' && c <= '9') c = c - '0';
+        else if (c >= 'a' && c <= 'f') c = c - 'a' + 10;
+        else if (c >= 'A' && c <= 'F') c = c - 'A' + 10;
+        else return 0;
+        v = v * 16 + c;
+        ++i;
+    }
+    id_crc = v;
+    return 1;
+}
 
 static char *archive_id(char *name) {
-    char *idname, *id, *s;
+    char *idname, *id, *s, *t;
     int n, len, st[4];
     n = ustrlen(name);
     idname = (char *)ualloc(n + 4);
@@ -569,6 +596,7 @@ static char *archive_id(char *name) {
     id = arc_readfile(idname, &len);
     free(idname);
     id_tar = 0 - 1;
+    id_hascrc = 0;
     if (id) {
         n = 0;
         while (n < len && id[n] != '\n' && id[n] != '\r') ++n;
@@ -577,7 +605,13 @@ static char *archive_id(char *name) {
             // the tar's size: what follows the last space, all digits
             s = id + n;
             while (s > id && s[-1] >= '0' && s[-1] <= '9') --s;
-            if (s > id && s[-1] == ' ' && *s) { id_tar = 0; while (*s) { id_tar = id_tar * 10 + *s - '0'; ++s; } }
+            if (s > id && s[-1] == ' ' && *s) {
+                t = s - 1;
+                id_tar = 0;
+                while (*s) { id_tar = id_tar * 10 + *s - '0'; ++s; }
+                // and the CRC before it, a word of 8 hex digits after the digest
+                if (t - id >= 10 && t[-9] == ' ' && crc_field(t - 8)) id_hascrc = 1;
+            }
             return id;
         }
         free(id);
@@ -794,14 +828,34 @@ static int arc_nomem() {
 
 static int heap_bytes();
 
-// Is a tar of LEN bytes the one the archive's id names (id_tar)? Not: it
-// is read this boot, as it is, but not kept as that id, so the next boot
-// unpacks the archive again, and it is not taken for the new system's
-// (boot's notice, the stamp's base)
+// CRC V as 8 hex digits, in BUF (9 bytes)
+static char *hex8(int v, char *buf) {
+    int i, c;
+    i = 8;
+    buf[8] = 0;
+    while (i > 0) {
+        --i;
+        c = v & 15;
+        buf[i] = c < 10 ? '0' + c : 'a' + c - 10;
+        v = v >> 4;
+    }
+    return buf;
+}
+static char hexa[9];
+static char hexb[9];
+
+// Is a tar of LEN bytes, CRC-32 CRC, the one the archive's id names
+// (id_tar, id_crc)? Not: it is read this boot, as it is, but not kept as
+// that id, so the next boot unpacks the archive again, and it is not
+// taken for the new system's (boot's notice, the stamp's base)
 static int id_stale;
-static int id_fits(int len) {
-    if (id_tar < 0 || len == id_tar) return 1;
-    ufprintf(STDERR, "persist: the root archive inflates to %d bytes, and its .id says %d: an older copy of it, kept by the browser?\n", len, id_tar);
+static int id_fits(int len, int crc) {
+    if (id_tar >= 0 && len != id_tar)
+        ufprintf(STDERR, "persist: the root archive inflates to %d bytes, and its .id says %d: an older copy of it, kept by the browser?\n", len, id_tar);
+    else if (id_hascrc && ((crc ^ id_crc) & 0xFFFFFFFF))
+        ufprintf(STDERR, "persist: the root archive inflates to a tar of CRC %s, and its .id says %s: an older copy of it, kept by the browser?\n",
+            hex8(crc, hexa), hex8(id_crc, hexb));
+    else return 1;
     ufprintf(STDERR, "persist: it is read as it is, and unpacked again at the next boot: reload the page in ten minutes\n");
     id_stale = 1;
     return 0;
@@ -823,7 +877,7 @@ static int id_fits(int len) {
 // still not fit; then the unpack finds out (NOMEM) as before.
 static int unpack_ram(char *raw, int rawlen, char *id) {
     char *tar;
-    int len, n, room;
+    int len, n, room, crc;
     room = heap_bytes();
     room = room - room / 16;
     if (room > 0 && rawlen >= 18 && (raw[0] & 255) == 0x1F && (raw[1] & 255) == 0x8B) {
@@ -841,14 +895,17 @@ static int unpack_ram(char *raw, int rawlen, char *id) {
     if (rawlen >= 2 && (raw[0] & 255) == 0x1F && (raw[1] & 255) == 0x8B) {
         if (arc_gunzip(raw, rawlen, &tar, &len) < 0) { free(raw); nomem = arc_nomem(); return 0 - 1; }
         free(raw);
+        crc = arc_crc;
     } else {
         tar = raw;
         len = rawlen;
+        // a plain tar: its CRC worked out here, where its id has one to hold it to
+        crc = id_hascrc ? arc_crc32(0, tar, len) : 0;
     }
     n = arc_untar(tar, len, "/", ARC_EXTRACT, 0);
     // a file that could not be written: there is nothing else it can be
     if (n < 0 && !arc_error) { nomem = 1; arc_error = "out of memory for its files"; }
-    if (n >= 0 && id && id_fits(len) && w_open(KID) >= 0 && w_close() >= 0 && w_open(KTAR) >= 0) {
+    if (n >= 0 && id && id_fits(len, crc) && w_open(KID) >= 0 && w_close() >= 0 && w_open(KTAR) >= 0) {
         w_put(tar, len);
         if (w_close() >= 0 && w_open(KID) >= 0) { w_put(id, ustrlen(id)); w_close(); }
     }
@@ -881,7 +938,7 @@ static int unpack_keep(char *name, char *id) {
         return unpack_ram(raw, rawlen, id);
     }
     if (n < 0) { nomem = arc_nomem(); return 0 - 1; }
-    if (id_fits(n) && w_open(KID) >= 0) { w_put(id, ustrlen(id)); w_close(); }
+    if (id_fits(n, arc_crc) && w_open(KID) >= 0) { w_put(id, ustrlen(id)); w_close(); }
     if ((n = lazy_tar(KTAR)) >= 0) uprintf("persist: %s: %d files, unpacked onto drive 1 and read from there\n", name, n);
     return n;
 }
@@ -1581,9 +1638,139 @@ static int usage() {
     return 2;
 }
 
+// ---- a user's save (plan-nonroot.md NR3) -------------------------------------
+// Saving is root's (drive 1's registers, the host's files), but the person
+// at the desktop is not root: the daemon (persist -d, root's, which init or
+// the desktop boot's shell starts) takes a request from anyone. REQ is a
+// FIFO, 0622 root's, anyone's to write a line into; the daemon saves, at
+// most once a second, and writes DONE, "COUNT RESULT" (0644 root's), which
+// the one who asked waits to see change. PIDF says which task the daemon is.
+// Anyone may ask: the daemon saves the whole tree as it does each minute.
+enum { P_NONBLOCK = 2048, P_FIFO_MODE = 402, P_DONE_MODE = 420 };
+static char *REQ = "/var/run/persist";
+static char *DONE = "/var/run/persist.done";
+static char *PIDF = "/var/run/persist.pid";
+static int done_n, done_rc;
+// DONE's count and result, if root wrote it (a file, not a link, none but
+// root's to write): its count, or 0
+static int done_read() {
+    char buf[32], *p;
+    int fd, n, st[ST_WORDS];
+    done_rc = 0;
+    if ((fd = uopen(DONE, O_RD | O_NOFOLLOW)) < 0) return 0;
+    if (ufstat(fd, st, ST_WORDS) < 0 || st[ST_TYPE] != 2 || st[ST_UID] != 0 || (st[ST_MODE] & 18)) { uclose(fd); return 0; }
+    n = uread(fd, buf, 31);
+    uclose(fd);
+    if (n <= 0) return 0;
+    buf[n] = 0;
+    p = buf;
+    n = uatoi(p);
+    while (*p >= '0' && *p <= '9') ++p;
+    while (*p == ' ') ++p;
+    done_rc = uatoi(p);
+    return n;
+}
+static void done_write(int rc) {
+    char buf[32], *o;
+    int fd;
+    ++done_n;
+    o = buf;
+    uitoa(done_n, o); while (*o) ++o;
+    *o++ = ' ';
+    uitoa(rc, o); while (*o) ++o;
+    *o++ = 10;
+    uunlink(DONE);
+    if ((fd = uopen3(DONE, O_WR | O_CREATE | O_NOFOLLOW, P_DONE_MODE | UMODE_GIVEN)) < 0) return;
+    write(fd, buf, o - buf);
+    uclose(fd);
+}
+// the daemon there, and running: its pid file root's, naming a task called
+// persist that is root's
+static int daemon_up() {
+    char buf[32];
+    int fd, n, st[ST_WORDS], info[TASKINFO_WORDS], i, pid;
+    char *nm, *b;
+    if ((fd = uopen(PIDF, O_RD | O_NOFOLLOW)) < 0) return 0;
+    if (ufstat(fd, st, ST_WORDS) < 0 || st[ST_TYPE] != 2 || st[ST_UID] != 0 || (st[ST_MODE] & 18)) { uclose(fd); return 0; }
+    n = uread(fd, buf, 31);
+    uclose(fd);
+    if (n <= 0) return 0;
+    buf[n] = 0;
+    if ((pid = uatoi(buf)) <= 1) return 0;
+    i = 0;
+    while (utaskinfo(i, info)) {
+        if (info[0] == pid) {
+            if (info[2] == TS_ZOMBIE || info[TI_UID] != 0) return 0;
+            nm = (char *)(info + 8); b = nm;
+            while (*nm) { if (*nm == '/') b = nm + 1; ++nm; }
+            return ustarts(b, "persist");
+        }
+        ++i;
+    }
+    return 0;
+}
+// a user's persist save: the daemon asked, and its answer waited for (60 s)
+static int ask_save() {
+    int fd, n0, k;
+    if (!daemon_up()) {
+        ufprintf(STDERR, "persist: nothing keeps the changes here (no persist -d), and only root may save them\n");
+        return 1;
+    }
+    n0 = done_read();
+    if ((fd = uopen(REQ, O_WR | P_NONBLOCK | O_NOFOLLOW)) < 0) { ufprintf(STDERR, "persist: cannot ask the daemon (%s)\n", REQ); return 1; }
+    write(fd, "save\n", 5);
+    uclose(fd);
+    k = 0;
+    while (k < 600) {
+        umsleep(100);
+        if (done_read() != n0) {
+            if (done_rc) { ufprintf(STDERR, "persist: the daemon's save failed\n"); return 1; }
+            uprintf("persist: saved\n");
+            return 0;
+        }
+        ++k;
+    }
+    ufprintf(STDERR, "persist: asked the daemon, but no save came in 60 s\n");
+    return 1;
+}
+// the daemon's half: REQ made afresh (a FIFO, 0622), read without waiting,
+// and a writer of its own on it so that a reader's poll does not see the
+// end each time the last writer leaves; PIDF its task id. The fd, or -1
+static int req_open() {
+    char pt[16];
+    int fd, w, k;
+    umkdir("/var");
+    umkdir2("/var/run", 493 | UMODE_GIVEN);
+    uunlink(REQ);
+    if (umkfifo(REQ, P_FIFO_MODE) < 0) return 0 - 1;
+    uchmod(REQ, P_FIFO_MODE);
+    if ((fd = uopen(REQ, O_RD | P_NONBLOCK | O_NOFOLLOW)) < 0) return 0 - 1;
+    if ((w = uopen(REQ, O_WR | P_NONBLOCK | O_NOFOLLOW)) < 0) { uclose(fd); return 0 - 1; }
+    done_n = done_read();
+    uunlink(PIDF);
+    if ((k = uopen3(PIDF, O_WR | O_CREATE | O_NOFOLLOW, P_DONE_MODE | UMODE_GIVEN)) >= 0) {
+        uitoa(getpid(), pt);
+        write(k, pt, ustrlen(pt));
+        write(k, "\n", 1);
+        uclose(k);
+    }
+    return fd;
+}
+// up to MS for a request on FD: 1 if one came (all of it read), else 0
+static int req_wait(int fd, int ms) {
+    int p[3], n, any;
+    char buf[64];
+    if (fd < 0) { umsleep(ms); return 0; }
+    p[0] = fd; p[1] = POLL_IN; p[2] = 0;
+    if (upoll(p, 1, ms) <= 0 || !(p[2] & POLL_IN)) return 0;
+    any = 0;
+    while ((n = uread(fd, buf, 64)) > 0) any = 1;
+    return any;
+}
+
 int main(int argc, char **argv) {
     char *me, *to;
-    int i, secs, last, rc;
+    int i, secs, last, rc, rq, asked;
 
     hdr = (char *)malloc(BLOCK);
     chunk = (char *)malloc(CHUNK);
@@ -1600,6 +1787,8 @@ int main(int argc, char **argv) {
         __c4_opcode(0, 0, 0, 252);
         if (ustarts(me, "sync") && ugeteuid()) return 0;
     }
+    // a user's save: the daemon's to do (above)
+    if (ugeteuid() && argc > 1 && same(argv[1], "save")) return ask_save();
     if (!uroot("persist", "save the changes")) return 1;
     if (__c4_info() & C4I_MMU) uioperm(UIOPERM_DEV);
     if (argc > 1 && same(argv[1], "boot")) return boot(argc, argv);
@@ -1671,17 +1860,22 @@ int main(int argc, char **argv) {
         survey();
         last = sig;
         freewalk();
+        // users' saves asked for (NR3, above); without the FIFO, each minute's alone
+        rq = req_open();
         for (;;) {
-            umsleep(secs * 1000);
-            // a save already running: this one next time
-            if (!lock_take(0)) continue;
+            asked = req_wait(rq, secs * 1000);
+            // a save already running: this one next time (an asker is told
+            // once it has run)
+            if (!lock_take(asked)) continue;
             survey();
+            rc = 0;
             if (sig != last) {
                 rc = save(1);
                 if (rc == 0) last = sig;
             }
             freewalk();
             lock_drop();
+            if (asked) { done_write(rc); umsleep(1000); }
         }
     }
     return usage();

@@ -986,7 +986,11 @@ struct e2fs;
 struct e2fs *ext2_mount(int dev, int ro);
 int  ext2_umount(struct e2fs *fs);
 int  ext2_sync(struct e2fs *fs);
-int  ext2_commit(struct e2fs *fs);    // the superblock, where its counts changed
+int  ext2_commit(struct e2fs *fs);    // the superblock, where its counts changed; within 250 ms (plan-editors-speed)
+int  ext2_commit_now(struct e2fs *fs); // ... at once
+void ext2_commit_owed();               // the commits that wait, made
+extern int ext2_commit_due;            // the ms by which a commit that waits is made; 0 none
+void vfs_e2_tick();                    // ... made now (sched.c's idle loop, each syscall)
 int  ext2_mkfs(int dev, int bsize, char *label);
 int  ext2_read(struct e2fs *fs, int ino, char *buf, c4off pos, int len);
 int  ext2_read32(struct e2fs *fs, int ino, char *buf, int pos, int len);   // the same at a place under 2 GB, in ints
@@ -1036,6 +1040,7 @@ int  vfs_statfs(char *path, int *out);    // ext2_statfs's, and the device; -1 i
 int  vfs_sync();
 extern int vfs_wb_due;         // the ms by which writes held back (vfs.c's write-behind) must be on the disk; 0 none
 void vfs_wb_tick();            // ... written now, and committed
+void vfs_keep_big(struct vnode *vn, int max);  // a disk's file up to MAX kept in RAM while there is room (plan-editors-speed)
 void vfs_umount_all();                 // at shutdown: every disk written and marked clean
 int  vfs_chmod(char *path, int mode);
 char *host_name();
@@ -1573,7 +1578,7 @@ enum {
 // so this is purely how many the export can describe at once.
 enum { CK_TASK_SLOTS = 128 };
 enum { CK_SIG_MAX = 64 };
-enum { CK_SIGHUP = 1, CK_SIGINT = 2, CK_SIGQUIT = 3, CK_SIGKILL = 9, CK_SIGUSR1 = 10, CK_SIGALRM = 14, CK_SIGTERM = 15, CK_SIGCHLD = 17, CK_SIGWINCH = 28 };
+enum { CK_SIGHUP = 1, CK_SIGINT = 2, CK_SIGQUIT = 3, CK_SIGKILL = 9, CK_SIGUSR1 = 10, CK_SIGPIPE = 13, CK_SIGALRM = 14, CK_SIGTERM = 15, CK_SIGCHLD = 17, CK_SIGWINCH = 28 };
 // The machine's TLEV word (libjs's ROM, at TLEV_ADDR): where a signal
 // handler returns under the MMU, which lets user mode run nothing else
 // of the kernel's
@@ -1787,13 +1792,21 @@ enum {
     MMU_UWIN = 0x530, MMU_UDIR = 0x534, MMU_TDIR = 0x538,
     MMU_WMODE = 0x53c          // the running task's word, 32 or 0 (c4pcw64.elf, c4pc-host64w: plan-compat32)
 };
+// a directory's pages at 64 bits (c4pc's second MMU window, 0x5c0): 2, the
+// directory is two pages in one run, 1,024 entries of 2 MB, and the two
+// levels reach 2 GB; reads back MMU_DIRMARK | 2 where the machine walks
+// them so (an older c4pc's page 0 is memory there, and reads back what was
+// written: one page, 1 GB). At reset 1 (mmu.c mmu_dir2)
+enum { MMU_DIRPAGES = 0x5c0, MMU_DIRMARK = 0x100 };
 // Where user addresses start: a user page is mapped at its physical
 // address plus this, and kernel mode reaches it at either (libjs's user
 // window). Memory larger than it keeps the identity map.
 enum { MMU_UWIN_BASE = 0x10000000 };   // the window's lowest start
 // The most memory a window fits above (mmu.c mmu_wbase): its end by 2 GB,
 // as addresses are ints, at 32 bits; by 1 GB at 64, where two levels of
-// 512-entry tables reach no further. A sizeof c4lc folds, as MMU_DSHIFT
+// 512-entry tables reach no further -- with one-page directories: two-page
+// ones (MMU_DIRPAGES) reach 2 GB, and then 32 bits' rule holds (mmu.c
+// MMU_WLAST). A sizeof c4lc folds, as MMU_DSHIFT
 #define MMU_UWIN_LAST (0x70000000 - (sizeof(int) >> 3) * 0x40000000)
 // A page table entry's bit the host sets in the kernel's map (UDIR) on a
 // page the kernel or a device has used: it never goes to swap

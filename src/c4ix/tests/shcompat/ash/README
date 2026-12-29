@@ -2,4 +2,10 @@ These are tests from Busybox 1.37.0's shell/ash_test (https://busybox.net,
 GPL-2.0-only, as Busybox is): the ones Busybox's ash itself passes on C4IX,
 294 of 356 (2026-12-26). test-c4ix-ashtests.sh runs each by C4IX's sh as
 run-all runs it and holds the output to NAME.right; ../ash-known.txt lists
-the ones sh does not pass yet. The files are as Busybox has them.
+the ones sh does not pass yet. The files are as Busybox has them, but for
+two names too long for a C4IX from before 2026-12-27 (63-byte names), on
+which an old pkg must still put src-32 and src-64 in place (mkpkg allows
+56): ash-vars/var-no-collapse-arith-at-parse-time is Busybox's
+var-do-not-collapse-arithmetic-expansion-at-parse-time, and
+ash-vars/var-no-tilde-in-param-expansion-in-quotes its
+var-do-not-expand-tilde-in-parameter-expansion-in-quotes.

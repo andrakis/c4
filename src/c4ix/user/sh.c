@@ -1412,7 +1412,7 @@ static char gl_path[PATHW * 2];
 static void gl_walk(char *w, char *mw, int l, char **argv, int *k, int max, char *word) {
     char comp[PATHW], cm[PATHW], name[NAME_MAX];
     char *t;
-    int n, i, st[4], wild, need, j;
+    int n, i, st[4], wild, need, j, d;
     while (*w == '/') { if (l < PATHW * 2 - 1) { gl_path[l] = '/'; ++l; } ++w; ++mw; }
     if (!*w) {
         // the path whole: it must be there
@@ -1450,6 +1450,19 @@ static void gl_walk(char *w, char *mw, int l, char **argv, int *k, int max, char
         return;
     }
     gl_path[l] = 0;
+    // "." and ".." for a component that starts with '.', as POSIX's
+    // shells match them (K13): the kernel lists neither
+    d = 0;
+    while (comp[0] == '.' && d < 2 && *k < max) {
+        ustrcpy(name, d ? ".." : ".");
+        ++d;
+        if (!sh_match(comp, cm, name)) continue;
+        j = ustrlen(name);
+        if (l + j >= PATHW * 2 - 1) continue;
+        ustrcpy(gl_path + l, name);
+        if (!w[n] || (ustat(gl_path, st) >= 0 && st[0] == 1)) gl_walk(w + n, mw + n, l + j, argv, k, max, word);
+        gl_path[l] = 0;
+    }
     i = 0;
     while (*k < max && udirent(l ? gl_path : ".", i, name) >= 0) {
         ++i;
@@ -1458,8 +1471,9 @@ static void gl_walk(char *w, char *mw, int l, char **argv, int *k, int max, char
         j = ustrlen(name);
         if (l + j >= PATHW * 2 - 1) continue;
         ustrcpy(gl_path + l, name);
-        // more components: only through a directory
-        if (w[n] && (ustat(gl_path, st) < 0 || st[0] != 1)) continue;
+        // more components: only through a directory (gl_path is DIR again
+        // for the next entry's udirent)
+        if (w[n] && (ustat(gl_path, st) < 0 || st[0] != 1)) { gl_path[l] = 0; continue; }
         gl_walk(w + n, mw + n, l + j, argv, k, max, word);
         gl_path[l] = 0;
     }
@@ -7536,38 +7550,6 @@ static int sh_kernel_behind() {
     return want && sh_numof("/proc/version", "calls ") < want;
 }
 
-// U7: a desktop boot with `login on` cannot pass "desktop &" to the login
-// shell (Busybox's login execs it), so init leaves a marker (/tmp/c4ix-desktop,
-// root's, 0644; /tmp is never kept, so it is this boot's) and the shell starts
-// the desktop itself -- but only for a ROOT login on the CONSOLE (3.9, decision
-// 5): not a non-root user, and not an SSH or su pty. It then does what init's
-// own --desktop boot does (init.c): persist, the desktop behind, top in front.
-static void sh_desktop_login() {
-    int st[ST_WORDS];
-    int notop, fd, n;
-    char buf[16];
-    if (!interactive) return;
-    if (ugeteuid() != 0) return;                   // a root login only
-    if (uptykind(0) != 0) return;                  // the console, not a pty (SSH/su is 1 or 2)
-    // The marker init leaves is a real root-owned file. /tmp is world-
-    // writable, so a user could drop a symbolic link of this name to a
-    // root-owned file and have the root login follow it. Open it with
-    // O_NOFOLLOW -- the kernel refuses a trailing symbolic link with ELOOP
-    // in one atomic step, with no lstat-then-open race -- then judge the
-    // marker by the opened descriptor's own stat (ufstat), never a name
-    // looked up a second time.
-    if ((fd = uopen("/tmp/c4ix-desktop", O_RD | O_NOFOLLOW)) < 0) return;   // no marker, or a link
-    if (ufstat(fd, st, ST_WORDS) < 0 || st[ST_TYPE] != 2 ||
-        st[ST_UID] != 0 || (st[ST_MODE] & 18)) { uclose(fd); return; }   // root's real file, not others' to write (0022)
-    notop = 0;
-    n = uread(fd, buf, 15);
-    uclose(fd);
-    if (n > 0) { buf[n] = 0; if (ustarts(buf, "notop")) notop = 1; }
-    sh_text("persist -d 60 &", "-desktop");
-    sh_text("desktop &", "-desktop");
-    if (!notop) sh_text("top", "-desktop");
-}
-
 // the big tables, zeroed data, which the image's file does not hold (a
 // shell's .c4r is no bigger for them): 0
 static char *st_args[ARG_MAX];
@@ -7684,7 +7666,6 @@ int main(int argc, char **argv) {
         ++i;
     }
     sh_startfiles(argc, argv);
-    sh_desktop_login();
     sh_loop();
     // a script that ends without exit: the last command's status
     if (!sh_exiting && !sh_synerr) sh_status = sh_last;

@@ -1,7 +1,7 @@
 from: ports/netsurf
 package: netsurf
 arch: ix32
-files: *
+files: netsurf /usr/share/netsurf/*
 version: 3.11
 group: desktop
 summary: NetSurf, the web browser
@@ -12,3 +12,5 @@ description: NetSurf 3.11 as /bin/netsurf, in a window of its own on the
  the certificates it trusts are the system's.
 licence: GPL-2.0-only; its libraries MIT; curl under the curl licence; zlib under Zlib; BearSSL under MIT
 publish: yes
+depends: fonts-liberation
+recommends: fonts-dejavu

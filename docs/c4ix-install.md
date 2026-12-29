@@ -63,6 +63,14 @@ component, from the CD's packages) and an eighth more for ext2's own
 blocks, and 16 MB more: a VM's default disk is far bigger. A swap
 partition, when there is one, is on top of that.
 
+The PC needs 512 MB of memory to boot the ISO's 32-bit system, and so to
+install from it: GRUB loads that system's whole disk archive
+(`/boot/disk.tar`, about 335 MB with NetSurf and the fonts) into memory
+beside c4pc and the machine it runs. 384 MB was enough until the archive
+grew past 330 MB (2026-12-28). The 64-bit system's archive is about 100 MB.
+An installed disk boots from its ext2, with no archive to load, and runs in
+far less ("Booted from the disk", below).
+
 ## The CD's menu
 
 The ISO's GRUB menu has five lines, the first the one it starts:
@@ -502,6 +510,11 @@ it.
 | `screen` | the desktop entries' size, `1024x768` if none |
 | `timeout` | seconds the menu waits |
 | `hostname` | `/etc/hostname` |
+| `user` | the person's login name (plan-nonroot NR6): a-z, 0-9, `_`, `-`, not root's nor a system user's. Without it the disk has root alone, as before. On an upgrade, added only to a disk with nobody of uid 1000 up (`@people DISK 0`), root's password kept |
+| `fullname` | the person's full name, `/etc/passwd`'s fifth field |
+| `pwhash` | the person's password's crypt hash (`$5$...`, or `$6$`), never the password: the installers make it with Busybox's `cryptpw` and write the answers 0600 |
+| `autologin` | `yes`: the person logs in by themselves at boot (`autologin NAME` in `/etc/c4ix.conf`) |
+| `admin` | `password` (the default: `permit persist :wheel` in `/etc/doas.conf`) or `nopass` (`permit nopass :wheel`) |
 | `eject` | 1: the CD comes out at the end |
 | `source` | `cd`, `both`, `net` or `copy` ("Where the packages come from") |
 | `repo` | the internet repository, `https://pkgs.jaithe.dev/` unless said |

@@ -122,8 +122,8 @@ for (const b of builds) {
     if (!inRange(r.from, n('funcs')) || !inRange(r.fromsym, n('syms'))) return 'from';
     if ([1, 2, 7, 8].includes(r.kind)) return inRange(r.target, n('funcs')) ? '' : `target ${r.target}`;
     if (r.kind === 3) return r.target < n('syms') ? '' : `target ${r.target}`;
-    if (r.kind === 5 || r.kind === 10) return strOk(r.target) ? '' : `target ${r.target}`;
-    return r.kind >= 1 && r.kind <= 10 ? '' : `kind ${r.kind}`;
+    if (r.kind === 5 || r.kind === 10 || r.kind === 11) return strOk(r.target) ? '' : `target ${r.target}`;
+    return r.kind >= 1 && r.kind <= 11 ? '' : `kind ${r.kind}`;
   });
   ok(!m, `${B}: references' targets`, m);
   m = every(T.names, r => {

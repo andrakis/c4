@@ -35,6 +35,10 @@
 # (make c4pc.iso), and QEMU with KVM (qemu-system-x86_64).
 #   QEMU=path    the emulator   SMP=N   the PC's processors (default 4:
 #                the guests on processors of their own)
+#   QEMU_MEM=MB  the PC's memory (default 1536: the hypervisor keeps each
+#                guest's 128 MB and its boot archive, c4ix.tar, 103 MB
+#                since NetSurf and the fonts, beside VM 0's 128 MB and
+#                disk.tar; two guests no longer fit in 1024)
 set -u
 cd "$(dirname "$0")/../../.."
 [ -f ~/opt/pctools/env.sh ] && . ~/opt/pctools/env.sh
@@ -50,7 +54,7 @@ done
 if [ ! -x "$Q" ] || [ ! -w /dev/kvm ]; then skip_all "the network in QEMU (no qemu-system-x86_64 with KVM)"; fi
 accel="-accel kvm -cpu host"
 rm -f $W/hd.img $W/ser.sock $W/s.txt; truncate -s 512M $W/hd.img
-timeout 600 "$Q" $accel -smp ${SMP:-4} -m ${QEMU_MEM:-1024} -machine pc,vmport=off -display none -no-reboot \
+timeout 600 "$Q" $accel -smp ${SMP:-4} -m ${QEMU_MEM:-1536} -machine pc,vmport=off -display none -no-reboot \
   -serial unix:$W/ser.sock,server=on,wait=off \
   -drive file=$W/hd.img,format=raw,if=ide,index=0 -drive file=c4pc.iso,media=cdrom,if=ide,index=2 \
   -kernel c4pc.elf -append "--hv --mmu --no-store --gui 1024x768 -- --no-top" \

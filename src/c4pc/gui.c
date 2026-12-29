@@ -45,12 +45,25 @@ static const i32 MASK[10] = {0, 1, 2, 2, 4, 4, 8, 8, 16, 32};
 #define PTR_NONE 7
 #define PTR_LOCK 8
 
-/* TEXT2's fonts (display.js FONTS) as c4pc's faces (mkfont.py's order:
- * DejaVu Sans Mono, Liberation Sans and Bold, Liberation Mono, DejaVu Sans
- * and Bold, Liberation Serif and Bold), and display.js's scale for each */
-static const struct { int face, k100; } FONTMAP[9] = {
-  {0, 100}, {1, 100}, {2, 100}, {3, 100}, {0, 100}, {4, 95}, {5, 95}, {6, 100}, {7, 100},
+/* TEXT2's fonts (display.js FONTS) as faces by family and weight (font.c:
+ * the faces c4pc was given, c4fonts.tar; a family it was not given is the
+ * fallback, face 0, DejaVu Sans Mono), and display.js's scale for each */
+static const struct { const char *family; int weight, k100; } FONTMAP[9] = {
+  {"DejaVu Sans Mono", 400, 100}, {"Liberation Sans", 400, 100}, {"Liberation Sans", 700, 100},
+  {"Liberation Mono", 400, 100}, {"DejaVu Sans Mono", 400, 100}, {"DejaVu Sans", 400, 95},
+  {"DejaVu Sans", 700, 95}, {"Liberation Serif", 400, 100}, {"Liberation Serif", 700, 100},
 };
+/* ... each one's face, found again when the faces change (c4pc-host may
+ * load them after the first text) */
+static int fm_face[9], fm_count = -1;
+static int fm_of(int font) {
+  int n = font_count();
+  if (n != fm_count) {
+    for (int i = 0; i < 9; i++) fm_face[i] = font_named(FONTMAP[i].family, FONTMAP[i].weight, 0);
+    fm_count = n;
+  }
+  return fm_face[font];
+}
 
 typedef struct { int w, h; u32 *px; u8 *alpha; } image;
 enum { IMAGES_MAX = 64 << 20, IMAGES_N = 65536 };   /* a screen's pictures: bytes, and how many */
@@ -259,9 +272,9 @@ void (*gui_text_hook)(int x, int y, const char *s, int n);
 static void text(gui *g, int x, int y, u32 rgb, int size16, int font, int adv, const char *s, int n) {
   if (gui_text_hook) gui_text_hook(x, y, s, n);
   if (font < 0 || font > 8) font = font ? 1 : 0;
-  int face = FONTMAP[font].face;
+  int face = fm_of(font);
   if (size16 < 64) size16 = 64;                 /* Math.max(4, size) * k */
-  if (size16 > 1 << 16) size16 = 1 << 16;       /* a glyph past 512 pixels is not drawn (font.c) */
+  if (size16 > 1 << 16) size16 = 1 << 16;       /* a glyph past 256 pixels is not drawn (c4f.c) */
   size16 = size16 * FONTMAP[font].k100 / 100;
   int base = y + font_top(face, size16);
   i32 pen = x * 64;

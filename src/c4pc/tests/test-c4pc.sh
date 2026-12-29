@@ -305,6 +305,8 @@ bash src/c4pc/tests/test-c4ix-blit32.sh || fail=1
 bash src/c4pc/tests/test-c4ix-appwin.sh || fail=1
 # #! scripts: interpreters, from execve and spawn (test-c4ix-shebang.sh)
 bash src/c4pc/tests/test-c4ix-shebang.sh || fail=1
+# a program past the old 32 MB image limit, at 32 and 64 bits (test-c4ix-bigimage.sh)
+bash src/c4pc/tests/test-c4ix-bigimage.sh || fail=1
 # sh's exec, and a ./configure that sh runs (test-c4ix-shexec.sh)
 bash src/c4pc/tests/test-c4ix-shexec.sh || fail=1
 # Modes and owners, stored and said (test-c4ix-modes.sh): 32 and 64 bits
@@ -332,6 +334,10 @@ bash src/c4pc/tests/test-c4ix-mmapswap.sh || fail=1
 bash src/c4pc/tests/test-c4ix-reloc.sh || fail=1
 # Users: adduser, su, passwd, login (test-c4ix-users.sh, plan-users.md U4)
 bash src/c4pc/tests/test-c4ix-users.sh || fail=1
+# A user who is not root: what she may do (test-c4ix-nonroot.sh, plan-nonroot.md NR0)
+bash src/c4pc/tests/test-c4ix-nonroot.sh || fail=1
+# The desktop as a user: autologin on a desktop boot (test-c4ix-session.sh, plan-nonroot.md NR3)
+bash src/c4pc/tests/test-c4ix-session.sh || fail=1
 # FIFOs (test-c4ix-fifo.sh): 32 and 64 bits
 bash src/c4pc/tests/test-c4ix-fifo.sh || fail=1
 # Pipes' bound: 64 KB, EAGAIN, EPIPE, PIPE_BUF (test-c4ix-pipe.sh): 32 and 64 bits

@@ -1491,9 +1491,10 @@ checks each of these, its golden gcc's, at 32 and 64 bits, plain, `-O` and
   which is not `== true`. It converts at an assignment, a compound assignment,
   a `return`, a cast, a local's initializer and a prototyped argument, from a
   float by comparing with 0.0 and from a long long by both its words. An argument
-  through a function pointer does not convert, as it never has. Storing a long
-  long in one with no cast is refused rather than cut to its low word. A global's
-  constant initializer stays as written.
+  through a function pointer does not convert, as it never has. A long long
+  stored in one with no cast converts by both its words too (14.35); it used
+  to be refused rather than cut to its low word. A global's constant
+  initializer stays as written.
 - **Function pointers with floats in their signatures** (`p:FN0`, `p:fnsigs`).
   `float (*anim_length)(...)` used to be refused, and every unit of the
   collection declares it. A pointer that returns or takes a float or a double now
@@ -2886,3 +2887,212 @@ nothing is noted, and with it the image is the same up to the end of S.
 **Still to come**:
 - S4 and S5: c4fc and c4cc;
 - S6: maps on by default.
+
+### 14.35 A long long made a `_Bool` without a cast (2026-12-28)
+
+At 32 bits a long long is two words, and its value in A is where they are.
+A cast to `_Bool` already made it `x != 0LL`; anywhere else C converts (an
+assignment, a compound one, a local's initializer, a `return`, a
+prototyped argument) c4lc stopped: "a long long made a _Bool without a
+cast", refused rather than cut to the low word. PostgreSQL 17's search
+without SIMD (`port/simd.h`, `vector8_has_le`) stores a 64-bit mask in a
+`bool` so, and its JSON lexer and UTF-8 checks use it (study-mariadb.md,
+gap F10).
+
+**c4lc** (`c4lc-gen.lisp`): `g:convert!` and `g:sconv!` make a long long a
+`_Bool` with `g:llbool!`: the value's address pushed and `__c4ll_nz`
+called, as the truth of a condition is (`g:texpr`). At 64 bits a long long
+is the word, and the conversion was the word's already. No unit that
+compiled before compiles differently: each such conversion was a stop.
+
+**c4fc** has no `_Bool`.
+
+`src/tests/c4lc_llbool.c` (test-c4lc-vla, gcc's golden): each conversion,
+a mask whose low word is 0, the top bit, -1, and simd.h's function itself.
+
+### 14.36 A comma expression as `?:`'s middle operand (2026-12-28)
+
+C's grammar is `logical-OR-expression ? expression : conditional-expression`:
+the middle operand is a whole expression, commas and all, so `c ? f(), 1 :
+0` is `(f(), 1)` when `c` holds. c4lc read it as an assignment expression
+and stopped at the comma: "expected colon in conditional". PostgreSQL 17's
+`pgstat_should_count_relation` and `INSTR_TIME_SET_CURRENT_LAZY` (13 of its
+units) and SQLite's `putVarint32` are written so (study-mariadb.md, gap F2).
+
+**c4lc** (`c4lc-parse.lisp`): `p:climb` parses the middle operand with
+`p:fullexpr`, which makes a `(comma ...)` node as a statement's would. The
+third operand stays a conditional expression. Only units that stopped at
+such a comma compile differently.
+
+**c4fc** still reads an assignment expression there (`parse.f` defines
+`FULLEXPR` after `EXPR`).
+
+`src/tests/c4lc_condcomma.c` (test-c4lc-vla, gcc's golden): PostgreSQL's
+and SQLite's macro shapes, an assignment in the middle, a middle not taken
+(its calls not made), and a nested one.
+
+### 14.37 `sizeof` of a call in a constant expression (2026-12-28)
+
+A constant expression may ask `sizeof` of any expression, which names a type
+and is not evaluated: `sizeof (f (x))` is the size of what `f` returns,
+and `f` is not called. c4lc's constant folder (`p:ctyof`) typed variables,
+members, `[ ]`, `*`, `&`, casts and `++`/`--`, and stopped at a call: "sizeof
+of this expression is not a constant here". PostgreSQL without
+`_Static_assert` checks its list macros' types with `StaticAssertStmt`'s
+fallback, `((void) sizeof (struct { int static_assert_failure : COND ? 1 :
+-1; }))`, and `dlist_container (T, m, dlist_tail_node (&h))` puts
+`sizeof (dlist_tail_node (&h))` in that width: 23 of its units
+(study-mariadb.md, gap F4).
+
+**c4lc** (`c4lc-parse.lisp`): each prototype and definition notes its
+name and return type (`p:fnrets`, emptied with `p:gvars` for each unit),
+and `p:ctyof` types a `call` node by it. A call to a function not declared
+before it stops, as before, with its name. A call through a pointer
+(`calle`) is not typed here. And `&p->m` of a struct member, which the list
+macros ask of their head (`sizeof (&lock->procLocks)`): `p:carray?` took
+any member whose record has a byte count for an array, and a struct
+member's has one too; it is an array only when its type is not a struct's
+(`p:svalue?`). And an operator's result (`p:ctyop`): PostgreSQL's
+`pg_atomic` macros ask `sizeof (startptr + count)`, two 64-bit unsigneds,
+whose sum C makes an `unsigned long long`: a pointer's type for `+` and `-`
+on one, `int` for a pointer difference, then the floats, the long longs,
+and `p:uac` for the rest; a shift is its left operand promoted, a
+comparison or `&&` an `int`, a number its own type.
+
+**c4fc**: its bit-field widths take a constant expression without `sizeof`
+of an expression (unchanged).
+
+`src/tests/c4lc_szcall.c` (test-c4lc-vla, gcc's golden): PostgreSQL's
+assertion as it expands, with calls, members, a local, `&` of a struct
+member and a null pointer's member, in a bit-field's width and an array's
+size, and the calls counted (none made). All 23 of PostgreSQL's units that
+stopped here compile: one needed the call, 21 the struct member, and
+xlog.c the operator.
+
+### 14.38 Functions that return function pointers (2026-12-28)
+
+`T (*f(A))(B)` declares a function `f` taking `A` that returns a pointer
+to a function taking `B` returning `T`; `T (*(*p)(A))(B)` declares a
+pointer to such a function. c4lc read neither: "bad global declaration"
+for the first, ") in a function pointer declarator" for the second.
+SQLite's `sqlite3_vfs.xDlSym`, `unixDlSym` and `sqlite3OsDlSym` are
+written so, and its cast of `dlsym` is the second's abstract form
+(study-mariadb.md, gap F1).
+
+**c4lc** (`c4lc-parse.lisp`): every function pointer is a word here, so
+both are read by taking the returned pointer's type from `(B)` first:
+
+- `p:fnptrdecl` sees a group in the group, `( * ( *`, and `p:fnptrnest`
+  takes the inner tokens, reads `(B)` after them as the returned
+  pointer's type, then reads the inner tokens, `(*p)(A)`, as a
+  declarator of their own with that type for their `T`. A group may be
+  one again, and the name may be missing (a cast, `sizeof`) or an
+  array. Members, locals, parameters, typedefs and type names all go
+  through `p:fnptrdecl`.
+- `p:declarator` (file scope) sees `( * NAME (` and `p:fnretfn` puts
+  `(A)` back after the name, as a function typedef's declarations do,
+  and reads `f`'s prototype or definition returning the pointer's type.
+  A block-scope prototype of such a function is still refused.
+
+Only units that stopped at such a declarator compile differently.
+
+**c4fc** reads neither still.
+
+`src/tests/c4lc_declfn.c` (test-c4lc-vla, gcc's golden): a prototype and
+a definition, a definition with none before it, struct members, a local,
+an array of them, a parameter, a cast, `sizeof`, and calls through each.
+
+### 14.39 Case labels in blocks inside the switch (2026-12-28)
+
+C allows a `case` or `default` label anywhere in a switch's statement,
+not only at the top level of its braces: Duff's device puts them in a
+`do` loop's body, and SQLite's amalgamation puts some in an `if`'s block.
+c4lc took them only at the top level, as c4cc did, and stopped at one in
+a block: "semicolon" (study-mariadb.md, gap F3, whose stand-in was
+`nestfix.py`).
+
+**c4lc** (`c4lc-parse.lisp`): while the parser is in a switch's body
+(`p:swdepth`), `p:stmt` reads a case or default label as a label of its
+own, `$caseN` (`p:nestedcase`), and records it for the innermost switch.
+`p:switchstmt` then begins the switch's items with `case C: goto $caseN;`
+for each. So the generator, the optimizer and the inliner see a goto and
+a label, which they all handled already (M7b): a function with one is not
+inlined, and no branch with a label in it is dropped as dead. A switch in
+a nested block keeps its own labels. Only units that stopped at such a
+label compile differently.
+
+**c4fc** still takes them at the top level only.
+
+`src/tests/c4lc_nestcase.c` (test-c4lc-vla, gcc's golden): Duff's device
+at each remainder, labels in an `if`'s block, a nested block, a `while`'s
+body and just before a `}`, two in a row, a nested default, and a switch
+in a nested block with nested labels of its own.
+
+### 14.40 Calls through pointers to variadic functions (2026-12-28)
+
+A direct call to a variadic function passes the arguments past the named
+ones as c4cc did: `__c4cc_make_va` bundles them, and the va pointer it
+gives fills the one slot after the named parameters, where the callee's
+`va_start` looks. A call through a pointer passed every argument as
+written, and a pointer's type did not say whether the function was
+variadic, so a variadic function called that way took its first extra
+argument for its va pointer. SQLite calls libc's `fcntl` through
+`osFcntl`, a pointer from its syscall table cast to `int (*)(int, int,
+...)`, and a file lock's `struct flock *` was read as a va pointer: a
+page fault at the first file database (study-mariadb.md, gap F12).
+
+**c4lc**: a parameter list with `...` is always parsed (`p:vaparams?`) and
+gives a function pointer type of its own, whose `p:fnsigs` entry carries
+ARGC, its named parameters and the va slot (`p:newfnty/va`; `p:fnfind`
+keeps variadic and plain signatures apart). A call through a pointer of
+that type, a variable's (`g:call/n`) or any other expression's
+(`g:callexpr/2`, casts included), pushes the named arguments converted to
+their types and the rest with C's default promotions, then bundles the
+rest as a direct call does (`g:vabundle`). Only units that call through
+such a pointer compile differently.
+
+**c4fc** still passes them as written.
+
+`src/tests/c4lc_vaptr.c` (test-c4lc, through the preprocessor beside
+c4lc_vwide's, plain, -O and -minline at 32 and 64 bits; gcc's golden): local, global,
+typedef, array and struct-member pointers, SQLite's generic table cast
+back at the call, fcntl's shape (two named, a pointer written through),
+a string, no extra argument at all, and direct calls as before.
+
+### 14.42 && and || are 1 or 0 (2026-12-29)
+
+c4's `a && b` is `a; BZ L; b; L:` and its `a || b` `a; BNZ L; b; L:`,
+which leave in A the operand that decided: `s && 5` was 5, `!s || 7` 7,
+and `p || n > 0`, with p a pointer, p. C has 1 or 0 (6.5.13, 6.5.14). A
+test needs no more than c4's, and most of these are tests; a value is
+another thing. SQLite's index range scan (where.c) looks its seek opcode
+up as `aStartOp[(start_constraints<<2) + (startEq<<1) + bRev]`, with
+`start_constraints = pRangeStart || nEq>0` and `startEq = !pRangeStart
+|| pRangeStart->eOperator & (WO_LE|WO_GE)`: the pointer, shifted, read
+far past the table, and a `select ... where y > 1` on an index killed
+sqlite3 at both word sizes (study-mariadb.md, F16).
+
+**c4lc** (`c4lc-gen.lisp`): where an && or || has its value used, an
+operand that may be other than 1 or 0 (anything but a comparison, a `!`,
+or a float, whose truth is a comparison) is made 1 or 0 (`g:normbool!`:
+PSH, IMM 0, NE): for &&, the right one (a left one that decides is 0
+already); for ||, both, the left before its BNZ. A test's expression
+(`g:texpr`: an if's, a loop's, ?:'s and !'s, `g:truthof`) and a
+statement's whose value goes nowhere (`g:effect/0`) have c4's code
+still. `c4lc-tree.lisp`: `1 && b` and `0 || b` fold to b only when b is
+1 or 0 itself, and to 1 or 0 when b is a constant (so an `if` on `1 &&
+0` is folded away, as before), else stay for the generator, which makes
+them b alone in a test, as before, and b's 1 or 0 elsewhere; `5 || b` is
+1, `0 && b` 0.
+
+**c4fc** has the same, line for line (`gen.f`'s TGEN, NORMB,, KNUM?,
+KNUMCORE; `tree.f`'s BOOLV? and FOLD), so the two compilers' code stays
+the same; test-c4lc-vla runs `c4fc_logval.c` (no long long or floats,
+which c4fc has not) through c4fc against gcc's answers. test-c4lc's
+`c4lc_l2.c`, whose output must be
+c4cc's (c4's own compiler, c4's values), prints `x != 0` for its
+`x = 0 || side(8)`. test-c4lc-vla: `c4lc_logval.c` (gcc's golden,
+at 32 and 64 bits, plain, -O and -minline): values assigned, returned,
+passed, indexed, shifted, summed, from pointers, ints, chars, long longs
+and floats, nested, with constants, short-circuiting counted; the same in
+tests; SQLite's lookup.

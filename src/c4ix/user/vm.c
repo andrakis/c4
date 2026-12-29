@@ -47,7 +47,13 @@
 //   vm forward tcp|udp PORT ID:PORT2   the PC's outside address's PORT to
 //                                      machine ID's PORT2 (0 the control
 //                                      machine); PORT not one of 40000-59999
-//   vm forward -d tcp|udp PORT         that forward taken away
+//   vm forward tcp|udp PORT NAME:PORT2 --keep
+//                                      the same, and kept in NAME's vm.cfg
+//                                      ("forward tcp PORT PORT2"): vm up puts
+//                                      it back at each start, to the address
+//                                      NAME has then (made now if it runs)
+//   vm forward -d tcp|udp PORT         that forward taken away (and a vm.cfg's
+//                                      kept one with it)
 //   vm net [ID NETWORK]                each machine's network; ID onto NETWORK:
 //                                      nat (the default), none (unplugged), lan
 //                                      [A.B.C.D/N[,GW[,DNS]]] (bridged onto the
@@ -62,8 +68,12 @@
 //   vm network set NAME [A.B.C.D/N] [outside|hostonly]
 //   vm network del NAME                (no machine on it; nat and lan stay)
 //                                      kept in /vm/networks.cfg
-//   vm mkdisk FILE MB                  a disk image of MB, all of its blocks
-//                                      written (a guest's disk must have them)
+//   vm mkdisk FILE MB [--sparse]       a disk image of MB, all of its blocks
+//                                      written; --sparse: none written, VM 0's
+//                                      disk giving it what its machine writes,
+//                                      where the hypervisor holds a sparse
+//                                      disk's writes (else made whole, said).
+//                                      Not over a file that is there already
 //   vm create NAME MB [DISK_MB] [SYSTEM|ISO] [cpus=N] [swap=MB] [net=NET] [bits=32|64] [autostart] [--full]
 //                                      /vm/NAME: a disk image of DISK_MB (none
 //                                      for 0), sparse unless --full; not said,
@@ -106,14 +116,20 @@
 //                                      disc (vm create and vm up do, a word's
 //                                      the first time one is wanted; c4si
 //                                      does onto a disk)
-//   vm games                           machine games, a 32-bit C4DOS (grin and
-//                                      the games), made the first time (vm
-//                                      create games 0 0 c4dos bits=32), started
+//   vm games [--dos]                   machine games, a 32-bit C4IX desktop
+//                                      with the games, made the first time (vm
+//                                      create games 384 0 c4ix bits=32), started
 //                                      if it is not running, and shown in
-//                                      Machines' view (the desktop's Games icon)
+//                                      Machines' view (the desktop's Games
+//                                      icon); --dos: machine games-dos, the
+//                                      32-bit C4DOS (grin and the games in
+//                                      \GAMES), the same way
 //   vm up NAME                         make and start the machine /vm/NAME/vm.cfg
 //                                      says; `vmd` (or vm autostart) every one
-//                                      whose vm.cfg says "autostart yes"
+//                                      whose vm.cfg says "autostart yes", in
+//                                      their "order N" (1 first; none: after
+//                                      those that say), then by name
+//   vm order NAME N|-                  its vm.cfg's order N (1-999), or none
 //   vm helper NAME                     NAME's sparse-disk helper (vm sparse, which
 //                                      makes the pieces its writes into holes
 //                                      need) started again if it is not
@@ -173,7 +189,8 @@ enum { C_NAME = 1, C_MB = 2, C_ARGS = 3, C_NEW = 4, C_START = 5, C_STOP = 6, C_A
        C_FORWARD = 23, C_NETMODE = 24, C_BOOTMAP = 25, C_NETDEF = 26, C_NETDEL = 27, C_NETINFO = 28,
        C_HOSTSYS = 29, C_RENAME = 31, C_INPUT = 33, C_VIEWREQ = 35, C_BOOTDEV = 36, C_OR1KMAP = 37,
        C_SPARSE = 39, C_ALLOC_ASK = 40, C_ALLOC_DONE = 41, C_SPHELD = 42, C_SPRESET = 43, C_SPGEN = 44,
-       C_TRIMON = 45, C_PUNCH_ASK = 46, C_PUNCH_DONE = 47, C_SETUP = 48 };   // (38: C_SCREEN, hvweb's; 45-47 plan-trim)
+       C_TRIMON = 45, C_PUNCH_ASK = 46, C_PUNCH_DONE = 47, C_SETUP = 48,
+       C_HOME = 49, C_HOMEGET = 50, C_HOMEGEN = 51 };   // (38: C_SCREEN, hvweb's; 45-47 plan-trim)
 enum { NET_NONE = 255 };
 enum { S_RUN = 2, S_PAUSE = 4 };
 enum { DISK_COUNT = 0x188, N_SYS = 5, N_IMG = 11, LOGW = 32768 };
@@ -569,9 +586,12 @@ static void sp_pidfile(char *name, char *out) {
     upathjoin(out, 128, out, "sparse.pid");
 }
 // NAME's helper for machine ID, if it still runs: the task sparse.pid
-// names, if its command line is "... sparse ID NAME ..." (SYS_TASKARGS),
-// so that an id another task has since been given is never taken for it;
-// 0 if none
+// names, if its command line is "... sparse ID ..." (SYS_TASKARGS), so
+// that an id another task has since been given is never taken for it;
+// 0 if none. By the machine's id alone, not its name: a machine renamed
+// while it ran keeps the helper it had, under its old name, and vm delete
+// left it holding the image, which then could not be removed
+// (test-hvweb-admin, 2026-12-27)
 static char hp_line[200];
 static int helper_task(int id, char *name) {
     char pf[128], b[16], want[96], *p;
@@ -581,7 +601,7 @@ static int helper_task(int id, char *name) {
     b[k] = 0;
     if ((pid = uatoi(b)) <= 1) return 0;
     if (ksys(SYS_TASKARGS, pid, (int)hp_line, sizeof hp_line) < 0) return 0;
-    ustrcpy(want, " sparse "); ustrcat(want, uitoa(id, b)); ustrcat(want, " "); ustrcat(want, name); ustrcat(want, " ");
+    ustrcpy(want, " sparse "); ustrcat(want, uitoa(id, b)); ustrcat(want, " ");
     n = ustrlen(want);
     p = hp_line;
     while (*p) { if (!ustrncmp(p, want, n)) return pid; ++p; }
@@ -658,6 +678,113 @@ static int helper_spawn(int id, char *name, char *image) {
     if ((fd = uopen(pf, O_WR + O_CREATE + O_TRUNCATE)) >= 0) { write(fd, b, ustrlen(b)); write(fd, "\n", 1); uclose(fd); }
     return k;
 }
+// ---- a C4DOS machine's home drive, B: (2026-12-27). C4DOS's disk says
+// DRIVES.SYS HOME=B: (the page's B: is the browser's store); a hypervisor
+// guest had none, and DOS said so. vm up gives it /vm/NAME/home.tar (its
+// vm.cfg's "home FILE", or "home none" for none) as a drive the guest
+// writes (C_HOME); `vm home NAME`, started with it, writes the file again
+// whenever its files changed (C_HOMEGEN, C_HOMEGET): two seconds after,
+// when the machine halts, and when VM 0 shuts down. vm up takes them once
+// more before a halted machine is made again ----
+// the home file for the vm.cfg read into CFG, into OUT (128): 1, or 0 none
+// (not C4DOS, or "home none")
+static int home_path(char *name, char *out) {
+    char sys[24];
+    if (!cfg_get("system", sys, 24) || ustrcmp(sys, "c4dos")) return 0;
+    if (cfg_get("home", out, 128)) return ustrcmp(out, "none") && out[0] == '/';
+    upathjoin(out, 128, "/vm", name);
+    upathjoin(out, 128, out, "home.tar");
+    return 1;
+}
+// machine ID's home files into PATH (PATH.new first, then renamed over it,
+// so that a power cut leaves the old one or the new, never half): 0, or 1
+static char *home_buf;
+static int home_cap;
+static int home_save(int id, char *path) {
+    char tmp[140];
+    int n, fd, k;
+    if ((n = hv(C_HOMEGET, id, 0, 0, 0)) < 0) return 1;
+    if (n > home_cap) {
+        if (!(home_buf = (char *)ualloc(n + 65536))) { home_cap = 0; ufprintf(STDERR, "vm: no memory for a home drive of %d KB\n", n / 1024); return 1; }
+        home_cap = n + 65536;
+    }
+    if ((n = hv(C_HOMEGET, id, (int)home_buf, home_cap, 0)) < 0) return 1;
+    ustrcpy(tmp, path); ustrcat(tmp, ".new");
+    if ((fd = uopen(tmp, O_WR + O_CREATE + O_TRUNCATE)) < 0) { ufprintf(STDERR, "vm: cannot write %s\n", tmp); return 1; }
+    k = write(fd, home_buf, n);
+    uclose(fd);
+    if (k != n || urename(tmp, path) < 0) { uunlink(tmp); ufprintf(STDERR, "vm: %s not written\n", path); return 1; }
+    ksys(SYS_SYNC, 0, 0, 0);
+    return 0;
+}
+// /vm/NAME/home.pid: its home helper's process
+static void home_pidfile(char *name, char *out) {
+    upathjoin(out, 128, "/vm", name);
+    upathjoin(out, 128, out, "home.pid");
+}
+// NAME's home helper stopped, if it runs (its command line "... home NAME")
+static void home_stop(char *name) {
+    char pf[128], b[16], want[64], *p;
+    int k, pid;
+    home_pidfile(name, pf);
+    if ((k = uslurp(pf, b, 15)) > 0) {
+        b[k] = 0;
+        if ((pid = uatoi(b)) > 1 && ksys(SYS_TASKARGS, pid, (int)hp_line, sizeof hp_line) >= 0) {
+            ustrcpy(want, " home "); ustrcat(want, name);
+            k = ustrlen(want);
+            p = hp_line;
+            while (*p) { if (!ustrncmp(p, want, k) && (!p[k] || p[k] == ' ')) { ukill(pid, 9); umsleep(100); break; } ++p; }
+        }
+    }
+    uunlink(pf);
+}
+// machine ID (NAME) given its home drive, from PATH (none there yet: empty)
+static int home_give(int id, char *name, char *path) {
+    char *t;
+    int n, k;
+    n = 0; t = 0;
+    if (file_size(path) > 0 && !(t = read_whole(path, &n))) return 1;
+    // -1 for a machine just made is an older c4pc's, which knows no C_HOME
+    k = hv(C_HOME, id, (int)t, n, 0);
+    if (k == 0 - 1) { uprintf("vm: %s: this hypervisor keeps no home drive (an older c4pc): DOS has no B:\n", name); return 0; }
+    if (k < 0) { ufprintf(STDERR, "vm: %s: its home drive %s was not given (%d)\n", name, path, k); return 1; }
+    uprintf("vm: %s: its home drive B: is %s (%d KB)\n", name, path, n / 1024);
+    return 0;
+}
+static int home_spawn(char *name) {
+    char pf[128], b[16], *av[4];
+    int k, fd;
+    av[0] = "vm"; av[1] = "home"; av[2] = name; av[3] = 0;
+    if ((k = spawn("/bin/vm", 3, av)) < 0) { ufprintf(STDERR, "vm: %s: no helper for its home drive: what DOS writes to B: is not kept\n", name); return 0 - 1; }
+    home_pidfile(name, pf);
+    uitoa(k, b);
+    if ((fd = uopen(pf, O_WR + O_CREATE + O_TRUNCATE)) >= 0) { write(fd, b, ustrlen(b)); write(fd, "\n", 1); uclose(fd); }
+    return k;
+}
+// vm home NAME: the helper. Its machine's home written whenever it changed,
+// while the machine has it and is NAME's; once more as it halts, or as VM 0
+// shuts down (which waits for this: SYS_HALTHOLD)
+static int home_helper(char *name) {
+    char path[128];
+    int id, gen, saved, st, down, k;
+    upathjoin(path_buf, 256, "/vm", name);
+    upathjoin(path_buf, 256, path_buf, "vm.cfg");
+    if ((k = uslurp(path_buf, cfg, sizeof cfg - 1)) <= 0) return 1;
+    cfg[k] = 0;
+    if (!home_path(name, path) || (id = find(name)) <= 0) return 1;
+    ksys(SYS_HALTHOLD, 1, 0, 0);
+    saved = 0; down = 0;
+    while (1) {
+        if (find(name) != id || (gen = hv(C_HOMEGEN, id, 0, 0, 0)) < 0) break;   // taken out: vm up took its files first
+        if (gen != saved && !home_save(id, path)) saved = gen;
+        st = hv(C_STATE, id, 0, 0, 0);
+        if (!down && ksys(SYS_HALTHOLD, 0, 0, 0) == 1) down = 1;
+        if ((down || (st != S_RUN && st != S_PAUSE)) && gen == saved) break;
+        umsleep(down ? 200 : 2000);
+    }
+    return 0;
+}
+
 // vm info NAME's line for a sparse disk's helper (a sparse.pid, or a disk
 // with holes): running, and in a session of its own, or none
 static void helper_info(int id, char *name, int sparse) {
@@ -762,6 +889,19 @@ static int free_mb(char *path) {
     if (ksys(SYS_STATFS, (int)dir, (int)st, 0) < 0 || (bs = st[0]) < 1024 || bs > 1048576) return 0 - 1;
     own = file_sectors(path);
     return st[2] / (1048576 / bs) + (own > 0 ? own / 2048 : 0);
+}
+static int mkdisk(char *path, int mb);
+// vm mkdisk FILE MB [--sparse] (Machines' and hvweb's New disk image): never
+// over an image that is there (a machine's disk, its files gone with it)
+static int mkdisk_cmd(char *path, int mb, int sparse) {
+    int k;
+    if (file_size(path) >= 0) { ufprintf(STDERR, "vm: %s is there already: vm mkdisk does not write over a file (rm it first, or another name)\n", path); return 1; }
+    if (sparse && !sparse_ok()) { uprintf("vm: this hypervisor does not hold a sparse disk's writes: %s made whole\n", path); sparse = 0; }
+    if (sparse) {
+        if ((k = mksparse(path, mb)) != 2) return k;
+        uprintf("vm: no sparse file on this kernel: %s made whole\n", path);
+    }
+    return mkdisk(path, mb);
 }
 static int mkdisk(char *path, int mb) {
     int k;
@@ -1106,9 +1246,39 @@ static int net_apply(int id, char *spec) {
 }
 
 // the machine NAME's vm.cfg made and started: 0, or 1
+// the forwards vm.cfg keeps ("forward tcp|udp PORT PORT2", vm forward
+// ... --keep), in the text at CFG, made again to machine ID: the router's
+// forward of PORT taken away first, as it may still go to the address the
+// machine had before (another slot, at another boot), and then given to ID
+static void fwd_kept(int id, char *name) {
+    char *p, w[8];
+    int k, proto, port, to;
+    p = cfg;
+    while (*p) {
+        while (*p == ' ' || *p == 9) ++p;
+        if (!ustrncmp(p, "forward ", 8)) {
+            p = p + 8;
+            k = 0; while (*p && *p != ' ' && *p != 10 && k < 7) { w[k] = *p; ++k; ++p; }
+            w[k] = 0;
+            proto = !ustrcmp(w, "tcp") ? 6 : !ustrcmp(w, "udp") ? 17 : 0;
+            while (*p == ' ') ++p;
+            port = 0; while (*p >= '0' && *p <= '9') { port = port * 10 + *p - '0'; ++p; }
+            while (*p == ' ') ++p;
+            to = 0; while (*p >= '0' && *p <= '9') { to = to * 10 + *p - '0'; ++p; }
+            if (proto && port > 0 && port < 65536 && to > 0 && to < 65536) {
+                hv(C_FORWARD, proto + 256, port, 0, 0);
+                if (hv(C_FORWARD, proto, port, id, to) < 0) ufprintf(STDERR, "vm: %s: its kept forward of %s %d was not made (vm forward says why it can be refused)\n", name, w, port);
+                else uprintf("vm: %s: %s %d forwarded to its port %d (kept)\n", name, w, port, to);
+            }
+        }
+        while (*p && *p != 10) ++p;
+        if (*p) ++p;
+    }
+}
+
 static int up(char *name) {
     char kernel[128], boot[128], mb[16], disk[128], cd[128], v[16], *img, *tar, *av[3];
-    int ilen, tlen, id, k, n, sectors, *t, mmu, cpus, *bt, bn, bsec, st, hostk, hostb;
+    int ilen, tlen, id, k, n, sectors, *t, mmu, cpus, *bt, bn, bsec, st, hostk, hostb, hk;
     upathjoin(path_buf, 256, "/vm", name);
     upathjoin(path_buf, 256, path_buf, "vm.cfg");
     if ((k = uslurp(path_buf, cfg, sizeof cfg - 1)) <= 0) { ufprintf(STDERR, "vm: no %s\n", path_buf); return 1; }
@@ -1120,6 +1290,9 @@ static int up(char *name) {
         if (st == S_RUN || st == S_PAUSE) { ufprintf(STDERR, "vm: %s is %s (vm stop %s, then vm up)\n", name, st == S_RUN ? "running" : "paused", name); return 1; }
         if (!cfg_get("disk", disk, 128)) disk[0] = 0;
         if (sp_stop(id, name, disk)) { ufprintf(STDERR, "vm: %s: what it wrote is not all on VM 0's disk yet: try again\n", name); return 1; }
+        // its home drive's files kept first (its helper may have stopped already)
+        home_stop(name);
+        if (home_path(name, cd) && hv(C_HOMEGEN, id, 0, 0, 0) >= 0 && home_save(id, cd)) { ufprintf(STDERR, "vm: %s: its home drive could not be written to %s: not made again\n", name, cd); return 1; }
         if (hv(C_DELETE, id, 0, 0, 0) < 0) { ufprintf(STDERR, "vm: %s could not be taken out of the hypervisor\n", name); return 1; }
         uprintf("vm: %s made again from its files\n", name);
     }
@@ -1203,28 +1376,61 @@ static int up(char *name) {
             hv(C_NETMODE, id | (NET_NONE << 8), 0, 0, 0);
         } else if (k < 0) uprintf("vm: %s: net %s not taken (no card of the PC's?): inside, behind the router\n", name, cd);
     }
+    // a C4DOS machine's home drive, B: (home_path: /vm/NAME/home.tar)
+    hk = home_path(name, cd);
+    if (hk && home_give(id, name, cd)) { hv(C_DELETE, id, 0, 0, 0); return 1; }
     if (hv(C_START, id, 0, 0, 0) < 0) { ufprintf(STDERR, "vm: %s did not start: not memory enough for its %s MB (vm log says)\n", name, mb); hv(C_DELETE, id, 0, 0, 0); return 1; }
     uprintf("vm %d: %s up, %s MB%s%s\n", id, name, mb, cfg_get("disk", disk, 128) ? ", hd0 " : "", cfg_get("disk", disk, 128) ? disk : "");
+    fwd_kept(id, name);
+    if (hk && hv(C_HOMEGEN, id, 0, 0, 0) >= 0) { home_stop(name); home_spawn(name); }
     return 0;
 }
 
-// every /vm/NAME/vm.cfg that says "autostart yes", up
+// every /vm/NAME/vm.cfg that says "autostart yes", up: in their "order N"
+// (1 first), those that say none after them, each lot by name. The order
+// they are made in is the order of their slots, so of their ids and their
+// addresses inside (10.4.0.ID+1): the directory's own order, which ext2
+// does not keep alphabetical, was the order before (2026-12-27, Cyron)
+enum { AUTO_MAX = 64, AUTO_NONE = 1000000 };
+static char auto_name[AUTO_MAX][32];
+static int auto_ord[AUTO_MAX];
 static int autostart() {
     char name[64], v[16];
-    int i, k, bad;
-    i = 0; bad = 0;
+    int i, k, n, j, o, bad;
+    i = 0; bad = 0; n = 0;
     // the networks first, for the machines that are on them
     if (ninfo()) nets_load();
     while (ureaddir("/vm", i, name) >= 0) {
+        ++i;
         upathjoin(path_buf, 256, "/vm", name);
         upathjoin(path_buf, 256, path_buf, "vm.cfg");
-        if ((k = uslurp(path_buf, cfg, sizeof cfg - 1)) > 0) {
-            cfg[k] = 0;
-            if (cfg_get("autostart", v, 16) && !ustrcmp(v, "yes")) bad = bad + up(name);
+        if (ustrlen(name) > 31 || (k = uslurp(path_buf, cfg, sizeof cfg - 1)) <= 0) continue;
+        cfg[k] = 0;
+        if (!cfg_get("autostart", v, 16) || ustrcmp(v, "yes")) continue;
+        if (n == AUTO_MAX) { ufprintf(STDERR, "vm: more than %d machines say autostart: %s not started\n", AUTO_MAX, name); bad = bad + 1; continue; }
+        o = cfg_get("order", v, 16) && uatoi(v) > 0 ? uatoi(v) : AUTO_NONE;
+        // kept in order as they come: by order, then by name
+        j = n;
+        while (j > 0 && (auto_ord[j - 1] > o || (auto_ord[j - 1] == o && ustrcmp(auto_name[j - 1], name) > 0))) {
+            ustrcpy(auto_name[j], auto_name[j - 1]); auto_ord[j] = auto_ord[j - 1]; --j;
         }
-        ++i;
+        ustrcpy(auto_name[j], name); auto_ord[j] = o;
+        ++n;
     }
+    j = 0;
+    while (j < n) { bad = bad + up(auto_name[j]); ++j; }
     return bad ? 1 : 0;
+}
+
+// vm order NAME N|-: its vm.cfg's order line (1-999), or none
+static int order_set(char *name, char *n) {
+    int k;
+    k = uatoi(n);
+    if (ustrcmp(n, "-") && (k < 1 || k > 999)) { ufprintf(STDERR, "vm: order %s: a number 1-999, or - for none\n", n); return 1; }
+    if (cfg_put(name, "order", ustrcmp(n, "-") ? n : 0)) { ufprintf(STDERR, "vm: no /vm/%s/vm.cfg\n", name); return 1; }
+    if (ustrcmp(n, "-")) uprintf("vm: %s starts at boot in order %d (vm autostart, vmd)\n", name, k);
+    else uprintf("vm: %s has no order: it starts after those that do, by name\n", name);
+    return 0;
 }
 
 // c4pc's boot disc: where it is mounted, mounted at /mnt/c4pc now if it is
@@ -1359,18 +1565,27 @@ static int up(char *name);
 static int create(char *name, int mb, int dmb, char *system, int cpus, int autostart, char *net, int bits);
 static int find(char *s);
 // the desktop's Games icon (plan-mixedword X6): machine games, a 32-bit
-// C4DOS -- grin and the games, which are 32-bit -- made the first time,
-// started (or resumed) if it is not running, and shown in Machines' view
-// with the keys (VIEWREQ, which Machines takes at its next second)
-static int games() {
+// C4IX at its desktop with the games (its archive, the disc's 32-bit disk,
+// has them: Doom, Quake, the puzzles...), which are 32-bit; with DOS,
+// machine games-dos, the 32-bit C4DOS (grin and the games in \GAMES), as
+// games was before 2026-12-27 (the person expected C4IX's desktop). Made
+// the first time, started (or resumed) if it is not running, and shown in
+// Machines' view with the keys (VIEWREQ, which Machines takes at its next
+// second). No disk of its own: it runs from its archive, as the CD's
+// desktop does
+enum { GAMES_MB = 384 };
+static int games(int dos) {
+    char *name, cfgp[40];
     int id, st;
+    name = dos ? "games-dos" : "games";
     if (!(hv_words() & 1)) { ufprintf(STDERR, "vm: games: this hypervisor runs no 32-bit machines, and the games are 32-bit\n"); return 1; }
-    if (file_size("/vm/games/vm.cfg") <= 0 && create("games", 0, 0, "c4dos", 1, 0, 0, 32)) return 1;
-    st = (id = find("games")) >= 0 ? hv(C_STATE, id, 0, 0, 0) : 0 - 1;
+    ustrcpy(cfgp, "/vm/"); ustrcat(cfgp, name); ustrcat(cfgp, "/vm.cfg");
+    if (file_size(cfgp) <= 0 && create(name, dos ? 0 : GAMES_MB, 0, dos ? "c4dos" : "c4ix", 1, 0, 0, 32)) return 1;
+    st = (id = find(name)) >= 0 ? hv(C_STATE, id, 0, 0, 0) : 0 - 1;
     if (st == S_PAUSE) hv(C_RESUME, id, 0, 0, 0);
-    else if (st != S_RUN && up("games")) return 1;
-    hv(C_VIEWREQ, (int)"games", 1, 0, 0);
-    uprintf("vm: games: Machines shows it\n");
+    else if (st != S_RUN && up(name)) return 1;
+    hv(C_VIEWREQ, (int)name, 1, 0, 0);
+    uprintf("vm: %s: Machines shows it\n", name);
     return 0;
 }
 // /vm/images' systems of the word of its file NAME, which a machine wants
@@ -1965,11 +2180,11 @@ static int usage_to(int fd) {
     ufprintf(fd, "          start ID | stop ID [-f] | pause ID | resume ID | attach ID | detach | view NAME | delete NAME [-y] |\n");
     ufprintf(fd, "          rename OLD NEW | boot NAME disk [ROOT] | boot NAME archive | boots |\n");
     ufprintf(fd, "          info ID | send ID TEXT | keys ID TEXT | place ID PROCESSOR | place auto|off |\n");
-    ufprintf(fd, "          forward [tcp|udp PORT ID:PORT2] | forward -d tcp|udp PORT |\n");
+    ufprintf(fd, "          forward [tcp|udp PORT ID:PORT2 [--keep]] | forward -d tcp|udp PORT | order NAME N|- |\n");
     ufprintf(fd, "          net [ID nat|none|NETWORK | ID lan [A.B.C.D/N[,GW[,DNS]]]] |\n");
     ufprintf(fd, "          network [add NAME A.B.C.D/N [outside|hostonly] | set NAME [A.B.C.D/N] [outside|hostonly] | del NAME] |\n");
-    ufprintf(fd, "          mkdisk FILE MB | create NAME MB [DISK_MB] [c4ix|c4ix-text|c4ke|c4dos|ISO] [cpus=N] [swap=MB] [net=NET] [bits=32|64] [autostart] [--full] |\n");
-    ufprintf(fd, "          images | mkswap NAME MB | up NAME | helper NAME | autostart | log [NAME] |\n");
+    ufprintf(fd, "          mkdisk FILE MB [--sparse] | create NAME MB [DISK_MB] [c4ix|c4ix-text|c4ke|c4dos|ISO] [cpus=N] [swap=MB] [net=NET] [bits=32|64] [autostart] [--full] |\n");
+    ufprintf(fd, "          images | mkswap NAME MB | up NAME | helper NAME | autostart | log [NAME] | games [--dos] |\n");
     ufprintf(fd, "          ssh NAME on [-s] | ssh NAME off | ssh NAME key | ssh NAME add | ssh NAME]\n");
     return 2;
 }
@@ -2035,9 +2250,26 @@ static int network(int argc, char **argv) {
 // "nat", "forward"); or a forward made (tcp|udp PORT ID:PORT2) or taken
 // away (-d tcp|udp PORT)
 static char fwd_buf[3072];
+// every vm.cfg's kept forward of PROTO's PORT (KEY "forward tcp PORT")
+// taken out, but NAME's (0: all of them); how many
+static int fwd_unkeep(char *key, char *name) {
+    char m[64], v[16];
+    int i, k, n;
+    i = 0; n = 0;
+    while (ureaddir("/vm", i, m) >= 0) {
+        ++i;
+        if (name && !ustrcmp(m, name)) continue;
+        upathjoin(path_buf, 256, "/vm", m);
+        upathjoin(path_buf, 256, path_buf, "vm.cfg");
+        if ((k = uslurp(path_buf, cfg, sizeof cfg - 1)) <= 0) continue;
+        cfg[k] = 0;
+        if (cfg_get(key, v, 16) && !cfg_put(m, key, 0)) { uprintf("vm: %s's kept forward of%s taken out\n", m, key + 7); ++n; }
+    }
+    return n;
+}
 static int forward(int argc, char **argv) {
-    char *p, *q;
-    int del, proto, id, port, k, c;
+    char *p, *q, key[32], num[12];
+    int del, proto, id, port, k, c, keep;
     if (argc == 2) {
         if (hv(C_INFO, 0, (int)fwd_buf, sizeof fwd_buf, 0) < 0) return 1;
         p = fwd_buf;
@@ -2056,12 +2288,18 @@ static int forward(int argc, char **argv) {
     }
     del = !ustrcmp(argv[2], "-d");
     k = del ? 3 : 2;
-    if (argc != 5) return usage();                          // -d tcp PORT, or tcp PORT ID:PORT2
+    keep = !del && argc == 6 && !ustrcmp(argv[5], "--keep");
+    if (argc != 5 && !keep) return usage();                 // -d tcp PORT, or tcp PORT ID:PORT2 [--keep]
     proto = !ustrcmp(argv[k], "tcp") ? 6 : !ustrcmp(argv[k], "udp") ? 17 : 0;
     port = uatoi(argv[k + 1]);
     if (!proto || port <= 0 || port > 65535) return usage();
+    ustrcpy(key, "forward "); ustrcat(key, argv[k]); ustrcat(key, " "); uitoa(port, num); ustrcat(key, num);
     if (del) {
-        if (hv(C_FORWARD, proto + 256, port, 0, 0) < 0) { ufprintf(STDERR, "vm: no forward of %s %d\n", argv[k], port); return 1; }
+        c = fwd_unkeep(key, 0);
+        if (hv(C_FORWARD, proto + 256, port, 0, 0) < 0) {
+            if (c) return 0;
+            ufprintf(STDERR, "vm: no forward of %s %d\n", argv[k], port); return 1;
+        }
         uprintf("vm: %s %d no longer forwarded\n", argv[k], port);
         return 0;
     }
@@ -2070,8 +2308,21 @@ static int forward(int argc, char **argv) {
     while (*q && *q != ':') ++q;
     if (*q != ':' || q == p || !q[1]) return usage();
     *q = 0;
+    // --keep: into NAME's vm.cfg (a name, not a number: a number is a slot,
+    // which another machine may have at the next boot), out of any other's
+    if (keep) {
+        if ((p[0] >= '0' && p[0] <= '9') || !ustrcmp(p, "control")) { ufprintf(STDERR, "vm: forward --keep: a machine's name, not %s\n", p); return 1; }
+        c = uatoi(q + 1);
+        if (c <= 0 || c > 65535) return usage();
+        uitoa(c, num);
+        if (cfg_put(p, key, num)) { ufprintf(STDERR, "vm: no /vm/%s/vm.cfg\n", p); return 1; }
+        fwd_unkeep(key, p);
+        uprintf("vm: %s %d to %s port %d kept in /vm/%s/vm.cfg: vm up puts it back at each start\n", argv[k], port, p, c, p);
+    }
     id = find(p);
+    if (id < 0 && keep) { uprintf("vm: %s is not made now: forwarded when it starts\n", p); return 0; }
     if (id < 0) { ufprintf(STDERR, "vm: no machine %s\n", p); return 1; }
+    if (keep) hv(C_FORWARD, proto + 256, port, 0, 0);       // the one it may have had to another
     if (hv(C_FORWARD, proto, port, id, uatoi(q + 1)) < 0) {
         ufprintf(STDERR, "vm: forward %s %d: no -- no router (the PC's own card), %s on a host-only network or none, a port the router uses (40000-59999), already forwarded, or no room\n", argv[k], port, p);
         return 1;
@@ -2100,7 +2351,8 @@ static void info_line(char *t, char *key, char *out, int max) {
     ustrcpy(out, "?");
 }
 
-// /vm/NAME/vm.cfg's KEY line VALUE (the others kept): 0; 1 no such file
+// /vm/NAME/vm.cfg's KEY line VALUE (the others kept), or none with VALUE
+// 0: 0; 1 no such file
 static int cfg_put(char *name, char *key, char *value) {
     char *out, *p, *q;
     int k, n, fd;
@@ -2118,7 +2370,7 @@ static int cfg_put(char *name, char *key, char *value) {
     }
     *q = 0;
     if (q > out && q[-1] != 10) ustrcat(out, "\n");
-    ustrcat(out, key); ustrcat(out, " "); ustrcat(out, value); ustrcat(out, "\n");
+    if (value) { ustrcat(out, key); ustrcat(out, " "); ustrcat(out, value); ustrcat(out, "\n"); }
     if ((fd = uopen(path_buf, O_WR + O_CREATE + O_TRUNCATE)) < 0) return 1;
     write(fd, out, ustrlen(out));
     uclose(fd);
@@ -2574,9 +2826,10 @@ int main(int argc, char **argv) {
     int ilen, tlen, id, k, n, sectors, *t;
     if (!uroot("vm", "run the hypervisor's machines")) return 1;
     if (__c4_info() & C4I_MMU) uioperm(UIOPERM_DEV);
-    if (argc > 1 && !ustrcmp(argv[1], "mkdisk")) return argc == 4 ? mkdisk(argv[2], uatoi(argv[3])) : usage();
+    if (argc > 1 && !ustrcmp(argv[1], "mkdisk")) return argc == 4 || (argc == 5 && !ustrcmp(argv[4], "--sparse")) ? mkdisk_cmd(argv[2], uatoi(argv[3]), argc == 5) : usage();
     if (argc == 2 && !ustrcmp(argv[1], "pcdisk")) return pcdisk();
     if (argc == 5 && !ustrcmp(argv[1], "sparse")) return sparse_helper(uatoi(argv[2]), argv[3], argv[4]);
+    if (argc == 3 && !ustrcmp(argv[1], "home")) return home_helper(argv[2]);
     // vmd: vm autostart, at the control machine's boot (GRUB's hypervisor entry: -e vmd)
     k = ustrlen(argv[0]);
     if (k >= 3 && !ustrcmp(argv[0] + k - 3, "vmd")) return there() ? autostart() : 0;
@@ -2666,7 +2919,8 @@ int main(int argc, char **argv) {
     if (!ustrcmp(cmd, "net")) return net(argc, argv);
     if (!ustrcmp(cmd, "network") || !ustrcmp(cmd, "networks")) return network(argc, argv);
     if (!ustrcmp(cmd, "ssh")) return ssh_cmd(argc, argv);
-    if (!ustrcmp(cmd, "games") && argc == 2) return games();
+    if (!ustrcmp(cmd, "games") && argc == 2) return games(0);
+    if (!ustrcmp(cmd, "games") && argc == 3 && !ustrcmp(argv[2], "--dos")) return games(1);
     if (argc < 3) return usage();
     if (!ustrcmp(cmd, "place") && argc == 3 && (!ustrcmp(argv[2], "auto") || !ustrcmp(argv[2], "off"))) {
         hv(C_PLACE, 0, argv[2][0] == 'a', 0, 0);
@@ -2675,6 +2929,7 @@ int main(int argc, char **argv) {
     }
     if (!ustrcmp(cmd, "delete")) return delete(argv[2], argc > 3 && !ustrcmp(argv[3], "-y"));
     if (!ustrcmp(cmd, "rename")) return argc == 4 ? rename_machine(argv[2], argv[3]) : usage();
+    if (!ustrcmp(cmd, "order")) return argc == 4 ? order_set(argv[2], argv[3]) : usage();
     // Machines takes the ask at its next second (VIEWREQ)
     if (!ustrcmp(cmd, "view")) {
         if (ustrlen(argv[2]) > 31 || hv(C_VIEWREQ, (int)argv[2], 1, 0, 0) < 0) { ufprintf(STDERR, "vm: view %s: no\n", argv[2]); return 1; }

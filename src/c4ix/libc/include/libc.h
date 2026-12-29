@@ -37,10 +37,22 @@
 
 #ifndef __C4IX_LIBC_H
 #define __C4IX_LIBC_H 1
+#if defined(__cplusplus) && defined(__c4_gcc__)
+extern "C" {
+#endif
 
+#if defined(__c4_gcc__)
+#ifdef __cplusplus
+#define NULL __null
+#else
+#define NULL ((void *)0)
+#endif
+#define offsetof(T, m) __builtin_offsetof(T, m)
+#else
 #define NULL 0
 // a member's offset; c4lc and c4fc fold it in constants too (M7 B5)
 #define offsetof(T, m) ((int)&((T *)0)->m)
+#endif
 #define EOF (-1)
 #define BUFSIZ 1024
 #define FILENAME_MAX 1024   // PATH_MAX
@@ -95,12 +107,17 @@
 // whose -1 is "no limit"; glib, PCRE2, vim, mc). A long: the word's width, the
 // same to the library's functions, where an unsigned int wraps at 32 bits on
 // the 64-bit machine too
-#ifndef __C4IX_UNSIGNED_SIZE_T
+#if defined(__c4_gcc__)
+// gcc: its own types, as its stddef.h and the C++ ABI have them
+typedef __SIZE_TYPE__ size_t;
+typedef __PTRDIFF_TYPE__ ptrdiff_t;
+#elif !defined(__C4IX_UNSIGNED_SIZE_T)
 typedef int size_t;
+typedef long ptrdiff_t;
 #else
 typedef unsigned long size_t;
-#endif
 typedef long ptrdiff_t;
+#endif
 typedef long ssize_t;
 // a file's size and place: 64 bits at either word (plan-2gb A4), two words
 // at 32 bits, so that a disk's file past 2 GB (c4pc's kernels have
@@ -306,8 +323,13 @@ int  open(char *path, int flags, ...);
 int  fcntl(int fd, int cmd, ...);
 int  creat(char *path, int mode);
 int  close(int fd);
+#ifndef __c4_gcc__
 ssize_t read(int fd, char *buf, int n);
 ssize_t write(int fd, char *buf, int n);     // libc4ix's
+#else
+ssize_t read(int fd, void *buf, size_t n);
+ssize_t write(int fd, const void *buf, size_t n);
+#endif
 off_t lseek(int fd, off_t off, int whence);
 ssize_t pread(int fd, void *buf, size_t n, off_t off);     // at OFF, the position kept (lseek and back)
 ssize_t pwrite(int fd, void *buf, size_t n, off_t off);
@@ -574,6 +596,7 @@ int  futimens(int fd, struct timespec *times);
 int  utimensat(int dirfd, char *path, struct timespec *times, int flags);
 
 // ---- string ----
+#ifndef __c4_gcc__
 int   strlen(char *s);
 int   strnlen(char *s, int n);
 int   strcmp(char *a, char *b);
@@ -611,6 +634,44 @@ char *strsep(char **sp, char *delim);
 char *strcasestr(char *h, char *n);
 char *memmem(char *h, int hn, char *n, int nn);   // N's NN bytes in H's HN, or 0
 int   strverscmp(char *a, char *b);   // GNU's: digits as numbers, "a9" before "a10" (musl's)
+#else
+size_t strlen(const char *s);
+size_t strnlen(const char *s, size_t n);
+int   strcmp(const char *a, const char *b);
+int   strncmp(const char *a, const char *b, size_t n);
+int   strcasecmp(const char *a, const char *b);
+int   strncasecmp(const char *a, const char *b, size_t n);
+char *strcpy(char *d, const char *s);
+char *strncpy(char *d, const char *s, size_t n);
+char *strcat(char *d, const char *s);
+char *strncat(char *d, const char *s, size_t n);
+char *strchr(const char *s, int c);
+char *strrchr(const char *s, int c);
+char *strstr(const char *h, const char *n);
+char *strdup(const char *s);
+char *strndup(const char *s, size_t n);
+size_t strspn(const char *s, const char *accept);
+size_t strcspn(const char *s, const char *reject);
+char *strpbrk(const char *s, const char *accept);
+char *strsignal(int sig);
+char *strtok(char *s, const char *delim);
+char *strtok_r(char *s, const char *delim, char **save);
+void *memcpy(void *d, const void *s, size_t n);
+void *memmove(void *d, const void *s, size_t n);
+void *memset(void *d, int c, size_t n);
+int   memcmp(const void *a, const void *b, size_t n);
+void *memchr(const void *s, int c, size_t n);
+char *strchrnul(const char *s, int c);
+int   strcoll(const char *a, const char *b);
+size_t strxfrm(char *d, const char *s, size_t n);
+char *stpcpy(char *d, const char *s);
+char *stpncpy(char *d, const char *s, size_t n);
+void *mempcpy(void *d, const void *s, size_t n);
+char *strsep(char **sp, const char *delim);
+char *strcasestr(const char *h, const char *n);
+void *memmem(const void *h, size_t hn, const void *n, size_t nn);
+int   strverscmp(const char *a, const char *b);
+#endif
 
 // ---- ctype ----
 int isalpha(int c); int isdigit(int c); int isalnum(int c); int isspace(int c);
@@ -656,6 +717,33 @@ wctype_t wctype(char *name);
 int iswctype(wint_t c, wctype_t t);
 wctrans_t wctrans(char *name);
 wint_t towctrans(wint_t c, wctrans_t t);
+
+// ---- locale_t (POSIX 2008, wchar.c): the C locale, the only one ----
+// newlocale takes "C", "POSIX", "" and C.UTF-8's names, the categories any;
+// every locale_t is the C one, and each *_l function is its plain one.
+// PostgreSQL's pg_locale.c and its regex code use them (study-mariadb.md, L4)
+typedef struct __c4ix_locale *locale_t;
+#define LC_GLOBAL_LOCALE ((locale_t) -1)
+locale_t newlocale(int mask, char *name, locale_t base);   // 0 and ENOENT for any other
+locale_t duplocale(locale_t l);
+void     freelocale(locale_t l);
+locale_t uselocale(locale_t l);                            // LC_GLOBAL_LOCALE: the C one
+int isalpha_l(int c, locale_t l); int isdigit_l(int c, locale_t l); int isalnum_l(int c, locale_t l);
+int isspace_l(int c, locale_t l); int isupper_l(int c, locale_t l); int islower_l(int c, locale_t l);
+int isxdigit_l(int c, locale_t l); int isprint_l(int c, locale_t l); int ispunct_l(int c, locale_t l);
+int iscntrl_l(int c, locale_t l); int isgraph_l(int c, locale_t l); int isblank_l(int c, locale_t l);
+int toupper_l(int c, locale_t l); int tolower_l(int c, locale_t l);
+int iswalnum_l(wint_t c, locale_t l); int iswalpha_l(wint_t c, locale_t l); int iswblank_l(wint_t c, locale_t l);
+int iswcntrl_l(wint_t c, locale_t l); int iswdigit_l(wint_t c, locale_t l); int iswgraph_l(wint_t c, locale_t l);
+int iswlower_l(wint_t c, locale_t l); int iswprint_l(wint_t c, locale_t l); int iswpunct_l(wint_t c, locale_t l);
+int iswspace_l(wint_t c, locale_t l); int iswupper_l(wint_t c, locale_t l); int iswxdigit_l(wint_t c, locale_t l);
+wint_t towlower_l(wint_t c, locale_t l);
+wint_t towupper_l(wint_t c, locale_t l);
+int strcoll_l(char *a, char *b, locale_t l);
+int strxfrm_l(char *d, char *s, int n, locale_t l);
+int wcscoll_l(wchar_t *a, wchar_t *b, locale_t l);
+int mbstowcs_l(wchar_t *ws, char *s, int n, locale_t l);
+int wcstombs_l(char *s, wchar_t *ws, int n, locale_t l);
 // the columns a character takes on a terminal (musl's, after Unicode's
 // tables): 0 to 255 as this locale has them -- 1 if printable (iswprint),
 // 0 for the 0, else -1, as glibc's C locale says -- and the rest as
@@ -685,21 +773,37 @@ int  mkfifo(char *path, mode_t mode);
 int  getgroups(int n, gid_t *list);
 
 // ---- stdlib ----
+#ifndef __c4_gcc__
 char *malloc(int n);
 char *calloc(int n, int size);
 char *realloc(char *p, int n);
+#else
+void *malloc(size_t n);
+void *calloc(size_t n, size_t size);
+void *realloc(void *p, size_t n);
+#endif
 // blocks on a multiple of ALIGN bytes, a power of two (posix_memalign: of
 // the word too); free and realloc take them, but a realloc that moves one
 // gives a plain block
 int  posix_memalign(void **out, size_t align, size_t n);     // 0, EINVAL or ENOMEM
 void *aligned_alloc(size_t align, size_t n);
 void *memalign(size_t align, size_t n);
+#ifndef __c4_gcc__
 void  free(char *p);
+#else
+void  free(void *p);
+#endif
 void  exit(int code);
+#ifndef __c4_gcc__
 int   atexit(int fn);
+#else
+int   atexit(void (*fn)(void));
+#endif
 void  abort();
 int   abs(int v);
 int   labs(int v);
+long long llabs(long long v);
+#ifndef __c4_gcc__
 int   atoi(char *s);
 int   atol(char *s);
 int   strtol(char *s, char **end, int base);
@@ -709,6 +813,18 @@ char *bsearch(char *key, char *base, int n, int size, int cmp);
 char *getenv(char *name);
 int   setenv(char *name, char *value, int overwrite);
 int   unsetenv(char *name);
+#else
+int   atoi(const char *s);
+long  atol(const char *s);
+long  strtol(const char *s, char **end, int base);
+unsigned long strtoul(const char *s, char **end, int base);
+void  qsort(void *base, size_t n, size_t size, int (*cmp)(const void *, const void *));
+void *bsearch(const void *key, const void *base, size_t n, size_t size,
+              int (*cmp)(const void *, const void *));
+char *getenv(const char *name);
+int   setenv(const char *name, const char *value, int overwrite);
+int   unsetenv(const char *name);
+#endif
 int   putenv(char *s);          // NAME=VALUE itself (kept), or NAME alone, out
 int   clearenv();
 // environ: NAME=VALUE each, ending in 0 (stdlib.c), libc's own copy of
@@ -768,9 +884,15 @@ FILE **__c4ix_stderr();
 #define stderr (*__c4ix_stderr())
 #endif
 
+#ifndef __c4_gcc__
 FILE *fopen(char *path, char *mode);
 FILE *freopen(char *path, char *mode, FILE *f);   // F on another file, its descriptor kept
 FILE *fdopen(int fd, char *mode);
+#else
+FILE *fopen(const char *path, const char *mode);
+FILE *freopen(const char *path, const char *mode, FILE *f);
+FILE *fdopen(int fd, const char *mode);
+#endif
 // CMD run by /bin/sh -c, its output to read ("r") or its input to write ("w"),
 // and waited for: pclose gives its status as waitpid does (posix.c)
 FILE *popen(char *cmd, char *mode);
@@ -785,10 +907,17 @@ char *fgets(char *s, int n, FILE *f);
 int   fputc(int c, FILE *f);
 int   putc(int c, FILE *f);
 int   putchar(int c);
+#ifndef __c4_gcc__
 int   fputs(char *s, FILE *f);
 int   puts(char *s);
 int   fread(char *p, int size, int n, FILE *f);
 int   fwrite(char *p, int size, int n, FILE *f);
+#else
+int   fputs(const char *s, FILE *f);
+int   puts(const char *s);
+size_t fread(void *p, size_t size, size_t n, FILE *f);
+size_t fwrite(const void *p, size_t size, size_t n, FILE *f);
+#endif
 int   feof(FILE *f);
 int   ferror(FILE *f);
 void  clearerr(FILE *f);
@@ -808,6 +937,7 @@ int   fseek(FILE *f, long off, int whence);
 off_t ftello(FILE *f);          // ftell and fseek with an off_t: past 2 GB too (ftell's long says -1 there)
 int   fseeko(FILE *f, off_t off, int whence);
 void  rewind(FILE *f);
+#ifndef __c4_gcc__
 int   sscanf(char *s, char *fmt, ...);
 int   fscanf(FILE *f, char *fmt, ...);
 int   scanf(char *fmt, ...);
@@ -826,6 +956,26 @@ int vsnprintf(char *s, int n, char *fmt, int *ap);
 int dprintf(int fd, char *fmt, ...);
 int vasprintf(char **out, char *fmt, int *ap);
 int asprintf(char **out, char *fmt, ...);
+#else
+int   sscanf(const char *s, const char *fmt, ...);
+int   fscanf(FILE *f, const char *fmt, ...);
+int   scanf(const char *fmt, ...);
+int   vsscanf(const char *s, const char *fmt, __builtin_va_list ap);
+int   vfscanf(FILE *f, const char *fmt, __builtin_va_list ap);
+int   vscanf(const char *fmt, __builtin_va_list ap);
+
+int printf(const char *fmt, ...);
+int fprintf(FILE *f, const char *fmt, ...);
+int sprintf(char *s, const char *fmt, ...);
+int snprintf(char *s, size_t n, const char *fmt, ...);
+int vprintf(const char *fmt, __builtin_va_list ap);
+int vfprintf(FILE *f, const char *fmt, __builtin_va_list ap);
+int vsprintf(char *s, const char *fmt, __builtin_va_list ap);
+int vsnprintf(char *s, size_t n, const char *fmt, __builtin_va_list ap);
+int dprintf(int fd, const char *fmt, ...);
+int vasprintf(char **out, const char *fmt, __builtin_va_list ap);
+int asprintf(char **out, const char *fmt, ...);
+#endif
 
 // ... the _unlocked names, which are the same: a FILE is one task's
 #ifndef getc_unlocked
@@ -970,6 +1120,16 @@ ssize_t getrandom(void *buf, size_t len, unsigned flags);
 int getentropy(void *buf, size_t len);
 
 // ---- varargs, as libc4ix does them (c4ix_user.h) ----
+#if defined(__c4_gcc__) && !defined(va_start)
+// gcc: its builtins, the same list as c4lc's (a pointer to __c4cc_make_va's
+// words); gcc's va_arg reads a wider value's words as they are stored
+typedef __builtin_va_list va_list;
+#define va_start(v, ...) __builtin_va_start(v, 0)
+#define va_end(v)        __builtin_va_end(v)
+#define va_arg(v, t)     __builtin_va_arg(v, t)
+#define va_copy(d, s)    __builtin_va_copy(d, s)
+int *__c4cc_make_va(int count);
+#endif
 #ifndef va_start
 #define va_list int *
 // a long long or a double on a 32-bit machine is two words of the list, the
@@ -982,7 +1142,13 @@ int *__c4cc_make_va(int count);
 int *__c4ix_vawide(int **ap);
 #endif
 
+// assert: nothing, its argument not evaluated, where NDEBUG is defined
+// (assert.h decides it again each time it is included, as C says)
+#ifdef NDEBUG
+#define assert(e) ((void) 0)
+#else
 #define assert(e) ((e) ? 0 : __assert_fail(#e, "", 0))
+#endif
 int __assert_fail(char *e, char *file, int line);
 
 // The BSDs' names for the integer types, which glibc gives by default (its
@@ -1010,4 +1176,7 @@ char *rindex(char *s, int c);
 #endif
 #endif
 
+#if defined(__cplusplus) && defined(__c4_gcc__)
+}
+#endif
 #endif // __C4IX_LIBC_H

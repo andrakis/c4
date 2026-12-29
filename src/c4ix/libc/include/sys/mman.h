@@ -59,6 +59,11 @@
 #endif
 void *mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off);
 int   munmap(void *addr, size_t len);
+// shm_open: NAME ("/name", one component) is /tmp/.shm.name, a RAM file as
+// Linux's tmpfs /dev/shm is; mmap it MAP_SHARED to share it. PostgreSQL's
+// dynamic shared memory (dsm_impl_posix, study-mariadb.md)
+int   shm_open(char *name, int oflag, int mode);
+int   shm_unlink(char *name);
 int   mprotect(void *addr, size_t len, int prot);
 int   msync(void *addr, size_t len, int flags);
 int   madvise(void *addr, size_t len, int advice);

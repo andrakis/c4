@@ -23,4 +23,9 @@ atomic: every write whole: yes
 wait: a writer of 100000 waits with 65536 in the pipe
 wait: the reader gone, its write gives the 65536 it wrote, then EPIPE: yes
 wait: a poll for POLLOUT on a full pipe, woken by a read of 4096: yes
+sigdfl: a write with no reader, SIGPIPE's default: ended by signal 13
+sigdfl: with a handler (exit 11: it ran once, and EPIPE): exit 11
+sigdfl: ignored (exit 20: EPIPE alone): exit 20
+sigdfl: a socketpair's send with MSG_NOSIGNAL (exit 30: EPIPE alone): exit 30
+sigdfl: an alarm with no handler: ended by signal 14
 pipetest: done

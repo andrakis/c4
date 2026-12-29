@@ -97,6 +97,19 @@ without the windows' offsets while they are all 0 and hands over to the
 general one, a cycle later, when one is not; mmu.c has one loop and
 counts that cycle the same way, so that the two agree to the cycle.
 
+**Two-page directories at 64 bits.** A 64-bit C4IX puts its user window
+above memory. Its directory is two pages in one run, 1,024 entries of 2 MB
+each: it says so through `MMU_DIRPAGES` (0x5c0, a second MMU window after
+the world's), and the walks then reach 2 GB, not 1 GB. So the window fits
+above up to 1.75 GB of memory, as at 32 bits. The register reads back with
+a mark (0x100), so a kernel on an older c4pc, whose page 0 is memory there,
+sees it is not walked so and keeps the 1 GB rules. A kernel from before it
+never writes it, and runs as it always did. Past 1.75 GB there is no room
+for a window, so c4pc lays out a 64-bit machine with an MMU in its first
+1.75 GB, and says so at boot. `--all-memory` keeps all of it, with user
+addresses physical: no fork, swap or mmap. The third page-table level
+(plan-bigva B2, B3) will put the window higher.
+
 **What differs from libjs.** No mailbox, downloads or General MIDI
 synth, so INFO says so and C4IX does without; on several CPUs at once,
 the swap's registers run where they are touched (section Several
@@ -1126,17 +1139,24 @@ PRESENT copies what changed to the front:
   alpha; BLIT8, BLIT32 and framebuffer frames scaled by the nearest pixel
   (BLIT32 drawn as it is reads only the rows and columns its clip leaves)
   (`imageSmoothingEnabled` false); clips as a canvas's (CLEAR inside one);
-- text in c4pc's own faces, anti-aliased and unhinted, as a browser
-  draws a canvas's: `mkfont.py` reads the system's free fonts with
-  fonttools at build time and writes their outlines for the characters
-  0-255 as C tables (`.c4pc/fontdata.c`), which `font.c` fills at any size
-  and keeps. TEXT2's nine faces are DejaVu Sans Mono (mono, Lucida),
-  Liberation Sans and Bold (the UI face), Liberation Mono (Courier),
-  DejaVu Sans and Bold (Verdana), Liberation Serif and Bold. A string is
-  the face's width, near what the window kit guesses (`ui_len * 6` to `7`),
-  not the browser's to the pixel. Liberation is under the SIL OFL 1.1,
-  DejaVu the Bitstream Vera licence; each face's copyright lines go into
-  the generated file beside its data.
+- text in `.c4f` faces (plan-fonts), anti-aliased and unhinted, as a
+  browser draws a canvas's: `font.c` fills them at any size with `c4f.c`,
+  the core NetSurf's `font_c4.c` shares, and keeps what it made. The faces
+  are `ports/fonts`' (Liberation and DejaVu, made by `mkfont.py --c4f
+  --latin1`: the characters 0-255, as TEXT2's are bytes), given to c4pc as
+  a boot module -- `/boot/c4fonts.tar`, GRUB's `module ... fonts` in each
+  entry with a screen; the installer copies it -- or by c4pc-host's
+  `--fonts DIR|FILE.tar|none` (else `.fonts/c4pc` beside it, when there).
+  One face is compiled in (`mkfont.py --fallback`: DejaVu Sans Mono), so
+  text is drawn with none given, and a character a face has not got is
+  drawn in it. TEXT2's nine faces are found by family and weight (`gui.c`
+  FONTMAP): DejaVu Sans Mono (mono, Lucida), Liberation Sans and Bold (the
+  UI face), Liberation Mono (Courier), DejaVu Sans and Bold (Verdana),
+  Liberation Serif and Bold; a family not given is the fallback's. A
+  string is the face's width, near what the window kit guesses (`ui_len *
+  6` to `7`), not the browser's to the pixel; a glyph past 256 pixels is not
+  drawn. Liberation is under the SIL OFL 1.1, DejaVu the Bitstream Vera
+  licence; c4fonts.tar has each family's README with them.
 
 On a PC (`pc/screen.c`) the front goes to a linear framebuffer: VMware's
 SVGA II's, the Bochs display adapter's (BGA, PCI 1234:1111 in QEMU and

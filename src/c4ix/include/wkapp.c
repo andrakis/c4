@@ -6,7 +6,7 @@
 #include "wkapp.h"
 
 int  wa_fin = -1, wa_fout = -1;     // the desktop's records come on fin; ours go on fout
-int  wa_caps, wa_gone, wa_nextwin;
+int  wa_caps, wa_gone, wa_nextwin, wa_sw, wa_sh;
 char *wa_out;                       // records waiting to go
 int  wa_olen, wa_rec;               // ... and where the one being made starts
 char *wa_in;                        // bytes read, not yet a whole record
@@ -133,6 +133,7 @@ int wkapp_open() {
     }
     if (wa_ilen < 24 || wa_get32(wa_in + 4) != WE_WELCOME) { wa_gone = 1; return 0; }
     wa_caps = wa_get32(wa_in + 12);
+    wa_sw = wa_get32(wa_in + 16); wa_sh = wa_get32(wa_in + 20);
     n = wa_get32(wa_in);
     k = 0;
     while (n + k < wa_ilen) { wa_in[k] = wa_in[n + k]; ++k; }
@@ -143,6 +144,7 @@ int wkapp_open() {
 }
 
 int wkapp_caps() { return wa_caps; }
+void wkapp_screen(int *w, int *h) { *w = wa_sw; *h = wa_sh; }
 int wkapp_fd() { return wa_fin; }
 
 int wkapp_window(int w, int h, int flags, char *title) {
@@ -189,6 +191,16 @@ void wkapp_draw(int win, int *ops, int n) {
 }
 
 void wkapp_flags(int win, int flags) { wa_begin(WA_FLAGS); wa_w(win); wa_w(flags); wa_end(); wkapp_flush(); }
+void wkapp_widget(int win, int id, int kind, int row, int flags, int value, int weight, char *text) {
+    wa_begin(WA_WIDGET); wa_w(win); wa_w(id); wa_w(kind); wa_w(row); wa_w(flags); wa_w(value); wa_w(weight);
+    wa_str(text, 0 - 1); wa_end();
+}
+void wkapp_dialog(int win, int id, int kind, int flags, char *text) {
+    wa_begin(WA_DIALOG); wa_w(win); wa_w(id); wa_w(kind); wa_w(flags); wa_str(text, 0 - 1); wa_end(); wkapp_flush();
+}
+void wkapp_scroll(int win, int which, int total, int visible, int pos) {
+    wa_begin(WA_SCROLL); wa_w(win); wa_w(which); wa_w(total); wa_w(visible); wa_w(pos); wa_end();
+}
 
 int wkapp_poll(int *ev, char *text, int max) {
     int n, kind, k, nw, t;
@@ -202,14 +214,17 @@ int wkapp_poll(int *ev, char *text, int max) {
     // its numbers, as many as it has before any text (8 at most)
     nw = (n - 8) / 4;
     if (kind == WE_PASTE) nw = 1;
+    if (kind == WE_WIDGET) nw = 4;
+    if (kind == WE_DIALOG) nw = 3;
     if (nw > 8) nw = 8;
     k = 0;
     while (k < 8) { ev[k] = k < nw ? wa_get32(wa_in + 8 + 4 * k) : 0; ++k; }
     if (text && max > 0) {
         text[0] = 0;
-        if (kind == WE_PASTE) {
+        if (kind == WE_PASTE || kind == WE_WIDGET || kind == WE_DIALOG) {
+            k = 8 + 4 * nw;
             t = 0;
-            while (12 + t < n && wa_in[12 + t] && t < max - 1) { text[t] = wa_in[12 + t]; ++t; }
+            while (k + t < n && wa_in[k + t] && t < max - 1) { text[t] = wa_in[k + t]; ++t; }
             text[t] = 0;
         }
     }

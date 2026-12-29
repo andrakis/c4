@@ -274,7 +274,7 @@ HV.again = function (n) { return Math.min(10000, 1000 * Math.pow(2, Math.min(n, 
 
 if (typeof module !== 'undefined') module.exports = HV;
 
-// ---- the page (view.html: its #screen) ----
+// ---- the page (index.html's #screen: /, and /view?id=N with N chosen) ----
 if (typeof document !== 'undefined' && document.getElementById('screen')) (function () {
   var id = +(new URLSearchParams(location.search).get('id') || 0);
   var cv = document.getElementById('screen'), cx = cv.getContext('2d');
@@ -395,6 +395,19 @@ if (typeof document !== 'undefined' && document.getElementById('screen')) (funct
     ws.onopen = function () { tries = 0; st.textContent = 'connected'; document.getElementById('again').hidden = true; };
   }
   open();
+  // another machine's screen in its place (the page's list, admin.js): the
+  // stream shown closed first, so that one is open at a time, and its keys
+  // and mouse go to the new one from then on (send: the stream open now)
+  HV.select = function (nid, label) {
+    document.getElementById('name').textContent = label || (nid ? 'machine ' + nid : 'the control machine');
+    if (nid === id && ws && ws.readyState <= 1) return;
+    if (retry) { clearTimeout(retry); retry = null; }
+    if (ws) { var old = ws; ws = null; old.onclose = null; old.onmessage = null; try { old.close(); } catch (e) {} }
+    id = nid; tries = 0; textOn = null; pendingMove = null;
+    open();
+    cv.focus();
+  };
+  HV.shown = function () { return id; };
   document.getElementById('again').onclick = function () {
     if (retry) { clearTimeout(retry); retry = null; }
     tries = 0; open();

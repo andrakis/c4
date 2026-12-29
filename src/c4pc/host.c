@@ -14,6 +14,7 @@
 #define _GNU_SOURCE
 #include "c4pc.h"
 #include "version.h"
+#include "font.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -432,7 +433,7 @@ static int run_events(machine *m) {
  * (text_hook, above) */
 
 static void usage(void) {
-  fprintf(stderr, "usage: c4pc-host --version\n       c4pc-host [-m MB] [-c cycles] [-s] [-d dir] [-w dir] [-i] [-hz MHz] [--no-fpu] [--mmu [--swap MB]] [--cpus N [-q N] [--parallel]] [--cdrom FILE.iso] [--disk FILE.img] [--tar FILE.tar] [--no-accel] [--no-osaccel] [--debug PORT [--debug-wait]] [--wav FILE] [--gui WxH [--events FILE] [--shot FILE.png] [--texts FILE]] [--c4m] [--as-libjs] [--net udp:LPORT:[HOST:]PPORT [--net-id N]] [--net lan:IFACE[=A.B.C.D/N[,GW[,DNS]]] [--net-id N] [--net-name NAME]] [--vt FILE | --vt-live FILE] program.c4r [args...]\n");
+  fprintf(stderr, "usage: c4pc-host --version\n       c4pc-host [-m MB] [-c cycles] [-s] [-d dir] [-w dir] [-i] [-hz MHz] [--no-fpu] [--mmu [--swap MB] [--all-memory]] [--cpus N [-q N] [--parallel]] [--cdrom FILE.iso] [--disk FILE.img] [--tar FILE.tar] [--no-accel] [--no-osaccel] [--debug PORT [--debug-wait]] [--wav FILE] [--gui WxH [--events FILE] [--shot FILE.png] [--texts FILE] [--fonts DIR|FILE.tar|none]] [--c4m] [--as-libjs] [--net udp:LPORT:[HOST:]PPORT [--net-id N]] [--net lan:IFACE[=A.B.C.D/N[,GW[,DNS]]] [--net-id N] [--net-name NAME]] [--vt FILE | --vt-live FILE] program.c4r [args...]\n");
   exit(1);
 }
 
@@ -750,9 +751,50 @@ static void keys_in(machine *m) {
   }
 }
 
+/* the display's faces (font.c; plan-fonts): every .c4f of a folder, by
+ * name, or of a tar (c4fonts.tar, as a PC's boot module); kept, as font.c
+ * reads them where they lie. Their number, or -1 when PATH is neither */
+static int c4f_cmp(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
+static u8 *slurp_file(const char *path, long *n) {
+  FILE *f = fopen(path, "rb");
+  if (!f) return 0;
+  fseek(f, 0, SEEK_END); *n = ftell(f); fseek(f, 0, SEEK_SET);
+  u8 *b = *n > 0 ? malloc(*n) : 0;
+  if (b && fread(b, 1, *n, f) != (size_t)*n) { free(b); b = 0; }
+  fclose(f);
+  return b;
+}
+static int load_fonts(const char *path) {
+  struct stat st;
+  if (stat(path, &st)) return -1;
+  long n;
+  if (!S_ISDIR(st.st_mode)) {
+    u8 *b = slurp_file(path, &n);
+    return b ? font_add_tar(b, (u32)n) : -1;
+  }
+  DIR *d = opendir(path);
+  if (!d) return -1;
+  char *names[FONT_MAX]; int nn = 0, k = 0;
+  struct dirent *e;
+  while ((e = readdir(d)) && nn < FONT_MAX) {
+    size_t l = strlen(e->d_name);
+    if (l > 4 && !strcmp(e->d_name + l - 4, ".c4f")) names[nn++] = strdup(e->d_name);
+  }
+  closedir(d);
+  qsort(names, nn, sizeof *names, c4f_cmp);
+  for (int i = 0; i < nn; i++) {
+    char p[4096];
+    snprintf(p, sizeof p, "%s/%s", path, names[i]);
+    u8 *b = slurp_file(p, &n);
+    if (b) k += font_add(b, (u32)n);
+    free(names[i]);
+  }
+  return k;
+}
+
 int main(int argc, char **argv) {
   u32 mb = 32; int swapmb = -1; double maxc = -1, mhz = 20; int cpus = 0, quantum = 0, parallel = 0, stats = 0, inter = 0, nofpu = 0, mmu_on = 0, noaccel = 0, noosaccel = 0, gw = 0, gh = 0, c4m_info = 0, dbg_port = -1, dbg_wait = 0;
-  const char *shot = 0, *wav = 0;
+  const char *shot = 0, *wav = 0, *fonts = 0;
   int modes = 0;
   const char *net = 0, *net_name = "c4ix"; int net_id = 1;
   drive *drives[16]; int nd = 0;
@@ -800,6 +842,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(f, "--no-accel")) noaccel = 1;      /* cli.js's: no accelerators at all */
     else if (!strcmp(f, "--no-osaccel")) noosaccel = 1;  /* ... nor C4IX's own (accel.c) */
     else if (!strcmp(f, "--mmu")) mmu_on = 1;            /* cli.js's: fit an MMU (mmu.c) */
+    else if (!strcmp(f, "--all-memory")) mmu_all_memory = 1;   /* a 64-bit machine past 768 MB keeps it all, with no user window (mmu.c) */
     else if (!strcmp(f, "--debug") && i + 1 < argc) dbg_port = atoi(argv[++i]);   /* cli.js's: the debugger (dbg.c) */
     else if (!strcmp(f, "--debug-wait")) dbg_wait = 1;   /* ... and wait for it to say go */
     else if (!strcmp(f, "--cpus") && i + 1 < argc) cpus = atoi(argv[++i]);   /* cli.js's: N processors (smp.c) */
@@ -828,6 +871,7 @@ int main(int argc, char **argv) {
       gui_text_hook = text_hook;        /* for wait and clicktext */
     }
     else if (!strcmp(f, "--shot") && i + 1 < argc) shot = argv[++i];    /* the display as a PNG at the end */
+    else if (!strcmp(f, "--fonts") && i + 1 < argc) fonts = argv[++i];  /* the display's faces: a folder of .c4f, a tar, or none */
     else if (!strcmp(f, "--wav") && i + 1 < argc) wav = argv[++i];      /* cli.js's: fit a sound card, write what it played */
     else if (!strcmp(f, "--texts") && i + 1 < argc) {
       extern void (*gui_text_hook)(int, int, const char *, int);
@@ -855,6 +899,14 @@ int main(int argc, char **argv) {
     else { fprintf(stderr, "c4pc: unknown option %s\n", f); usage(); }
   }
   if (i >= argc) usage();
+  /* the display's faces: --fonts's, else .fonts/c4pc beside c4pc-host (the
+   * tree's, ports/fonts) if it is there, else only the one compiled in */
+  if (fonts && strcmp(fonts, "none") && load_fonts(fonts) < 0) { fprintf(stderr, "c4pc: no faces in %s\n", fonts); return 1; }
+  if (!fonts) {
+    char p[4096]; const char *sl = strrchr(argv[0], '/');
+    snprintf(p, sizeof p, "%.*s.fonts/c4pc", sl ? (int)(sl - argv[0] + 1) : 0, argv[0]);
+    load_fonts(p);
+  }
   if (!nd) drives[nd++] = drive_new(0);
   /* CD drives from 2 on, as on a PC (pc.c): drive 1 is persist's, an
    * empty read-only one where -w gave none */

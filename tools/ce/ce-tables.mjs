@@ -96,6 +96,7 @@ export function buildTables(opts) {
   const externName = r => (r.sym ? r.sym.name : r.name.replace(/\+\d+$/, ''));
   for (const im of imgs) {
     for (const ins of im.a.insns) if (ins.ref && ins.ref.kind === 'extern') strs.add(externName(ins.ref));
+    for (const ins of im.a.insns) if (ins.stub !== undefined) strs.add(ins.stub);
     for (const d of im.a.dataRefs) if (d.target.kind === 'extern') strs.add(d.target.name);
   }
   const strList = [...strs].sort(bytesCmp);
@@ -160,9 +161,11 @@ export function buildTables(opts) {
     const refs = [];
     for (const ins of a.insns) {
       const r = ins.ref;
-      if (!r || ins.filler) continue;
+      if ((!r && ins.stub === undefined) || ins.filler) continue;
       const f = a.funcOf(ins.off), from = f ? funcId.get(f) : NONE;
       const add = (kind, target, delta = 0) => refs.push({ image: id, from, fromsym: NONE, at: ins.off, kind, target: u32(target), delta: u32(delta) });
+      // a call c4rlink left out: what it called, by name (its code is gone)
+      if (ins.stub !== undefined) { add(REF.stub, S(ins.stub)); continue; }
       if (r.kind === 'func') add(ins.op === OP.JSR ? REF.call : REF.taken, funcId.get(r.func));
       else if (r.kind === 'code') add(REF.code, r.func ? funcId.get(r.func) : NONE, r.func ? r.off - r.func.start : r.off);
       else if (r.kind === 'data') {

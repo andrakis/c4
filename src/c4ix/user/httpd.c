@@ -10,8 +10,9 @@
 //                                 -A: PREFIX's requests to an upstream
 //                                 (below); -Q: N of them waiting at most
 //
-// Started by root, as port 80 wants, it is nobody (65534) once it has the
-// port: what it serves is what anyone on the machine may read, whatever DIR
+// Started by root, as port 80 wants, it is www (80; nobody, 65534, where
+// /etc/passwd has no www) once it has the port (plan-nonroot.md NR1): what
+// it serves is what anyone on the machine may read, whatever DIR
 // is and whatever a request makes of it. Never a file of root's alone.
 //
 // One task, its connections at once: upoll waits for whichever has
@@ -751,11 +752,14 @@ static void sendsome(int k) {
     if (c_oo[k] >= c_on[k] && c_eof[k]) answered(k);
 }
 
-// root no more: nobody, with no group but nogroup
+// root no more: www (plan-nonroot.md NR1), or nobody, with no group but
+// nogroup, where /etc/passwd has no www (a system's /etc from before NR1,
+// kept by its upgrades)
 int __c4ix_sys(int num, int a, int b, int c);      // libc4ix: any call
 static int drop() {
     int id[3], g[1];
     if (ugeteuid()) return 1;
+    if (udropto("www") == 0) return 1;
     g[0] = 65534;
     id[0] = 65534; id[1] = 65534; id[2] = 65534;
     return __c4ix_sys(SYS_CRED, CR_SETGROUPS, (int)g, 1) == 0 && __c4ix_sys(SYS_CRED, CR_SETRESGID, (int)id, 0) == 0 &&

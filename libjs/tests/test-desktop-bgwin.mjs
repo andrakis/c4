@@ -58,7 +58,7 @@ const check = (cond, what, extra = '') => {
 };
 
 const vfs = readFileSync(join(ROOT, 'disk/c4ix.vfs.txt'), 'utf8');
-if (!/^\s*net: ilink/m.test(vfs)) {
+if (!/^\s*net: (?:ilink|symlink)/m.test(vfs)) {
   console.log('test-desktop-bgwin: the Puzzles are not on the disk (games/README.md): skipped');
   process.exit(0);
 }

@@ -79,6 +79,10 @@ if [ "${1:-}" = host ]; then
   echo "test-hvweb: the view's scale, its mouse through it, and connecting again (node, no browser)"
   command -v node > /dev/null || { [ -f ~/.nvm/nvm.sh ] && . ~/.nvm/nvm.sh > /dev/null; }
   if command -v node > /dev/null; then node src/c4pc/tests/test-hvweb-scale.js || fail=1; else bad "no node for test-hvweb-scale.js"; fi
+  echo "test-hvweb: New disk image (admin.js, node, no browser)"
+  if command -v node > /dev/null; then node src/c4pc/tests/test-hvweb-newdisk.js || fail=1; else bad "no node for test-hvweb-newdisk.js"; fi
+  echo "test-hvweb: the home page as Machines: the list and the chosen one's screen, switched by a click (node, no browser)"
+  if command -v node > /dev/null; then node src/c4pc/tests/test-hvweb-split.js || fail=1; else bad "no node for test-hvweb-split.js"; fi
   HVWEB_ROOT=$R HVWEB_BIN=$B $B on -p $P > $R/on.out 2>&1
   # the password from standard input, never argv (review 7)
   HVWEB_ROOT=$R HVWEB_BIN=$B $B password WORDWORD > $R/pa.out 2>&1 && bad "hvweb password WORD (argv) taken" || ok "hvweb password WORD (argv, which ps shows): refused"

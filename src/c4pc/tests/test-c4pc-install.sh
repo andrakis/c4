@@ -57,7 +57,8 @@
 #      hostname and SSH with it); one menu, both systems' entries, the
 #      64-bit ones booting partition 3; booted alone it is the 64-bit
 #      system, and the 32-bit one boots from partition 1; c4si -u upgrades
-#      both, the menu as it was
+#      both, the menu as it was. Each system's desktop entry loads the
+#      display's faces from its own /boot (plan-fonts), the text ones none
 # hd0's bytes are the same at the end as at the start.
 # Needs c4pc.elf, c4pcw64.elf, c4pc.iso, .c4pc/kernel/c4ix32.c4r,
 # .c4pc/disk.tar, .c4pc/disk64/c4ix.c4r and .c4pc/disk64.tar (make
@@ -115,7 +116,8 @@ boot () {
     rec) k=(-drive file=$B,format=raw,if=ide,index=0 -kernel c4pc.elf -append "--mmu -- --root hd0p1 --single" -initrd .c4pc/kernel/c4ix32.c4r) ;;
   esac
   rm -f $W/$n.sock $W/$n.txt
-  local mem=${QEMU_MEM:-384}; [ $how = diskefi ] && mem=768
+  # (512: the 32-bit disk archive GRUB loads beside c4pc is past 330 MB)
+  local mem=${QEMU_MEM:-512}; [ $how = diskefi ] && mem=768
   timeout 1500 "$Q" -accel kvm -cpu host -smp 2 -m $mem -machine pc,vmport=off -display none -no-reboot \
     -nic user,model=e1000 -serial unix:$W/$n.sock,server=on,wait=off "${k[@]}" 2> $W/$n-qemu.err &
   local q=$!
@@ -360,13 +362,16 @@ pubconf $W/pkgconf4b.txt http://pkgs.jaithe.dev/ && grep -aqx "@repo-after http:
 # The keys go ahead of the screens: setup reads them as each one asks
 # (Welcome; Down to hd1, Reinstall; - none, then SSH and its "on at boot",
 # vi and Doom by their letters; the versions as they are but the wait,
-# 3 s; the hostname, hd1 typed; Install; Esc at the end)
+# 3 s; the account (plan-nonroot NR6): pat, Pat Test, a password twice,
+# logging in by itself, the administrator by its password; the hostname,
+# hd1 typed; Install; Esc at the end)
 BS=$'\x7f'; TAB=$'\t'
 boot s32 cd32 "expect:c4ix-sh" "sleep:2" "send:mount cdrom\\n" "sleep:2" \
   "send:setup\\n" "expect:Looking at this PC" \
   "send:\\r" "send:\\e[B\\r" "send:\\r" \
   "send:-ss \\e[B v dd \\r" \
   "send:${TAB}${TAB}\\e[D\\r" \
+  "send:pat${TAB}Pat Test${TAB}Secret1${TAB}Secret1${TAB} ${TAB}${TAB}\\r" \
   "send:$BS$BS$BS$BS$BS$BS$BS$BS$BS$BS$BS${BS}setupone${TAB}${TAB}${TAB}hd1${TAB}\\r" \
   "send:\\e" "expect:setup: C4IX installed on hd1" "sleep:2" \
   "send:cat /tmp/setup.answers\\n" "sleep:2" \
@@ -376,6 +381,15 @@ grep -aqx "components=base ssh vi doom" $W/s32.lf && ok "5: setup's answers: SSH
 grep -aqx "services=sshd" $W/s32.lf && grep -aqx "mode=reinstall" $W/s32.lf && ok "5: ... SSH on at boot, a reinstall" || bad "5: setup's services or mode"
 [ "$(md5sum < $A)" = "$sum0" ] && ok "5: hd0 is as it was" || bad "5: hd0 was written to"
 has /usr/games/doom/doom.c4r && has /bin/vi && has /bin/dropbear && ok "5: hd1 has Doom, vi, Dropbear" || bad "5: hd1 lacks Doom, vi or Dropbear"
+# the account (plan-nonroot NR6): in the answers by its hash alone; on the disk
+grep -aqx "user=pat" $W/s32.lf && grep -aqx "autologin=yes" $W/s32.lf && grep -aqx "admin=password" $W/s32.lf && grep -aq '^pwhash=\$5\$' $W/s32.lf \
+  && ! grep -aq "Secret1" $W/s32.lf && ok "5: setup's answers: the account, its password's hash and not the password" || bad "5: setup's account answers"
+dfs "cat /etc/passwd" | grep -qx "pat:x:1000:1000:Pat Test:/home/pat:/bin/sh" && ok "5: /etc/passwd: pat, 1000, her home and shell" || bad "5: /etc/passwd: '$(dfs 'cat /etc/passwd' | tr '\n' ' ')'"
+dfs "cat /etc/shadow" | grep -qx 'root:\*:::::::' && dfs "cat /etc/shadow" | grep -q '^pat:\$5\$' && ok "5: /etc/shadow: root locked, pat's hash" || bad "5: /etc/shadow"
+dfs "cat /etc/group" | grep -q '^wheel:x:10:.*pat' && dfs "cat /etc/group" | grep -qx 'pat:x:1000:' && ok "5: /etc/group: pat's own, and in wheel" || bad "5: /etc/group: '$(dfs 'cat /etc/group' | tr '\n' ' ')'"
+dfs "cat /etc/doas.conf" | grep -qx 'permit persist :wheel' && [ "$(mode /etc/doas.conf)" = 0600 ] && ok "5: /etc/doas.conf: the wheel group by its password, 0600" || bad "5: /etc/doas.conf"
+dfs "cat /etc/c4ix.conf" | grep -qx 'login on' && dfs "cat /etc/c4ix.conf" | grep -qx 'autologin pat' && ok "5: /etc/c4ix.conf: login on, autologin pat" || bad "5: /etc/c4ix.conf: '$(dfs 'cat /etc/c4ix.conf' | tr '\n' ' ')'"
+[ "$(mode /home/pat)" = 0700 ] && dfs "stat /home/pat" | grep -q 'User:  1000' && ok "5: /home/pat: hers, 0700" || bad "5: /home/pat: $(mode /home/pat)"
 has /bin/desktop || has /usr/games/quake || has /usr/src && bad "5: hd1 has what was left out (the desktop, Quake, the sources)" || ok "5: hd1 has not the desktop, Quake, the sources"
 dfs "cat /boot/grub/grub.cfg" > $W/menu5.cfg
 [ "$(entries $W/menu5.cfg)" = "$TEXT32
@@ -415,7 +429,8 @@ has /usr/games/quake && bad "6: the upgrade added Quake" || ok "6: nothing added
 # second D: the first is its group's), Sources unticked by hand (three Ss),
 # Up to the compilers unticked, D to Doom; the boot menu as it is but the
 # wait, 3 s (Tab Tab Left); the hostname over the CD's; then the dry run's
-# Plan it, or Tab to "I understand" ticked and Install; Esc closes it
+# Plan it, or Tab to "I understand" ticked, Tab on to the account (plan-
+# nonroot NR6b: kim, a password twice) and Install; Esc closes it
 # and, as -k asks, the desktop
 # The dry run's boot page also Tabs on to the menu's entries, Right: Every entry.
 K7='|}r|-dd sss{ d |~~<|############deskone'
@@ -429,7 +444,7 @@ boot g7 cd32g "expect:c4ix-sh" "sleep:2" "send:privtest as desktop --install\\n"
   "send:echo ==def; cat /tmp/installer.answers; echo ==end\\n" "expect:==end" "sleep:1" \
   "send:desktop --install -n -k '$K7A|^'\\n" "expect:installer: planned on hd1" "expect:desktop: shut down" "sleep:2" \
   "send:cat /tmp/installer.answers\\n" "sleep:2" \
-  "send:desktop --install -k '$K7~~~ |^'\\n" "expect:installer: C4IX installed on hd1" "expect:desktop: shut down" "sleep:2" \
+  "send:desktop --install -k '$K7~~~ ~kim~pass12~pass12|^'\\n" "expect:installer: C4IX installed on hd1" "expect:desktop: shut down" "sleep:2" \
   "send:shutdown\\n" "sleep:15"
 [ "$(cat $W/g7.st)" = 0 ] && ok "7: the desktop's installer ran to its end, a dry run and an install" || bad "7: the desktop's installer did not finish ($(tail -2 $W/g7-qser.out))"
 grep -aqx "mode=reinstall" $W/g7.lf && grep -aqx "components=base desktop doom" $W/g7.lf && grep -aqx "default=desktop" $W/g7.lf && grep -aqx "timeout=3" $W/g7.lf \
@@ -456,6 +471,10 @@ dfs "cat /boot/grub/grub.cfg" > $W/menu7.cfg
 [ "$(entries $W/menu7.cfg)" = "$DESK32
 $REC32" ] && head -1 $W/menu7.cfg | grep -qxF "set default=\"$DESK32\"" && ok "7: the short menu: the desktop entry and recovery, exactly" || bad "7: the menu: '$(head -1 $W/menu7.cfg)', '$(entries $W/menu7.cfg | tr '\n' '|')'"
 dfs "cat /etc/hostname" | grep -qx deskone && ok "7: the hostname typed" || bad "7: /etc/hostname: '$(dfs 'cat /etc/hostname')'"
+# the account typed on the Confirm page (NR6b)
+dfs "cat /etc/passwd" | grep -q "^kim:x:1000:1000:" && dfs "cat /etc/shadow" | grep -q '^kim:\$5\$' && dfs "cat /etc/group" | grep -q '^wheel:x:10:.*kim' \
+  && dfs "cat /etc/c4ix.conf" | grep -qx 'login on' && ! dfs "cat /etc/c4ix.conf" | grep -q autologin && [ "$(mode /home/kim)" = 0700 ] \
+  && ok "7: the account typed: kim, her hash, in wheel, login on (no autologin), her home 0700" || bad "7: the account: '$(dfs 'cat /etc/passwd' | grep kim)', '$(dfs 'cat /etc/c4ix.conf' | tr '\n' ' ')'"
 
 # ---- 8: two systems on one disk (I6) ----
 # The 32-bit CD's c4si: --probe offers the 64-bit system beside (@other,
@@ -467,9 +486,9 @@ dfs "cat /etc/hostname" | grep -qx deskone && ok "7: the hostname typed" || bad 
 # 32-bit CD's c4si -u: both upgraded, the menu as it was
 p3 () { python3 -c 'import sys,struct; b=open(sys.argv[1],"rb").read(512); print(struct.unpack("<I", b[478+8:478+12])[0])' $B; }
 dfs3 () { debugfs -R "$1" "$B?offset=$(( $(p3) * 512 ))" 2> /dev/null; }
-TEXT64=$(vers title 64 id text64)
+TEXT64=$(vers title 64 id text64); DESK64=$(vers title 64 id desktop64)
 mapfile -t ANS2 < <(answers /tmp/t "mode=reinstall" "disk=hd1" "components=vi ssh" "services=sshd" \
-  "versions=text recovery text64 recovery64" "default=text64" "hostname=twosys" "swap=256" "timeout=0")
+  "versions=text recovery text64 recovery64 desktop desktop64" "default=text64" "hostname=twosys" "swap=256" "timeout=0")
 boot two cd32 "expect:c4ix-sh" "sleep:2" "send:mount cdrom\\n" "sleep:2" \
   "send:c4si --probe\\n" "expect:@other" "sleep:2" \
   "${ANS2[@]}" "send:c4si -a /tmp/t --dry-run\\n" "expect:@plan install hd1" "sleep:1" \
@@ -487,8 +506,17 @@ dfs "cat /boot/grub/grub.cfg" > $W/menu8.cfg
 [ "$(entries $W/menu8.cfg)" = "$TEXT32
 $REC32
 $TEXT64
-$REC64" ] && head -1 $W/menu8.cfg | grep -qxF "set default=\"$TEXT64\"" && ok "8: one menu, both systems' entries, the 64-bit text one first" || bad "8: the menu: '$(head -1 $W/menu8.cfg)', '$(entries $W/menu8.cfg | tr '\n' '|')'"
+$REC64
+$DESK32
+$DESK64" ] && head -1 $W/menu8.cfg | grep -qxF "set default=\"$TEXT64\"" && ok "8: one menu, both systems' entries, the 64-bit text one first" || bad "8: the menu: '$(head -1 $W/menu8.cfg)', '$(entries $W/menu8.cfg | tr '\n' '|')'"
 u3=$(dfs3 "stats" | sed -n 's/^Filesystem UUID: *//p')
+# fonts N TITLE LINE: entry TITLE of menu N has LINE
+fonts () { sed -n "/^menuentry \"$2\" {\$/,/^}/p" $1 | grep -qxF "$3"; }
+fonts $W/menu8.cfg "$DESK32" "  module /boot/c4fonts.tar c4fonts.tar fonts" && fonts $W/menu8.cfg "$DESK64" "  module (hd0,msdos3)/boot/c4fonts.tar c4fonts.tar fonts" &&
+  [ "$(grep -c c4fonts.tar $W/menu8.cfg)" = 2 ] && dfs "stat /boot/c4fonts.tar" | grep -q "^Inode:" && dfs3 "stat /boot/c4fonts.tar" | grep -q "^Inode:" &&
+  ok "8: the faces in both systems' /boot, both desktop entries loading their own (the text ones none)" || bad "8: the faces: '$(grep -n 'c4fonts\|^menuentry' $W/menu8.cfg | tr '\n' '|')'"
+dfs "cat /boot/grub/grub-efi.cfg" > $W/menu8e.cfg
+[ "$(grep -c '^  module2 .*/boot/c4fonts.tar c4fonts.tar fonts$' $W/menu8e.cfg)" = 2 ] && ok "8: UEFI's menu loads them in both too" || bad "8: grub-efi.cfg: '$(grep -n c4fonts $W/menu8e.cfg | tr '\n' '|')'"
 grep -qE "^  multiboot \(hd0,msdos3\)/boot/c4pcw64.elf .*--root UUID=$u3( |$)" $W/menu8.cfg && grep -qE "^  module \(hd0,msdos3\)/boot/" $W/menu8.cfg \
   && ok "8: the 64-bit entries boot partition 3's /boot, / its uuid" || bad "8: the 64-bit entries: '$(grep -a 'msdos3' $W/menu8.cfg | head -2 | tr '\n' '|')' (p3's uuid $u3)"
 dfs "cat /etc/install.conf" | grep -qx "other=64 UUID=$u3" && ok "8: /etc/install.conf says the 64-bit system is beside it" || bad "8: /etc/install.conf: '$(dfs 'cat /etc/install.conf' | grep '^other')'"
@@ -510,9 +538,23 @@ grep -aq "base-32.pkg" $W/r8.lf && grep -aqx "twosys" $W/r8.lf && ok "8: the 32-
 boot u8 cd32 "expect:c4ix-sh" "sleep:2" "send:mount cdrom\\n" "sleep:2" \
   "send:c4si -u -y hd1\\n" "expect:c4si: upgraded" "sleep:2" "send:shutdown\\n" "sleep:15"
 grep -aq "c4si: the 64-bit system beside it, " $W/u8.lf && grep -aq "c4si: upgraded" $W/u8.lf && ok "8: c4si -u: both systems upgraded" || bad "8: the upgrade: '$(grep -a '^c4si: ' $W/u8.lf | tail -4 | tr '\n' '|')'"
+# decision 11 (plan-nonroot): hd1 has root alone now; an upgrade given an
+# account adds it, root's password as it was
+mapfile -t ANS11 < <(answers /tmp/u "mode=upgrade" "disk=hd1" "components=vi ssh" "user=ivy" \
+  "'pwhash=\$5\$abcdefgh\$hY.91LYqgq8O04jXKc4WJcPTdpnpXWBlLdraEmLs3g5'" "autologin=no" "admin=nopass")
+root8=$(dfs "cat /etc/shadow" | grep '^root:')
+boot u11 cd32 "expect:c4ix-sh" "sleep:2" "send:mount cdrom\\n" "sleep:2" \
+  "send:c4si --probe\\n" "expect:@people hd1 0" "sleep:2" \
+  "${ANS11[@]}" "send:c4si -a /tmp/u --progress\\n" "expect:@done" "sleep:2" "send:shutdown\\n" "sleep:15"
+grep -aqx "@people hd1 0" $W/u11.lf && ok "8: --probe: hd1 has nobody but root and the system's users (@people hd1 0)" || bad "8: --probe's people: '$(grep -a '^@people' $W/u11.lf | tr '\n' '|')'"
+dfs "cat /etc/passwd" | grep -q '^ivy:x:1000:1000:' && dfs "cat /etc/shadow" | grep -q '^ivy:\$5\$abcdefgh\$' && dfs "cat /etc/group" | grep -q '^wheel:x:10:.*ivy' \
+  && dfs "cat /etc/doas.conf" | grep -qx 'permit nopass :wheel' && dfs "cat /etc/c4ix.conf" | grep -qx 'login on' && [ "$(mode /home/ivy)" = 0700 ] \
+  && ok "8: an upgrade of a root-only disk adds the account given (ivy, in wheel, nopass, login on, her home)" || bad "8: the upgrade's account: '$(dfs 'cat /etc/passwd' | grep ivy)', '$(dfs 'cat /etc/doas.conf' | tr '\n' ' ')'"
+[ "$(dfs "cat /etc/shadow" | grep '^root:')" = "$root8" ] && ok "8: ... root's password as it was" || bad "8: root's shadow line changed by the upgrade"
 dfs "cat /boot/grub/grub.cfg" > $W/menu8u.cfg
 [ "$(head -1 $W/menu8u.cfg)|$(entries $W/menu8u.cfg | tr '\n' '|')" = "$(head -1 $W/menu8.cfg)|$(entries $W/menu8.cfg | tr '\n' '|')" ] && grep -qE "^  multiboot \(hd0,msdos3\)/boot/c4pcw64.elf .*--root UUID=$u3( |$)" $W/menu8u.cfg \
   && ok "8: the upgraded menu as it was: both systems, the 64-bit one first" || bad "8: the upgraded menu: '$(head -1 $W/menu8u.cfg)', '$(entries $W/menu8u.cfg | tr '\n' '|')'"
+[ "$(grep -c c4fonts.tar $W/menu8u.cfg)" = 2 ] && fonts $W/menu8u.cfg "$DESK64" "  module (hd0,msdos3)/boot/c4fonts.tar c4fonts.tar fonts" && ok "8: the upgraded menu's desktop entries still load the faces" || bad "8: the upgraded menu's faces: '$(grep -n c4fonts $W/menu8u.cfg | tr '\n' '|')'"
 dfs3 "cat /etc/hostname" | grep -qx twosys && ok "8: partition 3's files kept through the upgrade" || bad "8: partition 3's /etc/hostname after the upgrade"
 [ "$(md5sum < $A)" = "$sum0" ] && ok "8: hd0 is as it was" || bad "8: hd0 was written to"
 

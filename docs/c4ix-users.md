@@ -222,8 +222,9 @@ and its group `tty`, which nobody is in; root's, 0600, when nobody has it. `sshd
 logs in. After `su` the terminal is still the first user's by that rule, so a program of the second
 user reaches it as `/dev/tty`, or by the descriptors it has.
 
-**`httpd` is nobody** once it has its port, if root started it: it serves what anyone on the machine
-may read. With no directory given it serves `/var/www`.
+**`httpd` is `www`** once it has its port, if root started it (`nobody` where `/etc/passwd` has no
+`www`, an `/etc` from before plan-nonroot's NR1 kept by upgrades): it serves what anyone on the
+machine may read. With no directory given it serves `/var/www`.
 
 **Without the MMU there is no boundary**, as above: these checks are not made.
 
@@ -312,10 +313,12 @@ as `permtest`.
     deluser alice          # her home stays
 
 **The files**, as Linux has them:
-- `/etc/passwd` has `root` and `nobody` (65534). People start at 1000, each with a group of the
-  same number and name.
-- `/etc/group`: `root` 0, `adm` 4, `tty` 5, `wheel` 10 (root is in it: doas's group, U5), `users`
-  100, `nogroup` 65534.
+- `/etc/passwd` has `root` and `nobody` (65534), and the servers' own users (plan-nonroot NR1): `www`
+  80 (httpd, and the code engine's API it runs), `cedb` 81 (the code engine's database server) and
+  `ftp` 82 (ftpserver's anonymous logins), each with no shell and no password. People start at
+  1000, each with a group of the same number and name.
+- `/etc/group`: `root` 0, `adm` 4, `tty` 5, `wheel` 10 (root is in it: doas's group, U5), `www` 80,
+  `cedb` 81, `ftp` 82, `users` 100, `nogroup` 65534.
 - `/etc/shadow` is 0600 root's, hashes `$5$`. `persist` keeps what changes in all three.
 
 **The tools are Busybox's:**
@@ -363,6 +366,16 @@ server root started, and reaches what is hers.
 `make test-ssh`). With `console login on`, the console asks for a login at boot (U7;
 `make test-c4ix-users`). `login` also works from root's shell (`login -f bob`).
 
+**Automatic login** (plan-nonroot NR2). `console autologin alice` (root's to set; a line
+`autologin alice` in `/etc/c4ix.conf`) makes the console's first login of each boot alice's, with
+nothing asked: init runs `login -f alice` in place of the first `login:`. Once she logs out, the
+console asks (`login:`), as with `console login on`, which the line implies. `console autologin
+off` takes it out, `status` says it. It refuses root (root's console is `console login off`), a
+user with no shell (`nobody`, the servers' users) and one that is not there. Without the MMU no user
+but root may log in, so init says so once and the console is as it would be without the line. A
+desktop boot's automatic login is the display's (plan-nonroot NR3): until then, a `--desktop` boot
+does not use the line.
+
 **The test.** `make test-c4ix-users` (test-c4pc runs it too) types at C4IX as a person would, at 32
 bits, at 64, and without the MMU, the three at once: users made, `su` by root's word and by
 password, a wrong one refused, what is root's and another user's refused, `passwd`, `login -f`,
@@ -382,20 +395,171 @@ password, where `/etc/doas.conf` permits it. It is OpenDoas (ISC), vendored in
 
 **`/etc/doas.conf`** (`man doas.conf`), 0600 root's, ships one rule:
 
-    permit :wheel          # the wheel group may act as anyone, by their own password
+    permit persist :wheel  # the wheel group may act as anyone, by their own password,
+                           # asked again after 5 minutes (plan-nonroot NR5)
 
 A rule may add `nopass` (no password), `cmd PATH` (that one command only), `as USER` (who it runs
 as) and `keepenv`. doas refuses to run at all if the config is writable by group or other, or
 owned by anyone but root -- which U2's permission checks make real.
 
 **Authentication** is `/etc/shadow` (`getspnam` + `crypt`), no PAM. The password is read from the
-terminal only (`/dev/tty` with `RPP_REQUIRE_TTY`, as upstream), so a script cannot pipe one in;
-there is no timestamp file, so every `doas` asks again. doas logs each command it runs and each
-refusal.
+terminal only (`/dev/tty` with `RPP_REQUIRE_TTY`, as upstream), so a script cannot pipe one in.
+doas logs each command it runs and each refusal.
+
+**`persist`** (plan-nonroot NR5): a rule with it asks once, then not again for 5 minutes in the
+same login session -- the same shell (its task id and its start time) and session -- and a second
+Terminal or SSH login is asked for itself. `doas -L` forgets. `doas -n` (never ask) goes through
+where the session has its 5 minutes, as `sudo -n` does (upstream 6.8.2 refuses -n first: the one
+change to doas.c). The timestamps are files in `/tmp/.doas`, root's and 0700, which the kernel makes
+at boot before any user could; `/tmp` is the RAM's on every C4IX, so a boot starts with none. Each
+holds the clock since the boot and the date, and doas refuses one that either of them disagrees with.
+
+**`sudo`** (NR5) is not sudo: it is not setuid, reads no sudoers, and keeps no rules. It turns the
+forms of sudo people type into doas's and runs `/bin/doas`, whose rules are `/etc/doas.conf`:
+
+| sudo | doas |
+|---|---|
+| `sudo CMD ...` | `doas CMD ...` |
+| `sudo -u USER CMD ...` | `doas -u USER CMD ...` |
+| `sudo -n CMD ...` | `doas -n CMD ...` |
+| `sudo -i`, `sudo -s` | `doas -s` |
+| `sudo -v` | `doas true` |
+| `sudo -k`, `sudo -K` | `doas -L` |
+
+Anything else of sudo's (`-E`, `-l`, `-e`, `-g`, `VAR=VALUE` before the command ...) it refuses by
+name rather than half-do it: `sudo: -E is not supported here: C4IX's sudo runs doas`. `sudo -h`
+says the table.
 
 **Without the MMU** there are no real users (`su` and `login` refuse anyone but root), so doas has
 only root to run it: it is built, but moot.
 
 **The test** is part of `make test-c4ix-users`: a wheel user runs `doas id` as root by her
 password, a wrong password is refused, a user not in wheel is refused, a `cmd` rule allows one
-command and no other, and a group-writable `doas.conf` is refused.
+command and no other, and a group-writable `doas.conf` is refused. `persist`: not asked again in
+that session, asked in another, forgotten by `-L`; `/tmp/.doas` root's 0700. `sudo`: by her
+password, `-u bob`, `-k` then `-n` refused, and `-E`, `-l` and `VAR=VALUE` refused by name.
+
+## A user in control (plan-nonroot)
+
+The steps after U make C4IX run by a person who is not root: the servers as their own users, logins
+that may be automatic, the desktop as its user, and the administrator's tasks through doas.
+
+**What a user may do today** is held by `make test-c4ix-nonroot` (test-c4pc runs it too;
+`src/c4pc/tests/test-c4ix-nonroot.sh`). At 32 and 64 bits, root makes alice, and as alice the test
+tries each thing a person in control does: save the session (`persist save`), shut down, `vm`,
+`ifconfig`, `pkg`, the installer, `sshd on`, the console's settings, `doas`, `sudo`, the desktop's
+settings, a game's save, `/home`, `/var/run`; then alice takes the seat (`login -f`) and starts the
+desktop. Each comes out as one line, "works" or what it said, held to `test-c4ix-nonroot.txt`.
+That file says what is refused today; each step of plan-nonroot changes its own lines there.
+
+**The servers' own users** (NR1). A server root starts becomes its own user once it has what it
+needed of root's, by `udropto(NAME)` (libc4ix: the user's uid and gid from `/etc/passwd`, no other
+group, all three ids, and root's way back checked gone):
+
+| server | runs as | when it drops |
+|---|---|---|
+| `httpd` (and the API's `c4sp`, its child) | `www` | once it has its port |
+| `cedb` | `cedb` | before it opens the store or takes its port. It only reads the store, which stays root's (`ceimport` writes it, as root): a broken server cannot change it |
+| `c4exporter` | `nobody` | once it has its port: what it reads is anyone's |
+| ftpserver's anonymous logins (`-a`) | `ftp` | Busybox's ftpd becomes it for each anonymous login |
+
+Where an older `/etc/passwd` (kept by an upgrade) has no such user, each is `nobody` instead.
+
+**A user's desktop** (NR3). With `autologin alice` (`console autologin alice`), a desktop boot
+(`--desktop`) is alice's:
+- init starts the machine's own helpers as root: `persist -d 60`, which keeps the changes; then
+  `/bin/session -d alice /bin/desktop`, and on the console `top` (unless `--no-top`), then logins
+  that do not take the seat (`login -S`).
+- `session` (root's alone) gives alice the seat, becomes her as `login` does (her groups, gid and
+  uid, `HOME`, `USER`, `LOGNAME`, `SHELL`, `PATH`, her home as the current directory, descriptors
+  0-2 only) and runs the desktop; when it ends the seat is root's again. Without the MMU it refuses
+  anyone but root, and init's autologin is not done at all.
+- The desktop's settings are hers: `~/.config/c4ix/` (`desktop.cfg`, `notepad.cfg`, `ide.cfg`),
+  where its first start copies the machine's `/etc` ones once. Root's desktop keeps them in `/etc`,
+  as the machine's. `/etc/desktop.apps` (what is installed) stays the machine's.
+- **Saving the session.** Saving is root's (drive 1's registers), so `persist save` by anyone else
+  asks the daemon: a line into `/var/run/persist` (a FIFO, 0622 root's), and the daemon saves, at
+  most once a second, and writes `/var/run/persist.done`, which the asker waits for (`persist:
+  saved`). Where no daemon runs it says so. The desktop's Power Off saves this way.
+- **Shut Down and Restart** are root's and the seat's: the person at the machine may stop it
+  (`SYS_SHUTDOWN` for a real user id that is `seat_uid`), as logind allows; anyone else is told
+  `only root, or the person at the machine (its seat), may stop it`.
+- **Go > Log Out** ends the session (it is Exit Desktop on root's own desktop).
+- Machines and Networks drive the hypervisor's registers, which are root's: on a user's desktop
+  they say so (`doas vm ...` works in a Terminal). The VMware clipboard is root's the same way, and
+  a user's desktop goes without it.
+- **The hypervisor's desktop is root's** (NR8, the user's choice: VM 0 as an appliance). The CD's
+  hypervisor entries pass no `--live`, so VM 0's desktop is root's and Machines and Networks work
+  there as before. Machines and Networks as root programs of their own, started through doas from a
+  user's desktop, are a later plan (plan-machines-split).
+
+**The graphical login** (NR4). A desktop boot that logs in at all -- `console login on`, or
+`autologin` -- has `/bin/session -g` on the display, for good: it runs `desktop --greeter`, which
+shows a login box and nothing else (no Go menu, no icons, no Terminal), and runs the session of
+whoever the box lets in, then the box again once they log out. With `autologin alice` the first
+session is hers, asked nothing (once a boot).
+
+The box is not root's. `session -g` runs it as the `greeter` user (uid 83, group 83, no shell, its
+password locked; `nobody` on a system upgraded from before, whose `/etc` has no greeter), giving it
+the seat so that it may draw, with a pipe each way and nothing else: it cannot read `/etc/shadow`
+and can only ask. The box:
+- takes a name (a-z, 0-9, `_`, `-`) and a password, shown as stars, and lists the people
+  (uid 1000 up with a shell);
+- sends them up its pipe to `session` (`try NAME`, then the password's line), wipes the password,
+  and shows the answer: `ok` (it ends, and `session` takes the seat back and starts their
+  desktop) or `no WHY`;
+- asks `session` for Restart and Shut Down.
+
+`session`, root's, does the rest: it checks the password with Busybox's `cryptpw` against
+`/etc/shadow`, given it on its standard input, never as an argument (`/proc/N/cmdline` is anyone's
+to read), and wipes it once checked; after a wrong one it holds the next try back 2 s, and 3 s more
+for each one after it in a row, whatever the box does; it says "Wrong name or password." either
+way, and without the MMU lets only root in; it logs each try to `/var/log/auth.log` (0600 root's):
+`greeter: refused: NAME`, `greeter: logged in: NAME`.
+
+U7's `/tmp/c4ix-desktop` marker, which had a root console login start the desktop, is gone. A
+desktop boot with neither line is root's desktop, as before.
+
+**The test.** `make test-c4ix-session` (test-c4pc runs it too) boots a desktop at 32 and 64 bits
+with `autologin alice`, a store and alice's home on an ext2 disk, and checks: the desktop is
+alice's and started by `session`, `persist` root's, the console's root login leaves her the seat,
+her settings folder is in her home, her `persist save` is done by the daemon, bob's `shutdown` is
+refused and hers takes the machine down. Then a `login on` boot: keys typed at the greeter (a wrong
+password, then hers a minute later) give alice's desktop; meanwhile `ps` shows the box as
+`greeter`, not root; the box drew its refusal; auth.log has both, and the greeter user is uid 83
+with no shell and a locked password.
+
+**The installer's account** (NR6). Both installers ask for the person who uses the machine: the
+text one on its own screen ("4. Your account"), the graphical one on its Confirm page: a login name,
+a full name (text), the password twice (stars), "log in by itself at boot" and "ask my password
+for administrator tasks" (on by default). The password is hashed at once with Busybox's `cryptpw`
+(on its standard input) and wiped; the answers carry `user=`, `fullname=`, `pwhash=`,
+`autologin=` and `admin=` (docs/c4ix-install.md), written 0600. With a name, c4si writes the new
+disk's:
+- `/etc/passwd`, `/etc/shadow`, `/etc/group`: the system's own users and groups (below 1000, and
+  from 65534) and the person, uid 1000, a group of their own, in `wheel` and `users`. The running
+  system's people (the live CD's `live`) are not copied. **Root's password is locked** (`root:*`):
+  the person is root by doas.
+- `/etc/doas.conf` (0600): `permit persist :wheel`, or `permit nopass :wheel`.
+- `/etc/c4ix.conf`: `login on`, and `autologin NAME` where asked.
+- `/home/NAME`, theirs and 0700.
+
+An upgrade keeps `/etc/group`, `/etc/doas.conf` and `/etc/c4ix.conf` as it kept `passwd` and
+`shadow`. **An upgrade of a disk with root alone** (decision 11; `c4si --probe` says `@people
+DISK N`) offers the account too, skippably: given one, c4si adds the person as an install does,
+but leaves root's password as it was (the disk's owner may log in by it). A disk with people
+already gets none added, and a warning.
+`make test-c4pc-install` types an account into each: the text installer's (step 5: pat, logging
+in by herself) and the graphical one's (step 7: kim).
+
+**The live system's person** (NR7). The CD's live entries (the desktop's and the text consoles') and
+the web page's C4IX pass init `--live`. At each such boot init makes the system's person where /etc
+has none yet: `live`, uid 1000, its password locked, its home `/var/live` (0700, RAM: persist
+keeps it on the page), `permit nopass live` first in `/etc/doas.conf` (root's by doas with no
+password, as on every live CD), and `autologin live` in `/etc/c4ix.conf` unless it names another.
+So the live desktop and the text consoles are live's, asked nothing; the installers run c4si
+through doas without asking. The images and the packages have no `live`, and c4si does not copy
+the running system's people, so an installed disk never has one. Without the MMU the boot is
+root's as before (init says why). Not live: the CD's install entries (root's `setup` and
+`desktop --install`, as before) and the hypervisor's: VM 0's desktop stays root's (NR8, below).
+

@@ -1,6 +1,6 @@
 // test-hvweb-scale.js -- the view's Scale menu (view.js, docs/c4pc-hvweb.md "The view")
 // under node, no browser: HV.scaleFor, HV.textStep, HV.toGuest and HV.again on
-// their own, then the page itself (view.js's part for view.html) in a small DOM
+// their own, then the page itself (view.js's part for the page) in a small DOM
 // of its own: the screen at Fit (filling the space, smoothed), 100 % and the sharp
 // steps, the choice kept (an old one too), the mouse through whole and fractional
 // scales, pointer lock, full screen, a text screen's font, and the view

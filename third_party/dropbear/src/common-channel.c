@@ -751,6 +751,35 @@ static void send_msg_channel_data(struct Channel *channel, int isextended) {
 		return;
 	}
 
+	/* C4IX (plan-editors-speed, item 12): a program drawing a screen writes
+	   it in many small pieces (mc's first screen is 64 writes of 90 to 180
+	   bytes), and each read of one went out as a packet of its own, about
+	   3 ms of a slow machine's time each. What the program writes within
+	   2 ms of the last piece goes in the same packet: up to maxlen, and
+	   five waits at most, so a key's echo is at most 2 ms later. */
+	if (!isextended && (size_t)len < maxlen) {
+		fd_set more;
+		struct timeval tv;
+		int k, waits = 0;
+		while ((size_t)len < maxlen && waits < 5) {
+			FD_ZERO(&more);
+			FD_SET(fd, &more);
+			tv.tv_sec = 0;
+			tv.tv_usec = 2000;
+			if (select(fd + 1, &more, NULL, NULL, &tv) <= 0) {
+				break;
+			}
+			k = read(fd, buf_getwriteptr(ses.writepayload, maxlen) + len, maxlen - len);
+			if (k <= 0) {
+				/* EOF or an error: what was read goes now, and the next
+				   read sees it again */
+				break;
+			}
+			len += k;
+			waits++;
+		}
+	}
+
 	if (channel->read_mangler) {
 		channel->read_mangler(channel, buf_getwriteptr(ses.writepayload, len), &len);
 		if (len == 0) {

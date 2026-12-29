@@ -146,8 +146,9 @@ tabs); a message box; resizable windows (drag the bottom-right corner).
 
 - **Explorer**: a folder tree next to a file list (Name, Size, Type), a
   menu bar, an address box with Up, a status bar. Double-click opens a
-  folder, runs a program in a new Terminal, or opens anything else
-  in Text Editor. New Folder, Delete (confirmed), Rename. Several items
+  folder, runs a program in a new Terminal, opens a web page (.html, .htm)
+  in NetSurf where it is installed (its source: Open in IDE), or opens
+  anything else in Text Editor. New Folder, Delete (confirmed), Rename. Several items
   can be selected: Ctrl-click adds or removes one, Shift-click or
   Shift with the arrows takes a range, Ctrl+A takes them all. Delete
   takes everything selected, a folder with all that is in it. (A click
@@ -2232,7 +2233,7 @@ program's own windows, as many as it opens, drawn from its own memory.
     so only for the window's own program or a task under it: a program at
     the far end of an ssh asks with a number that is not one of ours.
   - It welcomes it (WE_WELCOME: the version, whether the display has
-    BLIT32, the screen's size).
+    BLIT32, the screen's size: `wkapp_caps()`, `wkapp_screen()`).
   - A window of a program's own that showed nothing yet (Go, Files) closes.
     Its pipes are kept and drained, and the app windows take its place.
   - Over ssh or on the console nobody answers, and `wkapp_open()` says 0.
@@ -2340,3 +2341,142 @@ need no rebuild at all.
   window.c. It checks bounce in a window of its own, in the background, and
   in the Terminal's canvas with WIN_CANVAS=1; and a `window` game from
   Run..., handed over and reaped.
+
+### Widgets, scroll bars, and the pane (plan-native-windows N4)
+
+An app window may have rows of the kit's widgets above and below its
+surface, and scroll bars beside it. The desktop draws them in the look,
+scheme and font in use, and tells the program only what they did.
+
+- **WA_WIDGET** (win, id, kind, row, flags, value, weight; text) adds a
+  widget, changes it when its id comes again, or takes it away (kind 0).
+  - Rows 0 and 1 are above the surface, rows 2 and 3 below; each is as
+    tall as its tallest widget.
+  - Fixed widgets keep their width, and the stretching ones (fields, the
+    status line, tabs) share the rest by weight.
+  - The kinds:
+    - a button, with a stock icon (back, forward, reload, stop, home, new,
+      menu, go) or a label;
+    - an edit field;
+    - a throbber, turning while its value is 1 (the window's timer, ten
+      times a second);
+    - tabs, with a + and an x beside them;
+    - a status line, a progress bar (0 to 1000), a label.
+  - Flags: greyed, pressed, and WWF_KEYS, which gives a field the keys.
+- **A field is the desktop's to edit** (ui_field_key: the caret, the
+  clipboard keys).
+  - A click in it, or WWF_KEYS, gives it the keys.
+  - Enter and Esc give them back and tell the program (WE_WIDGET,
+    WV_ENTER or WV_ESCAPE, with the text).
+  - Keys typed there never reach the program. A field being typed in
+    keeps what was typed, unless the program gives it the keys anew.
+- **WE_WIDGET** (win, id, what, value; text):
+  - WV_PRESS: a button pressed and let go over it; a greyed one gives
+    nothing.
+  - WV_ENTER, WV_ESCAPE: from a field.
+  - WV_FOCUS: a field given the keys by a click.
+  - WV_TAB: a tab picked. WV_TABCLOSE: the x, or a middle click on a tab.
+    WV_TABNEW: the +.
+- **WA_SCROLL** (win, which, total, visible, position) puts a bar down the
+  pane's side (0) or along its foot (1); total 0 takes it away.
+  - Its arrows, track and thumb move it, the held ones repeating as the
+    kit's do, and the program hears WE_SCROLL with the new position.
+  - The program scrolls its own pixels, and sends WA_SCROLL again when what
+    it shows changes.
+- **The pane** is what the rows and bars leave of the client area.
+  - The surface is drawn there.
+  - WE_SIZE, the mouse and the damage rectangles are in its coordinates.
+  - A frame of the surface's alone draws only the pane, not the rows.
+  - With no widgets and no bars the pane is the whole client area, as
+    before, so window.h's programs see nothing new.
+- Tests: test-desktop-appwin.mjs gives appdemo a toolbar, tabs, a status
+  row and both bars. It checks:
+  - the pane's size (304x112 of 320x200), with the surface drawn under
+    the rows;
+  - Back pressed, a greyed Forward silent;
+  - the field edited by the desktop, Enter and Esc with its text, the
+    program hearing none of those keys;
+  - a tab picked, and +;
+  - both bars' arrows;
+  - a click in the pane in its own coordinates;
+  - the throbber turning by itself.
+
+### Dialogs (plan-native-windows N5)
+
+**WA_DIALOG** (win, id, kind, flags; text, its parts a line each) asks the
+desktop for a dialog. Its answer comes back as **WE_DIALOG** (win, id,
+result; text). The result is WK_NO (0, Cancel), WK_YES (1, OK) or 2
+(Apply).
+
+- **The kit's own boxes**, as the desktop's tools ask for them, and modal
+  to the whole desktop as theirs are:
+  - WD_MSG: title and message; the buttons are WK_OK, WK_YESNO or
+    WK_OKCANCEL.
+  - WD_INPUT: title, prompt and the text to start with. The answer brings
+    the text.
+  - WD_FILE: the patterns (`*`, or `C Source (*.c)|*.c|All (*)|*`), and
+    where to start. A folder there ends with a `/`; without one the last
+    part is the name offered. WDF_SAVE makes it Save As. The answer brings
+    the path chosen.
+  - Their strings are kept in the window's own buffers while they are
+    open.
+- **A form dialog** (WD_FORM), the desktop's own: a window modal to its
+  program's window alone. That window's clicks and keys go nowhere and
+  raise the form, while the rest of the desktop goes on.
+  - Its text is a title, then a control a line: `KIND|ID|LABEL|VALUE|MORE`.
+  - KIND is one of:
+    - `tab`: a page, LABEL its name;
+    - `field`;
+    - `number`: MORE is `lo-hi`, and a value outside it is edged in red;
+    - `check`: VALUE 0 or 1;
+    - `drop` and `radio`: VALUE the one chosen, MORE the choices with `;`
+      between them;
+    - `label`: a heading.
+  - Each control is a row, its label to the left and the control at the
+    right. The window is as tall as its tallest page, and centred.
+  - Tab moves between fields, Enter is OK and Esc is Cancel, and its close
+    box is Cancel too. WDF_APPLY adds Apply, which answers 2 and leaves the
+    form open.
+  - The values come back with each answer as `ID=VALUE`, a line each: a
+    check box 0 or 1, a drop's or radio's choice by its number, a field's
+    text.
+- Tests: test-desktop-appwin.mjs has appdemo ask for each:
+  - Yes in a message box;
+  - an input box's text, with what was typed added;
+  - the file box's path for a name typed;
+  - a form of two pages. Its window under it hears no click; a check box
+    and a radio are changed, and OK brings every value; Esc cancels it.
+
+### A present drawn at once (plan-native-windows N3b)
+
+A present for a window that nothing covers is drawn at once, straight onto
+the display: clipped to the pane, its rectangles blitted, then shown and
+read. The kit's redraw, which walks the scene and every window's damage,
+is not needed for one window's pixels.
+
+- **"Nothing covers"** means all of these hold:
+  - no window above overlaps the pane;
+  - no menu, scroll drag or modal dialog is open;
+  - none of the shell's overlays is up (the Go menu, the volume, Alt+Tab,
+    a screen saver: desk_covered in shell.c);
+  - the pane is clear of the taskbar (unless the window has the whole
+    screen) and inside the screen;
+  - nothing else waits to be drawn, and the window has no drawing list.
+- Anything else, and the first present of a surface, take the kit's way as
+  before.
+- While the desktop stands aside for a program on the whole display, app
+  windows' records are still read (app_tick in the aside loop) and their
+  presents answered at once, shown nowhere.
+- Measured, Doom's demo3 timedemo against the whole display's 242.4 and
+  239.9 fps:
+  - 1 CPU: 233.2 fps, 3.8% slower (4.6% in N3, 5.3% on the canvas);
+  - 2 CPUs: 237.5 fps, 1.0%;
+  - 5.1 display commands a frame (7.2);
+  - the desktop's 23.4k cycles a frame (30.4k). The rest of the window's
+    cost is the desktop's loop and its system calls, and the game's copy
+    of its frame.
+- Test: test-c4ix-appwin.sh opens a second window over appdemo's (both
+  words) and presents a square of the first under the second's edge,
+  appdemo running quiet so that nothing redraws the second after it. The
+  picture keeps the second on top. With the overlap test taken out by hand
+  the check fails: 49 pixels of the square show through.

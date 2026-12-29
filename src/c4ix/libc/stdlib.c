@@ -172,12 +172,24 @@ int atexit(int fn) {
 void exit(int code) {
     int fn;
     while (atexit_n > 0) { fn = atexit_fns[--atexit_n]; fn(); }
-    fflush(stdout);
-    fflush(stderr);
+    fflush(0);          // every FILE open, as C has it (stdio.c)
     uexit(code);
 }
 
 void _exit(int code) { uexit(code); }
+
+// A program that returns from main never calls exit: its image's
+// destructors run (task_shim; bare.c's under C4DOS), libc's last. So this
+// is exit's work for it, as C has return from main be exit: atexit's
+// functions, then every FILE written out. Before, neither ran, and a file
+// such a program never closed lost its last buffer (Busybox sed's w FILE:
+// gnulib's headers, plan-buildtools.md T1). After exit, whose loop
+// emptied the list, only the flush is left, and nothing is waiting
+void __attribute__((destructor)) __libc_fini() {
+    int fn;
+    while (atexit_n > 0) { fn = atexit_fns[--atexit_n]; fn(); }
+    fflush(0);
+}
 
 void abort() {
     fflush(stdout);
@@ -195,6 +207,7 @@ int __assert_fail(char *e, char *file, int line) {
 
 int abs(int v) { return v < 0 ? -v : v; }
 int labs(int v) { return v < 0 ? -v : v; }
+long long llabs(long long v) { return v < 0 ? -v : v; }
 
 static int digit_of(int c) {
     if (c >= '0' && c <= '9') return c - '0';

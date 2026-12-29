@@ -245,18 +245,32 @@ static int init_is(char *s, char *opt) {
 // U7: a line `login on` in /etc/c4ix.conf turns console logins on (the
 // `console login on` switch writes it). Absent, unreadable or `login off`:
 // off. init reads it before the console's shell, as sshd's /etc/rc line.
+// plan-nonroot NR2: a line `autologin NAME` (`console autologin NAME`)
+// makes the console's first login of each boot NAME's, asked nothing, and
+// implies `login on`: once that session ends, the console asks (login:).
 static int init_starts(char *s, char *p) {
     while (*p) { if (*s != *p) return 0; ++s; ++p; }
     return 1;
 }
+static char conf_buf[1024];
+static int conf_n = 0 - 1;
+static char *conf_text() {
+    int fd;
+    if (conf_n >= 0) return conf_buf;
+    conf_n = 0;
+    if ((fd = sys_open("/etc/c4ix.conf", C4IX_O_RDONLY)) >= 0) {
+        conf_n = sys_read(fd, conf_buf, 1023);
+        sys_close(fd);
+        if (conf_n < 0) conf_n = 0;
+    }
+    conf_buf[conf_n] = 0;
+    return conf_buf;
+}
 static int login_on() {
-    char buf[512];
-    int fd, n, i, bol, j;
-    if ((fd = sys_open("/etc/c4ix.conf", C4IX_O_RDONLY)) < 0) return 0;
-    n = sys_read(fd, buf, 511);
-    sys_close(fd);
-    if (n < 0) n = 0;
-    buf[n] = 0;
+    char *buf;
+    int n, i, bol, j;
+    buf = conf_text();
+    n = conf_n;
     i = 0;
     bol = 1;
     while (i < n) {
@@ -264,6 +278,103 @@ static int login_on() {
             j = i + 8;
             while (buf[j] == ' ' || buf[j] == 9 || buf[j] == 13) ++j;
             if (buf[j] == 10 || buf[j] == 0) return 1;
+        }
+        bol = buf[i] == 10;
+        ++i;
+    }
+    return 0;
+}
+// ---- a live system's person (plan-nonroot.md NR7) ----
+// --live (the CD's live entries, the page): the system's person is `live`,
+// uid 1000, made here at each boot where /etc has none yet -- the images and
+// the packages have no live of their own, so an installed disk never gets
+// one -- with no password (locked), its home /var/live (RAM, which persist
+// keeps on the page), root's by doas with no password asked (as every live
+// CD's user is), and `autologin live` (NR2, NR3) unless /etc/c4ix.conf names
+// another. It changes nothing that is there.
+static char live_buf[16384];
+static int live_read(char *path) {
+    int fd, n;
+    if ((fd = sys_open(path, C4IX_O_RDONLY)) < 0) return 0;
+    n = sys_read(fd, live_buf, 16383);
+    sys_close(fd);
+    if (n < 0) n = 0;
+    live_buf[n] = 0;
+    return n;
+}
+// a line of LIVE_BUF (N bytes) starts with P
+static int live_has(int n, char *p) {
+    int i, bol;
+    i = 0; bol = 1;
+    while (i < n) {
+        if (bol && init_starts(live_buf + i, p)) return 1;
+        bol = live_buf[i] == 10;
+        ++i;
+    }
+    return 0;
+}
+static void live_put(int fd, char *s) {
+    int k;
+    k = 0; while (s[k]) ++k;
+    sys_write(fd, s, k);
+}
+static void live_add(char *path, char *line, int mode) {
+    int fd, k;
+    if ((fd = sys_open2(path, C4IX_O_WRONLY + C4IX_O_CREAT + C4IX_O_APPEND, mode)) < 0) { kprintf("init: --live: cannot write %s\n", path); return; }
+    k = 0; while (line[k]) ++k;
+    sys_write(fd, line, k);
+    sys_close(fd);
+}
+static void live_setup() {
+    struct vnode *vn;
+    int n, fd;
+    n = live_read("/etc/passwd");
+    if (!live_has(n, "live:")) {
+        // uid 1000 is the live system's own: none of another there already
+        if (live_has(n, "x:1000:")) { kprintf("init: --live: uid 1000 is another's here: no live user\n"); return; }
+        live_add("/etc/passwd", "live:x:1000:1000:the live system:/var/live:/bin/sh\n", 420);
+        live_add("/etc/shadow", "live:*:::::::\n", 384);
+        live_add("/etc/group", "live:x:1000:\n", 420);
+    }
+    vfs_mkdir("/var");
+    if ((vn = vfs_lookup("/var/live")) || (vn = vfs_mkdir("/var/live"))) {
+        if (!vn->uid) { vn->uid = 1000; vn->gid = 1000; vn->mode = 448 | 4096; }
+    }
+    // root's by doas, no password: the first rule, before the shipped one
+    n = live_read("/etc/doas.conf");
+    if (!live_has(n, "permit nopass live")) {
+        if ((fd = sys_open2("/etc/doas.conf", C4IX_O_WRONLY + C4IX_O_CREAT + C4IX_O_TRUNC, 384)) >= 0) {
+            live_put(fd, "# the live system's person (init --live, plan-nonroot NR7)\npermit nopass live\n");
+            if (n) sys_write(fd, live_buf, n);
+            sys_close(fd);
+        }
+    }
+    n = live_read("/etc/c4ix.conf");
+    if (!live_has(n, "autologin ")) live_add("/etc/c4ix.conf", "autologin live\n", 420);
+}
+
+// the `autologin NAME` line's NAME (a user's name as adduser takes it: a-z,
+// 0-9, _ and -, at most 32), or 0: none, `autologin off`, or not a name
+static char auto_name[40];   // 33 used; a multiple of 8 so c4lc and c4fc lay out bss alike
+static char *conf_autologin() {
+    char *buf;
+    int n, i, bol, j, k;
+    buf = conf_text();
+    n = conf_n;
+    i = 0;
+    bol = 1;
+    while (i < n) {
+        if (bol && init_starts(buf + i, "autologin ")) {
+            j = i + 10;
+            while (buf[j] == ' ' || buf[j] == 9) ++j;
+            k = 0;
+            while (k < 32 && ((buf[j] >= 'a' && buf[j] <= 'z') || (buf[j] >= '0' && buf[j] <= '9') || buf[j] == '_' || buf[j] == '-'))
+                auto_name[k++] = buf[j++];
+            auto_name[k] = 0;
+            while (buf[j] == ' ' || buf[j] == 9 || buf[j] == 13) ++j;
+            if (k == 0 || (buf[j] != 10 && buf[j] != 0)) return 0;
+            if (init_starts(auto_name, "off") && k == 3) return 0;
+            return auto_name;
         }
         bol = buf[i] == 10;
         ++i;
@@ -389,12 +500,14 @@ int init_main(int argc, int argv) {
     char *shargv[16];
     char *vav[4];
     char *cmds[4];
-    char *home, *root;
+    char *home, *root, *au, *dau;
+    int gdesk, live;
     int i, desktop, notop, devtree, single, nv, shargc, ncmd, k, vrc, hd, dm;
 
     av = (char **)argv;
     i = 1;
     desktop = 0;
+    live = 0;
     notop = 0;
     single = 0;
     devtree = 0;
@@ -440,6 +553,8 @@ int init_main(int argc, int argv) {
             // no /etc/rc, so none of the servers it starts, no sntp -- for
             // a system whose boot script or a server stops it coming up
             else if (i < argc && init_is(av[i], "--single")) { single = 1; ++i; k = 1; }
+            // --live (NR7): the CD's live entries, the page: the person is `live`
+            else if (i < argc && init_is(av[i], "--live")) { live = 1; ++i; k = 1; }
             else if (i + 1 < argc && init_is(av[i], "--home")) { home = av[i + 1]; i = i + 2; k = 1; }
             else if (i + 1 < argc && init_is(av[i], "--root")) { root = av[i + 1]; i = i + 2; k = 1; }
             // --relocheck: the loader's relocation, made by the host (CX_RELOC),
@@ -556,30 +671,71 @@ int init_main(int argc, int argv) {
         if (sched_halting) return 0;
         // U7: `login on` (/etc/c4ix.conf) -> console logins. init runs
         // Busybox's login on the console and respawns it at each logout,
-        // as getty does, in place of the root shell. On a desktop boot a
-        // marker in /tmp (root's, 0644; /tmp is never kept, so it is fresh
-        // each boot) tells the login shell to start the desktop -- but only
-        // after a root login on the console (sh.c reads it).
-        if (login_on()) {
-            char *lav[2];
-            int mfd;
-            // O_NOFOLLOW: never write through a symbolic link left at this
-            // name. init runs before any user process in a fresh /tmp, so this
-            // is defence-in-depth -- the read side (sh_desktop_login) opens the
-            // same marker O_NOFOLLOW too.
-            if (desktop && (mfd = sys_open2("/tmp/c4ix-desktop",
-                    C4IX_O_WRONLY + C4IX_O_CREAT + C4IX_O_TRUNC + C4IX_O_NOFOLLOW, 420)) >= 0) {
-                if (notop) sys_write(mfd, "notop\n", 6);
-                sys_close(mfd);
+        // as getty does, in place of the root shell. A desktop boot's
+        // display has the graphical login (NR4, below); U7's marker in /tmp,
+        // which had a root console login start the desktop, is gone.
+        // NR2: `autologin NAME`: the console's first login is NAME's. Not
+        // root's (root's console is `console login off`), and not without
+        // the MMU, where no user but root may log in (plan-users decision
+        // 7): there the boot is as it would be without the line
+        // NR7: a live system's person, made before /etc/c4ix.conf is read
+        if (live && !single) { live_setup(); conf_n = 0 - 1; }
+        au = conf_autologin();
+        if (au && au[0] == 'r' && au[1] == 'o' && au[2] == 'o' && au[3] == 't' && !au[4]) {
+            kprintf("init: autologin root: not done (root's console is console login off)\n");
+            au = 0;
+        }
+        if (au && !mmu_on) {
+            kprintf("init: autologin %s: this machine has no MMU, so no user but root may log in: the console is as without autologin\n", au);
+            au = 0;
+        }
+        // NR3: a desktop boot's autologin is the display's. init starts the
+        // machine's own helpers as root -- persist, which keeps the changes
+        // and takes a user's save (persist.c) -- then the desktop as DAU
+        // through /bin/session (the seat its, as a console login's is), and
+        // on the console today's top, then logins that do not take the
+        // seat (login -S): the person at the display keeps it
+        // NR4: a desktop boot that logs in at all (`login on`, or
+        // autologin) has the graphical login on the display: /bin/session -g
+        // runs it (desktop --greeter) and each session it lets in, for good;
+        // with autologin the first is DAU's, asked nothing
+        dau = 0;
+        if (desktop && au) { dau = au; au = 0; }
+        gdesk = desktop && (dau || login_on());
+        if (gdesk) {
+            char *hav[8];
+            int hn;
+            hav[0] = "/bin/persist"; hav[1] = "-d"; hav[2] = "60"; hav[3] = 0;
+            if ((rct = task_spawn(hav[0], 3, (int)hav))) rct->parent = 0 - 1;
+            hav[0] = "/bin/session"; hav[1] = "-g"; hn = 2;
+            if (dau) { hav[hn++] = "-a"; hav[hn++] = dau; }
+            hav[hn++] = "/bin/desktop"; hav[hn] = 0;
+            if ((rct = task_spawn(hav[0], hn, (int)hav))) rct->parent = 0 - 1;
+            else kprintf("init: cannot start /bin/session for the display's logins\n");
+            if (!notop) {
+                hav[0] = "/bin/top"; hav[1] = 0;
+                if ((a = task_spawn(hav[0], 1, (int)hav))) task_wait(a);
             }
-            lav[0] = "/bin/login";
-            lav[1] = 0;
+        }
+        if (login_on() || au || gdesk) {
+            char *lav[4];
+            int first;
+            first = 1;
             for (;;) {
                 if (sched_halting) return 0;
                 // the seat back to root before each login (3.5): a user who
-                // has logged out does not keep the display.
-                seat_uid = 0;
-                if (!(a = task_spawn(lav[0], 1, (int)lav))) {
+                // has logged out does not keep the display -- but for the
+                // display's own session (NR3), whose it stays
+                if (!gdesk) seat_uid = 0;
+                // the first: autologin's (login -f NAME: no password asked),
+                // once a boot; after it ends, login: as with login on
+                lav[0] = "/bin/login";
+                lav[1] = 0;
+                k = 1;
+                if (gdesk) { lav[1] = "-S"; lav[2] = 0; k = 2; }
+                else if (first && au) { lav[1] = "-f"; lav[2] = au; lav[3] = 0; k = 3; }
+                first = 0;
+                if (!(a = task_spawn(lav[0], k, (int)lav))) {
                     kprintf("init: cannot start '%s'\n", lav[0]);
                     return 1;
                 }

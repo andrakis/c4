@@ -3,7 +3,9 @@
 // A folder tree beside a file list, over C4IX's VFS. Double-click opens:
 // a folder shows its contents, a program (a .c4r, or anything C4R
 // inside, which is how /bin's are named) runs in a new
-// Terminal, a source file opens in the Editor, anything else in the Text Editor.
+// Terminal, a web page (.html, .htm) in NetSurf when it is there (its
+// source is Open in IDE's), a source file opens in the Editor, anything else
+// in the Text Editor.
 // Object files and libraries (.c4o, .c4l, .c4s) are C4R inside too, but
 // only c4rlink and the loader use them, so they open in the IDE's Code
 // tab, which shows their code; File > Show Code does that for a program.
@@ -617,6 +619,7 @@ static char *type_of(char *name, int dir, int prog) {
     if (ui_ends(name, ".c")) return "C Source";
     if (ui_ends(name, ".h")) return "C Header";
     if (ui_ends(name, ".txt")) return "Text";
+    if (ui_ends(name, ".html") || ui_ends(name, ".htm")) return "Web Page";
     if (ui_ends(name, ".sh")) return "Shell Script";
     if (ui_ends(name, ".lisp")) return "Lisp Source";
     if (ui_ends(name, ".f")) return "Forth Source";
@@ -634,6 +637,30 @@ static int is_source(char *p) {
            ui_ends(p, "Makefile") || ui_ends(p, ".lst");
 }
 
+// a web page, which NetSurf shows when it is there
+static int is_page(char *p) {
+    return ui_ends(p, ".html") || ui_ends(p, ".htm") || ui_ends(p, ".HTML") || ui_ends(p, ".HTM");
+}
+// NetSurf on file://PATH, its spaces and percents escaped: the command is
+// split at its spaces (term_run)
+static char page_cmd[WK_PATH * 3 + 32];
+static int open_page(char *path) {
+    char where[WK_PATH];
+    char *d, *s;
+    if (!desk_which("netsurf", where)) return 0;
+    ui_cpy(page_cmd, "netsurf file://");
+    d = page_cmd + ui_len(page_cmd);
+    s = path;
+    while (*s) {
+        if (*s == ' ' || *s == '%') { *d = '%'; ++d; *d = '2'; ++d; *d = *s == ' ' ? '0' : '5'; ++d; }
+        else { *d = *s; ++d; }
+        ++s;
+    }
+    *d = 0;
+    run_command(page_cmd);
+    return 1;
+}
+
 static void open_sel(struct win *w) {
     struct files *f;
     f = F(w);
@@ -643,6 +670,7 @@ static void open_sel(struct win *w) {
     if (f->isdir[f->sel]) go(w, tbuf);
     else if (f->prog[f->sel]) run_command(tbuf);
     else if (is_linkable(tbuf)) edit_open(tbuf);
+    else if (is_page(tbuf) && open_page(tbuf)) return;
     else if (is_source(tbuf)) edit_open(tbuf);
     else note_open(tbuf);
 }

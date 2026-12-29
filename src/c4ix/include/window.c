@@ -401,6 +401,13 @@ int win_apoll(int *ev) {
             if (win_ev[1] == 2) return WIN_UP;
             continue;
         }
+        // Ctrl-C ends the program (SIGINT), as it did in the Terminal's
+        // canvas and in a window of the program's own (term.c): the key is
+        // not the program's
+        if (kind == 105 && win_ev[1] && (win_ev[4] & WIN_CTRL) && (win_ev[2] == 'C' || win_ev[3] == 'c' || win_ev[3] == 'C' || win_ev[3] == 3)) {
+            win_sys(219, win_sys(209, 0, 0, 0), 2, 0);                // SYS_KILL, SYS_GETPID, SIGINT
+            continue;
+        }
         if (kind == 105) { ev[0] = win_ev[2]; ev[1] = win_ev[3]; ev[2] = win_ev[4]; if (win_ev[1]) return WIN_KEY; return WIN_KEYUP; }
         if (kind == 102) { ev[0] = win_ev[1]; ev[1] = win_ev[2]; ev[2] = 0; return WIN_SIZE; }
         if (kind == 108) { ev[0] = 0; ev[1] = 0; ev[2] = 0; return WIN_FRAME; }

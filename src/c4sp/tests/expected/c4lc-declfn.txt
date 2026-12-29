@@ -1,0 +1,10 @@
+hello, calls 1
+bye, calls 11
+arith 1: 21
+arith 0: 14
+hello, calls 12
+bye, calls 22
+hello, calls 23
+bye, calls 33
+sizes: 1 1
+version 3, calls 33

@@ -290,9 +290,12 @@ elif cmd in ('has', 'gone'):
 elif cmd == 'cuts':
     img, rec, bits, old, new = sys.argv[2:7]
     names = [f for f in os.listdir(new) if f != 'grub.cfg']
-    for f in names:
-        if open(os.path.join(old, f), 'rb').read() == open(os.path.join(new, f), 'rb').read():
-            sys.exit(f'pkgcheck: cuts: {f} is the same before and after: nothing to see')
+    # a file the new kernel package has as it was (the display's faces,
+    # c4fonts.tar): still whole after every write, but no sign of old or new
+    same = {f for f in names if os.path.exists(os.path.join(old, f)) and
+            open(os.path.join(old, f), 'rb').read() == open(os.path.join(new, f), 'rb').read()}
+    if len(same) == len(names):
+        sys.exit(f'pkgcheck: cuts: every file is the same before and after: nothing to see')
     want = {f: {open(os.path.join(d, f), 'rb').read() for d in (old, new) if os.path.exists(os.path.join(d, f))} for f in names + ['grub.cfg']}
     off = struct.unpack('<I', open(img, 'rb').read(512)[454:458])[0] * 512
     work = img + '.cut'
@@ -325,7 +328,7 @@ elif cmd == 'cuts':
                 if got not in want[f] or free:
                     bad += 1
                     print(f'  after write {n} (at {at}, {ln} bytes): {p}: ' + ('not there' if got is None else 'a freed file' if free else f'{len(got)} bytes, neither the old nor the new'))
-                else:
+                elif f not in same:
                     st.append('new' if got == open(os.path.join(new, f), 'rb').read() else 'old')
             states.add(' '.join(st))
     os.unlink(work)

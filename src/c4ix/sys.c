@@ -736,8 +736,19 @@ int sys_open2(char *path, int flags, int mode) {
     // where a directory should be, one that may not be searched) is not a
     // host file's name
     if ((h = vfs_lookup_err(path)) != 2) return h == 13 ? -13 : -1;   // ENOENT
-    // the host's files are root's, 0644 (U2): nobody else writes them
-    if (!task_isroot(t) && ((flags & 3) != C4IX_O_RDONLY || sys_drivename(path))) return -13;
+    // the host's files are root's, 0644 (U2): nobody else writes them. A
+    // name that is not a host file either is ENOENT, as Linux's open says
+    // (PostgreSQL's WAL setup opens a segment for writing to learn whether
+    // it is there yet, and takes only ENOENT for no). A drive's names ("1:",
+    // "b:") are root's alone: EACCES whether the file is there or not, as
+    // before, and not looked for (privtest)
+    if (!task_isroot(t) && ((flags & 3) != C4IX_O_RDONLY || sys_drivename(path))) {
+        if (!sys_drivename(path)) {
+            if ((h = open(path, 0)) < 0) return -1;
+            close(h);
+        }
+        return -13;
+    }
     // Mask to the flags the host may see, but O_NONBLOCK must survive:
     // dropping it silently turns a caller's non-blocking descriptor
     // into a blocking one, and vfs_read on a VN_HOSTFILE goes straight
@@ -1095,10 +1106,14 @@ static int sys_execimg(struct task *t, struct task *l, char *path, char *named, 
     }
     // a thread's: the image loads, so the program is its now
     if (t != l) sys_exec_takeover(t, l);
-    // A vfork child's stack is its parent's choice for its children; any
-    // other task keeps the size it has
+    // The stack the task asked for its spawns, when it asked (setrlimit's
+    // RLIMIT_STACK, which a fork's child has of its parent: a shell's
+    // `ulimit -s` before a program it forks and execs, K9), as Linux's exec
+    // takes RLIMIT_STACK; else a vfork child's is the default, and any other
+    // task keeps the size it has
     ostack = t->stack;
-    if (t->vfparent) sched_next_stack_words = t->spawn_stack ? t->spawn_stack / sizeof(int) : 0;
+    if (t->spawn_stack) sched_next_stack_words = t->spawn_stack / sizeof(int);
+    else if (t->vfparent) sched_next_stack_words = 0;
     else sched_next_stack_words = t->stack_words;
     ok = sched_forge(t, img.entry, argc, av);
     sched_next_stack_words = 0;
@@ -2130,7 +2145,10 @@ static int sys_refused(struct task *t, int num, int *args) {
     case SYS_FALLOC: case SYS_FHOLE:                                                   // ... a file's blocks unwritten, its holes
     case SYS_FSTRIM: case SYS_FPUNCH:                                                  // ... free blocks given back
     case SYS_HALTHOLD:                                                                 // a shutdown held back
-    case SYS_SHUTDOWN: case SYS_IOPERM:                                                // the machine
+    // shutting down: root's, and the seat's user's -- the person at the
+    // machine may stop it, as logind lets them (plan-nonroot.md NR3)
+    case SYS_SHUTDOWN: return seat_uid && CRED(t)->ruid == seat_uid ? 0 : 0 - 1;
+    case SYS_IOPERM:                                                                   // the machine
     case SYS_LAZYFILE: case SYS_RELAZY:                                                // the host's files
         return 0 - 1;
     case SYS_HOSTNAME: return args[0] ? 0 - 1 : 0;
@@ -2308,6 +2326,8 @@ static int sys_call(int num, int *u, int *pre) {
     args = u;
     // writes held back 5 s (vfs.c's write-behind) go now: a busy machine's look
     if (vfs_wb_due && __time() - vfs_wb_due >= 0) vfs_wb_tick();
+    // ... and ext2's commits held back 250 ms (ext2.c)
+    if (ext2_commit_due && __time() - ext2_commit_due >= 0) vfs_e2_tick();
     // a 32-bit program's: U its words on its stack (the steps' progress, RECVFROM's record)
     if (pre) { k[0] = pre[0]; k[1] = pre[1]; k[2] = pre[2]; k[3] = pre[3]; args = k; }
     if (mmu_on && t && t->privs == PRIV_USER) {
@@ -2694,8 +2714,12 @@ static int sys_call(int num, int *u, int *pre) {
     case SYS_RELAZY:   return vfs_relazy((char *)args[0], (char *)args[1], args[2]);
     // The stack the caller's later spawns get, in bytes; 0 for the
     // default. A compiler on a big source wants more than the default
-    // and every task paying for that would be most of the memory.
+    // and every task paying for that would be most of the memory. Asked
+    // with -1, the caller's own stack's size; with -2, what its spawns
+    // get (0: the default): getrlimit's RLIMIT_STACK (K9)
     case SYS_STACK:
+        if (t && args[0] == 0 - 1) return t->stack_words * sizeof(int);
+        if (t && args[0] == 0 - 2) return t->spawn_stack;
         if (!t || args[0] < 0 || args[0] > C4IX_STACK_MAX) return -1;
         t->spawn_stack = args[0];
         return 0;

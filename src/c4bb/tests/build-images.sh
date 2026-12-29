@@ -328,7 +328,7 @@ cp src/c4ke/include/service.h $DISK/
 C4IX_MODS="boot console va host sl4b task sched vfs sys c4ke loader mmu mmap blk ext2 net init"
 # (vm and detach: the hypervisor's, which the page has too: its "C4PC
 # hypervisor" system, libjs/hv.js; vmd is vm under another name)
-C4IX_USER="hello uhello echo wc cat sh ps bench cycles ls mkdir top spin pin nice fmt gui b4ke cc dmesg free mount umount df cp mkfs chmod shutdown reboot c4si setup ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd c4exporter threadtest vm detach ln touch sntp mkfifo fstrim c4configure console"
+C4IX_USER="hello uhello echo wc cat sh ps bench cycles ls mkdir top spin pin nice fmt gui b4ke cc dmesg free mount umount df cp mkfs chmod shutdown reboot c4si setup ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd c4exporter threadtest vm detach ln touch sntp mkfifo fstrim c4configure console sudo session"
 # userland that also links libarc (gzip and tar): the root archive's unpacker
 C4IX_ARC_USER="tar gunzip crc32 splash persist pkg"
 # c4sp arena, in cells. 8000000 was a guess with no measurement behind
@@ -740,9 +740,19 @@ fi
 # source copies.
 say "C4IX's sources on the disk, and c4m as a C4IX program (c4lc)"
 # with the block of each game and port that is on the disk (games/NAME/c4ix.vfs.txt,
-# ports/NAME/c4ix.vfs.txt)
+# ports/NAME/c4ix.vfs.txt): its program, c4ix-NAME*.c4r, or for a port of
+# files and no program (ports/fonts: the faces NetSurf draws in) the first
+# disk file its block names. Without that, /usr/share/fonts/c4ix was not
+# in the manifest and NetSurf drew every page in its internal font
+on_disk () {
+    ls $DISK/c4ix-$(basename $1)*.c4r > /dev/null 2>&1 && return 0
+    [ -f $1/c4ix.vfs.txt ] || return 1
+    grep -v '^[[:space:]]*#' $1/c4ix.vfs.txt | grep -q '\.c4r[[:space:]]*$' && return 1
+    local f=$(grep -v '^[[:space:]]*#' $1/c4ix.vfs.txt | sed -n 's/^[[:space:]]*[^:]*: \(c4ix-[^[:space:]]*\)[[:space:]]*$/\1/p' | head -1)
+    [ -n "$f" ] && [ -f $DISK/$f ]
+}
 python3 -I src/c4bb/tests/vfs-games.py src/c4bb/fs/c4ix.vfs.txt $DISK/c4ix.vfs.txt \
-    $(for g in $GAMES $PORTS; do if ls $DISK/c4ix-$(basename $g)*.c4r > /dev/null 2>&1; then echo $g; fi; done)
+    $(for g in $GAMES $PORTS; do if on_disk $g; then echo $g; fi; done)
 # ... and far enough from vfsload's MAX_ENTRIES: past it the boot drops
 # files without a word to the build (tools/vfs-count.py: 80% stops it)
 python3 -I tools/vfs-count.py $DISK/c4ix.vfs.txt src/c4ix/user/vfsload.c
@@ -1089,12 +1099,13 @@ tar --format=ustar --sort=name --mtime=@$IMAGE_DATE --owner=0 --group=0 --numeri
 # drive 1: a boot whose archive has the same id unpacks that copy, not this
 # (src/c4ix/user/persist.c); and its date, the image's, which vfsload gives
 # the kernel (the first archive's, so a --dev boot's too). The id is
-# "DIGEST TARSIZE": the tar's size, which persist checks against what the
-# archive inflates to, tells a stale copy a browser kept from the archive
-# the id names (plan-pgup)
+# "DIGEST CRC TARSIZE": the tar's CRC-32 (8 hex digits) and size, which
+# persist checks against what the archive inflates to, tell a stale copy a
+# browser kept from the archive the id names (plan-pgup; the CRC since
+# 2026-12-28, the size last, where an older persist reads it)
 for a in c4ix-root; do
     echo $IMAGE_DATE > $DISK/$a.tgz.date
-    echo "$(sha256sum $DISK/$a.tgz | cut -c1-16) $(gzip -dc $DISK/$a.tgz | wc -c)" > $DISK/$a.tgz.id
+    echo "$(sha256sum $DISK/$a.tgz | cut -c1-16) $(python3 -I -c 'import sys, gzip, zlib; print("%08x" % zlib.crc32(gzip.open(sys.argv[1]).read()))' $DISK/$a.tgz) $(gzip -dc $DISK/$a.tgz | wc -c)" > $DISK/$a.tgz.id
 done
 # ... and /usr's sources, docs and top files as lazy files on the disk too
 # (c4ix.vfs.txt's usr/: hostdir(usr/)), as the games' and Busybox's are: the

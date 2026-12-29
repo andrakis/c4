@@ -12,6 +12,7 @@
 #include <errno.h>
 #include <unistd.h>
 #include <dirent.h>
+#include <glob.h>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -24,8 +25,27 @@
 #include <shadow.h>
 #include <grp.h>
 #include <sys/statvfs.h>
+#include <stdbool.h>
+#include <locale.h>
+#include <sys/resource.h>
+#include <sys/mman.h>
+#include <netinet/in.h>
+#include <dlfcn.h>
+#include <sys/shm.h>
 
 int by_value(int *a, int *b) { return *a - *b; }
+static int dl_triple(int v) { return v * 3; }
+static int handled;
+static void on_usr(int sig) { handled = handled + 1; }
+static int assert_with_ndebug(void);
+static int assert_without_ndebug(void);
+// K1: data words naming the shared libc's functions, which c4rlink keeps
+// for the loader (link_dsyms): the calls through them, and each the same
+// address as the function's taken in code
+static int (*k1_abs)(int) = abs;
+static int (*k1_tab[3])(const char *) = { atoi, 0, atoi };
+static char *(*k1_chr)(const char *, int) = strchr;
+static void *k1_addr[2] = { (void *) abs, (void *) strchr };
 int by_name(char **a, char **b) { return strcmp(*a, *b); }
 
 int main(int argc, char **argv) {
@@ -195,6 +215,32 @@ int main(int argc, char **argv) {
     while ((e = readdir(d))) if (!strcmp(e->d_name, "libctest.txt")) seen = e->d_type == DT_REG;
     closedir(d);
     printf("dirent: libctest.txt %s\n", seen ? "found" : "missing");
+    {
+        // "." and ".." first, directories, then the entries (K13); scandir
+        // has them too; glob's * not, and its .* only by its pattern
+        struct dirent **v;
+        glob_t g;
+        char got[64];
+        int nv, g1, g2, fd3;
+        mkdir("/tmp/ldots", 493);
+        fd3 = open("/tmp/ldots/f", O_WRONLY | O_CREAT, 420);
+        close(fd3);
+        got[0] = 0;
+        d = opendir("/tmp/ldots");
+        while ((e = readdir(d))) {
+            strcat(got, e->d_name);
+            strcat(got, e->d_type == DT_DIR ? "/ " : " ");
+        }
+        closedir(d);
+        nv = scandir("/tmp/ldots", &v, 0, (int) alphasort);
+        g1 = glob("/tmp/ldots/*", 0, 0, &g) == 0 ? (int) g.gl_pathc : -1;
+        if (g1 >= 0) globfree(&g);
+        g2 = glob("/tmp/ldots/.*", 0, 0, &g) == 0 ? (int) g.gl_pathc : -1;
+        if (g2 >= 0) globfree(&g);
+        printf("dirent dots: %sscandir %d %s %s, glob * %d .* %d\n", got, nv, nv > 1 ? v[0]->d_name : "", nv > 1 ? v[1]->d_name : "", g1, g2);
+        unlink("/tmp/ldots/f");
+        rmdir("/tmp/ldots");
+    }
     unlink("/tmp/libctest.txt");
 
     // the POSIX calls the kernel gained for Busybox (M7c; unixtest has
@@ -371,6 +417,122 @@ int main(int argc, char **argv) {
         }
     }
 
+    {
+        // shm_open, ftruncate, a shared map, and the name again (POSIX shm)
+        int fd, fd2, bad, un, gone;
+        char *p, *q;
+        char kept[8];
+        fd = shm_open("/libctest", O_RDWR | O_CREAT | O_EXCL, 0600);
+        ftruncate(fd, 8192);
+        p = (char *) mmap(0, 8192, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        strcpy(p + 4096, "kept");
+        munmap(p, 8192);
+        close(fd);
+        fd2 = shm_open("/libctest", O_RDWR, 0);
+        q = (char *) mmap(0, 8192, PROT_READ, MAP_SHARED, fd2, 0);
+        strcpy(kept, q != (char *) MAP_FAILED ? q + 4096 : "");
+        munmap(q, 8192);
+        close(fd2);
+        bad = shm_open("/a/b", O_RDWR, 0) < 0;
+        un = shm_unlink("/libctest");
+        gone = shm_open("/libctest", O_RDWR, 0) < 0;
+        printf("shm_open: made %d, again %d, kept '%s', bad name %d, unlink %d, gone %d\n", fd >= 0, fd2 >= 0,
+            kept, bad, un, gone);
+    }
+
+    {
+        // System V shared memory (K2): a private segment, a keyed one, two
+        // attachments of it, its record, and IPC_RMID while attached
+        int pid1, kid, k2, ex, again, rm, gone, nid, dt, bad;
+        char *a, *b, *c;
+        struct shmid_ds ds;
+        pid1 = shmget(IPC_PRIVATE, 8192, IPC_CREAT | 0600);
+        a = (char *) shmat(pid1, 0, 0);
+        strcpy(a + 5000, "sysv");
+        shmdt(a);
+        a = (char *) shmat(pid1, 0, 0);
+        kid = shmget(54321, 4096, IPC_CREAT | IPC_EXCL | 0600);
+        ex = shmget(54321, 4096, IPC_CREAT | IPC_EXCL | 0600) < 0 && errno == EEXIST;
+        again = shmget(54321, 1000, 0) == kid;
+        b = (char *) shmat(kid, 0, 0);
+        c = (char *) shmat(kid, 0, SHM_RDONLY);
+        strcpy(b + 10, "both");
+        shmctl(kid, IPC_STAT, &ds);
+        rm = shmctl(kid, IPC_RMID, 0);
+        gone = shmget(54321, 4096, 0) < 0 && errno == ENOENT;
+        nid = shmget(54321, 4096, IPC_CREAT | IPC_EXCL | 0600);
+        printf("sysv shm: private '%s', excl %d, again %d, two maps '%s', stat %d %o, rmid %d, gone %d, new %d\n",
+            a + 5000, ex, again, c + 10, (int) ds.shm_segsz, ds.shm_perm.mode, rm, gone, nid == kid);
+        dt = shmdt(b) + shmdt(c) + shmdt(a);
+        bad = shmdt(a) < 0 && errno == EINVAL;
+        printf("sysv shm: detached %d, again %d, removed %d %d\n", dt, bad, shmctl(nid, IPC_RMID, 0), shmctl(pid1, IPC_RMID, 0));
+    }
+    {
+        // sigwait (L7): a blocked signal raised, then taken by sigwait, its
+        // handler not run
+        sigset_t ws, wold;
+        int got, r;
+        sigemptyset(&ws);
+        sigaddset(&ws, SIGUSR2);
+        sigprocmask(SIG_BLOCK, &ws, &wold);
+        handled = 0;
+        signal(SIGUSR2, on_usr);
+        raise(SIGUSR2);
+        got = 0;
+        r = sigwait(&ws, &got);
+        sigprocmask(SIG_SETMASK, &wold, 0);
+        printf("sigwait: %d %s, handler run %d\n", r, got == SIGUSR2 ? "SIGUSR2" : "?", handled);
+        signal(SIGUSR2, SIG_DFL);
+    }
+    {
+        // dlopen (L9): a module the program registered, a symbol in it,
+        // one not there, and a module not linked in
+        static struct __c4ix_dlsym dsyms[] = { { "triple", (void *) dl_triple }, { 0, 0 } };
+        static struct __c4ix_dlmod dmods[] = { { "mymod", dsyms }, { 0, 0 } };
+        void *h, *nh;
+        int (*f)(int);
+        int reg, tr, miss, err1, err2;
+        char *why;
+        reg = __c4ix_dlregister(dmods);
+        h = dlopen("/usr/lib/mymod.so", RTLD_NOW);
+        f = h ? (int (*)(int)) dlsym(h, "triple") : 0;
+        tr = f ? f(14) : -1;
+        miss = dlsym(h, "nope") == 0;
+        why = dlerror();
+        printf("dlopen: register %d, handle %d, triple %d, missing %d '%s'", reg, h != 0, tr, miss, why ? why : "");
+        nh = dlopen("other.so", RTLD_NOW);
+        err1 = dlerror() != 0;
+        err2 = dlerror() == 0;
+        printf(", not linked %d, error %d, then none %d\n", nh == 0, err1, err2);
+    }
+    {
+        // RLIMIT_STACK (K9): the task's own stack (the default's size
+        // differs by word), the kernel's most, and what spawns get read back
+        struct rlimit rl, r2;
+        int own, mx, set, back;
+        getrlimit(RLIMIT_STACK, &rl);
+        own = rl.rlim_cur != RLIM_INFINITY && rl.rlim_cur >= 262144;
+        mx = rl.rlim_max == 16777216;
+        r2.rlim_cur = 4194304;
+        r2.rlim_max = rl.rlim_max;
+        set = setrlimit(RLIMIT_STACK, &r2);
+        r2.rlim_cur = 0;
+        getrlimit(RLIMIT_STACK, &r2);
+        back = r2.rlim_cur == 4194304;
+        setrlimit(RLIMIT_STACK, &rl);
+        printf("rlimit stack: own %d, most 16 MB %d, set %d, reads back %d\n", own, mx, set, back);
+    }
+    {
+        // getopt, GNU's leading '-' and '::' (Busybox's ulimit)
+        char *gv[] = { "p", "-a", "x", "-bval", "-c", "y", "-c", 0 };
+        int gc;
+        optind = 0;
+        printf("getopt gnu:");
+        while ((gc = getopt(7, gv, "-ab::c::")) != -1)
+            printf(" %c%s", gc == 1 ? '1' : gc, optarg ? optarg : "-");
+        printf(" end %d\n", optind);
+        optind = 0;
+    }
     // chroot, last: /tmp/jail the root -- a file in it by its new name,
     // /tmp beyond reach, ".." stopping at "/", and getcwd from there
     {
@@ -397,6 +559,62 @@ int main(int argc, char **argv) {
         printf(" dotdot %d\n", f >= 0);
         close(f);
     }
+    {
+        // stdbool.h: a byte, and 0 or 1 whatever is stored (F9)
+        bool b1, b2, b3;
+        unsigned long long m;
+        int big;
+        big = 0x100;
+        m = 0x0000008000000000ULL;
+        b1 = big;
+        b2 = m;
+        b3 = big & 0xff;
+        printf("stdbool: sizeof %d, 0x100 %d, bit 39 %d, 0 %d, true %d\n", (int) sizeof(bool), (int) b1, (int) b2, (int) b3, true);
+    }
+    // assert.h: NDEBUG decides at each inclusion (L2); 0 when the
+    // argument was not evaluated, 1 when it was
+    printf("assert: with NDEBUG %d, without %d\n", assert_with_ndebug(), assert_without_ndebug());
+    printf("k1: libc named in data: %d %d %s, as code's: %d %d %d\n", k1_abs(-7), k1_tab[2]("42"),
+           k1_chr("pg-sqlite", 's'), k1_addr[0] == (void *) abs, k1_addr[1] == (void *) strchr, k1_tab[1] == 0);
+    {
+        // locale_t (L4): the C locale's, by any of its names
+        locale_t lc, l2;
+        char xb[8];
+        lc = newlocale(LC_ALL_MASK, "C", 0);
+        l2 = newlocale(LC_COLLATE_MASK, "xx_YY.UTF-8", 0);
+        printf("locale_t: C %d, C.UTF-8 %d, xx_YY %d %s, uselocale %d\n", lc != 0,
+            newlocale(LC_CTYPE_MASK, "C.UTF-8", 0) == lc, l2 == 0, errno == ENOENT ? "ENOENT" : "?", uselocale(lc) == LC_GLOBAL_LOCALE);
+        printf("locale_t: isalpha_l %d %d, toupper_l %c, strcoll_l %d, strxfrm_l %d, iswspace_l %d\n",
+            isalpha_l('a', lc) != 0, isalpha_l('1', lc) != 0, toupper_l('q', lc), strcoll_l("abc", "abd", lc) < 0,
+            strxfrm_l(xb, "word", 8, lc), iswspace_l(' ', lc) != 0);
+        freelocale(lc);
+        // getrusage (L1)
+        struct rusage ru;
+        int r1, r2, r3;
+        r1 = getrusage(RUSAGE_SELF, &ru);
+        r2 = getrusage(RUSAGE_CHILDREN, &ru);
+        r3 = getrusage(5, &ru);
+        printf("getrusage: self %d, children %d, times %d, 5 %d %s\n", r1, r2,
+            ru.ru_utime.tv_sec >= 0 && ru.ru_utime.tv_usec >= 0 && ru.ru_utime.tv_usec < 1000000, r3, errno == EINVAL ? "EINVAL" : "?");
+        // IPv6's names (L6); an AF_INET6 socket is still refused
+        struct sockaddr_in6 s6;
+        struct in6_addr mapped;
+        memset(&mapped, 0, sizeof mapped);
+        mapped.s6_addr[10] = 0xff; mapped.s6_addr[11] = 0xff; mapped.s6_addr[15] = 7;
+        s6.sin6_family = AF_INET6;
+        printf("ipv6 names: any %d %d, loopback %d %d, v4mapped %d, linklocal %d, family %d, socket %d\n",
+            IN6_IS_ADDR_UNSPECIFIED(&in6addr_any), IN6_IS_ADDR_UNSPECIFIED(&in6addr_loopback),
+            IN6_IS_ADDR_LOOPBACK(&in6addr_loopback), IN6_IS_ADDR_LOOPBACK(&in6addr_any),
+            IN6_IS_ADDR_V4MAPPED(&mapped), IN6_IS_ADDR_LINKLOCAL(&mapped), s6.sin6_family == AF_INET6,
+            socket(AF_INET6, SOCK_STREAM, 0) < 0);
+    }
     printf("libctest: done\n");
     return 0;
 }
+
+#define NDEBUG
+#include <assert.h>
+static int assert_with_ndebug(void) { int n = 0; assert(n++ == 99); return n; }
+#undef NDEBUG
+#include <assert.h>
+static int assert_without_ndebug(void) { int n = 0; assert(n++ == 0); return n; }

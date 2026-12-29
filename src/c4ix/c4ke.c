@@ -520,9 +520,15 @@ int ck_has_handler(struct task *t, int sig) {
 // "terminate" default would kill innerbench the moment top came up.
 // The three that do terminate are the three a person means by them; and
 // a terminal's hang-up and Ctrl-\ (console.c, "terminals"), as POSIX has
-// them: nothing sent them before ptys.
+// them: nothing sent them before ptys. And SIGALRM and SIGPIPE, as POSIX
+// has them too (c4pc-sigdfl, the user's choice, 2026-12-28): an alarm
+// nobody handles ends the task -- gnulib's configure checks time a
+// function with alarm as their watchdog, and one that never returned hung
+// configure -- and so does a write with no reader (libc sends it: net.c,
+// __libc_wr_errno), which ends `yes | head` and its like.
 static int ck_default_kills(int sig) {
-    return sig == CK_SIGKILL || sig == CK_SIGTERM || sig == CK_SIGINT || sig == CK_SIGHUP || sig == CK_SIGQUIT;
+    return sig == CK_SIGKILL || sig == CK_SIGTERM || sig == CK_SIGINT || sig == CK_SIGHUP || sig == CK_SIGQUIT ||
+           sig == CK_SIGALRM || sig == CK_SIGPIPE;
 }
 
 int ck_kill(int pid, int sig) {

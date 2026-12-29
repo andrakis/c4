@@ -54,6 +54,7 @@
 
 #include "desktop.h"
 #include "hvcall.h"
+#include "logclean.h"               // the Log tab: a console's bytes as text to read
 #include "wkgui.h"                 // GUI_CAPS, GUI_EV_*: the view of a machine
 // cpustat.c's code is taskmgr.c's (or the shared library's): its declarations alone here
 #ifdef C4IX_SHARED
@@ -116,6 +117,10 @@ struct machines {
     int form_row;                        // whose it is (-1 none)
     char fv[N_F * 128];
     int fcaret[N_F], focus;              // the field with the keyboard (-1 none)
+    // Hardware's New... beside the hard disk's Browse...: the image to make
+    // (vm mkdisk), its size and kind, while the panel is open (nd_on)
+    int nd_on, nd_caret, nd_sparse, nd_focus;
+    char nd_path[128], nd_mb[12];
     struct ui_drop dcpu, dmmu, dboot, dnet;
     int fauto;
     // Create VM
@@ -257,7 +262,22 @@ static char *c_label[N_CF] = { "Name", "System", "ISO file", "Memory (MB)", "CPU
                                "Swap image (MB, 0: none)", "Start at boot" };
 
 // in one store (hvcall.h: nothing comes between, plan-spflush)
-static int hv(int c, int a0, int a1, int a2, int a3) { return hv_call(c, a0, a1, a2, a3); }
+// The hypervisor's registers are a device's, root's alone under the MMU
+// (plan-users U3): a desktop of anyone else that touched them would be
+// ended. 1 if this one may (asked once: its user does not change), else 0;
+// Machines then says so (plan-nonroot NR3). NR8: so it stays, the hypervisor's
+// desktop being root's (its CD entries pass no --live); Machines as a root
+// program of its own is a later plan (plan-machines-split)
+static int hv_may = 0 - 1;
+int machines_hv_may() {
+    if (hv_may < 0) {
+        if (!(__c4_info() & C4I_HV_BIT)) hv_may = 0;
+        else if (!(__c4_info() & 0x80000)) hv_may = 1;
+        else hv_may = uioperm(UIOPERM_DEV) == 0;
+    }
+    return hv_may;
+}
+static int hv(int c, int a0, int a1, int a2, int a3) { return machines_hv_may() ? hv_call(c, a0, a1, a2, a3) : 0 - 1; }
 
 static int same(char *a, char *b) { while (*a && *a == *b) { ++a; ++b; } return *a == *b; }
 static char *fv(struct machines *t, int k) { return t->fv + k * 128; }
@@ -588,6 +608,7 @@ static void refresh(struct machines *t) {
     int k, id, n, now, dt, st, i;
     long long c, up0, idle0;
     char nm[64];
+    if (!machines_hv_may()) return;
     now = __time();
     dt = t->at_ms ? now - t->at_ms : 0;
     t->at_ms = now;
@@ -905,7 +926,7 @@ static int drop_of(struct ui_drop *d, char *v, char **items, int n) {
 // row K's vm.cfg into the form
 static void form_load(struct machines *t, int k) {
     int i;
-    t->form_row = k; t->focus = 0 - 1;
+    t->form_row = k; t->focus = 0 - 1; t->nd_on = 0; t->nd_focus = 0;
     i = 0; while (i < N_F) { fv(t, i)[0] = 0; t->fcaret[i] = 0; ++i; }
     if (!guest(t, k) || !t->cfg[k] || cfg_read(mname(t, k)) < 0) return;
     ui_cpy(fv(t, F_NAME), mname(t, k));
@@ -1145,8 +1166,7 @@ int machines_before_power(char *cmd) {
     int n, id, st, i;
     struct win *w;
     struct machines *t;
-    if (!(__c4_info() & C4I_HV_BIT)) return 0;
-    if (__c4_info() & 0x80000) uioperm(UIOPERM_DEV);
+    if (!machines_hv_may()) return 0;
     n = 0; id = 1;
     while (id < *(int *)R_COUNT) {
         st = hv(C_STATE, id, 0, 0, 0);
@@ -1186,7 +1206,7 @@ int machines_games_ok() {
     char w[40];
     if (!(__c4_info() & C4I_HV_BIT)) return 0;
     if (sizeof(int) == 4) return 1;
-    if (__c4_info() & 0x80000) uioperm(UIOPERM_DEV);
+    if (!machines_hv_may()) return 0;
     if (hv(C_HOST, (int)host_buf, sizeof host_buf, 0, 0) < 0) return 0;
     return line_get(host_buf, "words", w, 40) && w[0] == '3' && w[1] == '2';
 }
@@ -1216,9 +1236,9 @@ int machines_open() {
     if (!(__c4_info() & C4I_HV_BIT)) say(S(w), "No hypervisor here: GRUB's \"C4PC hypervisor\" entries boot one.");
     else {
         // the hypervisor's window is a device's: the desktop may read it
-        // only once it has asked (under the MMU)
-        if (__c4_info() & 0x80000) uioperm(UIOPERM_DEV);
-        refresh(S(w)); say(S(w), "Ready.");
+        // only once it has asked (under the MMU), and only root may ask
+        if (!machines_hv_may()) say(S(w), "Machines drives the hypervisor, which only root may: as another user, vm through doas (doas vm list).");
+        else { refresh(S(w)); say(S(w), "Ready."); }
     }
     S(w)->sel = S(w)->n > CTL + 1 ? CTL + 1 : 0;
     mark_dirty();
@@ -1231,6 +1251,8 @@ static void log_fetch(struct machines *t) {
     int w;
     logbuf[0] = 0;
     if ((w = log_which(t, t->sel)) < 0 || hv(C_LOG, (int)logbuf, LOGW + 1, w, 0) < 0) logbuf[0] = 0;
+    logbuf[LOGW] = 0;
+    logclean(logbuf);                  // its control codes, a program's own screen, UTF-8 (logclean.h)
 }
 // /vm/NAME/start.log, its last 400 bytes from a line's start, into start_log
 static void why(char *name) {
@@ -1432,6 +1454,14 @@ static int disk_use(char *image, char *out) {
         ui_cat(out, ", "); ui_num(out + ui_len(out), fs[2] / (1048576 / fs[0])); ui_cat(out, " MB free");
     }
     return 0;
+}
+// "Start at boot" as the vm.cfg read into CFG says: yes or no, and its
+// order among those that start (vm order: 1 first)
+static void start_text(char *out) {
+    char o[8];
+    line_get(cfg, "autostart", out, 8);
+    ui_cpy(out, same(out, "yes") ? "yes" : "no");
+    if (line_get(cfg, "order", o, 8) && o[0] && same(out, "yes")) { ui_cat(out, ", order "); ui_cat(out, o); }
 }
 static void field(int x, int y, char *label, char *value) {
     d_text(x, y, C_DARK, F_SANS, label);
@@ -1682,7 +1712,7 @@ static void draw_status(struct machines *t, int x, int y, int w, int h) {
         line_get(cfg, "system", buf, 30); field(cx, y + 20, "System", buf[0] ? buf : "-");
         line_get(cfg, "disk", buf, 60); field(cx, y + 40, "Hard disk", buf[0] ? ui_base(buf) : "none");
         line_get(cfg, "cdrom", buf, 60); field(cx, y + 60, "CD/DVD", !buf[0] ? "none" : same(buf, "pc") ? "the PC's drive" : ui_base(buf));
-        line_get(cfg, "autostart", buf, 8); field(cx, y + 80, "Start at boot", same(buf, "yes") ? "yes" : "no");
+        start_text(buf); field(cx, y + 80, "Start at boot", buf);
         // what its image takes of VM 0's disk (a sparse one: what its guest has written), now and then
         if (t->dk != k || ++t->dn >= 10) {
             t->dk = k; t->dn = 0; t->duse[0] = 0;
@@ -1755,6 +1785,62 @@ static void draw_ctl_hw(struct machines *t, int x, int y, int w) {
     d_text(x + 8, y + 110, C_DARK, F_SANS, "The control C4IX's settings are its GRUB entry's: shown, not changed here.");
 }
 
+// ---- New disk image (Hardware's New...): vm mkdisk FILE MB [--sparse], and
+// the hard disk's field given the image, which Apply then writes ----
+// the panel opened: /vm/NAME/diskN.img, the first N not there (disk0.img is
+// vm create's), 2048 MB, sparse
+static void nd_open(struct machines *t) {
+    char num[8];
+    int n;
+    n = 1;
+    while (n < 99) {
+        ui_cpy(t->nd_path, "/vm/"); ui_cat(t->nd_path, mname(t, t->sel)); ui_cat(t->nd_path, "/disk");
+        ui_num(num, n); ui_cat(t->nd_path, num); ui_cat(t->nd_path, ".img");
+        if (uslurp(t->nd_path, buf, 1) < 0) break;
+        ++n;
+    }
+    ui_cpy(t->nd_mb, "2048"); t->nd_caret = 4; t->nd_sparse = 1; t->nd_focus = 1; t->nd_on = 1;
+    t->focus = 0 - 1;
+    say(t, "A new disk image: its size, sparse or whole, then Make.");
+}
+// Make: vm mkdisk, waited for (sparse at once; whole, its zeros written)
+static void nd_make(struct machines *t) {
+    char *av[6];
+    int id, mb;
+    mb = uatoi(t->nd_mb);
+    if (mb < 1 || mb > 1048575) { say(t, "A size of 1 to 1048575 MB."); return; }
+    if (!vmpath[0] && !desk_which("vm", vmpath)) ui_cpy(vmpath, "/bin/vm");
+    av[0] = "vm"; av[1] = "mkdisk"; av[2] = t->nd_path; av[3] = t->nd_mb; av[4] = t->nd_sparse ? "--sparse" : 0; av[5] = 0;
+    say(t, t->nd_sparse ? "Making it..." : "Making it: writing its zeros...");
+    if ((id = spawn(vmpath, t->nd_sparse ? 5 : 4, av)) < 0 || uwait(id) != 0) {
+        ui_cpy(t->status, "vm mkdisk did not make "); ui_cat(t->status, t->nd_path); ui_cat(t->status, " (room? vm mkdisk in a Terminal says why).");
+        return;
+    }
+    ui_ncpy(fv(t, F_DISK), t->nd_path, 127);
+    t->fcaret[F_DISK] = ui_len(fv(t, F_DISK));
+    t->nd_on = 0;
+    ui_cpy(t->status, "Made "); ui_cat(t->status, t->nd_path); ui_cat(t->status, t->nd_sparse ? " (sparse)" : "");
+    ui_cat(t->status, ": Apply gives it to the machine.");
+}
+// the panel, where Apply and Revert are while it is open
+static void draw_newdisk(struct machines *t, int x, int y, int w, int focused) {
+    d_text(x + 8, y + 5, C_DARK, F_BOLD, "New disk image");
+    d_text(x + FLX, y + 5, C_DARK, F_SANS, t->nd_path);
+    d_text(x + 8, y + FROW + 5, C_DARK, F_SANS, "Size (MB)");
+    ui_field(x + FLX, y + FROW, 90, t->nd_mb, t->nd_caret, focused && t->nd_focus);
+    ui_check(x + FLX + 104, y + FROW + 4, "sparse (VM 0's disk gives it what the machine writes)", t->nd_sparse);
+    ui_button(x + FLX, y + 2 * FROW + 4, 90, 26, "Make", 0, 1);
+    ui_button(x + FLX + 100, y + 2 * FROW + 4, 90, 26, "Cancel", 0, 0);
+    d_text(x + 8, y + 2 * FROW + 40, C_DARK, F_SANS, "Made, it is the hard disk here; Apply gives it to the machine, from its next start.");
+}
+static int newdisk_mouse(struct machines *t, int x, int y, int fx, int fy) {
+    if (ui_hit(x, y, fx + FLX, fy + FROW, 90, 22)) { t->nd_focus = 1; t->nd_caret = ui_field_hit(x, fx + FLX, 90, t->nd_mb, t->nd_caret); return 1; }
+    if (ui_hit(x, y, fx + FLX + 104, fy + FROW, 300, 22)) { t->nd_sparse = !t->nd_sparse; return 1; }
+    if (ui_hit(x, y, fx + FLX, fy + 2 * FROW + 4, 90, 26)) { nd_make(t); return 1; }
+    if (ui_hit(x, y, fx + FLX + 100, fy + 2 * FROW + 4, 90, 26)) { t->nd_on = 0; say(t, "No new disk image."); return 1; }
+    return 0;
+}
+
 // the form's rows of tab TAB, at X, Y
 static void draw_form(struct machines *t, int x, int y, int w, int focused) {
     int f, first, last, r, fy, fw;
@@ -1765,16 +1851,19 @@ static void draw_form(struct machines *t, int x, int y, int w, int focused) {
         d_text(x + 8, fy + 5, C_DARK, F_SANS, f_label[f]);
         fw = w - FLX - 16;
         if (is_path_field(f)) fw = fw - 90;
+        if (f == F_DISK) fw = fw - 72;   // and New... (nd_open)
         if (is_drop_field(f)) ui_drop(x + FLX, fy, 220, drop_for(t, f));
         else if (f == F_AUTO) ui_check(x + FLX, fy + 4, "start it when the hypervisor starts", t->fauto);
         else {
             ui_field(x + FLX, fy, fw, fv(t, f), t->fcaret[f], focused && t->focus == f);
             if (!field_ok(t, f)) ui_field_bad(x + FLX, fy, fw);
         }
-        if (is_path_field(f)) ui_button(x + FLX + fw + 8, fy, 82, 22, "Browse...", 0, 0);
+        if (f == F_DISK) ui_button(x + FLX + fw + 8, fy, 64, 22, "New...", t->nd_on, 0);
+        if (is_path_field(f)) ui_button(x + FLX + fw + 8 + (f == F_DISK ? 72 : 0), fy, 82, 22, "Browse...", 0, 0);
         ++f; ++r;
     }
     fy = y + 8 + r * FROW + 8;
+    if (t->nd_on) { draw_newdisk(t, x, fy, w, focused); return; }
     ui_button(x + FLX, fy, 90, 26, "Apply", 0, 1);
     ui_button(x + FLX + 100, fy, 90, 26, "Revert", 0, 0);
     d_text(x + 8, fy + 36, C_DARK, F_SANS, t->tab == T_HW ? "The machine has these at its next start. CD: an ISO file, pc (the PC's drive) or none. Networks: Go > Networks."
@@ -2456,7 +2545,7 @@ static void draw_vmw_details(struct machines *t, int k, int x, int y, int w) {
     ui_cpy(buf, "/vm/"); ui_cat(buf, mname(t, k)); ui_cat(buf, "/vm.cfg"); field(x + 10, y + 40, "Configuration", t->cfg[k] ? buf : "none (vm new made it)");
     if (t->cfg[k] && cfg_read(mname(t, k)) >= 0) {
         line_get(cfg, "system", buf, 30); field(x + 10, y + 60, "System", buf[0] ? buf : "-");
-        line_get(cfg, "autostart", buf, 8); field(x + 10, y + 80, "Start at boot", same(buf, "yes") ? "yes" : "no");
+        start_text(buf); field(x + 10, y + 80, "Start at boot", buf);
         line_get(cfg, "boot", buf, 60); field(x + 10, y + 100, "Boots from", same(buf, "-") ? "its disk" : "its system's archive");
     }
 }
@@ -2707,13 +2796,15 @@ static int form_mouse(struct win *w, struct machines *t, int ev, int x, int y, i
         ry = fy + 8 + r * FROW;
         fw = fwid - FLX - 16;
         if (is_path_field(f)) fw = fw - 90;
-        if (is_drop_field(f)) { if (ui_drop_mouse(ev, x, y, fx + FLX, ry, 220, drop_for(t, f))) { t->focus = 0 - 1; return 1; } }
+        if (f == F_DISK) fw = fw - 72;
+        if (f == F_DISK && ui_hit(x, y, fx + FLX + fw + 8, ry, 64, 22)) { nd_open(t); return 1; }
+        if (is_drop_field(f)) { if (ui_drop_mouse(ev, x, y, fx + FLX, ry, 220, drop_for(t, f))) { t->focus = 0 - 1; t->nd_focus = 0; return 1; } }
         else if (f == F_AUTO) { if (ui_hit(x, y, fx + FLX, ry, 300, 22)) { t->fauto = !t->fauto; return 1; } }
         else if (ui_hit(x, y, fx + FLX, ry, fw, 22)) {
-            t->focus = f; t->fcaret[f] = ui_field_hit(x, fx + FLX, fw, fv(t, f), t->fcaret[f]);
+            t->focus = f; t->fcaret[f] = ui_field_hit(x, fx + FLX, fw, fv(t, f), t->fcaret[f]); t->nd_focus = 0;
             return 1;
         }
-        if (is_path_field(f) && ui_hit(x, y, fx + FLX + fw + 8, ry, 82, 22)) {
+        if (is_path_field(f) && ui_hit(x, y, fx + FLX + fw + 8 + (f == F_DISK ? 72 : 0), ry, 82, 22)) {
             ui_ncpy(browse, fv(t, f)[0] && !same(fv(t, f), "pc") && !same(fv(t, f), "-") ? fv(t, f) : "/vm/", WK_PATH - 1);
             wk_filebox(w->id, A_BROWSE + f, 0, "*", browse, WK_PATH);
             return 1;
@@ -2721,6 +2812,7 @@ static int form_mouse(struct win *w, struct machines *t, int ev, int x, int y, i
         ++f; ++r;
     }
     ry = fy + 8 + r * FROW + 8;
+    if (t->nd_on) return newdisk_mouse(t, x, y, fx, ry);
     if (ui_hit(x, y, fx + FLX, ry, 90, 26)) { form_apply(t); return 1; }
     if (ui_hit(x, y, fx + FLX + 100, ry, 90, 26)) { form_load(t, t->sel); say(t, "As vm.cfg has it."); return 1; }
     return 0;
@@ -2926,6 +3018,13 @@ void machines_key(struct win *w, int code, int ch, int mods) {
                 return;
             }
             ++f;
+        }
+        if (t->nd_on && t->nd_focus) {
+            if (code == KEY_ENTER) nd_make(t);
+            else if (code == KEY_ESC) { t->nd_on = 0; say(t, "No new disk image."); }
+            else ui_numfield_key(t->nd_mb, 7, &t->nd_caret, code, ch, mods);
+            mark_win_dirty(w);
+            return;
         }
         if (t->focus >= first && t->focus <= last) {
             if (code == KEY_ENTER) form_apply(t);

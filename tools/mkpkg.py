@@ -24,7 +24,8 @@
 # file lists, stops the build: private game data is never packaged
 # (plan-packages.md, section 7). --list: NAME.list, each package's paths, for
 # the installer. --boot32, --boot64: what an installed disk's /boot holds for
-# GRUB to load, c4pc and the kernel, which make kernel-32 and kernel-64; base
+# GRUB to load, c4pc, the kernel and the display's faces (c4fonts.tar), which
+# make kernel-32 and kernel-64; base
 # depends on them, so pkg upgrade brings a new kernel (pkg.c, "the kernel").
 # --disk-repo DIR: the same again for the packages --disk-repo-names names
 # (each name's 32-bit package, and an arch all one of that name), the
@@ -58,6 +59,7 @@ ap.add_argument('--published', metavar='DIR', help='a published repository (its 
                 ' from the one published under the same version is refused (c4ix.h C4IX_VERSION: bump it)')
 ap.add_argument('--serial', metavar='STAMP', help='the INDEX\'s serial (YYYYMMDDTHHMMSSZ, UTC): the time of'
                 ' the tree\'s last commit otherwise')
+ap.add_argument('--old-name-max', type=int, default=56, help=argparse.SUPPRESS)   # test-mkpkg plants a lower one
 ap.add_argument('descs', nargs='+')
 args = ap.parse_args()
 
@@ -696,6 +698,24 @@ for p in pkgs:
     v = pkgabi.needs_base(imps, base_ex[p.arch], ABI_TABLE.get(p.arch), f'1-c4.{c4count}')
     if v:
         p.st['needs-base'] = v
+
+# ---- names an old C4IX can take (2026-12-28): a kernel from before the long
+# names (c4pc 2026-12-27) holds a name of at most 63 bytes and a path of 255,
+# and a pkg from before 2026-12-26 puts each file in place as PATH.pkgnew
+# first. Such a pkg installs any package (it reads no needs-base:), so the
+# last name of a path may be 56 bytes (63 - 7), a directory's 63, a path
+# 248: else that pkg stops half way through the package, on the Pi's
+# upgrade from base 1674 (src-32, Busybox's ash tests: rehearsed 12-28)
+OLD_PATH = 255 - len('.pkgnew')
+def too_long_for_old(path):
+    parts = path.strip('/').split('/')
+    return (len(path.encode()) > OLD_PATH or len(parts[-1].encode()) > args.old_name_max
+            or any(len(x.encode()) > 63 for x in parts[:-1]))
+for p in pkgs:
+    bad = sorted(f for f in list(p.files) + list(p.links) if too_long_for_old(f))
+    if bad:
+        die(f'{p.name}: {len(bad)} path(s) an old C4IX cannot take (names over {args.old_name_max} bytes, '
+            f'directories over 63, paths over {OLD_PATH}): {bad[0]}' + (f' and {len(bad) - 1} more' if len(bad) > 1 else ''))
 
 names = {GUARD} | {p.name for p in pkgs} | {w for p in pkgs for w in p.st.get('provides', '').split()}
 for p in pkgs:

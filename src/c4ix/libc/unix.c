@@ -429,7 +429,9 @@ int fstat(int fd, struct stat *s) {
 // opendir reads every entry's name at once, and readdir gives them from
 // there: the kernel numbers a directory's entries, and a program that
 // removes the entry it just read (rm -r) would otherwise find the next one
-// moved up into its place, and skip it. The names come many to a call
+// moved up into its place, and skip it. "." and ".." come first, as
+// POSIX's readdir gives them (K13); the kernel lists neither, and its
+// calls stay so for what reads them directly (ureaddir: C4IX's own tools). The names come many to a call
 // (ureaddir2, SYS_READDIR2: whole, up to 255 bytes; plan-longnames M2) and
 // sit one after another in NAMES, each with its 0, AT[i] where the i'th
 // starts: a name costs its length, not a fixed slot.
@@ -459,10 +461,23 @@ static int dir_room(DIR *d, int nl) {
     return 0;
 }
 
+// "." or ".." into D, a directory: 0, or -1 for no memory
+static int dir_dot(DIR *d, char *nm) {
+    int nl;
+    nl = strlen(nm);
+    if (dir_room(d, nl) < 0) return -1;
+    memcpy(d->names + d->used, nm, nl + 1);
+    d->at[d->n] = d->used;
+    d->dirs[d->n] = 1;
+    d->used = d->used + nl + 1;
+    ++d->n;
+    return 0;
+}
+
 DIR *opendir(char *path) {
     DIR *d;
     char *buf, *p;
-    int st[4], r, nl;
+    int st[4], r, nl, k;
     if (NO_PATH(path) || ustat(path, st) < 0) { errno = path_errno(path); return 0; }
     if (st[0] != 1) { errno = ENOTDIR; return 0; }
     if (!(d = (DIR *)malloc(sizeof(DIR)))) { errno = ENOMEM; return 0; }
@@ -472,7 +487,10 @@ DIR *opendir(char *path) {
     if (!(d->ent = (struct dirent *)malloc(sizeof(struct dirent))) || !(buf = malloc(RD2_BUF))) { closedir(d); errno = ENOMEM; return 0; }
     strncpy(d->path, path, PATH_MAX - 1);
     d->path[PATH_MAX - 1] = 0;
-    while ((r = ureaddir2(d->path, d->n, buf, RD2_BUF)) > 0) {
+    if (dir_dot(d, ".") < 0 || dir_dot(d, "..") < 0) { free(buf); closedir(d); errno = ENOMEM; return 0; }
+    k = 0;                             // the kernel's entries, numbered from 0
+    while ((r = ureaddir2(d->path, k, buf, RD2_BUF)) > 0) {
+        k = k + r;
         p = buf;
         while (r > 0) {
             nl = strlen(p + 1);
@@ -488,7 +506,7 @@ DIR *opendir(char *path) {
     }
     free(buf);
     // its names not the caller's to read (U2: no r on it): EACCES
-    if (r < 0 && !d->n) { closedir(d); errno = 0 - r; return 0; }
+    if (r < 0 && !k) { closedir(d); errno = 0 - r; return 0; }
     return d;
 }
 
@@ -508,15 +526,17 @@ struct dirent *readdir(DIR *d) { return dir_next(d); }
 // The dirent of programs built before plan-longnames M2, which call
 // readdir, scandir and alphasort by those names in /lib/libc.c4s: a
 // 64-byte name first. They get the entries whose names fit it, and no
-// other: never a name cut short (as the kernel's SYS_READDIR, D2)
+// other: never a name cut short (as the kernel's SYS_READDIR, D2), and
+// not "." or "..", which they were written without (K13)
 struct __dirent64 {
     char d_name[64];
     int d_type;
     ino_t d_ino;
 };
+static int dir_isdot(char *s) { return s[0] == '.' && (!s[1] || (s[1] == '.' && !s[2])); }
 static struct __dirent64 *dir_next64(DIR *d) {
     struct __dirent64 *o;
-    while (d->index < d->n && strlen(d->names + d->at[d->index]) > 63) ++d->index;
+    while (d->index < d->n && (strlen(d->names + d->at[d->index]) > 63 || dir_isdot(d->names + d->at[d->index]))) ++d->index;
     if (d->index >= d->n) return 0;
     if (!d->oent && !(d->oent = malloc(sizeof(struct __dirent64)))) { errno = ENOMEM; return 0; }
     o = (struct __dirent64 *)d->oent;
@@ -607,14 +627,21 @@ static int optpos;
 
 int getopt(int argc, char **argv, char *opts) {
     char *a, *p;
-    int c;
+    int c, inorder;
     optarg = 0;
     if (optind == 0) { optind = 1; optpos = 0; }       // glibc's way to start over
-    if (*opts == '+' || *opts == '-') ++opts;           // GNU's: no permuting, which this never does
+    // GNU's '+': no permuting, which this never does; and '-': each
+    // argument that is no option comes back in its place, as option 1 with
+    // it in optarg (Busybox's ulimit: `ulimit -s 4096` is -s, then 4096)
+    inorder = *opts == '-';
+    if (*opts == '+' || *opts == '-') ++opts;
     if (optind >= argc) return -1;
     a = argv[optind];
     if (optpos == 0) {
-        if (a[0] != '-' || a[1] == 0) return -1;
+        if (a[0] != '-' || a[1] == 0) {
+            if (inorder) { optarg = a; ++optind; return 1; }
+            return -1;
+        }
         if (a[1] == '-' && a[2] == 0) { ++optind; return -1; }
         optpos = 1;
     }
@@ -625,6 +652,12 @@ int getopt(int argc, char **argv, char *opts) {
         if (opterr && opts[0] != ':') fprintf(stderr, "%s: unknown option -- %c\n", argv[0], c);
         if (!a[optpos]) { ++optind; optpos = 0; }
         return '?';
+    }
+    // GNU's '::': an argument only in the same word, else none
+    if (p[1] == ':' && p[2] == ':') {
+        if (a[optpos]) optarg = a + optpos;
+        ++optind; optpos = 0;
+        return c;
     }
     if (p[1] == ':') {
         if (a[optpos]) optarg = a + optpos;

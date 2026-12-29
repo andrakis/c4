@@ -5,7 +5,13 @@
 # src/c4ix/examples/appdemo.c twice: built 64-bit, and built 32-bit on the 64-bit
 # kernel (compat32: its libc4ix at /lib32). Each connects, opens its window,
 # hears its size and that its frame was read, and a key, and ends by q; the
-# display's picture holds its surface, pixel for pixel. Only the records
+# display's picture holds its surface, pixel for pixel. Then a second window
+# over it, and a present of a square of the first under the second's edge:
+# the second stays on top (a present is drawn at once only when nothing
+# covers its window, N3b). And NetSurf, the 32-bit disk's (compat32), in
+# its window on the 64-bit desktop: its title, menus and the page's colours
+# on the screen, drawn in the faces (plan-native-windows N9); Ctrl+Q ends it.
+# Only the records
 # cross between the words: they are 4-byte words either way. test-desktop-appwin.mjs
 # is the 32-bit desktop's test, in full. AW_KEEP=1 keeps .c4pc/appwin64.
 set -u
@@ -63,8 +69,8 @@ open(os.path.join(d, "c4ix.sizes"), "w").write("\n".join(ls))
 PY
 mkdir -p $W/disk/awtest $W/disk/lib32
 cp $W/o/appdemo64.c4r $W/o/appdemo32.c4r $W/disk/awtest/
-cp $IMAGES/disk/c4ix-libc4ix.c4s $W/disk/lib32/libc4ix.c4s
-cp $IMAGES/disk/c4ix-libc4ix.c4s $W/disk/lib32/c4ix-libc4ix.c4s
+# the 32-bit system's shared libraries, under both their names
+for l in $IMAGES/disk/c4ix-*.c4s; do n=$(basename $l); cp $l $W/disk/lib32/$n; cp $l $W/disk/lib32/${n#c4ix-}; done
 run() {   # run NAME PROGRAM WHAT
   local n=$1 p=$2 what=$3
   {
@@ -87,6 +93,96 @@ run() {   # run NAME PROGRAM WHAT
 }
 run p64 /awtest/appdemo64.c4r "a 64-bit program"
 run p32 /awtest/appdemo32.c4r "a 32-bit program, compat32"
+# A second window over the first (n), then a square of the first's, under
+# the second's edge, presented (d): the second must stay on top. appdemo is
+# quiet, so that no Terminal under them draws what it says, which would
+# draw the second over again and hide a present drawn wrongly over it.
+zrun() {   # zrun NAME PROGRAM WHAT
+  local n=$1 p=$2 what=$3
+  {
+    echo "0 mouse"
+    echo "3000 type $p quiet|"
+    for k in 1 2 3; do echo "4000 wait AppDemo"; done
+    echo "5000 key 78 110 0"
+    for k in 1 2; do echo "5100 wait AppDemo Two"; done
+    echo "6000 key 68 100 0"
+    echo "7500 shot $W/$n.png"
+    echo "7600 key 81 113 0"
+    echo "9000 quit"
+  } > $W/$n.ev
+  timeout 900 ./c4pc-host64w -s --mmu -hz 200 -m 256 --gui 800x600 --events $W/$n.ev --texts $W/$n.texts \
+    -d $W/disk $D64/c4ix.c4r --desktop --no-top < /dev/null > $W/$n.out 2> $W/$n.err
+  if r=$(python3 -I src/c4pc/tests/appwincheck.py --under $W/$n.png 2>&1); then ok "($what) $r"; else bad "($what) under another window: $r ($W/$n.png)"; fi
+}
+zrun z64 /awtest/appdemo64.c4r "a 64-bit program"
+zrun z32 /awtest/appdemo32.c4r "a 32-bit program, compat32"
+# NetSurf in /nsweb, named in the manifest (a folder it does not name can be
+# opened by path but not stat'd, and NetSurf finds its resources by stat):
+# the 32-bit disk's (AW_NETSURF another), its resources, its faces, a page
+NSIMG=${AW_NETSURF:-$IMAGES/disk/c4ix-netsurf.c4r}
+if [ -f "$NSIMG" ] && [ -f .fonts/c4ix/stamp ]; then
+  printf '<html><head><title>Page N</title></head><body style="margin:0;background:#ffffff">%s%s%s</body></html>\n' \
+    '<div style="width:200px;height:80px;background:#ff0000"></div>' '<div style="width:300px;height:60px;background:#0000ff"></div>' \
+    '<p>Drawn by the 32-bit NetSurf on the 64-bit desktop.</p>' > $W/page.html
+  python3 -I - $W/disk "$NSIMG" ports/netsurf/frontends/framebuffer/res .fonts/c4ix $W/page.html << 'PY'
+import os, re, sys
+d, prog, res, fonts, page = sys.argv[1:]
+names = [(prog, 'netsurf'), (page, 'page.html')]
+names += [(os.path.join(res, n), n) for n in 'Messages default.css adblock.css internal.css quirks.css welcome.html credits.html licence.html netsurf.png favicon.png'.split()]
+names += [(os.path.join(fonts, n), n) for n in sorted(os.listdir(fonts)) if n.endswith('.c4f') or n.endswith('.map')]
+block, sizes = '\tnsweb/:\n', ''
+for path, name in names:
+    data = open(path, 'rb').read()
+    open(os.path.join(d, 'x-nsweb-' + name), 'wb').write(data)
+    block += '\t\t%s: x-nsweb-%s\n' % (name, name)
+    sizes += '%d x-nsweb-%s\n' % (len(data), name)
+def put(n, text):   # in place of the link to the 64-bit disk's own
+    open(os.path.join(d, n + '.new'), 'w').write(text)
+    os.replace(os.path.join(d, n + '.new'), os.path.join(d, n))
+m = open(os.path.join(d, 'c4ix.vfs.txt')).read()
+put('c4ix.vfs.txt', re.sub(r'(?m)^/: root\n', lambda k: k[0] + block, m, count=1))
+put('c4ix.sizes', open(os.path.join(d, 'c4ix.sizes')).read() + sizes)
+PY
+  {
+    echo "0 mouse"
+    echo "3000 type NETSURFRES=/nsweb/ /nsweb/netsurf -w 420 -h 300 file:///nsweb/page.html|"
+    for k in 1 2 3 4 5 6; do echo "4000 wait Page N - NetSurf"; done
+    echo "8000 shot $W/ns.png"
+    echo "8100 key 81 113 2"
+    echo "11000 quit"
+  } > $W/ns.ev
+  timeout 900 ./c4pc-host64w -s --mmu -hz 200 -m 256 --gui 800x600 --events $W/ns.ev --texts $W/ns.texts \
+    -d $W/disk $D64/c4ix.c4r --desktop --no-top < /dev/null > $W/ns.out 2> $W/ns.err
+  w="NetSurf, 32-bit on the 64-bit desktop"
+  grep -aqF "Page N - NetSurf" $W/ns.texts && grep -aq "Navigate" $W/ns.texts && ok "($w) its window: titled by its page, its menu bar" \
+    || bad "($w) no window ($W/ns.texts, $W/ns.out)"
+  if r=$(python3 -I - $W/ns.png << 'PY'
+import sys, zlib, struct
+d = open(sys.argv[1], 'rb').read()
+w, h = struct.unpack('>II', d[16:24])
+raw, at = b'', 8
+while at < len(d):
+    n, t = struct.unpack('>I4s', d[at:at + 8])
+    if t == b'IDAT': raw += d[at + 8:at + 8 + n]
+    at += 12 + n
+raw = zlib.decompress(raw)
+bpp = 4 if d[25] == 6 else 3
+red = blue = 0
+for y in range(h):
+    row = raw[y * (w * bpp + 1) + 1:(y + 1) * (w * bpp + 1)]
+    if row[0:0] or raw[y * (w * bpp + 1)] != 0: sys.exit('a filtered row: not read here')
+    for x in range(w):
+        p = row[x * bpp:x * bpp + 3]
+        if p == b'\xff\x00\x00': red += 1
+        elif p == b'\x00\x00\xff': blue += 1
+print('the page on the screen: %d red pixels, %d blue (200x80 and 300x60 drawn)' % (red, blue))
+sys.exit(0 if red >= 200 * 80 and blue >= 300 * 60 else 1)
+PY
+); then ok "($w) $r"; else bad "($w) $r ($W/ns.png)"; fi
+  grep -aqE "killed|page fault|panic" $W/ns.out && { bad "($w) a kill or a fault:"; grep -aE "killed|page fault|panic" $W/ns.out | head -3; }
+elif [ -f ports/netsurf/c4.mk ]; then
+  bad "no NetSurf to run: no $NSIMG, or no .fonts/c4ix (make c4bb-images fonts-objs; ports/fonts)"
+fi
 # AW_KEEP=1: the disk and pictures kept, for a look by hand
 [ $fail = 0 ] && [ -z "${AW_KEEP:-}" ] && rm -rf $W
 exit $fail

@@ -278,8 +278,12 @@ same way gives the same ids.
 | 8 dfunc | `fromsym`: the global holding the pointer (`from` is NONE); `at` its data address | function id | offset from its start |
 | 9 ddata | " | data offset | 0 |
 | 10 dextern | " | name | 0 |
+| 11 stub (a call c4rlink left out) | the function at `at` | the name it called (string offset) | 0 |
 
-A branch inside a function is not a reference.
+A branch inside a function is not a reference. Kind 11 is at the `ADJ 0`
+or `IMM k` a call to an empty function became when c4rlink left it out
+(the image's STUB chunk, docs/c4-explorer.md 2.7): the callee usually
+went too, so it is named, not a function id.
 
 **patch.** The image's patch table, so that code decoded on request can name its operands as `insnText` does.
 
@@ -345,7 +349,7 @@ answer:    STATUS SP LENGTH LF  then LENGTH bytes of JSON
 | `IMAGES [q]` | `{build, total, start, items: [{id, path, size, crc, bits, code, data, memsz, entry, funcs, rows, syms, refs, patches, files}]}` |
 | `FILES image=` | `{build, image, items: [{id, path, size, crc, flags, lines}]}` |
 | `FUNCS image= [q] [sort=addr\|name\|size]` | `{build, image, total, start, items: [FUNC]}`; FUNC is `{id, name, start, words, file, line, endline, flags, nth}`. The orders are by id, by name, and biggest first; ties go by id |
-| `FUNC id= [start] [count]` | FUNC with `build`, `image`, `insns: [{off, op, text, kind, target, delta \| label}]` and `rows: [{off, file, line}]`. With `start` or `count`, a page of the listing: `count` instructions (50, at most 500) from the `start`th, with `total` (all its instructions) and `first` (the page's first, as `start` asked: the function's own `start` is its code's), and the rows from the page's first instruction to the next page's |
+| `FUNC id= [start] [count]` | FUNC with `build`, `image`, `insns: [{off, op, text, kind, target, delta[, name] \| label}]` and `rows: [{off, file, line}]`. With `start` or `count`, a page of the listing: `count` instructions (50, at most 500) from the `start`th, with `total` (all its instructions) and `first` (the page's first, as `start` asked: the function's own `start` is its code's), and the rows from the page's first instruction to the next page's |
 | `SOURCE file= [start=1] [count=500]` | `{build, file, path, lines, start, text: [...]}`: lines from 1, without their newlines. 404 if the text was not stored |
 | `LINE file= line= [image=]` | `{build, file, line, items: [{image, func, from, to}]}`: each row of that line, from its offset to the next row's |
 | `AT image= off=` | `{build, image, off, func, row: {off, file, line}}`: the function and the row at a code offset |
@@ -364,7 +368,10 @@ function's end is a `.word`, and so is all of `<filler>`.
 `IMM  &main+4`, `BZ   L2`, `LEA  [bp-3]`). A plain number (an `IMM` of a
 constant, or a `.word`) is the whole word, signed: `IMM  4294967296` for
 2^32. What an operand names comes from the store:
-- the function's references give `kind`, `target` and `delta`;
+- the function's references give `kind`, `target` and `delta`, and for
+  a call c4rlink left out (kind 11) `name`, the function it called: the
+  page says "call to empty I_StartFrame removed by c4rlink" there, not
+  "drop 0 argument words";
 - a branch inside the function gives `label`, the code offset its patch
   holds;
 - a string literal's text is read from the image's data.
@@ -447,7 +454,7 @@ httpd -Q N                               N requests waiting for each PREFIX at m
 - **fds.** Each upstream takes two of httpd's fds, so httpd takes two
   fewer connections at once for each. Its first line says how many:
   `httpd: serving DIR on TCP port P, N connections at once`.
-- Children are started as `nobody`, as httpd runs, and inherit none of
+- Children are started as `www`, as httpd runs, and inherit none of
   httpd's own fds.
 
 ## ce
@@ -841,3 +848,4 @@ stores them (`ce-write-ces1.mjs`; `ces1_write.c`).
 | test-ce-hostnet | full | Two 64-bit machines (c4pc-host64w) on UDP cables to a learning switch in the test, whose third port is a QEMU with no machine (`-M none`) for its user network (QEMU's hub alone gives slirp every frame, and slirp reset web's connections to db): db (`ce on --disk hd0 --roles db`, cedb alone) and web (`ce on --roles api,web --cedb vm2:7070`). From this host through web: the page, and a third of the quick list, each answer the oracle's. db's cedb stopped: `/api/` answers 502 and the page 200. Started again: answers again, a sample compared. `ce off` on both (`tools/ce/ce-hostnet-test.py`) |
 | test-ce-remote | full | `tools/ce/ce-remote-check.mjs` ("Deploying", step 6) against `tools/ce/ce-serve.mjs` on this host: the page and ceapi (the native c4sp) over a store of the 64-bit disk's programs. Given the store as a folder, every check and request ok; as a tar, unpacked under `--work` and removed after. What it must catch: another store's build (its `rev`), `/api/builds` FAILED even with `--every 25`; a page file not the tree's, that file FAILED; nothing at the address, FAILED at once; no store named, or a folder that is no store, exit 2 |
 | test-ce-lisp | quick | `tools/ce/probe-ce.lisp` with the native c4sp, talking CE1 to `tools/ce/fake-cedb.mjs`, prints `probe-ce.txt` exactly: every escape, `io:`, `net:` and `json:`. Its written form (`c4sp -p`) is a fixed point and runs the same. ceapi's routes: each request of `tools/ce/api-cases.txt` to `fake-cedb.mjs --echo`, the request it made of cedb or the status it answered itself, and 502 with no cedb (`tools/ce/ce-apitest.mjs`). The page: its HTML from answers shaped as cedb's, every kind of operand, a listing in pages, source and references; the image picker's tree of a build's folders, and the picker driven on stand-in elements (folders opened and shut, a filter typed, Up, Down, Enter and Escape); and ce.js against ce-lib.js and index.html (`tools/ce/ce-page.mjs`) |
+| test-ce-stub | quick | The calls c4rlink leaves out (docs/c4-explorer.md 2.7): `tools/ce/stub-probe.c` and `stub-probe-b.c` (two empty functions, one returning 1) compiled `-g -c` and linked as c4rlink links by default, `--no-gc`, `--no-stubs` and `-g0`; the default image runs. Its STUB chunk names the three calls by address, each on main's ADJ 0 or IMM 1 in c4r.js's analyse, before SMAP; the callees and an uncalled function gone; `--no-gc` four calls, `--no-stubs` none and the JSRs, `-g0` no chunk and the same code. Imported by the host importer (ce-check passes); the oracle's FUNC gives kind 11 with the names, REFS and XREF kind=11 the calls; the page says "call to empty I_StartFrame removed by c4rlink" there (`tools/ce/ce-stub-check.mjs`) |

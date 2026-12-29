@@ -158,6 +158,9 @@ int  uioperm(int bits);
 // is said and it is 0
 int  ugeteuid();
 int  uroot(char *me, char *what);
+// become user NAME for good, by /etc/passwd: its uid and gid, no other group,
+// all three ids, root's way back checked gone (plan-nonroot.md NR1). 0, or -1
+int  udropto(char *name);
 // N bytes at ADDR, a program's this task started (or one they started),
 // readable here too, at the same address: under the MMU each task's memory
 // is its own, and the desktop draws a window's framebuffer from the
@@ -250,6 +253,7 @@ int  ulazyfile(char *path, char *host, int size); // a RAM file read from the ho
 // take back. Its stamp stays. 0, or -1: changed, or not a file
 int  urelazy(char *path, char *host, int stamp);
 int  ustack(int bytes);           // stack size for tasks this one spawns from now on; 0 the default
+                                  // (-1: the caller's own stack's size; -2: what its spawns get)
 // The POSIX process and file calls (docs/busybox-port.md §4). vfork's
 // child shares this task's memory and must leave by uexecve or uexit,
 // never by returning from the function that called vfork; the parent

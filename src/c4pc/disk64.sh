@@ -75,7 +75,7 @@ for m in libc4ix libarc libgui libc; do cp $T/lib/$m.c4s "$OUT/c4ix-$m.c4s"; don
 # (and the 32-bit disk's C4PC_IX_NEW, the Makefile's). The hypervisor's vm,
 # vmd (vm under another name) and detach too: c4pcw64.elf --hv makes the
 # 64-bit system the control, its guests 64-bit (test-c4pc-ce)
-C4IX_USER="hello uhello echo wc cat sh ps bench cycles ls mkdir top spin pin nice fmt gui b4ke cc dmesg free mount umount df cp mkfs chmod shutdown reboot c4si setup eject hostcp ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd c4exporter ln touch sntp mkfifo fstrim c4configure vm detach console"
+C4IX_USER="hello uhello echo wc cat sh ps bench cycles ls mkdir top spin pin nice fmt gui b4ke cc dmesg free mount umount df cp mkfs chmod shutdown reboot c4si setup eject hostcp ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd c4exporter ln touch sntp mkfifo fstrim c4configure vm detach console sudo session"
 C4IX_ARC_USER="tar gunzip crc32 splash persist pkg"
 say "programs: $C4IX_USER $C4IX_ARC_USER"
 par "-c -D C4IX_SHARED -I src/c4ix/include" u_ src/c4ix/user $C4IX_USER $(echo $C4IX_ARC_USER | sed 's/splash//')
@@ -196,7 +196,14 @@ C4IX_WORD=64 python3 -I src/c4bb/tests/vfs-games.py $T/c4ix.vfs.in "$OUT/c4ix.vf
 python3 -I tools/vfs-count.py "$OUT/c4ix.vfs.txt" src/c4ix/user/vfsload.c
 # the installer's GRUB entries (/usr/share/install/versions.txt: plan-installer.md)
 cp src/c4pc/pc/versions.txt "$OUT/c4ix-versions.txt"
+# the boot logo and the desktop's picture, 4:3 and 16:9, and the hypervisor's
+# control C4IX's own (wall.c wall_pick; c4ix.vfs.txt's /usr/share/splash),
+# all four as build-images.sh puts them on the 32-bit disk: with the first
+# alone the control showed C4IX's picture (Cyron, 2026-12-27)
 cp src/c4ix/art/c4ix.c4p.gz "$OUT/c4ix-splash.c4p.gz"
+cp src/c4ix/art/c4ix-wide.c4p.gz "$OUT/c4ix-splash-wide.c4p.gz"
+cp src/c4ix/art/hv.c4p.gz "$OUT/c4ix-splash-hv.c4p.gz"
+cp src/c4ix/art/hv-wide.c4p.gz "$OUT/c4ix-splash-hv-wide.c4p.gz"
 cp src/c4ix/include/window.h "$OUT/c4ix-window.h"
 cp src/c4ix/include/wkapp.h "$OUT/c4ix-wkapp.h"
 cp src/c4ix/misc/config.guess "$OUT/c4ix-config.guess"
@@ -251,8 +258,8 @@ tar --format=ustar --sort=name --mtime=@$IMAGE_DATE --owner=0 --group=0 --numeri
     -C $ROOT -cf - --no-recursion $MINDIRS --recursion $MINALL | gzip -9n > "$OUT/c4ix-root.tgz"
 for a in c4ix-root; do
     echo $IMAGE_DATE > "$OUT/$a.tgz.date"
-    # "DIGEST TARSIZE", as build-images.sh writes it
-    echo "$(sha256sum "$OUT/$a.tgz" | cut -c1-16) $(gzip -dc "$OUT/$a.tgz" | wc -c)" > "$OUT/$a.tgz.id"
+    # "DIGEST CRC TARSIZE", as build-images.sh writes it
+    echo "$(sha256sum "$OUT/$a.tgz" | cut -c1-16) $(python3 -I -c 'import sys, gzip, zlib; print("%08x" % zlib.crc32(gzip.open(sys.argv[1]).read()))' "$OUT/$a.tgz") $(gzip -dc "$OUT/$a.tgz" | wc -c)" > "$OUT/$a.tgz.id"
 done
 # what a boot of this disk is made of, as packages (pkg.c, provided;
 # build-images.sh's): not src, whose files this disk has not as lazy ones

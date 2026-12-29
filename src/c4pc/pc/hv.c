@@ -48,7 +48,8 @@ enum { C_NAME = 1, C_MB = 2, C_ARGS = 3, C_NEW = 4, C_START = 5, C_STOP = 6, C_A
        C_SPARSE = 39, C_ALLOC_ASK = 40, C_ALLOC_DONE = 41, C_SPHELD = 42,   /* sparse images (plan-2gb A5) */
        C_SPRESET = 43, C_SPGEN = 44,
        C_TRIMON = 45, C_PUNCH_ASK = 46, C_PUNCH_DONE = 47,      /* a sparse image's discards (plan-trim) */
-       C_SETUP = 48 };                  /* a machine made from one record (plan-spflush) */
+       C_SETUP = 48,                    /* a machine made from one record (plan-spflush) */
+       C_HOME = 49, C_HOMEGET = 50, C_HOMEGEN = 51 };   /* a C4DOS guest's home drive, B: (home_*) */
 enum { S_FREE, S_MADE, S_RUN, S_HALT, S_PAUSE };
 /* what a machine is: c4m's (K_C4), or Linux on OpenRISC 1000 (K_OR1K, plan
  * B: pc/hvor1k.c's c4or1k; it has no machine, m is 0). One K_OR1K runs at a
@@ -61,6 +62,8 @@ typedef struct vm {
   char host[65];                       /* what it calls itself (SETHOST), or "" */
   u8 *img; u32 img_len; u8 *tar; u32 tar_len;
   machine *m; drive *drives[4];
+  drive *home; u8 *home_tar;           /* its home drive, B: (HOME), and the tar it was given from */
+  volatile u32 home_gen;               /* ... changed: its files written or removed since (HOMEGEN) */
   blkdev *disk;                        /* its hd0, a file of VM 0's (hv_disk) */
   blkdev *swap;                        /* its swap: a file of VM 0's, or 0 */
   struct xmap *cd; u32 cd_blocks;      /* its CD, an ISO file of VM 0's */
@@ -216,6 +219,54 @@ static u8 *ctl_copy(u32 addr, u32 len) {
   u8 *p = xmalloc(len);
   if (dev_dma_read(cm ? cm : ctl, addr, len, p) != len) { xfree(p); return 0; }
   return p;
+}
+
+/* ---- a C4DOS guest's home drive, B: (2026-12-27). C4DOS's disk says
+ * DRIVES.SYS HOME=B:, which the page gives it from the browser's store; a
+ * hypervisor guest had A: (its boot archive) and the CD alone, and DOS said
+ * it had no home. Now vm up gives it one (HOME): a drive of files that can
+ * be written, made of /vm/NAME/home.tar, and vm's helper (vm home) takes
+ * its files back as a tar (HOMEGET) whenever they changed (HOMEGEN) and
+ * writes VM 0's file. Its memory: what the guest writes, held until the
+ * machine is taken out (DELETE) ---- */
+enum { HOME_MAX = 64u << 20 };          /* a home's tar, at most */
+static void home_changed(drive *d) { int id = (int)(uintptr_t)d->ctx; if (id > 0 && id < HV_MAX) vms[id].home_gen++; }
+static void home_sink(drive *d, const char *name, blob *b) { (void)name; (void)b; home_changed(d); }
+static void home_remove(drive *d, const char *name) { (void)name; home_changed(d); }
+static void tar_octal(u8 *f, int w, u32 v) {
+  f[w - 1] = 0;
+  for (int k = w - 2; k >= 0; k--) { f[k] = (u8)('0' + (v & 7)); v >>= 3; }
+}
+/* the home drive's files as a ustar, into OUT (0: none, its size alone): its
+ * size, -1 a file's bytes not to be had */
+static i64 home_tar_make(drive *d, u8 *out) {
+  u32 i = 0; const char *k; void *v; i64 n = 0;
+  while (smap_next(d->files, &i, &k, &v)) {
+    blob *b = v;
+    size_t kl = strlen(k);
+    if (!b || kl == 0 || kl > 255) continue;
+    if (!blob_ready(b)) return -1;
+    if (out) {
+      u8 *h = out + n;
+      memset(h, 0, 512);
+      /* a name past 100 bytes: its directories in ustar's prefix */
+      size_t cut = 0;
+      if (kl > 100) { for (size_t j = kl - 100; j < kl && j <= 155; j++) if (k[j - 1] == '/') { cut = j; break; } if (!cut) continue; }
+      memcpy(h, k + cut, kl - cut);
+      if (cut) memcpy(h + 345, k, cut - 1);
+      tar_octal(h + 100, 8, 0644); tar_octal(h + 108, 8, 0); tar_octal(h + 116, 8, 0);
+      tar_octal(h + 124, 12, b->len); tar_octal(h + 136, 12, 0);
+      h[156] = '0'; memcpy(h + 257, "ustar", 6); h[263] = '0'; h[264] = '0';
+      memset(h + 148, ' ', 8);
+      u32 sum = 0; for (int j = 0; j < 512; j++) sum += h[j];
+      tar_octal(h + 148, 7, sum); h[155] = ' ';
+      memcpy(h + 512, b->bytes, b->len);
+      memset(h + 512 + b->len, 0, (512 - (b->len & 511)) & 511);
+    }
+    n += 512 + (((i64)b->len + 511) & ~(i64)511);
+  }
+  if (out) memset(out + n, 0, 1024);
+  return n + 1024;
 }
 
 /* ---- a guest's disk or CD: a file of VM 0's on an IDE disk, as the
@@ -942,8 +993,9 @@ static int start(int id) {
   if (v->tar && !v->bootdisk) drive_add_tar(v->drives[0], v->tar, v->tar_len);
   v->drives[0]->kind = "boot";
   int nd = 1;
+  if (v->home) { v->drives[1] = v->home; nd = 2; }   /* B:, its home (HOME) */
   if (v->cd || v->pc_cd) {
-    v->drives[1] = drive_new(0); v->drives[1]->kind = "none";
+    if (!v->home) { v->drives[1] = drive_new(0); v->drives[1]->kind = "none"; }
     v->drives[2] = v->pc_cd ? v->pc_cd : cdrom_image(xmap_cd_rd, v->cd, v->cd_blocks, "an ISO of VM 0's");
     nd = 3;
   }
@@ -1638,6 +1690,7 @@ static int answer_buf(i32 c, const i32 *a, int me, u32 *addr, u32 *len) {
       at = (u32)a[1]; n = (u32)a[2] * (u32)a[3] * WB; break;
     case C_VIEW: if (!a[1]) return 0; at = (u32)a[1]; n = 4 * WB; break;
     case C_SCREEN: at = (u32)a[2]; n = a[3] < 0 ? 0 : (u32)a[3] > (4u << 20) ? 4u << 20 : (u32)a[3]; break;
+    case C_HOMEGET: at = (u32)a[1]; n = a[2] < 0 ? 0 : (u32)a[2] > HOME_MAX ? HOME_MAX : (u32)a[2]; break;
     case C_BOOTDEV: if (me != 0) return 0; at = (u32)a[0]; n = (u32)a[1] > 64 ? 64 : (u32)a[1]; break;
     case C_VIEWREQ: if (a[1]) return 0; at = (u32)a[0]; n = (u32)a[2] > 64 ? 64 : (u32)a[2]; break;
     default: return 0;
@@ -2249,10 +2302,48 @@ static i32 command_a(machine *m, i32 c, const i32 *args) {
       if (g->last) { xfree(g->last); g->last = 0; }
       xfree(g->img); xfree(g->tar);
       g->img = g->tar = 0; g->m = 0;     /* (its machine, halted, is not freed: the engine has no free) */
+      /* its home drive: vm took its files first (vm up, vm home); the drive
+       * itself, as a machine's, is not freed (its blobs may be the tar's) */
+      g->home = 0; g->home_gen = 0;      /* (home_tar kept with it: the drive's files may point into it) */
       g->state = S_FREE;
       net_forget(a[0]);                  /* a new machine with its id starts inside (NAT) */
       return 0;
     }
+    /* machine A0's home drive, B: (home_*, VM 0's alone, the machine made
+     * and not started): A2 bytes of a tar at A1 in VM 0's memory, its files
+     * (0 bytes: none yet). 0; -1 not so; -2 no memory, or past HOME_MAX */
+    case C_HOME: {
+      if (me != 0 || a[0] <= 0 || a[0] >= HV_MAX || vms[a[0]].state != S_MADE || vms[a[0]].home) return -1;
+      u32 len = (u32)a[2];
+      if (a[2] < 0 || len > HOME_MAX) return -2;
+      vm *g = &vms[a[0]];
+      u8 *t = 0;
+      if (len && !(t = ctl_copy((u32)a[1], len))) return -2;
+      drive *d = drive_new(1);
+      int n = len ? drive_add_tar(d, t, len) : 0;
+      d->kind = "home"; d->sink = home_sink; d->remove = home_remove; d->ctx = (void *)(uintptr_t)a[0];
+      g->home = d; g->home_tar = t; g->home_gen = 0;
+      hv_out("c4pc: hv: vm"); outn(a[0]); hv_out(" "); hv_out(g->name); hv_out("'s home drive B:, "); outn(n); hv_out(" files\n");
+      return 0;
+    }
+    /* machine A0's home drive as a tar into A1 of VM 0's memory, A2 bytes
+     * there: its size (A2 0: its size alone); -1 no home; -2 more than A2 */
+    case C_HOMEGET: {
+      if (me != 0 || a[0] <= 0 || a[0] >= HV_MAX || !vms[a[0]].home) return -1;
+      i64 n = home_tar_make(vms[a[0]].home, 0);
+      if (n < 0 || n > HOME_MAX) return -2;
+      if (!a[2]) return (i32)n;
+      if (n > a[2]) return -2;
+      u8 *t = xmalloc((size_t)n);
+      home_tar_make(vms[a[0]].home, t);
+      u32 w = dev_dma_write(m, (u32)a[1], t, (u32)n);
+      xfree(t);
+      return w == (u32)n ? (i32)n : -1;
+    }
+    /* how many times machine A0's home files changed (written or removed)
+     * since it was given: vm home writes /vm/NAME/home.tar when it moves.
+     * -1 no home */
+    case C_HOMEGEN: return me == 0 && a[0] > 0 && a[0] < HV_MAX && vms[a[0]].home ? (i32)(vms[a[0]].home_gen & 0x7fffffff) : -1;
     /* machine A0's boot archive, A3 bytes, read here from the disk where
      * VM 0's file keeps it (A1 a table of A2 extents, as C_DISK's): at the
      * disk's pace, the disks' lock taken a chunk at a time, not copied out

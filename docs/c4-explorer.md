@@ -458,6 +458,34 @@ u    nfuncs
   (`LOADC4R_SVAR`), so every other program's loader is as it was.
 - c4fc writes no map yet (S4), and no SVAR with it; c4cc neither (S5).
 
+### 2.7 The STUB chunk: calls c4rlink left out
+
+c4rlink leaves out a call to a function that does nothing (`stub_calls`,
+unless `--no-stubs`): the `JSR f` becomes `ADJ 0`, or `IMM k` when f only
+returns the number k, and f then usually goes with the functions nothing
+reaches. Without a note, a listing shows `I_StartFrame ();` over an
+`ADJ 0` and no call. So an image that has a map also gets a STUB chunk,
+before SMAP, saying where each such call was and what it called:
+
+```
+u8   version (1)
+u    ncalls
+     per call, by address:  u at (the ADJ or IMM, in words, as a delta
+                            from the one before), u namelen, name bytes
+```
+
+- **The name** is the callee's symbol, else the map's function at its
+  start (c4lc's helpers), else empty.
+- **At** follows the code when c4rlink then drops functions; a call in
+  code that was itself dropped is not listed.
+- **Only beside a map**: `-s` and `-g0` leave it out, and so an image
+  linked without maps is the bytes it was. c4opt drops it, being upper
+  case.
+- **Readers**: `libjs/c4r.js` (`readStub`; analyse gives that
+  instruction a `stub` reference) and from it the code engine's
+  importers, as reference kind 11 (docs/codeengine.md). load-c4r.c skips
+  it.
+
 ## 3. Code Explorer (track E)
 
 **E0, a library and a text explorer.** There is a library of C4R

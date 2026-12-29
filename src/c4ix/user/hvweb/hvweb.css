@@ -48,3 +48,16 @@ tbody tr { cursor: pointer; }
 button.danger { background: #bf616a; }
 .out { color: #a3be8c; font: 12px ui-monospace, monospace; white-space: pre-wrap; }
 #said { color: #8a93a6; font-size: 12px; }
+/* the split page (index.html): the machines down the left, the one chosen
+   on the right, its screen in the space there is */
+.split { display: flex; gap: 12px; align-items: flex-start; }
+#side { flex: none; width: 340px; }
+#side table { width: 100%; }
+#pane { flex: 1; min-width: 0; }
+#pane h3 { margin: 0 12px 0 0; }
+.tabs { display: flex; gap: 4px; margin: 6px 0; }
+.tabs button.on { background: #5e81ac; }
+.viewbar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 4px 0; }
+.stage { display: flex; justify-content: center; align-items: flex-start; overflow: auto; }
+.stage:fullscreen { background: #000; align-items: center; padding: 0; }
+.stage:fullscreen canvas, .stage:fullscreen .text { outline: none; }

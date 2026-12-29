@@ -356,10 +356,23 @@ main(int argc, char **argv)
 
 #if defined(USE_SHADOW)
 	if (!(rule->options & NOPASS)) {
-		if (nflag)
-			errx(1, "Authentication required");
-
-		shadowauth(mypw->pw_name, rule->options & PERSIST);
+		if (nflag) {
+			/* C4IX (plan-nonroot.md NR5): -n never asks, but a
+			 * timestamp persist left in this session still does,
+			 * as sudo -n's does. Not made longer by it. */
+			int ok = 0;
+#if defined(USE_TIMESTAMP)
+			int tfd, valid = 0;
+			if ((rule->options & PERSIST) &&
+			    (tfd = timestamp_open(&valid, 5 * 60)) != -1) {
+				ok = valid == 1;
+				close(tfd);
+			}
+#endif
+			if (!ok)
+				errx(1, "Authentication required");
+		} else
+			shadowauth(mypw->pw_name, rule->options & PERSIST);
 	}
 #elif !defined(USE_PAM)
 	/* no authentication provider, only allow NOPASS rules */

@@ -812,3 +812,97 @@ float atan2f(float y, float x) { return (float)atan2(y, x); }
 float asinf(float x) { return (float)asin(x); }
 float acosf(float x) { return (float)acos(x); }
 float hypotf(float x, float y) { return (float)hypot(x, y); }
+
+// rint: to the nearest integer, a half to the even one (the default
+// rounding, which is the only one here), the sign kept: rint(-0.4) is -0.0.
+// nearbyint is the same (no inexact flag to leave alone). PostgreSQL's
+// float, numeric and date code calls rint (study-mariadb.md, gap L5).
+double rint(double x) {
+    double r, d;
+    if (!__c4ix_isfinite(x) || fabs(x) >= 4503599627370496.0) return x;     // 2^52: whole already
+    r = floor(x);
+    d = x - r;
+    if (d > 0.5 || (d == 0.5 && fmod(r, 2.0) != 0.0)) r = r + 1.0;
+    return r == 0.0 ? copysign(0.0, x) : r;
+}
+double nearbyint(double x) { return rint(x); }
+float rintf(float x) { return (float)rint(x); }
+float nearbyintf(float x) { return (float)rint(x); }
+int finite(double x) { return __c4ix_isfinite(x); }
+// the inverse hyperbolics, by log1p where their argument is near 0 or 1
+double asinh(double x) {
+    double a, r;
+    a = fabs(x);
+    if (!__c4ix_isfinite(x) || a < 1e-9) return x;
+    if (a > 1e9) r = log(a) + 0.693147180559945309417;
+    else r = log1p(a + a * a / (1.0 + sqrt(1.0 + a * a)));
+    return x < 0 ? -r : r;
+}
+double acosh(double x) {
+    if (__c4ix_isnan(x) || x < 1.0) return (x - x) / (x - x);
+    if (x > 1e9) return __c4ix_isinf(x) ? x : log(x) + 0.693147180559945309417;
+    return log1p((x - 1.0) + sqrt((x - 1.0) * (x + 1.0)));
+}
+double atanh(double x) {
+    double a, r;
+    a = fabs(x);
+    if (__c4ix_isnan(x) || a > 1.0) return (x - x) / (x - x);
+    if (a == 1.0) return x / 0.0;
+    if (a < 1e-9) return x;
+    r = 0.5 * log1p(2.0 * a / (1.0 - a));
+    return x < 0 ? -r : r;
+}
+// erf by its Taylor series below 1, erfc by its continued fraction
+// (Lentz's) from 1 up; each the other's complement where it is small.
+// PostgreSQL 16 on has erf() and erfc() in SQL.
+static double m_erfser(double x) {
+    double t, s, x2, u;
+    int n;
+    t = x; s = x; x2 = x * x;
+    n = 1;
+    while (n < 60) {
+        t = -t * x2 / n;
+        u = t / (2 * n + 1);
+        s = s + u;
+        if (fabs(u) < 1e-17 * fabs(s)) break;
+        ++n;
+    }
+    return s * 1.12837916709551257390;          // 2 / sqrt(pi)
+}
+// exp(-x * x) without x * x's rounding, which at x = 20 is 200 ulps of
+// the result: z, x's top 26 bits, squares exactly, and -x*x is -z*z less
+// (x - z)(x + z)
+static double m_expmx2(double x) {
+    double z;
+    z = m_from(m_bits(x) & 0xFFFFFFFFF8000000ull);
+    return exp(-z * z) * exp(-(x - z) * (x + z));
+}
+static double m_erfccf(double x) {              // x >= 1
+    double f, c, d, dd, a, b;
+    int n;
+    b = x * x + 0.5; f = b; c = b; d = 0.0;
+    n = 1;
+    while (n < 5000) {
+        a = -n * (n - 0.5); b = b + 2.0;
+        d = b + a * d; if (d == 0.0) d = 1e-300;
+        c = b + a / c; if (c == 0.0) c = 1e-300;
+        d = 1.0 / d; dd = c * d; f = f * dd;
+        if (fabs(dd - 1.0) < 1e-17) break;
+        ++n;
+    }
+    return x * m_expmx2(x) / f * 0.564189583547756286948;   // 1 / sqrt(pi)
+}
+double erf(double x) {
+    if (__c4ix_isnan(x)) return x;
+    if (fabs(x) < 1.0) return m_erfser(x);
+    if (x > 6.0) return 1.0;
+    if (x < -6.0) return -1.0;
+    return x > 0 ? 1.0 - m_erfccf(x) : m_erfccf(-x) - 1.0;
+}
+double erfc(double x) {
+    if (__c4ix_isnan(x)) return x;
+    if (fabs(x) < 1.0) return 1.0 - m_erfser(x);
+    if (x > 27.3) return 0.0;
+    if (x < -6.0) return 2.0;
+    return x > 0 ? m_erfccf(x) : 2.0 - m_erfccf(-x);
+}

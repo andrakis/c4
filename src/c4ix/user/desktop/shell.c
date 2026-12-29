@@ -21,6 +21,7 @@ enum { SND_MASTER = 0x4bc, SND_MUTE = 256, C4I_SND = 0x8000 };
 static int running;
 void desk_quit() { running = 0; }
 static int vol_open, vol_drag;
+int desk_aside;                    // the desktop stands aside: a program has the whole display
 static int icon_t, icon_k;
 static int cpu_shown, cpu_n;
 static int frame_waiting;          // a program's framebuffer frame (term.c): no 25 ms wait
@@ -127,9 +128,59 @@ static int cfg_num(char *s, int *v) {
     *v = neg ? 0 - n : n;
     return k;
 }
+// ---- whose settings (plan-nonroot.md NR3) ----
+// root's are the machine's, in /etc as before; anyone else's are their own,
+// in ~/.config/c4ix, where the desktop's first start copies the machine's
+// over once (desk_cfg_init), so a person upgraded from root's desktop keeps
+// its scheme and wallpaper
+char *desk_env(char *name) {
+    char **e;
+    int n;
+    n = ui_len(name);
+    if (!(e = uenviron())) return 0;
+    while (*e) { if (!memcmp(*e, name, n) && (*e)[n] == '=') return *e + n + 1; ++e; }
+    return 0;
+}
+static char cfg_dir[256];
+// NAME's file into OUT (256): /etc/NAME for root, else ~/.config/c4ix/NAME
+void desk_cfg(char *out, char *name) {
+    if (!cfg_dir[0]) ui_cpy(cfg_dir, "/etc");
+    ui_cpy(out, cfg_dir);
+    ui_cat(out, "/");
+    ui_cat(out, name);
+}
+static void desk_cfg_seed(char *name) {
+    char from[300], to[300], *buf;
+    int n, fd, st[8];
+    desk_cfg(to, name);
+    ui_cpy(from, "/etc/");
+    ui_cat(from, name);
+    if (ustat(to, st) == 0 || ustat(from, st) < 0 || st[1] > 4096) return;
+    if (!(buf = wk_alloc(4097))) return;
+    if ((n = uslurp(from, buf, 4096)) > 0 && (fd = uopen(to, O_WR + O_CREATE + O_TRUNCATE)) >= 0) {
+        write(fd, buf, n);
+        uclose(fd);
+    }
+    wk_free(buf);
+}
+static void desk_cfg_init() {
+    char *home;
+    if (!ugeteuid() || !(home = desk_env("HOME")) || !home[0] || ui_len(home) > 200) { ui_cpy(cfg_dir, "/etc"); return; }
+    ui_cpy(cfg_dir, home);
+    ui_cat(cfg_dir, "/.config");
+    umkdir(cfg_dir);
+    ui_cat(cfg_dir, "/c4ix");
+    umkdir(cfg_dir);
+    desk_cfg_seed("desktop.cfg");
+    desk_cfg_seed("notepad.cfg");
+    desk_cfg_seed("ide.cfg");
+}
+
 static void theme_load() {
     int fd, n, i, v, h, k;
-    if ((fd = uopen("/etc/desktop.cfg", O_RD)) < 0) return;
+    char path[300];
+    desk_cfg(path, "desktop.cfg");
+    if ((fd = uopen(path, O_RD)) < 0) return;
     memset(cfg, 0, 160);
     n = uread(fd, cfg, 143);
     uclose(fd);
@@ -164,8 +215,10 @@ static void theme_load() {
 }
 static void theme_save() {
     int fd;
+    char path[300];
     umkdir("/etc");
-    if ((fd = uopen("/etc/desktop.cfg", O_WR + O_CREATE + O_TRUNCATE)) < 0) return;
+    desk_cfg(path, "desktop.cfg");
+    if ((fd = uopen(path, O_WR + O_CREATE + O_TRUNCATE)) < 0) return;
     ui_cpy(cfg, "scheme ");
     ui_num(cfg + ui_len(cfg), cur_scheme);
     ui_cat(cfg, " bg ");
@@ -353,7 +406,10 @@ static int vmw_pull(char **s, int *n) {
 }
 static void vmw_clip_init() {
     if (vmw_find() < 0) return;
-    if (__c4_info() & VD_C4I_MMU) uioperm(UIOPERM_DEV);
+    // the drive's registers are root's (plan-users U3): a user's desktop
+    // touching them would be ended, so it goes without the host's clipboard
+    // (plan-nonroot NR3)
+    if ((__c4_info() & VD_C4I_MMU) && uioperm(UIOPERM_DEV) < 0) return;
     wk_clip_host.push = vmw_push;
     wk_clip_host.pull = vmw_pull;
 }
@@ -492,6 +548,7 @@ static struct go_item start_items[] = {
     { "Restart", GO_CMD, 0, "reboot" }, { "Shut Down", GO_CMD, 0, "shutdown" }, { "Exit Desktop", GO_OFF }
 };
 static int n_start;
+static char notepad_path[300];
 // The rows of every menu but Go, each menu's together (games_load)
 static struct go_item game_items[N_GAMES];
 static int n_games, n_menus;
@@ -1154,6 +1211,12 @@ static void front() {
 }
 
 static int popup() { return go_depth || vol_open; }
+// something of the shell's over that part of the screen (appwin.c's present at once)
+int desk_covered(int x, int y, int w, int h) {
+    if (desk_aside || saver_active() || go_depth || vol_open || at_on) return 1;
+    if (!wk_fullscreen_top() && y + h > wk.sh - TASK_H) return 1;
+    return 0;
+}
 
 // ---- input the shell takes before the windows, and where there are none ----
 
@@ -1312,6 +1375,225 @@ static int ring_size() {
 // The display lets the mouse go, and the kit draws its pointer again
 void desk_unlock() { gui_cursor(GUI_PTR_ARROW); wk_repoint(); }
 
+// ---- the graphical login (plan-nonroot.md NR4) -------------------------------
+// desktop --greeter, run by /bin/session -g as the greeter user (never root):
+// the display shows a login box and nothing else -- no Go menu, no icons, no
+// Terminal, none of the desktop's windows. It holds nothing worth taking: it
+// cannot read /etc/shadow, and only asks. A name and password go up its
+// standard output to session ("try NAME", then the password's line), which
+// checks them as root (cryptpw, /etc/shadow), logs the try, holds the
+// waits after wrong ones, and answers down its standard input: "ok" (the box
+// ends, and session runs NAME's desktop) or "no WHY", shown. Shut Down and
+// Restart are asked of session too. The password is wiped once sent.
+enum { G_W = 440, G_H = 250, G_NAME = 33, G_PW = 128, G_F_NAME = 0, G_F_PW = 1 };
+struct login { char name[G_NAME]; char pw[G_PW]; int cn, cp, focus, fails, wait_until; char msg[128]; };
+static int greeter_rc;
+static char g_host[64], g_hn[48];
+static char g_people[200];
+
+// field K of a ':' line, into OUT (N)
+static void g_field(char *l, int k, char *out, int n) {
+    int i;
+    while (k > 0 && *l) { if (*l == ':') --k; ++l; }
+    i = 0;
+    while (*l && *l != ':' && i < n - 1) out[i++] = *l++;
+    out[i] = 0;
+}
+// NAME and PW asked of session: 1 if they log in; else WHY (128) says why not
+static int g_ask(char *name, char *pw, char *why) {
+    char a[128], c;
+    int k;
+    write(1, "try ", 4);
+    write(1, name, ui_len(name));
+    write(1, "\n", 1);
+    write(1, pw, ui_len(pw));
+    write(1, "\n", 1);
+    k = 0;
+    while (uread(0, &c, 1) == 1 && c != 10) if (k < 127) a[k++] = c;
+    a[k] = 0;
+    if (ui_eq(a, "ok")) return 1;
+    ui_cpy(why, k > 3 && a[0] == 'n' && a[1] == 'o' && a[2] == ' ' ? a + 3 : "The login is not answering.");
+    return 0;
+}
+
+static void g_try(int w, struct login *l) {
+    char why[128];
+    if (wk_now() - l->wait_until < 0) { ui_cpy(l->msg, "Wait a moment, then try again."); return; }
+    if (!l->name[0]) { ui_cpy(l->msg, "Type your name."); l->focus = G_F_NAME; return; }
+    if (g_ask(l->name, l->pw, why)) {
+        memset(l->pw, 0, G_PW);
+        greeter_rc = 0;
+        running = 0;
+        return;
+    }
+    memset(l->pw, 0, G_PW);
+    l->cp = 0;
+    ui_cpy(l->msg, why);
+    if (!(why[0] == 'W' && why[1] == 'a' && why[2] == 'i' && why[3] == 't')) {
+        // 2 s, and 3 s more for each wrong one in a row after it (as session holds them)
+        l->wait_until = wk_now() + 2000 + 3000 * l->fails;
+        ++l->fails;
+    }
+    l->focus = l->name[0] ? G_F_PW : G_F_NAME;
+}
+
+// Shut Down and Restart: asked of session, root's
+static void g_power(char *cmd) {
+    write(1, "power ", 6);
+    write(1, cmd, ui_len(cmd));
+    write(1, "\n", 1);
+}
+
+static void login_draw(int w, int cw, int ch, int focused) {
+    struct login *l;
+    char stars[G_PW];
+    int k;
+    l = (struct login *)wk_state(w);
+    d_rect(0, 0, cw, ch, C_FACE);
+    d_text(20, 16, C_DARK, F_BOLD, g_host);
+    d_text(20, 52, C_DARK, F_SANS, "Name:");
+    ui_field(110, 48, 300, l->name, l->cn, l->focus == G_F_NAME);
+    d_text(20, 86, C_DARK, F_SANS, "Password:");
+    k = 0;
+    while (l->pw[k] && k < G_PW - 1) { stars[k] = '*'; ++k; }
+    stars[k] = 0;
+    ui_field(110, 82, 300, stars, l->cp, l->focus == G_F_PW);
+    if (g_people[0]) d_text(20, 118, C_DARK, F_SANS, g_people);
+    if (l->msg[0]) d_text(20, 142, 0xc02020, F_SANS, l->msg);
+    ui_button(20, ch - 44, 100, 28, "Log In", 0, 1);
+    ui_button(cw - 230, ch - 44, 100, 28, "Restart", 0, 0);
+    ui_button(cw - 120, ch - 44, 100, 28, "Shut Down", 0, 0);
+}
+static void login_mouse(int w, int ev, int x, int y, int button) {
+    struct login *l;
+    int cw, ch;
+    if (ev != E_DOWN) return;
+    l = (struct login *)wk_state(w);
+    wk_size(w, &cw, &ch);
+    if (ui_hit(x, y, 110, 48, 300, 22)) l->focus = G_F_NAME;
+    else if (ui_hit(x, y, 110, 82, 300, 22)) l->focus = G_F_PW;
+    else if (ui_hit(x, y, 20, ch - 44, 100, 28)) g_try(w, l);
+    else if (ui_hit(x, y, cw - 230, ch - 44, 100, 28)) g_power("reboot");
+    else if (ui_hit(x, y, cw - 120, ch - 44, 100, 28)) g_power("shutdown");
+    wk_invalidate(w, 0, 0, 0, 0);
+}
+static void login_key(int w, int down, int code, int ch, int mods) {
+    struct login *l;
+    if (!down) return;
+    l = (struct login *)wk_state(w);
+    if (code == KEY_TAB) l->focus = l->focus == G_F_NAME ? G_F_PW : G_F_NAME;
+    else if (code == KEY_ENTER) {
+        if (l->focus == G_F_NAME && l->name[0]) l->focus = G_F_PW;
+        else g_try(w, l);
+    } else if (l->focus == G_F_NAME) {
+        // a name as adduser takes it: a-z, 0-9, _ and - (and editing keys)
+        if (ch > 32 && !((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-')) return;
+        ui_field_key(l->name, G_NAME - 1, &l->cn, code, ch, mods);
+        l->msg[0] = 0;
+    } else {
+        ui_field_key(l->pw, G_PW - 1, &l->cp, code, ch, mods);
+        l->msg[0] = 0;
+    }
+    wk_invalidate(w, 0, 0, 0, 0);
+}
+static int login_close(int w) { return 0; }   // the box stays: nothing behind it is anyone's
+static void login_timer(int w, int id) { wk_invalidate(w, 0, 0, 0, 0); }
+static void login_open(int w, char *arg) { wk_timer(w, 1, 1000); }
+static struct wk_class login_class = {
+    .kind = 0, .open = login_open, .draw = login_draw, .mouse = login_mouse, .key = login_key,
+    .close = login_close, .timer = login_timer
+};
+
+// the greeter's own shell: the desktop's colour under the box, and nothing
+// it would answer to (no menu, no keys of its own, no icons)
+static void g_desktop(int x, int y, int w, int h) { d_rect(x, y, w, h, C_DESK); }
+static void g_front() { }
+static int g_popup() { return 0; }
+static int g_mouse_front(int ev, int x, int y, int button) { return 0; }
+static void g_mouse_desk(int ev, int x, int y, int button) { }
+static int g_key(int down, int code, int ch, int mods) { return 0; }
+static int g_pointer(int x, int y) { return 0 - 1; }
+static void g_answer(int dialog, int result) { }
+static void g_resized() { wk_set_area(0, 0, wk.sw, wk.sh); wk_redraw_all(); }
+static int g_keyup(int code, int ch, int mods) { return 0; }
+static struct wk_shell greeter_shell = {
+    .desktop = g_desktop, .front = g_front, .popup = g_popup, .mouse_front = g_mouse_front,
+    .mouse_desk = g_mouse_desk, .key = g_key, .pointer = g_pointer, .answer = g_answer, .resized = g_resized,
+    .keyup = g_keyup
+};
+
+// the people who may log in, as a hint under the fields: uid 1000 up with a shell
+static void g_people_load() {
+    char *buf, *p, f[64], sh[128];
+    int n, k;
+    g_people[0] = 0;
+    if (!(buf = wk_alloc(16385))) return;
+    if ((n = uslurp("/etc/passwd", buf, 16384)) > 0) {
+        buf[n] = 0;
+        p = buf;
+        while (*p) {
+            g_field(p, 2, f, 64);
+            k = uatoi(f);
+            g_field(p, 6, sh, 128);
+            if (k >= 1000 && k < 65534 && sh[0] && !ui_eq(sh, "/bin/false")) {
+                g_field(p, 0, f, 64);
+                if (ui_len(g_people) + ui_len(f) + 3 < 190) {
+                    ui_cat(g_people, g_people[0] ? ", " : "People here: ");
+                    ui_cat(g_people, f);
+                }
+            }
+            while (*p && *p != 10) ++p;
+            if (*p) ++p;
+        }
+    }
+    wk_free(buf);
+}
+
+static int greeter_main() {
+    int *region, ev[4], k, w;
+    greeter_rc = 1;
+    if (!ugeteuid()) { printf("desktop --greeter: not as root: session -g runs it as the greeter\n"); return 1; }
+    if (!gui_present()) { printf("desktop: not fitted\n"); return 1; }
+    if (!udisplay_take(0)) { printf("desktop --greeter: a program has the display\n"); return 1; }
+    theme_init();
+    sizes_init();
+    ring = ring_size();
+    if (!(region = ualloc(ring))) { printf("desktop --greeter: no memory for the display's ring\n"); udisplay_give(); return 1; }
+    theme_apply();
+    ui_cpy(cfg_dir, "/etc");           // the machine's look (/etc/desktop.cfg), not the greeter's own
+    theme_load();
+    if (!gui_attach(region, ring, size_w[cur_size], size_h[cur_size])) { printf("desktop --greeter: the display refused the ring\n"); udisplay_give(); return 1; }
+    gui_events(EVENTS);
+    mode_apply();
+    wk_init(&greeter_shell);
+    wk_set_area(0, 0, wk.sw, wk.sh);
+    k = uslurp("/etc/hostname", g_hn, 40);
+    if (k < 0) k = 0;
+    g_hn[k] = 0;
+    k = 0; while (g_hn[k]) { if (g_hn[k] == 10 || g_hn[k] == 13) g_hn[k] = 0; else ++k; }
+    ui_cpy(g_host, "Log in to ");
+    ui_cat(g_host, g_hn[0] ? g_hn : "C4IX");
+    g_people_load();
+    login_class.size = sizeof(struct login);
+    if ((w = wk_open(&login_class, "C4IX", G_W, G_H, WK_FIXED + WK_CENTER, 0)) < 0) { gui_detach(); udisplay_give(); return 1; }
+    running = 1;
+    wk_redraw_all();
+    while (running) {
+        while (gui_poll(ev)) wk_event(ev);
+        wk_tick();
+        if (wk_dirty()) { wk_redraw(0); wk_drawn(); }
+        if (!running) break;
+        k = wk_next_timer();
+        if (k < 0 || k > 1000) k = 1000;
+        if (k < 1) k = 1;
+        uevwait(k, gui_events_ring(), !wk_dirty());
+    }
+    wk_close_all();
+    gui_detach();
+    udisplay_give();
+    return greeter_rc;
+}
+
 int main(int argc, char **argv) {
     int *region, k, busy, secs, clock_min, last_tick, last_draw, input, start_ms, second_draw;
     int last_input, last_frame, aside, ev[4];
@@ -1324,6 +1606,8 @@ int main(int argc, char **argv) {
     // into it and the desktop ended when it closes (test-c4pc-install), -r
     // and -c the repository and its CA, as setup's (test-c4si-net)
     inst = 0; inst_up = 0; inst_dry = 0; inst_keys = 0; inst_repo = 0; inst_ca = 0;
+    // desktop --greeter: the graphical login and nothing else (NR4, above)
+    if (argc == 2 && ui_eq(argv[1], "--greeter")) return greeter_main();
     k = 1;
     while (k < argc) {
         if (ui_eq(argv[k], "--install")) inst = 1;
@@ -1332,7 +1616,7 @@ int main(int argc, char **argv) {
         else if (ui_eq(argv[k], "-k") && k + 1 < argc) { ++k; inst_keys = argv[k]; }
         else if (ui_eq(argv[k], "-r") && k + 1 < argc) { ++k; inst_repo = argv[k]; }
         else if (ui_eq(argv[k], "-c") && k + 1 < argc) { ++k; inst_ca = argv[k]; }
-        else { printf("usage: desktop [--install [-u] [-n] [-k KEYS] [-r REPO-URL] [-c CA-FILE]]\n"); return 1; }
+        else { printf("usage: desktop [--install [-u] [-n] [-k KEYS] [-r REPO-URL] [-c CA-FILE]] | desktop --greeter\n"); return 1; }
         ++k;
     }
 
@@ -1358,6 +1642,7 @@ int main(int argc, char **argv) {
     if (!(region = ualloc(ring))) { printf("desktop: no memory for the display's ring\n"); udisplay_give(); return 1; }
     vmw_clip_init();                   // the host's clipboard, under VMware
     theme_apply();                     // the default scheme, unless the file names one
+    desk_cfg_init();                   // whose settings: root's /etc, a user's ~/.config/c4ix
     theme_load();
     // at the size Settings chose: 800x600 unless the file names another
     if (!gui_attach(region, ring, size_w[cur_size], size_h[cur_size])) { printf("desktop: the display refused the ring\n"); udisplay_give(); return 1; }
@@ -1387,11 +1672,19 @@ int main(int argc, char **argv) {
     notepad_filebox = 1;
     notepad_filter = "All Files (*)|*|Text Documents (*.txt)|*.txt|C Source (*.c;*.h)|*.c;*.h";
     // its Format menu's choices, kept beside the desktop's and the IDE's
-    notepad_cfg = "/etc/notepad.cfg";
+    desk_cfg(notepad_path, "notepad.cfg");
+    notepad_cfg = notepad_path;
     umkdir("/etc");
     wk_init(&shell);
     wall_pick();                       // the picture for this desktop and screen (wall.c)
     icon_k = 0 - 1;
+    // a session's desktop (/bin/session, NR3): Exit Desktop is Log Out
+    if (desk_env("C4IX_SESSION")) {
+        int gi;
+        gi = 0;
+        while (gi < (int)(sizeof start_items / sizeof start_items[0])) { if (start_items[gi].kind == GO_OFF) start_items[gi].label = "Log Out"; ++gi; }
+        printf("desktop: running on the display, %s's. Go > Log Out ends the session.\n", desk_env("USER") ? desk_env("USER") : "a user");
+    } else
     printf("desktop: running on the display. Go > Exit Desktop to come back here.\n");
 
     if (inst) { installer_repo(inst_repo, inst_ca); installer_start(inst_up, inst_dry, inst_keys); }
@@ -1414,9 +1707,11 @@ int main(int argc, char **argv) {
         // here): it has the display again, and the desktop stands aside as below
         if (!aside && resume_id) { k = resume_id; resume_id = 0; at_on = 0; if (udisplay(DISP_RESUME, k)) aside = 1; }
         if (!aside && udisplay(DISP_STATE, 0) == 1 && udisplay(DISP_YIELD, 0)) aside = 1;
+        desk_aside = aside;
         if (aside) {
             if (udisplay(DISP_STATE, 0) == 2) {
                 wk_tick();
+                app_tick();                // (their presents read at once: nothing is shown)
                 uevwait(100, 0, 1);
                 continue;
             }

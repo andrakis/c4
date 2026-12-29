@@ -146,6 +146,55 @@ char *setlocale(int category, char *locale) {
     return "C";
 }
 
+// locale_t (POSIX 2008): one object, the C locale, which every name this
+// locale has gives; the *_l functions are the plain ones
+struct __c4ix_locale { int c; };
+static struct __c4ix_locale loc_c;
+static int loc_isc(char *n) {
+    return !n || !*n || !strcmp(n, "C") || !strcmp(n, "POSIX") || !strcmp(n, "C.UTF-8") || !strcmp(n, "C.utf8");
+}
+locale_t newlocale(int mask, char *name, locale_t base) {
+    if (mask & ~LC_ALL_MASK) { errno = EINVAL; return 0; }
+    if (!loc_isc(name)) { errno = ENOENT; return 0; }
+    return &loc_c;
+}
+locale_t duplocale(locale_t l) { return &loc_c; }
+void freelocale(locale_t l) { }
+locale_t uselocale(locale_t l) { return LC_GLOBAL_LOCALE; }
+int isalpha_l(int c, locale_t l) { return isalpha(c); }
+int isdigit_l(int c, locale_t l) { return isdigit(c); }
+int isalnum_l(int c, locale_t l) { return isalnum(c); }
+int isspace_l(int c, locale_t l) { return isspace(c); }
+int isupper_l(int c, locale_t l) { return isupper(c); }
+int islower_l(int c, locale_t l) { return islower(c); }
+int isxdigit_l(int c, locale_t l) { return isxdigit(c); }
+int isprint_l(int c, locale_t l) { return isprint(c); }
+int ispunct_l(int c, locale_t l) { return ispunct(c); }
+int iscntrl_l(int c, locale_t l) { return iscntrl(c); }
+int isgraph_l(int c, locale_t l) { return isgraph(c); }
+int isblank_l(int c, locale_t l) { return isblank(c); }
+int toupper_l(int c, locale_t l) { return toupper(c); }
+int tolower_l(int c, locale_t l) { return tolower(c); }
+int iswalnum_l(wint_t c, locale_t l) { return iswalnum(c); }
+int iswalpha_l(wint_t c, locale_t l) { return iswalpha(c); }
+int iswblank_l(wint_t c, locale_t l) { return iswblank(c); }
+int iswcntrl_l(wint_t c, locale_t l) { return iswcntrl(c); }
+int iswdigit_l(wint_t c, locale_t l) { return iswdigit(c); }
+int iswgraph_l(wint_t c, locale_t l) { return iswgraph(c); }
+int iswlower_l(wint_t c, locale_t l) { return iswlower(c); }
+int iswprint_l(wint_t c, locale_t l) { return iswprint(c); }
+int iswpunct_l(wint_t c, locale_t l) { return iswpunct(c); }
+int iswspace_l(wint_t c, locale_t l) { return iswspace(c); }
+int iswupper_l(wint_t c, locale_t l) { return iswupper(c); }
+int iswxdigit_l(wint_t c, locale_t l) { return iswxdigit(c); }
+wint_t towlower_l(wint_t c, locale_t l) { return towlower(c); }
+wint_t towupper_l(wint_t c, locale_t l) { return towupper(c); }
+int strcoll_l(char *a, char *b, locale_t l) { return strcoll(a, b); }
+int strxfrm_l(char *d, char *s, int n, locale_t l) { return strxfrm(d, s, n); }
+int wcscoll_l(wchar_t *a, wchar_t *b, locale_t l) { return wcscmp(a, b); }
+int mbstowcs_l(wchar_t *ws, char *s, int n, locale_t l) { return mbstowcs(ws, s, n); }
+int wcstombs_l(char *s, wchar_t *ws, int n, locale_t l) { return wcstombs(s, ws, n); }
+
 // C's numbers and money: "." and nothing else; the counts CHAR_MAX, none
 static struct lconv lc_c;
 struct lconv *localeconv() {

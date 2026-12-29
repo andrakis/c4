@@ -23,6 +23,7 @@
  */
 #include "../c4pc.h"
 #include "../clib.h"
+#include "../font.h"                     /* the boot module of faces, c4fonts.tar */
 #include "../snd.h"
 #include "hvor1k.h"
 #include "../version.h"                 /* c4pc's version: its first line */
@@ -1314,6 +1315,7 @@ void pc_main(u32 magic, struct mb_info *mb) {
     else if (!strcmp(args[a], "--no-pit")) no_pit = 1;     /* as a machine with none: the local APIC's timer (W10.3) */
     else if (!strcmp(args[a], "--clock") && a + 1 < nargs) { a++; clock_want = !strcmp(args[a], "tsc") ? 1 : !strcmp(args[a], "pit") ? 0 : !strcmp(args[a], "vmware") ? 2 : -1; }
     else if (!strcmp(args[a], "--mmu")) mmu_on = 1;
+    else if (!strcmp(args[a], "--all-memory")) mmu_all_memory = 1;   /* memory past 768 MB kept, with no user window (mmu.c fit_window) */
     /* several processors (smp.c, par.c): the PC's own, one each, or taking
      * turns on this one where it has no more; all, as many as it has */
     else if (!strcmp(args[a], "--cpus") && a + 1 < nargs) {
@@ -1337,7 +1339,8 @@ void pc_main(u32 magic, struct mb_info *mb) {
     con_puts("\n"); }
   wall_init();                         /* the date, from the RTC (plat_wall) */
 
-  /* the modules: the program, the drives, the input */
+  /* the modules: the program, the drives, the input, the faces (c4fonts.tar:
+   * font.c; with none the display draws in the one compiled in) */
   drive *drives[16]; int nd = 0;
   u8 *img = 0; u32 img_len = 0;
   const char *img_name = "c4pc.c4r", *img_path = img_name;   /* ... and as the loader named it: the debugger's client reads it */
@@ -1361,6 +1364,10 @@ void pc_main(u32 magic, struct mb_info *mb) {
       con_dec(n >> 10); con_puts(" KB\n");
       drives[nd++] = d;
     } else if (!strcmp(kind, "stdin")) { in = p; in_len = n; have_in = 1; }
+    else if (!strcmp(kind, "fonts")) {
+      int k = font_add_tar(p, n);
+      con_puts("c4pc: fonts: "); con_dec(k); con_puts(" faces, "); con_dec(n >> 10); con_puts(" KB\n");
+    }
     else if (!strcmp(kind, "or1k-kernel")) { ocfg.kernel = p; ocfg.kernel_len = n; }
     else if (!strcmp(kind, "or1k-idx")) { ocfg.idx = p; ocfg.idx_len = n; }
     else if (!strcmp(kind, "or1k-blob")) { ocfg.blob = p; ocfg.blob_len = n; }

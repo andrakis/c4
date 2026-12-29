@@ -439,8 +439,8 @@ void sched_pipewake(struct vnode *vn) {
 // the soonest only; when it is due, a walk of the table sends each that
 // is due and finds the next. A task blocked or asleep is woken for its
 // handler (ck_kill), and the call it was in runs again after. With no
-// handler, SIGALRM does nothing (ck_default_kills), where POSIX would end
-// the task.
+// handler, SIGALRM ends the task, as POSIX has it (ck_default_kills,
+// c4pc-sigdfl).
 static int sched_alarm_at;     // the soonest armed alarm's time, 0 none
 
 static void sched_alarms(int now) {
@@ -2775,6 +2775,7 @@ static int sched_idle(int argc, int argv) {
         // then blk_lk, and nothing holding blk_lk takes the kernel's lock,
         // so it adds no order another CPU could invert, at any count.
         if (vfs_wb_due && __time() - vfs_wb_due >= 0) vfs_wb_tick();
+        if (ext2_commit_due && __time() - ext2_commit_due >= 0) vfs_e2_tick();
         // Under SMP the idle task looks at the kernel under its lock, as
         // the other CPUs' idle tasks do, and says it idles (smp_kick)
         // -- and does not nap when there is work after all: the IPI that
@@ -2816,6 +2817,11 @@ static int sched_idle(int argc, int argv) {
         }
         if (vfs_wb_due) {
             budget = (vfs_wb_due - __time()) * 1000;
+            if (budget < 0) budget = 0;
+            if (budget < nap) nap = budget;
+        }
+        if (ext2_commit_due) {
+            budget = (ext2_commit_due - __time()) * 1000;
             if (budget < 0) budget = 0;
             if (budget < nap) nap = budget;
         }

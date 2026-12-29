@@ -88,6 +88,8 @@ const consoleText = () => Buffer.from(out).toString('latin1');
 // rectangle drawn again) laid over the last, as test-desktop keeps them;
 // the programs' 8-bit frames (GUI_BLIT8) counted
 let frame = [], cur = [], partial = false, gen = 0, clip = null, rgbFrames = 0;
+// each picture the desktop blits, by where it goes: a window's place
+const rgbAt = [];
 const within = (r, x, y) => x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h;
 const cutr = (a, b) => {
   const x = Math.max(a.x, b.x), y = Math.max(a.y, b.y);
@@ -114,7 +116,7 @@ const pump = () => {
     }
     if (t === CMD.PRESENT) { frame = cur.slice(); gen++; partial = true; }
     if (t === CMD.SIZE) sized = { w: words[i + 2], h: words[i + 3] };
-    if (t === CMD.RGB) rgbFrames++;
+    if (t === CMD.RGB) { rgbFrames++; rgbAt.push(words.slice(i + 2, i + 6).join(',')); }
   }
   if (sized && (sized.w !== gui.w || sized.h !== gui.h)) gui.event({ kind: 'resize', ...sized });
 };
@@ -157,8 +159,14 @@ check(until(() => has(/c4ix@c4ix:\/\$/), 1500), 'its Terminal has a prompt', fra
 // all of them at once, on one line: each its own window
 const f0 = rgbFrames;
 type(Array(N).fill('net &').join(' ') + '\n');
-check(until(() => nets() === N && rgbFrames > f0 + N, 4000) && !bad(), `${N} background programs started at once, each in a window of its own`,
-  `${nets()} windows, ${rgbFrames - f0} frames\n` + badLines());
+// N windows, and a picture blitted in each one's place. Not a count of
+// blits: a window drawn again as another opens over it is one more, and
+// how many there are is the timing's -- N + 1 asked for, gate g23
+// (ce96376d) had 3, one each; at bdbe72e5 4 to 6 over 36 DBASEs, some
+// of them before the third window had drawn at all
+const drawn = () => new Set(rgbAt.slice(f0)).size;
+check(until(() => nets() === N && drawn() >= N, 4000) && !bad(), `${N} background programs started at once, each in a window of its own`,
+  `${nets()} windows, ${drawn()} of them drawn (${rgbFrames - f0} blits)\n` + badLines());
 // each, the top one first: a key draws in it, and Esc ends it
 for (let k = N; k >= 1 && !bad(); k--) {
   until(() => false, 200);

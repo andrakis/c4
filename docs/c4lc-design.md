@@ -783,8 +783,10 @@ is in [c4fc-design.md](c4fc-design.md), "Integer types").
 
 ### 13.2 Weak symbols (2026-12-29, plan-c4cxx X6)
 
-`__attribute__((weak))`, between a declarator's stars and its name or after
-a prototype's parameters, as `constructor` goes, sets the symbol's
+`__attribute__((weak))`, between a declarator's stars and its name, after
+a prototype's parameters, or ahead of the type at file scope (before or
+after `static`/`extern`: opendoas's `__attribute__((weak)) void
+__explicit_bzero_hook(...)`), as `constructor` goes, sets the symbol's
 `ATTR_WEAK` (0x100). The gcc port's assembler (c4as) is to set the same bit
 for `.weak` and for every global symbol of a `.comdat` group, and c4cxx for
 its link-once code (inline functions, template instances, key-less

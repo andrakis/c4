@@ -3056,7 +3056,7 @@
 				(p:globalvar/2 p:fnty (head fp) attr 0 (p:second fp)))
 		(begin
 			(define a2
-				(if (= (p:kind) 'Attribute) (+ attr (p:attribute)) attr))
+				(if (= (p:kind) 'Attribute) (bit:or attr (p:attribute)) attr))
 			(if (= (p:kind) 'Id) nil (p:die "bad global declaration"))
 			(define n (p:value))
 			(set! p:nameloc (p:line))
@@ -3480,11 +3480,17 @@
 	(if (= (p:kind) 'PragmaPack) (begin (p:pragmapack) (next p:top acc))
 	(if (p:sassert?) (begin (p:sassert) (next p:top acc))
 	(begin
-		(define attr 0)
+		;; an __attribute__ ahead of the type, before or after static or
+		;; extern, as opendoas's `__attribute__((weak)) void
+		;; __explicit_bzero_hook(...)`: the same bits as between the stars
+		;; and the name (p:attribute). p:untag leaves only the groups with
+		;; constructor, destructor or weak; the rest are gone already.
+		(define attr (p:tailattrs 0))
 		(if (= (p:kind) 'Static)
-			(begin (p:advance) (set! attr (+ attr 8))) nil)
+			(begin (p:advance) (set! attr (bit:or attr 8))) nil)
 		(if (= (p:kind) 'Extern)
-			(begin (p:advance) (set! attr (+ attr 16))) nil)
+			(begin (p:advance) (set! attr (bit:or attr 16))) nil)
+		(set! attr (p:tailattrs attr))
 		(if (= (p:kind) 'Enum)
 			(begin
 				(define ed (p:enumdecl))

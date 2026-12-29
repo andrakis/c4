@@ -944,6 +944,23 @@ __attribute__((noinline)) static int sys_user(mmu *u, word op, word ip, word sp,
   u->jb = outer;
   return s;
 }
+/* ... and the c4str accelerators (accel_fast), the same way out: 0 done
+ * (or faulted: FAULTED() looks), -1 for sys_user */
+__attribute__((noinline)) static int fast_user(mmu *u, word op, word ip, word sp, word bp, word a) {
+  machine *m = u->m;
+  void *outer = u->jb; c4_jmp_buf jb;
+  if (c4_setjmp(jb)) {
+    u->jb = outer;
+    m->pc = ip; m->sp = sp; m->bp = bp; m->a = a;
+    u->fpc = ip;
+    raise_(u);
+    return 0;
+  }
+  u->jb = &jb;
+  int s = accel_fast(m, op);
+  u->jb = outer;
+  return s;
+}
 __attribute__((noinline)) static void opcd_user(mmu *u, word op, word ip, word sp, word bp, word a) {
   machine *m = u->m;
   void *outer = u->jb; c4_jmp_buf jb; int lk = eng_lock_mark();

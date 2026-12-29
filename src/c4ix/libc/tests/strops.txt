@@ -1,0 +1,2 @@
+strops: 32000 checks, 0 wrong, checksum 4218933521
+strops: done

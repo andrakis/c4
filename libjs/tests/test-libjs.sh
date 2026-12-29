@@ -501,6 +501,16 @@ if echo "$out" | sed -n '/^htons 0x1234/,/nettest: done/p' | cmp -s - src/c4ix/l
 else bad "nettest: BSD sockets over loopback, and the names"
      echo "$out" | sed -n '/^htons 0x1234/,/nettest: done/p' | diff - src/c4ix/libc/tests/nettest.txt | head -10; fi
 
+# libc's string functions against their loops (strops.txt): by the c4str
+# accelerators (src/c4str/accel.mjs), and with none (--no-accel)
+for f in "" --no-accel; do
+  out=$(printf 'strops\nexit\n' | timeout 600 $LIBJS -m 64 -c 4000000000 $f -d $IMAGES/disk $IMAGES/c4ix32.c4r 2>/dev/null)
+  if echo "$out" | tr -d '\r' | sed -n '/^strops: [0-9]* checks/,/strops: done/p' | cmp -s - src/c4ix/libc/tests/strops.txt; then
+      ok "strops${f:+ $f}: libc's string functions as their loops"
+  else bad "strops${f:+ $f}: libc's string functions as their loops"
+       echo "$out" | grep -a 'strops\|WRONG' | head -10; fi
+done
+
 # The date and random numbers TLS needs (docs/c4ix-tls.md, TLS0): libjs's
 # world window (world.js), the kernel's generator, /dev/urandom, and libc's
 # getrandom, clock_gettime and time; randtest.txt, line by line; and date

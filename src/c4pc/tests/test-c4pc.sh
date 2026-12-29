@@ -96,6 +96,17 @@ if [ -z "${NO_MMU:-}" ]; then
   echo "$cases" | grep -v '^test-c4pc-mmu: '
   [ $r = 0 ] || fail=1
 fi
+# libc's string functions against their loops (strops.txt): by the c4str
+# accelerators (docs/accel.md 7), and without them
+if [ -f $IMAGES/disk/c4ix-strops.c4r ]; then
+  echo "  ---   libc's string functions"
+  printf 'strops\nexit\n' > $W/strops-in.txt
+  for f in --mmu "--mmu --no-osaccel"; do
+    timeout 600 ./c4pc-host -s $f -m 64 -c $CYC -d $IMAGES/disk $W/c4ix32.c4r < $W/strops-in.txt > $W/host-strops.out 2>&1
+    if tr -d '\r' < $W/host-strops.out | sed -n '/^strops: [0-9]* checks/,/strops: done/p' | cmp -s - src/c4ix/libc/tests/strops.txt; then ok "c4pc-host $f: strops"
+    else bad "c4pc-host $f: strops"; tr -d '\r' < $W/host-strops.out | grep -a 'strops\|WRONG' | head -12; fi
+  done
+fi
 # The date and random numbers TLS needs (docs/c4ix-tls.md, TLS0): randtest
 # (randtest.txt, line by line) and date, on c4pc-host (the host's clock and
 # getrandom) and on the bare PC in QEMU (its RTC; RDRAND where the processor

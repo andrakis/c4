@@ -54,8 +54,12 @@ static FILE *file_new(int fd, int flags) {
     return f;
 }
 
-// stdin, stdout and stderr exist before main does
-void __attribute__((constructor)) __stdio_init() {
+// stdin, stdout and stderr exist before main does, and before a program's
+// own constructors: libc's run at priority 100, which gcc keeps for the
+// implementation, and a program's at 101 and up (docs/c4lc-design.md 13.3).
+// A shared libc.c4s's run first anyway (C4IX's loader); this is for static
+// links (the bare machine, C4DOS)
+void __attribute__((constructor (100))) __stdio_init() {
     stdin = file_new(0, __F_READ);
     stdout = file_new(1, __F_WRITE | __F_LINE);
     stderr = file_new(2, __F_WRITE | __F_UNBUF);

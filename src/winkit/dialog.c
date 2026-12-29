@@ -30,6 +30,7 @@ void wk_dialog_answer(struct win *d, int yes) {
     g = (struct dlg *)d->st;
     owner = d->owner; dialog = d->action;
     if (yes && g->buf && g->max > 0 && (owner <= 0 || win_get(owner))) ui_ncpy(g->buf, g->out, g->max);
+    memset(g->out, 0, WK_PATH);        // a password box's text gone with it
     wk_close(d->id);
     wk_answer_owner(owner, dialog, yes);
 }
@@ -172,6 +173,32 @@ static void input_key(int w, int down, int code, int ch, int mods) {
 }
 
 struct wk_class wk_input_class = { .kind = ICON_INPUT, .draw = input_draw, .mouse = input_mouse, .key = input_key };
+
+// ... and a password box: the same, its text drawn as stars
+static void pass_draw(int w, int cw, int ch, int focused) {
+    struct dlg *g;
+    char stars[130];
+    int k;
+    g = (struct dlg *)wk_state(w);
+    k = 0;
+    while (g->out[k] && k < 128) { stars[k] = '*'; ++k; }
+    stars[k] = 0;
+    d_rect(0, 0, cw, ch, C_FACE);
+    d_text(12, 12, C_DARK, F_SANS, g->text);
+    ui_field(12, 30, cw - 24, stars, g->caret, 1);
+    buttons_draw(cw, ch, "OK", "Cancel");
+}
+struct wk_class wk_pass_class = { .kind = ICON_INPUT, .draw = pass_draw, .mouse = input_mouse, .key = input_key };
+void wk_passbox(int owner, int dialog, char *title, char *prompt, char *buf, int max) {
+    struct win *d;
+    struct dlg *g;
+    if (!(d = dialog_open(&wk_pass_class, sizeof(struct dlg), owner, dialog, title, 380, 130))) return;
+    g = (struct dlg *)d->st;
+    g->buf = buf; g->max = max > 129 ? 129 : max;
+    ui_ncpy(g->text, prompt, DLG_TEXT);
+    g->out[0] = 0;
+    g->caret = 0;
+}
 
 void wk_inputbox(int owner, int dialog, char *title, char *prompt, char *buf, int max) {
     struct win *d;

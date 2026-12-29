@@ -780,6 +780,75 @@ stops a link.
 in c4lc and in c4fc, and the two still emit the same bytes (c4fc's side
 is in [c4fc-design.md](c4fc-design.md), "Integer types").
 
+
+### 13.2 Weak symbols (2026-12-29, plan-c4cxx X6)
+
+`__attribute__((weak))`, between a declarator's stars and its name or after
+a prototype's parameters, as `constructor` goes, sets the symbol's
+`ATTR_WEAK` (0x100). The gcc port's assembler (c4as) is to set the same bit
+for `.weak` and for every global symbol of a `.comdat` group, and c4cxx for
+its link-once code (inline functions, template instances, key-less
+vtables), which is the same rule.
+
+- **A weak definition gives way (c4rlink, `weak_plan`).** Of a name's
+  definitions, the first that is not weak is kept, or else the first weak
+  one. Every reference of the units whose copy gave way moves to it: calls
+  and other code addresses (`code_ref`, an exact entry), code addresses in
+  data (vtables), and a global's data references (as a tentative
+  definition's, `ref_at`). Their own copies stay, unreached, and gc drops
+  the functions. No warning; two that are not weak are as 13.1 has them.
+- **A weak extern nothing defines is 0** in a program, in code and in data,
+  and its patch goes, so that no loader moves it. A `-r` library leaves it
+  for the link that uses the library. It links no `--start-lib` member (as
+  ld does no archive's: libgcc's thread checks of pthread's functions),
+  though a member linked for another reason resolves it.
+- **c4lc does not make a weak function's body part of another:** `-O`
+  neither inlines it (T3, T4: `t:noinline?`) nor tail-calls it (c4opt's
+  `JSR f; LEV` -> `JMP f+2` takes the callee's ENT from this unit's copy,
+  and c4rlink moves only calls to the entry).
+- **A definition in the static link beats a shared library's**, weak or
+  not: a name some input defines is resolved there, and only what no input
+  defines is left to the `-l` library (and so to the loader), as ELF has
+  it. A weak extern a `-l` library defines stays a reference for the
+  loader; only one nothing defines is 0.
+- c4fc drops the attribute with the others it has no use for (not yet
+  refused). `test-c4lc-weak`: three units, three link orders, 32 and 64
+  bits, plain and `-O`.
+
+### 13.3 Constructor and destructor priorities (2026-12-29, plan-c4cxx X6)
+
+`__attribute__((constructor (N)))` and `destructor (N)` (and on a
+prototype, after its parameters) give the function's entry in the
+constructor or destructor list priority N; one without is 65535. A program
+runs constructors lowest priority first and destructors highest first, as
+gcc's `.init_array.N` and `.fini_array.N` do; those of one priority in link
+order, as before. The lists in a `.c4r` stay one word an entry, so no loader
+changed: the priorities are in the object, and c4rlink orders the lists.
+
+- **The object's `prio` chunk** (in the extension trailer after S, docs/
+  c4-explorer.md 2.1; its last letter lower case, so a tool that changes
+  the code keeps it): the tag `prio` (the bytes p r i o, low first), a
+  length word, then one word for each constructor list entry, in the
+  list's order, then one for each destructor list entry: each its priority.
+  The length is (constructors + destructors) x the word's bytes. An object
+  whose entries are all 65535 has no chunk, so it is the bytes it was. c4lc
+  writes it (c4lc-gen's `g:priochunk`) before SVAR and SMAP; the gcc port's
+  c4as writes it from `.c4ctor SYM,PRIO` and `.c4dtor SYM,PRIO`.
+- **c4rlink** reads it (load-c4r.c keeps it for c4rlink only, with
+  `LOADC4R_SVAR`), gives each merged entry its priority, and sorts the
+  lists (`order_cnde`, a stable insertion sort: nothing moves when all are
+  65535). A `-r` library writes the chunk for its merged lists when any
+  entry has a priority, for the link that uses it.
+- In a static link libc's own constructors are entries like the program's,
+  at 65535, after the program's in link order: a constructor of the
+  program's with a priority runs before them, and one that prints there
+  finds stdio not set up. gcc keeps 0-100 for the implementation; giving
+  libc's constructors and destructors such a priority is left for the gcc
+  port's libstdc++ step.
+- `test-c4lc-prio`: three units against gcc's build of the same files
+  (constructors note their order, `main` prints it, destructors print),
+  three link orders, 32 and 64 bits, plain and `-O`, and through a `-r`
+  library.
 ### 14.1 The types
 
 | type | code (+2 per `*`) | `sizeof` | value range |

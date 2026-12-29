@@ -312,7 +312,10 @@
 ;; Guards: the callee label must be immediately followed by ENT (else it
 ;; is not a function entry we understand), and variadic callees
 ;; (ATTR_VARIADIC, 0x20, from the symbol table) are excluded -- their
-;; argument-slot reads would land in the caller's frame.
+;; argument-slot reads would land in the caller's frame -- and weak ones
+;; (ATTR_WEAK, 0x100): another unit's may be the one linked (c4rlink.c),
+;; whose ENT this one's k does not say, and which c4rlink moves only
+;; calls to the entry to, not jumps past its ENT.
 ;;
 ;; "f+2" needs a label after the callee's ENT; fresh label ids are
 ;; allocated past the current maximum.
@@ -327,7 +330,7 @@
 	(opt:tail-mark Code EM SM BAN (+ MaxL 1))
 	(next opt:tail/2 Code (list) EM SM 0 0))))
 
-;; mark variadic function symbols' entry labels as untouchable
+;; mark variadic and weak function symbols' entry labels as untouchable
 (define opt:tail-ban (lambda (Syms BAN MaxL)
 	(if (empty? Syms) nil (begin
 		(define S (head Syms))
@@ -337,7 +340,7 @@
 	(if (= 129 (third S))
 		(if (= 'list (typeof (index S 5)))
 			(if (<= (second (index S 5)) MaxL)
-				(> (bit:and 32 (index S 3)) 0)
+				(> (bit:and 288 (index S 3)) 0)
 				false)
 			false)
 		false)))

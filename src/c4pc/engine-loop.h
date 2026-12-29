@@ -235,6 +235,7 @@ int RUN_NAME(machine *m, i64 max_cycles) {
         /* fall through */
       default: {
         SAVE();
+        if (op >= ACC_BASE && op < ACC_END && accel_fast(m, op) == 0) { a = m->a; break; }
         int s = sys(m, op);
         LOAD();
         cycle = m->cycle;

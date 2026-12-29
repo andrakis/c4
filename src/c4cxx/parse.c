@@ -284,6 +284,8 @@ static int is_any_typedef_name (Token *t)
 
 // C++: X::Inner or X::Y::Inner, a nested type (not X::X, a constructor):
 // its last name, or 0
+static Token *nested_class;	// the X of the last nested_type_name found
+
 static Token *nested_type_name (Token *t)
 {
 	Token *u;
@@ -294,6 +296,7 @@ static Token *nested_type_name (Token *t)
 		t = u;
 	if (!is_any_typedef_name (u) || same_name (t, u) || equal (u->next, "::"))
 		return 0;
+	nested_class = t;
 	return u;
 }
 
@@ -585,6 +588,7 @@ static Spec *parse_spec (int allow_storage)
 		if (opt_cplusplus && sp->kind == SP_WORDS && sp->nwords == 0 && is_nested_type (T)) {
 			// X::Inner: a nested type, which is at file scope under its own name
 			Token *u = nested_type_name (T);
+			sp->nested_in = nested_class;	// X3: found in that class first
 			T = u;
 			add_word (sp, advance ());
 			sp->is_typedef_name = 1;
@@ -2047,8 +2051,13 @@ static Node *unary (void)
 			return n;
 		}
 		{
+			// sizeof (x) and sizeof x mean the same, but c4lc folds only
+			// the first when x is a call with arguments (sizeof f (a) is a
+			// run-time size to it), so the parentheses are kept.
 			Node *n = new_node (ND_SIZEOF_EXPR, t);
+			Token *start = T;
 			n->lhs = unary ();
+			n->paren = equal (start, "(") && skip_parens (start) == T;
 			return n;
 		}
 	}

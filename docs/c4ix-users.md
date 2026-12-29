@@ -403,7 +403,10 @@ as) and `keepenv`. doas refuses to run at all if the config is writable by group
 owned by anyone but root -- which U2's permission checks make real.
 
 **Authentication** is `/etc/shadow` (`getspnam` + `crypt`), no PAM. The password is read from the
-terminal only (`/dev/tty` with `RPP_REQUIRE_TTY`, as upstream), so a script cannot pipe one in.
+terminal only (`/dev/tty` with `RPP_REQUIRE_TTY`, as upstream), so a script cannot pipe one in:
+`/dev/tty` is the controlling terminal (a pty's, an ssh login's; or the console, for a task on it)
+and, with neither -- the desktop Terminal's pipes, a script run with its output in a file -- opening
+it fails (ENXIO, as Linux), and doas says "a tty is required".
 doas logs each command it runs and each refusal.
 
 **`persist`** (plan-nonroot NR5): a rule with it asks once, then not again for 5 minutes in the
@@ -485,6 +488,14 @@ Where an older `/etc/passwd` (kept by an upgrade) has no such user, each is `nob
   (`SYS_SHUTDOWN` for a real user id that is `seat_uid`), as logind allows; anyone else is told
   `only root, or the person at the machine (its seat), may stop it`.
 - **Go > Log Out** ends the session (it is Exit Desktop on root's own desktop).
+- **Acting as the administrator** (NR5b). Install C4IX and Upgrade C4IX run `c4si`, which is root's:
+  on a user's desktop the desktop asks first. Where `doas -n` would let the user through (root, a
+  `nopass` rule, or `persist`'s 5 minutes) it goes on; otherwise a password box ("Installing C4IX
+  is the administrator's"), its text as stars and wiped once typed, whose answer the desktop types
+  at `doas` on a pty of doas's own, its controlling terminal: doas reads a password from `/dev/tty`
+  alone, which no pipe can be. Persist then lets `doas -n /bin/c4si ...` through, which the
+  installer runs in place of `/bin/c4si` (the timestamp is the desktop's, doas's parent's). A wrong
+  password, or a user not in wheel, is told so. (winkit's `wk_passbox`.)
 - Machines and Networks drive the hypervisor's registers, which are root's: on a user's desktop
   they say so (`doas vm ...` works in a Terminal). The VMware clipboard is root's the same way, and
   a user's desktop goes without it.
@@ -527,7 +538,9 @@ her settings folder is in her home, her `persist save` is done by the daemon, bo
 refused and hers takes the machine down. Then a `login on` boot: keys typed at the greeter (a wrong
 password, then hers a minute later) give alice's desktop; meanwhile `ps` shows the box as
 `greeter`, not root; the box drew its refusal; auth.log has both, and the greeter user is uid 83
-with no shell and a locked password.
+with no shell and a locked password. In the autologin boot alice (in wheel) opens Go > Install
+C4IX... from a drive that says it is c4pc's disc: the desktop's box refuses a wrong password,
+takes hers, and doas runs c4si for her.
 
 **The installer's account** (NR6). Both installers ask for the person who uses the machine: the
 text one on its own screen ("4. Your account"), the graphical one on its Confirm page: a login name,
@@ -561,5 +574,24 @@ So the live desktop and the text consoles are live's, asked nothing; the install
 through doas without asking. The images and the packages have no `live`, and c4si does not copy
 the running system's people, so an installed disk never has one. Without the MMU the boot is
 root's as before (init says why). Not live: the CD's install entries (root's `setup` and
-`desktop --install`, as before) and the hypervisor's: VM 0's desktop stays root's (NR8, below).
+`desktop --install`, as before) and the hypervisor's: VM 0's desktop stays root's (NR8, above).
+
+**Games' saves** (NR9). A game's own folder, `/usr/games/NAME`, is root's (and on the CD and the
+page, the host's): a user cannot keep settings or saved games there. So each game's C4IX glue
+changes into `c4_gamedir("NAME")` (`src/c4ix/libc/include/c4games.h`, header-only) where it
+changed into `/usr/games/NAME`:
+- for root, or where there is no `HOME` (the bare machine, C4DOS), the game's own folder, as before;
+- for anyone else `~/.local/share/games/NAME`, made and filled once from the game's folder: its
+  small files (up to 1 MB: settings, saved games from before) copied, so the game writes them as the
+  person's; its data linked; a folder in it (Quake's `id1`, Rise of the Triad's `darkwar`) made and
+  filled the same way, one level down. Sources and their papers (`.c`, `.h`, `README`, `LICENSE` and
+  the like) are linked however small, and so is a folder that has any: on the CD and the page
+  `/usr/games/NAME` is also the game's repository, for the IDE's Code tab. What the game's folder
+  gains later is added at the next start; what the person has is never replaced. `C4GAMES_DIR` names
+  another place than `/usr/games`.
+
+Doom, Wolfenstein 3D, Rise of the Triad (and its registered `darkwar`), Tyrian, Quake, Duke Nukem 3D,
+Shadow Warrior and Blood do so (their forks' `c4` branches). Not changed: the `-home`/`--home`
+modes, which play a person's own copy from `/home`, and the BSD games' score files.
+`gamedirtest` (in test-c4ix-nonroot) checks c4_gamedir as root and as a user.
 

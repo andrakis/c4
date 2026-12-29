@@ -2992,7 +2992,7 @@ PHONY += $(GAMES_ALL:%=test-%) $(PORTS_ALL:%=test-%)
 # memory and processors allow, longest first (tools/suite.mjs); its logs
 # and result.txt are in .suite/, and what it learns of each test --
 # time, peak memory, processors -- in .suite-stats.json, for the next run.
-SUITE := test test-c4lc test-c4fc test-srcmap test-c4sc test-c4sc32 test-c4sc-self test-c4sc-lex test-c4sc-image          test-c4bb test-c4bb-climb test-c4rstrip test-oisc4          test-c4ix test-c4ix-smp test-c4ix-c4ke test-c4ix-rebuild test-persist          test-c4dos test-c4dos-heap test-c4dos-c4fc test-c4dos-c4ix32 test-grin test-libc-bare          test-libjs test-libjs-ladder test-pkgs-build test-pkg $(GAMES_ALL:%=test-%) $(PORTS_ALL:%=test-%)
+SUITE := test test-c4lc test-c4fc test-srcmap test-c4sc test-c4sc32 test-c4sc-self test-c4sc-lex test-c4sc-image          test-c4bb test-c4bb-climb test-c4rstrip test-oisc4          test-c4ix test-c4ix-smp test-c4ix-c4ke test-c4ix-rebuild test-persist          test-c4dos test-c4dos-heap test-c4dos-c4fc test-c4dos-c4ix32 test-grin test-libc-bare test-libc-prio          test-libjs test-libjs-ladder test-pkgs-build test-pkg $(GAMES_ALL:%=test-%) $(PORTS_ALL:%=test-%)
 print-suite:
 	@echo $(SUITE)
 suite:
@@ -3276,6 +3276,17 @@ PHONY += test-pgup
 # and opendir, readdir and stat (dirtest.c) there and under C4DOS,
 # against gcc's build of the same; and signal() and raise() (sigtest.c),
 # with Ctrl+C sent by libjs/tests/test-bare-signal.mjs.
+# test-libc-prio: libc's constructors (priority 100) before a program's, in a
+# static link against the bare libc: a program's constructor can print
+test-libc-prio: libc-bare-objs c4rlink32 $(C4LC_LISP) | $(LC32_BIN)
+	@rm -rf .libc_p && mkdir -p .libc_p
+	@$(call lc32,-c 400000) -O -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/ctorprio.c .libc_p/ctorprio.c4o > /dev/null
+	@./c4rlink32 .libc_p/ctorprio.c4o --start-lib .libc-bare/libc-*.c4o -o .libc_p/ctorprio.c4r > /dev/null
+	@cd .libc_p && node ../libjs/cli.js -m 64 ctorprio.c4r > out.txt
+	@printf 'constructor 200: environ ready\nconstructor: stdout ready\nmain\ndestructor\n' | cmp -s - .libc_p/out.txt \
+	  || { echo "test-libc-prio: wrong order or output:"; cat .libc_p/out.txt; exit 1; }
+	@echo "test-libc-prio: OK"
+PHONY += test-libc-prio
 test-libc-bare: libc-bare-objs c4rlink32 c4dos32.c4r $(C4LC_LISP) | $(LC32_BIN)
 	@rm -rf .libc_t && mkdir -p .libc_t && cp src/c4ix/libc/tests/scantest.c .libc_t/
 	@$(call lc32,-c 400000) -O -fno-builtin -c -I src/c4ix/libc/include .libc_t/scantest.c .libc_t/scantest.c4o > /dev/null
@@ -5847,6 +5858,52 @@ test-c4lc-opassign: $(LC32_BIN) c4rlink32 libc-bare-objs
 	@rm -f .opa.c4o .opa.c4r .opa_host .opa_gcc.txt
 	@echo "test-c4lc-opassign: OK"
 PHONY += test-c4lc-opassign
+
+# weak definitions and externs (src/tests/c4lc_weak_{a,b,main}.c, plan-c4cxx
+# X6, shared with the gcc port's c4as): __attribute__((weak)) is ATTR_WEAK
+# (0x100) on the symbol; c4rlink keeps a definition that is not weak over
+# weak ones, else the first weak one, moves every unit's calls, tail calls
+# and code addresses in data to it, and makes a weak extern nothing
+# defines 0, a --start-lib member that defines it (c4lc_weak_lib.c) not
+# linked for it, as ld's archives. The same answers in three link orders,
+# at 32 and 64 bits, plain and -O (where a weak function is neither inlined
+# nor tail-called).
+test-c4lc-weak: $(LC32_BIN) $(LC64_BIN) c4rlink32 c4rlink c4m32 c4m libc-bare-objs libc-bare64-objs
+	@for bits in 32 64; do for o in "" "-O"; do \
+	  if [ $$bits = 32 ]; then lc="$(call lc32,-c 400000)"; ln=./c4rlink32; m=./c4m32; lib=.libc-bare; \
+	  else lc="$(call lc64,-c 400000)"; ln=./c4rlink; m=./c4m; lib=.libc-bare64; fi; \
+	  for u in a b main lib; do $$lc $$o -fno-builtin -c -I src/c4ix/libc/include src/tests/c4lc_weak_$$u.c .weak_$$u.c4o > /dev/null || exit 1; done; \
+	  for order in "a b main" "b a main" "main b a"; do \
+	    $$ln $$(for u in $$order; do printf ".weak_%s.c4o " $$u; done) --start-lib .weak_lib.c4o $$lib/libc-*.c4o -o .weak.c4r > /dev/null && \
+	    $$m load-c4r.c -- .weak.c4r | cmp - src/c4sp/tests/expected/c4lc-weak.txt || \
+	    { echo "test-c4lc-weak: FAILED at $$bits bits '$$o', order $$order"; exit 1; }; done; done; done
+	@rm -f .weak_a.c4o .weak_b.c4o .weak_main.c4o .weak_lib.c4o .weak.c4r
+	@echo "test-c4lc-weak: OK"
+PHONY += test-c4lc-weak
+
+# constructor and destructor priorities (src/tests/c4lc_prio_{a,b,main}.c,
+# plan-c4cxx X6, shared with the gcc port's c4as): c4lc's constructor (N)
+# and destructor (N) are an object's prio chunk; c4rlink runs constructors
+# lowest first and destructors highest first, as gcc's build of the same
+# three files does (src/c4sp/tests/expected/c4lc-prio.txt, gcc's output),
+# in three link orders, at 32 and 64 bits, plain and -O; and through a -r
+# library, which keeps the chunk.
+test-c4lc-prio: $(LC32_BIN) $(LC64_BIN) c4rlink32 c4rlink c4m32 c4m libc-bare-objs libc-bare64-objs
+	@for bits in 32 64; do for o in "" "-O"; do \
+	  if [ $$bits = 32 ]; then lc="$(call lc32,-c 400000)"; ln=./c4rlink32; m=./c4m32; lib=.libc-bare; \
+	  else lc="$(call lc64,-c 400000)"; ln=./c4rlink; m=./c4m; lib=.libc-bare64; fi; \
+	  for u in a b main; do $$lc $$o -fno-builtin -c -I src/c4ix/libc/include src/tests/c4lc_prio_$$u.c .prio_$$u.c4o > /dev/null || exit 1; done; \
+	  for order in "a b main" "b a main" "main b a"; do \
+	    $$ln $$(for u in $$order; do printf ".prio_%s.c4o " $$u; done) $$lib/libc-*.c4o -o .prio.c4r > /dev/null && \
+	    $$m load-c4r.c -- .prio.c4r | cmp - src/c4sp/tests/expected/c4lc-prio.txt || \
+	    { echo "test-c4lc-prio: FAILED at $$bits bits '$$o', order $$order"; exit 1; }; done; \
+	  $$ln -r .prio_b.c4o .prio_a.c4o -o .prio_ab.c4o > /dev/null && \
+	  $$ln .prio_main.c4o .prio_ab.c4o $$lib/libc-*.c4o -o .prio.c4r > /dev/null && \
+	  $$m load-c4r.c -- .prio.c4r | cmp - src/c4sp/tests/expected/c4lc-prio.txt || \
+	  { echo "test-c4lc-prio: FAILED at $$bits bits '$$o', through a -r library"; exit 1; }; done; done
+	@rm -f .prio_a.c4o .prio_b.c4o .prio_main.c4o .prio_ab.c4o .prio.c4r
+	@echo "test-c4lc-prio: OK"
+PHONY += test-c4lc-prio
 
 # what && and || give (src/tests/c4lc_land.c): the last operand looked at,
 # as c4 and c4cc have it, not C's 0 or 1 -- unless -conforming is ever to

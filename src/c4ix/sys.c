@@ -614,12 +614,30 @@ static int sys_readlink(char *path, char *buf, int len) {
 // which is right for a task whose stdin is the console. A task whose
 // stdin is a pipe -- anything run in a Terminal, c4m booting C4KE
 // there among them -- means that pipe: nobody types at the console for
-// it, and C4KE's shell would wait for ever. So for such a task they name
-// its own stdin, opened again read-only with the caller's O_NONBLOCK.
+// it, and C4KE's shell would wait for ever. So for such a task /dev/stdin
+// names its own stdin, opened again read-only with the caller's O_NONBLOCK.
+//
+// /dev/tty is the controlling terminal: a pty's (console.c), or the
+// console for a task on it (one of its fds 0, 1 and 2 the console, which
+// has no sessions: it is the terminal of whatever runs there). With
+// neither it is no terminal at all, ENXIO, as Linux says -- never stdin,
+// which anyone may feed through a pipe (doas reads its password from
+// /dev/tty alone; plan-nonroot.md). C4KE's programs then take /dev/stdin.
 static int sys_devfd(char *path);
 static int sys_fdreopen(struct task *t, int n, int flags);
 static int sys_hostopen(struct task *t, char *path, int flags);
 int sys_open(char *path, int flags) { return sys_open2(path, flags, 0 - 1); }
+// T on the console: one of its fds 0, 1 and 2 is (/dev/tty, above)
+static int sys_onconsole(struct task *t) {
+    struct file *in;
+    int k;
+    k = 0;
+    while (k < 3) {
+        if ((in = fd_get(t, k)) && in->vn->type == VN_CONSOLE) return 1;
+        ++k;
+    }
+    return 0;
+}
 
 // "/dev/fd/N": N, else -1 (F5)
 static int sys_devfd(char *path) {
@@ -696,8 +714,9 @@ int sys_open2(char *path, int flags, int mode) {
     if ((h = sys_devfd(path)) >= 0) return sys_fdreopen(t, h, flags);
     // a task with a controlling terminal (a pty's, console.c): /dev/tty is it
     if (sys_same(path, "/dev/tty") && (vn = tty_cttyvn(t))) return tty_openslave(t, vn, flags | C4IX_O_NOCTTY);
-    if ((sys_same(path, "/dev/stdin") || sys_same(path, "/dev/tty"))
-        && (in = fd_get(t, FD_STDIN)) && in->vn->type != VN_CONSOLE)
+    // ... none, and not on the console: no terminal (ENXIO), never stdin
+    if (sys_same(path, "/dev/tty") && !sys_onconsole(t)) return 0 - 6;
+    if (sys_same(path, "/dev/stdin") && (in = fd_get(t, FD_STDIN)) && in->vn->type != VN_CONSOLE)
         return sys_fdreopen(t, FD_STDIN, C4IX_O_RDONLY | (flags & C4IX_O_NONBLOCK));
     // O_CREAT with O_EXCL: only a file made now. One trap, so nothing can
     // make it between the look and the create.

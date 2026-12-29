@@ -730,6 +730,9 @@
 ;; chunks the next encode appends to the module's own (test-srcmap's
 ;; fixture). Reset by whoever sets it, as c4r:bss-extra is.
 (define c4r:extra-chunks (list))
+;; the constructors' and destructors' priorities (c4lc-gen's g:priochunk):
+;; a "prio" chunk's bytes, or "" for none. Reset as c4r:svars is.
+(define c4r:prio "")
 
 ;; The compiler's source files, (PATH SIZE CRC) by file number, when it
 ;; compiled with -g: then encode makes a source map of the code's line
@@ -781,10 +784,11 @@
 	(define Chunks (+ (if (> (length M) 9) (index M 9) (list))
 		;; the variables (c4lc's c4r:svars) go before the map, which stays
 		;; the last chunk (tools that take it from the file's end)
+		(+ (if (= 0 (length c4r:prio)) (list) (list (list "prio" c4r:prio)))
 		(+ (if (empty? c4r:srcfiles) (list)
 				(+ (if (empty? c4r:svars) (list) (list (list "SVAR" (c4r:svar Code))))
 					(list (list "SMAP" (c4r:smap Code Codelen)))))
-			c4r:extra-chunks)))
+			c4r:extra-chunks))))
 	(define TrailerLen (if (empty? Chunks) 0 (+ W (c4r:trailer-size Chunks 0) W)))
 
 	;; total file size (only the STORED data bytes are written)

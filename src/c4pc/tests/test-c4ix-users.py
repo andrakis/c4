@@ -158,6 +158,13 @@ else:
     run('doas -L')
     r = run('doas -n id')
     check('uid=0' not in r and 'Authentication required' in r, 'doas -L: forgotten', r)
+    # /dev/tty with no terminal: a task not on the console (its fds a pipe
+    # and a file) has none (ENXIO), so a pipe cannot be doas's password
+    r = run("sh -c 'busybox cat /dev/tty' < /dev/null > /tmp/dt 2>&1; cat /tmp/dt")
+    check('No such device or address' in r, '/dev/tty: none for a task with no terminal (ENXIO)', r)
+    r = run("sh -c 'echo Wonder1 | doas id' > /tmp/dt 2>&1; cat /tmp/dt")
+    check('uid=0' not in r and 'a tty is required' in r, "doas: a password piped in, with no terminal, is not taken", r)
+    run('rm /tmp/dt')
     # sudo (NR5): the forms of sudo, run by doas
     r = doas_pw('sudo id', 'Wonder1')
     check('uid=0(root)' in r and 'alice ran command id as root' in r, 'sudo: doas by another name, her password asked', r)

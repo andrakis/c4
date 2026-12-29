@@ -763,6 +763,7 @@ word eng_guard_lo(machine *m);
 /* an accelerator (accel.c): a STOP, or -1 for a number nobody has */
 int accel_op(machine *m, word op);
 int eng_sys(machine *m, word op);
+int accel_fast(machine *m, word op);   /* the c4str accelerators from the run loops (accel.c) */
 i64 eng_boundary(machine *m, i64 cycle, i64 next_irq);
 int eng_need_checks(machine *m);
 void eng_opv_trap(machine *m, word op);

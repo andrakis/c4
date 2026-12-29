@@ -14,11 +14,13 @@
 #   -parse      c4cxx -parse (the default)
 #   -translate  c4cxx to C
 #   -compile    c4cxx to C, then gcc -m32 and c4lc (C4CXX_LC, default
-#               ./c4sc-host32) compile what it wrote
+#               ./c4sc-host32) compile what it wrote; c4lc with -fno-builtin,
+#               as C4IX's programs are (malloc and free are libc's functions)
 #   -c4ix       c4cxx reads C4IX's libc headers (as -isystem), not glibc's
 #
 # Prints each unit that fails with its first error, and a count; exit 0 only
-# if every unit passes. W keeps the outputs (default a scratch directory).
+# if every unit passes. W keeps the outputs (default a scratch directory);
+# C4CXX_FLAGS goes to c4cxx (X6: -flinkonce).
 R=$(pwd)
 M=$R/src/c4cxx/mysql
 S=${MYSQL_DIR:-}
@@ -74,13 +76,13 @@ for u in $units; do
 	esac
 	if [ $sys = glibc ]; then H="$GLIBC $GNU -D HAVE_SIGWAIT=1"; else H="$C4IX -D __C4IX_UNSIGNED_SIZE_T"; fi
 	if [ $mode = -parse ]; then o=-parse; else o="-o $W/$b.c"; fi
-	if ! (cd $S && $R/$CXX -x c++ $o -I $M/cxxinc $I $D $H $u) > $W/$b.err 2>&1; then
+	if ! (cd $S && $R/$CXX -x c++ $C4CXX_FLAGS $o -I $M/cxxinc $I $D $H $u) > $W/$b.err 2>&1; then
 		bad=$((bad + 1))
 		echo "$u: $(grep -m1 -i error $W/$b.err | cut -c1-200)" | tee -a $W/fails.txt
 	elif [ $mode = -compile ] && ! gcc -m32 -std=gnu99 -fpermissive -w -c -o $W/$b.o $W/$b.c > $W/$b.gcc 2>&1; then
 		bad=$((bad + 1))
 		echo "$u: gcc: $(grep -m1 error $W/$b.gcc | cut -c1-200)" | tee -a $W/fails.txt
-	elif [ $mode = -compile ] && [ $sys = c4ix ] && ! $LC compile -P -c $W/$b.c $W/$b.c4o > $W/$b.lc 2>&1; then
+	elif [ $mode = -compile ] && [ $sys = c4ix ] && ! $LC compile -P -fno-builtin -c $W/$b.c $W/$b.c4o > $W/$b.lc 2>&1; then
 		bad=$((bad + 1))
 		echo "$u: c4lc: $(grep -v '^;;' $W/$b.lc | grep -v '^warning' | head -1 | cut -c1-200)" | tee -a $W/fails.txt
 	fi

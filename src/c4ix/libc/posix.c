@@ -2321,7 +2321,7 @@ int getloadavg(double *loadavg, int nelem) {
 enum { KS_TASKARGS = 282 };
 static char progname_buf[64];
 char *__progname;
-void __attribute__((constructor)) __progname_init() {
+void __attribute__((constructor (100))) __progname_init() {
     char line[256];
     int n, i, s;
     __progname = progname_buf;

@@ -796,6 +796,9 @@ with nothing shown). On one CPU, a spinner at -3 beside one at 0 gets
   `/dev/stdin` and `/dev/tty` name a task's own stdin when that is a
   pipe (C4KE's shell under c4m in a Terminal polls them), and a
   read on a non-blocking descriptor with nothing yet returns -1.
+  (Since plan-nonroot, `/dev/tty` is the controlling terminal alone --
+  a pty's, or the console for a task on it -- and ENXIO with neither:
+  C4KE's programs fall back to `/dev/stdin`.)
 
 - **`SIGH` guarded** (2026-10-22): `__c4_signal` sets the machine's
   handler for a signal, which in C4IX is the kernel's own. A protected

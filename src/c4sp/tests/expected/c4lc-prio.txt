@@ -1,0 +1,10 @@
+ctor a101
+ctor main102
+ctor b200
+ctor a300
+ctor bdefault
+main
+dtor b default
+dtor a 300
+dtor a 150
+dtor b 101

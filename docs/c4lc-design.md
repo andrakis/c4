@@ -3330,6 +3330,28 @@ Tests: `c4lc_pdiff.c`, gcc -m32's and -m64's goldens, in test-c4lc plain,
 `-O` and `-minline`, and in `C4FC_GEN_SWEEP`.
 
 
+### 14.48 `sizeof` of a call without parentheses (2026-12-29)
+
+`sizeof f (x)` is `sizeof (f (x))`: a postfix expression's call is part of
+sizeof's operand. c4lc folded the parenthesized form (14.37) but made
+`int s[sizeof tail_node (&h)]` a VLA, as its scan for a run-time size
+(`p:vlasize?`) skipped the operand with `p:vlaskip`, whose `p:skippost`
+took `[...]`, `.m` and `->m` after a name but not a call's parentheses,
+and went on into the arguments, where `h`, no constant, made the size
+run-time (a 643-byte object where the parenthesized form gives 215; the
+c4cxx session found it). `sizeof narrow ()` folded already: no name in
+its arguments.
+
+**c4lc** (`c4lc-parse.lisp`): `p:skippost` skips a call's `(...)` too, for
+`p:vlaskip` and for `p:skipunary` (a global initializer's scan,
+`p:foldscan`).
+
+test-c4lc-vla: `c4lc_szcall.c` (gcc's golden) asks the bare forms' sizes
+-- an array sized by two calls, a bit-field's width, a double's -- and
+`c4lc_szbare.c` is compiled with and without `-D SZ_PAREN` at 32 and 64
+bits: a local array, a two-dimensional one and a static global sized so,
+whose objects must be the same bytes.
+
 ### 14.49 `-mlp64`: a local int array's initializer, 4 bytes an element (plan-lp64 L7, 2026-12-29)
 
 A block-scope array given a brace list (or `L"..."`) is filled by stores

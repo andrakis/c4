@@ -4,4 +4,5 @@ in a width: 1
 array sized by calls: 1 elements, calls 1
 sizeof(wide(1)) == sizeof(double): 1
 operators: 1 1 1 1
+bare: 1 1 1, calls 1
 calls made: 1

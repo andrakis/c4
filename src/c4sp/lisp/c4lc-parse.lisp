@@ -3350,12 +3350,15 @@
 		(if (if (= k 'Mul) true (= k 'And)) (next p:skipunary (tail ts))
 		(if (= k 'Id) (p:skippost (tail ts))
 		ts)))))
+;; ... and what follows an operand: [...], .m, ->m, and a call's (...), as
+;; in sizeof f (x) (14.48)
 (define p:skippost (lambda (ts)
 	(begin
 		(define k (head (head ts)))
+		(if (= k 'Lparen) (next p:skippost (p:skipgroup ts 0))
 		(if (= k 'Brak) (next p:skippost (p:skipbrak (tail ts) 1))
 		(if (if (= k 'Dot) true (= k 'Arrow)) (next p:skippost (tail (tail ts)))
-		ts)))))
+		ts))))))
 (define p:skipbrak (lambda (ts d)
 	(begin
 		(define k (head (head ts)))

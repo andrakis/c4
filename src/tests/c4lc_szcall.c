@@ -17,6 +17,7 @@ int main() {
   head h;
   item *got;
   int sizes[sizeof(narrow()) + sizeof(tail_node(&h))];
+  char bare[sizeof tail_node (&h) + sizeof narrow ()];
   a.key = 42;
   h.head.prev = &a.link; h.head.next = &a.link;
   // ilist.h's dlist_container (item, link, tail_node (&h)), as c.h's
@@ -45,6 +46,10 @@ int main() {
       (int) (sizeof(struct { int w : (sizeof(i < 2) == sizeof(int)) ? 3 : -1; }) == sizeof(int)),
       (int) (sizeof(struct { int w : (sizeof(wide(1) * 2) == sizeof(double)) ? 3 : -1; }) == sizeof(int)));
   }
+  // without parentheses (14.48): sizeof f (x) names f (x) as sizeof (f (x))
+  printf("bare: %d %d %d, calls %d\n", (int) sizeof bare == (int) (sizeof(node *) + sizeof(short)),
+    (int) (sizeof(struct { int w : sizeof tail_node (&h) == sizeof(node *) ? 3 : -1; }) == sizeof(int)),
+    (int) (sizeof wide (2) == sizeof(double)), calls);
   printf("calls made: %d\n", calls);
   return 0;
 }

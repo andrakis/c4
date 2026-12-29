@@ -1004,15 +1004,27 @@
 
 ;; A marker at location D says the next line is line N of FILE (a Str
 ;; token, or the same file): this file's tokens that follow, up to the
-;; PPDir that ends it, move by that much.
+;; PPDir that ends it or the next marker, move by that much. The next
+;; marker's own delta is measured from its own line, so the lines after it
+;; come out the same whether this one moved them first or not; stopping
+;; there keeps a file of markers (c4cxx's output: one before most
+;; declarations) linear instead of quadratic: 8000 markers took 75 s.
 (define pp:remark (lambda (d n ftoks rest)
 	(begin
 		(define f (if (if (empty? ftoks) false (= (pp:kind (head ftoks)) 'Str))
 			(lex:markfile (+ "" (pp:val (head ftoks))))
 			(lex:file-of d)))
 		(pp:relines rest (- (+ (* f lex:LOCF) n) (+ (lex:line-of d) 1)) nil))))
+;; Do TOKS start a line marker, `# 12 "f"` or `#line 12`? (Every Hash
+;; pp:go meets starts a directive.)
+(define pp:marker? (lambda (toks)
+	(if (= (pp:kind (head toks)) 'Hash)
+		(if (empty? (tail toks)) false
+			(if (= (pp:kind (head (tail toks))) 'Num) true
+				(= (+ "" (pp:val (head (tail toks)))) "line")))
+		false)))
 (define pp:relines (lambda (toks delta acc)
-	(if (if (empty? toks) true (= (pp:kind (head toks)) 'PPDir))
+	(if (if (empty? toks) true (if (= (pp:kind (head toks)) 'PPDir) true (pp:marker? toks)))
 		(pp:append (pp:reverse acc) toks)
 	(begin
 		(define t (head toks))

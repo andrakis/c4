@@ -44,11 +44,35 @@ int *gc_stack_base;   // recorded once at startup, scan upper bound (M2)
 // adds, and it is a slot list rather than a value list because a global
 // like a counter is REASSIGNED -- rooting the cell it held at startup
 // would root the wrong thing after the first `set!`.
-enum { GC_EXTRA_MAX = 4096 };
+//
+// The table grows: it doubles when it is full. It was 4096 slots, and a
+// slot past that was dropped without a word. The compiled c4lc's seven
+// units came to 4,124 (c4lc-gen's own 1,927), so sc_init_opt, which runs
+// last, lost its last 28 -- c4opt's own literals among them -- and the
+// first collection after that handed their cells out again: c4lc_float.c
+// at -O -mfuse came out of c4sc-host32 as an image that jumped to 0, and
+// c4opt's statistics line printed a list where ";;   fold" should be.
+// A root that cannot be kept now stops the run, as an arena that cannot
+// grow does.
+enum { GC_EXTRA_FIRST = 4096 };
 int  *gc_extra;       // each entry is the ADDRESS of an int * variable
 int   gc_nextra;
+int   gc_extra_cap;   // the slots gc_extra has room for
 int gc_add_root (int *slot) {
-	if (gc_nextra >= GC_EXTRA_MAX) return 0;
+	int *n;
+	int  i;
+	if (gc_nextra >= gc_extra_cap) {
+		n = malloc(2 * gc_extra_cap * sizeof(int));
+		if (!n) {
+			printf("c4sp: cannot grow the root table past %d slots\n", gc_extra_cap);
+			exit(1);
+		}
+		i = 0;
+		while (i < gc_nextra) { n[i] = gc_extra[i]; ++i; }
+		free((char *)gc_extra);
+		gc_extra = n;
+		gc_extra_cap = 2 * gc_extra_cap;
+	}
 	gc_extra[gc_nextra++] = (int)slot;
 	return 1;
 }
@@ -190,6 +214,7 @@ void gc_shutdown () {
 	if (gc_worklist) { free((char *)gc_worklist);   gc_worklist = 0; }
 	if (gc_extra)    { free((char *)gc_extra);      gc_extra = 0; }
 	gc_nextra = 0;
+	gc_extra_cap = 0;
 	// The global-environment index lives in cells.h and outlives the
 	// arena it indexes; there is nothing left to look up now.
 	if (env_gidx) free(env_gidx);
@@ -212,10 +237,11 @@ int *gc_ints;
 int gc_init (int ncells) {
 	int n;
 	gc_nextra = 0;
-	if (!(gc_extra = malloc(GC_EXTRA_MAX * sizeof(int)))) {
+	if (!(gc_extra = malloc(GC_EXTRA_FIRST * sizeof(int)))) {
 		printf("c4sp: cannot allocate the root table\n");
 		return 1;
 	}
+	gc_extra_cap = GC_EXTRA_FIRST;
 	if (!(gc_ints = malloc(GC_INT_N * CELL__Sz * sizeof(int)))) {
 		printf("c4sp: cannot allocate the small integers\n");
 		return 1;

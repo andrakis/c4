@@ -173,9 +173,9 @@ static void vfs_imgsum() {
     if (!w || e <= w) return;
     vfs_imgkb = (*(int *)C4IX_IMG_END - *(int *)C4IX_IMG_CODE + 1023) / 1024;
     h = -2128831035;                      // FNV's offset basis, 0x811c9dc5
-    h = (h ^ (int)sizeof(int)) * 16777619 & 0xffffffff;
+    h = (h ^ (int)sizeof(int)) * 16777619 & 0xffffffffL;
     while (w < e) {
-        h = (h ^ (*w & 0xffffffff)) * 16777619 & 0xffffffff;
+        h = (h ^ (*w & 0xffffffffL)) * 16777619 & 0xffffffffL;
         ++w;
     }
     vfs_imgid = h;

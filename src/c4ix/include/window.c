@@ -74,7 +74,7 @@ void win_p32(char *p, int v) { p[0] = v; p[1] = v >> 8; p[2] = v >> 16; p[3] = v
 int win_g32(char *p) {
     int v;
     v = (p[0] & 255) | ((p[1] & 255) << 8) | ((p[2] & 255) << 16) | ((p[3] & 255) << 24);
-    if (sizeof(int) == 8) { if (v & 0x80000000) v = v - 0x80000000 - 0x80000000; }
+    if (sizeof(int) == 8) { if (v & 0x80000000L) v = v - 0x80000000L - 0x80000000L; }
     return v;
 }
 int win_hi(int a) { if (sizeof(int) == 8) return (a >> 16) >> 16; return 0; }

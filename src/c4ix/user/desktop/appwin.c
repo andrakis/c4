@@ -85,12 +85,12 @@ static void put32(char *p, int v) { p[0] = v; p[1] = v >> 8; p[2] = v >> 16; p[3
 static int get32(char *p) {
     int v;
     v = (p[0] & 255) | ((p[1] & 255) << 8) | ((p[2] & 255) << 16) | ((p[3] & 255) << 24);
-    if (sizeof(int) == 8 && (v & 0x80000000)) v = v - 0x80000000 - 0x80000000;
+    if (sizeof(int) == 8 && (v & 0x80000000L)) v = v - 0x80000000L - 0x80000000L;
     return v;
 }
 // an address from its two halves; 0 for one this desktop's word cannot hold
 static int addr2(int lo, int hi) {
-    if (sizeof(int) == 8) return (lo & 0xffffffff) | ((hi << 16) << 16);
+    if (sizeof(int) == 8) return (lo & 0xffffffffL) | ((hi << 16) << 16);
     return hi ? 0 : lo;
 }
 

@@ -28,7 +28,8 @@ const char OPNAMES[] =
   "LXI ,SXI ,TRAW,"
   "LDL ,LDG ,PSHL,PSHG,LEAP,IMMP,LIP ,ADDL,STL ,POPA,"
   "FPU ,"
-  "LH  ,LHU ,SH  ,LSR ,LCU ,";
+  "LH  ,LHU ,SH  ,LSR ,LCU ,"
+  "LW  ,LWU ,SW  ,SXW ,";
 #define OPNAMES_LEN ((u32)sizeof OPNAMES - 1)
 #define TRAP_OFFSET 15
 #define ROM_LOW_END 0x20
@@ -179,15 +180,17 @@ static word arena_rd32(machine *m, uword a) {
   if (a > m->size - WB) return 0;
   return word_le(m->u8 + a);
 }
+/* a register's store, CPU 0's or asked of it: 1 if a device took it
+ * (arena_wr32's, and SW's at 64 bits) */
+static int dev_wr4(machine *m, u32 r, word v) {
+  if (AP_DEV(m, r)) { par_wr(m, r & ~3u, (i32)v, 0); return 1; }
+  int h;
+  if (eng_lock_fn) { eng_lock_fn(1); h = dev_wr(m, r, v); eng_lock_fn(-1); }
+  else h = dev_wr(m, r, v);
+  return h;
+}
 static void arena_wr32(machine *m, uword a, word v) {
-  if (a < 0x1000) {
-    u32 r = (u32)a;
-    if (AP_DEV(m, r)) { par_wr(m, r & ~3u, (i32)v, 0); return; }
-    int h;
-    if (eng_lock_fn) { eng_lock_fn(1); h = dev_wr(m, r, v); eng_lock_fn(-1); }
-    else h = dev_wr(m, r, v);
-    if (h) return;
-  }
+  if (a < 0x1000 && dev_wr4(m, (u32)a, v)) return;
   if (!(a & (WB - 1))) { if (a <= m->size - WB) m->w[a >> WSH] = v; return; }
   if (a > m->size - WB) return;
   for (int k = 0; k < WB; k++) m->u8[a + k] = (u8)((uword)v >> (8 * k));
@@ -209,6 +212,12 @@ static void bus_wr8(machine *m, uword a, i32 v) {
 word eng_bus_rd32(machine *m, u32 a) { return bus_rd32(m, a); }
 i32 eng_bus_rd8s(machine *m, u32 a) { return bus_rd8s(m, a); }
 void eng_bus_wr32(machine *m, u32 a, word v) { arena_wr32(m, a, v); }
+/* a 4-byte store below 0x1000 (SW in user mode at 64 bits): a register's
+ * whole, else the four bytes, never the word's eight */
+void eng_bus_wr4(machine *m, u32 a, word v) {
+  if (a < 0x1000 && dev_wr4(m, a, v)) return;
+  if ((uword)a <= m->size - 4) { u32 w = (u32)v; memcpy(m->u8 + a, &w, 4); }
+}
 void eng_bus_wr8(machine *m, u32 a, i32 v) { bus_wr8(m, a, v); }
 void eng_rom_store(machine *m, word x, word v) { rom_store(m, x, v); }
 static int null_jump(machine *m, word pc);
@@ -285,6 +294,49 @@ static word m_ld16(machine *m, word x) {
   return lo | (word)((uword)(word)m_ld8(m, (word)((uword)x + 1)) << 8);
 }
 static void m_st16(machine *m, word x, word v) { m_st8(m, x, v); m_st8(m, (word)((uword)x + 1), v >> 8); }
+/* LW, LWU and SW (docs/c4-32bit-access.md): four bytes, low first, at any
+ * address. At a 32-bit word they are LI's and SI's own. At 64 bits an
+ * aligned 4-byte access below 0x1000 is a register's, whole, as LI's and
+ * SI's are there (the registers are 32 bits); in the arena it is the four
+ * bytes, one access to a guard or a watchpoint; anything else (the user
+ * window, an unaligned one below 0x1000) is four of m_ld8's or m_st8's.
+ * m_ld4's value is the four bytes sign-extended, LW's */
+#if WB == 8
+static word m_ld4(machine *m, word x) {
+  if (C4PC_HAS_MMU && m->vm) return mmu_ld4(m->mmu, x);
+  if ((uword)x < 0x1000 && !(x & 3) && !(m->smp && x >= LOCAL_BASE && x < LOCAL_END)) {
+    if (C4PC_HAS_MMU && m->mmu && x >= MMU_BASE && x < MMU_END) return (i32)mmu_read32(m->mmu, x);
+    return (i32)bus_rd32(m, (uword)x);
+  }
+  if (x >= 0x1000 && !(C4PC_HAS_MMU && m->uwin && (uword)x >= m->uwin)) {
+    if (in_guard(m, x, 4)) { guard_hit(m, x, 4, 0, 0, 0, 0); return 0; }
+    if (m->dbg_wpr) dbg_wacc(m, (uword)x, 4, 2, 0);
+    if ((uword)x > m->size - 4) return 0;
+    i32 v; memcpy(&v, m->u8 + x, 4);
+    return v;
+  }
+  u32 v = 0;
+  for (int k = 0; k < 4; k++) v |= (u32)(m_ld8(m, (word)((uword)x + (uword)k)) & 255) << (8 * k);
+  return (i32)v;
+}
+static void m_st4(machine *m, word x, word v) {
+  if (C4PC_HAS_MMU && m->vm) { mmu_st4(m->mmu, x, v); return; }
+  if ((uword)x < 0x1000 && !(x & 3) && !(m->smp && x >= LOCAL_BASE && x < LOCAL_END)) {
+    if (C4PC_HAS_MMU && m->mmu && x >= MMU_BASE && x < MMU_END) { mmu_write32(m->mmu, x, (i32)v); return; }
+    if (is_rom(x, 4)) { rom_store(m, x, (i32)v); return; }
+    if (dev_wr4(m, (u32)x, v)) return;
+  } else if (x >= 0x1000 && !(C4PC_HAS_MMU && m->uwin && (uword)x >= m->uwin)) {
+    if (in_guard(m, x, 4)) { guard_hit(m, x, 4, 1, v, 0, 0); return; }
+    if (m->dbg_wpw) dbg_wacc(m, (uword)x, 4, 1, 0);
+    if ((uword)x <= m->size - 4) { u32 w = (u32)v; memcpy(m->u8 + x, &w, 4); }
+    return;
+  }
+  for (int k = 0; k < 4; k++) m_st8(m, (word)((uword)x + (uword)k), v >> (8 * k));
+}
+#else
+#define m_ld4 m_ldw
+#define m_st4 m_stw
+#endif
 
 /* ---------------------------------------------------------------- */
 /* the user window (c4m.js kpa ...): under C4IX's MMU a user task's memory
@@ -1021,6 +1073,10 @@ static inline __attribute__((always_inline)) void opcd(machine *m, word op) {
     case OP_SH: x = W(sp); sp += WB; m_st16(m, x, a); break;
     case OP_LSR: x = W(sp); sp += WB; a = (word)((uword)x >> (a & (WBITS - 1))); break;
     case OP_LCU: a = m_ld8(m, a) & 255; break;
+    case OP_LW: a = (i32)m_ld4(m, a); break;
+    case OP_LWU: a = (word)(u32)m_ld4(m, a); break;
+    case OP_SW: x = W(sp); sp += WB; m_st4(m, x, a); break;
+    case OP_SXW: a = (word)(i32)a; break;
     case OP_PSH: sp -= WB; W(sp) = a; break;
     case OP_LIP: a = m_ldw(m, a); sp -= WB; W(sp) = a; break;
     case OP_ADDL: x = (word)((uword)W(sp) + (uword)a); sp += WB; a = m_ldw(m, x); break;
@@ -1128,6 +1184,8 @@ int machine_boot(machine *m, const u8 *img, u32 len, int argc, char **argv) {
 
   if (len < 13 || img[0] != 'C' || img[1] != '4' || img[2] != 'R') { machine_emits(m, "c4pc: not a .c4r image\n"); return -1; }
   int version = img[3];
+  /* version 4 is c4lc -mlp64's LP64, a 64-bit image (plan-lp64 L3) */
+  if (version == 4 && WB == 4) { machine_emits(m, "c4pc: an LP64 image (c4lc -mlp64): it needs the 64-bit machine\n"); return -1; }
   if (img[4] != WBITS) {
     machine_emits(m, WB == 4 ? "c4pc: a 32-bit machine; the image is not 32-bit\n"
                              : "c4pc: a 64-bit machine; the image is not 64-bit\n");

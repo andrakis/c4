@@ -25,6 +25,9 @@
 // bytes as the C it stands in for, which keeps running where they are none.
 // A "32-bit value" is a word of the program, as c4lc stores an unsigned int
 // (4 bytes, 8 on the 64-bit machine); a 64-bit value is 8 bytes, low first.
+// An LP64 program (c4lc -mlp64, whose unsigned int is 4 bytes; plan-lp64 L6)
+// finds them as "c4ix-lp64", where a 32-bit value is 4 bytes: cx_find asks
+// for it under __c4_lp64__, and a machine that has none gives 0.
 // in and out may be the same place, or apart, not otherwise overlapping.
 //
 //   cx_sha256(b, state, buf, n)   n 64-byte blocks of buf into state, 8
@@ -159,7 +162,11 @@ enum { CS_STRLEN = 0, CS_STRCHR = 1, CS_STRRCHR = 2, CS_STRCMP = 3, CS_STRNCMP =
 #define cs_memchr(b, s, c, n) __c4_opcode((s), (c), (n), (b) + CS_MEMCHR)
 #define cs_strncasecmp(b, x, y, n) __c4_opcode((x), (y), (n), (b) + CS_STRNCASECMP)
 #define cs_strcasecmp(b, x, y) __c4_opcode((x), (y), (b) + CS_STRCASECMP)
+#ifdef __c4_lp64__
+#define cx_find() ((__c4_info() & CX_INFO) ? __c4_opcode("c4ix-lp64", CX_FIND) : 0)
+#else
 #define cx_find() ((__c4_info() & CX_INFO) ? __c4_opcode("c4ix", CX_FIND) : 0)
+#endif
 #define cx_os(v) ((__c4_info() & CX_INFO) ? __c4_opcode((v), CX_OS) : 0)
 #define cx_crc32(b, crc, buf, len) __c4_opcode((crc), (buf), (len), (b) + CX_CRC32)
 #define cx_inflate(b, st) __c4_opcode((st), (b) + CX_INFLATE)

@@ -415,7 +415,10 @@ static const acc_fn acc_c4str[] = {cs_strlen, cs_strchr, cs_strrchr, cs_strcmp, 
 static const int acc_c4str_n = (int)(sizeof acc_c4str / sizeof acc_c4str[0]);
 
 /* ---- the modules, in the order of the full build's accel.json ---- */
-typedef struct { const char *name; int os; const acc_fn *ops; const int *n; } module;
+/* w4: the "c4ix" operations for an LP64 program (c4lc -mlp64; plan-lp64
+ * L6), whose 32-bit values are 4 bytes, not the word (cxcrypt.c's W32);
+ * appended, so the others keep their numbers */
+typedef struct { const char *name; int os; const acc_fn *ops; const int *n; int w4; } module;
 static const module MODS[] = {
 #if WB == 4                             /* the games: the 32-bit machine's */
   {"blood", 0, acc_blood, &acc_blood_n},
@@ -430,7 +433,12 @@ static const module MODS[] = {
 #endif
   {"c4ix", 1, acc_c4ix, 0},
   {"c4str", 1, acc_c4str, &acc_c4str_n},
+#if WB == 8
+  {"c4ix-lp64", 1, acc_c4ix, 0, 1},
+#endif
 };
+/* the running operation's module's w4, a processor's each (accel.h) */
+int acc_w4[32];
 #define NMODS (int)(sizeof MODS / sizeof MODS[0])
 
 /* an operation's name for the debugger, as libjs's accelOpName: "os/c4ix op 3" */
@@ -515,7 +523,7 @@ int accel_op(machine *m, word op) {
     machine_emits(m, "c4pc: an accelerator's operation went on too long, and was ended\n");
     m->a = 0;
   }
-  else m->a = mod->ops[r & 255](m);
+  else { acc_w4[m->acc_k & 31] = mod->w4; m->a = mod->ops[r & 255](m); }
   m->dbg_how = 0;
   return STOP_BUDGET;
 }

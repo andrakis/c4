@@ -681,3 +681,26 @@ op LSR:                         # a = (unsigned)*sp++ >> a (count mod 32)
 op LCU:                         # a = *(unsigned char*)a: LC, unsigned
     A_OUT MAR_IN
     MEM_RDBU MDR_OUT A_IN
+
+# ---- 4-byte access (95-98): docs/c4-32bit-access.md --------------------
+#
+# A 64-bit machine's int32_t and uint32_t loads, store and sign extension.
+# This board's word is 32 bits, so they are its own: LW and LWU are LI,
+# SW is SI, and SXW changes nothing (a step that only ends the op).
+
+op LW:                          # a = *(int32_t*)a: LI
+    A_OUT MAR_IN
+    MEM_RD MDR_OUT A_IN
+
+op LWU:                         # a = *(uint32_t*)a: LI
+    A_OUT MAR_IN
+    MEM_RD MDR_OUT A_IN
+
+op SW:                          # *(int32_t*)*sp++ = a: SI
+    SP_OUT MAR_IN
+    MEM_RD MDR_OUT T_IN SP_INC
+    T_OUT MAR_IN
+    A_OUT MDR_IN MEM_WR
+
+op SXW:                         # a = (int32_t)a: nothing at 32 bits
+    goto fetch

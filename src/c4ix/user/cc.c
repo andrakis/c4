@@ -86,6 +86,12 @@
 // - c4sc's and c4rlink's messages go to stderr: all of them when a tool
 //   fails, its warnings when it does not. A compile that works says
 //   nothing, as gcc's does.
+// - -mlp64 (64-bit C4IX; plan-lp64 L3) compiles LP64, c4lc's 4-byte int,
+//   and links LP64: -lNAME is looked for in /usr/local/lib/lp64,
+//   /usr/lib/lp64 and /lib/lp64 first (after -L's directories, as gcc's
+//   multilib directories), and the program loads /lib/lp64/libc.c4s.
+//   c4rlink refuses a library of the other model. At 32 bits it changes
+//   nothing. cc takes it too: -l NAME is /usr/lib/lp64/libNAME.c4l.
 // - --version, -v alone, -dumpmachine and -print-prog-name=NAME answer as
 //   gcc's do. The machine is c4m32-unknown-c4ix, or c4m64-unknown-c4ix at
 //   64 bits.
@@ -104,6 +110,7 @@ static int   nlib;
 static int   verbose;
 static int   stack;               // bytes, for each tool cc runs; 0 the default
 static int   vfd = STDOUT;        // where -v says the commands: stderr for c99, as gcc
+static int   lp64;                // -mlp64 at 64 bits: LP64's libraries (plan-lp64 L3)
 
 static char *cat3(char *a, char *b, char *c) {
     char *p, *q;
@@ -435,12 +442,17 @@ static int unpack(char *ar, char **mem, int n) {
 
 // -lNAME's file, or 0; *lib 1 if it is libc's own (nothing to link)
 static char *findlib(char *name, int noshared, int *libc) {
-    char *dirs[4], *p, *ext[3];
-    int d, e, st[4], nd;
+    char *dirs[6], *p, *ext[3];
+    int d, e, st[4], nd, ns;
     *libc = 0;
-    dirs[0] = "/usr/local/lib"; dirs[1] = "/usr/lib"; dirs[2] = "/lib";
+    // an LP64 link's own directories first (plan-lp64 Q9: two copies of the
+    // libraries while programs move), then the ILP64 ones
+    ns = 0;
+    if (lp64) { dirs[0] = "/usr/local/lib/lp64"; dirs[1] = "/usr/lib/lp64"; dirs[2] = "/lib/lp64"; ns = 3; }
+    dirs[ns] = "/usr/local/lib"; dirs[ns + 1] = "/usr/lib"; dirs[ns + 2] = "/lib";
+    ns = ns + 3;
     ext[0] = ".c4s"; ext[1] = ".a"; ext[2] = ".c4l";
-    nd = gnldir + 3;
+    nd = gnldir + ns;
     d = 0;
     while (d < nd) {
         e = noshared ? 1 : 0;
@@ -515,6 +527,7 @@ static int gmain(int argc, char **argv) {
         else if (same(a, "-fno-builtin") || same(a, "-funsigned-char") || same(a, "-fshort-enums")) gflag(a);
         else if (a[1] == 'f') ;
         else if (same(a, "-mfuse") || same(a, "-mcisc") || same(a, "-mfpu") || same(a, "-minline")) gflag(a);
+        else if (same(a, "-mlp64")) { gflag(a); lp64 = wordbits() == 64; }
         else if (a[1] == 'm') ;
         else if (ustarts(a, "-Wl,")) { }
         else if (a[1] == 'W' || same(a, "-w") || same(a, "-ansi") || same(a, "-pipe") || same(a, "-pthread") ||
@@ -620,7 +633,7 @@ static int gmain(int argc, char **argv) {
     }
     k = 0;
     while (k < gnin) { if (gkind[k] == IN_SO) { av[i] = "-l"; ++i; av[i] = gin[k]; ++i; } ++k; }
-    if (!shared) { av[i] = "-l"; ++i; av[i] = "/lib/libc.c4s"; ++i; }
+    if (!shared) { av[i] = "-l"; ++i; av[i] = lp64 ? "/lib/lp64/libc.c4s" : "/lib/libc.c4s"; ++i; }
     if (!out) out = "a.out";
     av[i] = "-o"; ++i;
     av[i] = out; ++i;
@@ -672,7 +685,10 @@ int main(int argc, char **argv) {
             i = i + 2;
         }
         else if (!ustrcmp(a, "-P")) ++i;          // always on
-        else if (a[0] == '-' && nflags < MAXA) { flags[nflags] = a; ++nflags; ++i; }
+        else if (a[0] == '-' && nflags < MAXA) {
+            if (!ustrcmp(a, "-mlp64") && wordbits() == 64) lp64 = 1;
+            flags[nflags] = a; ++nflags; ++i;
+        }
         else if (a[0] != '-' && nsrc < MAXA) { srcs[nsrc] = a; ++nsrc; ++i; }
         else return usage();
     }
@@ -715,7 +731,7 @@ int main(int argc, char **argv) {
             a = libs[k];
             if (ends(a, ".c4s")) { av[i] = "-l"; ++i; av[i] = a; ++i; }
             else if (ends(a, ".c4l") || ends(a, ".c4o")) { av[i] = a; ++i; }
-            else { av[i] = cat3("/usr/lib/lib", a, ".c4l"); ++i; }
+            else { av[i] = cat3(lp64 ? "/usr/lib/lp64/lib" : "/usr/lib/lib", a, ".c4l"); ++i; }
             ++k;
         }
         av[i] = "-o"; ++i;

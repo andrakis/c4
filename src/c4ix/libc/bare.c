@@ -31,7 +31,7 @@
 // machine announces one: directories only where they have listings
 // (c4dos.dir, C4DOS's), no processes.
 
-int *__c4dos_api;        // the loader's, under C4DOS; 0 on the bare machine
+long *__c4dos_api;       // the loader's, under C4DOS; 0 on the bare machine
 int __c4ke_exit;         // C4KE's loader's, under C4KE: the opcode that ends a task
 
 enum {
@@ -61,21 +61,21 @@ static int drive1_known, drive1_ok;
 static char drvname[BB_NAME_MAX + 4];
 
 static int dos() { return __c4dos_api && __c4dos_api[DOS_MAGIC_SLOT] == DOS_MAGIC; }
-static int dos1(int slot, int a) {
-    int (*f)(int);
+static int dos1(int slot, long a) {
+    int (*f)(long);
     if (!__c4dos_api[slot]) return 0 - 1;
-    f = (int (*)(int))__c4dos_api[slot];
+    f = (int (*)(long))__c4dos_api[slot];
     return f(a);
 }
-static int dos3(int slot, int a, int b, int c) {
-    int (*f)(int, int, int);
+static int dos3(int slot, long a, long b, long c) {
+    int (*f)(long, long, long);
     if (!__c4dos_api[slot]) return 0 - 1;
-    f = (int (*)(int, int, int))__c4dos_api[slot];
+    f = (int (*)(long, long, long))__c4dos_api[slot];
     return f(a, b, c);
 }
 // DOS v4's console slot (a function's address), or 0 when the console is
 // the machine's own
-static int dos_con(int slot) {
+static long dos_con(int slot) {
     if (!dos() || __c4dos_api[DOS_VERSION] < 4) return 0;
     return __c4dos_api[slot];
 }
@@ -85,11 +85,11 @@ static int drive1() {
     int old;
     if (!drive1_known) {
         drive1_known = 1;
-        if ((__c4_info() & C4I_DRV) && *(int *)BB_COUNT > 1) {
-            old = *(int *)BB_DRIVE;
-            *(int *)BB_DRIVE = 1;
-            drive1_ok = !*(int *)BB_RO;
-            *(int *)BB_DRIVE = old;
+        if ((__c4_info() & C4I_DRV) && *(long *)BB_COUNT > 1) {
+            old = *(long *)BB_DRIVE;
+            *(long *)BB_DRIVE = 1;
+            drive1_ok = !*(long *)BB_RO;
+            *(long *)BB_DRIVE = old;
         }
     }
     return drive1_ok;
@@ -133,7 +133,7 @@ static char *slurp(int fromdos, int h, int *n) {
             b = nb;
             cap = cap * 2;
         }
-        got = fromdos ? dos3(DOS_READ, h, (int)(b + *n), cap - *n) : read(h, b + *n, cap - *n);
+        got = fromdos ? dos3(DOS_READ, h, (long)(b + *n), cap - *n) : read(h, b + *n, cap - *n);
         if (got <= 0) break;
         *n = *n + got;
     }
@@ -152,14 +152,14 @@ int uopen(char *path, int flags) {
     if ((flags & 3) != 0) {
         // writing: where DOS puts it, or with no DOS onto drive 1
         if (dos()) {
-            if ((h = dos1(DOS_CREATE, (int)path)) < 0) return 0 - 1;
+            if ((h = dos1(DOS_CREATE, (long)path)) < 0) return 0 - 1;
             if ((fd = fd_new(F_DOSW, h)) >= 0) fd_pos[fd] = 0;
             return fd;
         }
         if (!drive1() || !(p1 = on1(path))) return 0 - 1;
-        *(int *)BB_WNAME = (int)p1;
-        if ((h = *(int *)BB_WNAME) < 0) return 0 - 1;
-        if ((fd = fd_new(F_DRVW, h)) < 0) { *(int *)BB_WCLOSE = h; return 0 - 1; }
+        *(long *)BB_WNAME = (long)p1;
+        if ((h = *(long *)BB_WNAME) < 0) return 0 - 1;
+        if ((fd = fd_new(F_DRVW, h)) < 0) { *(long *)BB_WCLOSE = h; return 0 - 1; }
         fd_pos[fd] = 0;
         return fd;
     }
@@ -167,7 +167,7 @@ int uopen(char *path, int flags) {
     // first), or with no DOS from drive 1 and then drive 0
     fromdos = 0;
     h = 0 - 1;
-    if (dos() && __c4dos_api[DOS_OPEN] && (h = dos1(DOS_OPEN, (int)path)) >= 0) fromdos = 1;
+    if (dos() && __c4dos_api[DOS_OPEN] && (h = dos1(DOS_OPEN, (long)path)) >= 0) fromdos = 1;
     else if (!dos() && drive1() && (p1 = on1(path)) && (h = open(p1, 0)) >= 0) fromdos = 0;
     else if ((h = open(path, 0)) < 0) return 0 - 1;
     b = slurp(fromdos, h, &n);
@@ -202,8 +202,8 @@ int uread(int fd, char *buf, int len) {
 
 // SYS_LSEEK64's two words (libc's lseek at 32 bits, plan-2gb A4): a
 // position a word holds, through ulseek below; past it, no
-int ulseek(int fd, int off, int whence);
-int ulseek64(int fd, int *pos, int whence) {
+long ulseek(int fd, long off, int whence);
+int ulseek64(int fd, long *pos, int whence) {
     int r;
     if (pos[1] != (pos[0] < 0 ? 0 - 1 : 0)) return 0 - 1;
     if ((r = ulseek(fd, pos[0], whence)) < 0) return r;
@@ -214,7 +214,7 @@ int ulseek64(int fd, int *pos, int whence) {
 // has got to (or goes nowhere): enough for ftell, which Doom pads its
 // saves by. Without it ftell said -1, every pad was a byte, and no save
 // loaded back.
-int ulseek(int fd, int off, int whence) {
+long ulseek(int fd, long off, int whence) {
     int at;
     if (fd >= 3 && fd < FD_MAX && (fd_kind[fd] == F_DOSW || fd_kind[fd] == F_DRVW)) {
         if ((whence == 1 || whence == 2) && off == 0) return fd_pos[fd];
@@ -241,11 +241,11 @@ int write(int fd, char *buf, int len) {
         return len;
     }
     if (fd >= 3 && fd < FD_MAX && fd_kind[fd] == F_DRVW) {
-        *(int *)BB_FD = fd_h[fd];
-        *(int *)BB_WADDR = (int)buf;
-        *(int *)BB_WLEN = len;
-        n = *(int *)BB_WLEN;
-    } else if (fd >= 3 && fd < FD_MAX && fd_kind[fd] == F_DOSW) n = dos3(DOS_WRITE, fd_h[fd], (int)buf, len);
+        *(long *)BB_FD = fd_h[fd];
+        *(long *)BB_WADDR = (long)buf;
+        *(long *)BB_WLEN = len;
+        n = *(long *)BB_WLEN;
+    } else if (fd >= 3 && fd < FD_MAX && fd_kind[fd] == F_DOSW) n = dos3(DOS_WRITE, fd_h[fd], (long)buf, len);
     else return 0 - 1;
     if (n > 0) fd_pos[fd] = fd_pos[fd] + n;
     return n;
@@ -257,7 +257,7 @@ int uclose(int fd) {
     if (fd < 3 || fd >= FD_MAX || !fd_kind[fd]) return 0 - 1;
     r = 0;
     if (fd_kind[fd] == F_MEM) free(fd_buf[fd]);
-    else if (fd_kind[fd] == F_DRVW) { *(int *)BB_WCLOSE = fd_h[fd]; r = *(int *)BB_WCLOSE; }
+    else if (fd_kind[fd] == F_DRVW) { *(long *)BB_WCLOSE = fd_h[fd]; r = *(long *)BB_WCLOSE; }
     else r = dos1(DOS_CLOSE, fd_h[fd]);
     fd_kind[fd] = 0;
     return r < 0 ? 0 - 1 : 0;
@@ -292,15 +292,15 @@ int uclose(int fd) {
 // do nothing, as C4IX has it (signal.h).
 enum { NSIGS = 65, SIG_GAP = 256 };
 int uexit(int code);
-static int sig_h[NSIGS];          // the program's: 0 SIG_DFL, 1 SIG_IGN, or a function
+static long sig_h[NSIGS];         // the program's: 0 SIG_DFL, 1 SIG_IGN, or a function
 static int sig_mine[NSIGS];       // 1 while the machine's handler for it is sig_trap
-static int sig_before[NSIGS];     // the machine's handler before sig_trap
+static long sig_before[NSIGS];    // the machine's handler before sig_trap
 static int sig_pend[NSIGS];       // came while a handler ran
 static int sig_busy;              // a handler is running
-static int sig_tlev;              // a TLEV instruction, as data: where sig_tramp returns to
+static long sig_tlev;             // a TLEV instruction, as data: where sig_tramp returns to
 
 static void sig_run(int sig) {
-    int h;
+    long h;
     void (*f)(int);
     h = sig_h[sig];
     if (h == 0) { if (sig == 2 || sig == 9 || sig == 15) uexit(128 + sig); }
@@ -324,21 +324,21 @@ static void sig_loop(int sig) {
     }
 }
 // what the second frame calls: of its eight words only SIG matters
-static void sig_tramp(int interval, int type, int sig, int mode, int a, int bp, int sp, int pc) {
+static void sig_tramp(int interval, int type, int sig, int mode, long a, long bp, long sp, long pc) {
     sig_loop(sig);
 }
 // the machine's handler. Its parameters are the trap's frame, and what is
 // assigned to them is what the trap's TLEV resumes with (as sched.c's
 // sched_trap): here sig_tramp, on a frame below this one that holds what
 // the trap holds
-static void sig_trap(int interval, int type, int sig, int mode, int a, int bp, int sp, int pc) {
-    int *f, *h;
+static void sig_trap(int interval, int type, int sig, int mode, long a, long bp, long sp, long pc) {
+    long *f, *h;
     if (sig < 1 || sig >= NSIGS || sig_h[sig] == 1) return;
     if (sig_busy) { sig_pend[sig] = 1; return; }
     sig_busy = 1;
     if (!sig_tlev) sig_tlev = __opcode("TLEV");
-    h = (int *)&sig_tramp;
-    f = (int *)&f - SIG_GAP;      // clear of this frame and the trap's
+    h = (long *)&sig_tramp;
+    f = (long *)&f - SIG_GAP;      // clear of this frame and the trap's
     *--f = interval;              // bp+9
     *--f = type;                  // bp+8
     *--f = sig;                   // bp+7
@@ -347,12 +347,12 @@ static void sig_trap(int interval, int type, int sig, int mode, int a, int bp, i
     *--f = bp;                    // bp+4
     *--f = sp;                    // bp+3
     *--f = pc;                    // bp+2
-    *--f = (int)&sig_tlev;        // bp+1: where sig_tramp's LEV lands
+    *--f = (long)&sig_tlev;        // bp+1: where sig_tramp's LEV lands
     --f;
-    *f = (int)f;                  // bp+0, itself, as the machine's are
-    bp = (int)f;
-    sp = (int)(f - h[1]);         // room for sig_tramp's locals (its ENT's operand)
-    pc = (int)(h + 2);            // past the ENT
+    *f = (long)f;                  // bp+0, itself, as the machine's are
+    bp = (long)f;
+    sp = (long)(f - h[1]);        // room for sig_tramp's locals (its ENT's operand)
+    pc = (long)(h + 2);           // past the ENT
 }
 // the machine's handlers as they were before the program's
 static void sig_restore() {
@@ -368,13 +368,13 @@ static void sig_restore() {
 // libc goes last (priority 100: docs/c4lc-design.md 13.3)
 void __attribute__((destructor (100))) __bare_sig_fini() { sig_restore(); }
 
-int signal(int sig, int h) {
-    int old;
+long signal(int sig, long h) {
+    long old;
     if (sig < 1 || sig >= NSIGS || sig == 9 || sig == 19) return 0 - 1;   // SIG_ERR; SIGKILL and SIGSTOP are not caught
     old = sig_h[sig];
     sig_h[sig] = h;
     if (h && !sig_mine[sig] && !__c4ke_exit) {
-        sig_before[sig] = (int)__c4_signal(sig, (int)&sig_trap);
+        sig_before[sig] = (long)__c4_signal(sig, (long)&sig_trap);
         sig_mine[sig] = 1;
     } else if (!h && sig_mine[sig]) {
         sig_mine[sig] = 0;
@@ -480,7 +480,7 @@ static int dir_exists(char *path) {
     return dir_exists(p + k) && dir_has(p + k, p + n + 1, xstrlen(p + n + 1));
 }
 
-int ustat2(char *path, int *out, int n) {
+int ustat2(char *path, long *out, int n) {
     int fd, size, i, type;
     type = 2;                            // a file (ST_TYPE)
     size = 0;
@@ -559,8 +559,8 @@ int ureaddir2(char *path, int index, char *buf, int len) {
     uclose(fd);
     return got;
 }
-int ustat(char *path, int *out) { return ustat2(path, out, 3); }
-int ufstat(int fd, int *out, int n) {
+int ustat(char *path, long *out) { return ustat2(path, out, 3); }
+int ufstat(int fd, long *out, int n) {
     int i;
     if (fd < 0 || fd >= FD_MAX || (fd >= 3 && !fd_kind[fd])) return 0 - 1;
     i = 0;
@@ -590,10 +590,10 @@ char **uenviron() { return empty_env; }
 // a file deleted: through DOS (slot 18), or with no DOS off drive 1
 int uunlink(char *path) {
     char *p1;
-    if (dos()) return __c4dos_api[DOS_VERSION] >= 4 ? dos1(DOS_UNLINK, (int)path) : 0 - 1;
+    if (dos()) return __c4dos_api[DOS_VERSION] >= 4 ? dos1(DOS_UNLINK, (long)path) : 0 - 1;
     if (!drive1() || !(p1 = on1(path))) return 0 - 1;
-    *(int *)BB_UNLINK = (int)p1;
-    return *(int *)BB_UNLINK;
+    *(long *)BB_UNLINK = (long)p1;
+    return *(long *)BB_UNLINK;
 }
 
 // rename: the file copied under its new name, then the old one deleted.
@@ -616,21 +616,21 @@ int urename(char *path, char *newname) {
 int umkdir(char *path) { return 0 - 1; }
 int udup(int fd) { return 0 - 1; }
 int udup2(int oldfd, int newfd) { return 0 - 1; }
-int upipe(int *fds) { return 0 - 1; }
+int upipe(long *fds) { return 0 - 1; }
 int uexecve(char *path, char **argv, char **envp) { return 0 - 1; }
-int uwaitpid(int pid, int *st, int opts) { return 0 - 1; }
+int uwaitpid(int pid, long *st, int opts) { return 0 - 1; }
 int ulink(char *path, char *newpath) { return 0 - 1; }
 // no symbolic links on the bare machine: a path's record is its own
 int usymlink(char *target, char *path) { return 0 - 1; }       // EPERM
-int ulstat2(char *path, int *out, int n) { return ustat2(path, out, n); }
+int ulstat2(char *path, long *out, int n) { return ustat2(path, out, n); }
 int urealpath(char *path, char *buf, int len) { return 0 - 38; }   // ENOSYS
 // no times kept on the bare machine: accepted, and nothing changed
-int uutime(char *path, int *tv, int flags) { return 0; }
+int uutime(char *path, long *tv, int flags) { return 0; }
 // no modes kept on the bare machine (F3): open and mkdir as they are
 int uopen3(char *path, int flags, int mode) { return uopen(path, flags); }
 int umkdir2(char *path, int mode) { return umkdir(path); }
 // ... nor owners, so access asks only whether it is there
-int ufaccess(char *path, int mode) { int st[4]; return ustat2(path, st, 4) == 0 ? 0 : 0 - 2; }
+int ufaccess(char *path, int mode) { long st[4]; return ustat2(path, st, 4) == 0 ? 0 : 0 - 2; }
 // ... nor modes and owners to change (libarc's tar sets them where it can)
 int uchmod(char *path, int mode) { return 0; }
 int umkfifo(char *path, int mode) { return 0 - 1; }     // no FIFOs (F6)
@@ -646,14 +646,14 @@ int ufork() { return 0 - 38; }   // ENOSYS: no MMU
 // WHICH 1 is the machine's own milliseconds since the start.
 enum { C4I_WORLD_B = 0x2000000, BW_SECS = 0x5a0, BW_MSECS = 0x5a4, BW_RANDOM = 0x5a8, BW_CAPS = 0x5ac };
 static int bw_s0, bw_ms0, bw_t0, bw_got;
-int uclock(int which, int *out) {
+int uclock(int which, long *out) {
     int s, t, m, n, d;
     if (which == 1) { t = __time(); out[0] = t / 1000; out[1] = (t % 1000) * 1000000; return 0; }
     if (which != 0) return 0 - 1;
     if (!bw_got) {
-        if (!(__c4_info() & C4I_WORLD_B) || !(*(int *)BW_CAPS & 1)) return 0 - 1;
+        if (!(__c4_info() & C4I_WORLD_B) || !(*(long *)BW_CAPS & 1)) return 0 - 1;
         n = 0;
-        do { s = *(int *)BW_SECS; m = *(int *)BW_MSECS; t = *(int *)BW_SECS; ++n; } while (s != t && n < 4);
+        do { s = *(long *)BW_SECS; m = *(long *)BW_MSECS; t = *(long *)BW_SECS; ++n; } while (s != t && n < 4);
         bw_t0 = __time(); bw_s0 = t; bw_ms0 = m; bw_got = 1;
     }
     d = __time() - bw_t0 + bw_ms0;
@@ -663,11 +663,11 @@ int uclock(int which, int *out) {
 }
 int ugetrandom(char *buf, int len) {
     int k, w;
-    if (!(__c4_info() & C4I_WORLD_B) || !(*(int *)BW_CAPS & 2)) return 0 - 1;
+    if (!(__c4_info() & C4I_WORLD_B) || !(*(long *)BW_CAPS & 2)) return 0 - 1;
     k = 0;
     w = 0;
     while (k < len) {
-        if (!(k & 3)) w = *(int *)BW_RANDOM;
+        if (!(k & 3)) w = *(long *)BW_RANDOM;
         buf[k] = (w >> (8 * (k & 3))) & 255;
         ++k;
     }

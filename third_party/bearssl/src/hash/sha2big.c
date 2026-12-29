@@ -116,7 +116,7 @@ sha2big_round(const unsigned char *buf, uint64_t *val)
 
 	cx = cx_find();
 	if (cx) {
-		cx_sha512(cx, (int)val, (int)buf, 1);
+		cx_sha512(cx, (long)val, (long)buf, 1);
 		return;
 	}
 	br_range_dec64be(w, 16, buf);
@@ -169,7 +169,7 @@ sha2big_update(br_sha384_context *cc, const void *data, size_t len)
 
 			if (cx) {
 				clen = len & ~(size_t)127;
-				cx_sha512(cx, (int)cc->val, (int)buf,
+				cx_sha512(cx, (long)cc->val, (long)buf,
 					(int)(clen / 128));
 				buf += clen;
 				len -= clen;

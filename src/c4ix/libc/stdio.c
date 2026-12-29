@@ -79,13 +79,13 @@ static int file_buf(FILE *f) {
 // whose owner is the thread's block (the first thread's is 1), so that a
 // call inside another -- vfprintf's fputc, fclose's fflush -- takes it
 // again. Nothing is locked until the program makes a thread.
-int *__c4ix_tb();
+long *__c4ix_tb();
 int __c4ix_threads();
-void umutex_lock(int *m);
-void umutex_unlock(int *m);
-static int stdio_me() { int *tb; tb = __c4ix_tb(); return tb ? (int)tb : 1; }
+void umutex_lock(long *m);
+void umutex_unlock(long *m);
+static long stdio_me() { long *tb; tb = __c4ix_tb(); return tb ? (long)tb : 1; }
 static void stdio_lock(FILE *f) {
-    int me;
+    long me;
     if (!__c4ix_threads()) return;
     me = stdio_me();
     if (f->lkown == me) { ++f->lkdep; return; }
@@ -438,7 +438,7 @@ static void scan_store64(int *dst, int size, long long vv) {
     else { dst[0] = (int)vv; dst[1] = (int)(vv >> 16 >> 16); }
 }
 
-static int scan_core(struct src *r, char *fmt, int *ap) {
+static int scan_core(struct src *r, char *fmt, va_list ap) {
     int done, c, skip, width, size, conv, base, neg, digits, d, k, inv, lo, hi;
     unsigned int v;
     long long vv;
@@ -474,10 +474,19 @@ static int scan_core(struct src *r, char *fmt, int *ap) {
         if (*fmt == 'h') { ++fmt; size = 1; if (*fmt == 'h') { ++fmt; size = 2; } }
         else if (*fmt == 'l') { ++fmt; size = 4; if (*fmt == 'l') { ++fmt; size = 3; } }
         else if (*fmt == 'L' || *fmt == 'q') { ++fmt; size = 3; }
+#ifdef __c4_lp64__
+        // LP64: size_t, intmax_t and ptrdiff_t are a long's 8 bytes, as l
+        else if (*fmt == 'z' || *fmt == 'j' || *fmt == 't') { ++fmt; size = 4; }
+#else
         else if (*fmt == 'z' || *fmt == 'j' || *fmt == 't') ++fmt;
+#endif
         conv = *fmt++;
         if (conv == 'n') {
+#ifdef __c4_lp64__
+            if (!skip) scan_store(va_arg(ap, int *), size == 4 ? 3 : size, r->n);   // %ln: 8 bytes
+#else
             if (!skip) scan_store(va_arg(ap, int *), size == 4 ? 0 : size, r->n);
+#endif
             continue;
         }
         if (conv != 'c' && conv != '[') {
@@ -581,27 +590,33 @@ static int scan_core(struct src *r, char *fmt, int *ap) {
         if (!digits) return c == EOF && done == 0 ? EOF : done;
         if (neg) { v = -v; vv = 0 - vv; }
         if (!skip) {
+#ifdef __c4_lp64__
+            // LP64: %d an int's 4 bytes, %ld and %lld 8, low ones first
+            if (size == 3 || size == 4) scan_store64(va_arg(ap, int *), size, vv);
+            else scan_store(va_arg(ap, int *), size, v);
+#else
             if (size == 3 || (sizeof(int) == 8 && (size == 0 || size == 4))) scan_store64(va_arg(ap, int *), size, vv);
             else scan_store(va_arg(ap, int *), size == 4 ? 0 : size, v);
+#endif
             ++done;
         }
     }
     return done;
 }
 
-static int vfscanf__u(FILE *f, char *fmt, int *ap) {
+static int vfscanf__u(FILE *f, char *fmt, va_list ap) {
     struct src r;
     r.f = f; r.s = 0; r.n = 0;
     return scan_core(&r, fmt, ap);
 }
 
-int vsscanf(char *s, char *fmt, int *ap) {
+int vsscanf(char *s, char *fmt, va_list ap) {
     struct src r;
     r.f = 0; r.s = s; r.n = 0;
     return scan_core(&r, fmt, ap);
 }
 
-int vscanf(char *fmt, int *ap) { return vfscanf(stdin, fmt, ap); }
+int vscanf(char *fmt, va_list ap) { return vfscanf(stdin, fmt, ap); }
 
 int sscanf(char *s, char *fmt, ...) {
     va_list ap;
@@ -804,10 +819,10 @@ static int pos_at(char *s, int *len) {
     *len = i + 1;
     return n;
 }
-static int *pos_arg(char *fmt, int *ap, int want) {
+static va_list pos_arg(char *fmt, va_list ap, int want) {
     char *s;
     int i, len, ll, w;
-    if (sizeof(int) == 8) return ap + want - 1;
+    if (sizeof(long) == 8) return ap + want - 1;     // a 64-bit machine's: a word each
     i = 1;
     while (i < want) {
         w = 1;
@@ -832,11 +847,14 @@ static int *pos_arg(char *fmt, int *ap, int want) {
     return ap;
 }
 
-static int fmt_core(struct sink *k, char *fmt, int *ap) {
+static int fmt_core(struct sink *k, char *fmt, va_list ap) {
     int left, zero, plus, space, alt, width, prec, c, v, n, ll, pos;
     unsigned int hi, lo;
     char *s, *fmt0;
-    int *ap0;
+    va_list ap0;
+#ifdef __c4_lp64__
+    long w;
+#endif
     fmt0 = fmt;
     ap0 = ap;
     while ((c = *fmt++)) {
@@ -875,12 +893,55 @@ static int fmt_core(struct sink *k, char *fmt, int *ap) {
         // pushes it (c4lc-design 14.7)
         ll = 0;
         while (*fmt == 'h' || *fmt == 'l' || *fmt == 'z' || *fmt == 'j' || *fmt == 't' || *fmt == 'L' || *fmt == 'q') {
+#ifdef __c4_lp64__
+            // LP64 (plan-lp64): ll is 1 for any length but h and hh, the
+            // word's conversion; without one, an int's, the word's low 32 bits
+            if (*fmt != 'h') ll = 1;
+#else
             // ll, q, and j (an intmax_t is a long long): two words at 32 bits
             if (*fmt == 'q' || *fmt == 'j' || (*fmt == 'l' && fmt[1] == 'l')) ll = sizeof(int) == 4;
+#endif
             ++fmt;
         }
         c = *fmt++;
         if (pos) ap = pos_arg(fmt0, ap0, pos);
+#ifdef __c4_lp64__
+        if (c == 'd' || c == 'i' || c == 'u' || c == 'x' || c == 'X' || c == 'o') {
+            w = va_arg(ap, long);
+            if (!ll) w = (c == 'd' || c == 'i') ? (long)(int)w : (long)(unsigned int)w;
+            n = 0;
+            if ((c == 'd' || c == 'i') && w < 0) { n = 1; w = 0 - w; }
+            hi = (unsigned int)(w >> 32);
+            lo = (unsigned int)w;
+            if (c == 'd' || c == 'i') fmt_int(k, hi, lo, n, 10, 0, left, zero, plus, space, 0, width, prec);
+            else if (c == 'u') fmt_int(k, hi, lo, 0, 10, 0, left, zero, 0, 0, 0, width, prec);
+            else if (c == 'o') fmt_int(k, hi, lo, 0, 8, 0, left, zero, 0, 0, alt, width, prec);
+            else fmt_int(k, hi, lo, 0, 16, c == 'X', left, zero, 0, 0, alt, width, prec);
+            continue;
+        }
+        if (c == 'p') {
+            w = va_arg(ap, long);
+            if (w) fmt_int(k, (unsigned int)(w >> 32), (unsigned int)w, 0, 16, 0, left, zero, 0, 0, 1, width, prec);
+            else {
+                s = "(nil)";
+                if (!left) sink_pad(k, ' ', width - 5);
+                while (*s) { sink_put(k, *s); ++s; }
+                if (left) sink_pad(k, ' ', width - 5);
+            }
+            continue;
+        }
+        if (c == 'n') {
+            if (ll) *va_arg(ap, long *) = k->n;
+            else *va_arg(ap, int *) = k->n;
+            continue;
+        }
+        if (c == 'f' || c == 'e' || c == 'g' || c == 'E' || c == 'G' || c == 'F') {
+            // a double: its word's bits
+            w = va_arg(ap, long);
+            fmt_fp(k, (unsigned int)(w >> 32), (unsigned int)w, c, left, zero, plus, space, alt, width, prec);
+            continue;
+        }
+#endif
         hi = 0;
         if (ll && (c == 'd' || c == 'i' || c == 'u' || c == 'x' || c == 'X' || c == 'o')) hi = va_arg(ap, unsigned int);
         // a 64-bit machine's word, which every length is there: its two
@@ -948,14 +1009,14 @@ static int fmt_core(struct sink *k, char *fmt, int *ap) {
     return k->n;
 }
 
-static int vfprintf__u(FILE *f, char *fmt, int *ap) {
+static int vfprintf__u(FILE *f, char *fmt, va_list ap) {
     struct sink k;
     k.f = f; k.s = 0; k.cap = 0; k.n = 0;
     fmt_core(&k, fmt, ap);
     return ferror(f) ? -1 : k.n;
 }
 
-int vsnprintf(char *s, int n, char *fmt, int *ap) {
+int vsnprintf(char *s, int n, char *fmt, va_list ap) {
     struct sink k;
     k.f = 0; k.s = s; k.cap = n; k.n = 0;
     fmt_core(&k, fmt, ap);
@@ -963,8 +1024,8 @@ int vsnprintf(char *s, int n, char *fmt, int *ap) {
     return k.n;
 }
 
-int vsprintf(char *s, char *fmt, int *ap) { return vsnprintf(s, INT_MAX, fmt, ap); }
-int vprintf(char *fmt, int *ap) { return vfprintf(stdout, fmt, ap); }
+int vsprintf(char *s, char *fmt, va_list ap) { return vsnprintf(s, INT_MAX, fmt, ap); }
+int vprintf(char *fmt, va_list ap) { return vfprintf(stdout, fmt, ap); }
 
 int printf(char *fmt, ...) {
     va_list ap;
@@ -1000,7 +1061,7 @@ int sprintf(char *s, char *fmt, ...) {
 }
 
 // a new block holding what FMT makes: its length, or -1
-int vasprintf(char **out, char *fmt, int *ap) {
+int vasprintf(char **out, char *fmt, va_list ap) {
     char one[4];
     int n;
     n = vsnprintf(one, 1, fmt, ap);
@@ -1244,7 +1305,7 @@ void rewind(FILE *f) {
     stdio_unlock(f);
 }
 
-int vfscanf(FILE *f, char *fmt, int *ap) {
+int vfscanf(FILE *f, char *fmt, va_list ap) {
     int r;
     stdio_lock(f);
     r = vfscanf__u(f, fmt, ap);
@@ -1274,7 +1335,7 @@ int fclose(FILE *f) {
     return r;
 }
 
-int vfprintf(FILE *f, char *fmt, int *ap) {
+int vfprintf(FILE *f, char *fmt, va_list ap) {
     int r;
     stdio_lock(f);
     r = vfprintf__u(f, fmt, ap);

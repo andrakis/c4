@@ -3153,6 +3153,212 @@ ints, negation, widening to 64 bits, octal, a table's initializer,
 literals past 32 and past 63 bits, and small ones and suffixes as
 before.
 
+### 14.45 `-mlp64`: four-byte ints at 64 bits, storage (plan-lp64 L2a, 2026-12-28)
+
+At 64 bits c4's `int` is the word (14.1). Real 64-bit Unix is LP64: `int`,
+`unsigned`, `int32_t` and `float` are 4 bytes, `long`, pointers and
+`size_t` 8. PostgreSQL's tuples, pages and catalog structs are laid over
+those 4-byte types (~/gate/plans/plan-lp64.md, which measured why c4's own
+code stays as it is: about 8,100 places in it take `int` for a word).
+`-mlp64` gives a unit the LP64 model; `-milp64` is today's, and the
+default. At 32 bits both are ILP32 and change nothing. This is the
+storage half; what an `int`'s arithmetic gives is L2b's (14.46), so a
+value past 32 bits is cut where it is stored, as it would be in C's 4
+bytes, and not before.
+
+- **Sizes:** `int`, `unsigned`, `__c4_int32` and `float` are 4 bytes and
+  4-aligned (`p:w4?`, `t:w4?`, `g:w4?`: the parser's, the tree pass's and the
+  generator's sizes agree). Arrays and members pack by them, so struct
+  layout is gcc -m64's (`p:slayout` as before, with these sizes); a bit-field
+  of an `int` type has a 4-byte unit.
+- **Function pointers are pointers.** c4 has typed a pointer to a function
+  returning `void`, `char` or `int` as `int` (14.25). Under `-mlp64` every
+  function pointer has a type of its own (`p:fnsig`), 8 bytes, so a table of
+  them is a table of pointers.
+- **Loads and stores:** `LW` (an `int` or `int32_t`), `LWU` (an `unsigned`
+  or a `float`) and `SW`, the 4-byte opcodes (plan-lp64 L1), wherever such a
+  value is in memory: globals, members, elements, through pointers, and a
+  local or a parameter in its word slot, read and written by its low four
+  bytes there (so `*&i` and `i` agree). An `unsigned` load needs no mask:
+  `LWU` zero-extends. Initialized data writes 4 bytes for each (`g:put4`),
+  and a wide string's characters are 4 bytes (`wchar_t` is an `int`).
+- **An address cannot initialize a 4-byte int** (`int x = (int)&y;` at file
+  scope, or such an element): an error, as gcc's. A pointer's or a function
+  pointer's slot is patched as a word, as always.
+- **The image says it:** an `-mlp64` object or image is format version 4
+  (c4r.lisp's `c4r:lp64`): v3's layout, its ints 4 bytes. load-c4r.c loads
+  it. c4rlink links only units of one model and writes theirs, an LP64
+  program's `-l` libraries at `/lib/lp64/`, and C4IX's loader refuses a
+  library of the other model (plan-lp64 L3; src/c4cc/README.md's format).
+- **Headers** are told by `__LP64__`, `_LP64` and `__c4_lp64__`, defined
+  by both drivers (c4lc.lisp, c4sc's body.h) under `-mlp64` at 64 bits.
+
+Measured: the 6,432 compiles of the 2026-12-26 full compare run (the
+64-bit disk, the 32-bit images, the CD), without the flag, are the same
+bytes before and after (helios ~/gate/lp64/cmp-l2a.txt).
+
+Tests: `c4lc_lp64.c` (sizes, offsets, a struct's bytes, strides, extending
+loads, neighbour-keeping stores, initialized data, an address-taken local,
+bit-fields, function-pointer tables, floats, a wide string), gcc -m64's
+golden at 64 bits by the Lisp and lc64, gcc -m32's at 32, in test-c4lc
+plain, `-O` and `-minline`.
+
+### 14.46 `-mlp64`: C's int at 64 bits, semantics (plan-lp64 L2b, 2026-12-29)
+
+14.45 made `-mlp64`'s ints 4 bytes in memory and left their arithmetic
+the word's. This is the other half: under `-mlp64` on a 64-bit target the
+unit computes as gcc -m64 does. At 32 bits, and without the flag, nothing
+here changes (every rule below asks `p:lp?`, `g:lp?` or `t:lp?` first).
+
+- **`int` is C's 32-bit int.** It takes `__c4_int32`'s machinery (14.19)
+  whole: kept sign-extended in a word, a result that can leave the range
+  (`+ - * << /`, unary `-`, the value of `++x` and `--x`) cut back, and a
+  conversion to it from anything wider (a cast, an assignment, a return,
+  an inlined call's argument) cut too. The cut is `SXW` (plan-lp64 L1),
+  one instruction, where `int32_t` at ILP64 spends six. `g:i32?` (and
+  `p:i32?`) is "int32_t, or -mlp64's int"; `g:i32t` the type an int32
+  operation gives, `int` here. `__c4_int32` is `int` under `-mlp64`, as at
+  32 bits, so `int32_t` and `int` are one type, as in C. Plain and signed
+  int, enums, the implicit int and the promotions of the narrow types were
+  `p:INT` already, so `p:specdone` and the promotions needed nothing new:
+  what changed is what `p:INT` means to the generator, `p:tfold`
+  (constants fold at 32 bits) and `p:convval`.
+- **Conversions are C's.** int meets long (`p:LL`, the word) in long, and
+  long from int is the sign-extended word itself; int from long, from a
+  pointer or from an unsigned is cut and sign-extended; `unsigned` stays
+  32 bits, masked. The usual arithmetic conversions were already C's with
+  `long` a type of its own (14.23).
+- **Literals** take C's types: `-mlp64` at 64 bits turns on `lex:cnums`
+  (14.19), whatever `-conforming` says: `2147483648` and `4294967295` are
+  `long`, `0x80000000` is `unsigned`, `0x100000000` `long`,
+  `0xFFFFFFFFFFFFFFFF` `unsigned long`. An unsigned long constant past 2^63
+  keeps its type in an initializer (`p:lpuns?`), so a double it initializes
+  is its value; c4 had read its bits as a negative word.
+- **`?:` takes C's type** (`g:lpcond`), not the else-arm's (14.1): two
+  arithmetic arms meet in the usual conversions, each converted to it; a
+  pointer or a function pointer against an integer (its null constant) is
+  the pointer. So `(k ? p : 0) + 1` steps by elements and `(k ? 1L : i) * i`
+  is a long product. The parser types no `?:` beyond folding one.
+- **`sizeof` is `unsigned long`** (`p:szty`, `g:szty`; plan-lp64 Q6), C's
+  `size_t` at LP64, so `-1 < sizeof x` is false, as gcc has it. ILP64's
+  signed size (14.25) is unchanged.
+- **A case label** is converted to the type the switch's value promotes to
+  (`g:swcase`): `case 0x80000000:` of an int is INT_MIN.
+- **Warnings**, as gcc's: "cast from pointer to integer of different size"
+  (a pointer, a function pointer or a function's name made a `char`,
+  `short`, `int` or `unsigned`; not a `_Bool`) and "cast to pointer from
+  integer of different size" (one of those made a pointer, unless it is a
+  constant). They name the function and the line, and the compile goes on.
+  They are printed as c4lc's other warnings are (the const ones), on its
+  standard output: c4sp has no standard error.
+- `sizeof L"..."` counts 4 bytes a character, `wchar_t` being an int.
+
+What is not done here: libc's LP64 forms (`va_list` a `long *`, the
+printf and scanf widths, `size_t`, malloc's alignment) are plan-lp64
+L5's, in libc's LP64 copy, /lib/lp64/libc.c4s (src/c4ix/libc/README.md,
+"Two copies"); `c4lc_vwide.c` and `c4lc_lp64b.c` read their bundle's
+words as longs under `__c4_lp64__` themselves. An enum constant past
+INT_MAX is still `int` (gcc makes it unsigned).
+
+c4lc's builtins were typed `int` (L2b's limit); since plan-lp64 L6, under
+`-mlp64` at 64 bits, those that give an address (`malloc`, `realloc`,
+`memset`, `memcpy`, `__c4_ops_list`, `__builtin_alloca`, a VLA's
+`__builtin_vla`) are `void *` (`g:sysptrs`), and those that give a machine
+word (`__c4_opcode`, `__opcode`, `__builtin`, `__c4_invoke`, `__c4_signal`,
+`install_trap_handler`, `__c4_cas`, `__c4_xchg`, `__c4_fadd`,
+`__c4_cycles`, `__time`) are `long` (`g:syswords`, `g:systy`). As `int`,
+sizeof gave 4, arithmetic on the result was an int's, cut to 32 bits (an
+address past 2 GB lost its top half), and `char *p = malloc(n)` was warned
+of. The rest stay `int`, and ILP64's and 32 bits' types are unchanged.
+A char pointer's difference (`p - q`, both `char *`) is a `long` under
+`-mlp64` too; it had the pointer's type, as at ILP64, so `(int)(p - q)`
+was warned of as a pointer cast.
+Test: `c4lc_lp64c.c`, one golden for gcc -m64 and -m32 and c4lc in both
+models.
+
+Measured: the 6,432 compiles of the full compare run, without the flag,
+are the same bytes before and after (helios ~/gate/lp64/cmp-l2b.txt).
+
+Tests: `c4lc_lp64b.c` (int wrap in globals, locals, members, elements and
+through pointers, ++ and -- and the compound assignments, folded
+constants; promotions; int against long and unsigned, in calls, returns
+and assignments; tables of function pointers; a variadic's int and long
+arguments; under `__LP64__` the literals' types, `?:`, `sizeof`'s type and
+a case label), gcc -m64 -fwrapv's golden at 64 bits by the Lisp and lc64,
+with both warnings, gcc -m32 -fwrapv's at 32 with neither, plain, `-O` and
+`-minline`; and the batteries `c4lc_m4 m9 long size fnret h16 u8 uint i32
+cnum edgaps vwide` under `-mlp64` at 64 bits against their goldens, which
+are gcc -m64's answers (test-c4lc).
+
+### 14.47 The difference of two char pointers (2026-12-28)
+
+`p - q` of two pointers of one type is C's `ptrdiff_t`, a `long`: the word,
+signed (`g:WLONG`; an `int` on a 32-bit target, where the two are one type).
+c4lc made it so for every element size but one: with `char *`, `unsigned
+char *` and `void *` (void is char), whose difference needs no division, it
+kept the pointers' own type, in `g:typeof` and in `g:expr` alike. The number
+was right; what it met was not. Against an `unsigned int` a pointer is no
+`long`, so at 64 bits `(p - q) < 1u` and `(p - q) * u` took the unsigned
+answer where C takes the signed one, and `sizeof (p - q)` was a pointer's
+size (the same 8, by luck). Found by plan-lp64's measurement, where it made
+`(int)(s - q + 1)` look like a pointer cut to an int (~/gate/plans/plan-lp64.md
+section 8). c4fc's type rule (`CT` of `n_bin`, gen.f) had the same test and
+has the same fix; its code was already right.
+
+The difference itself is still one `SUB`. What changed, over every compile
+of the 2026-12-26 full compare run (6,432: the 64-bit disk, the 32-bit
+images, the CD), by the compiler before and after (helios ~/gate/lp64,
+cmp.sh and cmp-new.txt): 6,282 are the same bytes, 100 fail alike before and
+after (their inputs are made in other trees), and 50 differ, 20 at 64 bits
+and 30 at 32, none failing:
+
+- 33 only reorder: an operand that is a difference is now a `long`, so it is
+  no longer moved to the left as a pointer is (strlcat, Dropbear's compat.c,
+  Busybox's ash, vim, c4m.c, the c4bb firmware);
+- 7 are 2 or 3 words shorter for the same reason (`5 + (last - in)` is no
+  longer stepped as a pointer: zlib's inffast, pcre2, mc, NetSurf, Simon
+  Tatham's net.c), and 4 one `ADD` longer, a constant no longer folded into
+  a pointer's step (vim's userfunc.c and message.c at both sizes);
+- 6 now give C's answer where they did not: at 32 bits a difference widened
+  to a `long long` takes its sign (vim's evalfunc.c and strings.c, eight
+  sites of `(varnumber_T)(p - q)`, whose high word was 0); against an
+  `unsigned long` it orders as unsigned (vim's highlight.c at both sizes,
+  NetSurf's libnsbmp); and divided by a `size_t` it divides unsigned, by the
+  helper (glib's gqsort.c), as C has it.
+
+Tests: `c4lc_pdiff.c`, gcc -m32's and -m64's goldens, in test-c4lc plain,
+`-O` and `-minline`, and in `C4FC_GEN_SWEEP`.
+
+
+### 14.49 `-mlp64`: a local int array's initializer, 4 bytes an element (plan-lp64 L7, 2026-12-29)
+
+A block-scope array given a brace list (or `L"..."`) is filled by stores
+after ENT (`g:eminit/0`): bytes for a char array, two bytes for a short
+one (`g:linit/half`), and otherwise a word a step (`g:linit/word`, LEA's
+word offsets). Under `-mlp64` an int, unsigned, int32_t, float or wchar_t
+element is 4 bytes, and its array's frame room 4 bytes an element, but its
+stores were still a word a step: element i landed at 8i, the odd elements
+were left 0, and the second half of the list was written past the array
+into the locals beside it. PostgreSQL's `index_build` has
+`const int progress_index[] = { ... }` in a block beside its `int
+save_nestlevel`, which then held 15 (`PROGRESS_SCAN_BLOCKS_TOTAL`), and
+`AtEOXact_GUC` failed its assertion (or, without asserts, the buffer pins
+went wrong later: initdb's `VACUUM FREEZE`).
+
+**c4lc** (`c4lc-gen.lisp`): such an array's mode is 4 (`g:w4?`), and
+`g:linit/w4` stores each element with SW at 4 bytes a step, as a global's
+array is laid out (`g:delems`' 4). Long lists already went by a template
+of the array's bytes (`g:ltemplate`, `g:iput`), which was right. At ILP64
+and at 32 bits nothing changes (`g:w4?` is false there).
+
+**c4fc** is ILP64 only (plan-lp64 Q8).
+
+`src/tests/c4lc_lp64d.c` (test-c4lc, one golden for gcc -m64 and -m32,
+the Lisp and lc64 with and without `-mlp64`, lc32): index_build's shape,
+int, unsigned, int32_t, short and char lists with their zero fill and
+their neighbours, a long list and a long zero fill (the template), floats,
+wide strings, and a function entered again.
+
 ### 14.50 A parameter with no type beside one with a type (2026-12-30)
 
 `long double f(long double x, y)` is no prototype C has: once one parameter

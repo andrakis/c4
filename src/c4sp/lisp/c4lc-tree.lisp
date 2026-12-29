@@ -75,14 +75,21 @@
 ;; compute, unsigned operands included.
 
 ;; sizeof a non-struct type, as c4lc-gen's g:tysize answers it
+;; -mlp64 (c4lc-parse's p:w4?): int, unsigned, int32_t and float in 4 bytes
+(define tree:lp64 false)
+(define t:w4? (lambda (ty)
+	(if (if tree:lp64 (= (sys:wordsize) 8) false)
+		(if (= ty 1) true (if (= ty 768) true (if (= ty 1024960) true (= ty 1025024))))
+	false)))
 (define t:tysize (lambda (ty)
 	(if (= ty 0) 1
+	(if (t:w4? ty) 4
 	(if (< ty 512) (sys:wordsize)
 	(if (> (- (- ty 512) (* 64 (/ (- ty 512) 64))) 0) (sys:wordsize)
 	(if (if (= ty 512) true (if (= ty 576) true (= ty 1025152))) 1
 	(if (if (= ty 640) true (= ty 704)) 2
 	(if (if (= ty 896) true (if (= ty 960) true (= ty 1025088))) 8
-	(sys:wordsize)))))))))
+	(sys:wordsize))))))))))
 
 (define t:binops '(add sub mul div mod shl shr band bor bxor
 	eq ne lt gt le ge))
@@ -108,7 +115,7 @@
 			(begin
 				(set! t:nfold (+ t:nfold 1))
 				;; word size follows the host, like c4lc-gen's g:WORD
-				(t:mknum (t:tysize (t:second e)) p:SIZE)))
+				(t:mknum (t:tysize (t:second e)) (p:szty))))
 		(if (= h 'call)
 			(t:cons 'call (t:cons (t:second e) (t:fexprs (tail (tail e)) (list))))
 		(if (= h 'comma) (t:cons 'comma (t:fexprs (tail e) (list)))
@@ -613,6 +620,11 @@
 ;; that converts (the narrow integers and uint) the conversion is written
 ;; out as a cast. char keeps c4's own behaviour.
 (define t:convty? (lambda (ty)
+	(if (if (= ty 1) (t:lp?) false) true (t:convty?/0 ty))))
+;; -mlp64's int is C's 32-bit int (c4lc-design 14.46): a wider argument is
+;; cut, as an int32's is
+(define t:lp? (lambda () (if tree:lp64 (= (sys:wordsize) 8) false)))
+(define t:convty?/0 (lambda (ty)
 	(if (= ty 512) true (if (= ty 576) true (if (= ty 640) true
 	(if (= ty 704) true (if (= ty 768) true (if (= ty 1025152) true
 	;; int32 at 64 bits (c4lc-parse's p:I32): a wider argument is cut

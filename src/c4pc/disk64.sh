@@ -9,6 +9,13 @@
 # the 32-bit system; the ports, ports/README.md, are here), no MMU, no accelerators; and no /build in the root
 # archive, so b4ke inside makes everything the first time.
 #
+# The libraries twice (plan-lp64 L5, Q9): as every program here is built
+# (ILP64, an int the word), in /lib and /usr/lib, and compiled -mlp64 for
+# LP64 programs (a 4-byte int; c4lc -mlp64, cc -mlp64), in lp64/ beside
+# each: /lib/lp64/libc.c4s, libc4ix.c4s and libarc.c4s, which the loader
+# maps for an LP64 program, and /usr/lib/lp64/libc4ix.c4l and libarc.c4l,
+# cc -mlp64's -l. libgui has no LP64 copy (c4cc builds its sources too).
+#
 #   OUT=dir   where the disk is made (default .c4pc/disk64), as a folder;
 #             the Makefile tars it into .c4pc/disk64.tar
 #   JOBS=n    compiles at once (default 3)
@@ -71,6 +78,30 @@ $LC -conforming -fno-builtin -c -I src/c4ix/libc/include -I src/c4ix/libc src/c4
 $LINK -r $T/iconv.c4o -o $T/lib/libiconv.c4l > /dev/null
 for m in libc4ix libarc libgui libc; do cp $T/lib/$m.c4s "$OUT/c4ix-$m.c4s"; done
 
+# ---- the LP64 copies (plan-lp64 L5): the same compiles with -mlp64, in
+# $T/lp64 and $T/lib/lp64; the disk's c4ix-lp64-NAME.c4s are /lib/lp64's ----
+say "the libraries' LP64 copies: libc4ix and libarc, static and shared; libc"
+LP=-mlp64
+mkdir -p $T/lp64 $T/lib/lp64
+$LC $LP -c -I src/c4ix/include src/c4ix/lib/libc4ix.c $T/lp64/libc4ix.c4o > /dev/null
+$LINK -r $T/lp64/libc4ix.c4o -o $T/lp64/libc4ix.c4l > /dev/null
+$LC $LP -mfuse -c -I src/c4ix/include src/c4ix/lib/archive.c $T/lp64/libarc.c4o > /dev/null
+$LINK -r $T/lp64/libarc.c4o -o $T/lp64/libarc.c4l > /dev/null
+$LC $LP $PIC src/c4ix/lib/libc4ix.c $T/lp64/s_libc4ix.c4o > /dev/null
+$LC $LP $PIC src/c4ix/include/window.c $T/lp64/s_window.c4o > /dev/null
+$LC $LP $PIC src/c4ix/include/wkapp.c $T/lp64/s_wkapp.c4o > /dev/null
+$LC $LP $PIC src/c4ix/include/cpustat.c $T/lp64/s_cpustat.c4o > /dev/null
+$LINK -r $T/lp64/s_libc4ix.c4o $T/lp64/s_window.c4o $T/lp64/s_wkapp.c4o $T/lp64/s_cpustat.c4o -o $T/lib/lp64/libc4ix.c4s > /dev/null
+$LC $LP $PIC -mfuse src/c4ix/lib/archive.c $T/lp64/s_arc.c4o > /dev/null
+$LINK -r $T/lp64/s_arc.c4o -o $T/lib/lp64/libarc.c4s > /dev/null
+par "$LP -fno-builtin -fpic -c -I src/c4ix/libc/include -I src/c4ix/libc" lp64/libc_ src/c4ix/libc string stdlib stdio unix fp math net netdb posix wchar regcomp regexec tremem fnmatch users musl
+$LC $LP -conforming -fno-builtin -fpic -c -I src/c4ix/libc/include -I src/c4ix/libc src/c4ix/libc/crypt.c $T/lp64/libc_crypt.c4o > /dev/null
+$LC $LP -fpic -c src/c4ix/libc/opcodes.c $T/lp64/libc_opcodes.c4o > /dev/null
+$LC $LP -fpic -c -I src/c4ix/include src/c4ix/lib/libc4ix.c $T/lp64/libc_u.c4o > /dev/null
+$LINK -r $(for m in string stdlib stdio unix fp math net netdb posix wchar regcomp regexec tremem fnmatch crypt users musl opcodes u; do echo $T/lp64/libc_$m.c4o; done) \
+    -o $T/lib/lp64/libc.c4s > /dev/null
+for m in libc4ix libarc libc; do cp $T/lib/lp64/$m.c4s "$OUT/c4ix-lp64-$m.c4s"; done
+
 # ---- the programs (build-images.sh's C4IX_USER and C4IX_ARC_USER) ----
 # (and the 32-bit disk's C4PC_IX_NEW, the Makefile's). The hypervisor's vm,
 # vmd (vm under another name) and detach too: c4pcw64.elf --hv makes the
@@ -120,6 +151,11 @@ $LINK $T/t_iconvtest.c4o $T/lib/libiconv.c4l -l $T/lib/libc.c4s -o "$OUT/c4ix-ic
 $LC -c src/c4ix/libc/tests/boundops.c $T/t_boundops.c4o > /dev/null
 $LINK $T/t_boundtest.c4o $T/t_boundops.c4o -l $T/lib/libc.c4s -o "$OUT/c4ix-boundtest.c4r" > /dev/null
 for u in $LIBC_TESTS; do $LINK $T/t_$u.c4o -l $T/lib/libc.c4s -o "$OUT/c4ix-$u.c4r" > /dev/null; done
+# ... and three of them LP64, against /lib/lp64/libc.c4s (plan-lp64 L5):
+# /bin/lp64-libctest, lp64-unixtest and lp64-nettest (test-c4ix-libc64)
+LP64_TESTS="libctest unixtest nettest"
+par "-mlp64 -fno-builtin -c -I src/c4ix/libc/include" lp64/t_ src/c4ix/libc/tests $LP64_TESTS
+for u in $LP64_TESTS; do $LINK $T/lp64/t_$u.c4o -l $T/lib/lp64/libc.c4s -o "$OUT/c4ix-lp64-$u.c4r" > /dev/null; done
 # hvweb, the hypervisor on the web (plan-hvweb W1), against libc too
 say "hvweb"
 python3 -I tools/hvweb-www.py $T/hvweb-www.h $(ls src/c4ix/user/hvweb/* | sort)
@@ -143,23 +179,28 @@ $LINK $(for m in $DESKTOP $WINKIT fp; do echo $T/d_$m.c4o; done) \
 # ---- Busybox's network applets (docs/busybox-port.md), at 64 bits:
 # compiled again only when they changed (tools/bb-build.sh), so their
 # objects are kept outside $T ----
-say "Busybox's network applets"
-JOBS=$JOBS G=$G tools/bb-build.sh 64 $T/lib/libc.c4s "$OUT/c4ix-busybox.c4r" .c4pc/bb64
-JOBS=$JOBS G=$G tools/bb-build.sh 64 $T/lib/libc.c4s "$OUT/c4ix-busybox-mmu.c4r" .c4pc/bb64-mmu mmu
-JOBS=$JOBS G=$G tools/bb-build.sh 64 $T/lib/libc.c4s "$OUT/c4ix-busybox-suid.c4r" .c4pc/bb64-suid suid
+# PORTS_LP64=1 (plan-lp64 L6): Busybox, Dropbear and fetch LP64 (c4lc
+# -mlp64, against /lib/lp64/libc.c4s), their objects in directories of their
+# own (lp in the name), so the default's are kept
+PL=; PLIBC=$T/lib/libc.c4s
+[ "${PORTS_LP64:-}" = 1 ] && { PL=lp; PLIBC=$T/lib/lp64/libc.c4s; }
+say "Busybox's network applets${PL:+ (LP64)}"
+JOBS=$JOBS G=$G tools/bb-build.sh 64 $PLIBC "$OUT/c4ix-busybox.c4r" .c4pc/bb64$PL
+JOBS=$JOBS G=$G tools/bb-build.sh 64 $PLIBC "$OUT/c4ix-busybox-mmu.c4r" .c4pc/bb64$PL-mmu mmu
+JOBS=$JOBS G=$G tools/bb-build.sh 64 $PLIBC "$OUT/c4ix-busybox-suid.c4r" .c4pc/bb64$PL-suid suid
 # ... and /bin/doas, the setuid OpenDoas (plan-users.md U5)
 JOBS=$JOBS G=$G tools/doas-build.sh 64 $T/lib/libc.c4s "$OUT" .c4pc/doas/obj64
 # ... and Dropbear's dropbearmulti (docs/c4ix-ssh.md), its objects shared
 # with test-dropbear's 64-bit build
-say "Dropbear"
-DB_LINK=dropbearmulti JOBS=$JOBS G=$G tools/db-build.sh 64 $T/lib/libc.c4s "$OUT" .c4pc/dropbear/obj64
+say "Dropbear${PL:+ (LP64)}"
+DB_LINK=dropbearmulti JOBS=$JOBS G=$G tools/db-build.sh 64 $PLIBC "$OUT" .c4pc/dropbear/obj64$PL
 # ... and OpenSSH's sftp-server, Dropbear's sftp subsystem (S7)
 say "sftp-server"
 JOBS=$JOBS G=$G tools/sftp-build.sh 64 $T/lib/libc.c4s "$OUT/c4ix-sftp-server.c4r" .c4pc/sftp/obj64
 # ... and fetch (docs/c4ix-tls.md), over libtls and BearSSL, its objects
 # shared with test-tls's
-say "fetch"
-BR_LINK=fetch JOBS=$JOBS G=$G tools/br-build.sh 64 $T/lib/libc.c4s "$OUT" .c4pc/bearssl/obj64
+say "fetch${PL:+ (LP64)}"
+BR_LINK=fetch JOBS=$JOBS G=$G tools/br-build.sh 64 $PLIBC "$OUT" .c4pc/bearssl/obj64$PL
 
 # ---- the ports (ports/README.md): each one checked out compiles and links
 # its programs here, at 64 bits (ports/NAME/c4-images.sh c4ix64) ----
@@ -188,6 +229,8 @@ cp c4ke.c4r "$OUT/c4ke.c4r"
 say "the manifest (c4ix.vfs.txt)"
 sed -e 's/^BIN_ALL = .*/BIN_ALL = '"$(echo $C4IX_USER $C4IX_ARC_USER vmd cedb ce ceimport c4sp desktop c4m busybox busybox-mmu dropbearmulti sftp-server fetch hvweb | tr -s ' ')"'/' \
     -e 's/^TOOLS = .*/TOOLS = c4cc c4rlink c4rdump cpp c4sc/' \
+    -e 's|^\t\tlibgui.c4s: c4ix-libgui.c4s$|&\n\t\t# the LP64 copies (plan-lp64 L5): what an LP64 program loads\n\t\tlp64/:\n\t\t\tlibc4ix.c4s: c4ix-lp64-libc4ix.c4s\n\t\t\tlibc.c4s: c4ix-lp64-libc.c4s\n\t\t\tlibarc.c4s: c4ix-lp64-libarc.c4s|' \
+    -e 's|^\t\tgetpasstest: c4ix-getpasstest.c4r$|&\n\t\tlp64-libctest: c4ix-lp64-libctest.c4r\n\t\tlp64-unixtest: c4ix-lp64-unixtest.c4r\n\t\tlp64-nettest: c4ix-lp64-nettest.c4r|' \
     -e 's|^\t#@ce$|\tvar/:\n\t\tce/:\n\t\t\twww/:\n\t\t\t\tindex.html: c4ix-ce-index.html\n\t\t\t\tce.js: c4ix-ce-ce.js\n\t\t\t\tce-lib.js: c4ix-ce-ce-lib.js\n\t\t\t\tce.css: c4ix-ce-ce.css\n\t\t\tlib/:\n\t\t\t\tapi.lisp: c4ix-ce-api.lisp|' \
     src/c4bb/fs/c4ix.vfs.txt > $T/c4ix.vfs.in
 C4IX_WORD=64 python3 -I src/c4bb/tests/vfs-games.py $T/c4ix.vfs.in "$OUT/c4ix.vfs.txt" \
@@ -234,6 +277,10 @@ if git rev-parse --git-dir > /dev/null 2>&1; then
 fi
 cp $T/libc4ix.c4l $ROOT/usr/lib/libc4ix.c4l
 cp $T/libarc.c4l $ROOT/usr/lib/libarc.c4l
+# ... and their LP64 copies, cc -mlp64's (plan-lp64 L5)
+mkdir -p $ROOT/usr/lib/lp64
+cp $T/lp64/libc4ix.c4l $ROOT/usr/lib/lp64/libc4ix.c4l
+cp $T/lp64/libarc.c4l $ROOT/usr/lib/lp64/libarc.c4l
 cp src/c4ix/include/*.h src/c4ix/include/*.c libjs/guest/gui.h libjs/guest/gui.c libjs/guest/snd.h libjs/guest/snd.c $ROOT/usr/include/
 mkdir -p $ROOT/usr/include/libc
 cp -r src/c4ix/libc/include/. $ROOT/usr/include/libc/

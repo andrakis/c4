@@ -96,6 +96,7 @@ enum {
   OP_LXI, OP_SXI, OP_TRAW,
   OP_LDL, OP_LDG, OP_PSHL, OP_PSHG, OP_LEAP, OP_IMMP, OP_LIP, OP_ADDL, OP_STL, OP_POPA, OP_FPU,
   OP_LH, OP_LHU, OP_SH, OP_LSR, OP_LCU,
+  OP_LW, OP_LWU, OP_SW, OP_SXW,      /* 4-byte access (docs/c4-32bit-access.md) */
   INS_SIZE
 };
 extern const char OPNAMES[];   /* 5 bytes an opcode, the ROM at 0x200 */
@@ -733,6 +734,8 @@ void mmu_write32(mmu *u, word x, word v);
  * the innermost catch (u->jb) */
 word mmu_ld32(mmu *u, word x);
 word mmu_ld8(mmu *u, word x);
+word mmu_ld4(mmu *u, word x);        /* LW's 4 bytes, sign-extended (docs/c4-32bit-access.md) */
+void mmu_st4(mmu *u, word x, word v);  /* SW's */
 /* the physical page at va for a read or a write, or the fault (accel.c) */
 word mmu_frame(mmu *u, word va, int write);
 void mmu_st32(mmu *u, word x, word v);
@@ -812,13 +815,14 @@ void eng_rom_store(machine *m, word x, word v);
 word eng_bus_rd32(machine *m, u32 a);
 i32 eng_bus_rd8s(machine *m, u32 a);
 void eng_bus_wr32(machine *m, u32 a, word v);
+void eng_bus_wr4(machine *m, u32 a, word v);   /* SW's 4 bytes below 0x1000 at 64 bits */
 void eng_bus_wr8(machine *m, u32 a, i32 v);
 static inline int has_operand(word i) {
   return i <= OP_ADJ || i == OP_JSRI || i == OP_JSRS || (i >= OP_LDL && i <= OP_IMMP) || i == OP_STL;
 }
 static inline int is_plain_op(word i) {
   return (i >= OP_LEV && i <= OP_MOD) || i == OP__JMP || i == OP__ADJ || i == OP_C4CY ||
-         i == OP_JMPA || i == OP_LIP || i == OP_ADDL || i == OP_POPA || (i >= OP_LH && i <= OP_LCU);
+         i == OP_JMPA || i == OP_LIP || i == OP_ADDL || i == OP_POPA || (i >= OP_LH && i <= OP_SXW);
 }
 /* the ROM a guest never stores to: below 0x20, and the opcode names */
 static inline int is_rom(word x, word n) {

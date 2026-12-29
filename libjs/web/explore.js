@@ -119,7 +119,7 @@ function summary() {
   const n = t => S.a.img.patches.filter(p => p.type === t).length;
   const ext = img.patches.filter(p => p.type > 0).length;
   const bits = [
-    `<b>v${img.version}</b>, ${img.wordBits}-bit`,
+    `<b>v${img.version}</b>, ${img.wordBits}-bit ${img.model}`,
     `<b>${img.code.length.toLocaleString()}</b> code words`,
     `<b>${img.data.length.toLocaleString()}</b> data bytes` + (img.memsz > img.data.length ? ` + ${(img.memsz - img.data.length).toLocaleString()} BSS` : ''),
     `<b>${img.patches.length.toLocaleString()}</b> patches (${n(PATCH.CODE)} code, ${n(PATCH.DATA)} data, ${n(PATCH.DCODE) + n(PATCH.DDATA)} in data${ext ? `, <b>${ext}</b> unresolved` : ''})`,

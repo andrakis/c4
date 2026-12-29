@@ -1224,7 +1224,7 @@ test-c4sc-lex: c4sc-host c4sp
 	head -n -1 $(SRCS)/c4sp/tests/expected/c4lc-tokens.txt | cmp - .c4sc_lex.txt
 	./c4sc-host tokens -conforming $(TESTS)/c4lc_lex_sample.c > .c4sc_lex.txt
 	head -n -1 $(SRCS)/c4sp/tests/expected/c4lc-tokens-conforming.txt | cmp - .c4sc_lex.txt
-	./c4sc-host tokens -count $(SRCS)/c4cc/c4cc.c | grep -q "^tokens 15392$$"
+	./c4sc-host tokens -count $(SRCS)/c4cc/c4cc.c | grep -q "^tokens 15393$$"
 	@fail=0; for f in $(C4SC_LEX_SWEEP); do \
 	   ./c4sp -R -c 33554432 $(SRCS)/c4sp/lisp/c4lc-tokens.lisp $$f > .c4sc_i.txt 2>&1; \
 	   head -n -1 .c4sc_i.txt > .c4sc_i2.txt; \
@@ -1455,7 +1455,7 @@ c4sc.c4r: $(LC64_BIN) $(C4LC_LISP) $(C4RLINK) $(C4SC_GEN) src/c4sc/c4sc-main.c \
 test-c4sc-image: c4sc.c4r c4sc-host $(C4M) c4sp
 	@# the image runs, and computes what the interpreter computes
 	$(C4M) load-c4r.c -- c4sc.c4r -c 4000000 tokens -count $(SRCS)/c4cc/c4cc.c \
-	  | grep -q "^tokens 15392$$"
+	  | grep -q "^tokens 15393$$"
 	@echo "  hosted lex: tokens 15125"
 	@# a real compile, hosted: the image it produces has to be the size
 	@# the native build produces. Bare c4m has no write syscall -- the
@@ -1969,7 +1969,7 @@ C4FC_GEN_SWEEP := hello puts reverse test_basic test_continue \
                   c4lc_m4 c4lc_m4q c4lc_m4v c4lc_m4std c4lc_m7 c4lc_ll \
                   c4lc_m7fwd c4lc_m9 c4lc_m10 c4lc_linit c4lc_h16 c4lc_u8 \
                   c4lc_u32 c4lc_long c4lc_size c4lc_uint c4lc_wstr \
-                  c4lc_ternreuse
+                  c4lc_ternreuse c4lc_pdiff
 
 # #include_next's test headers (src/tests/inclnext, c4lc_inclnext.c): the -I
 # list for c4lc, and for c4fc's preprocessor (PP-PATH) and its driver (-I)
@@ -1990,7 +1990,7 @@ test-c4fc: c4th c4th.c4r $(C4M) c4sp c4mp c4 c4l.c $(C4RDUMP) $(C4RLINK) test_ba
 	head -n -1 src/c4sp/tests/expected/c4lc-tokens.txt | cmp - .c4fc_lex.txt
 	./c4th $(C4FC_LIB) -e ': GO 4194304 ARENA-INIT 1 CONFORMING ! S" src/tests/c4lc_lex_sample.c" LEX-FILE DUMP-TOKENS ; GO' > .c4fc_lex.txt
 	head -n -1 src/c4sp/tests/expected/c4lc-tokens-conforming.txt | cmp - .c4fc_lex.txt
-	./c4th $(C4FC_LIB) -e ': GO 33554432 ARENA-INIT S" src/c4cc/c4cc.c" LEX-FILE COUNT-TOKENS ; GO' | grep -q "^tokens 15392$$"
+	./c4th $(C4FC_LIB) -e ': GO 33554432 ARENA-INIT S" src/c4cc/c4cc.c" LEX-FILE COUNT-TOKENS ; GO' | grep -q "^tokens 15393$$"
 	@for f in $(C4FC_LEX_SWEEP); do \
 	   ./c4sp src/c4sp/lisp/c4lc-tokens.lisp $$f > .c4fc_a.txt 2>&1; \
 	   ./c4th $(C4FC_LIB) -e ": GO 67108864 ARENA-INIT S\" $$f\" LEX-FILE DUMP-TOKENS ; GO" > .c4fc_b.txt 2>&1; \
@@ -4235,7 +4235,8 @@ BR_SRCS := third_party/bearssl/FILES $(shell find third_party/bearssl/src third_
 .c4pc/disk64.tar: c4ix.c4r c4sc.c4r c4cc cpp.c4r c4ke.c4r $(LC64_BIN) $(C4RLINK) $(C4LC_LISP) $(C4PC_SRC)/disk64.sh $(C4PC_D64_SRCS) $(DB_SRCS) tools/db-build.sh \
                   $(DOAS_SRCS) tools/doas-build.sh \
                   $(SFTP_SRCS) tools/sftp-build.sh $(BR_SRCS) $(CA_ROOTS) $(wildcard ports/*/c4-images.sh ports/*/*.[ch] ports/*/c4/headers.txt ports/*/c4/include/*.h) tools/port-headers.sh \
-                  third_party/busybox/FILES $(wildcard third_party/busybox/*/*.[ch] third_party/busybox/*/*/*.[ch])
+                  third_party/busybox/FILES $(wildcard third_party/busybox/*/*.[ch] third_party/busybox/*/*/*.[ch]) \
+                  .c4pc/d64-ports.id
 	bash $(C4PC_SRC)/disk64.sh
 	@# not c4ix-dev.tar, /usr for init --dev, as .c4pc/disk.tar has not
 	tar --format=ustar --sort=name --exclude=./c4ix-dev.tar \
@@ -4257,6 +4258,11 @@ C4PC_IX_NEW := mount umount df cp mkfs chmod shutdown reboot c4si setup cc nice 
 # .c4pc/lib again. Until 2026-12-18 none of them named it, and an ISO for
 # testing went out with programs an older compiler had made. (The recipe runs
 # each time; the file, and so its date, changes only when they have.)
+# PORTS_LP64=1 (plan-lp64 L6): disk64's Busybox, Dropbear and fetch LP64
+# (disk64.sh), and test-dropbear's and test-tls's 64-bit programs; the disk
+# is made again when it changes
+.c4pc/d64-ports.id: FORCE
+	@mkdir -p .c4pc; s="PORTS_LP64=$(PORTS_LP64)"; [ "$$s" = "$$(cat $@ 2> /dev/null)" ] || echo "$$s" > $@
 .c4pc/cc32.id: c4sc-host32 c4rlink32 FORCE
 	@mkdir -p .c4pc; s=$$(cat c4sc-host32 c4rlink32 | sha256sum); [ "$$s" = "$$(cat $@ 2> /dev/null)" ] || echo "$$s" > $@
 C4IX_UHDRS := $(wildcard $(SRCS)/c4ix/include/*.h)
@@ -5022,6 +5028,23 @@ PHONY += test-c4ix-shebang
 test-c4ix-bigimage: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar $(LC32_BIN) $(LC64_BIN) c4rlink32 $(C4RLINK)
 	bash $(C4PC_TESTS)/test-c4ix-bigimage.sh
 PHONY += test-c4ix-bigimage
+# LW LWU SW SXW (docs/c4-32bit-access.md) in a C4IX program at 32 and 64
+# bits: the MMU's user mode, a value across a page edge, and faults where
+# nothing is mapped (test-c4ix-w32op.sh, which test-c4pc runs too)
+test-c4ix-w32op: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar $(LC32_BIN) $(LC64_BIN) c4rlink32 $(C4RLINK)
+	bash $(C4PC_TESTS)/test-c4ix-w32op.sh
+PHONY += test-c4ix-w32op
+# LP64 programs in C4IX (plan-lp64 L3): an LP64 hello against its stub
+# library in /lib/lp64, an ILP64 library there refused, and a 32-bit kernel
+# refusing an LP64 program (test-c4ix-lp64.sh, which test-c4pc runs too)
+test-c4ix-lp64: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar c4sc-host $(C4RLINK)
+	bash $(C4PC_TESTS)/test-c4ix-lp64.sh
+PHONY += test-c4ix-lp64
+# c4rlink and the data model, and the LP64 hello on the bare 64-bit
+# machines (src/tests/lp64link.sh, which test-c4lc runs too)
+test-lp64link: c4m c4m32 c4mp c4mpg c4pc-host c4pc-host64w $(LC32_BIN) $(LC64_BIN) c4rlink32 $(C4RLINK) $(C4RDUMP)
+	@LP64_LC64="$(call lc64,)" LP64_LC32="$(call lc32,)" bash src/tests/lp64link.sh
+PHONY += test-lp64link
 # sh's exec (test-c4ix-shexec.sh, which test-c4pc runs too): redirections the
 # shell's own, CMD in its place; pcre2's ./configure run by sh to the end;
 # 32 and 64 bits (configure at 32)
@@ -6098,7 +6121,7 @@ TERNREUSE_REFS := gp1 2 sp2 2 sp3 2 gp4 2 arr5 1 i5 2 s6 2 bp7 2 uc8 2 gp9 1 gp1
 
 test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.c4r \
            $(LC32_BIN) $(LC64_BIN) c4m32 c4rlink32 $(C4RDUMP) c4mp $(FW_C4R) \
-           c4sp32 hello.c4r test_basic.c4r
+           c4sp32 hello.c4r test_basic.c4r c4mpg c4pc-host c4pc-host64w
 	./c4sp src/c4sp/lisp/c4lc-tokens.lisp src/tests/c4lc_lex_sample.c | cmp - src/c4sp/tests/expected/c4lc-tokens.txt
 	./c4m load-c4r.c -- c4sp.c4r src/c4sp/lisp/c4lc-tokens.lisp src/tests/c4lc_lex_sample.c | cmp - src/c4sp/tests/expected/c4lc-tokens.txt
 	./c4sp src/c4sp/lisp/c4lc-tokens.lisp -count src/c4cc/c4cc.c | grep -q "^tokens [0-9]"
@@ -6119,7 +6142,7 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	for f in src/tests/*.c; do \
 		case $$f in \
 		*/genfloat.c|*/test_illins.c) continue;; \
-		*/c4lc_pp.c|*/srcmap_probe.c|*/srcmap_link.c|*/c4lc_bfl.c|*/c4lc_typedef_paren.c|*/c4lc_edgaps.c|*/c4lc_where.c|*/c4lc_i32.c|*/c4lc_cnum.c|*/c4lc_vwide_?.c|*/c4lc_vaptr.c|*/c4lc_ppnum.c|*/c4lc_inclnext*.c) continue;; \
+		*/c4lc_pp.c|*/srcmap_probe.c|*/srcmap_link.c|*/c4lc_bfl.c|*/c4lc_typedef_paren.c|*/c4lc_edgaps.c|*/c4lc_where.c|*/c4lc_i32.c|*/c4lc_cnum.c|*/c4lc_vwide_?.c|*/c4lc_vaptr.c|*/c4lc_ppnum.c|*/c4lc_inclnext*.c|*/c4lc_w32op.c|*/c4lc_lp64.c|*/c4lc_lp64b.c|*/c4lc_lp64c.c|*/c4lc_lp64d.c|*/lp64_hello.c|*/lp64_stub.c) continue;; \
 		*/oldtest_vararg*.c|*/oldvararg3.c|*/test_vprintf.c|*/vararg*.c) \
 			$(PREPROC) $$f > .c4lc_pp.c 2>/dev/null; \
 			./c4sp src/c4sp/lisp/c4lc-ast.lisp -check .c4lc_pp.c | grep -q "^parse ok" || exit 1;; \
@@ -6321,13 +6344,102 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	# what sizeof is and what a call through a function pointer gives
 	# (c4lc-design 14.25): c4lc_size.c in c4fc's subset, c4lc_fnret.c
 	# the function typedefs, floats, structs and long longs beside it
-	@for t in size fnret; do for fl in "" "-O" "-minline"; do \
+	@for t in size fnret pdiff; do for fl in "" "-O" "-minline"; do \
 	   ./c4sp src/c4sp/lisp/c4lc.lisp $$fl $(TESTS)/c4lc_$$t.c .c4lc_b.c4r > /dev/null || exit 1; \
 	   ./c4m load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-$$t-64.txt || exit 1; \
 	   $(call lc32,) $$fl $(TESTS)/c4lc_$$t.c .c4lc_b.c4r > /dev/null || exit 1; \
 	   ./c4m32 load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-$$t-32.txt || exit 1; \
 	   echo "  $$t ok, gcc's answers at 32 and 64 bits: c4lc $$fl"; \
 	 done; done
+	# -mlp64's storage (c4lc-design 14.45, plan-lp64 L2a): gcc -m64's sizes,
+	# layouts and bytes at 64 bits, by the Lisp and by lc64; gcc -m32's at 32
+	# bits, where the flag changes nothing
+	@for fl in "" "-O" "-minline"; do \
+	   ./c4sp src/c4sp/lisp/c4lc.lisp -P -mlp64 $$fl $(TESTS)/c4lc_lp64.c .c4lc_b.c4r > /dev/null || exit 1; \
+	   ./c4m load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-lp64-64.txt || exit 1; \
+	   $(call lc64,) -P -mlp64 $$fl $(TESTS)/c4lc_lp64.c .c4lc_b.c4r > /dev/null || exit 1; \
+	   ./c4m load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-lp64-64.txt || exit 1; \
+	   $(call lc32,) -P -mlp64 $$fl $(TESTS)/c4lc_lp64.c .c4lc_b.c4r > /dev/null || exit 1; \
+	   ./c4m32 load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-lp64-32.txt || exit 1; \
+	   echo "  lp64 ok, gcc -m64's storage at 64 bits and gcc -m32's at 32: c4lc $$fl"; \
+	 done
+	# -mlp64's semantics (c4lc-design 14.46, plan-lp64 L2b): int is C's 32-bit
+	# int (its wrap, promotions, int against long and unsigned, calls through
+	# function-pointer tables, a variadic's int and long arguments), C's types
+	# for literals, ?: and sizeof. gcc -m64 -fwrapv's answers at 64 bits, by
+	# the Lisp and by lc64, with gcc's two warnings for a pointer and an int of
+	# different sizes; gcc -m32 -fwrapv's at 32 bits, and no warning there
+	@for fl in "" "-O" "-minline"; do \
+	   ./c4sp src/c4sp/lisp/c4lc.lisp -P -mlp64 $$fl $(TESTS)/c4lc_lp64b.c .c4lc_b.c4r > .c4lc_w.txt || exit 1; \
+	   grep -q "cast from pointer to integer of different size" .c4lc_w.txt || exit 1; \
+	   grep -q "cast to pointer from integer of different size" .c4lc_w.txt || exit 1; \
+	   ./c4m load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-lp64b-64.txt || exit 1; \
+	   $(call lc64,) -P -mlp64 $$fl $(TESTS)/c4lc_lp64b.c .c4lc_b.c4r > /dev/null || exit 1; \
+	   ./c4m load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-lp64b-64.txt || exit 1; \
+	   $(call lc32,) -P -mlp64 $$fl $(TESTS)/c4lc_lp64b.c .c4lc_b.c4r > .c4lc_w.txt || exit 1; \
+	   ! grep -q "different size" .c4lc_w.txt || exit 1; \
+	   ./c4m32 load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-lp64b-32.txt || exit 1; \
+	   echo "  lp64b ok, gcc -m64's int, literals, ?: and sizeof at 64 bits, gcc -m32's at 32: c4lc $$fl"; \
+	 done
+	# -mlp64's builtins (plan-lp64 L6): malloc, realloc, memset, memcpy and
+	# __builtin_alloca give a whole pointer, typed as one, and __c4_opcode a
+	# long: sizeof and arithmetic on the result as gcc's, and no warning for
+	# `char *p = malloc(n)`. One golden (each line a truth): gcc -m64's and
+	# -m32's, the Lisp and lc64 with and without -mlp64, lc32 at 32 bits
+	@for fl in "" "-O" "-minline"; do \
+	   ./c4sp src/c4sp/lisp/c4lc.lisp -P -mlp64 $$fl $(TESTS)/c4lc_lp64c.c .c4lc_b.c4r > .c4lc_w.txt || exit 1; \
+	   ! grep -q "different size" .c4lc_w.txt || exit 1; \
+	   ./c4m load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-lp64c.txt || exit 1; \
+	   for m in -mlp64 ""; do \
+	     $(call lc64,) -P $$m $$fl $(TESTS)/c4lc_lp64c.c .c4lc_b.c4r > .c4lc_w.txt || exit 1; \
+	     ! grep -q "different size" .c4lc_w.txt || exit 1; \
+	     ./c4m load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-lp64c.txt || exit 1; \
+	   done; \
+	   $(call lc32,) -P -mlp64 $$fl $(TESTS)/c4lc_lp64c.c .c4lc_b.c4r > /dev/null || exit 1; \
+	   ./c4m32 load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-lp64c.txt || exit 1; \
+	   echo "  lp64c ok, the builtins' pointers whole under -mlp64, as gcc's: c4lc $$fl"; \
+	 done
+	# -mlp64's local arrays with initializers (plan-lp64 L7): an int,
+	# unsigned, int32_t, float or wchar_t array's elements 4 bytes apart, its
+	# neighbours kept (PostgreSQL's index_build). One golden: gcc -m64's and
+	# -m32's, the Lisp and lc64 with and without -mlp64, lc32 at 32 bits
+	@for fl in "" "-O" "-minline"; do \
+	   ./c4sp src/c4sp/lisp/c4lc.lisp -P -mlp64 $$fl $(TESTS)/c4lc_lp64d.c .c4lc_b.c4r > /dev/null || exit 1; \
+	   ./c4m load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-lp64d.txt || exit 1; \
+	   for m in -mlp64 ""; do \
+	     $(call lc64,) -P $$m $$fl $(TESTS)/c4lc_lp64d.c .c4lc_b.c4r > /dev/null || exit 1; \
+	     ./c4m load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-lp64d.txt || exit 1; \
+	   done; \
+	   $(call lc32,) -P -mlp64 $$fl $(TESTS)/c4lc_lp64d.c .c4lc_b.c4r > /dev/null || exit 1; \
+	   ./c4m32 load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-lp64d.txt || exit 1; \
+	   echo "  lp64d ok, -mlp64's local int arrays 4 bytes an element, their neighbours kept, as gcc's: c4lc $$fl"; \
+	 done
+	@rm -f .c4lc_w.txt
+	# ... and the batteries of M4 to 14.27 under -mlp64 at 64 bits, where gcc
+	# -m64 is LP64: their goldens are its answers (c4lc_vwide's bundle read as
+	# longs there). By lc64, plain, -O and -minline; X is c for -P -conforming,
+	# p for -P
+	@for t in m4:m4-64:- m9:m9:- long:long-64:- size:size-64:- fnret:fnret-64:- h16:h16:- \
+	          u8:u8:- uint:uint:- i32:i32:c cnum:cnum:c edgaps:edgaps:p; do \
+	   s=$${t%%:*}; r=$${t#*:}; g=$${r%%:*}; x=$${r#*:}; \
+	   case $$x in c) x="-P -conforming";; p) x=-P;; *) x="";; esac; \
+	   for fl in "" "-O" "-minline"; do \
+	     $(call lc64,) -mlp64 $$x $$fl $(TESTS)/c4lc_$$s.c .c4lc_b.c4r > /dev/null || exit 1; \
+	     ./c4m load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-$$g.txt || { echo "  $$s under -mlp64 $$fl: not gcc -m64's"; exit 1; }; \
+	   done; \
+	   echo "  $$s ok under -mlp64, gcc -m64's answers: c4lc, -O, -minline"; \
+	 done
+	@for fl in "" "-O" "-minline"; do \
+	   for u in a b; do $(call lc64,) -P -mlp64 $$fl -c $(TESTS)/c4lc_vwide_$$u.c .c4lc_e$$u.c4o > /dev/null || exit 1; done; \
+	   $(C4RLINK) .c4lc_ea.c4o .c4lc_eb.c4o -o .c4lc_e.c4r > /dev/null || exit 1; \
+	   ./c4m load-c4r.c -- .c4lc_e.c4r | cmp - src/c4sp/tests/expected/c4lc-vwide.txt || exit 1; \
+	   echo "  vwide ok under -mlp64, gcc -m64's answers: c4lc $$fl"; \
+	 done
+	@rm -f .c4lc_ea.c4o .c4lc_eb.c4o .c4lc_e.c4r
+	# c4rlink and the data model (plan-lp64 L3): one model to a program,
+	# refused mixes named, an LP64 program's libraries at /lib/lp64, and an
+	# LP64 hello against its stub library on every 64-bit machine
+	@LP64_LC64="$(call lc64,)" LP64_LC32="$(call lc32,)" bash src/tests/lp64link.sh
 	# preprocessing numbers (c4lc-design 14.22): 3des_tab is one token to
 	# ## and #, and no macro's name is looked for inside it. gcc's answers,
 	# by the Lisp at 64 bits and lc32 at 32
@@ -6476,6 +6588,15 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	   node src/c4bb/sim/cli.js .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-$$t.txt || exit 1; \
 	   echo "  $$t ok, gcc's answers on c4m, c4m32, libjs and c4bb: c4lc $$fl"; \
 	 done; done
+	# LW LWU SW SXW (95-98, docs/c4-32bit-access.md), which c4lc does not
+	# emit yet: tools/opsub.py puts them into the image where
+	# src/tests/c4lc_w32op.c marks them. Every alignment, bit 31 set and
+	# clear, SW's neighbouring bytes and a, SXW around 2^31 and of negative
+	# words, a 4096-byte edge; at 64 bits on c4m, c4mpg, c4mp and
+	# c4pc-host64w, at 32 on c4m32, c4pc-host, libjs and the c4bb sim (the
+	# c4pc hosts with the MMU and without), against gcc's answers, c4lc
+	# plain and -O (src/tests/w32op.sh)
+	@W32OP_LC32="$(call lc32,)" bash src/tests/w32op.sh
 	# M7b: the C Busybox needs (docs/busybox-port.md), one golden from gcc
 	# that does not depend on the word size
 	@for fl in "" "-O" "-minline"; do \

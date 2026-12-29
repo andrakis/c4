@@ -170,6 +170,19 @@
 ;; made. c4fc has no such type: its stdint.h keeps int (c4lc predefines
 ;; __c4_int32__).
 (define p:I32 1024960)
+;; -mlp64 (plan-lp64, c4lc-design 14.45): on a 64-bit target, int,
+;; unsigned, int32_t and float are 4 bytes in memory and every function
+;; pointer is a pointer of its own type; long and pointers stay the word
+(define p:lp64 false)
+(define p:lp? (lambda () (if p:lp64 (= p:WORD 8) false)))
+(define p:w4? (lambda (ty)
+	(if (p:lp?) (if (= ty p:INT) true (if (= ty 768) true (if (= ty p:I32) true (= ty p:FLOAT)))) false)))
+;; ... and its semantics (c4lc-design 14.46): int is C's 32-bit int, kept
+;; sign-extended in a word as int32_t is (p:I32's machinery, every result
+;; that can leave the range cut back), and __c4_int32 is int there, as at
+;; 32 bits; a sizeof is C's size_t, unsigned long (plan-lp64 Q6)
+(define p:i32? (lambda (t) (if (= t p:I32) true (if (= t p:INT) (p:lp?) false))))
+(define p:szty (lambda () (if (p:lp?) p:ULONG p:SIZE)))
 (define p:fnsigs nil)
 (define p:nfnsigs 0)
 (define p:newfnty (lambda (rt pts)
@@ -251,7 +264,7 @@
 	(if (= t p:SHORT) (p:sext v 16)
 	(if (= t p:USHORT) (bit:and v 65535)
 	(if (= t p:UINT) (bit:and v p:M32)
-	(if (= t p:I32) (p:sext v 32)
+	(if (p:i32? t) (p:sext v 32)
 	v)))))))))
 ;; ... from a value of type f: an unsigned int made an int at 64 bits takes
 ;; its sign from bit 31, as c4lc-gen's g:u2i? has it
@@ -282,13 +295,13 @@
 		(define cmp (if (= op 'eq) true (if (= op 'ne) true (if (= op 'lt) true
 			(if (= op 'gt) true (if (= op 'le) true (= op 'ge)))))))
 		(set! p:ft (if cmp p:INT r))
-		(if (if (= r p:INT) true (if (= r p:LL) true (= r p:SIZE))) (p:sarith op a b)
-		;; int32: the word's arithmetic, cut back to 32 bits (a compare's
-		;; 0 or 1 is unchanged by it)
-		(if (= r p:I32)
+		;; int32, and -mlp64's int: the word's arithmetic, cut back to 32
+		;; bits (a compare's 0 or 1 is unchanged by it)
+		(if (p:i32? r)
 			(begin
 				(define v (p:sarith op a b))
 				(if (= v 'nofold) v (p:sext v 32)))
+		(if (if (= r p:INT) true (if (= r p:LL) true (= r p:SIZE))) (p:sarith op a b)
 		(if (if (= r p:UINT) (= p:WORD 8) false)
 			(p:narith op (bit:and a p:M32) (if shift b (bit:and b p:M32)))
 		(p:uarith op a b)))))))
@@ -942,12 +955,13 @@
 (define p:ctysize (lambda (ty)
 	(if (= ty 0) 1
 	(if (if (p:svalue? ty) true (p:rowty? ty)) (p:second (p:slay ty))
+	(if (p:w4? ty) 4
 	(if (< ty 512) p:WORD
 	(if (> (- (- ty 512) (* 64 (/ (- ty 512) 64))) 0) p:WORD
 	(if (if (= ty 512) true (if (= ty 576) true (= ty p:BOOL))) 1
 	(if (if (= ty 640) true (= ty 704)) 2
 	(if (if (= ty 896) true (if (= ty 960) true (= ty p:DOUBLE))) 8
-	p:WORD)))))))))
+	p:WORD))))))))))
 ;; ... an array type's, `sizeof (guintptr[16])` (glib's gvariant.c): V by each [N]
 (define p:constdims (lambda (v what)
 	(if (= (p:kind) 'Brak)
@@ -969,7 +983,7 @@
 					(p:expect 'Rparen ") after sizeof")
 					tv)
 			(p:csizeofx (p:expr 21) what)))
-		(set! p:ct p:SIZE)
+		(set! p:ct (p:szty))
 		v)))
 ;; the globals so far, for sizeof in a constant: ((NAME TYPE SIZE) ...),
 ;; TYPE as declared (an array's is its element's plus a pointer level)
@@ -1048,7 +1062,7 @@
 	(begin
 		(define ta (p:ctyof (p:second e) what))
 		(define tb (p:ctyof (p:third e) what))
-		(if (if (p:cptr? ta) (p:member?/atom h '(add sub)) false) (if (if (= h 'sub) (p:cptr? tb) false) p:INT ta)
+		(if (if (p:cptr? ta) (p:member?/atom h '(add sub)) false) (if (if (= h 'sub) (p:cptr? tb) false) (if (p:lp?) p:LL p:INT) ta)
 		(if (if (p:cptr? tb) (= h 'add) false) tb
 		(if (if (= ta p:DOUBLE) true (= tb p:DOUBLE)) p:DOUBLE
 		(if (if (= ta p:FLOAT) true (= tb p:FLOAT)) p:FLOAT
@@ -2180,7 +2194,7 @@
 					(p:ptypes (head (p:params (list))) (list)))
 			(begin (p:skipparens 0) nil)))
 		(if va (p:newfnty/va rt pts)
-		(if (if hasfp true (not (= rt p:INT))) (p:newfnty rt pts) p:INT)))))
+		(if (if hasfp true (if (p:lp?) true (not (= rt p:INT)))) (p:newfnty rt pts) p:INT)))))
 ;; a `...` in the parameter list at this '(' (its own, not a parameter's)
 (define p:vaparams? (lambda (toks d)
 	(begin
@@ -2384,10 +2398,14 @@
 ;; (llnum LO HI T), as the literal alone is: glib's G_GUINT64_CONSTANT writes
 ;; each in parentheses, (0x7137449123ef65cdULL), and its high word was lost
 ;; (SHA-512's table of constants, E6).
+;; -mlp64: an unsigned constant whose bits are a negative word's (past 2^63)
+;; keeps its type, unsigned long, so that a double it initializes is its
+;; value (c4lc-gen's g:fpconst)
+(define p:lpuns? (lambda (v t) (if (p:lp?) (if (< v 0) (p:unsigned? t) false) false)))
 (define p:initconst (lambda ()
 	(begin
 		(define v (p:constw "initializer"))
-		(if (not (p:wide? v)) (list 'num v)
+		(if (not (p:wide? v)) (if (p:lpuns? v p:ct) (list 'num v p:ULONG) (list 'num v))
 		(begin
 			(define t (if (= (w64:iu v) 1) p:ULL p:LL))
 			(define lo (p:wlow v))
@@ -2580,7 +2598,9 @@
 	(if (p:allnum? items) (list 'braces (p:nums items (list))) (list 'agg items))))
 (define p:allnum? (lambda (l)
 	(if (empty? l) true
-	(if (if (= (head (head l)) 'num) (not (p:fpnum? (head l))) false) (next p:allnum? (tail l)) false))))
+	(if (if (= (head (head l)) 'num) (if (p:fpnum? (head l)) false (not (p:ulnum? (head l)))) false) (next p:allnum? (tail l)) false))))
+;; a (num V ULONG) initializer, which only p:lpuns? makes
+(define p:ulnum? (lambda (n) (if (= (length n) 3) (= (index n 2) p:ULONG) false)))
 (define p:nums (lambda (l acc)
 	(if (empty? l) (p:reverse acc) (next p:nums (tail l) (p:cons (p:second (head l)) acc)))))
 ;; how many elements an (agg ...) list fills: designators move the index
@@ -3830,7 +3850,7 @@ static int *__c4ll_neg(int *d, int *a) {
 	(begin
 		(define v (p:cfold (p:expr 1)))
 		(define h (head v))
-		(if (= h 'int) (list 'num (p:second v))
+		(if (= h 'int) (if (p:lpuns? (p:second v) (p:third v)) (list 'num (p:second v) p:ULONG) (list 'num (p:second v)))
 		(if (= h 'flt) (list 'fval v)
 		(if (= h 'adr)
 			(if (= (p:third v) 0) (list 'name (p:second v)) (list 'gaddr (p:second v) (p:third v)))
@@ -3856,9 +3876,9 @@ static int *__c4ll_neg(int *d, int *a) {
 			(list 'int (if (p:cftrue? (p:cfold (p:second e))) (if (p:cftrue? (p:cfold (p:third e))) 1 0) 0) p:INT)
 		(if (= h 'lor)
 			(list 'int (if (p:cftrue? (p:cfold (p:second e))) 1 (if (p:cftrue? (p:cfold (p:third e))) 1 0)) p:INT)
-		(if (= h 'sizeof) (list 'int (p:ctysize (p:second e)) p:SIZE)
-		(if (= h 'sizeofa) (list 'int (p:csizeofx (list 'var (p:second e)) "initializer") p:SIZE)
-		(if (= h 'sizeofe) (list 'int (p:csizeofx (p:second e) "initializer") p:SIZE)
+		(if (= h 'sizeof) (list 'int (p:ctysize (p:second e)) (p:szty))
+		(if (= h 'sizeofa) (list 'int (p:csizeofx (list 'var (p:second e)) "initializer") (p:szty))
+		(if (= h 'sizeofe) (list 'int (p:csizeofx (p:second e) "initializer") (p:szty))
 		(if (p:assoc/atom h p:cfops) (p:cfbin h (p:cfold (p:second e)) (p:cfold (p:third e)))
 		(p:cfdie)))))))))))))))))))))
 (define p:cfops '((add) (sub) (mul) (div) (mod) (shl) (shr) (band) (bor) (bxor)
@@ -5002,7 +5022,7 @@ static int __c4fp_hw() {
 		(set! p:fnsigs (list))
 		(set! p:nfnsigs 0)
 		(set! p:typedefs (list (list "_Bool" p:BOOL 0)
-			(list "__c4_int32" (if (= p:WORD 8) p:I32 p:INT) 0)))
+			(list "__c4_int32" (if (if (= p:WORD 8) (not (p:lp?)) false) p:I32 p:INT) 0)))
 		(set! p:pending (list))
 		(p:cons 'program (p:top (list))))))
 

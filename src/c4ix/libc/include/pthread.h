@@ -9,18 +9,18 @@
 #define __C4IX_PTHREAD_H 1
 #include "time.h"
 
-typedef int pthread_t;
-typedef int pthread_attr_t;         // the stack's bytes, a multiple of 8, and 1: detached
-typedef int pthread_mutex_t;
-typedef int pthread_mutexattr_t;    // the type
-typedef int pthread_cond_t;
-typedef int pthread_condattr_t;     // the clock's id
-typedef int pthread_once_t;
+typedef long pthread_t;
+typedef long pthread_attr_t;        // the stack's bytes, a multiple of 8, and 1: detached
+typedef long pthread_mutex_t;
+typedef long pthread_mutexattr_t;   // the type
+typedef long pthread_cond_t;
+typedef long pthread_condattr_t;    // the clock's id
+typedef long pthread_once_t;
 typedef int pthread_key_t;          // 1 up: never 0
 // a lock for many readers or one writer: the mutex and the condition it is
 // made of, how many read, and whether one writes
-typedef struct { int m, c, readers, writer; } pthread_rwlock_t;
-typedef int pthread_rwlockattr_t;
+typedef struct { long m, c, readers, writer; } pthread_rwlock_t;
+typedef long pthread_rwlockattr_t;
 #define PTHREAD_MUTEX_INITIALIZER 0
 #define PTHREAD_COND_INITIALIZER 0
 #define PTHREAD_RWLOCK_INITIALIZER {0, 0, 0, 0}

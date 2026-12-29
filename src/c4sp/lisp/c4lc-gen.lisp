@@ -100,6 +100,30 @@
 (define g:ll? (lambda (t) (if (= g:WORD 4) (if (= t g:LL) true (if (= t g:ULL) true (= t g:DOUBLE))) false)))
 (define g:BITS (* 8 g:WORD))
 (define g:W64 (= g:WORD 8))
+;; -mlp64 (c4lc-parse's p:w4?, c4lc-design 14.45): int, unsigned, int32_t
+;; and float are 4 bytes in memory, loaded with LW (signed) or LWU and
+;; stored with SW; a local or a parameter keeps its word slot, read and
+;; written there the same way
+(define gen:lp64 false)
+(define g:lp? (lambda () (if gen:lp64 g:W64 false)))
+(define g:w4? (lambda (ty)
+	(if (g:lp?) (if (= ty g:INT) true (if (= ty g:UINT) true (if (= ty g:I32) true (= ty g:FLOAT)))) false)))
+;; -mlp64's int (c4lc-design 14.46) is C's 32-bit int: int32_t's machinery
+;; (g:I32, below), a result that can leave 32 bits cut back with SXW, and
+;; __c4_int32 is int there. g:i32? is either kind, g:i32t the type an int32
+;; operation gives; a sizeof is unsigned long (g:szty, plan-lp64 Q6)
+(define g:i32? (lambda (t) (if (= t g:I32) true (if (= t g:INT) (g:lp?) false))))
+(define g:i32t (lambda () (if (g:lp?) g:INT g:I32)))
+(define g:szty (lambda () (if (g:lp?) g:ULONG g:SIZE)))
+;; four bytes of v at byte off of the data, low first
+(define g:put4 (lambda (off v)
+	(begin
+		(string:byte! g:data off (bit:and v 255))
+		(string:byte! g:data (+ off 1) (bit:and (bit:shr v 8) 255))
+		(string:byte! g:data (+ off 2) (bit:and (bit:shr v 16) 255))
+		(string:byte! g:data (+ off 3) (bit:and (bit:shr v 24) 255)))))
+;; a wide character's size: wchar_t is an int
+(define g:wchsize (lambda () (if (g:lp?) 4 g:WORD)))
 (define g:WLONG (if g:W64 g:LL g:INT))    ;; long, whichever the target
 ;; a type as a .c4r symbol records it: a 64-bit target's long is int's code
 ;; there, as it always was, whatever its pointer level; and so is a
@@ -309,15 +333,17 @@
 	(begin
 		(g:dalign)
 		(define at g:dlen)
-		(define nb (* (+ (length s) 1) g:WORD))
+		(define nb (* (+ (length s) 1) (g:wchsize)))
 		(g:dneed (+ at nb))
 		(g:dwstr/2 s 0 at)
 		(set! g:dlen (+ at nb))
 		at)))
 (define g:dwstr/2 (lambda (s i at)
-	(if (>= i (length s)) (string:word! g:data (+ at (* i g:WORD)) 0)
+	(if (>= i (length s))
+		(if (g:lp?) (g:put4 (+ at (* i 4)) 0) (string:word! g:data (+ at (* i g:WORD)) 0))
 	(begin
-		(string:word! g:data (+ at (* i g:WORD)) (string:byte s i))
+		(if (g:lp?) (g:put4 (+ at (* i 4)) (string:byte s i))
+			(string:word! g:data (+ at (* i g:WORD)) (string:byte s i)))
 		(next g:dwstr/2 s (+ i 1) at)))))
 
 (define g:dpatches nil)   ;; (dcode BYTEOFF LABEL) / (ddata BYTEOFF VALOFF) /
@@ -403,13 +429,28 @@
 	(if (empty? l) false
 	(if (= (head l) n) true
 	(next g:inlist n (tail l))))))
+;; what a builtin gives. An int, as c4cc has it, but under -mlp64 (plan-lp64
+;; L6) an int is 4 bytes and a pointer 8: there the ones that give an address
+;; are void * (char *, c4's void *) and the ones that give a machine word
+;; (another opcode's answer, a handler, an atomic's old word, the clock) are
+;; long, so their results are whole words with the types gcc's are
+(define g:sysptrs '("malloc" "realloc" "memset" "memcpy" "__c4_ops_list"
+	"__builtin_alloca" "__builtin_vla"))
+(define g:syswords '("__opcode" "__builtin" "__c4_opcode" "__c4_invoke"
+	"__c4_signal" "install_trap_handler" "__c4_cas" "__c4_xchg" "__c4_fadd"
+	"__c4_cycles" "__time"))
+(define g:systy (lambda (n)
+	(if (g:lp?)
+		(if (g:inlist n g:sysptrs) g:PTR
+		(if (g:inlist n g:syswords) g:LL g:INT))
+	g:INT)))
 (define g:sysinit (lambda (l)
 	(if (empty? l) nil
 	(begin
 		(if (if gen:nobuiltin (g:inlist (head (head l)) g:libcnames) false)
 			nil
 			(set! g:syms (g:cons
-				(list (head (head l)) 'sys g:INT (g:second (head l))) g:syms)))
+				(list (head (head l)) 'sys (g:systy (head (head l))) (g:second (head l))) g:syms)))
 		(next g:sysinit (tail l))))))
 
 ;; ---- break/continue targets ----
@@ -628,9 +669,10 @@
 	(begin (g:emit '(PSH)) (g:emit (list 'IMM m)) (g:emit '(AND)))))
 ;; sign-extend the low n bits of a
 (define g:sext! (lambda (n)
+	(if (if (= n 32) (g:lp?) false) (g:emit '(SXW))
 	(begin
 		(g:emit '(PSH)) (g:emit (list 'IMM (- g:BITS n))) (g:emit '(SHL))
-		(g:emit '(PSH)) (g:emit (list 'IMM (- g:BITS n))) (g:emit '(SHR)))))
+		(g:emit '(PSH)) (g:emit (list 'IMM (- g:BITS n))) (g:emit '(SHR))))))
 ;; flip the sign bit, which turns unsigned order into signed order
 (define g:xmin! (lambda ()
 	(begin (g:emit '(PSH)) (g:emit (list 'IMM g:MIN)) (g:emit '(XOR)))))
@@ -666,8 +708,8 @@
 				(if (if (= f g:UCHAR) true (if (= f g:USHORT) true (= f g:UINT))) nil
 					(g:mask! g:M32))
 			nil)
-		(if (= t g:I32)
-			(if (if (= f g:I32) true (g:narrow? f)) nil (g:sext! 32))
+		(if (g:i32? t)
+			(if (if (g:i32? f) true (g:narrow? f)) nil (g:sext! 32))
 		;; an unsigned int made an int, on a 64-bit target: what a C with a
 		;; 32-bit int gives, the value's bit 31 its sign -- (int)4294967295u is
 		;; -1, and -u and the difference of two unsigneds can be below 0 once
@@ -694,12 +736,13 @@
 	(begin (g:emit '(PSH)) (g:llcall "__c4ll_nz" 1))))
 (define g:sconv!/2 (lambda (f t)
 	(if (= t g:CHAR) nil
-	(if (= t g:INT) (if (g:u2i? f) (g:sext! 32) nil)
+	(if (if (= t g:INT) (not (g:lp?)) false) (if (g:u2i? f) (g:sext! 32) nil)
 	(if (= t g:ULONG) nil
 	(g:convert! f t))))))
 
 ;; loads and stores by type
 (define g:load! (lambda (ty)
+	(if (g:w4? ty) (g:emit (if (if (= ty g:INT) true (= ty g:I32)) '(LW) '(LWU)))
 	(if (if (= ty g:CHAR) true (if (= ty g:SCHAR) true (= ty g:BOOL))) (g:emit '(LC))
 	(if (= ty g:UCHAR) (g:emit '(LCU))
 	(if (= ty g:SHORT) (g:emit '(LH))
@@ -707,7 +750,7 @@
 	(if (if (if (= ty g:UINT) true (= ty g:FLOAT)) g:W64 false) (begin (g:emit '(LI)) (g:mask! g:M32))
 	(if (= ty g:I32) (begin (g:emit '(LI)) (g:sext! 32))
 	(if (g:ll? ty) nil
-	(g:emit '(LI)))))))))))
+	(g:emit '(LI))))))))))))
 ;; SC leaves in A the byte it stored as a signed char (c4's own rule, right for
 ;; char), so the value of an assignment to an unsigned char, or of its ++ or --,
 ;; has to be cut back to 0..255: (uc = 255) == 255. g:effect says when nobody wants
@@ -736,10 +779,11 @@
 (define g:stl! (lambda (lv)
 	(g:emit (list 'STL (- g:loc (index (g:find (g:second lv)) 3))))))
 (define g:store! (lambda (ty)
+	(if (g:w4? ty) (g:emit '(SW))
 	(if (g:ll? ty) (g:llcopy)
 	(if (g:bytety? ty) (g:emit '(SC))
 	(if (g:halfty? ty) (g:emit '(SH))
-	(g:emit '(SI)))))))
+	(g:emit '(SI))))))))
 
 ;; ---- struct types (L7) ----
 ;; encoding: 1024 + 64*id + 2*ptrlevel (see c4lc-parse.lisp)
@@ -778,13 +822,14 @@
 ;; storage size in bytes of a value of type ty
 (define g:tysize (lambda (ty)
 	(if (= ty g:CHAR) 1
+	(if (g:w4? ty) 4
 	(if (< ty 512) g:WORD
 	(if (g:isptr ty) g:WORD
 	(if (if (g:svalue? ty) true (g:rowty? ty)) (g:second (g:sinfo ty))
 		(if (g:bytety? ty) 1
 		(if (g:halfty? ty) 2
 		(if (if (g:ll? ty) true (= ty g:DOUBLE)) 8
-		g:WORD)))))))))
+		g:WORD))))))))))
 ;; sizeof an expression (M7b), worked out from its type without
 ;; evaluating it: a string literal is its bytes and the NUL, an array
 ;; member its whole storage, and everything else its type's size
@@ -792,7 +837,7 @@
 	(begin
 		(define h (head x))
 		(if (= h 'str) (+ (length (g:second x)) 1)
-		(if (= h 'wstr) (* (+ (length (g:second x)) 1) g:WORD)
+		(if (= h 'wstr) (* (+ (length (g:second x)) 1) (g:wchsize))
 		;; an element or what a pointer points at, before a row decays
 		(if (if (= h 'index) true (= h 'deref)) (g:tysize (g:lvtype x))
 		(if (= h 'member) (g:membsize (g:typeof (g:second x)) (g:third x))
@@ -1056,11 +1101,13 @@
 (define g:bfload! (lambda (bf)
 	(if (= (head bf) 1) (g:emit '(LCU))
 	(if (= (head bf) 2) (g:emit '(LHU))
-	(g:emit '(LI))))))
+	(if (if (= (head bf) 4) (g:lp?) false) (g:emit '(LWU))
+	(g:emit '(LI)))))))
 (define g:bfstore! (lambda (bf)
 	(if (= (head bf) 1) (g:emit '(SC))
 	(if (= (head bf) 2) (g:emit '(SH))
-	(g:emit '(SI))))))
+	(if (if (= (head bf) 4) (g:lp?) false) (g:emit '(SW))
+	(g:emit '(SI)))))))
 (define g:shift! (lambda (n op)
 	(if (> n 0)
 		(begin
@@ -2019,6 +2066,9 @@
 		(define h (head it))
 		(if (if (= h 'num) (= (g:nz (index it 2)) ty) false) it
 		(if (if (= h 'llnum) (= (index it 3) ty) false) it
+		;; -mlp64's unsigned long past 2^63 (c4lc-parse's p:lpuns?)
+		(if (if (= h 'num) (if (g:lp?) (if (= (index it 2) g:ULONG) (< (g:second it) 0) false) false) false)
+			(g:fpwide (w64:iword (g:second it) 1) ty)
 		(if (if (= h 'num) (not (g:fp? (g:nz (index it 2)))) false)
 			;; (the one int with no positive: g:fpint negates)
 			(if (if (< (g:second it) 0) (= (g:second it) (- 0 (g:second it))) false)
@@ -2031,7 +2081,7 @@
 		;; a float constant initializing a double, or a double a float
 		(if (if (= h 'num) (g:fp? (g:nz (index it 2))) (= h 'llnum))
 			(p:fvalinit (p:litrat it) ty)
-		(g:die "a float or double object needs a constant initializer")))))))))
+		(g:die "a float or double object needs a constant initializer"))))))))))
 ;; a 64-bit integer (w64:) as a literal of float type ty, rounded once
 (define g:fpwide (lambda (v ty)
 	(begin
@@ -2140,7 +2190,7 @@
 		(if (if (= h 'bitnot) true (= h 'neg)) (g:unres (g:typeof (g:second e)))
 		(if (g:incdec? h) (g:lvtype (g:second e))
 		(if (= h 'cast) (g:second e)
-		(if (if (= h 'sizeof) true (if (= h 'sizeofa) true (= h 'sizeofe))) g:SIZE
+		(if (if (= h 'sizeof) true (if (= h 'sizeofa) true (= h 'sizeofe))) (g:szty)
 		(if (if (= h 'index) true (if (= h 'member) true (= h 'arrow))) (g:decay (g:lvtype e))
 		(if (= h 'cond) (g:condtype e)
 		(if (if (= h 'land) true (= h 'lor)) g:INT
@@ -2177,13 +2227,17 @@
 		(if (if (= h 'add) true (= h 'sub))
 			(if (g:isptr lt)
 				(if (= h 'add) lt
-				;; a pointer difference is a long (C's ptrdiff_t)
-				(if (if (> (g:elemsize lt) 1) (= lt rt) false) g:WLONG lt))
+				;; a pointer difference is a long (C's ptrdiff_t), a char
+				;; pointer's too (c4lc-design 14.47); under -mlp64 a char
+				;; pointer less another pointer as well (plan-lp64 L6): (int)(p - q)
+				;; is no pointer cast there
+				(if (= lt rt) g:WLONG
+				(if (if (g:lp?) (g:isptr rt) false) g:WLONG lt)))
 			(if (g:longbin? lt rt) (g:uac lt rt)
-			(if (g:unsbin? lt rt) (g:uac lt rt) (if (g:i32bin? h lt rt e) g:I32 (g:sumty lt)))))
+			(if (g:unsbin? lt rt) (g:uac lt rt) (if (g:i32bin? h lt rt e) (g:i32t) (g:sumty lt)))))
 		(if (if (= h 'shl) true (= h 'shr))
 			(if (g:arith? lt) (g:unres lt) g:INT)
-		(if (g:i32bin? h lt rt e) g:I32
+		(if (g:i32bin? h lt rt e) (g:i32t)
 		(if (if (g:longbin? lt rt) (not (g:cmpnode? h)) false) (g:uac lt rt)
 		(if (if (g:unsbin? lt rt)
 				(not (if (= h 'eq) true (if (= h 'ne) true (if (= h 'lt) true
@@ -2206,7 +2260,7 @@
 	false)))
 (define g:i32bin? (lambda (h lt rt e)
 	(if (g:arith? lt) (if (g:arith? rt)
-		(if (if (= (g:uac lt rt) g:I32) true
+		(if (if (g:i32? (g:uac lt rt)) true
 			(if (= lt g:I32) (if (= rt g:INT) (g:lit32? (g:third e)) false)
 			(if (= rt g:I32) (if (= lt g:INT) (g:lit32? (g:second e)) false) false)))
 			(not (if (= h 'eq) true (if (= h 'ne) true (if (= h 'lt) true
@@ -2217,9 +2271,24 @@
 		(define tt (g:typeof (g:third e)))
 		(define et (g:typeof (index e 3)))
 		(if (g:fpbin? tt et) (if (g:fp? tt) (if (g:fp? et) (g:fpuac tt et) tt) et)
+		(if (g:lp?) (g:lpcond tt et)
 		(if (g:llop? false tt et) (g:uac tt et)
 		(if (g:longbin? tt et) (g:uac tt et)
-		(if (g:unsbin? tt et) (g:uac tt et) et)))))))
+		(if (g:unsbin? tt et) (g:uac tt et) et))))))))
+;; -mlp64's ?: has C's type (6.5.15), not the else-arm's: two arithmetic arms
+;; meet in the usual arithmetic conversions, a function pointer against an
+;; integer (its null constant) is the function pointer, and so is a pointer
+;; against an integer; anything else is the else-arm's, as c4 has it
+(define g:lpcond (lambda (tt et)
+	(if (g:lpconv? tt et) (g:uac tt et)
+	(if (if (g:fnty? tt) (if (g:fnty? et) false (g:arith? et)) false) tt
+	(if (if (g:isptr tt) (g:arith? et) false) tt
+	et)))))
+;; ... the arms to convert: both arithmetic, neither a function pointer
+(define g:lpconv? (lambda (tt et)
+	(if (if (g:arith? tt) (g:arith? et) false)
+		(if (g:fnty? tt) false (not (g:fnty? et)))
+	false)))
 
 ;; ---- and what it is qualified with ----
 ;;
@@ -2261,6 +2330,34 @@
 		(if (= h 'cond) (bit:or (g:qualof (g:third e)) (g:qualof (index e 3)))
 		(if (= h 'comma) (g:qualof (g:last (tail e)))
 		0)))))))))))))
+
+;; -mlp64 (c4lc-design 14.46): gcc's warnings for a cast between a pointer
+;; and an integer of another size (-Wpointer-to-int-cast,
+;; -Wint-to-pointer-cast), a pointer being 8 bytes and an int 4. As gcc,
+;; not for a _Bool, nor for an integer constant made a pointer; a function's
+;; name (whose type c4 gives as its return type's) is a pointer
+(define g:lpwarn (lambda (what)
+	(print (+ "warning: " what " (in function " g:curfn (g:fnwhere g:curfn) ")"))))
+(define g:ptrish? (lambda (t) (if (g:isptr t) true (g:fnty? t))))
+(define g:fndesig? (lambda (x)
+	(if (= (head x) 'var)
+		(begin
+			(define s (g:find (g:second x)))
+			(if s (if (= (g:second s) 'fun) true (= (g:second s) 'ext)) false))
+	false)))
+(define g:constexpr? (lambda (x)
+	(if (= (head x) 'num) true
+	(if (if (= (head x) 'neg) true (= (head x) 'cast)) (g:constexpr? (if (= (head x) 'neg) (g:second x) (g:third x)))
+	false))))
+(define g:castwarn (lambda (f t x)
+	(if (if (if (g:ptrish? f) true (g:fndesig? x))
+			(if (g:arith? t) (if (g:fnty? t) false (if (= t g:BOOL) false (< (g:tysize t) g:WORD))) false) false)
+		(g:lpwarn "cast from pointer to integer of different size")
+	(if (if (g:ptrish? t)
+			(if (g:arith? f) (if (g:fnty? f) false (if (g:fndesig? x) false
+				(if (g:constexpr? x) false (< (g:tysize f) g:WORD)))) false) false)
+		(g:lpwarn "cast to pointer from integer of different size")
+	nil))))
 
 ;; the diagnostics, worded identically in c4fc (src/c4fc/gen.f)
 (define g:wcheck (lambda (lv what)
@@ -2304,7 +2401,7 @@
 		(if stl (g:stl! (g:second e)) (g:store! t))
 		(if (if post false (if used (= t g:UCHAR) false)) (g:mask! 255) nil)
 		(if (if post false (if used (if (= t g:UINT) g:W64 false) false)) (g:mask! g:M32) nil)
-		(if (if post false (if used (= t g:I32) false)) (g:sext! 32) nil)
+		(if (if post false (if used (g:i32? t) false)) (g:sext! 32) nil)
 		(set! g:ty t))))
 
 ;; x++ / x-- (post): as pre, then undo the adjustment in the result
@@ -2387,14 +2484,14 @@
 				(g:unsbin? t rt0))
 			(g:ubinary e opname t rt0)
 		(if (if (if (= opname 'SHL) true (= opname 'SHR))
-				(if (g:arith? t) (= (g:promote t) g:I32) false)
+				(if (g:arith? t) (g:i32? (g:promote t)) false)
 				(g:i32bin? (g:opnode opname) t rt0 e))
 			(begin
 				(g:binary/2 e opname t)
 				(if (if (= opname 'ADD) true (if (= opname 'SUB) true (if (= opname 'MUL) true
 						(if (= opname 'SHL) true (= opname 'DIV)))))
 					(g:sext! 32) nil)
-				(set! g:ty g:I32))
+				(set! g:ty (g:i32t)))
 		(begin
 			(g:binary/2 e opname t)
 			;; a long or a size among them: the word's code, its type
@@ -2468,12 +2565,15 @@
 				(g:emit '(ADD))
 				(set! g:ty (g:sumty t)))
 		(if (= opname 'SUB)
-			(if (if (if (g:isptr t) (> es 1) false) (= t g:ty) false)
-				(begin        ;; ptr - ptr: difference in elements
+			(if (if (g:isptr t) (= t g:ty) false)
+				(begin        ;; ptr - ptr: difference in elements, a long
 					(g:emit '(SUB))
-					(g:emit '(PSH))
-					(g:emit (list 'IMM es))
-					(g:emit '(DIV))
+					(if (> es 1)
+						(begin
+							(g:emit '(PSH))
+							(g:emit (list 'IMM es))
+							(g:emit '(DIV)))
+						nil)
 					(set! g:ty g:WLONG))
 			(begin
 				(if (> es 1)
@@ -2483,7 +2583,8 @@
 						(g:emit '(MUL)))
 					nil)
 				(g:emit '(SUB))
-				(set! g:ty (g:sumty t))))
+				;; a char pointer less a pointer: a long under -mlp64 (g:bintype/2)
+				(set! g:ty (if (if (g:lp?) (if (g:isptr t) (g:isptr g:ty) false) false) g:WLONG (g:sumty t)))))
 		(begin
 			(g:emit (list opname))
 			(set! g:ty g:INT)))))))
@@ -2858,13 +2959,13 @@
 		(if hit
 			(begin
 				(g:emit (list 'LEA (g:second hit))) (g:emit '(LI))
-				(set! g:ty g:INT))
+				(set! g:ty (g:systy "__builtin_alloca")))
 		(begin
 		(if g:allocaready nil
 			(g:die "__builtin_alloca: one a statement, not under ?: && || , or sizeof"))
 		(set! g:allocaready false)
 		(g:emit (list 'LEA g:allocas)) (g:emit '(LI))
-		(set! g:ty g:INT))))))
+		(set! g:ty (g:systy "__builtin_alloca")))))))
 ;; the entry for call e, taken out of the table, or false
 (define g:allocatake (lambda (e l acc)
 	(if (empty? l) false
@@ -3323,7 +3424,7 @@
 				(g:emit '(MUL))
 				(set! g:ty (g:unres g:ty))
 				(if (if (= g:ty g:UINT) g:W64 false) (g:mask! g:M32) nil)
-				(if (= g:ty g:I32) (g:sext! 32) nil))
+				(if (g:i32? g:ty) (g:sext! 32) nil))
 		(if (= h 'preinc) (g:preincdec e 'ADD)
 		(if (= h 'predec) (g:preincdec e 'SUB)
 		(if (= h 'postinc) (g:postincdec e 'ADD 'SUB)
@@ -3339,12 +3440,13 @@
 					(g:expr (list 'ne (g:third e) (list 'llnum 0 0 (g:typeof (g:third e)))))
 				(begin
 					(g:expr (g:third e))
+					(if (g:lp?) (g:castwarn g:ty (g:second e) (g:third e)) nil)
 					(g:convert! g:ty (g:second e))))
 				(set! g:ty (g:second e)))
 		(if (g:sizeofnode? h)
 			(begin
 				(g:emit (list 'IMM (g:sizeofval e)))
-				(set! g:ty g:SIZE))
+				(set! g:ty (g:szty)))
 		(if (= h 'calle) (g:callexpr e)
 		(if (= h 'index)
 			(if (if gen:cisc (g:cisc-eligible-index? e) false)
@@ -3532,8 +3634,10 @@
 		(define tt (g:typeof (g:third e)))
 		(define et (g:typeof (index e 3)))
 		(define ll (g:llop? false tt et))
-		(define u (if ll false (g:unsbin? tt et)))
-		(define rt (g:uac tt et))
+		;; -mlp64: C's type (g:lpcond), both arms converted to it
+		(define lp (g:lp?))
+		(define u (if ll false (if lp (g:lpconv? tt et) (g:unsbin? tt et))))
+		(define rt (if lp (g:lpcond tt et) (g:uac tt et)))
 		(g:texpr (g:second e))
 		(define rm (g:rmark (g:second e)))
 		(define l1 (g:newlabel))
@@ -3547,7 +3651,7 @@
 		(g:label! l1)
 		(if ll (g:llval (index e 3)) (g:expr (index e 3)))
 		(if u (begin (g:convert! g:ty rt) (set! g:ty rt)) nil)
-		(if (if ll true (g:longbin? tt et)) (set! g:ty rt) nil)
+		(if (if ll true (if lp true (g:longbin? tt et))) (set! g:ty rt) nil)
 		(g:label! l2))))
 
 ;; ---- statements ----
@@ -3822,6 +3926,14 @@
 ;; patch the loader resolves. JMPA needs c4m at runtime, as in c4cc.
 
 (define g:swcases nil)    ;; ((V LABEL) ...) of the innermost switch
+;; -mlp64 (c4lc-design 14.46): a case's value converted to the type the
+;; switch's value promotes to, as C's: `case 0x80000000:` of an int is
+;; INT_MIN there, an int being 32 bits. g:swty is the innermost switch's
+(define g:swty 1)
+(define g:swcase (lambda (v)
+	(if (g:lp?)
+		(if (g:i32? g:swty) (p:sext v 32) (if (= g:swty g:UINT) (bit:and v g:M32) v))
+	v)))
 (define g:swdef nil)      ;; its default label, or nil
 (define g:SWRANGE 4096)
 
@@ -3842,7 +3954,7 @@
 		(define it (head items))
 		(if (= (head it) 'case)
 			(begin
-				(define v (g:second it))
+				(define v (g:swcase (g:second it)))
 				(if (g:swfind v g:swcases)
 					(g:die (+ "duplicate case value " v)) nil)
 				(define lc (g:newlabel))
@@ -3937,6 +4049,8 @@
 	(begin
 		(define here g:lineloc)
 		(g:iexpr (g:second s))
+		(define osw g:swty)
+		(set! g:swty (if (g:arith? g:ty) (g:promote g:ty) g:INT))
 		(define ld (g:newlabel))
 		(define lend (g:newlabel))
 		(define ob g:brk)
@@ -3952,6 +4066,7 @@
 		(set! g:brk ob)
 		(set! g:swcases ocases)
 		(set! g:swdef odef)
+		(set! g:swty osw)
 		(g:emit (list 'JMP (list 'code lend)))
 		(g:loopline here)
 		(g:label! ld)
@@ -4189,11 +4304,17 @@
 		(set! g:dlen (+ g:dlen 1))
 		(next g:dzero (- nb 1))))))
 
-;; write brace-list values as words or bytes, zero-filling to s elements
+;; write brace-list values as words or bytes, zero-filling to s elements;
+;; bytewise is true (a byte), 2 (two bytes), 4 (four: -mlp64's int,
+;; unsigned, int32_t) or false (a word)
 (define g:delems (lambda (vs s bytewise)
 	(if (= s 0) nil
 	(begin
 		(define v (if (empty? vs) 0 (head vs)))
+		(if (= bytewise 4)
+			(begin
+				(g:put4 g:dlen v)
+				(set! g:dlen (+ g:dlen 4)))
 		(if (= bytewise 2)
 			(begin
 				(string:byte! g:data g:dlen (bit:and v 255))
@@ -4203,7 +4324,7 @@
 			(begin
 				(string:byte! g:data g:dlen v)
 				(set! g:dlen (+ g:dlen 1)))
-			(g:dword v)))
+			(g:dword v))))
 		(next g:delems (if (empty? vs) vs (tail vs)) (- s 1) bytewise)))))
 
 ;; the qualifier mask of the global being allocated (a mailbox, so the
@@ -4249,6 +4370,8 @@
 		;; one __c4lc_init sets (dynz, p:dyninits) is a zero, as `T x = 0;`
 		(define init (if (if (= init0 nil) false (= (head init0) 'dynz)) (list 'num 0)
 			(if (= init0 nil) nil (g:llinit (g:fpinit init0 ty) ty))))
+		(if (if (g:w4? ty) (if (= init nil) false (g:addrinit? (head init))) false)
+			(g:die (+ "-mlp64: an address does not fit the 4-byte " n)) nil)
 		(define at
 			;; no initializer -> BSS (one word); otherwise placed in data
 			(if (= init nil) (g:tballoc (if (g:ll? ty) 8 g:WORD) (g:tattrs gattrs))
@@ -4313,7 +4436,7 @@
 					(g:die (+ "struct arrays cannot be initialized: " n)) nil)
 				(if (> (length (g:second init)) s)
 					(g:die (+ "too many initializers for " n)) nil)
-				(g:delems (g:second init) s bytewise))
+				(g:delems (g:second init) s (if (g:w4? elem) 4 bytewise)))
 		(if (if (= (head init) 'str) (= bytewise true) false)
 			(begin				;; C drops the NUL of a string that fills the array exactly (M13)
 				(if (< s (length (g:second init)))
@@ -4325,7 +4448,7 @@
 			(begin
 				(if (< s (length (g:second init)))
 					(g:die (+ "string does not fit the array " n)) nil)
-				(g:delems (g:strbytes (g:second init) 0 (list)) s false))
+				(g:delems (g:strbytes (g:second init) 0 (list)) s (if (g:w4? elem) 4 false)))
 		(g:die (+ "unsupported array initializer for " n)))))
 		(set! g:syms (g:cons (list n 'glo ty at bytes gattrs g:gq) g:syms)))))
 ;; what an L"..." may initialize an array of: wchar_t (int), or unsigned
@@ -4495,8 +4618,8 @@
 (define g:iwstrfill/2 (lambda (s i off)
 	(if (>= i (length s)) nil
 	(begin
-		(define at (+ off (* i g:WORD)))
-		(if (= g:imode 'put) (string:word! g:data at (string:byte s i))
+		(define at (+ off (* i (g:wchsize))))
+		(if (= g:imode 'put) (if (g:lp?) (g:put4 at (string:byte s i)) (string:word! g:data at (string:byte s i)))
 		(if (= g:imode 'local) (g:lstore g:INT at (list 'num (string:byte s i))) nil))
 		(next g:iwstrfill/2 s (+ i 1) off)))))
 (define g:iscalar (lambda (ty off it)
@@ -4512,6 +4635,8 @@
 	(begin
 		(define it (g:llinit (g:fpinit it0 ty) ty))
 		(define h (head it))
+		(if (if (= g:imode 'put) (if (g:w4? ty) (g:addrinit? h) false) false)
+			(g:die "-mlp64: an address does not fit a 4-byte element of an initializer") nil)
 		(if (= h 'llnum)
 			(if (= g:imode 'put)
 				(begin
@@ -4595,6 +4720,10 @@
 		(next g:remapdsym (tail ps) base (g:cons
 			(if (= (head p) 'dsym) (list 'dsym (g:second p) (+ base (g:third p))) p)
 			acc))))))
+;; the initializer forms that are an address (a data or code patch)
+(define g:addrinit? (lambda (h)
+	(if (= h 'str) true (if (= h 'wstr) true (if (= h 'name) true
+	(if (= h 'fnaddr) true (if (= h 'gaddr) true (= h 'sadr))))))))
 (define g:iput (lambda (ty off v)
 	(if (g:ll? ty)
 		(begin
@@ -4605,7 +4734,8 @@
 		(begin
 			(string:byte! g:data off (bit:and v 255))
 			(string:byte! g:data (+ off 1) (bit:and (bit:shr v 8) 255)))
-	(string:word! g:data off v))))))
+	(if (g:w4? ty) (g:put4 off v)
+	(string:word! g:data off v)))))))
 
 ;; ---- a local aggregate's initializer (M7b) ----
 ;;
@@ -4923,13 +5053,29 @@
 		(g:linit/byte val (* 2 idx) (bit:and v 255))
 		(g:linit/byte val (+ (* 2 idx) 1) (bit:and (bit:shr v 8) 255)))))
 
-;; mode: true = bytes, 2 = 16-bit halves, false = words
+;; -mlp64's 4-byte element (g:w4?: int, unsigned, int32_t, float, and so
+;; wchar_t): an SW at 4 bytes a step, as a global's array has them
+;; (g:delems' 4). A word store a step would put the elements 8 bytes apart
+;; and write past the array into its neighbours.
+(define g:linit/w4 (lambda (val idx v)
+	(begin
+		(g:emit (list 'LEA (- g:loc val)))
+		(g:emit '(PSH))
+		(g:emit (list 'IMM (* 4 idx)))
+		(g:emit '(ADD))
+		(g:emit '(PSH))
+		(if (= 'list (typeof v)) (g:emit v) (g:emit (list 'IMM v)))
+		(g:emit '(SW)))))
+
+;; mode: true = bytes, 2 = 16-bit halves, 4 = -mlp64's 4-byte elements,
+;; false = words
 (define g:linit/elems (lambda (val vs s idx bytewise)
 	(if (>= idx s) nil
 	(begin
 		(define v (if (empty? vs) 0 (head vs)))
 		(if (= bytewise 2) (g:linit/half val idx v)
-		(if bytewise (g:linit/byte val idx v) (g:linit/word val idx v)))
+		(if (= bytewise 4) (g:linit/w4 val idx v)
+		(if bytewise (g:linit/byte val idx v) (g:linit/word val idx v))))
 		(next g:linit/elems val (if (empty? vs) vs (tail vs)) s (+ idx 1) bytewise)))))
 
 ;; an array of S numbers from VS: stored one by one, every element, or
@@ -4988,7 +5134,8 @@
 			(if (= size nil) false
 			(if (g:bytety? (- (g:second d) g:PTR)) true
 			(if (g:halfty? (- (g:second d) g:PTR)) 2
-			false))))		(if (= init nil) nil
+			(if (g:w4? (- (g:second d) g:PTR)) 4
+			false)))))		(if (= init nil) nil
 		(if (= (head init) 'fpinit)
 			(begin
 				(g:emit (list 'LEA (- g:loc val)))
@@ -5043,7 +5190,7 @@
 			(begin
 				(if (< size (length (g:second init)))
 					(g:die (+ "string does not fit the array " (g:third d))) nil)
-				(g:linitarr d val (g:strbytes (g:second init) 0 (list)) size false))
+				(g:linitarr d val (g:strbytes (g:second init) 0 (list)) size bytewise))
 		(if (if (= (head init) 'agg) true (= (head init) 'braces)) (g:localaggr d val)		(g:die (+ "unsupported array initializer for " (g:third d)))))))))))))
 
 (define g:localinits (lambda (ls)

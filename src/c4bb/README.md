@@ -131,7 +131,9 @@ repeatable, and none of the `/proc/uptime` issue that plain c4 has applies.
 - 32-bit images only.
 - c4mp's opcodes 66–78 (`CPUI`..`TRAW`) are named in the opcode ROM but not
   implemented. All ten fused opcodes (79–88) are implemented, and so are
-  `LH LHU SH LSR LCU` (90–94); `FPU` (89) is named but not executed.
+  `LH LHU SH LSR LCU` (90–94) and `LW LWU SW SXW` (95–98: at this 32-bit
+  word `LI`, `LI`, `SI` and nothing, docs/c4-32bit-access.md); `FPU` (89)
+  is named but not executed.
 - `STRC` prints nothing (the firmware has no symbols). `%p` prints arena
   offsets. `RALC` works, unlike native c4m's. printf runs in guest firmware,
   so absolute cycle counts after the first printf differ from native c4m.

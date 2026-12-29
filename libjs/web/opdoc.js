@@ -107,6 +107,10 @@ const DOC = {
   SH:   ['', 'Store short: pop an address off the stack, and store the low two bytes of `A` there, low byte first. A dereference, `*(short *)pop = A`. `A` is unchanged.'],
   LSR:  ['', 'Pop the first item off the stack and shift it right by `A` bits, bringing in zeros: `A` = (unsigned) pop >> `A`.'],
   LCU:  ['', 'Load unsigned char: `A` = the byte at the address in `A`. A dereference, `A = *(unsigned char *)A`.'],
+  LW:   ['', 'Load int32_t: `A` = the four bytes at the address in `A`, low byte first, sign-extended. A dereference, `A = *(int32_t *)A`. At a 32-bit word it is `LI`.'],
+  LWU:  ['', 'Load uint32_t: `A` = the four bytes at the address in `A`, low byte first, zero-extended. A dereference, `A = *(uint32_t *)A`. At a 32-bit word it is `LI`.'],
+  SW:   ['', 'Store int32_t: pop an address off the stack, and store the low four bytes of `A` there, low byte first. A dereference, `*(int32_t *)pop = A`. `A` is unchanged. At a 32-bit word it is `SI`.'],
+  SXW:  ['', 'Sign-extend from 32 bits: `A` = (int32_t)`A`, bit 31 copied into the bits above it. At a 32-bit word it does nothing.'],
 };
 
 // A fused opcode is two or three instructions in one (docs/fused-opcodes.md)

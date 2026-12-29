@@ -27,7 +27,7 @@
 //
 // Magic is ('C'<<16)+('4'<<8)+'D', matching dos_present() in
 // include/c4dos.h and the copy in include/u0.h.
-int *__c4dos_api;         // patched by the C4DOS loader; 0 when not under DOS
+long *__c4dos_api;        // patched by the C4DOS loader; 0 when not under DOS
 static int uva_ready;     // library set up? see libc4ix_ready()
 
 static void libc4ix_ready();
@@ -37,7 +37,7 @@ static void libc4ix_ready();
 // A custom opcode, which the VM does not know: it traps into the kernel.
 // (There was a second door, a call through a table the loader filled in
 // for plain c4, which has no traps; no host ever used it.)
-static int __c4ix_syscall(int num, int a, int b, int c) {
+static long __c4ix_syscall(int num, long a, long b, long c) {
     if (!uva_ready) libc4ix_ready();
     // __c4_opcode pushes left to right and OPCD reads the opcode
     // number from *sp, so the arguments are listed in REVERSE --
@@ -49,9 +49,9 @@ static int __c4ix_syscall(int num, int a, int b, int c) {
 
 // ... and for libc's sources, which call the network's syscalls through
 // it (src/c4ix/libc/net.c)
-int __c4ix_sys(int num, int a, int b, int c) { return __c4ix_syscall(num, a, b, c); }
+long __c4ix_sys(int num, long a, long b, long c) { return __c4ix_syscall(num, a, b, c); }
 // ... with a fourth argument, args[3] to sys_dispatch (SYS_CHOWN's flags)
-static int __c4ix_syscall4(int num, int a, int b, int c, int d) {
+static long __c4ix_syscall4(int num, long a, long b, long c, long d) {
     if (!uva_ready) libc4ix_ready();
     return __c4_opcode(d, c, b, a, num);
 }
@@ -65,36 +65,36 @@ void (*__c4ix_write_err)(int fd);
 int __c4ix_efault;
 int write(int fd, char *buf, int len) {
     int r;
-    r = __c4ix_syscall(SYS_WRITE, fd, (int)buf, len);
+    r = __c4ix_syscall(SYS_WRITE, fd, (long)buf, len);
     if (r == 0 - 14) { __c4ix_efault = 1; r = 0 - 1; }
     if (r < 0 && __c4ix_write_err) __c4ix_write_err(fd);
     return r;
 }
 int uread(int fd, char *buf, int len) {
     int r;
-    r = __c4ix_syscall(SYS_READ, fd, (int)buf, len);
+    r = __c4ix_syscall(SYS_READ, fd, (long)buf, len);
     if (r == 0 - 14) { __c4ix_efault = 1; r = 0 - 1; }
     return r;
 }
-int uopen(char *path, int flags)      { return __c4ix_syscall(SYS_OPEN, (int)path, flags, 0); }
+int uopen(char *path, int flags)      { return __c4ix_syscall(SYS_OPEN, (long)path, flags, 0); }
 int uclose(int fd)                    { return __c4ix_syscall(SYS_CLOSE, fd, 0, 0); }
 int uexit(int code)                   { return __c4ix_syscall(SYS_EXIT, code, 0, 0); }
 int uyield()                          { return __c4ix_syscall(SYS_YIELD, 0, 0, 0); }
-int uwait(int id)                     { return __c4ix_syscall(SYS_WAIT, id, 0, 0); }
+long uwait(int id)                    { return __c4ix_syscall(SYS_WAIT, id, 0, 0); }
 int getpid()                          { return __c4ix_syscall(SYS_GETPID, 0, 0, 0); }
 int *ualloc(int bytes)                { return (int *)__c4ix_syscall(SYS_SBRK, bytes, 0, 0); }
 
 int udup(int fd)                      { return __c4ix_syscall(SYS_DUP, fd, 0, 0); }
 int udup2(int oldfd, int newfd)       { return __c4ix_syscall(SYS_DUP2, oldfd, newfd, 0); }
-int upipe(int *fds)                   { return __c4ix_syscall(SYS_PIPE, (int)fds, 0, 0); }
+int upipe(long *fds)                  { return __c4ix_syscall(SYS_PIPE, (long)fds, 0, 0); }
 // The cycle opcode is allowed behind protected mode, so this needs no
 // trap: it was a syscall, the commonest one a busy loop makes, at about
 // 400 cycles a call for what one instruction answers. SYS_CYCLES stays
 // for the programs already linked against it.
 int ucycles()                         { return __c4_cycles(); }
-int utaskinfo(int i, int *out)        { return __c4ix_syscall(SYS_TASKINFO, i, (int)out, 0); }
-int ucpustat(int *h, int *r, int max)  { return __c4ix_syscall(SYS_CPUSTAT, (int)h, (int)r, max); }
-int uevwait(int ms, int *ring, int p)  { return __c4ix_syscall(SYS_EVWAIT, ms, (int)ring, p); }
+int utaskinfo(int i, long *out)       { return __c4ix_syscall(SYS_TASKINFO, i, (long)out, 0); }
+int ucpustat(long *h, long *r, int max) { return __c4ix_syscall(SYS_CPUSTAT, (long)h, (long)r, max); }
+int uevwait(int ms, long *ring, int p) { return __c4ix_syscall(SYS_EVWAIT, ms, (long)ring, p); }
 // libjs's display, kept by the kernel (include/display.h): asking again
 // every 10 ms while the desktop gives way, which the kernel stops waiting
 // for after a second
@@ -105,21 +105,21 @@ int udisplay_take(int flags) {
     return r > 0;
 }
 void udisplay_give()                  { udisplay(DISP_GIVE, 0); }
-int uchdir(char *path)                { return __c4ix_syscall(SYS_CHDIR, (int)path, 0, 0); }
-int umkdir(char *path)                { return __c4ix_syscall(SYS_MKDIR, (int)path, 0, 0); }
-int ugetcwd(char *buf, int len)       { return __c4ix_syscall(SYS_GETCWD, (int)buf, len, 0); }
-int ugethostname(char *buf, int len)   { return __c4ix_syscall(SYS_HOSTNAME, 0, (int)buf, len); }
-int usethostname(char *name, int len)  { return __c4ix_syscall(SYS_HOSTNAME, 1, (int)name, len); }
+int uchdir(char *path)                { return __c4ix_syscall(SYS_CHDIR, (long)path, 0, 0); }
+int umkdir(char *path)                { return __c4ix_syscall(SYS_MKDIR, (long)path, 0, 0); }
+int ugetcwd(char *buf, int len)       { return __c4ix_syscall(SYS_GETCWD, (long)buf, len, 0); }
+int ugethostname(char *buf, int len)   { return __c4ix_syscall(SYS_HOSTNAME, 0, (long)buf, len); }
+int usethostname(char *name, int len)  { return __c4ix_syscall(SYS_HOSTNAME, 1, (long)name, len); }
 int ureload_hostname()                 { return __c4ix_syscall(SYS_HOSTNAME, 2, 0, 0); }
-int ugetrandom(char *buf, int len)     { return __c4ix_syscall(SYS_GETRANDOM, (int)buf, len, 0); }
-int uclock(int which, int *out)        { return __c4ix_syscall(SYS_CLOCK, which, (int)out, 0); }
+int ugetrandom(char *buf, int len)     { return __c4ix_syscall(SYS_GETRANDOM, (long)buf, len, 0); }
+int uclock(int which, long *out)       { return __c4ix_syscall(SYS_CLOCK, which, (long)out, 0); }
 int uwinsize(int fd)                   { return __c4ix_syscall(SYS_WINSZ, 0, fd, 0); }
 int uwinsize_set(int fd, int rows, int cols) { return __c4ix_syscall(SYS_WINSZ, 1, fd, (rows << 16) | cols); }
 int uwinch(int pid)                    { return __c4ix_syscall(SYS_WINSZ, 2, pid, 0); }
 // SYS_TTY's TTY_ISTTY (0): 1 a pty's slave, 2 its master, 0 neither
 int uptykind(int fd)                   { int r; r = __c4ix_syscall(SYS_TTY, 0, fd, 0); return r > 0 ? r : 0; }
 // SYS_TTY's TTY_GETATTR (1) and TTY_SETATTR (2): a pty's termios, UTW_WORDS words
-int uptyattr(int fd, int set, int *w)  { return __c4ix_syscall(SYS_TTY, set ? 2 : 1, fd, (int)w); }
+int uptyattr(int fd, int set, long *w) { return __c4ix_syscall(SYS_TTY, set ? 2 : 1, fd, (long)w); }
 // SYS_TTY's TTY_GETWINSZ (3): a pty's size, rows << 16 | columns (0 never set), -1 no pty
 int uptysize(int fd)                   { return __c4ix_syscall(SYS_TTY, 3, fd, 0); }
 // SYS_TTY's TTY_CONRAW (17): the console's keys raw at the host (1) or its lines (0), -1 not the console
@@ -140,8 +140,8 @@ int uioctl(int fd, int req, void *arg) {
     w->ws_ypixel = 0;
     return 0;
 }
-int ureaddir(char *path, int i, char *nm) { return __c4ix_syscall(SYS_READDIR, (int)path, i, (int)nm); }
-int ureaddir2(char *path, int i, char *buf, int len) { return __c4ix_syscall4(SYS_READDIR2, (int)path, i, (int)buf, len); }
+int ureaddir(char *path, int i, char *nm) { return __c4ix_syscall(SYS_READDIR, (long)path, i, (long)nm); }
+int ureaddir2(char *path, int i, char *buf, int len) { return __c4ix_syscall4(SYS_READDIR2, (long)path, i, (long)buf, len); }
 int udirent(char *path, int i, char *nm) {
     char b[UNAME_BUF + 2];
     int r, n, kinds;
@@ -163,11 +163,11 @@ int uavail(int fd)                    { return __c4ix_syscall(SYS_AVAIL, fd, 0, 
 int uintr(int pid)                    { return __c4ix_syscall(SYS_INTR, pid, 0, 0); }
 int udiscard(int fd)                  { return __c4ix_syscall(SYS_DISCARD, fd, 0, 0); }
 int ucloexec(int fd, int on)          { return __c4ix_syscall(SYS_CLOEXEC, fd, on, 0); }
-int ustat(char *path, int *out)       { return __c4ix_syscall(SYS_STAT, (int)path, (int)out, 0); }
-int uunlink(char *path)               { return __c4ix_syscall(SYS_UNLINK, (int)path, 0, 0); }
-int urename(char *path, char *nn)     { return __c4ix_syscall(SYS_RENAME, (int)path, (int)nn, 0); }
-int ulazyfile(char *p, char *h, int n) { return __c4ix_syscall(SYS_LAZYFILE, (int)p, (int)h, n); }
-int urelazy(char *p, char *h, int s)  { return __c4ix_syscall(SYS_RELAZY, (int)p, (int)h, s); }
+int ustat(char *path, long *out)      { return __c4ix_syscall(SYS_STAT, (long)path, (long)out, 0); }
+int uunlink(char *path)               { return __c4ix_syscall(SYS_UNLINK, (long)path, 0, 0); }
+int urename(char *path, char *nn)     { return __c4ix_syscall(SYS_RENAME, (long)path, (long)nn, 0); }
+int ulazyfile(char *p, char *h, int n) { return __c4ix_syscall(SYS_LAZYFILE, (long)p, (long)h, n); }
+int urelazy(char *p, char *h, int s)  { return __c4ix_syscall(SYS_RELAZY, (long)p, (long)h, s); }
 int ustack(int bytes)                 { return __c4ix_syscall(SYS_STACK, bytes, 0, 0); }
 
 int uaffinity(int id, int mask)       { return __c4ix_syscall(SYS_AFFINITY, id, mask, 0); }
@@ -185,7 +185,7 @@ int uroot(char *me, char *what) {
 // root's way back gone (checked). 0, or -1: no such user, or refused
 int udropto(char *name) {
     char buf[8192], *p, *q;
-    int n, len, uid, gid, id[3], g[1];
+    int n, len, uid, gid; long id[3], g[1];
     if ((n = uslurp("/etc/passwd", buf, 8191)) <= 0) return 0 - 1;
     buf[n] = 0;
     len = ustrlen(name);
@@ -205,13 +205,13 @@ int udropto(char *name) {
             if (uid == 0) return 0 - 1;
             g[0] = gid;
             id[0] = gid; id[1] = gid; id[2] = gid;
-            if (__c4ix_syscall(SYS_CRED, CR_SETGROUPS, (int)g, 1) != 0) return 0 - 1;
-            if (__c4ix_syscall(SYS_CRED, CR_SETRESGID, (int)id, 0) != 0) return 0 - 1;
+            if (__c4ix_syscall(SYS_CRED, CR_SETGROUPS, (long)g, 1) != 0) return 0 - 1;
+            if (__c4ix_syscall(SYS_CRED, CR_SETRESGID, (long)id, 0) != 0) return 0 - 1;
             id[0] = uid; id[1] = uid; id[2] = uid;
-            if (__c4ix_syscall(SYS_CRED, CR_SETRESUID, (int)id, 0) != 0) return 0 - 1;
+            if (__c4ix_syscall(SYS_CRED, CR_SETRESUID, (long)id, 0) != 0) return 0 - 1;
             // root's way back: refused, or this is not what it seems
             id[0] = 0; id[1] = 0; id[2] = 0;
-            if (__c4ix_syscall(SYS_CRED, CR_SETRESUID, (int)id, 0) == 0) return 0 - 1;
+            if (__c4ix_syscall(SYS_CRED, CR_SETRESUID, (long)id, 0) == 0) return 0 - 1;
             return ugeteuid() == uid ? 0 : 0 - 1;
         }
         while (*p && *p != 10) ++p;
@@ -220,11 +220,11 @@ int udropto(char *name) {
     return 0 - 1;
 }
 int uioperm(int bits)                 { return __c4ix_syscall(SYS_IOPERM, bits, 0, 0); }
-int umapfrom(int addr, int n)         { return __c4ix_syscall(SYS_MAPFROM, addr, n, 0); }
+int umapfrom(long addr, int n)        { return __c4ix_syscall(SYS_MAPFROM, addr, n, 0); }
 int ufdgive(int pid, int fd, int to)  { return __c4ix_syscall(SYS_FDGIVE, pid, fd, to); }
 
 int spawn(char *path, int argc, char **argv) {
-    return __c4ix_syscall(SYS_SPAWN, (int)path, argc, (int)argv);
+    return __c4ix_syscall(SYS_SPAWN, (long)path, argc, (long)argv);
 }
 
 // The kernel returns the child from the function that executed the
@@ -236,28 +236,28 @@ int vfork() { return __c4_opcode(0, 0, 0, SYS_VFORK); }
 // child's id, or -errno (sched_fork)
 int ufork() { return __c4_opcode(0, 0, 0, SYS_FORK); }
 int usigign(int sig, int how) { return __c4ix_syscall(SYS_SIGIGN, sig, how, 0); }
-int uexecve(char *p, char **v, char **e) { return __c4ix_syscall(SYS_EXECVE, (int)p, (int)v, (int)e); }
-int uwaitpid(int pid, int *st, int o)  { return __c4ix_syscall(SYS_WAITPID, pid, (int)st, o); }
-int ulseek(int fd, int off, int whence) { return __c4ix_syscall(SYS_LSEEK, fd, off, whence); }
-int ulseek64(int fd, int *pos, int whence) { return __c4ix_syscall(SYS_LSEEK64, fd, (int)pos, whence); }
-int ustat2(char *path, int *out, int n) { return __c4ix_syscall(SYS_STAT, (int)path, (int)out, n); }
-int ufstat(int fd, int *out, int n)   { return __c4ix_syscall(SYS_FSTAT, fd, (int)out, n); }
-int ulink(char *path, char *np)       { return __c4ix_syscall(SYS_LINK, (int)path, (int)np, 0); }
-int usymlink(char *target, char *path) { return __c4ix_syscall(SYS_SYMLINK, (int)target, (int)path, 0); }
-int ulstat2(char *path, int *out, int n) { return __c4ix_syscall(SYS_LSTAT, (int)path, (int)out, n); }
-int ureadlink(char *path, char *buf, int len) { return __c4ix_syscall(SYS_READLINK, (int)path, (int)buf, len); }
-int urealpath(char *path, char *buf, int len) { return __c4ix_syscall(SYS_REALPATH, (int)path, (int)buf, len); }
-int uutime(char *path, int *tv, int flags) { return __c4ix_syscall(SYS_UTIME, (int)path, (int)tv, flags); }
-int uclockset(int *ts)                { return __c4ix_syscall(SYS_CLOCK, 2, (int)ts, 0); }
-int uopen3(char *path, int flags, int mode) { return __c4ix_syscall(SYS_OPEN, (int)path, flags, mode); }
-int umkdir2(char *path, int mode)      { return __c4ix_syscall(SYS_MKDIR, (int)path, mode, 0); }
-int ufaccess(char *path, int mode)     { return __c4ix_syscall(SYS_ACCESS, (int)path, mode & 7, mode & ACC_EFFECTIVE); }
+int uexecve(char *p, char **v, char **e) { return __c4ix_syscall(SYS_EXECVE, (long)p, (long)v, (long)e); }
+int uwaitpid(int pid, long *st, int o) { return __c4ix_syscall(SYS_WAITPID, pid, (long)st, o); }
+long ulseek(int fd, long off, int whence) { return __c4ix_syscall(SYS_LSEEK, fd, off, whence); }
+int ulseek64(int fd, long *pos, int whence) { return __c4ix_syscall(SYS_LSEEK64, fd, (long)pos, whence); }
+int ustat2(char *path, long *out, int n) { return __c4ix_syscall(SYS_STAT, (long)path, (long)out, n); }
+int ufstat(int fd, long *out, int n)  { return __c4ix_syscall(SYS_FSTAT, fd, (long)out, n); }
+int ulink(char *path, char *np)       { return __c4ix_syscall(SYS_LINK, (long)path, (long)np, 0); }
+int usymlink(char *target, char *path) { return __c4ix_syscall(SYS_SYMLINK, (long)target, (long)path, 0); }
+int ulstat2(char *path, long *out, int n) { return __c4ix_syscall(SYS_LSTAT, (long)path, (long)out, n); }
+int ureadlink(char *path, char *buf, int len) { return __c4ix_syscall(SYS_READLINK, (long)path, (long)buf, len); }
+int urealpath(char *path, char *buf, int len) { return __c4ix_syscall(SYS_REALPATH, (long)path, (long)buf, len); }
+int uutime(char *path, long *tv, int flags) { return __c4ix_syscall(SYS_UTIME, (long)path, (long)tv, flags); }
+int uclockset(long *ts)               { return __c4ix_syscall(SYS_CLOCK, 2, (long)ts, 0); }
+int uopen3(char *path, int flags, int mode) { return __c4ix_syscall(SYS_OPEN, (long)path, flags, mode); }
+int umkdir2(char *path, int mode)      { return __c4ix_syscall(SYS_MKDIR, (long)path, mode, 0); }
+int ufaccess(char *path, int mode)     { return __c4ix_syscall(SYS_ACCESS, (long)path, mode & 7, mode & ACC_EFFECTIVE); }
 int uumask(int mask)                   { return __c4ix_syscall(SYS_UMASK, mask, 0, 0); }
-int uchmod(char *path, int mode)       { return __c4ix_syscall(253, (int)path, mode, 0); }      // SYS_CHMOD
+int uchmod(char *path, int mode)       { return __c4ix_syscall(253, (long)path, mode, 0); }      // SYS_CHMOD
 int ufchmod(int fd, int mode)          { return __c4ix_syscall(253, fd, mode, 1); }
-int uchown(char *path, int uid, int gid, int flags) { return __c4ix_syscall4(SYS_CHOWN, (int)path, uid, gid, flags); }
-int ufdpath(int fd, char *buf, int len) { return __c4ix_syscall(SYS_FDPATH, fd, (int)buf, len); }
-int umkfifo(char *path, int mode)      { return __c4ix_syscall(SYS_MKNOD, (int)path, 4096 | (mode & 4095), 0); }
+int uchown(char *path, int uid, int gid, int flags) { return __c4ix_syscall4(SYS_CHOWN, (long)path, uid, gid, flags); }
+int ufdpath(int fd, char *buf, int len) { return __c4ix_syscall(SYS_FDPATH, fd, (long)buf, len); }
+int umkfifo(char *path, int mode)      { return __c4ix_syscall(SYS_MKNOD, (long)path, 4096 | (mode & 4095), 0); }
 
 // ---- the calendar (UTC: C4IX keeps no time zone) ----
 // days to the date and back, H. Hinnant's civil_from_days and
@@ -318,7 +318,7 @@ int uparsedate(char *s) {
 }
 int uftruncate(int fd, int len)       { return __c4ix_syscall(SYS_FTRUNCATE, fd, len, 0); }
 char **uenviron()                     { return (char **)__c4ix_syscall(SYS_ENVIRON, 0, 0, 0); }
-int uenviron_set(char **env)          { return __c4ix_syscall(SYS_ENVIRON, 1, (int)env, 0); }
+int uenviron_set(char **env)          { return __c4ix_syscall(SYS_ENVIRON, 1, (long)env, 0); }
 
 // ---- varargs, private to this image ----
 
@@ -339,20 +339,28 @@ enum { UVA_STACK = 1024, UVA_WIDE = 1024, UVA_TOP = 1026, UVA_WORDS = 1027 };
 // starts again at the bottom, over the oldest, never past the end.
 // On the stack: where it was made, the list before it, then what va_start
 // reads, the count and the arguments.
-static int *uva_stack;
+// A word of it: an int, the word, but under -mlp64 (plan-lp64), where an int
+// is 4 bytes, a long. c4lc's list is words either way, and so are the places
+// kept here (sp, an address)
+#ifdef __c4_lp64__
+typedef long uva_w;
+#else
+typedef int uva_w;
+#endif
+static uva_w *uva_stack;
 static int  uva_vptr;
 
-static int *uthr_tb();
-int *__c4cc_make_va(int count) {
-    int *tb, *st, *m, *arg, vp, sp, top;
+static long *uthr_tb();
+uva_w *__c4cc_make_va(uva_w count) {
+    long *tb; uva_w *st, *m, *arg; int vp; uva_w sp; int top;
     // &count is a fixed frame slot, so the call below cannot disturb
     // the argument walk that follows it.
     if (!uva_ready) libc4ix_ready();
     // a thread's own: its block's stack and place in it (threads, below)
     tb = uthr_tb();
-    st = tb ? (int *)tb[0] : uva_stack;
+    st = tb ? (uva_w *)tb[0] : uva_stack;
     vp = tb ? tb[1] : uva_vptr;
-    sp = (int)(&count + count);
+    sp = (uva_w)(&count + count);
     top = st[UVA_TOP];
     while (top && st[top - 1] <= sp) { vp = top - 1; top = st[top]; }
     if (vp < 0 || vp + count + 3 > UVA_STACK) { vp = 0; top = 0; }
@@ -376,10 +384,10 @@ void __c4ix_uva_adj(int n) { }
 // *AP, and where it is with its low word first. That is a copy, in two words
 // past the stack's end, the thread's own as the stack is: good until the
 // next one, and va_arg reads it at once.
-int *__c4ix_vawide(int **ap) {
-    int *tb, *d, *p;
+uva_w *__c4ix_vawide(uva_w **ap) {
+    long *tb; uva_w *d, *p;
     if (!uva_ready) libc4ix_ready();
-    d = ((tb = uthr_tb()) ? (int *)tb[0] : uva_stack) + UVA_WIDE;
+    d = ((tb = uthr_tb()) ? (uva_w *)tb[0] : uva_stack) + UVA_WIDE;
     p = *ap;
     *ap = p + 2;
     d[0] = p[1];
@@ -625,10 +633,10 @@ int uputs(char *s) {
 // task per image.
 enum { UFMT_BUF = 256 };
 static char ufmt_buf[UFMT_BUF];
-static int  uprint_lock;      // uformat's buffer, one thread's at a time (threads, below)
-static int *uthr_slot;
-void umutex_lock(int *m);
-void umutex_unlock(int *m);
+static long uprint_lock;      // uformat's buffer, one thread's at a time (threads, below)
+static long *uthr_slot;
+void umutex_lock(long *m);
+void umutex_unlock(long *m);
 static int  ufmt_n;
 static int  ufmt_fd;
 
@@ -666,7 +674,7 @@ static int fmt_slen(int to, char *s, int max) {
 // the arguments is how many there are (__c4cc_make_va), so a format that
 // asks for more gets 0s, not what lies past them. Returns characters
 // written.
-static int uformat(int fd, char *fmt, int *walk) {
+static int uformat(int fd, char *fmt, uva_w *walk) {
     char *fe;
     int n;
 
@@ -719,9 +727,9 @@ enum { SYS_THREAD = 241, SYS_FUTEX = 268,
        TB_N = 6 };
 
 // this thread's block, or 0 for the first thread's (the globals)
-static int *uthr_tb() { return uthr_slot ? (int *)*uthr_slot : 0; }
+static long *uthr_tb() { return uthr_slot ? (long *)*uthr_slot : 0; }
 
-static void uthr_free(int *tb) {
+static void uthr_free(long *tb) {
     if (!tb) return;
     free((char *)tb[TB_VA]);
     free((char *)tb);
@@ -729,53 +737,53 @@ static void uthr_free(int *tb) {
 
 // a thread's first function: its block made its TLS word, then FN(ARG),
 // and its end alone with what FN returned, which its join gets
-static void uthr_start(int *tb) {
-    int r;
-    int (*fn)(int);
-    __c4ix_syscall(SYS_THREAD, 4, (int)tb, 0);
-    fn = (int (*)(int))tb[TB_FN];
+static void uthr_start(long *tb) {
+    long r;
+    long (*fn)(long);
+    __c4ix_syscall(SYS_THREAD, 4, (long)tb, 0);
+    fn = (long (*)(long))tb[TB_FN];
     r = fn(tb[TB_ARG]);
     uthread_exit(r);
 }
 
 // a thread running FN(ARG), on a stack of STACK bytes (0: the default):
 // its id, or -1
-int uthread_create(int fn, int arg, int stack) {
-    int *tb;
+int uthread_create(long fn, long arg, int stack) {
+    long *tb;
     int id;
-    if (!uthr_slot) uthr_slot = (int *)__c4ix_syscall(SYS_THREAD, 6, 0, 0);
+    if (!uthr_slot) uthr_slot = (long *)__c4ix_syscall(SYS_THREAD, 6, 0, 0);
     if (!uthr_slot) return 0 - 1;
-    if (!(tb = (int *)malloc(TB_N * sizeof(int)))) return 0 - 1;
-    if (!(tb[TB_VA] = (int)malloc(UVA_WORDS * sizeof(int)))) { free((char *)tb); return 0 - 1; }
-    ((int *)tb[TB_VA])[UVA_TOP] = 0;
+    if (!(tb = (long *)malloc(TB_N * sizeof(long)))) return 0 - 1;
+    if (!(tb[TB_VA] = (long)malloc(UVA_WORDS * sizeof(uva_w)))) { free((char *)tb); return 0 - 1; }
+    ((uva_w *)tb[TB_VA])[UVA_TOP] = 0;
     tb[TB_VP] = 0;
     tb[TB_ERRNO] = 0;
     tb[TB_KEYS] = 0;
     tb[TB_FN] = fn;
     tb[TB_ARG] = arg;
     if (stack > 0) ustack(stack);
-    id = __c4ix_syscall(SYS_THREAD, 1, (int)uthr_start, (int)tb);
+    id = __c4ix_syscall(SYS_THREAD, 1, (long)uthr_start, (long)tb);
     if (stack > 0) ustack(0);
     if (id < 0) { uthr_free(tb); return 0 - 1; }
     return id;
 }
 
 // this thread's keys' destructors (pthread_key_create sets it; 0: no keys)
-static int ukey_end;
+static long ukey_end;
 
 // this thread done, V its join's; the first thread's is its program's exit
-void uthread_exit(int v) {
-    int *tb;
-    void (*f)(int);
+void uthread_exit(long v) {
+    long *tb;
+    void (*f)(long);
     if (!(tb = uthr_tb())) { uexit(v); return; }
-    if (tb[TB_KEYS] && ukey_end) { f = (void (*)(int))ukey_end; f((int)tb); }
+    if (tb[TB_KEYS] && ukey_end) { f = (void (*)(long))ukey_end; f((long)tb); }
     uthr_free(tb);
     __c4ix_syscall(SYS_THREAD, 2, v, 0);
 }
 
 // thread ID's end, waited for: 0 and its value at *RET (if not 0), or -1
-int uthread_join(int id, int *ret) {
-    int r;
+int uthread_join(int id, long *ret) {
+    long r;
     r = uwait(id);
     if (ret) *ret = r;
     return 0;
@@ -785,7 +793,7 @@ int uthread_self() { return __c4ix_syscall(SYS_THREAD, 3, 0, 0); }
 
 // for libc (unix.c, stdio.c): this thread's block (0: the first thread),
 // and whether the program has made a thread yet
-int *__c4ix_tb() { return uthr_tb(); }
+long *__c4ix_tb() { return uthr_tb(); }
 int __c4ix_threads() { return uthr_slot != 0; }
 
 // A mutex is a word: 0 free, 1 held, 2 held with some waiting (Drepper's
@@ -793,44 +801,44 @@ int __c4ix_threads() { return uthr_slot != 0; }
 // an uncontended lock and unlock are one atomic each, no syscall. A program
 // that has made no thread has nothing to be atomic against, and on one CPU
 // an atomic is a trap (docs/c4ix-threads.md): it is the plain store then.
-void umutex_lock(int *m) {
+void umutex_lock(long *m) {
     int c;
     if (!uthr_slot && !*m) { *m = 1; return; }
-    if ((c = __c4_cas((int)m, 0, 1)) == 0) return;
-    if (c != 2) c = __c4_xchg((int)m, 2);
+    if ((c = __c4_cas((long)m, 0, 1)) == 0) return;
+    if (c != 2) c = __c4_xchg((long)m, 2);
     while (c != 0) {
-        __c4ix_syscall(SYS_FUTEX, 1, (int)m, 2);
-        c = __c4_xchg((int)m, 2);
+        __c4ix_syscall(SYS_FUTEX, 1, (long)m, 2);
+        c = __c4_xchg((long)m, 2);
     }
 }
-int umutex_trylock(int *m) {
+int umutex_trylock(long *m) {
     if (!uthr_slot) { if (*m) return 0 - 1; *m = 1; return 0; }
-    return __c4_cas((int)m, 0, 1) == 0 ? 0 : 0 - 1;
+    return __c4_cas((long)m, 0, 1) == 0 ? 0 : 0 - 1;
 }
-void umutex_unlock(int *m) {
+void umutex_unlock(long *m) {
     if (!uthr_slot) { *m = 0; return; }
-    if (__c4_fadd((int)m, 0 - 1) != 1) {
+    if (__c4_fadd((long)m, 0 - 1) != 1) {
         *m = 0;
-        __c4ix_syscall(SYS_FUTEX, 2, (int)m, 1);
+        __c4ix_syscall(SYS_FUTEX, 2, (long)m, 1);
     }
 }
 
 // A condition is a word counted up at each signal: a waiter sleeps while
 // it still holds what it read before letting the mutex go, so a signal
 // between the two is not lost.
-void ucond_wait(int *c, int *m) {
-    int s;
+void ucond_wait(long *c, long *m) {
+    long s;
     s = *c;
     umutex_unlock(m);
-    __c4ix_syscall(SYS_FUTEX, 1, (int)c, s);
+    __c4ix_syscall(SYS_FUTEX, 1, (long)c, s);
     umutex_lock(m);
 }
 // ... until WHEN, seconds and nanoseconds by uclock's clock WHICH (1, the time
 // since the boot; 0, the date, where there is one): 0 if the word changed, else
 // -1. The kernel's milliseconds and the clock's nanoseconds do not turn over
 // together, so a wait that ends a little before WHEN goes back for the rest.
-static int cond_until(int *c, int *m, int which, int *when) {
-    int now[2], s, ms;
+static int cond_until(long *c, long *m, int which, long *when) {
+    long now[2], s; int ms;
     s = *c;
     umutex_unlock(m);
     while (*c == s) {
@@ -839,14 +847,14 @@ static int cond_until(int *c, int *m, int which, int *when) {
         if (ms > 130000) ms = 130000;       // (37 hours is the kernel's most)
         ms = ms < -1 ? 0 : ms * 1000 + (when[1] - now[1] + 999999) / 1000000;
         if (ms <= 0) break;
-        __c4ix_syscall(SYS_FUTEX, 3 + ms * 16, (int)c, s);
+        __c4ix_syscall(SYS_FUTEX, 3 + ms * 16, (long)c, s);
     }
     umutex_lock(m);
     return *c != s ? 0 : 0 - 1;
 }
 // ... and for at most MS milliseconds
-int ucond_timedwait(int *c, int *m, int ms) {
-    int when[2];
+int ucond_timedwait(long *c, long *m, int ms) {
+    long when[2];
     uclock(1, when);
     if (ms > 0) {
         when[0] = when[0] + ms / 1000;
@@ -855,78 +863,78 @@ int ucond_timedwait(int *c, int *m, int ms) {
     }
     return cond_until(c, m, 1, when);
 }
-void ucond_signal(int *c)    { __c4_fadd((int)c, 1); __c4ix_syscall(SYS_FUTEX, 2, (int)c, 1); }
-void ucond_broadcast(int *c) { __c4_fadd((int)c, 1); __c4ix_syscall(SYS_FUTEX, 2, (int)c, 0); }
+void ucond_signal(long *c)   { __c4_fadd((long)c, 1); __c4ix_syscall(SYS_FUTEX, 2, (long)c, 1); }
+void ucond_broadcast(long *c) { __c4_fadd((long)c, 1); __c4ix_syscall(SYS_FUTEX, 2, (long)c, 0); }
 
 // FN run once, by the first to ask; the rest wait for it to have run
-void uonce(int *o, int fn) {
+void uonce(long *o, long fn) {
     int (*f)();
     if (*o == 2) return;
-    if (__c4_cas((int)o, 0, 1) == 0) {
+    if (__c4_cas((long)o, 0, 1) == 0) {
         f = (int (*)())fn;
         f();
-        __c4_xchg((int)o, 2);
-        __c4ix_syscall(SYS_FUTEX, 2, (int)o, 0);
+        __c4_xchg((long)o, 2);
+        __c4ix_syscall(SYS_FUTEX, 2, (long)o, 0);
         return;
     }
-    while (*o != 2) __c4ix_syscall(SYS_FUTEX, 1, (int)o, 1);
+    while (*o != 2) __c4ix_syscall(SYS_FUTEX, 1, (long)o, 1);
 }
 
 // The POSIX names (libc/include/pthread.h), for ports: a pthread_t, a
 // mutex, a condition and a once are each a word. An attribute is a word too:
 // a thread's is its stack's bytes, with 1 for a detached one (a thread no one
 // joins is reaped anyway); a mutex's its type; a condition's its clock.
-int pthread_create(int *t, int attr, int fn, int arg) {
+int pthread_create(long *t, long attr, long fn, long arg) {
     int id;
-    if ((id = uthread_create(fn, arg, attr ? *(int *)attr & ~7 : 0)) < 0) return 11;      // EAGAIN
+    if ((id = uthread_create(fn, arg, attr ? *(long *)attr & ~7 : 0)) < 0) return 11;      // EAGAIN
     *t = id;
     return 0;
 }
-int pthread_detach(int t)                      { return 0; }
-int pthread_attr_init(int *a)                  { *a = 0; return 0; }
-int pthread_attr_destroy(int *a)               { return 0; }
-int pthread_attr_setstacksize(int *a, int n) {
+int pthread_detach(long t)                     { return 0; }
+int pthread_attr_init(long *a)                 { *a = 0; return 0; }
+int pthread_attr_destroy(long *a)              { return 0; }
+int pthread_attr_setstacksize(long *a, int n) {
     if (n < 16384 || n > 16777216) return 22;            // EINVAL
     *a = (*a & 7) | ((n + 7) & ~7);
     return 0;
 }
-int pthread_attr_getstacksize(int *a, int *n)  { *n = *a & ~7; return 0; }
-int pthread_attr_setdetachstate(int *a, int s) { *a = (*a & ~7) | (s != 0); return 0; }
-int pthread_attr_getdetachstate(int *a, int *s) { *s = *a & 1; return 0; }
-int pthread_join(int t, int *ret)              { return uthread_join(t, ret); }
-void pthread_exit(int v)                       { uthread_exit(v); }
-int pthread_self()                             { return uthread_self(); }
-int pthread_equal(int a, int b)                { return a == b; }
-int pthread_mutexattr_init(int *a)             { *a = 0; return 0; }
-int pthread_mutexattr_destroy(int *a)          { return 0; }
-int pthread_mutexattr_settype(int *a, int k)   { if (k < 0 || k > 2) return 22; *a = k; return 0; }
-int pthread_mutexattr_gettype(int *a, int *k)  { *k = *a; return 0; }
+int pthread_attr_getstacksize(long *a, int *n) { *n = *a & ~7; return 0; }
+int pthread_attr_setdetachstate(long *a, int s) { *a = (*a & ~7) | (s != 0); return 0; }
+int pthread_attr_getdetachstate(long *a, int *s) { *s = *a & 1; return 0; }
+int pthread_join(long t, long *ret)            { return uthread_join(t, ret); }
+void pthread_exit(long v)                      { uthread_exit(v); }
+long pthread_self()                            { return uthread_self(); }
+int pthread_equal(long a, long b)              { return a == b; }
+int pthread_mutexattr_init(long *a)            { *a = 0; return 0; }
+int pthread_mutexattr_destroy(long *a)         { return 0; }
+int pthread_mutexattr_settype(long *a, int k)  { if (k < 0 || k > 2) return 22; *a = k; return 0; }
+int pthread_mutexattr_gettype(long *a, int *k) { *k = *a; return 0; }
 
 // A recursive mutex's word is the address of a block: the lock proper, whose
 // it is (the thread's block, 1 for the first thread's), and how deep. An
 // address is never 0, 1 or 2, a plain mutex's values.
 enum { RM_LK = 0, RM_OWN = 1, RM_DEEP = 2, RM_N = 3 };
 #define PM_REC(m) (*(m) & ~3)
-static int uthr_me() { int *tb; tb = uthr_tb(); return tb ? (int)tb : 1; }
+static long uthr_me() { long *tb; tb = uthr_tb(); return tb ? (long)tb : 1; }
 
-int pthread_mutex_init(int *m, int attr) {
-    int *b;
+int pthread_mutex_init(long *m, long attr) {
+    long *b;
     *m = 0;
-    if (!attr || *(int *)attr != 1) return 0;
-    if (!(b = (int *)malloc(RM_N * sizeof(int)))) return 12;   // ENOMEM
+    if (!attr || *(long *)attr != 1) return 0;
+    if (!(b = (long *)malloc(RM_N * sizeof(long)))) return 12;   // ENOMEM
     b[RM_LK] = 0; b[RM_OWN] = 0; b[RM_DEEP] = 0;
-    *m = (int)b;
+    *m = (long)b;
     return 0;
 }
-int pthread_mutex_destroy(int *m) {
+int pthread_mutex_destroy(long *m) {
     if (PM_REC(m)) free((char *)*m);
     *m = 0;
     return 0;
 }
-int pthread_mutex_lock(int *m) {
-    int *b, me;
+int pthread_mutex_lock(long *m) {
+    long *b, me;
     if (!PM_REC(m)) { umutex_lock(m); return 0; }
-    b = (int *)*m;
+    b = (long *)*m;
     me = uthr_me();
     if (b[RM_OWN] == me) { ++b[RM_DEEP]; return 0; }
     umutex_lock(b);
@@ -934,10 +942,10 @@ int pthread_mutex_lock(int *m) {
     b[RM_DEEP] = 1;
     return 0;
 }
-int pthread_mutex_trylock(int *m) {
-    int *b, me;
+int pthread_mutex_trylock(long *m) {
+    long *b, me;
     if (!PM_REC(m)) return umutex_trylock(m) ? 16 : 0;         // EBUSY
-    b = (int *)*m;
+    b = (long *)*m;
     me = uthr_me();
     if (b[RM_OWN] == me) { ++b[RM_DEEP]; return 0; }
     if (umutex_trylock(b)) return 16;
@@ -945,10 +953,10 @@ int pthread_mutex_trylock(int *m) {
     b[RM_DEEP] = 1;
     return 0;
 }
-int pthread_mutex_unlock(int *m) {
-    int *b;
+int pthread_mutex_unlock(long *m) {
+    long *b;
     if (!PM_REC(m)) { umutex_unlock(m); return 0; }
-    b = (int *)*m;
+    b = (long *)*m;
     if (b[RM_OWN] != uthr_me()) return 1;                      // EPERM
     if (--b[RM_DEEP] == 0) { b[RM_OWN] = 0; umutex_unlock(b); }
     return 0;
@@ -956,19 +964,19 @@ int pthread_mutex_unlock(int *m) {
 
 // A condition's word counts its signals by 2; its low bit is the clock its
 // timed waits go by, 1 the monotonic one.
-int pthread_condattr_init(int *a)              { *a = 0; return 0; }
-int pthread_condattr_destroy(int *a)           { return 0; }
-int pthread_condattr_setclock(int *a, int id)  { if (id != 0 && id != 1) return 22; *a = id; return 0; }
-int pthread_condattr_getclock(int *a, int *id) { *id = *a; return 0; }
-int pthread_cond_init(int *c, int attr)        { *c = attr && *(int *)attr == 1; return 0; }
-int pthread_cond_destroy(int *c)               { return 0; }
+int pthread_condattr_init(long *a)             { *a = 0; return 0; }
+int pthread_condattr_destroy(long *a)          { return 0; }
+int pthread_condattr_setclock(long *a, int id) { if (id != 0 && id != 1) return 22; *a = id; return 0; }
+int pthread_condattr_getclock(long *a, int *id) { *id = *a; return 0; }
+int pthread_cond_init(long *c, long attr)      { *c = attr && *(long *)attr == 1; return 0; }
+int pthread_cond_destroy(long *c)              { return 0; }
 // a wait, until WHEN (0: no limit), with the mutex let go whole, however deep:
 // 0 if the word changed
-static int pc_wait(int *c, int *m, int *when) {
-    int *b, own, deep, r;
+static int pc_wait(long *c, long *m, long *when) {
+    long *b, own; int deep, r;
     if (!PM_REC(m)) b = 0;
     else {
-        b = (int *)*m;
+        b = (long *)*m;
         own = b[RM_OWN]; deep = b[RM_DEEP];
         b[RM_OWN] = 0;
         m = b;
@@ -979,20 +987,20 @@ static int pc_wait(int *c, int *m, int *when) {
     if (b) { b[RM_OWN] = own; b[RM_DEEP] = deep; }
     return r;
 }
-int pthread_cond_wait(int *c, int *m)          { pc_wait(c, m, 0); return 0; }
-int pthread_cond_timedwait(int *c, int *m, int *when) {
+int pthread_cond_wait(long *c, long *m)        { pc_wait(c, m, 0); return 0; }
+int pthread_cond_timedwait(long *c, long *m, long *when) {
     if (when[1] < 0 || when[1] >= 1000000000) return 22;       // EINVAL
     return pc_wait(c, m, when) ? 110 : 0;                      // ETIMEDOUT
 }
-int pthread_cond_signal(int *c)                { __c4_fadd((int)c, 2); __c4ix_syscall(SYS_FUTEX, 2, (int)c, 1); return 0; }
-int pthread_cond_broadcast(int *c)             { __c4_fadd((int)c, 2); __c4ix_syscall(SYS_FUTEX, 2, (int)c, 0); return 0; }
+int pthread_cond_signal(long *c)               { __c4_fadd((long)c, 2); __c4ix_syscall(SYS_FUTEX, 2, (long)c, 1); return 0; }
+int pthread_cond_broadcast(long *c)            { __c4_fadd((long)c, 2); __c4ix_syscall(SYS_FUTEX, 2, (long)c, 0); return 0; }
 
 // A reader-writer lock: {mutex, condition, readers, writing}. Readers go in
 // whenever no one writes, so one may take it again (glibc's default too).
 enum { RW_M = 0, RW_C = 1, RW_R = 2, RW_W = 3 };
-int pthread_rwlock_init(int *l, int attr)      { l[RW_M] = 0; l[RW_C] = 0; l[RW_R] = 0; l[RW_W] = 0; return 0; }
-int pthread_rwlock_destroy(int *l)             { return 0; }
-static int rw_take(int *l, int w, int wait) {
+int pthread_rwlock_init(long *l, long attr)    { l[RW_M] = 0; l[RW_C] = 0; l[RW_R] = 0; l[RW_W] = 0; return 0; }
+int pthread_rwlock_destroy(long *l)            { return 0; }
+static int rw_take(long *l, int w, int wait) {
     int r;
     r = 0;
     umutex_lock(l + RW_M);
@@ -1004,11 +1012,11 @@ static int rw_take(int *l, int w, int wait) {
     umutex_unlock(l + RW_M);
     return r;
 }
-int pthread_rwlock_rdlock(int *l)              { return rw_take(l, 0, 1); }
-int pthread_rwlock_tryrdlock(int *l)           { return rw_take(l, 0, 0); }
-int pthread_rwlock_wrlock(int *l)              { return rw_take(l, 1, 1); }
-int pthread_rwlock_trywrlock(int *l)           { return rw_take(l, 1, 0); }
-int pthread_rwlock_unlock(int *l) {
+int pthread_rwlock_rdlock(long *l)             { return rw_take(l, 0, 1); }
+int pthread_rwlock_tryrdlock(long *l)          { return rw_take(l, 0, 0); }
+int pthread_rwlock_wrlock(long *l)             { return rw_take(l, 1, 1); }
+int pthread_rwlock_trywrlock(long *l)          { return rw_take(l, 1, 0); }
+int pthread_rwlock_unlock(long *l) {
     umutex_lock(l + RW_M);
     if (l[RW_W]) l[RW_W] = 0;
     else if (l[RW_R]) --l[RW_R];
@@ -1021,25 +1029,25 @@ int pthread_rwlock_unlock(int *l) {
 // pthread_setspecific (the first thread's is ukey_first). A key is its place
 // in the table plus 1, never 0, which glib's GPrivate means "none yet" by.
 enum { UKEYS = 128 };
-static int *ukey_dtor;          // each key's destructor; 1, no destructor; 0, a free place
-static int *ukey_first;
-static int ukey_lk;
+static long *ukey_dtor;         // each key's destructor; 1, no destructor; 0, a free place
+static long *ukey_first;
+static long ukey_lk;
 
-static int *ukey_tab(int make) {
-    int *tb, *k;
+static long *ukey_tab(int make) {
+    long *tb, *k;
     tb = uthr_tb();
-    k = tb ? (int *)tb[TB_KEYS] : ukey_first;
-    if (k || !make || !(k = (int *)malloc(UKEYS * sizeof(int)))) return k;
-    memset(k, 0, UKEYS * sizeof(int));
-    if (tb) tb[TB_KEYS] = (int)k; else ukey_first = k;
+    k = tb ? (long *)tb[TB_KEYS] : ukey_first;
+    if (k || !make || !(k = (long *)malloc(UKEYS * sizeof(long)))) return k;
+    memset(k, 0, UKEYS * sizeof(long));
+    if (tb) tb[TB_KEYS] = (long)k; else ukey_first = k;
     return k;
 }
 // thread TB's end (uthread_exit): its values to their destructors, again
 // while one sets another, four times at most; then its table
-static void ukey_ending(int tb) {
-    int *k, i, n, v, round;
-    void (*f)(int);
-    k = (int *)((int *)tb)[TB_KEYS];
+static void ukey_ending(long tb) {
+    long *k; int i, n; long v; int round;
+    void (*f)(long);
+    k = (long *)((long *)tb)[TB_KEYS];
     round = 0;
     n = 1;
     while (n && round < 4) {
@@ -1048,7 +1056,7 @@ static void ukey_ending(int tb) {
         while (i < UKEYS) {
             if ((v = k[i])) {
                 k[i] = 0;
-                if (ukey_dtor[i] > 1 || ukey_dtor[i] < 0) { f = (void (*)(int))ukey_dtor[i]; f(v); n = 1; }
+                if (ukey_dtor[i] > 1 || ukey_dtor[i] < 0) { f = (void (*)(long))ukey_dtor[i]; f(v); n = 1; }
             }
             ++i;
         }
@@ -1056,15 +1064,15 @@ static void ukey_ending(int tb) {
     }
     free((char *)k);
 }
-int pthread_key_create(int *key, int dtor) {
-    int i, *d;
+int pthread_key_create(int *key, long dtor) {
+    int i; long *d;
     umutex_lock(&ukey_lk);
-    if (!ukey_dtor && (d = (int *)malloc(UKEYS * sizeof(int)))) { memset(d, 0, UKEYS * sizeof(int)); ukey_dtor = d; }
+    if (!ukey_dtor && (d = (long *)malloc(UKEYS * sizeof(long)))) { memset(d, 0, UKEYS * sizeof(long)); ukey_dtor = d; }
     i = 0;
     while (ukey_dtor && i < UKEYS && ukey_dtor[i]) ++i;
     if (ukey_dtor && i < UKEYS) ukey_dtor[i] = dtor ? dtor : 1;
     else i = 0 - 1;
-    ukey_end = (int)ukey_ending;
+    ukey_end = (long)ukey_ending;
     umutex_unlock(&ukey_lk);
     if (i < 0) return ukey_dtor ? 11 : 12;                     // EAGAIN, ENOMEM
     *key = i + 1;
@@ -1073,25 +1081,25 @@ int pthread_key_create(int *key, int dtor) {
 // (a value another thread has under it stays there, as POSIX lets it, until
 // the key's place is another's: that one is given 0 only in this thread)
 int pthread_key_delete(int key) {
-    int *k;
+    long *k;
     if (key < 1 || key > UKEYS || !ukey_dtor || !ukey_dtor[key - 1]) return 22;
     if ((k = ukey_tab(0))) k[key - 1] = 0;
     ukey_dtor[key - 1] = 0;
     return 0;
 }
-int pthread_getspecific(int key) {
-    int *k;
+long pthread_getspecific(int key) {
+    long *k;
     if (key < 1 || key > UKEYS || !(k = ukey_tab(0))) return 0;
     return k[key - 1];
 }
-int pthread_setspecific(int key, int v) {
-    int *k;
+int pthread_setspecific(int key, long v) {
+    long *k;
     if (key < 1 || key > UKEYS || !ukey_dtor || !ukey_dtor[key - 1]) return 22;
     if (!(k = ukey_tab(v != 0))) return v ? 12 : 0;
     k[key - 1] = v;
     return 0;
 }
-int pthread_once(int *o, int fn)               { uonce(o, fn); return 0; }
+int pthread_once(long *o, long fn)             { uonce(o, fn); return 0; }
 
 // ---- startup ----
 //
@@ -1111,8 +1119,8 @@ int pthread_once(int *o, int fn)               { uonce(o, fn); return 0; }
 static void libc4ix_ready() {
     if (uva_ready) return;
     uva_ready = 1;
-    uva_stack = malloc(sizeof(int) * UVA_WORDS);
-    memset(uva_stack, 0, sizeof(int) * UVA_WORDS);
+    uva_stack = malloc(sizeof(uva_w) * UVA_WORDS);
+    memset(uva_stack, 0, sizeof(uva_w) * UVA_WORDS);
     uva_vptr = 0;
 }
 

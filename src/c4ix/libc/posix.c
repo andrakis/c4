@@ -34,7 +34,7 @@
 // c4ix.h's numbers
 enum { KS_YIELD = 205, KS_TASKINFO = 214, KS_KILL = 219, KS_CHMOD = 253, KS_ALARM = 271, KS_READLINK = 272, KS_SYNC = 252, KS_NOCLDWAIT = 274, KS_FCHDIR = 275, KS_CHROOT = 276, KS_SIGIGN = 310 };
 
-int __libc_sigh(int sig, int h);     // opcodes.c: the kernel's handler for SIG
+long __libc_sigh(int sig, long h);   // opcodes.c: the kernel's handler for SIG
 
 // ---- signals ----
 //
@@ -45,7 +45,7 @@ int __libc_sigh(int sig, int h);     // opcodes.c: the kernel's handler for SIG
 // there, and it calls the program's. Blocking is the library's: a signal
 // that comes while blocked waits in sig_pend until sigprocmask lets it
 // through, and runs then.
-static int sig_handler[NSIG];        // the program's: SIG_DFL 0, SIG_IGN 1, or a function
+static long sig_handler[NSIG];       // the program's: SIG_DFL 0, SIG_IGN 1, or a function
 static int sig_flags[NSIG];          // its sa_flags (SA_RESETHAND)
 static int sig_asked[NSIG];          // the kernel asked whether it came ignored (exec, spawn)
 static unsigned int sig_blocked[2];
@@ -55,7 +55,7 @@ static int sig_count;                // handlers run so far: sigsuspend waits fo
 #define SIG_HAS(set, s) ((set)[((s) - 1) >> 5] & (1 << (((s) - 1) & 31)))
 
 static void sig_run(int sig) {
-    int h;
+    long h;
     h = sig_handler[sig];
     if (sig_flags[sig] & SA_RESETHAND) { sig_handler[sig] = 0; __libc_sigh(sig, 0); }
     ++sig_count;
@@ -67,7 +67,7 @@ static void sig_run(int sig) {
 // poll (or select) a handler cut short, SA_RESTART or not, as POSIX has it:
 // poll and select take it (net.c, poll_cut).
 enum { SIG_SYS_READ = 201, SIG_SYS_POLL = 267 };   // c4ix.h's SYS_READ, SYS_POLL
-static int sig_opcd;                 // OPCD, the opcode a syscall is
+static long sig_opcd;                // OPCD, the opcode a syscall is
 static int sig_eintr;
 int __libc_eintr() { int e; e = sig_eintr; sig_eintr = 0; return e; }
 
@@ -83,7 +83,7 @@ int __libc_eintr() { int e; e = sig_eintr; sig_eintr = 0; return e; }
 // EINTR for read to find. Only reads, and polls: what a person waits in.
 // A poll ends so whenever a handler ran: neatvi's SIGWINCH handler puts a
 // redraw in its own input, and waits for its poll to end.
-static void sig_tramp(int interval, int type, int sig, int mode, int a, int *bp, int *sp, int *pc) {
+static void sig_tramp(int interval, int type, int sig, int mode, long a, long *bp, long *sp, long *pc) {
     int restart, handled;
     if (sig < 1 || sig >= NSIG) return;
     if (SIG_HAS(sig_blocked, sig)) { sig_pend[(sig - 1) >> 5] = sig_pend[(sig - 1) >> 5] | (1 << ((sig - 1) & 31)); return; }
@@ -131,7 +131,7 @@ int sigismember(sigset_t *s, int sig) {
 int sigisemptyset(sigset_t *s) { return !s->__bits[0] && !s->__bits[1]; }
 
 int sigaction(int sig, struct sigaction *act, struct sigaction *old) {
-    int h, oh, of, k;
+    long h, oh; int of; long k;
     if (sig < 1 || sig >= NSIG || (act && (sig == SIGKILL || sig == SIGSTOP))) { errno = EINVAL; return -1; }
     oh = sig_handler[sig];
     of = sig_flags[sig];
@@ -140,11 +140,11 @@ int sigaction(int sig, struct sigaction *act, struct sigaction *old) {
     // knows (SYS_SIGIGN). Asked once, by the call that sets a handler
     // (its old one is 1 then), or by a query
     if (!sig_asked[sig] && !act && old && sig != SIGKILL && sig != SIGSTOP) {
-        if (__c4ix_sys(KS_SIGIGN, sig, -1, 0) == 1) { oh = (int)SIG_IGN; sig_handler[sig] = oh; }
+        if (__c4ix_sys(KS_SIGIGN, sig, -1, 0) == 1) { oh = (long)SIG_IGN; sig_handler[sig] = oh; }
         sig_asked[sig] = 1;
     }
     if (act) {
-        h = (int)act->sa_handler;
+        h = (long)act->sa_handler;
         sig_handler[sig] = h;
         sig_flags[sig] = act->sa_flags;
         // SIG_DFL is the kernel's own: SIGINT, SIGTERM and SIGKILL end the
@@ -152,13 +152,13 @@ int sigaction(int sig, struct sigaction *act, struct sigaction *old) {
         // trampoline's, which knows which; SIG_IGN is the kernel's mark
         // too (SYS_SIGIGN), which drops the signal as it is sent and
         // stays across execve and spawn. Setting the handler ends the mark
-        k = __libc_sigh(sig, h ? (int)&sig_tramp : 0);
-        if (!sig_asked[sig] && k == 1) oh = (int)SIG_IGN;
+        k = __libc_sigh(sig, h ? (long)&sig_tramp : 0);
+        if (!sig_asked[sig] && k == 1) oh = (long)SIG_IGN;
         sig_asked[sig] = 1;
-        if (h == (int)SIG_IGN) __c4ix_sys(KS_SIGIGN, sig, 1, 0);
+        if (h == (long)SIG_IGN) __c4ix_sys(KS_SIGIGN, sig, 1, 0);
         // SIGCHLD ignored, or SA_NOCLDWAIT: the kernel releases a child
         // that ends, no zombie left (POSIX), which only it can do
-        if (sig == SIGCHLD) __c4ix_sys(KS_NOCLDWAIT, h == (int)SIG_IGN || (act->sa_flags & SA_NOCLDWAIT) != 0, 0, 0);
+        if (sig == SIGCHLD) __c4ix_sys(KS_NOCLDWAIT, h == (long)SIG_IGN || (act->sa_flags & SA_NOCLDWAIT) != 0, 0, 0);
     }
     if (old) {
         old->sa_handler = (sighandler_t)oh;
@@ -372,11 +372,11 @@ int raise(int sig) { return kill(getpid(), sig); }
 
 // The parent's id, from the task list
 int getppid() {
-    int out[64];
+    long out[64];
     int i, me;
     me = getpid();
     i = 0;
-    while (__c4ix_sys(KS_TASKINFO, i, (int)out, 0) > 0) {
+    while (__c4ix_sys(KS_TASKINFO, i, (long)out, 0) > 0) {
         if (out[0] == me) return out[1];
         ++i;
     }
@@ -401,16 +401,16 @@ unsigned int alarm(unsigned int s) {
 }
 
 int setitimer(int which, struct itimerval *nv, struct itimerval *ov) {
-    int o[2];
+    long o[2];
     if (which != ITIMER_REAL) { errno = EINVAL; return -1; }
-    __c4ix_sys(KS_ALARM, nv ? tv_ms(&nv->it_value) : -1, nv ? tv_ms(&nv->it_interval) : 0, (int)o);
+    __c4ix_sys(KS_ALARM, nv ? tv_ms(&nv->it_value) : -1, nv ? tv_ms(&nv->it_interval) : 0, (long)o);
     if (ov) { ms_tv(o[0], &ov->it_value); ms_tv(o[1], &ov->it_interval); }
     return 0;
 }
 int getitimer(int which, struct itimerval *cur) {
-    int o[2];
+    long o[2];
     if (which != ITIMER_REAL) { errno = EINVAL; return -1; }
-    __c4ix_sys(KS_ALARM, -1, 0, (int)o);
+    __c4ix_sys(KS_ALARM, -1, 0, (long)o);
     ms_tv(o[0], &cur->it_value);
     ms_tv(o[1], &cur->it_interval);
     return 0;
@@ -426,10 +426,10 @@ int nanosleep(struct timespec *req, struct timespec *rem) {
 // The machine has no clock to set
 // the date set (the kernel's SYS_CLOCK 2: date -s, sntp): CLOCK_REALTIME only
 int clock_settime(clockid_t id, struct timespec *tp) {
-    int ts[2];
+    long ts[2];
     if ((id != CLOCK_REALTIME) || !tp || tp->tv_nsec < 0 || tp->tv_nsec > 999999999) { errno = EINVAL; return -1; }
-    ts[0] = (int)tp->tv_sec; ts[1] = (int)tp->tv_nsec;
-    if (__c4ix_sys(279, 2, (int)ts, 0) < 0) { errno = geteuid() ? EPERM : EINVAL; return -1; }   // root's (U3)
+    ts[0] = (long)tp->tv_sec; ts[1] = (long)tp->tv_nsec;
+    if (__c4ix_sys(279, 2, (long)ts, 0) < 0) { errno = geteuid() ? EPERM : EINVAL; return -1; }   // root's (U3)
     return 0;
 }
 int settimeofday(struct timeval *tv, struct timezone *tz) {
@@ -468,20 +468,20 @@ int __libc_ptykind(int fd) { int r; r = __c4ix_sys(KS_TTY, KT_ISTTY, fd, 0); ret
 // since 2026-12-09 answers both calls.
 enum { KS_WINSZ = 280 };
 int isatty(int fd) {
-    int st[ST_WORDS];
+    long st[ST_WORDS];
     if (fd >= 0 && (pty_kind(fd) > 0 || __c4ix_sys(KS_WINSZ, 0, fd, 0) >= 0)) return 1;
     errno = fd >= 0 && ufstat(fd, st, ST_WORDS) >= 0 ? ENOTTY : EBADF;
     return 0;
 }
 
-static void tw_put(int *w, struct termios *t) {
+static void tw_put(long *w, struct termios *t) {
     int k;
     w[0] = t->c_iflag; w[1] = t->c_oflag; w[2] = t->c_cflag; w[3] = t->c_lflag;
     w[4] = t->c_ispeed; w[5] = t->c_ospeed;
     k = 0;
     while (k < NCCS) { w[6 + k] = t->c_cc[k]; ++k; }
 }
-static void tw_get(int *w, struct termios *t) {
+static void tw_get(long *w, struct termios *t) {
     int k;
     t->c_iflag = w[0]; t->c_oflag = w[1]; t->c_cflag = w[2]; t->c_lflag = w[3];
     t->c_ispeed = w[4]; t->c_ospeed = w[5];
@@ -491,16 +491,16 @@ static void tw_get(int *w, struct termios *t) {
 }
 
 static int pty_getattr(int fd, struct termios *t) {
-    int w[KT_WORDS];
-    if (__c4ix_sys(KS_TTY, KT_GETATTR, fd, (int)w) < 0) { errno = ENOTTY; return -1; }
+    long w[KT_WORDS];
+    if (__c4ix_sys(KS_TTY, KT_GETATTR, fd, (long)w) < 0) { errno = ENOTTY; return -1; }
     tw_get(w, t);
     return 0;
 }
 static int pty_setattr(int fd, int how, struct termios *t) {
-    int w[KT_WORDS];
+    long w[KT_WORDS];
     tw_put(w, t);
     if (how == TCSAFLUSH) __c4ix_sys(KS_TTY, KT_FLUSH, fd, TCIFLUSH);
-    if (__c4ix_sys(KS_TTY, KT_SETATTR, fd, (int)w) < 0) { errno = ENOTTY; return -1; }
+    if (__c4ix_sys(KS_TTY, KT_SETATTR, fd, (long)w) < 0) { errno = ENOTTY; return -1; }
     return 0;
 }
 
@@ -814,7 +814,7 @@ int execvp(char *file, char **argv) {
 // stack, since a vfork child's memory is its parent's. execle's environment
 // comes after the 0.
 enum { EXECL_MAX = 256 };
-static int execl_argv(char **argv, char *arg0, int **ap) {
+static int execl_argv(char **argv, char *arg0, va_list *ap) {
     int n;
     argv[0] = arg0;
     n = 0;
@@ -906,9 +906,9 @@ char *getlogin() {
 
 // ---- the system's limits ----
 static long ncpus() {
-    int out[64];
+    long out[64];
     // task slot 0 is there whenever this runs; its record says the machine's processors
-    if (__c4ix_sys(KS_TASKINFO, 0, (int)out, 0) > 0 && out[21] > 0) return out[21];
+    if (__c4ix_sys(KS_TASKINFO, 0, (long)out, 0) > 0 && out[21] > 0) return out[21];
     return 1;
 }
 long sysconf(int name) {
@@ -978,13 +978,13 @@ static int cred_fail(int r) {
     return -1;
 }
 static int cred_set(int op, int r, int e, int s) {
-    int w[3];
+    long w[3];
     int k;
     w[0] = r; w[1] = e; w[2] = s;
-    if ((k = __c4ix_sys(KS_CRED, op, (int)w, 0)) < 0) return cred_fail(k);
+    if ((k = __c4ix_sys(KS_CRED, op, (long)w, 0)) < 0) return cred_fail(k);
     return 0;
 }
-static void cred_get(int *w) { __c4ix_sys(KS_CRED, KC_GET, (int)w, 0); }
+static void cred_get(long *w) { __c4ix_sys(KS_CRED, KC_GET, (long)w, 0); }
 int setresuid(uid_t r, uid_t e, uid_t s) { return cred_set(KC_SETRESUID, r, e, s); }
 int setresgid(gid_t r, gid_t e, gid_t s) { return cred_set(KC_SETRESGID, r, e, s); }
 // The seat (plan-users.md U7): whose the display, sound card and raw keys
@@ -997,13 +997,13 @@ int setseat(int uid) {
     return k < 0 ? cred_fail(k) : 0;
 }
 int getresuid(uid_t *r, uid_t *e, uid_t *s) {
-    int w[6];
+    long w[6];
     cred_get(w);
     *r = w[0]; *e = w[1]; *s = w[2];
     return 0;
 }
 int getresgid(gid_t *r, gid_t *e, gid_t *s) {
-    int w[6];
+    long w[6];
     cred_get(w);
     *r = w[3]; *e = w[4]; *s = w[5];
     return 0;
@@ -1011,7 +1011,7 @@ int getresgid(gid_t *r, gid_t *e, gid_t *s) {
 // POSIX's setuid: root sets all three; anyone else the effective id, to its
 // real or saved one. setgid the same, root being the effective user id 0
 static int set_id(int op, int id) {
-    int w[6];
+    long w[6];
     if (id < 0) { errno = EINVAL; return -1; }
     cred_get(w);
     if (w[1] == 0) return cred_set(op, id, id, id);
@@ -1031,7 +1031,7 @@ int setegid(gid_t id) {
 // real or effective one, and the effective to its real, effective or saved;
 // a real id set, or an effective one other than the old real, is saved too
 static int set_re(int op, int base, int r, int e) {
-    int w[6];
+    long w[6];
     int s;
     cred_get(w);
     if (w[1] != 0) {
@@ -1045,12 +1045,25 @@ static int set_re(int op, int base, int r, int e) {
 int setreuid(uid_t r, uid_t e) { return set_re(KC_SETRESUID, 0, r, e); }
 int setregid(gid_t r, gid_t e) { return set_re(KC_SETRESGID, 3, r, e); }
 // the supplementary groups: root's to set
+#ifdef __c4_lp64__
+// (LP64, plan-lp64: the kernel reads N words, copied from the caller's ints;
+// past KC_NGROUPS it says EINVAL, as for any program)
+int setgroups(int n, int *list) {
+    long w[KC_NGROUPS]; int k;
+    if (n < 0) { errno = EINVAL; return -1; }
+    k = 0;
+    while (k < n && k < KC_NGROUPS) { w[k] = list[k]; ++k; }
+    if ((k = __c4ix_sys(KS_CRED, KC_SETGROUPS, (long)w, n)) < 0) return cred_fail(k);
+    return 0;
+}
+#else
 int setgroups(int n, int *list) {
     int k;
     if (n < 0) { errno = EINVAL; return -1; }
-    if ((k = __c4ix_sys(KS_CRED, KC_SETGROUPS, (int)list, n)) < 0) return cred_fail(k);
+    if ((k = __c4ix_sys(KS_CRED, KC_SETGROUPS, (long)list, n)) < 0) return cred_fail(k);
     return 0;
 }
+#endif
 // USER's groups from /etc/group, GROUP first (getgrouplist), the first
 // KC_NGROUPS of them if there are more
 int initgroups(char *user, int group) {
@@ -1067,7 +1080,7 @@ int chroot(char *path) {
     struct stat st;
     if (stat(path, &st) < 0) { errno = ENOENT; return -1; }
     if (!S_ISDIR(st.st_mode)) { errno = ENOTDIR; return -1; }
-    if (__c4ix_sys(KS_CHROOT, (int)path, 0, 0) < 0) { errno = EPERM; return -1; }
+    if (__c4ix_sys(KS_CHROOT, (long)path, 0, 0) < 0) { errno = EPERM; return -1; }
     return 0;
 }
 // the directory open as FD the working one (SYS_FCHDIR)
@@ -1136,7 +1149,7 @@ ssize_t readlink(char *path, char *buf, int n) {
         return -1;
     }
     if (n <= 0) { errno = EINVAL; return -1; }
-    if ((k = __c4ix_sys(KS_READLINK, (int)path, (int)buf, n)) >= 0) return k;
+    if ((k = __c4ix_sys(KS_READLINK, (long)path, (long)buf, n)) >= 0) return k;
     errno = k < -1 ? 0 - k : ENOENT;
     return -1;
 }
@@ -1321,17 +1334,17 @@ char *strsignal(int sig) {
 // or -errno for the rest. A kernel without it says -1 for an unknown call:
 // ENOMEM there, so callers take their other path as they did before it.
 enum { KS_MMAN = 302, KM_MAP = 0, KM_UNMAP = 1, KM_PROTECT = 2, KM_SYNC = 3, KM_ADVISE = 4 };
-static int mman(int op, long a, long n, long c, long d, long e, long f) {
+static long mman(int op, long a, long n, long c, long d, long e, long f) {
     long w[6];
-    int r;
+    long r;
     w[0] = a; w[1] = n; w[2] = c; w[3] = d; w[4] = e; w[5] = f;
-    r = __c4ix_sys(KS_MMAN, op, (int)w, 0);
+    r = __c4ix_sys(KS_MMAN, op, (long)w, 0);
     if (r == -1) { errno = op == KM_MAP ? ENOMEM : EINVAL; return -1; }
     if (r < 0 && r > -4096) { errno = 0 - r; return -1; }
     return r;
 }
 void *mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off) {
-    int r;
+    long r;
     r = mman(KM_MAP, (long)addr, (long)len, prot, flags, fd, off);
     return r == -1 ? MAP_FAILED : (void *)r;
 }
@@ -1712,7 +1725,7 @@ static mode_t file_umask = 18;       // 022
 int chmod(char *path, mode_t mode) {
     struct stat st;
     int r;
-    if ((r = __c4ix_sys(KS_CHMOD, (int)path, mode & 4095, 0)) >= 0) return 0;
+    if ((r = __c4ix_sys(KS_CHMOD, (long)path, mode & 4095, 0)) >= 0) return 0;
     // EACCES: a directory on the way not searchable; EPERM: not its owner
     errno = r < -1 ? 0 - r : stat(path, &st) < 0 ? ENOENT : EPERM;
     return -1;
@@ -1782,7 +1795,7 @@ int mkfifo(char *path, mode_t mode) {
     int r;
     if (!path || !path[0]) { errno = ENOENT; return -1; }
     if (__c4ix_slash(path)) return __c4ix_slash_new(path);
-    if ((r = __c4ix_sys(291, (int)path, 4096 | (mode & 4095), 0)) < 0) { errno = r == -1 ? EPERM : 0 - r; return -1; }
+    if ((r = __c4ix_sys(291, (long)path, 4096 | (mode & 4095), 0)) < 0) { errno = r == -1 ? EPERM : 0 - r; return -1; }
     return 0;
 }
 static char *at_path(int dirfd, char *path, char *buf);
@@ -1800,12 +1813,12 @@ int mknod(char *path, mode_t mode, dev_t dev) {
 // A time each for its access and its modification, given, now (TIMES 0, or
 // UTIME_NOW), or left (UTIME_OMIT); its change time is now.
 static int set_times(char *path, int fd, struct timespec *ts, int flags) {
-    int tv[4], i, r;
+    long tv[4]; int i, r;
     i = 0;
     while (i < 2) {
         if (!ts || ts[i].tv_nsec == UTIME_NOW) { tv[2 * i] = 0; tv[2 * i + 1] = 1; }
         else if (ts[i].tv_nsec == UTIME_OMIT) { tv[2 * i] = 0; tv[2 * i + 1] = 2; }
-        else { tv[2 * i] = (int)ts[i].tv_sec; tv[2 * i + 1] = 0; }
+        else { tv[2 * i] = (long)ts[i].tv_sec; tv[2 * i + 1] = 0; }
         ++i;
     }
     if (path) r = uutime(path, tv, flags);
@@ -1902,7 +1915,7 @@ int setlogmask(int mask) {
     if (mask) log_mask = mask;
     return old;
 }
-void vsyslog(int pri, char *fmt, int *ap) {
+void vsyslog(int pri, char *fmt, va_list ap) {
     char buf[600];
     int n;
     if (!(log_mask & LOG_MASK(pri & LOG_PRIMASK))) return;
@@ -1926,12 +1939,25 @@ void syslog(int pri, char *fmt, ...) {
 }
 
 // ---- groups, limits, times ----
+#ifdef __c4_lp64__
+// (LP64, plan-lp64: the kernel writes words, copied to the caller's ints;
+// it has KC_NGROUPS at most)
+int getgroups(int n, gid_t *list) {
+    long w[KC_NGROUPS]; int k, i;
+    if (n < 0) { errno = EINVAL; return -1; }
+    if ((k = __c4ix_sys(KS_CRED, KC_GETGROUPS, (long)w, n > KC_NGROUPS ? KC_NGROUPS : n)) < 0) { errno = EINVAL; return -1; }
+    i = 0;
+    while (n > 0 && i < k) { list[i] = w[i]; ++i; }
+    return k;
+}
+#else
 int getgroups(int n, gid_t *list) {
     int k;
     if (n < 0) { errno = EINVAL; return -1; }
-    if ((k = __c4ix_sys(KS_CRED, KC_GETGROUPS, (int)list, n)) < 0) { errno = EINVAL; return -1; }
+    if ((k = __c4ix_sys(KS_CRED, KC_GETGROUPS, (long)list, n)) < 0) { errno = EINVAL; return -1; }
     return k;
 }
+#endif
 // RLIMIT_STACK (K9). A task's stack is fixed when it is made: the
 // kernel's default (256 KB at 32 bits, 512 at 64) or what its parent asked
 // for its spawns (SYS_STACK). setrlimit asks that for this task's spawns,
@@ -2033,7 +2059,7 @@ int uname(struct utsname *u) {
             uname_line(b, "C4IX version ", u->version);
         }
     }
-    strcpy(u->machine, sizeof(int) == 8 ? "c4m64" : "c4m32");
+    strcpy(u->machine, sizeof(long) == 8 ? "c4m64" : "c4m32");
     return 0;
 }
 
@@ -2089,10 +2115,10 @@ static int statvfs_ram(struct statvfs *b) {
 }
 int statvfs(char *path, struct statvfs *b) {
     struct stat st;
-    int fs[8];
+    long fs[8];
     if (!path || !b) { errno = EFAULT; return -1; }
     if (stat(path, &st) < 0) { errno = ENOENT; return -1; }
-    if (__c4ix_sys(KS_STATFS, (int)path, (int)fs, 0) < 0) return statvfs_ram(b);
+    if (__c4ix_sys(KS_STATFS, (long)path, (long)fs, 0) < 0) return statvfs_ram(b);
     memset((char *)b, 0, sizeof(struct statvfs));
     b->f_bsize = b->f_frsize = fs[0];
     b->f_blocks = (unsigned int)fs[1];
@@ -2259,11 +2285,23 @@ int dup3(int oldfd, int newfd, int flags) {
     return r;
 }
 // a pipe with O_CLOEXEC and O_NONBLOCK on both ends (SYS_PIPE's flags)
+#ifdef __c4_lp64__
+// (LP64, plan-lp64: the kernel's two words, the caller's two ints)
 int pipe2(int *fds, int flags) {
+    long w[2];
     if (flags & ~(O_CLOEXEC | O_NONBLOCK)) { errno = EINVAL; return -1; }
-    if (__c4ix_sys(212, (int)fds, flags, 0) < 0) { errno = EMFILE; return -1; }
+    if (__c4ix_sys(212, (long)w, flags, 0) < 0) { errno = EMFILE; return -1; }
+    fds[0] = w[0];
+    fds[1] = w[1];
     return 0;
 }
+#else
+int pipe2(int *fds, int flags) {
+    if (flags & ~(O_CLOEXEC | O_NONBLOCK)) { errno = EINVAL; return -1; }
+    if (__c4ix_sys(212, (long)fds, flags, 0) < 0) { errno = EMFILE; return -1; }
+    return 0;
+}
+#endif
 // /proc/loadavg's three averages
 double strtod(char *s, char **end);
 int getloadavg(double *loadavg, int nelem) {
@@ -2299,7 +2337,7 @@ void __attribute__((constructor (100))) __progname_init() {
     char line[256];
     int n, i, s;
     __progname = progname_buf;
-    n = __c4ix_sys(KS_TASKARGS, getpid(), (int)line, sizeof(line));
+    n = __c4ix_sys(KS_TASKARGS, getpid(), (long)line, sizeof(line));
     if (n <= 0) return;
     i = 0;
     s = 0;
@@ -2359,15 +2397,15 @@ int sem_trywait(sem_t *s) {
     for (;;) {
         c = s->value;
         if (c <= 0) { errno = EAGAIN; return -1; }
-        if (__c4_cas((int) &s->value, c, c - 1) == c) return 0;
+        if (__c4_cas((long) &s->value, c, c - 1) == c) return 0;
     }
 }
 int sem_wait(sem_t *s) {
     for (;;) {
         if (s->value > 0 && sem_trywait(s) == 0) return 0;
-        __c4_fadd((int) &s->waiters, 1);
-        __c4ix_sys(KS_FUTEX, KF_WAIT, (int) &s->value, 0);
-        __c4_fadd((int) &s->waiters, -1);
+        __c4_fadd((long) &s->waiters, 1);
+        __c4ix_sys(KS_FUTEX, KF_WAIT, (long) &s->value, 0);
+        __c4_fadd((long) &s->waiters, -1);
     }
 }
 int sem_timedwait(sem_t *s, const struct timespec *when) {
@@ -2380,15 +2418,15 @@ int sem_timedwait(sem_t *s, const struct timespec *when) {
         ms = (int) ((when->tv_sec - now.tv_sec) * 1000 + (when->tv_nsec - now.tv_nsec) / 1000000);
         if (ms <= 0) { errno = ETIMEDOUT; return -1; }
         if (ms > 100000) ms = 100000;       // (the kernel's most is 37 hours: woken, it looks again)
-        __c4_fadd((int) &s->waiters, 1);
-        __c4ix_sys(KS_FUTEX, KF_TIMED + ms * 16, (int) &s->value, 0);
-        __c4_fadd((int) &s->waiters, -1);
+        __c4_fadd((long) &s->waiters, 1);
+        __c4ix_sys(KS_FUTEX, KF_TIMED + ms * 16, (long) &s->value, 0);
+        __c4_fadd((long) &s->waiters, -1);
     }
 }
 int sem_post(sem_t *s) {
     if (s->value == SEM_VALUE_MAX) { errno = EOVERFLOW; return -1; }
-    __c4_fadd((int) &s->value, 1);
-    if (s->waiters) __c4ix_sys(KS_FUTEX, KF_WAKE, (int) &s->value, 1);
+    __c4_fadd((long) &s->value, 1);
+    if (s->waiters) __c4ix_sys(KS_FUTEX, KF_WAKE, (long) &s->value, 1);
     return 0;
 }
 int sem_getvalue(sem_t *s, int *v) { *v = s->value; return 0; }

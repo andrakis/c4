@@ -1,0 +1,10 @@
+hello from the stub library
+sizeof(int) 4
+sizeof(long) 8
+sizeof(void *) 8
+sizeof(struct pair) 16
+a -2147483648
+b -2
+c 5000000000
+the library's sizeof(struct pair) 16
+calls 18

@@ -28,11 +28,19 @@
 //
 // Two departures a C programmer will notice. A function pointer is an
 // int here -- c4lc calls any variable -- so qsort and atexit take one.
-// And size_t is int, as every word is. The types that are a signed long on
+// And size_t is int, as every word is (unsigned long under -mlp64, below).
+// The types that are a signed long on
 // LP64 Unix (ssize_t, off_t, time_t ...) are long here too: the same word,
 // but at 64 bits an int less an unsigned int is unsigned, in 32 bits, and a
 // long less one is a long (docs/c4lc-design.md 14.23). tail seeks to
 // `current - off * 65536`, and lost its place while off_t was int.
+//
+// An LP64 program (c4lc -mlp64 at 64 bits, plan-lp64; c4lc defines
+// __c4_lp64__) gets C's forms where they differ: NULL is ((void *)0),
+// offsetof an unsigned long, size_t unsigned long, va_list a long * (the
+// list is words), jmp_buf of longs. Its int is 4 bytes, its long, pointers
+// and the kernel's words 8, and it links against the LP64 copy of this
+// library, /lib/lp64/libc.c4s (README.md, "Two copies").
 //
 
 #ifndef __C4IX_LIBC_H
@@ -48,10 +56,21 @@ extern "C" {
 #define NULL ((void *)0)
 #endif
 #define offsetof(T, m) __builtin_offsetof(T, m)
+#elif defined(__c4_lp64__)
+#define NULL ((void *)0)
+#define offsetof(T, m) ((unsigned long)&((T *)0)->m)
 #else
 #define NULL 0
 // a member's offset; c4lc and c4fc fold it in constants too (M7 B5)
 #define offsetof(T, m) ((int)&((T *)0)->m)
+#endif
+// a function pointer where libc takes one as a word (qsort's, bsearch's,
+// scandir's and atexit's): an int, the word, but under -mlp64 a long, so
+// all 8 bytes of the address arrive (plan-lp64 L6)
+#ifdef __c4_lp64__
+#define __c4_fnword long
+#else
+#define __c4_fnword int
 #endif
 #define EOF (-1)
 #define BUFSIZ 1024
@@ -106,12 +125,12 @@ extern "C" {
 // __C4IX_UNSIGNED_SIZE_T: a unit that needs it unsigned, as C has it (musl's,
 // whose -1 is "no limit"; glib, PCRE2, vim, mc). A long: the word's width, the
 // same to the library's functions, where an unsigned int wraps at 32 bits on
-// the 64-bit machine too
+// the 64-bit machine too. Under -mlp64 it is always that: C's size_t at LP64
 #if defined(__c4_gcc__)
 // gcc: its own types, as its stddef.h and the C++ ABI have them
 typedef __SIZE_TYPE__ size_t;
 typedef __PTRDIFF_TYPE__ ptrdiff_t;
-#elif !defined(__C4IX_UNSIGNED_SIZE_T)
+#elif !defined(__C4IX_UNSIGNED_SIZE_T) && !defined(__c4_lp64__)
 typedef int size_t;
 typedef long ptrdiff_t;
 #else
@@ -799,21 +818,21 @@ void  free(void *p);
 #endif
 void  exit(int code);
 #ifndef __c4_gcc__
-int   atexit(int fn);
+int   atexit(__c4_fnword fn);
 #else
 int   atexit(void (*fn)(void));
 #endif
 void  abort();
 int   abs(int v);
-int   labs(int v);
+long  labs(long v);
 long long llabs(long long v);
 #ifndef __c4_gcc__
 int   atoi(char *s);
-int   atol(char *s);
-int   strtol(char *s, char **end, int base);
+long  atol(char *s);            // long: as int, cut to 32 bits under -mlp64
+long  strtol(char *s, char **end, int base);     // long, as C has it (was int)
 unsigned long strtoul(char *s, char **end, int base);
-void  qsort(char *base, int n, int size, int cmp);
-char *bsearch(char *key, char *base, int n, int size, int cmp);
+void  qsort(char *base, int n, int size, __c4_fnword cmp);
+char *bsearch(char *key, char *base, int n, int size, __c4_fnword cmp);
 char *getenv(char *name);
 int   setenv(char *name, char *value, int overwrite);
 int   unsetenv(char *name);
@@ -860,6 +879,32 @@ int   mkstemps(char *tmpl, int suffixlen);   // its XXXXXX before SUFFIXLEN byte
 char *mktemp(char *tmpl);                // a name nobody has, made nothing: TMPL ("" if none)
 int   mallopt(int param, int value);       // accepted, and nothing done
 
+// ---- varargs, as libc4ix does them (c4ix_user.h) ----
+// c4lc gathers a variadic call's arguments into a list of words, its count
+// first (__c4cc_make_va), and hands the function its address in the slot
+// after its last named argument
+// (the functions' declarations are at the end, where they always were: an
+// object lists what it calls in the order its unit declares them)
+#if !defined(va_start) && !defined(__c4_gcc__)
+#define __C4IX_LIBC_VA 1
+#ifdef __c4_lp64__
+// LP64: the list is still words, a long each; an int's (or a char's, a
+// short's, an unsigned's) is its low four bytes, as c4lc pushed it
+// sign-extended or masked, and nothing is two words
+#define va_list long *
+#define va_arg(AP, TYPE)   (*((TYPE *) (AP = AP + 1, AP - 1)))
+#define va_start(AP, LAST) (AP = *((long **)&LAST - 1), va_arg(AP, long))
+#else
+#define va_list int *
+// a long long or a double on a 32-bit machine is two words of the list, the
+// high one first
+#define va_arg(AP, TYPE)   (*((TYPE *) (sizeof(TYPE) == 2 * sizeof(int) ? __c4ix_vawide(&(AP)) : (AP = AP + 1, AP - 1))))
+#define va_start(AP, LAST) (AP = *((int **)&LAST - 1), va_arg(AP, int))   // (LAST may be a double)
+#endif
+#define va_end(AP)         ((void)0)   // its list goes with the call it was made for (libc4ix.c)
+#define va_copy(D, S)      (D = S)
+#endif
+
 // ---- stdio ----
 typedef struct __c4ix_file {
     int fd;
@@ -868,7 +913,7 @@ typedef struct __c4ix_file {
     int pos;            // read: next byte; write: bytes waiting
     int len;            // read: bytes in buf
     int ungot;          // -1, or the byte ungetc gave back
-    int lk, lkown, lkdep;   // threads: the lock, whose (its block), how deep (stdio.c)
+    long lk, lkown; int lkdep;   // threads: the lock, whose (its block), how deep (stdio.c)
 } FILE;
 // __F_DIRTY: buf holds output not yet written, pos bytes of it. Otherwise it
 // holds what was read ahead, if anything: one or the other, for "r+" and the rest
@@ -955,20 +1000,20 @@ void  rewind(FILE *f);
 int   sscanf(char *s, char *fmt, ...);
 int   fscanf(FILE *f, char *fmt, ...);
 int   scanf(char *fmt, ...);
-int   vsscanf(char *s, char *fmt, int *ap);
-int   vfscanf(FILE *f, char *fmt, int *ap);
-int   vscanf(char *fmt, int *ap);
+int   vsscanf(char *s, char *fmt, va_list ap);
+int   vfscanf(FILE *f, char *fmt, va_list ap);
+int   vscanf(char *fmt, va_list ap);
 
 int printf(char *fmt, ...);
 int fprintf(FILE *f, char *fmt, ...);
 int sprintf(char *s, char *fmt, ...);
 int snprintf(char *s, int n, char *fmt, ...);
-int vprintf(char *fmt, int *ap);
-int vfprintf(FILE *f, char *fmt, int *ap);
-int vsprintf(char *s, char *fmt, int *ap);
-int vsnprintf(char *s, int n, char *fmt, int *ap);
+int vprintf(char *fmt, va_list ap);
+int vfprintf(FILE *f, char *fmt, va_list ap);
+int vsprintf(char *s, char *fmt, va_list ap);
+int vsnprintf(char *s, int n, char *fmt, va_list ap);
 int dprintf(int fd, char *fmt, ...);
-int vasprintf(char **out, char *fmt, int *ap);
+int vasprintf(char **out, char *fmt, va_list ap);
 int asprintf(char **out, char *fmt, ...);
 #else
 int   sscanf(const char *s, const char *fmt, ...);
@@ -1085,7 +1130,7 @@ int dirfd(DIR *d);          // a descriptor of the directory (open's, O_DIRECTOR
 DIR *fdopendir(int fd);     // the directory FD is (fchdir's); the DIR has FD now
 // the entries FILTER takes (all, if 0), sorted by CMP, into *LIST, each and
 // the list malloc'd; their count, or -1. alphasort: by name, strcoll's order
-int scandir(char *path, struct dirent ***list, int filter, int cmp);
+int scandir(char *path, struct dirent ***list, __c4_fnword filter, __c4_fnword cmp);
 int alphasort(struct dirent **a, struct dirent **b);
 
 // ---- time ----
@@ -1154,16 +1199,14 @@ typedef __builtin_va_list va_list;
 #define va_copy(d, s)    __builtin_va_copy(d, s)
 int *__c4cc_make_va(int count);
 #endif
-#ifndef va_start
-#define va_list int *
-// a long long or a double on a 32-bit machine is two words of the list, the
-// high one first
-#define va_arg(AP, TYPE)   (*((TYPE *) (sizeof(TYPE) == 2 * sizeof(int) ? __c4ix_vawide(&(AP)) : (AP = AP + 1, AP - 1))))
-#define va_start(AP, LAST) (AP = *((int **)&LAST - 1), va_arg(AP, int))   // (LAST may be a double)
-#define va_end(AP)         ((void)0)   // its list goes with the call it was made for (libc4ix.c)
-#define va_copy(D, S)      (D = S)
+// ---- varargs: the functions under the macros (stdio, above) ----
+#ifdef __C4IX_LIBC_VA
+#ifdef __c4_lp64__
+long *__c4cc_make_va(long count);
+#else
 int *__c4cc_make_va(int count);
 int *__c4ix_vawide(int **ap);
+#endif
 #endif
 
 // assert: nothing, its argument not evaluated, where NDEBUG is defined

@@ -125,6 +125,21 @@ int RUN_NAME(machine *m, i64 max_cycles) {
         if (a >= 0x1000 && a < glo NR(a)) a = mu[a];
         else { SAVE(); a = m_ld8(m, a) & 255; if (m->dv->halted) { stop = STOP_HALT; goto out; } }
         break;
+      /* four bytes, low first, at any address (docs/c4-32bit-access.md) */
+      case OP_LW:
+        if (a >= 0x1000 && a < glo - 3 NR(a) NR(a + 3)) { i32 v; memcpy(&v, mu + a, 4); a = v; }
+        else { SAVE(); a = (i32)m_ld4(m, a); if (m->dv->halted) { stop = STOP_HALT; goto out; } }
+        break;
+      case OP_LWU:
+        if (a >= 0x1000 && a < glo - 3 NR(a) NR(a + 3)) { u32 v; memcpy(&v, mu + a, 4); a = (word)v; }
+        else { SAVE(); a = (word)(u32)m_ld4(m, a); if (m->dv->halted) { stop = STOP_HALT; goto out; } }
+        break;
+      case OP_SW:
+        x = MW(sp); sp += WB;
+        if (x >= 0x1000 && x < glo - 3 NW(x) NW(x + 3)) { u32 v = (u32)a; memcpy(mu + x, &v, 4); }
+        else { SAVE(); m_st4(m, x, a); if (m->dv->halted) { stop = STOP_HALT; goto out; } RECHECK(); }
+        break;
+      case OP_SXW: a = (word)(i32)a; break;
       case OP_PSH: sp -= WB; MW(sp) = a; break;
       case OP_OR: a = MW(sp) | a; sp += WB; break;
       case OP_XOR: a = MW(sp) ^ a; sp += WB; break;

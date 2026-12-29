@@ -52,6 +52,8 @@
 #                      own beside the others: quick runs it at 64 bits
 #   TLS_KEEP=1         leave everything in .c4pc/tls
 #   TLS_NETSURF=FILE   a NetSurf to run in place of the disk's
+#   PORTS_LP64=1       the 64-bit programs LP64 (c4lc -mlp64, /lib/lp64/libc.c4s;
+#                      plan-lp64 L6), as disk64.sh's fetch then is; no curlget
 # Each check's seconds are in .c4pc/tls/NAME.secs.
 set -u
 IMAGES=${IMAGES:-src/c4bb/images}
@@ -89,15 +91,16 @@ P=tlskat
 [ $KAT = none ] || P="tlskat brtc1 brtc2 brtc3 brx509"
 # build BITS LIBC: BearSSL's tests and tls-asuser, for the drive
 build () {
-  local b=$1 libc=$2 cc=./c4sc-host ln=./c4rlink
+  local b=$1 libc=$2 cc=./c4sc-host ln=./c4rlink m= ob=$1
   mkdir -p $W/out$b
   [ $b = 32 ] && { cc="./c4sc-host32 -c 400000"; ln=./c4rlink32; }
-  $cc compile -O -conforming -fno-builtin -c -I src/c4ix/libc/include $HERE/tls-asuser.c $W/asuser$b.c4o > $W/asuser$b.log 2>&1 &&
+  [ $b = 64 ] && [ "${PORTS_LP64:-}" = 1 ] && { m=-mlp64; ob=64lp; }
+  $cc compile -O -conforming -fno-builtin $m -c -I src/c4ix/libc/include $HERE/tls-asuser.c $W/asuser$b.c4o > $W/asuser$b.log 2>&1 &&
     $ln $W/asuser$b.c4o -l $libc -o $W/out$b/c4ix-asuser.c4r >> $W/asuser$b.log 2>&1 || return 1
   # the objects are the disks' (.c4pc/bin's 32-bit fetch, disk64.sh's with -g)
-  [ -z "$P" ] || BR_LINK=$P G=$([ $b = 64 ] && echo "${IMG_G--g}") tools/br-build.sh $b $libc $W/out$b .c4pc/bearssl/obj$b > $W/build$b.log 2>&1 || return 1
+  [ -z "$P" ] || BR_LINK=$P G=$([ $b = 64 ] && echo "${IMG_G--g}") tools/br-build.sh $b $libc $W/out$b .c4pc/bearssl/obj$ob > $W/build$b.log 2>&1 || return 1
   # ports/curl's curlget, with libcurl and libz, over libtls
-  if [ -n "${CURL_CFLAGS:-}" ] && [ -f .curl/$b/libcurl.c4l ]; then
+  if [ -n "${CURL_CFLAGS:-}" ] && [ -f .curl/$b/libcurl.c4l ] && [ -z "$m" ]; then
     $cc compile -O -conforming -fno-builtin -c -D __C4IX_UNSIGNED_SIZE_T=2 $CURL_CFLAGS -I third_party/bearssl/inc -I src/c4ix/libc/include \
       ports/curl/c4/tests/curlget.c $W/curlget$b.c4o > $W/curlget$b.log 2>&1 &&
       BR_LINK=curlget BR_CURLGET="$W/curlget$b.c4o .curl/$b/libcurl.c4l .zlib/$b/libz.c4l" G=$([ $b = 64 ] && echo "${IMG_G--g}") \
@@ -105,7 +108,8 @@ build () {
   fi
 }
 build 32 $IMAGES/build/lib/libc.c4s && ok "32 bits: $(ls $W/out32 | tr '\n' ' ')" || { bad "the 32-bit build"; tail -5 $W/asuser32.log $W/build32.log; }
-build 64 .c4pc/d64/lib/libc.c4s && ok "64 bits: $(ls $W/out64 | tr '\n' ' ')" || { bad "the 64-bit build"; tail -5 $W/asuser64.log $W/build64.log; }
+if [ "${PORTS_LP64:-}" = 1 ]; then L64=.c4pc/d64/lib/lp64/libc.c4s M64=" (LP64)"; else L64=.c4pc/d64/lib/libc.c4s M64=; fi
+build 64 $L64 && ok "64 bits$M64: $(ls $W/out64 | tr '\n' ' ')" || { bad "the 64-bit build"; tail -5 $W/asuser64.log $W/build64.log; }
 
 echo "  ---   the test CA and the servers"
 bash $HERE/tls-test-ca.sh $W/ca > /dev/null && ok "$(ls $W/ca/*.crt | wc -l) server chains" || bad "tls-test-ca.sh"
@@ -396,6 +400,8 @@ check () {     # check BITS
     expect $r curl_untrusted 3 "certificate refused: unknown-issuer"
     expect $r curl_insecure 0 "hello from the test server"
     expect $r curl_tls11 1 "error 35"
+  elif [ $1 = 64 ] && [ "${PORTS_LP64:-}" = 1 ]; then
+    echo "  ---   no curl checks at 64 bits: PORTS_LP64, and libcurl has no LP64 build yet"
   else
     echo "  ---   no curl checks: ports/curl is not here"
   fi

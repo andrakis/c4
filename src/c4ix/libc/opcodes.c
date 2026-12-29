@@ -15,4 +15,4 @@ char *__libc_memset(char *d, int c, int n) { return (char *)memset(d, c, n); }
 int __libc_memcmp(char *a, char *b, int n) { return memcmp(a, b, n); }
 // SIG's handler, the kernel's (C4IX_OP_SIGH): H a function, or 0 none
 // (posix.c's signals)
-int __libc_sigh(int sig, int h) { return (int)__c4_signal(sig, h); }
+long __libc_sigh(int sig, long h) { return (long)__c4_signal(sig, h); }

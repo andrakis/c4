@@ -141,7 +141,8 @@ void c4_vm_init() {
         "LXI ,SXI ,TRAW,"
         "LDL ,LDG ,PSHL,PSHG,LEAP,IMMP,LIP ,ADDL,STL ,POPA,"
         "FPU ,"
-        "LH  ,LHU ,SH  ,LSR ,LCU ,";
+        "LH  ,LHU ,SH  ,LSR ,LCU ,"
+        "LW  ,LWU ,SW  ,SXW ,";
 }
 
 // One place decides which opcodes carry an operand word, the same rule
@@ -460,6 +461,17 @@ int c4_run(struct c4_cpu * RESTRICT c, int quantum) {
         case LHU:  a = (*(char *)a & 255) | ((*(char *)(a + 1) & 255) << 8); break;
         case LCU:  a = *(char *)a & 255; break;
         case SH:   t = (int *)*sp++; *(char *)t = a; *((char *)t + 1) = a >> 8; break;
+        // 32 bits, four bytes, low first, at any address; SW leaves a
+        // alone; SXW copies bit 31 up. At a 32-bit word LW = LWU = LI,
+        // SW = SI and SXW does nothing (docs/c4-32bit-access.md).
+        case LW:   a = (*(char *)a & 255) | ((*(char *)(a + 1) & 255) << 8)
+                     | ((*(char *)(a + 2) & 255) << 16) | (*(char *)(a + 3) << 24); break;
+        case LWU:  a = ((*(char *)a & 255) | ((*(char *)(a + 1) & 255) << 8)
+                     | ((*(char *)(a + 2) & 255) << 16) | (*(char *)(a + 3) << 24))
+                     & ~((int)-1 << 16 << 16); break;
+        case SW:   t = (int *)*sp++; *(char *)t = a; *((char *)t + 1) = a >> 8;
+                   *((char *)t + 2) = a >> 16; *((char *)t + 3) = a >> 24; break;
+        case SXW:  if (sizeof(int) > 4) { r = sizeof(int) * 8 - 32; a = (a << r) >> r; } break;
         case LSR:  r = a & (sizeof(int) * 8 - 1); a = *sp++;
                    if (r) a = (a >> r) & ~((int)-1 << (sizeof(int) * 8 - r));
                    break;

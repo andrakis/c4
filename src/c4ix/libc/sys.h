@@ -12,7 +12,7 @@ int  uclose(int fd);
 int  uexit(int code);
 int  udup(int fd);
 int  udup2(int oldfd, int newfd);
-int  upipe(int *fds);
+int  upipe(long *fds);
 int  uchdir(char *path);
 int  umkdir(char *path);
 int  ugetcwd(char *buf, int len);
@@ -21,23 +21,23 @@ int  ureaddir(char *path, int index, char *name);
 // name, a 0 each; how many, 0 past the end, or -errno
 int  ureaddir2(char *path, int index, char *buf, int len);
 int  umsleep(int ms);
-int  ustat(char *path, int *out);
+int  ustat(char *path, long *out);
 int  uunlink(char *path);
 int  urename(char *path, char *newname);
 int  getpid();
 int  uexecve(char *path, char **argv, char **envp);
 int  ufork();             // the child's id, 0 in the child, or -errno
-int  uwaitpid(int pid, int *st, int opts);
-int  ulseek(int fd, int off, int whence);
-int  ulseek64(int fd, int *pos, int whence);   // SYS_LSEEK64: POS two words, low then high, in and out
-int  ustat2(char *path, int *out, int n);
-int  ufstat(int fd, int *out, int n);
+int  uwaitpid(int pid, long *st, int opts);
+long ulseek(int fd, long off, int whence);
+int  ulseek64(int fd, long *pos, int whence);  // SYS_LSEEK64: POS two words, low then high, in and out
+int  ustat2(char *path, long *out, int n);
+int  ufstat(int fd, long *out, int n);
 int  ulink(char *path, char *newpath);
 // symbolic links (the kernel's SYS_SYMLINK, SYS_LSTAT, SYS_REALPATH; bare.c
 // says there are none): 0 or -errno; ustat2's words of a link itself; the
 // path of what PATH names, its length or -errno
 int  usymlink(char *target, char *path);
-int  ulstat2(char *path, int *out, int n);
+int  ulstat2(char *path, long *out, int n);
 int  urealpath(char *path, char *buf, int len);
 // ureaddir's INDEX with this set: 2 for a symbolic link, not 0 (an older
 // kernel, and bare.c, take it off and say 0)
@@ -46,10 +46,10 @@ int  uftruncate(int fd, int len);
 char **uenviron();
 int  uavail(int fd);
 int  ugetrandom(char *buf, int len);     // the kernel's random bytes, at most 4096
-int  uclock(int which, int *out);        // 0 the date, 1 since the start: seconds, nanoseconds
+int  uclock(int which, long *out);       // 0 the date, 1 since the start: seconds, nanoseconds
 // any syscall, NUM with three arguments: net.c's and netdb.c's, which
 // libc4ix has no u* function for (c4ix.h's numbers)
-int  __c4ix_sys(int num, int a, int b, int c);
+long __c4ix_sys(int num, long a, long b, long c);
 // the kernel's stat record (c4ix_user.h's ST_*)
 // (ST_WTIME, ST_ATIME, ST_CTIME: its times, docs/c4ix-files.md F2;
 // ST_MTIME the order of changes)
@@ -66,7 +66,7 @@ int  umkdir2(char *path, int mode);
 int  ufaccess(char *path, int mode);
 // a file's times (SYS_UTIME): TV {atime, how, mtime, how}, how 0 given,
 // 1 now, 2 left; FLAGS 1 PATH is an fd, 2 not following a link. 0, or -errno
-int  uutime(char *path, int *tv, int flags);
+int  uutime(char *path, long *tv, int flags);
 char **__libc_envp();   // stdlib.c: the environment as execve passes it
 
 // the VM's opcodes, from opcodes.c (compiled without -fno-builtin)

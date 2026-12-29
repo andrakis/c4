@@ -1,0 +1,44 @@
+ld 0: LW -895123365 LWU -895123365
+ld 1: LW 957673418 LWU 957673418
+ld 2: LW -1467785671 LWU -1467785671
+ld 3: LW 401788328 LWU 401788328
+ld 4: LW -2040447977 LWU -2040447977
+ld 5: LW -170873978 LWU -170873978
+ld 6: LW 1681857269 LWU 1681857269
+ld 7: LW -743536284 LWU -743536284
+sxw 0: 0
+sxw 1: 1
+sxw -1: -1
+sxw 2147483647: 2147483647
+sxw -2147483648: -2147483648
+sxw -2147483647: -2147483647
+sxw -1: -1
+sxw 0: 0
+sxw 5: 5
+sxw -2147483648: -2147483648
+sxw 2147483647: 2147483647
+sxw -1985229329: -1985229329
+sxw 305419896: 305419896
+sxw -1: -1
+sxw 2147483641: 2147483641
+sxw 305419896: 305419896
+sw +0 0: a kept, aaaaaaaa00000000aaaaaaaa, LW 0 LWU 0
+sw +1 1: a kept, aaaaaaaa01000000aaaaaaaa, LW 1 LWU 1
+sw +2 -1: a kept, aaaaaaaaffffffffaaaaaaaa, LW -1 LWU -1
+sw +3 2147483647: a kept, aaaaaaaaffffff7faaaaaaaa, LW 2147483647 LWU 2147483647
+sw +4 -2147483648: a kept, aaaaaaaa00000080aaaaaaaa, LW -2147483648 LWU -2147483648
+sw +5 -2147483647: a kept, aaaaaaaa01000080aaaaaaaa, LW -2147483647 LWU -2147483647
+sw +6 -1: a kept, aaaaaaaaffffffffaaaaaaaa, LW -1 LWU -1
+sw +7 0: a kept, aaaaaaaa00000000aaaaaaaa, LW 0 LWU 0
+sw +0 5: a kept, aaaaaaaa05000000aaaaaaaa, LW 5 LWU 5
+sw +1 -2147483648: a kept, aaaaaaaa00000080aaaaaaaa, LW -2147483648 LWU -2147483648
+sw +2 2147483647: a kept, aaaaaaaaffffff7faaaaaaaa, LW 2147483647 LWU 2147483647
+sw +3 -1985229329: a kept, aaaaaaaaefcdab89aaaaaaaa, LW -1985229329 LWU -1985229329
+sw +4 305419896: a kept, aaaaaaaa78563412aaaaaaaa, LW 305419896 LWU 305419896
+sw +5 -1: a kept, aaaaaaaaffffffffaaaaaaaa, LW -1 LWU -1
+sw +6 2147483641: a kept, aaaaaaaaf9ffff7faaaaaaaa, LW 2147483641 LWU 2147483641
+sw +7 305419896: a kept, aaaaaaaa78563412aaaaaaaa, LW 305419896 LWU 305419896
+edge -1: LW 1480269313 LWU 1480269313, SW then LW -1985229328: 8daac7e4f0cdab897592afcc
+edge -2: LW 1497112322 LWU 1497112322, SW then LW -1985229327: 8eabc8e5f1cdab897693b0cd
+edge -3: LW 1513955331 LWU 1513955331, SW then LW -1985229326: 8facc9e6f2cdab897794b1ce
+w32op: done

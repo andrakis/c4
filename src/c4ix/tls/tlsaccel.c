@@ -24,7 +24,7 @@ uint32_t tlsa_chacha20(const void *key, const void *iv, uint32_t cc, void *data,
         for (i = 0; i < 8; i++) st[4 + i] = br_dec32le((const unsigned char *)key + 4 * i);
         st[12] = cc;
         for (i = 0; i < 3; i++) st[13 + i] = br_dec32le((const unsigned char *)iv + 4 * i);
-        n = cx_chacha20(b, (int)st, (int)p, (int)p, (int)len, 0);
+        n = cx_chacha20(b, (long)st, (long)p, (long)p, (long)len, 0);
         memset(st, 0, sizeof st);
         cc += (uint32_t)n;
         p += (size_t)n * 64;
@@ -41,11 +41,11 @@ uint32_t tlsa_chacha20(const void *key, const void *iv, uint32_t cc, void *data,
 static void poly_blocks(int b, uint32_t *h, uint32_t *r, const unsigned char *p, size_t len) {
     unsigned char last[16];
     size_t whole = len & ~(size_t)15;
-    if (whole) cx_poly1305(b, (int)h, (int)r, (int)p, (int)whole, 0);
+    if (whole) cx_poly1305(b, (long)h, (long)r, (long)p, (long)whole, 0);
     if (len > whole) {
         memset(last, 0, sizeof last);
         memcpy(last, p + whole, len - whole);
-        cx_poly1305(b, (int)h, (int)r, (int)last, 16, 0);
+        cx_poly1305(b, (long)h, (long)r, (long)last, 16, 0);
     }
 }
 
@@ -106,7 +106,7 @@ void tlsa_poly1305(const void *key, const void *iv, void *data, size_t len,
 
 void tlsa_ghash(void *y, const void *h, const void *data, size_t len) {
     int b = cx_find();
-    if (b) cx_ghash(b, (int)y, (int)h, (int)data, (int)len);
+    if (b) cx_ghash(b, (long)y, (long)h, (long)data, (long)len);
     else TLSA_C_GHASH(y, h, data, len);
 }
 
@@ -147,14 +147,14 @@ static uint32_t aes_ctr_run(const br_aes_big_ctr_keys *k, const void *iv, uint32
     if (b && (uint32_t)~cc > (uint32_t)n + 1) {
         memcpy(ctr, iv, 12);
         br_enc32be(ctr + 12, cc);
-        if (n) cx_aes_ctr(b, (int)k->skey, (int)k->num_rounds, (int)ctr, (int)p, (int)p, n, 0);
+        if (n) cx_aes_ctr(b, (long)k->skey, (int)k->num_rounds, (long)ctr, (long)p, (long)p, n, 0);
         cc += (uint32_t)n;
         p += 16 * (size_t)n;
         len &= 15;
         if (len) {
             memset(last, 0, sizeof last);
             memcpy(last, p, len);
-            cx_aes_ctr(b, (int)k->skey, (int)k->num_rounds, (int)ctr, (int)last, (int)last, 1, 0);
+            cx_aes_ctr(b, (long)k->skey, (int)k->num_rounds, (long)ctr, (long)last, (long)last, 1, 0);
             memcpy(p, last, len);
             memset(last, 0, sizeof last);
             cc++;
@@ -189,7 +189,7 @@ static uint32_t ec_mul(unsigned char *G, size_t Glen, const unsigned char *x, si
     if (curve == BR_EC_curve25519 && Glen == 32 && xlen <= 32 && (b = cx_find())) {
         memset(k, 0, sizeof k);
         for (i = 0; i < xlen; i++) k[i] = x[xlen - 1 - i];      // BearSSL's scalar: the high byte first
-        cx_x25519(b, (int)G, (int)k, (int)G);
+        cx_x25519(b, (long)G, (long)k, (long)G);
         memset(k, 0, sizeof k);
         return 1;
     }
@@ -224,7 +224,7 @@ uint32_t tlsa_rsa_vrfy(const unsigned char *x, size_t xlen, const unsigned char 
     int b = cx_find(), r;
     if (b && xlen <= sizeof sig) {
         memcpy(sig, x, xlen);
-        r = cx_rsa_pub(b, (int)sig, (int)xlen, (int)pk->n, (int)pk->nlen, (int)pk->e, (int)pk->elen);
+        r = cx_rsa_pub(b, (long)sig, (long)xlen, (long)pk->n, (long)pk->nlen, (long)pk->e, (long)pk->elen);
         if (r == 0) return 0;
         if (r == 1) return br_rsa_pkcs1_sig_unpad(sig, xlen, hash_oid, hash_len, hash_out);
     }
@@ -241,7 +241,7 @@ uint32_t tlsa_ecdsa_vrfy(const br_ec_impl *impl, const void *hash, size_t hash_l
         memcpy(raw, sig, sig_len);
         n = br_ecdsa_asn1_to_raw(raw, sig_len);
         if (n == 0) return 0;
-        r = cx_ecdsa_vrfy(b, pk->curve, (int)hash, (int)hash_len, (int)pk->q, (int)raw, (int)n);
+        r = cx_ecdsa_vrfy(b, pk->curve, (long)hash, (long)hash_len, (long)pk->q, (long)raw, (long)n);
         if (r >= 0) return (uint32_t)r;
     }
     return TLSA_C_ECDSA_VRFY(impl, hash, hash_len, pk, sig, sig_len);

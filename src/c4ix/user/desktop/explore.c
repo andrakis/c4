@@ -62,7 +62,7 @@ enum { XHDR = 22, XGAP = 3, XHIST = 16, XFILT = 30, XMODS = 9, XSRC = 480,
        XCONT = 24, XLEAD = 12, XHEAD = 80 };
 // the opcodes it treats apart (OPNAMES' order)
 enum { O_LEA = 0, O_IMM = 1, O_JMP = 2, O_JSR = 3, O_BZ = 4, O_BNZ = 5, O_ADJ = 7, O_JSRI = 61, O_JSRS = 62, O_JMPA = 63,
-       O_LDL = 79, O_PSHL = 81, O_LEAP = 83, O_IMMP = 84, O_STL = 87, O_N = 95 };
+       O_LDL = 79, O_PSHL = 81, O_LEAP = 83, O_IMMP = 84, O_STL = 87, O_N = 99 };
 // patch types (load-c4r.c), and symbol classes and attributes (c4r.js)
 enum { P_CODE = -1, P_DATA = -2, S_FUN = 129, S_GLO = 131, S_EXTERN = 16 };
 // the colours, from the IDE's scheme as edit.c passes it (HC_* then SC_*)
@@ -81,7 +81,8 @@ static char *opnames =
     "LXI ,SXI ,TRAW,"
     "LDL ,LDG ,PSHL,PSHG,LEAP,IMMP,LIP ,ADDL,STL ,POPA,"
     "FPU ,"
-    "LH  ,LHU ,SH  ,LSR ,LCU ,";
+    "LH  ,LHU ,SH  ,LSR ,LCU ,"
+    "LW  ,LWU ,SW  ,SXW ,";
 
 // a line's colour: a small palette, cycled by line
 static int bands[8] = { 0x5fd7ff, 0xffaf5f, 0x87ff87, 0xff87d7, 0xd7d75f, 0xaf87ff, 0x5fffd7, 0xff8787 };
@@ -90,6 +91,7 @@ static int bands[8] = { 0x5fd7ff, 0xffaf5f, 0x87ff87, 0xff87d7, 0xd7d75f, 0xaf87
 struct xmod {
     char path[XPATH];
     char *buf; int bufn, W;
+    int lp64;                             // c4lc -mlp64's (.c4r version 4, plan-lp64 L3)
     int *code; int ncode; char *data; int ndata, memsz;
     int *ptype; int *pval;                // per code word: the patch on it, 0 none
     int nsym; int *sid; int *scls; int *sattr; int *sval; char **sname;
@@ -298,6 +300,7 @@ static struct xmod *xm_read(char *path, char *msg) {
     W = (b[4] & 255) / 8;
     if (W != 4 && W != 8) { ui_cpy(msg, "A word size this cannot read"); xm_free(m); return 0; }
     m->W = W;
+    m->lp64 = (b[3] & 255) == 4;
     p = 5;
     m->memsz = xm_word(m, p); p = p + W;
     if (W == 4) p = p + W;
@@ -1514,6 +1517,8 @@ void xp_draw(int *xi, int ox, int oy, int cw, int ch, int *cols, int modified, i
         else ui_cat(xb, "no source map");
         i = 1;
         while (i < x->nmod) { ui_cat(xb, i == 1 ? "; loads " : ", "); ui_ncat(xb, ui_base(x->mods[i]->path), 300); ++i; }
+        // the data model (plan-lp64 L3)
+        ui_cat(xb, m->lp64 ? "; LP64" : m->W == 8 ? "; ILP64" : "; ILP32");
     }
     else if (x->here < 0) ui_cpy(xb, "The map does not name this file");
     else ui_cpy(xb, x->opt ? "Compiled with -g -O" : "Compiled with -g");

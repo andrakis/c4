@@ -132,7 +132,7 @@ async function connect(port, host) {
   const sysroot = S.conf.sysroot || join(dirname(imgPath), 'disk');
   S.os = await C4ix.detect(t, S.p, sysrootImages(sysroot, { existsSync, readFileSync, join, basename }));
   if (S.os) await S.s.setOs(S.os);
-  output(`c4dbg: ${t.info.engine}, ${t.info.cpus} CPU${t.info.cpus > 1 ? 's' : ''}, ${basename(imgPath)}` +
+  output(`c4dbg: ${t.info.engine}, ${t.info.cpus} CPU${t.info.cpus > 1 ? 's' : ''}, ${basename(imgPath)} (${S.p.img.model})` +
     (S.p.map ? `: ${S.p.map.rows.length} rows over ${S.p.files.length} files` : ': no source map (compile it -g)') +
     (S.os ? `; C4IX, ${(await S.os.tasks()).length} tasks` : ''));
 }

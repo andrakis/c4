@@ -1,7 +1,9 @@
 // libctest -- C4IX's libc, exercised. Compiled with -fno-builtin against
 // src/c4ix/libc/include and linked with -l libc.c4s; its output is
 // compared with libctest.txt (libjs/tests/test-libjs.sh). Every line
-// says what it checks, so a difference names the function.
+// says what it checks, so a difference names the function. Built -mlp64
+// (plan-lp64 L5; test-c4ix-libc64's /bin/lp64-libctest) it has the lp64:
+// lines too, and its reference is libctest.lp64.txt.
 //
 //   libctest -v -n 3 one two
 
@@ -30,6 +32,11 @@
 #include <sys/resource.h>
 #include <sys/mman.h>
 #include <netinet/in.h>
+#ifdef __c4_lp64__
+#include <setjmp.h>
+#include <stddef.h>
+#include <stdint.h>
+#endif
 #include <dlfcn.h>
 #include <sys/shm.h>
 
@@ -119,7 +126,7 @@ int main(int argc, char **argv) {
     qsort((char *)nums, 5, sizeof(int), (int)&by_value);
     printf("qsort: %d %d %d %d %d\n", nums[0], nums[1], nums[2], nums[3], nums[4]);
     names[0] = "pear"; names[1] = "apple"; names[2] = "fig"; names[3] = "banana";
-    qsort((char *)names, 4, sizeof(int), (int)&by_name);
+    qsort((char *)names, 4, sizeof(char *), (int)&by_name);
     printf("qsort: %s %s %s %s\n", names[0], names[1], names[2], names[3]);
     p = malloc(10);
     strcpy(p, "grow");
@@ -608,6 +615,68 @@ int main(int argc, char **argv) {
             IN6_IS_ADDR_V4MAPPED(&mapped), IN6_IS_ADDR_LINKLOCAL(&mapped), s6.sin6_family == AF_INET6,
             socket(AF_INET6, SOCK_STREAM, 0) < 0);
     }
+#ifdef __c4_lp64__
+    // LP64 (plan-lp64 L5): C's sizes, and what libc stores and reads by them
+    {
+        int two[4], gl[4], i, bad, nn; long lw[2]; size_t z; jmp_buf jb; char *q;
+        static int jumps;
+        printf("lp64: sizeof int %d long %d pointer %d size_t %d wchar_t %d jmp_buf %d NULL %d, offsetof %d, SIZE_MAX %d\n",
+            (int)sizeof(int), (int)sizeof(long), (int)sizeof(char *), (int)sizeof(size_t), (int)sizeof(wchar_t),
+            (int)sizeof(jmp_buf), (int)sizeof(NULL), (int)offsetof(struct tm, tm_year), SIZE_MAX == (size_t)-1);
+        printf("lp64: printf %d %u %x %o %c %ld %lx %lu %zu %lld %hd [%5d] [%-4x]\n", -1, 4294967295u, -1, -1, 'q',
+            -5000000000L, 0x123456789aL, 18446744073709551615UL, (size_t)7, -5000000001LL, -2, 42, 255);
+        two[0] = -9; two[1] = -9; two[2] = -9; two[3] = -9; lw[0] = -9; lw[1] = -9; z = 0;
+        nn = sscanf("5 -7 -5000000000 123 6000000000", "%d %d%n %ld %hd %zu", &two[0], &two[1], &two[3], &lw[0], (short *)&two[2], &z);
+        printf("lp64: sscanf %d: %d %d, %%n %d, %ld, %d %d, %zu, next %ld\n", nn, two[0], two[1], two[3], lw[0],
+            two[2] & 0xFFFF, (two[2] >> 16) & 0xFFFF, z, lw[1]);
+        nn = -9; lw[0] = -9;
+        printf("lp64: %%n%n %%ln%ln\n", &nn, &lw[0]);
+        printf("lp64: stored %d %ld\n", nn, lw[0]);
+        bad = 0;
+        for (i = 1; i <= 200; i++) { q = malloc(i); if ((long)q & 7) ++bad; }
+        q = malloc(5000); if ((long)q & 7) ++bad;
+        printf("lp64: malloc 1 to 200 and 5000 bytes, on 8: %d off\n", bad);
+        gl[0] = -9; gl[1] = -9; gl[2] = -9; gl[3] = -9;
+        i = pipe(&gl[1]);
+        printf("lp64: pipe %d, fds %d %d, neighbours %d %d\n", i, gl[1] >= 0 && gl[1] < 64, gl[2] > gl[1], gl[0], gl[3]);
+        close(gl[1]); close(gl[2]);
+        gl[0] = -9; gl[1] = -9; gl[2] = -9; gl[3] = -9;
+        i = pipe2(&gl[1], O_CLOEXEC);
+        printf("lp64: pipe2 %d, fds %d %d, neighbours %d %d\n", i, gl[1] >= 0 && gl[1] < 64, gl[2] > gl[1], gl[0], gl[3]);
+        close(gl[1]); close(gl[2]);
+        gl[3] = -9;
+        i = getgroups(0, 0);
+        printf("lp64: getgroups %d, again %d, neighbour %d\n", i >= 0, getgroups(3, gl) == i, i < 3 ? gl[3] : -9);
+        if (setjmp(jb)) printf("lp64: longjmp back, %d\n", jumps);
+        else { jumps = 1; longjmp(jb, 2); }
+        // the function pointers libc takes as a word take a long here, the
+        // whole address (plan-lp64 L6)
+        {
+            int ns[5]; char *nm[3]; struct dirent **dl; int k, nd, sorted;
+            ns[0] = 4; ns[1] = -2; ns[2] = 9; ns[3] = 0; ns[4] = 7;
+            qsort((char *)ns, 5, sizeof(int), (long)&by_value);
+            k = 9;
+            nm[0] = "b"; nm[1] = "c"; nm[2] = "a";
+            qsort((char *)nm, 3, sizeof(char *), (long)&by_name);
+            printf("lp64: qsort by long %d %d %d %d %d, %s%s%s, bsearch %d\n", ns[0], ns[1], ns[2], ns[3], ns[4],
+                nm[0], nm[1], nm[2], (int *)bsearch((char *)&k, (char *)ns, 5, sizeof(int), (long)&by_value) == &ns[4]);
+            nd = scandir("/", &dl, 0, (long)&alphasort);
+            sorted = nd > 1;
+            for (k = 1; k < nd; k++) if (strcmp(dl[k - 1]->d_name, dl[k]->d_name) > 0) sorted = 0;
+            printf("lp64: scandir by long: entries %d, sorted %d\n", nd > 1, sorted);
+        }
+        // strtol, atol and labs give a long (plan-lp64 L7: as int they cut
+        // PostgreSQL's strtoi64 of "2147483648" to -2147483648)
+        {
+            char *e, *s1 = "2147483648"; long v1, v2, v3; int r1, r2;
+            errno = 0; v1 = strtol(s1, &e, 10); r1 = errno == ERANGE;
+            errno = 0; v2 = strtol("-9223372036854775809", 0, 0); r2 = errno == ERANGE;
+            v3 = strtol("0x7fffffffffffffff", 0, 16);
+            printf("lp64: strtol %ld %d %ld %d %ld, end %d, atol %ld, labs %ld\n", v1, r1, v2, r2, v3,
+                (int)(e - s1), atol("-5000000000"), labs(-5000000000L));
+        }
+    }
+#endif
     printf("libctest: done\n");
     return 0;
 }

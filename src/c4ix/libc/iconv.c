@@ -241,7 +241,7 @@ size_t iconv(iconv_t cd, char **in, size_t *inleft, char **out, size_t *outleft)
     unsigned int c;
     int n, l, k, room, lost;
     d = (struct cd *)cd;
-    if (!d || (int)d == -1) { errno = EBADF; return -1; }
+    if (!d || (long)d == -1) { errno = EBADF; return -1; }
     if (!in || !*in) {                      // back to the start: no shifts to undo
         d->from = d->from0;
         d->bom = d->to == E_16 || d->to == E_32;

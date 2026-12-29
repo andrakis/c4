@@ -20,13 +20,27 @@
  * fault under the MMU comes before anything is changed and the instruction
  * runs again as if it had not begun (accel.h). Values of 32 bits are words
  * of the program (4 bytes, or 8 on the 64-bit machine, as c4lc stores an
- * unsigned int); values of 64 bits are 8 bytes, low first, at both sizes. */
+ * unsigned int), but 4 bytes for an LP64 program (the "c4ix-lp64" module);
+ * values of 64 bits are 8 bytes, low first, at both sizes. */
 #include "accel.h"
 
 
 #define AT(a, k) ((word)((uword)(a) + (uword)(k)))
-static u32 rd32w(rw_t *r, word a, int k) { return (u32)(uword)rdw(r, AT(a, (word)k * WB)); }
-static void wr32w(rw_t *w, word a, int k, u32 v) { wrw(w, AT(a, (word)k * WB), (word)(uword)v); }
+/* a 32-bit value's bytes, wb: a word, but 4 for an LP64 program (the
+ * "c4ix-lp64" module, accel.c; plan-lp64 L6), whose unsigned int is 4 */
+extern int acc_w4[32];
+#define W32(m) (acc_w4[(m)->acc_k & 31] ? 4 : WB)
+static u32 rd32w(rw_t *r, word a, int k, int wb) {
+  if (wb != WB) {
+    word p = AT(a, (word)k * 4);
+    return (u32)(rd8(r, p) & 255) | (u32)(rd8(r, AT(p, 1)) & 255) << 8 | (u32)(rd8(r, AT(p, 2)) & 255) << 16 | (u32)(rd8(r, AT(p, 3)) & 255) << 24;
+  }
+  return (u32)(uword)rdw(r, AT(a, (word)k * WB));
+}
+static void wr32w(rw_t *w, word a, int k, u32 v, int wb) {
+  if (wb != WB) { word p = AT(a, (word)k * 4); for (int i = 0; i < 4; i++) wr8(w, AT(p, i), (i32)(v >> (8 * i) & 255)); return; }
+  wrw(w, AT(a, (word)k * WB), (word)(uword)v);
+}
 static void rdbytes(rw_t *r, word a, u8 *d, int n) { for (int i = 0; i < n; i++) d[i] = (u8)rd8(r, AT(a, i)); }
 static void wrbytes(rw_t *w, word a, const u8 *s, int n) { for (int i = 0; i < n; i++) wr8(w, AT(a, i), s[i]); }
 static u64 rd64le(rw_t *r, word a) { u64 v = 0; for (int i = 7; i >= 0; i--) v = v << 8 | (u64)rd8(r, AT(a, i)); return v; }
@@ -65,15 +79,16 @@ static void sha256_block(u32 *H, const u8 *p) {
 }
 word cx_sha256(machine *m) {
   word a[3]; acc_args(m, 3, a);
+  int wb = W32(m);
   word st = a[0], buf = a[1], n = blocks(a[2], 64);
   if (n <= 0) return 0;
   acc_probe(m, buf, n * 64, 0);
-  acc_probe(m, st, 8 * WB, 1);
+  acc_probe(m, st, 8 * wb, 1);
   RW(rs); RW(rb); RW(ws);
   u32 H[8]; u8 blk[64];
-  for (int k = 0; k < 8; k++) H[k] = rd32w(&rs, st, k);
+  for (int k = 0; k < 8; k++) H[k] = rd32w(&rs, st, k, wb);
   for (word i = 0; i < n; i++) { rdbytes(&rb, AT(buf, i * 64), blk, 64); sha256_block(H, blk); }
-  for (int k = 0; k < 8; k++) wr32w(&ws, st, k, H[k]);
+  for (int k = 0; k < 8; k++) wr32w(&ws, st, k, H[k], wb);
   wipe(H, sizeof H); wipe(blk, sizeof blk);
   return 0;
 }
@@ -159,14 +174,15 @@ static void chacha_block(u8 *out, const u32 *in) {
 }
 word cx_chacha20(machine *m) {
   word a[5]; acc_args(m, 5, a);
+  int wb = W32(m);
   word st = a[0], in = a[1], out = a[2], n = blocks(a[3] / 64, 64), c64 = a[4];
   if (n <= 0) return 0;
-  acc_probe(m, st, 16 * WB, 1);
+  acc_probe(m, st, 16 * wb, 1);
   acc_probe(m, in, n * 64, 0);
   acc_probe(m, out, n * 64, 1);
   RW(rs); RW(ri); RW(wo); RW(ws);
   u32 x[16]; u8 ks[64], b[64];
-  for (int k = 0; k < 16; k++) x[k] = rd32w(&rs, st, k);
+  for (int k = 0; k < 16; k++) x[k] = rd32w(&rs, st, k, wb);
   word done = 0;
   for (; done < n; done++) {
     if (x[12] == 0xffffffffu && (!c64 || x[13] == 0xffffffffu)) break;
@@ -176,8 +192,8 @@ word cx_chacha20(machine *m) {
     wrbytes(&wo, AT(out, done * 64), b, 64);
     if (++x[12] == 0 && c64) x[13]++;
   }
-  wr32w(&ws, st, 12, x[12]);
-  if (c64) wr32w(&ws, st, 13, x[13]);
+  wr32w(&ws, st, 12, x[12], wb);
+  if (c64) wr32w(&ws, st, 13, x[13], wb);
   wipe(x, sizeof x); wipe(ks, sizeof ks); wipe(b, sizeof b);
   return done;
 }
@@ -188,16 +204,17 @@ word cx_chacha20(machine *m) {
  * padded block (no 2^128 bit). The same limbs as that C leaves ---- */
 word cx_poly1305(machine *m) {
   word a[5]; acc_args(m, 5, a);
+  int wb = W32(m);
   word hp = a[0], rp = a[1], in = a[2], n = blocks(a[3] / 16, 16), fin = a[4];
   if (n <= 0) return 0;
-  acc_probe(m, rp, 5 * WB, 0);
+  acc_probe(m, rp, 5 * wb, 0);
   acc_probe(m, in, n * 16, 0);
-  acc_probe(m, hp, 5 * WB, 1);
+  acc_probe(m, hp, 5 * wb, 1);
   RW(rr); RW(rh); RW(ri); RW(wh);
   const u32 hibit = fin ? 0 : (1u << 24);
-  u32 r0 = rd32w(&rr, rp, 0), r1 = rd32w(&rr, rp, 1), r2 = rd32w(&rr, rp, 2), r3 = rd32w(&rr, rp, 3), r4 = rd32w(&rr, rp, 4);
+  u32 r0 = rd32w(&rr, rp, 0, wb), r1 = rd32w(&rr, rp, 1, wb), r2 = rd32w(&rr, rp, 2, wb), r3 = rd32w(&rr, rp, 3, wb), r4 = rd32w(&rr, rp, 4, wb);
   u32 s1 = r1 * 5, s2 = r2 * 5, s3 = r3 * 5, s4 = r4 * 5;
-  u32 h0 = rd32w(&rh, hp, 0), h1 = rd32w(&rh, hp, 1), h2 = rd32w(&rh, hp, 2), h3 = rd32w(&rh, hp, 3), h4 = rd32w(&rh, hp, 4);
+  u32 h0 = rd32w(&rh, hp, 0, wb), h1 = rd32w(&rh, hp, 1, wb), h2 = rd32w(&rh, hp, 2, wb), h3 = rd32w(&rh, hp, 3, wb), h4 = rd32w(&rh, hp, 4, wb);
   u8 p[16];
   for (word i = 0; i < n; i++) {
     rdbytes(&ri, AT(in, i * 16), p, 16);
@@ -222,7 +239,7 @@ word cx_poly1305(machine *m) {
     h0 += c * 5; c = h0 >> 26; h0 &= 0x3ffffff;
     h1 += c;
   }
-  wr32w(&wh, hp, 0, h0); wr32w(&wh, hp, 1, h1); wr32w(&wh, hp, 2, h2); wr32w(&wh, hp, 3, h3); wr32w(&wh, hp, 4, h4);
+  wr32w(&wh, hp, 0, h0, wb); wr32w(&wh, hp, 1, h1, wb); wr32w(&wh, hp, 2, h2, wb); wr32w(&wh, hp, 3, h3, wb); wr32w(&wh, hp, 4, h4, wb);
   wipe(p, sizeof p);
   return 0;
 }
@@ -268,15 +285,16 @@ static void aes_block(const u32 *rk, int nr, const u8 *in, u8 *out) {
 }
 word cx_aes(machine *m) {
   word a[5]; acc_args(m, 5, a);
+  int wb = W32(m);
   word rkp = a[0], nr = a[1], in = a[2], out = a[3], n = blocks(a[4], 16);
   if (nr != 10 && nr != 12 && nr != 14) return -1;
   if (n <= 0) return 0;
-  acc_probe(m, rkp, 4 * (nr + 1) * WB, 0);
+  acc_probe(m, rkp, 4 * (nr + 1) * wb, 0);
   acc_probe(m, in, n * 16, 0);
   acc_probe(m, out, n * 16, 1);
   RW(rr); RW(ri); RW(wo);
   u32 rk[60]; u8 b[16];
-  for (int k = 0; k < 4 * (nr + 1); k++) rk[k] = rd32w(&rr, rkp, k);
+  for (int k = 0; k < 4 * (nr + 1); k++) rk[k] = rd32w(&rr, rkp, k, wb);
   for (word i = 0; i < n; i++) {
     rdbytes(&ri, AT(in, i * 16), b, 16);
     aes_block(rk, (int)nr, b, b);
@@ -294,16 +312,17 @@ word cx_aes(machine *m) {
 static void inc128(u8 *c) { for (int i = 15; i >= 0; i--) if (++c[i]) break; }
 word cx_aes_ctr(machine *m) {
   word a[7]; acc_args(m, 7, a);
+  int wb = W32(m);
   word rkp = a[0], nr = a[1], cp = a[2], in = a[3], out = a[4], n = blocks(a[5], 16), pre = a[6] & 1;
   if (nr != 10 && nr != 12 && nr != 14) return -1;
   if (n <= 0) return 0;
-  acc_probe(m, rkp, 4 * (nr + 1) * WB, 0);
+  acc_probe(m, rkp, 4 * (nr + 1) * wb, 0);
   acc_probe(m, in, n * 16, 0);
   acc_probe(m, cp, 16, 1);
   acc_probe(m, out, n * 16, 1);
   RW(rr); RW(rc); RW(ri); RW(wo); RW(wc);
   u32 rk[60]; u8 c[16], ks[16], b[16];
-  for (int k = 0; k < 4 * (nr + 1); k++) rk[k] = rd32w(&rr, rkp, k);
+  for (int k = 0; k < 4 * (nr + 1); k++) rk[k] = rd32w(&rr, rkp, k, wb);
   rdbytes(&rc, cp, c, 16);
   for (word i = 0; i < n; i++) {
     if (pre) inc128(c);

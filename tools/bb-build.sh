@@ -36,7 +36,10 @@ case $BITS in
 32) if [ "${C4LC32:-compiled}" = interp ]; then CC="./c4sp32 -c 400000 src/c4sp/lisp/c4lc.lisp"; COMP=c4sp32
     else CC="./c4sc-host32 -c 400000 compile"; COMP=c4sc-host32; fi
     LINK=./c4rlink32 ;;
-64) CC="./c4sc-host compile"; COMP=c4sc-host; LINK=./c4rlink ;;
+64) CC="./c4sc-host compile"; COMP=c4sc-host; LINK=./c4rlink
+    # PORTS_LP64=1 (plan-lp64 L6): LP64, c4lc -mlp64 (LIBC the LP64 copy,
+    # lp64/libc.c4s); the stamp says the model
+    if [ "${PORTS_LP64:-}" = 1 ]; then CC="$CC -mlp64"; BITS=64lp; fi ;;
 *) echo "bb-build: BITS is 32 or 64"; exit 1 ;;
 esac
 if [ $CONFIG = suid ]; then units=$(sed -n 's/^suid \(.*\)\.c$/\1/p' $BB/FILES)

@@ -73,6 +73,7 @@ static int loader_xmain;
 // 'D' marker on: the code is read where it goes): the symbol patches and the symbol table are read out of it in place.
 struct c4r_mod {
     int w32;                      // a 32-bit program's (mod_read32): its code, patches and lists are 4-byte words
+    int lp64;                     // c4lc -mlp64's (.c4r version 4, plan-lp64 L3): its libraries are LP64 too
     char *buf;
     int *code;
     char *data;
@@ -420,6 +421,12 @@ static int mod_read32(int fd, struct vnode *vn, char *path, struct c4r_mod *m, i
         return 0;
     }
     p = hdr;
+    // LP64 (version 4) is a 64-bit model: c4lc writes no 32-bit one
+    if (p[3] == 4) {
+        if (fd >= 0) close(fd);
+        kprintf("c4ix: loader: %s says LP64 and is 32-bit, which no compiler writes\n", path);
+        return 0;
+    }
     memsz = p[3] >= 3 ? rd4(p + 5) : 0;
     p = p + 13;
     entry = rd4(p); codelen = rd4(p + 4); datalen = rd4(p + 8); patchlen = rd4(p + 12);
@@ -639,11 +646,20 @@ static int mod_read(char *path, struct c4r_mod *m) {
         kprintf("c4ix: loader: %s is a %d-bit library, and the program is 32-bit\n", path, p[4]);
         return 0;
     }
+    // an LP64 program (c4lc -mlp64, version 4; plan-lp64 L3) is for 64-bit
+    // C4IX: its libraries are /lib/lp64's, and load_libraries holds each to
+    // the program's model
+    if (p[3] == 4 && sizeof(int) == 4) {
+        if (fd >= 0) close(fd);
+        kprintf("c4ix: loader: %s is an LP64 program (c4lc -mlp64), which needs 64-bit C4IX\n", path);
+        return 0;
+    }
     if (p[4] / 8 != sizeof(int)) {
         if (fd >= 0) close(fd);
         kprintf("c4ix: loader: %d-bit image, host is %d-bit\n", p[4], sizeof(int) * 8);
         return 0;
     }
+    m->lp64 = p[3] == 4;
     // padding word (byte 5) = data MEMSZ in v3 (total in-memory size,
     // excess over datalen is zero-filled BSS); v2 has none.
     memsz = (p[3] >= 3) ? loader_word(p + 5) : 0;
@@ -1039,6 +1055,15 @@ static int load_libraries(char *path, struct c4r_mod *mods) {
                         return 0;
                     }
                     (mods + n)->path = lib;
+                    // one model to a program (plan-lp64 L3): an LP64 one's
+                    // libraries are LP64 (c4rlink names /lib/lp64's), an
+                    // ILP64 one's are not. (c4r_load frees what is loaded)
+                    if ((mods + n)->lp64 != mods->lp64) {
+                        kprintf("c4ix: loader: %s needs %s, which is %s, and the program is %s\n", path, lib,
+                                (mods + n)->lp64 ? "LP64" : "ILP64", mods->lp64 ? "LP64 (c4lc -mlp64)" : "ILP64");
+                        loader_err = SPAWN_BAD;
+                        return 0;
+                    }
                     ++n;
                 }
             }

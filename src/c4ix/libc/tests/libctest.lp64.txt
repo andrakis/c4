@@ -1,0 +1,89 @@
+printf: [42] [   42] [42   |] [00042] [+42] [ 42]
+printf: [ff] [FF] [0xff] [10] [010] [4000000000]
+printf: [c4ix] [     right] [left      |] [tru] [ok]
+printf: [-2147483648] [0] [    -7] [pr] [%]
+printf: [0xabcd0000] [      0x1234] [0x1234  |] [0x0000001234] [0x001234] [(nil)]
+snprintf: "overflo" wanted 15
+snprintf: (snprintf) "paren-7" 7
+float: [3.141593] [2.67] [    -1.500] [0.2     |] [+2] [-0003.14]
+float: [1.234568e+05] [1.235E-04] [100000] [1e+06] [0.0001] [1.00000]
+float: [inf] [-INF] [  nan] [0.000000e+00|] [1E-10]
+strtod: -1250 rest "xyz" 0.125 0.100000001
+strtod: inf erange 1 2.2250738585072009e-308
+math: 1.4142135623730951 0.8414709848078965 2.7182818284590451 2.3025850929940459
+math: -3 -2 3 1.5 1.4142135623730951 3.1415926535897931
+math: 0.52321478539513899 0.54630248984379048 -3 5
+string: hello, world len 12 cmp 1 1 0
+string: chr o, world rchr orld str world spn 2 cspn 3
+strtok: <one> <two> <three>
+strcasecmp: 0 ncmp 0 dup copied
+mem: xxxxx cmp 1 chr 1
+ctype: 11101 Qq
+strtol: -123 31 511 42 rest "xyz" ul 4294967295
+qsort: 1 3 5 7 9
+qsort: apple banana fig pear
+malloc: grown calloc 0
+env: HOME=/tmp NONE=unset
+file: line 1
+file: line 2
+file: line 3
+file: 3 lines, eof 1
+r+: read 4, then 10 at 7
+r+: line X
+r+: line 2
+r+: line 3
+r+: 3 lines
+fwrite: 8007 bytes, sum 3305196, line-buffered the same 1
+errno: null fopen 1: No such file or directory
+errno: open "" -1 1, stat 1, access 1, opendir 1
+getopt: verbose 1 n 3 rest one two
+dirent: libctest.txt found
+dirent dots: ./ ../ f scandir 3 . .., glob * 1 .* 2
+unix: lseek 6 world fstat 11 100644 nlink 1 ftruncate 5 link nlink 2 1 excl 1 back 1
+unix: vfork child 1 waitpid status 7 again -1
+string: strchrnul 3 1 stpcpy 3 mempcpy 2 xyc strcasestr Length: 5
+string: strsep [a] [b] [] [c]
+stdlib: strtoll -5000000000 140737488355327 strtoull 18446744073709551615 atoll 42
+stdio: asprintf 6 ab-123
+getopt_long: O=f 0=- T=5 T=9 flag 7 rest url
+time: Thu, 05 Dec 2024 12:00:00 GMT | 2024-12-05 12:00:00 340[ 5] 12PM 4 | short 0
+unix: mkstemp 1 1 realpath /bin getppid 1 euid 0
+signal: member 1 0 if_nametoindex 1 2
+limits: ULONG_MAX 1 LONG_MAX 1 LONG_MIN 1 bits 1
+crypt: des 1 md5 1 sha256 1 sha512 1 bcrypt 1 empty 1 long 1
+users: root 1 uid 0 shadow * group root 0 nobody 0
+fchdir: 1 0 cwd /tmp file 1 1 setlk 0 getlk 0 1 fsync 0
+loader: &optind + 1 is 1 on
+statvfs: / 0 getloadavg 3 lld -5000000000 17179869184 -3 400000000 17179869185
+sscanf: ll 17179869184 -5000000000
+sscanf: lln 3 77
+procnetdev: Inter-
+shm_open: made 1, again 1, kept 'kept', bad name 1, unlink 0, gone 1
+sysv shm: private 'sysv', excl 1, again 1, two maps 'both', stat 4096 600, rmid 0, gone 1, new 1
+sysv shm: detached 0, again 1, removed 0 0
+sigwait: 0 SIGUSR2, handler run 0
+dlopen: register 0, handle 1, triple 42, missing 1 'mymod: undefined symbol: nope', not linked 1, error 1, then none 1
+rlimit stack: own 1, most 16 MB 1, set 0, reads back 1
+getopt gnu: a- 1x bval c- 1y c- end 7
+chroot: 0 cwd /sub in 1 out 1 up / dotdot 1
+stdbool: sizeof 1, 0x100 1, bit 39 1, 0 0, true 1
+assert: with NDEBUG 0, without 1
+k1: libc named in data: 7 42 sqlite, as code's: 1 1 1
+locale_t: C 1, C.UTF-8 1, xx_YY 1 ENOENT, uselocale 1
+locale_t: isalpha_l 1 0, toupper_l Q, strcoll_l 1, strxfrm_l 4, iswspace_l 1
+getrusage: self 0, children 0, times 1, 5 -1 EINVAL
+ipv6 names: any 1 0, loopback 1 0, v4mapped 1, linklocal 0, family 1, socket 1
+lp64: sizeof int 4 long 8 pointer 8 size_t 8 wchar_t 4 jmp_buf 64 NULL 8, offsetof 20, SIZE_MAX 1
+lp64: printf -1 4294967295 ffffffff 37777777777 q -5000000000 123456789a 18446744073709551615 7 -5000000001 -2 [   42] [ff  ]
+lp64: sscanf 5: 5 -7, %n 4, -5000000000, 123 65535, 6000000000, next -9
+lp64: %n %ln
+lp64: stored 8 12
+lp64: malloc 1 to 200 and 5000 bytes, on 8: 0 off
+lp64: pipe 0, fds 1 1, neighbours -9 -9
+lp64: pipe2 0, fds 1 1, neighbours -9 -9
+lp64: getgroups 1, again 1, neighbour -9
+lp64: longjmp back, 1
+lp64: qsort by long -2 0 4 7 9, abc, bsearch 1
+lp64: scandir by long: entries 1, sorted 1
+lp64: strtol 2147483648 0 -9223372036854775808 1 9223372036854775807, end 10, atol -5000000000, labs 5000000000
+libctest: done

@@ -457,7 +457,7 @@ static void test_procpid() {
     statpid = 0;
     if ((fd = open("/proc/self/stat", O_RDONLY)) >= 0) { n = read(fd, b, 255); b[n > 0 ? n : 0] = 0; close(fd); statpid = atoi(b) == getpid() && strstr(b, "(") != 0; }
     cmd = 0;
-    if ((fd = open("/proc/self/cmdline", O_RDONLY)) >= 0) { n = read(fd, b, 255); close(fd); cmd = n > 8 && !strcmp(b, "unixtest"); }
+    if ((fd = open("/proc/self/cmdline", O_RDONLY)) >= 0) { n = read(fd, b, 255); close(fd); cmd = n > 8 && (!strcmp(b, "unixtest") || !strcmp(b, "lp64-unixtest")); }
     n = readlink("/proc/self/exe", b, 255);
     b[n > 0 ? n : 0] = 0;
     exe = strstr(b, "unixtest") != 0;

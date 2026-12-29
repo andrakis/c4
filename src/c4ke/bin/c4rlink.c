@@ -112,6 +112,15 @@
 // this repo already skips symbols it has no use for; so a dynamic
 // image keeps its symbol table, and -s is refused for one.
 //
+// The data model (plan-lp64 L3, docs/c4lc-design.md 14.45): an object
+// c4lc -mlp64 wrote at 64 bits is format version 4, LP64 (int 4 bytes,
+// long and pointers a word); any other is ILP64, or ILP32 at 32 bits. One
+// program is one model, so a link of objects, members (--start-lib) or -l
+// libraries of both is refused, naming a file of each (model_check), and
+// the image is the inputs' model: version 4 for LP64. An LP64 program's
+// -l libraries are /lib/lp64/'s at run time (cl_libpath), where C4IX keeps
+// the LP64 copies beside /lib's ILP64 ones (plan-lp64 Q9).
+//
 // Source maps (docs/c4-explorer.md 2.4): an object compiled with -g
 // carries an SMAP chunk after S, which says what file and line each run
 // of its code came from. The linked image gets one map that is the
@@ -175,7 +184,7 @@ enum { C4R_PTYPE_NONE = -9 };
 // -l: per library, its loaded structure, its run-time path, and whether
 // anything was resolved against it. CL_LIBMAX of them, malloc'd: c4cc
 // has no global arrays.
-enum { CL_LIBMAX = 8, CLL_STRUCT = 0, CLL_PATH, CLL_USED, CLL__Sz };
+enum { CL_LIBMAX = 8, CLL_STRUCT = 0, CLL_PATH, CLL_USED, CLL_FILE, CLL__Sz };
 int *cl_libs;
 int  cl_nlibs;
 int  cl_needed_at;    // where add_needed puts the next library's name
@@ -210,6 +219,61 @@ static int ref_at (int *cl, int off) {
 		a = a + 3; ++i;
 	}
 	return data_at(cl, off);
+}
+
+// The model (above): 1 for an LP64 link, once model_check has run
+int cl_lp64;
+static int cl_islp64 (int *hdr) { return hdr[C4R_HDR_VERSION] == 4; }
+static char *cl_model (int *hdr) {
+	if (hdr[C4R_HDR_VERSION] == 4) return "LP64 (-mlp64)";
+	return hdr[C4R_HDR_WORDBITS] == 32 ? "ILP32" : "ILP64";
+}
+
+// 0 when the modules and the -l libraries are all one model (cl_lp64 says
+// which), or 1 having named a file of each
+static int model_check (char *spec, int *c4rs, int count) {
+	int   i, *hdr, *first;
+	char *fname, *name;
+	first = 0; fname = 0;
+	i = 0;
+	while (i < count + cl_nlibs) {
+		if (i < count) {
+			hdr = (int *)c4rs[i * CL__Sz + CL_HEADER];
+			name = (char *)c4rs[i * CL__Sz + CL_FILE];
+		} else {
+			hdr = (int *)((int *)cl_libs[(i - count) * CLL__Sz + CLL_STRUCT])[C4R_HEADER];
+			name = (char *)cl_libs[(i - count) * CLL__Sz + CLL_FILE];
+		}
+		if (!first) { first = hdr; fname = name; }
+		else if (cl_islp64(hdr) != cl_islp64(first)) {
+			printf("%s: %s is %s and %s is %s: a program's objects and libraries are all one model\n",
+				   spec, fname, cl_model(first), name, cl_model(hdr));
+			return 1;
+		}
+		++i;
+	}
+	cl_lp64 = first ? cl_islp64(first) : 0;
+	return 0;
+}
+
+// Each -l library's run-time path: /lib/ and its base name, or /lib/lp64/
+// and it for an LP64 program. 1 if out of memory
+static int cl_libpath () {
+	int   k, i, n;
+	char *dir, *arg, *p;
+	dir = cl_lp64 ? "/lib/lp64/" : "/lib/";
+	n = 0; while (dir[n]) ++n;
+	k = 0;
+	while (k < cl_nlibs) {
+		arg = (char *)cl_libs[k * CLL__Sz + CLL_PATH];
+		i = 0; while (arg[i]) ++i;
+		if (!(p = malloc(n + i + 1))) return 1;
+		memcpy(p, dir, n);
+		memcpy(p + n, arg, i + 1);
+		cl_libs[k * CLL__Sz + CLL_PATH] = (int)p;
+		++k;
+	}
+	return 0;
 }
 
 // Where in the merged image a reference of module CL to its code offset
@@ -2784,14 +2848,14 @@ int main (int argc, char **argv) {
 						printf("%s: failed to load library '%s', aborting\n", spec, *argv);
 						return 2;
 					}
-					// at run time it is /lib/ and its base name
+					// at run time it is /lib/ (/lib/lp64/ for an LP64
+					// program: cl_libpath, once the model is known) and
+					// its base name
 					arg = *argv; while (*arg) ++arg;
 					while (arg > *argv && *(arg - 1) != '/') --arg;
-					i = 0; while (arg[i]) ++i;
 					cl_libs[cl_nlibs * CLL__Sz + CLL_STRUCT] = (int)loaded;
-					cl_libs[cl_nlibs * CLL__Sz + CLL_PATH] = (int)malloc(i + 6);
-					memcpy((char *)cl_libs[cl_nlibs * CLL__Sz + CLL_PATH], "/lib/", 5);
-					memcpy((char *)cl_libs[cl_nlibs * CLL__Sz + CLL_PATH] + 5, arg, i + 1);
+					cl_libs[cl_nlibs * CLL__Sz + CLL_PATH] = (int)arg;
+					cl_libs[cl_nlibs * CLL__Sz + CLL_FILE] = (int)*argv;
 					cl_libs[cl_nlibs * CLL__Sz + CLL_USED] = 0;
 					++cl_nlibs;
 					arg = "";
@@ -2850,6 +2914,13 @@ int main (int argc, char **argv) {
 		show_help(spec);
 		return 1;
 	}
+
+	// One model (plan-lp64 L3), and the libraries' run-time paths by it
+	if (model_check(spec, c4rs, c4r_pos)) {
+		printf("%s: link failure\n", spec);
+		return 1;
+	}
+	if (cl_libpath()) { printf("%s: out of memory\n", spec); return 4; }
 
 	// Library members: only those wanted stay
 	if ((c4r_pos = lib_select(c4rs, c4r_pos, count_sym)) < 0) {
@@ -2918,6 +2989,7 @@ int main (int argc, char **argv) {
 	// count can end up below count_sym after deduplication.
 	if (cl_verbose) printf("%s: allocating master structure...\n", spec);
 	hdr = (int *)master[C4R_HEADER];
+	if (cl_lp64) hdr[C4R_HDR_VERSION] = 4;      // the inputs' model (model_check)
 	if (!(master[C4R_CODE] = (int)malloc((i = sizeof(int) * count_code)))) {
 		printf("%s: failed to allocate %d bytes for master code\n", spec, i);
 		return 4;

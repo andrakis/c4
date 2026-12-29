@@ -106,12 +106,21 @@ enum {
 // a program may include both
 #define O_NOFOLLOW 131072
 
-// varargs, libc4ix's own copy (the kernel's lives in its own image)
+// varargs, libc4ix's own copy (the kernel's lives in its own image). Under
+// -mlp64 (plan-lp64) the list is still words, so a long's
+#ifdef __c4_lp64__
+#define va_list long *
+#define va_arg(AP, TYPE)   (AP = AP + 1, *((TYPE *) (AP - 1)))
+#define va_start(AP, LAST) (AP = *((long **)&LAST - 1), va_arg(AP, long))
+#define va_end(AP)         (AP = AP - 1, __c4ix_uva_adj(1 + va_arg(AP, long)))
+long *__c4cc_make_va(long count);
+#else
 #define va_list int *
 #define va_arg(AP, TYPE)   (AP = AP + 1, *((TYPE *) (AP - 1)))
 #define va_start(AP, LAST) (AP = *(&LAST - 1), va_arg(AP, int))
 #define va_end(AP)         (AP = AP - 1, __c4ix_uva_adj(1 + va_arg(AP, int)))
 int *__c4cc_make_va(int count);
+#endif
 void __c4ix_uva_adj(int n);
 
 // NOTE the u-prefixes. A prototype cannot shadow a c4lc builtin:
@@ -132,13 +141,13 @@ int  spawn(char *path, int argc, char **argv);
 // why: not a .c4r, a library it needs missing, ...), or it is there and
 // the caller may not run it (plan-users.md U2). The same in c4ix.h.
 enum { SPAWN_NOENT = -1, SPAWN_NOMEM = -2, SPAWN_BAD = -3, SPAWN_ACCES = -4 };
-int  uwait(int id);
+long uwait(int id);
 int  udup(int fd);
 int  udup2(int oldfd, int newfd);
-int  upipe(int *fds);            // fds[0] read end, fds[1] write end
+int  upipe(long *fds);            // fds[0] read end, fds[1] write end
 int  ucycles();                  // VM cycles executed since boot
-int  utaskinfo(int index, int *out);   // 1 if that task slot exists
-int  ucpustat(int *hdr, int *recs, int max);  // cpustat.h: one snapshot of every task
+int  utaskinfo(int index, long *out);   // 1 if that task slot exists
+int  ucpustat(long *hdr, long *recs, int max);  // cpustat.h: one snapshot of every task
 // the CPUs task ID (0: this one) may run on, bit k for CPU k, 0 for any;
 // MASK < 0 only asks. The mask it had, or -1 for no such task, -2 for one
 // not the caller's to pin (another user's: U3).
@@ -166,7 +175,7 @@ int  udropto(char *name);
 // is its own, and the desktop draws a window's framebuffer from the
 // program's (umapfrom, docs/c4ix-mmu.md 9). 0, or -1 if it is not one's.
 // Without the MMU there is nothing to do, and it says 0.
-int  umapfrom(int addr, int n);
+int  umapfrom(long addr, int n);
 // Give task pid -- one this task started, or one they started -- this
 // task's descriptor fd as its descriptor to, as udup2 would there: what to
 // was is closed. The desktop gives a program run in the background from a
@@ -175,7 +184,7 @@ int  ufdgive(int pid, int fd, int to);
 // Sleep ms milliseconds, or less: until an event lands in the GUI ring at
 // ring (0: none), or, with pipes set, data or end of file on a pipe this
 // task reads. 1 if one already had.
-int  uevwait(int ms, int *ring, int pipes);
+int  uevwait(int ms, long *ring, int pipes);
 int  uchdir(char *path);
 int  umkdir(char *path);
 int  ugetcwd(char *buf, int len);
@@ -191,7 +200,7 @@ int  ugetrandom(char *buf, int len);
 // (1), into OUT[0] seconds and OUT[1] nanoseconds: 0, or -1 with no date
 // on this machine (c4ix.h SYS_CLOCK). WHICH 3 sets the image's date from
 // OUT[0] instead (vfsload): once, by root
-int  uclock(int which, int *out);
+int  uclock(int which, long *out);
 // A terminal's size (c4ix.h SYS_WINSZ): on fd FD, rows << 16 | columns, or
 // -1 where FD is no terminal of the desktop's (a program takes its own
 // default then); set on FD's pipe; SIGWINCH to PID and the job it runs
@@ -205,7 +214,7 @@ int  uptykind(int fd);
 // UTW_WORDS words at W, libc's struct termios a word each (UTW_*, Linux's
 // bits): 0, or -1 where FD is no pty
 enum { UTW_IFLAG = 0, UTW_OFLAG = 1, UTW_CFLAG = 2, UTW_LFLAG = 3, UTW_CC = 6, UTW_WORDS = 38 };
-int  uptyattr(int fd, int set, int *w);
+int  uptyattr(int fd, int set, long *w);
 // a pty's size (TTY_GETWINSZ): rows << 16 | columns, 0 if never set; -1 no pty
 int  uptysize(int fd);
 // the console's keys (TTY_CONRAW), FD on it: 1 raw at the host (ESC _ T r,
@@ -238,7 +247,7 @@ int  uavail(int fd);             // bytes waiting; 0 empty (never blocks), -1 en
 int  uintr(int pid);             // Ctrl-C for the job running under task pid
 int  udiscard(int fd);           // drop what a pipe holds unread, as a tty's input on Ctrl-C
 int  ucloexec(int fd, int on);   // 1: spawned children do not inherit fd
-int  ustat(char *path, int *out); // out[0] 1 dir, 2 file, 3 other; out[1] bytes; out[2] 1 program;
+int  ustat(char *path, long *out); // out[0] 1 dir, 2 file, 3 other; out[1] bytes; out[2] 1 program;
                                   // out[3] mtime, an order of changes (0 = still on the host); -1 none
 int  uunlink(char *path);         // remove a file, or an empty directory
 // PATH moved to NEWPATH, rename(2)'s way: on its own filesystem, what
@@ -265,13 +274,13 @@ int  vfork();
 int  ufork();
 int  usigign(int sig, int how);   // SYS_SIGIGN: 1 ignore, 0 not, -1 ask; the old state, or -errno
 int  uexecve(char *path, char **argv, char **envp);   // -1 if it would not load
-int  uwaitpid(int pid, int *st, int opts);  // st[0] exit code, st[1] signal; 0 none yet with UWNOHANG
-int  ulseek(int fd, int off, int whence);  // RAM files only; the new position
+int  uwaitpid(int pid, long *st, int opts);  // st[0] exit code, st[1] signal; 0 none yet with UWNOHANG
+long ulseek(int fd, long off, int whence); // RAM files only; the new position
 // a position past 2 GB: POS the offset's two words, low then high (32 bits
 // each), the new position written back there; 0, or -1 (docs/c4ix-lfs.md)
-int  ulseek64(int fd, int *pos, int whence);
-int  ustat2(char *path, int *out, int n);  // the first n words of ST_*
-int  ufstat(int fd, int *out, int n);
+int  ulseek64(int fd, long *pos, int whence);
+int  ustat2(char *path, long *out, int n);  // the first n words of ST_*
+int  ufstat(int fd, long *out, int n);
 int  ulink(char *path, char *newpath);     // a second name for a file
 // symbolic links (docs/c4ix-files.md): PATH made a link to TARGET (0, or
 // -errno); the ST_* words of PATH itself, a link not followed; a link's
@@ -280,13 +289,13 @@ int  ulink(char *path, char *newpath);     // a second name for a file
 int  usymlink(char *target, char *path);
 // ureaddir's INDEX with this set: a symbolic link is a 2, not a 0
 enum { UREADDIR_KINDS = 0x40000000 };
-int  ulstat2(char *path, int *out, int n);
+int  ulstat2(char *path, long *out, int n);
 int  ureadlink(char *path, char *buf, int len);
 int  urealpath(char *path, char *buf, int len);
 // a file's times: TV {atime, how, mtime, how} (UT_*); 0, or -errno
-int  uutime(char *path, int *tv, int flags);
+int  uutime(char *path, long *tv, int flags);
 // the date set: TS {seconds since 1970, nanoseconds}; 0, or -1
-int  uclockset(int *ts);
+int  uclockset(long *ts);
 // modes and owners (F3): open, a file O_CREAT makes having MODE (with
 // UMODE_GIVEN); mkdir so; the task's umask (-1 asks it alone), the old one;
 // a file's mode by fd; its owner and group (-1 leaves one), by path or fd
@@ -353,18 +362,18 @@ int  ufprintf(int fd, char *fmt, ...);
 // ends when FN returns or it calls uthread_exit; uthread_join waits for
 // it and gives its value. The first thread's uthread_exit, an exit from
 // any, and a fault in any end them all.
-int  uthread_create(int fn, int arg, int stack);   // its id, or -1
-void uthread_exit(int v);
-int  uthread_join(int id, int *ret);
+int  uthread_create(long fn, long arg, int stack);   // its id, or -1
+void uthread_exit(long v);
+int  uthread_join(int id, long *ret);
 int  uthread_self();
-// a mutex, a condition and a once are each an int, 0 to begin with
-void umutex_lock(int *m);
-int  umutex_trylock(int *m);                    // 0 taken, -1 held
-void umutex_unlock(int *m);
-void ucond_wait(int *c, int *m);
-int  ucond_timedwait(int *c, int *m, int ms);    // at most MS milliseconds: 0 signalled, -1
-void ucond_signal(int *c);
-void ucond_broadcast(int *c);
-void uonce(int *once, int fn);
+// a mutex, a condition and a once are each a word, 0 to begin with
+void umutex_lock(long *m);
+int  umutex_trylock(long *m);                   // 0 taken, -1 held
+void umutex_unlock(long *m);
+void ucond_wait(long *c, long *m);
+int  ucond_timedwait(long *c, long *m, int ms);   // at most MS milliseconds: 0 signalled, -1
+void ucond_signal(long *c);
+void ucond_broadcast(long *c);
+void uonce(long *once, long fn);
 
 #endif // __C4IX_USER_H

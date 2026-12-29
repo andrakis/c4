@@ -214,3 +214,4 @@ libjs/or1k/sysroot
 /.curl/
 /.netsurf/
 /.pdpmake/
+/.sqlite/

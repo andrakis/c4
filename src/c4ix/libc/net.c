@@ -28,6 +28,7 @@
 #include <sys/select.h>
 #include <sys/time.h>
 #include <sys/ioctl.h>
+#include <signal.h>
 
 // the kernel's (c4ix.h): its syscalls, socket kinds and answers
 enum { KS_SOCKET = 258, KS_BIND = 259, KS_SENDTO = 260, KS_RECVFROM = 261, KS_NETCTL = 262,
@@ -108,9 +109,9 @@ static int wrong_way(int fd, int wr) {
     f = __c4ix_sys(KS_FCNTL, fd, 3, 0);
     return f >= 0 && (f & O_ACCMODE) == (wr ? O_RDONLY : O_WRONLY);
 }
-// FD a pipe or FIFO that nobody reads any more: its write is EPIPE, as
-// Linux's (which sends SIGPIPE too; C4IX does not). The kernel says -1 at
-// once, and poll says POLLERR (vfs.c, vfs_pollev)
+// FD a pipe or FIFO that nobody reads any more: its write is EPIPE, and
+// SIGPIPE too, as Linux's (__libc_wr_errno). The kernel says -1 at once,
+// and poll says POLLERR (vfs.c, vfs_pollev)
 static int broken(int fd) {
     struct stat a;
     struct pollfd p;
@@ -184,7 +185,18 @@ static int peer_of(int fd, int *ip, int *port) {
 // send no more is not "not yet". Dropbear writes to one that does not wait,
 // and tries again for ever at EAGAIN: a client gone before its key exchange
 // kept a session running flat out until the login time limit
-int __libc_wr_errno(int fd) {
+// A write's EPIPE (a pipe, FIFO or socketpair with no reader, a connection
+// over) is SIGPIPE too, as POSIX has it (c4pc-sigdfl): its handler runs, or
+// its default ends the task; ignored, the write says EPIPE alone. Sent by
+// the task to itself, as raise does. send and sendmsg with MSG_NOSIGNAL
+// set this for the write they make
+int __c4ix_nosigpipe;
+static int wr_epipe() {
+    int e;
+    if (!__c4ix_nosigpipe) { e = errno; kill(getpid(), SIGPIPE); errno = e; }
+    return EPIPE;
+}
+static int wr_errno(int fd) {
     int e, st, ip, port;
     e = io_errno(fd, 1);
     if ((e != EAGAIN && e != EBADF) || __c4ix_sys(KS_SOCKINFO, fd, 2, 0) != KK_TCP) return e;
@@ -195,6 +207,11 @@ int __libc_wr_errno(int fd) {
     // over both ways, never made, or our side shut
     if ((fd < NFD && (o_bits[fd] & OB_SHUTWR)) || peer_of(fd, &ip, &port) < 0) return EPIPE;
     return e;
+}
+int __libc_wr_errno(int fd) {
+    int e;
+    e = wr_errno(fd);
+    return e == EPIPE ? wr_epipe() : e;
 }
 
 // ---- addresses ----
@@ -363,7 +380,10 @@ static int pair_io(int fd, char *buf, int n, int flags, int wr) {
     ms = wr ? o_sndto[fd] : o_rcvto[fd];
     if (!nb && ms && !wait_fd(fd, wr ? POLLOUT : POLLIN, ms)) return fail(EAGAIN);
     if (nb && !was) set_nonblocking(fd, 1);
+    // MSG_NOSIGNAL: a write with no reader is EPIPE alone (wr_epipe)
+    if (wr) __c4ix_nosigpipe = (flags & MSG_NOSIGNAL) != 0;
     r = wr ? write(fd, buf, n) : read(fd, buf, n);
+    __c4ix_nosigpipe = 0;
     if (nb && !was) set_nonblocking(fd, 0);
     return r;
 }
@@ -417,9 +437,17 @@ static int tcp_err(int fd, int nb) {
     return fail(EPIPE);
 }
 
+static int tcp_send2(int fd, char *buf, int n, int flags);
 static int tcp_send(int fd, char *buf, int n, int flags) {
     int nb, r;
     if (n <= 0) return 0;
+    __c4ix_nosigpipe = (flags & MSG_NOSIGNAL) != 0;
+    r = tcp_send2(fd, buf, n, flags);
+    __c4ix_nosigpipe = 0;
+    return r;
+}
+static int tcp_send2(int fd, char *buf, int n, int flags) {
+    int nb, r;
     nb = nonblocking(fd);
     if ((flags & MSG_DONTWAIT) && !nb) {
         set_nonblocking(fd, 1);
@@ -430,7 +458,9 @@ static int tcp_send(int fd, char *buf, int n, int flags) {
         if (!nb && o_sndto[fd] && !(wait_fd(fd, POLLOUT, o_sndto[fd]) & (POLLOUT | POLLERR | POLLHUP))) return fail(EAGAIN);
         r = write(fd, buf, n);
     }
-    if (r <= 0) return tcp_err(fd, nb);
+    // nothing written and no error (the connection over): EPIPE, and SIGPIPE
+    if (r == 0) { r = tcp_err(fd, nb); if (r < 0 && errno == EPIPE) wr_epipe(); return r; }
+    if (r < 0) return tcp_err(fd, nb);
     return r;
 }
 

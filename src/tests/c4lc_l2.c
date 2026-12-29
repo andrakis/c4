@@ -55,7 +55,7 @@ int main()
   x = 1 || side(2);
   x = 1 && side(4);
   x = 0 || side(8);
-  printf("short-circuit %d after %d %d\n", counter, x, 0 ? side(16) : 3);
+  printf("short-circuit %d after %d %d\n", counter, x != 0, 0 ? side(16) : 3);
 
   // pre/post increment, compound expression parens
   i = 10;

@@ -433,7 +433,7 @@ static int run_events(machine *m) {
  * (text_hook, above) */
 
 static void usage(void) {
-  fprintf(stderr, "usage: c4pc-host --version\n       c4pc-host [-m MB] [-c cycles] [-s] [-d dir] [-w dir] [-i] [-hz MHz] [--no-fpu] [--mmu [--swap MB]] [--cpus N [-q N] [--parallel]] [--cdrom FILE.iso] [--disk FILE.img] [--tar FILE.tar] [--no-accel] [--no-osaccel] [--debug PORT [--debug-wait]] [--wav FILE] [--gui WxH [--events FILE] [--shot FILE.png] [--texts FILE] [--fonts DIR|FILE.tar|none]] [--c4m] [--as-libjs] [--net udp:LPORT:[HOST:]PPORT [--net-id N]] [--net lan:IFACE[=A.B.C.D/N[,GW[,DNS]]] [--net-id N] [--net-name NAME]] [--vt FILE | --vt-live FILE] program.c4r [args...]\n");
+  fprintf(stderr, "usage: c4pc-host --version\n       c4pc-host [-m MB] [-c cycles] [-s] [-d dir] [-w dir] [-i] [-hz MHz] [--no-fpu] [--mmu [--swap MB] [--all-memory]] [--cpus N [-q N] [--parallel]] [--cdrom FILE.iso] [--disk FILE.img] [--tar FILE.tar] [--no-accel] [--no-osaccel] [--debug PORT [--debug-wait]] [--wav FILE] [--gui WxH [--events FILE] [--shot FILE.png] [--texts FILE] [--fonts DIR|FILE.tar|none]] [--c4m] [--as-libjs] [--net udp:LPORT:[HOST:]PPORT [--net-id N]] [--net lan:IFACE[=A.B.C.D/N[,GW[,DNS]]] [--net-id N] [--net-name NAME]] [--vt FILE | --vt-live FILE] program.c4r [args...]\n");
   exit(1);
 }
 
@@ -842,6 +842,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(f, "--no-accel")) noaccel = 1;      /* cli.js's: no accelerators at all */
     else if (!strcmp(f, "--no-osaccel")) noosaccel = 1;  /* ... nor C4IX's own (accel.c) */
     else if (!strcmp(f, "--mmu")) mmu_on = 1;            /* cli.js's: fit an MMU (mmu.c) */
+    else if (!strcmp(f, "--all-memory")) mmu_all_memory = 1;   /* a 64-bit machine past 768 MB keeps it all, with no user window (mmu.c) */
     else if (!strcmp(f, "--debug") && i + 1 < argc) dbg_port = atoi(argv[++i]);   /* cli.js's: the debugger (dbg.c) */
     else if (!strcmp(f, "--debug-wait")) dbg_wait = 1;   /* ... and wait for it to say go */
     else if (!strcmp(f, "--cpus") && i + 1 < argc) cpus = atoi(argv[++i]);   /* cli.js's: N processors (smp.c) */

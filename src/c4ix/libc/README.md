@@ -112,7 +112,7 @@ copy alone.
 | `sys.h` | private: the libc4ix functions the library is built on |
 | `string.c` | string.h and ctype.h |
 | `stdlib.c` | `random`, `srandom`, `initstate`, `setstate`: glibc's generator, its numbers for the same seed (regextest); `malloc` (a size word ahead of each block), `realloc`, `exit` and `atexit`, `strtol`, `qsort`, the environment: `environ` as POSIX has it, a real variable (`extern char **environ;`), libc's copy of the kernel's vector that `execve` set, made before `main`; `getenv`, `setenv`, `unsetenv` and `putenv` (the caller's string, kept) work on whatever `environ` is, a vector of the program's own too, which `setenv` copies before it changes it; `rand` |
-| `stdio.c` | `getw`, `putw`; `FILE`s, `fopen` and the rest, `fseek`/`ftell`/`rewind`, `fread` straight into the caller's memory for large reads, `printf` with flags, widths, precisions and every conversion but `%a`, and `scanf`/`sscanf`/`fscanf`: `d i u o x X p n c s [set] f e g a`, widths, `*`, `h hh l ll`; `setbuf` |
+| `stdio.c` | `getw`, `putw`; `FILE`s, `fopen` and the rest, `fseek`/`ftell`/`rewind`, `fread` straight into the caller's memory for large reads, every FILE written out at exit, by `fflush(0)` and (libc's destructor, which also runs atexit's functions) on return from main, `printf` with flags, widths, precisions and every conversion but `%a`, and `scanf`/`sscanf`/`fscanf`: `d i u o x X p n c s [set] f e g a`, widths, `*`, `h hh l ll`; `setbuf` |
 | `fp.c` | `printf`'s `%f %e %g` digits and `strtod`/`strtof`/`atof`, exact both ways (glibc's answers) |
 | `math.c` | `<math.h>`, after fdlibm: within an ulp or two of glibc, the bit-exact ones exact |
 | `unix.c` | `open` … `rename`, `lseek`, `stat` and `fstat`, `link`, `truncate`, `execve` and `waitpid`, `opendir` (which reads a directory's names at once, so `rm -r` skips none), `dirfd`, `scandir` and `alphasort`, `getopt`, `errno` and `strerror`, `time`, `gmtime_r`, and `timegm` (which `mktime` is: the time zone is UTC). `vfork` is libc4ix's, since it must execute the syscall itself (`src/c4ix/sched.c`) |
@@ -175,8 +175,9 @@ for `ftell`).
   file) fails and keeps what it had read ahead.
 - One locale, C's: a character is a byte, and `setlocale` refuses any other
   (UTF-8 comes later).
-  Signal handlers run (posix.c); SIGALRM without one is ignored, and
-  SIGPIPE is never sent.
+  Signal handlers run (posix.c); SIGALRM and SIGPIPE without one end the
+  task, as POSIX has them, and libc sends SIGPIPE for a write with no
+  reader (net.c, `__libc_wr_errno`; not for `send`'s `MSG_NOSIGNAL`).
 - `setjmp` and `longjmp` work (2026-12-20, for the MMU Busybox's ash),
   but `setjmp` only as a whole condition (`if (setjmp(b))`), not as
   `r = setjmp(b)`: `include/setjmp.h` says why. Locals are as they were

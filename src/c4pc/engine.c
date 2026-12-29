@@ -244,7 +244,7 @@ word m_ldw(machine *m, word x) {
     return (uword)x <= m->size - WB ? m->w[(uword)x >> WSH] : 0;
   }
   if (m->smp && x >= LOCAL_BASE && x < LOCAL_END && (x & (WB - 1)) == 0) return m->local[(x - LOCAL_BASE) >> WSH];
-  if (C4PC_HAS_MMU && m->mmu && x >= MMU_BASE && x < MMU_END) return mmu_read32(m->mmu, x);
+  if (C4PC_HAS_MMU && m->mmu && ((x >= MMU_BASE && x < MMU_END) || (x >= MMU2_BASE && x < MMU2_END))) return mmu_read32(m->mmu, x);
   return bus_rd32(m, (uword)x);
 }
 void m_stw(machine *m, word x, word v) {
@@ -257,7 +257,7 @@ void m_stw(machine *m, word x, word v) {
     return;
   }
   if (m->smp && x >= LOCAL_BASE && x < LOCAL_END && (x & (WB - 1)) == 0) { m->local[(x - LOCAL_BASE) >> WSH] = v; return; }
-  if (C4PC_HAS_MMU && m->mmu && x >= MMU_BASE && x < MMU_END) { mmu_write32(m->mmu, x, v); return; }
+  if (C4PC_HAS_MMU && m->mmu && ((x >= MMU_BASE && x < MMU_END) || (x >= MMU2_BASE && x < MMU2_END))) { mmu_write32(m->mmu, x, v); return; }
   if (is_rom(x, WB)) { rom_store(m, x, v); return; }
   arena_wr32(m, (uword)x, v);
 }

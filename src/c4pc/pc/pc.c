@@ -1315,6 +1315,7 @@ void pc_main(u32 magic, struct mb_info *mb) {
     else if (!strcmp(args[a], "--no-pit")) no_pit = 1;     /* as a machine with none: the local APIC's timer (W10.3) */
     else if (!strcmp(args[a], "--clock") && a + 1 < nargs) { a++; clock_want = !strcmp(args[a], "tsc") ? 1 : !strcmp(args[a], "pit") ? 0 : !strcmp(args[a], "vmware") ? 2 : -1; }
     else if (!strcmp(args[a], "--mmu")) mmu_on = 1;
+    else if (!strcmp(args[a], "--all-memory")) mmu_all_memory = 1;   /* memory past 768 MB kept, with no user window (mmu.c fit_window) */
     /* several processors (smp.c, par.c): the PC's own, one each, or taking
      * turns on this one where it has no more; all, as many as it has */
     else if (!strcmp(args[a], "--cpus") && a + 1 < nargs) {

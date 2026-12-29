@@ -2088,6 +2088,10 @@ int main(int argc, char **argv) {
     char pw[80], line[64], b[200];
     int pid, k;
     unsigned ip, mask;
+    // a browser that goes before its answer is written is an EPIPE to
+    // drop, never the end of the server (SIGPIPE's default since
+    // c4pc-sigdfl)
+    signal(SIGPIPE, SIG_IGN);
 #ifdef HVWEB_HOST
     host_paths();
 #endif

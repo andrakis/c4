@@ -234,7 +234,8 @@ package's paths.
   and only what may never be packaged;
 - the packages' `/usr/games/bin` names and menu lines are the disk's own
   (`c4ix.vfs.txt`, `c4ix-desktop.apps`);
-- a private file, planted by name and then by SHA-256, stops the build.
+- a private file, planted by name and then by SHA-256, stops the build;
+- so does a name too long for an old C4IX, planted by a lower bound.
 
 ## What may be in a package
 
@@ -250,6 +251,12 @@ Only what the tree builds, and only what may be passed on.
 - `pkgs/tyrian.txt` skips Tyrian's `data/`, so the `tyrian` package is the
   program alone.
 - `pkgs/deny-names.txt` lists names no package may hold.
+- **Names an old C4IX can take.** A pkg from before 2026-12-26 installs any
+  package, on a kernel from before the long names (names of 63 bytes,
+  paths of 255), putting each file in place as `PATH.pkgnew` first. So
+  mkpkg refuses a package with a file or link name over 56 bytes, a
+  directory name over 63 or a path over 248: that pkg would stop half way
+  through it (the Pi's upgrade from base 1674, 2026-12-28).
 - `PKG_DENY` names files of SHA-256s no package may hold. On the build host,
   `~/.config/c4pkg/private.sha256` (mode 600) holds the hashes of the
   private copies there, less those the shareware packages also have. It

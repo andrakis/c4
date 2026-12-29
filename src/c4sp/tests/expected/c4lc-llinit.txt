@@ -1,0 +1,18 @@
+usage hi 0 lo 256
+member hi 0 lo 512
+admin hi 512 lo 0
+both hi 512 lo 512
+top hi 2147483648 lo 0
+lmask hi 512 lo 0
+mix 0: a 1 c 4464 d 44
+  b hi 4294967040 lo 0
+  e hi 4294967291 lo 1474836480
+mix 1: a 1 c -1 d 255
+  b hi 1193046 lo 2013265927
+  e hi 0 lo 4294967295
+arr hi 1 lo 0
+arr hi 1 lo 0
+arr hi 4294967295 lo 4294967295
+arr hi 268435455 lo 4294967295
+shiftsum hi 6 lo 2147483648
+small 4464 4294967294 1

@@ -7,13 +7,14 @@
 // (study-mariadb.md, gap F9). c4fc has no _Bool (it does not predefine
 // __c4_int32__, as stdint.h knows): for it bool stays an int. gcc's _Bool
 // is a byte too, as every ABI has it (plan-gccpkg G3: PostgreSQL by gcc
-// asserts sizeof (bool) == 1). C++ has bool, true and false of its own,
-// which C++11 says this header leaves alone.
+// asserts sizeof (bool) == 1). g++ has bool, true and false of its own,
+// which C++11 says this header leaves alone; c4cxx's C++ gets the macros
+// as before.
 
 #ifndef __C4IX_STDBOOL_H
 #define __C4IX_STDBOOL_H 1
 
-#ifndef __cplusplus
+#if !(defined(__cplusplus) && defined(__c4_gcc__))
 #if defined(__c4_int32__) || defined(__c4_gcc__)
 #define bool _Bool
 #else

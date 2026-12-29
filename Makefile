@@ -6085,6 +6085,12 @@ test-c4lc-vla: c4sp $(LC32_BIN) $(LC64_BIN) c4m c4m32 c4th
 	  || { echo "test-c4lc-vla: c4lc refused a K&R list of names"; exit 1; }
 	@rm -f .noty.c .noty.c4o .noty.c4r
 	@echo "  a parameter with no type beside a typed one refused, by name; K&R's names as before"
+	@for c in "$(call lc32,)" "$(call lc64,)"; do \
+	  $$c -P -D SZ_PAREN=1 -c $(TESTS)/c4lc_szbare.c .szb_p.c4o > /dev/null && \
+	  $$c -P -c $(TESTS)/c4lc_szbare.c .szb_n.c4o > /dev/null && cmp -s .szb_p.c4o .szb_n.c4o || \
+	  { echo "test-c4lc-vla: sizeof f (x) did not compile as sizeof (f (x)) ($$c)"; exit 1; }; done
+	@rm -f .szb_p.c4o .szb_n.c4o
+	@echo "  sizeof f (x) as sizeof (f (x)): the same objects, at 32 and 64 bits"
 	@rm -f .vla_i.c4r .vla64.c4r .vla32.c4r .vla_fc.c4r .vla_fc.c
 	@echo "test-c4lc-vla: OK"
 PHONY += test-c4lc-vla
@@ -6142,7 +6148,7 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	for f in src/tests/*.c; do \
 		case $$f in \
 		*/genfloat.c|*/test_illins.c) continue;; \
-		*/c4lc_pp.c|*/srcmap_probe.c|*/srcmap_link.c|*/c4lc_bfl.c|*/c4lc_typedef_paren.c|*/c4lc_edgaps.c|*/c4lc_where.c|*/c4lc_i32.c|*/c4lc_cnum.c|*/c4lc_vwide_?.c|*/c4lc_vaptr.c|*/c4lc_ppnum.c|*/c4lc_inclnext*.c|*/c4lc_w32op.c|*/c4lc_lp64.c|*/c4lc_lp64b.c|*/c4lc_lp64c.c|*/c4lc_lp64d.c|*/lp64_hello.c|*/lp64_stub.c) continue;; \
+		*/c4lc_pp.c|*/srcmap_probe.c|*/srcmap_link.c|*/c4lc_bfl.c|*/c4lc_typedef_paren.c|*/c4lc_edgaps.c|*/c4lc_where.c|*/c4lc_i32.c|*/c4lc_cnum.c|*/c4lc_vwide_?.c|*/c4lc_vaptr.c|*/c4lc_ppnum.c|*/c4lc_inclnext*.c|*/c4lc_w32op.c|*/c4lc_lp64.c|*/c4lc_lp64b.c|*/c4lc_lp64c.c|*/c4lc_lp64d.c|*/lp64_hello.c|*/lp64_stub.c|*/c4lc_szbare.c) continue;; \
 		*/oldtest_vararg*.c|*/oldvararg3.c|*/test_vprintf.c|*/vararg*.c) \
 			$(PREPROC) $$f > .c4lc_pp.c 2>/dev/null; \
 			./c4sp src/c4sp/lisp/c4lc-ast.lisp -check .c4lc_pp.c | grep -q "^parse ok" || exit 1;; \

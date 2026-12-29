@@ -2959,3 +2959,67 @@ at each remainder, labels in an `if`'s block, a nested block, a `while`'s
 body and just before a `}`, two in a row, a nested default, and a switch
 in a nested block with nested labels of its own.
 
+### 14.40 Calls through pointers to variadic functions (2026-12-28)
+
+A direct call to a variadic function passes the arguments past the named
+ones as c4cc did: `__c4cc_make_va` bundles them, and the va pointer it
+gives fills the one slot after the named parameters, where the callee's
+`va_start` looks. A call through a pointer passed every argument as
+written, and a pointer's type did not say whether the function was
+variadic, so a variadic function called that way took its first extra
+argument for its va pointer. SQLite calls libc's `fcntl` through
+`osFcntl`, a pointer from its syscall table cast to `int (*)(int, int,
+...)`, and a file lock's `struct flock *` was read as a va pointer: a
+page fault at the first file database (study-mariadb.md, gap F12).
+
+**c4lc**: a parameter list with `...` is always parsed (`p:vaparams?`) and
+gives a function pointer type of its own, whose `p:fnsigs` entry carries
+ARGC, its named parameters and the va slot (`p:newfnty/va`; `p:fnfind`
+keeps variadic and plain signatures apart). A call through a pointer of
+that type, a variable's (`g:call/n`) or any other expression's
+(`g:callexpr/2`, casts included), pushes the named arguments converted to
+their types and the rest with C's default promotions, then bundles the
+rest as a direct call does (`g:vabundle`). Only units that call through
+such a pointer compile differently.
+
+**c4fc** still passes them as written.
+
+`src/tests/c4lc_vaptr.c` (test-c4lc, through the preprocessor beside
+c4lc_vwide's, plain, -O and -minline at 32 and 64 bits; gcc's golden): local, global,
+typedef, array and struct-member pointers, SQLite's generic table cast
+back at the call, fcntl's shape (two named, a pointer written through),
+a string, no extra argument at all, and direct calls as before.
+
+### 14.42 && and || are 1 or 0 (2026-12-29)
+
+c4's `a && b` is `a; BZ L; b; L:` and its `a || b` `a; BNZ L; b; L:`,
+which leave in A the operand that decided: `s && 5` was 5, `!s || 7` 7,
+and `p || n > 0`, with p a pointer, p. C has 1 or 0 (6.5.13, 6.5.14). A
+test needs no more than c4's, and most of these are tests; a value is
+another thing. SQLite's index range scan (where.c) looks its seek opcode
+up as `aStartOp[(start_constraints<<2) + (startEq<<1) + bRev]`, with
+`start_constraints = pRangeStart || nEq>0` and `startEq = !pRangeStart
+|| pRangeStart->eOperator & (WO_LE|WO_GE)`: the pointer, shifted, read
+far past the table, and a `select ... where y > 1` on an index killed
+sqlite3 at both word sizes (study-mariadb.md, F16).
+
+**c4lc** (`c4lc-gen.lisp`): where an && or || has its value used, an
+operand that may be other than 1 or 0 (anything but a comparison, a `!`,
+or a float, whose truth is a comparison) is made 1 or 0 (`g:normbool!`:
+PSH, IMM 0, NE): for &&, the right one (a left one that decides is 0
+already); for ||, both, the left before its BNZ. A test's expression
+(`g:texpr`: an if's, a loop's, ?:'s and !'s, `g:truthof`) and a
+statement's whose value goes nowhere (`g:effect/0`) have c4's code
+still. `c4lc-tree.lisp`: `1 && b` and `0 || b` fold to b only when b is
+1 or 0 itself, and to 1 or 0 when b is a constant (so an `if` on `1 &&
+0` is folded away, as before), else stay for the generator, which makes
+them b alone in a test, as before, and b's 1 or 0 elsewhere; `5 || b` is
+1, `0 && b` 0.
+
+c4fc is not changed here. test-c4lc's `c4lc_l2.c`, whose output must be
+c4cc's (c4's own compiler, c4's values), prints `x != 0` for its
+`x = 0 || side(8)`. test-c4lc-vla: `c4lc_logval.c` (gcc's golden,
+at 32 and 64 bits, plain, -O and -minline): values assigned, returned,
+passed, indexed, shifted, summed, from pointers, ints, chars, long longs
+and floats, nested, with constants, short-circuiting counted; the same in
+tests; SQLite's lookup.

@@ -346,3 +346,4 @@ test-vim             full   needs=games,here
 test-glib            full   needs=games
 test-mc              full   needs=games,here
 test-pdpmake         full   needs=games,e2fsprogs,m32
+test-sqlite          full   needs=games,e2fsprogs,m32

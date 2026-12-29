@@ -439,8 +439,8 @@ void sched_pipewake(struct vnode *vn) {
 // the soonest only; when it is due, a walk of the table sends each that
 // is due and finds the next. A task blocked or asleep is woken for its
 // handler (ck_kill), and the call it was in runs again after. With no
-// handler, SIGALRM does nothing (ck_default_kills), where POSIX would end
-// the task.
+// handler, SIGALRM ends the task, as POSIX has it (ck_default_kills,
+// c4pc-sigdfl).
 static int sched_alarm_at;     // the soonest armed alarm's time, 0 none
 
 static void sched_alarms(int now) {

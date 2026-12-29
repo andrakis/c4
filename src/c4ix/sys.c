@@ -1125,10 +1125,14 @@ static int sys_execimg(struct task *t, struct task *l, char *path, char *named, 
     }
     // a thread's: the image loads, so the program is its now
     if (t != l) sys_exec_takeover(t, l);
-    // A vfork child's stack is its parent's choice for its children; any
-    // other task keeps the size it has
+    // The stack the task asked for its spawns, when it asked (setrlimit's
+    // RLIMIT_STACK, which a fork's child has of its parent: a shell's
+    // `ulimit -s` before a program it forks and execs, K9), as Linux's exec
+    // takes RLIMIT_STACK; else a vfork child's is the default, and any other
+    // task keeps the size it has
     ostack = t->stack;
-    if (t->vfparent) sched_next_stack_words = t->spawn_stack ? t->spawn_stack / sizeof(int) : 0;
+    if (t->spawn_stack) sched_next_stack_words = t->spawn_stack / sizeof(int);
+    else if (t->vfparent) sched_next_stack_words = 0;
     else sched_next_stack_words = t->stack_words;
     ok = sched_forge(t, img.entry, argc, av);
     sched_next_stack_words = 0;
@@ -2729,8 +2733,12 @@ static int sys_call(int num, int *u, int *pre) {
     case SYS_RELAZY:   return vfs_relazy((char *)args[0], (char *)args[1], args[2]);
     // The stack the caller's later spawns get, in bytes; 0 for the
     // default. A compiler on a big source wants more than the default
-    // and every task paying for that would be most of the memory.
+    // and every task paying for that would be most of the memory. Asked
+    // with -1, the caller's own stack's size; with -2, what its spawns
+    // get (0: the default): getrlimit's RLIMIT_STACK (K9)
     case SYS_STACK:
+        if (t && args[0] == 0 - 1) return t->stack_words * sizeof(int);
+        if (t && args[0] == 0 - 2) return t->spawn_stack;
         if (!t || args[0] < 0 || args[0] > C4IX_STACK_MAX) return -1;
         t->spawn_stack = args[0];
         return 0;

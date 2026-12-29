@@ -11,10 +11,11 @@
 \   T2 DEAD FUNCTION ELIMINATION, in parse.f, where the two passes over
 \      the token stream live.
 \
-\ && and || use c4's EXACT result semantics, which are not the
-\ normalising ones: `a && b` yields b's VALUE when a is truthy, and
-\ `a || b` yields a's VALUE when a is truthy. Neither reduces to 1, so
-\ neither may be folded as though it did.
+\ && and || are C's, 1 or 0 (c4lc-design 14.42): a constant that decides
+\ is that, 0 or 1; else the value is b's truth, which b is itself only
+\ when it is 1 or 0 (a comparison, a !) and a constant b's 1 or 0;
+\ otherwise `1 && b` or `0 || b` stays, for gen.f to make b alone in a
+\ test and b's 1 or 0 where it is used. Keeping it is no fold.
 \
 \ One method per node kind, as every phase here is. A kind that does not
 \ fold says so by returning itself, which is also what a new kind gets
@@ -39,6 +40,11 @@ GENERIC: FOLD ( node -- node' )
 
 VARIABLE NFOLD   0 NFOLD !
 : FOLDED ( -- )  1 NFOLD +! ;
+\ a value that is 1 or 0 already: a comparison, a ! (c4lc's t:boolval?)
+: BOOLV? ( n -- f ) {: n -- f :}
+   n >TAG n_not = IF -1 EXIT THEN
+   n >TAG n_bin = IF n >op @ CMPOP? EXIT THEN
+   0 ;
 
 \ -- the kinds that are already as small as they get ---------------------
 \ &x, ++x and x++ are left alone rather than descended into, which is
@@ -120,18 +126,23 @@ VARIABLE FN-LABELS   0 FN-LABELS !
       c >val @ IF n >body @ FOLD ELSE n >else @ FOLD THEN EXIT THEN
    n >body @ FOLD n >body !  n >else @ FOLD n >else !  n ;M
 
-\ c4's a && b is BZ over b: the value is b's when a is truthy, and a's
-\ (which is zero) when it is not.
-:M FOLD n_land {: n | a -- n :}
+:M FOLD n_land {: n | a b -- n :}
    n >lhs @ FOLD DUP n >lhs ! TO a
    a NUM? IF
-      FOLDED  a >val @ 0= IF a ELSE n >rhs @ FOLD THEN EXIT THEN
+      a >val @ 0= IF FOLDED 0 MKNUM EXIT THEN
+      n >rhs @ FOLD TO b
+      b BOOLV? IF FOLDED b EXIT THEN
+      b NUM? IF FOLDED b >val @ 0<> 1 AND MKNUM EXIT THEN
+      1 MKNUM n >lhs !  b n >rhs !  n EXIT THEN
    n >rhs @ FOLD n >rhs !  n ;M
-\ a || b is BNZ over b: a's value when truthy, b's when not.
-:M FOLD n_lor {: n | a -- n :}
+:M FOLD n_lor {: n | a b -- n :}
    n >lhs @ FOLD DUP n >lhs ! TO a
    a NUM? IF
-      FOLDED  a >val @ 0= IF n >rhs @ FOLD ELSE a THEN EXIT THEN
+      a >val @ IF FOLDED 1 MKNUM EXIT THEN
+      n >rhs @ FOLD TO b
+      b BOOLV? IF FOLDED b EXIT THEN
+      b NUM? IF FOLDED b >val @ 0<> 1 AND MKNUM EXIT THEN
+      0 MKNUM n >lhs !  b n >rhs !  n EXIT THEN
    n >rhs @ FOLD n >rhs !  n ;M
 
 \ -- statements ------------------------------------------------------------

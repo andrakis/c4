@@ -134,10 +134,10 @@ ll=$(part LL-LIST LL-END)
 lld=$(sed -n '\|^D /mnt/a$|,\|^D /tmp/ln$|p' <<< "$ll"); llr=$(sed -n '\|^D /tmp/ln$|,$p' <<< "$ll")
 grep -qx "longls: NAME_MAX 255 PATH_MAX 1024" <<< "$ll" && grep -qx "longls: done" <<< "$ll" && ok "libc: NAME_MAX 255, PATH_MAX 1024, and longls ran with this tree's libc" || bad "libc: longls did not run ($(grep -m1 -i 'longls\|cannot\|symbol' $o))"
 grep -qx "R 8 255 $L255" <<< "$lld" && grep -qx "R 8 210 $LMV" <<< "$lld" && grep -qx "R 8 63 $N63" <<< "$lld" && grep -qx "R 4 4 only" <<< "$lld" && \
-  [ "$(grep -c '^R ' <<< "$lld")" = 7 ] && ok "libc: readdir gives a disk's names whole (255, 210, 63 bytes), with their types" || bad "libc: readdir on the disk: $(grep -c '^R ' <<< "$lld") entries"
+  [ "$(grep -c '^R ' <<< "$lld")" = 9 ] && grep -qx "R 4 1 ." <<< "$lld" && ok "libc: readdir gives a disk's names whole (255, 210, 63 bytes), with their types" || bad "libc: readdir on the disk: $(grep -c '^R ' <<< "$lld") entries"
 grep -qx "R 8 255 $R255" <<< "$llr" && grep -qx "R 8 230 $RL" <<< "$llr" && grep -qx "R 8 64 $R64" <<< "$llr" && grep -qx "R 8 8 back.txt" <<< "$llr" && \
-  [ "$(grep -c '^R ' <<< "$llr")" = 5 ] && ok "libc: readdir gives the RAM's names whole (255, 230, 64 bytes)" || bad "libc: readdir in the RAM: $(grep -c '^R ' <<< "$llr") entries"
-s=$(grep '^S ' <<< "$lld" | cut -d' ' -f3); [ "$s" = "$(LC_ALL=C sort <<< "$s")" ] && [ "$(grep -c . <<< "$s")" = 7 ] && grep -qx "S 255 $L255" <<< "$lld" && \
+  [ "$(grep -c '^R ' <<< "$llr")" = 7 ] && grep -qx "R 4 2 .." <<< "$llr" && ok "libc: readdir gives the RAM's names whole (255, 230, 64 bytes)" || bad "libc: readdir in the RAM: $(grep -c '^R ' <<< "$llr") entries"
+s=$(grep '^S ' <<< "$lld" | cut -d' ' -f3); [ "$s" = "$(LC_ALL=C sort <<< "$s")" ] && [ "$(grep -c . <<< "$s")" = 9 ] && grep -qx "S 255 $L255" <<< "$lld" && \
   ok "libc: scandir and alphasort: all of them, whole, in order" || bad "libc: scandir's list"
 # as programs built before M2 list: the names that fit 64 bytes, none longer or cut
 od=$(part OLD-LIST OLD-END)
@@ -153,7 +153,7 @@ grep -qx deepfile <<< "$dc" && ok "paths: a file read by its whole path, ${#DEEP
 [ "$(grep -cx deep30 $o)" = 1 ] && ! grep -qx deep30 <<< "$dc" && ok "paths: one past 1023 bytes refused; its file read from its directory" || bad "paths: the path past 1023 bytes"
 grep -qx "$DEEP" <<< "$(part PWD PWD-END)" && ok "sh: pwd gives the whole ${#DEEP}-byte path" || bad "sh: pwd"
 ld=$(part LD-LIST LD-END)
-grep -qx "W ${#DEEP} $DEEP" <<< "$ld" && grep -qx "R 8 30 $F30" <<< "$ld" && [ "$(grep -c '^R ' <<< "$ld")" = 3 ] && ok "paths: getcwd gives the whole path, and opendir lists it" || bad "paths: getcwd, or its listing"
+grep -qx "W ${#DEEP} $DEEP" <<< "$ld" && grep -qx "R 8 30 $F30" <<< "$ld" && [ "$(grep -c '^R ' <<< "$ld")" = 5 ] && ok "paths: getcwd gives the whole path, and opendir lists it" || bad "paths: getcwd, or its listing"
 grep -qx "hd1 $DEEP/m ext2 rw\(,nosuid\)\?" <<< "$dm" && grep -q "^hd0 /mnt/a ext2 rw" <<< "$dm" && ok "paths: /proc/mounts gives a disk mounted ${#DEEP} bytes deep by its whole path" || bad "paths: /proc/mounts: $(grep -c '^hd' <<< "$dm") lines"
 dp=$(part DP-LIST DP-END | grep -v '^DP-\|^c4ix@'); [ "$(grep -c . <<< "$dp")" = 1 ] && grep -qx "$D1/" <<< "$dp" && ok "mount: nothing cut short made on the way" || bad "mount: /tmp/dp holds $(grep -c . <<< "$dp") entries"
 ! grep -q "^hd1 " <<< "$(part UM-LIST UM-END)" && ok "umount: the deep disk unmounted by its whole path" || bad "umount: hd1 still mounted"

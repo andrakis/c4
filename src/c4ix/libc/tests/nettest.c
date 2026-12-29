@@ -21,6 +21,7 @@
 // c4lc as C4IX's programs are built compiles '\r' as 10: a CR is written 13.
 
 #include <stdio.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 #include <errno.h>
@@ -672,6 +673,9 @@ static void names() {
 }
 
 int main(int argc, char **argv) {
+    // the EPIPE answers here are a write's with SIGPIPE ignored (since
+    // c4pc-sigdfl its default ends the task, as Linux's; pipetest's sigdfl)
+    signal(SIGPIPE, SIG_IGN);
     if (argc == 3 && !strcmp(argv[1], "serve")) return serve(atoi(argv[2]));
     if (argc == 3 && !strcmp(argv[1], "fd")) return fcntl(atoi(argv[2]), F_GETFD) >= 0;
     if (argc == 5 && !strcmp(argv[1], "get")) return get(argv[2], argv[3], argv[4]);

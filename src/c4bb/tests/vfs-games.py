@@ -79,17 +79,19 @@ apps_file = os.path.join(disk, 'c4ix-desktop.apps')
 # The servers' own users (plan-nonroot.md NR1), each with a group of its own,
 # no shell and no password: www the web server's (httpd, and the code
 # engine's API it runs), cedb the code engine's database server's, ftp the
-# FTP server's anonymous logins'
-open(os.path.join(disk, 'c4ix-shadow'), 'w').write('root:*:::::::\nwww:*:::::::\ncedb:*:::::::\nftp:*:::::::\n')
+# FTP server's anonymous logins'; and greeter the graphical login's box
+# (desktop --greeter, run by session -g: NR4)
+open(os.path.join(disk, 'c4ix-shadow'), 'w').write('root:*:::::::\nwww:*:::::::\ncedb:*:::::::\nftp:*:::::::\ngreeter:*:::::::\n')
 open(os.path.join(disk, 'c4ix-passwd'), 'w').write('root:x:0:0:root:/root:/bin/sh\n'
                                                     'www:x:80:80:the web server:/nonexistent:/bin/false\n'
                                                     'cedb:x:81:81:the code engine database:/nonexistent:/bin/false\n'
                                                     'ftp:x:82:82:anonymous FTP:/nonexistent:/bin/false\n'
+                                                    'greeter:x:83:83:the graphical login:/nonexistent:/bin/false\n'
                                                     'nobody:x:65534:65534:nobody:/nonexistent:/bin/false\n')
 # /etc/group: Linux's numbers (docs/c4ix-users.md, U4); wheel is who doas
 # will let act as root (U5)
 open(os.path.join(disk, 'c4ix-group'), 'w').write(
-    'root:x:0:\nadm:x:4:\ntty:x:5:\nwheel:x:10:root\nwww:x:80:\ncedb:x:81:\nftp:x:82:\nusers:x:100:\nnogroup:x:65534:\n')
+    'root:x:0:\nadm:x:4:\ntty:x:5:\nwheel:x:10:root\nwww:x:80:\ncedb:x:81:\nftp:x:82:\ngreeter:x:83:\nusers:x:100:\nnogroup:x:65534:\n')
 # /etc/doas.conf: doas lets the wheel group act as root after they give
 # their own password (plan-users.md U5, OpenDoas)
 open(os.path.join(disk, 'c4ix-doas.conf'), 'w').write(

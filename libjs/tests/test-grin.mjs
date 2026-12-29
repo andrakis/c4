@@ -53,6 +53,18 @@ import { SoundDevice, EVT } from '../snd-device.js';
 import { fileURLToPath } from 'node:url';
 
 const DISK = fileURLToPath(new URL('../images/dos/', import.meta.url));
+// Time is the machine's, as in test-desktop-appwin: Date (the Clocks'
+// time of day, which the machine reads from the host, and this test's own
+// waits) is BASE plus the running machine's simMs. In the host's time, the
+// waits gave a slow or busy host fewer of the machine's cycles: gate g18b's
+// Close of Doom's window failed on a loaded helios, never on talos
+const RealDate = Date, BASE = Number(process.env.DBASE || 1798700000000);
+let clockVm = null;
+const now = () => BASE + (clockVm ? Math.floor(clockVm.dev.simMs()) : 0);
+globalThis.Date = class extends RealDate {
+  constructor(...a) { if (a.length) super(...a); else super(now()); }
+  static now() { return now(); }
+};
 let fail = 0;
 const check = (cond, what, extra = '') => {
   console.log(`test-grin: ${what} ${cond ? 'OK' : 'FAILED'}${!cond && extra ? '\n  ' + String(extra).slice(-1500) : ''}`);
@@ -83,7 +95,7 @@ const image = new Uint8Array(readFileSync(join(DISK, 'c4dos32.c4r')));
 {
   const out = [];
   const vm = createMachine({ arenaMb: 64, mhz: 400, drives: [{ files: new LazyDisk(index), writable: false, sink: null }], onByte: b => out.push(b) });
-  boot(vm, image, ['c4dos32.c4r']);
+  clockVm = vm; boot(vm, image, ['c4dos32.c4r']);
   const text = () => Buffer.from(out).toString('latin1');
   for (let i = 0; i < 2000 && !/grin: this machine has no display[^]*A:\\>/.test(text()); i++) if (vm.run(4e6) === STOP.HALT) break;
   check(/grin: this machine has no display[^]*A:\\>/.test(text()), 'with no display, grin says so and DOS comes back to A:\\>', text());
@@ -102,7 +114,7 @@ const files = new LazyDisk(index);
 let gui = new GuiDevice({ w: 640, h: 480 });
 let out = [];
 let vm = createMachine({ arenaMb: 64, mhz: 400, gui, drives: [{ files, writable: false, sink: null }, homeDrive()], onByte: b => out.push(b) });
-boot(vm, image, ['c4dos32.c4r']);
+clockVm = vm; boot(vm, image, ['c4dos32.c4r']);
 const text = () => Buffer.from(out).toString('latin1');
 
 // The screen: every string and rectangle of the last frame presented. A
@@ -443,7 +455,7 @@ const tick = n => {
     const b = figures();
     return b.length === n && a.every(o => b.some(t => t.x === o.x && t.y === o.y && t.s !== o.s));
   };
-  // the Clocks read the host's time of day, so this waits in the host's time
+  // the Clocks read the host's time of day, the machine's here (Date, above)
   while (!moved() && !halted && Date.now() - t0 < 5000) run();
   return moved();
 };
@@ -674,7 +686,7 @@ check(/NOTE\.TXT/.test(typed('DIR B:')), 'DIR B: lists it');
 gui = new GuiDevice({ w: 640, h: 480 });
 out = []; frame = []; cur = []; rects = []; curRects = []; partial = false; halted = false;
 vm = createMachine({ arenaMb: 64, mhz: 400, gui, drives: [{ files: new LazyDisk(index), writable: false, sink: null }, homeDrive()], onByte: b => out.push(b) });
-boot(vm, image, ['c4dos32.c4r']);
+clockVm = vm; boot(vm, image, ['c4dos32.c4r']);
 check(until(() => has('Program Manager'), 3000), 'boot again, with the files B: kept');
 check(until(() => gui.w === 800 && gui.h === 600), `grin comes up at 800x600, as Control Panel left it (${gui.w}x${gui.h})`);
 startItem('File Manager');
@@ -941,8 +953,8 @@ if (haveDoom) {
   // frames stop for good -- 400 runs, two seconds of the machine's, as a
   // timedemo pauses for less -- and the Task List has no Doom any more)
   let last = blitCount, still = 0;
-  const tq = Date.now();
-  while (still < 400 && Date.now() - tq < 1800000 && !halted) { run(); if (blitCount === last) ++still; else { still = 0; last = blitCount; } }
+  const tq = RealDate.now();   // a cap in the host's time: a timedemo that never ends
+  while (still < 400 && RealDate.now() - tq < 1800000 && !halted) { run(); if (blitCount === last) ++still; else { still = 0; last = blitCount; } }
   check(still >= 400, `... the timedemo ends by itself (${blitCount - b0} frames in all)`, text().slice(-300));
   settle();
   for (const c of 'CLOCK') key(c.charCodeAt(0), c.charCodeAt(0));
@@ -1030,7 +1042,7 @@ const bootG7 = () => {
   presents = 0; keyOns.length = 0; oplWrites = 0;
   snd = new SoundDevice();
   vm = createMachine({ arenaMb: 64, mhz: 400, gui, snd, drives: [{ files: new LazyDisk(index), writable: false, sink: null }, homeDrive()], onByte: b => out.push(b) });
-  boot(vm, image, ['c4dos32.c4r']);
+  clockVm = vm; boot(vm, image, ['c4dos32.c4r']);
   // until grin has the display, then in steps of a hundred cycles until its
   // first frame: nothing may be written to the OPL before it
   for (let i = 0; i < 20000 && !gui.stats().attached && !halted; i++) { vm.run(2e5); pump(); drainSnd(); }
@@ -1342,7 +1354,7 @@ until(() => !gui.stats().attached, 3000);
   out = []; frame = []; cur = []; rects = []; curRects = []; partial = false; halted = false; presents = 0;
   vm = createMachine({ arenaMb: 64, mhz: 400, gui, drives: [{ files: new LazyDisk(index), writable: false, sink: null },
     { files: over, writable: true, sink: (n, b) => store.set(n, over.kept(n, b).slice()), remove: n => store.delete(n) }], onByte: b => out.push(b) });
-  boot(vm, image, ['c4dos32.c4r']);
+  clockVm = vm; boot(vm, image, ['c4dos32.c4r']);
 }
 check(until(() => has('Program Manager'), 3000), 'a boot with an upload, duke3d/duke3d.grp: grin comes up');
 // (PROGMAN.INI version 3: README.TXT added to the group the person has)

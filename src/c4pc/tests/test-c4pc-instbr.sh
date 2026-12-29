@@ -75,6 +75,12 @@ head -40 $G | grep -m1 -E '^(menuentry|submenu) ' | grep -qF 'menuentry "Start C
 hv=$(sed -n '/^submenu "C4PC hypervisor/,/^}/p' $G | sed -n 's/^ *multiboot \/boot\/\(c4pc[a-z0-9]*\.elf\) .*--hv --mmu\( --control-bridge\)\? --.*/\1\2/p' | tr '\n' '|')
 [ "$hv" = "c4pc.elf|c4pc.elf --control-bridge|c4pc64.elf|c4pc64.elf --control-bridge|c4pcw64.elf|c4pcw64.elf --control-bridge|" ] \
   && ok "0: the hypervisor submenu: each machine NAT and bridged (x86-64 and 64-bit bridged too)" || bad "0: the hypervisor submenu's machines: '$hv'"
+# VM 0's desktop is root's (plan-nonroot NR8): no hypervisor entry passes
+# --live, which the desktop's own entry does (NR7)
+nl=$(sed -n '/^submenu "C4PC hypervisor/,/^}/p' $G | grep -c -- '--live')
+st=$(sed -n '/^menuentry "Start C4IX/,/^}/p' $G | grep -c -- '-- --live ')
+[ "$nl" = 0 ] && [ "$st" = 1 ] && ok "0: the hypervisor's entries are root's (no --live), the desktop's is live's" \
+  || bad "0: --live in the hypervisor submenu: $nl; in Start C4IX's: $st"
 if command -v grub-script-check > /dev/null; then grub-script-check $G 2> $W/gsc && ok "0: GRUB can read it" || bad "0: grub.cfg: $(head -2 $W/gsc)"; fi
 
 # ---- 1: install from the bridged hypervisor ----

@@ -1412,7 +1412,7 @@ static char gl_path[PATHW * 2];
 static void gl_walk(char *w, char *mw, int l, char **argv, int *k, int max, char *word) {
     char comp[PATHW], cm[PATHW], name[NAME_MAX];
     char *t;
-    int n, i, st[4], wild, need, j;
+    int n, i, st[4], wild, need, j, d;
     while (*w == '/') { if (l < PATHW * 2 - 1) { gl_path[l] = '/'; ++l; } ++w; ++mw; }
     if (!*w) {
         // the path whole: it must be there
@@ -1450,6 +1450,19 @@ static void gl_walk(char *w, char *mw, int l, char **argv, int *k, int max, char
         return;
     }
     gl_path[l] = 0;
+    // "." and ".." for a component that starts with '.', as POSIX's
+    // shells match them (K13): the kernel lists neither
+    d = 0;
+    while (comp[0] == '.' && d < 2 && *k < max) {
+        ustrcpy(name, d ? ".." : ".");
+        ++d;
+        if (!sh_match(comp, cm, name)) continue;
+        j = ustrlen(name);
+        if (l + j >= PATHW * 2 - 1) continue;
+        ustrcpy(gl_path + l, name);
+        if (!w[n] || (ustat(gl_path, st) >= 0 && st[0] == 1)) gl_walk(w + n, mw + n, l + j, argv, k, max, word);
+        gl_path[l] = 0;
+    }
     i = 0;
     while (*k < max && udirent(l ? gl_path : ".", i, name) >= 0) {
         ++i;
@@ -1458,8 +1471,9 @@ static void gl_walk(char *w, char *mw, int l, char **argv, int *k, int max, char
         j = ustrlen(name);
         if (l + j >= PATHW * 2 - 1) continue;
         ustrcpy(gl_path + l, name);
-        // more components: only through a directory
-        if (w[n] && (ustat(gl_path, st) < 0 || st[0] != 1)) continue;
+        // more components: only through a directory (gl_path is DIR again
+        // for the next entry's udirent)
+        if (w[n] && (ustat(gl_path, st) < 0 || st[0] != 1)) { gl_path[l] = 0; continue; }
         gl_walk(w + n, mw + n, l + j, argv, k, max, word);
         gl_path[l] = 0;
     }

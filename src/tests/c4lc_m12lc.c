@@ -11,7 +11,8 @@
 //   - compound literals: a struct one returned (OpenTyrian's MemReader), an
 //     array one passed (its demo.c), one in a loop made afresh each time;
 //     one whose members are compound literals or calls (libcrux's slices,
-//     ML-KEM-768 in Dropbear: docs/c4ix-ssh.md)
+//     ML-KEM-768 in Dropbear: docs/c4ix-ssh.md); sizeof one of an array
+//     type, the array's (gnulib's ARRAY_CARDINALITY, in GNU Bison)
 //   - a braced string as a row of a 2-D array of bytes, static and local
 //     (libtomcrypt's hmac_test)
 //   - sizeof of a local array in an array size (its menus.c)
@@ -121,6 +122,10 @@ int main() {
     z = reader(0, 9);
     printf("reader %c %d %d / %d %d\n", m.data[1], m.size, m.err, z.size, z.err);
     printf("arr %d\n", sum((unsigned char[3]) { 1, 2, 3 }, 3));
+    printf("arrsize %d %d %d\n",
+           (int) (sizeof ((char const *[]) { "a", "b", "c" }) / sizeof (char const *)),
+           (int) (sizeof ((int []) { 1, 2, 3, 4, 5 }) / sizeof (int)),
+           (int) (sizeof ((short [4]) { 1 }) / sizeof (short)));
     s = 0;
     for (i = 0; i < 4; i++) {
         P *pp = &(P) { (short) i, (short) (i * i) };

@@ -278,6 +278,106 @@ pkgs = []           # every Pkg, each arch its own
 owner = {}          # (arch, /path) -> package name, across everything
 apps_paths = set()  # disk-relative paths some package holds, for #@app-if
 
+# ---- packages from a staged tree (tree:, plan-buildtools.md B4) ----
+# A port built inside C4IX by its own configure and make, `make install
+# DESTDIR=...` there, and the staged tree brought out to the host as
+# TREE/ARCH (TREE the first stanza's tree:, from the c4 tree's root; ARCH
+# ix32 or ix64). Its paths are C4IX's, from the root: files: patterns name
+# them without the leading / (usr/bin/m4, usr/share/man/*). A symbolic link
+# in the tree, or a second name of a file in it, is a +LINKS line. An arch
+# whose tree isn't there is left out, saying so: the tree is made by hand
+# (make NAME-built), not by c4ix-pkgs. No NAME-source package: the port's
+# fork is its source (the user's choice, plan-buildtools.md question 3)
+def tree_entries(top):
+    """(path in the tree, kind, what): kind 'file' (its file on the host) or
+    'ilink' (the path, in C4IX's tree, it is another name of)"""
+    out, seen = [], {}
+    for d, dirs, fs in os.walk(top):
+        dirs.sort()
+        names = sorted(fs + [x for x in dirs if os.path.islink(os.path.join(d, x))])
+        for f in names:
+            p = os.path.join(d, f)
+            rel = os.path.relpath(p, top).replace(os.sep, '/')
+            if os.path.islink(p):
+                t = os.readlink(p)
+                t = t if t.startswith('/') else os.path.normpath('/' + os.path.dirname(rel) + '/' + t).replace(os.sep, '/')
+                out.append((rel, 'ilink', t))
+                continue
+            st = os.lstat(p)
+            if not os.path.isfile(p):
+                die(f'{p}: neither a file nor a link: a staged tree holds files')
+            k = (st.st_dev, st.st_ino)
+            if k in seen:
+                out.append((rel, 'ilink', '/' + seen[k]))
+            else:
+                seen[k] = rel
+                out.append((rel, 'file', p))
+    return out
+
+def tree_pkgs(desc, sts, frm, tree):
+    repo = os.path.join(args.root, frm)
+    count, mtime = git_count(repo), git_time(repo)
+    for st in sts:
+        if 'package' not in st:
+            die(f'{desc}: a stanza with no package:')
+        if not st.get('files', '').split():
+            die(f'{desc}: {st["package"]} takes no files:')
+    for arch in ('ix32', 'ix64'):
+        mine = [st for st in sts if arch in st.get('arch', 'ix32').split() or
+                (arch == 'ix32' and st.get('arch') == 'all')]
+        if not mine or (arch == 'ix64' and 'ix64' not in DISKS):
+            continue
+        top = os.path.join(args.root, tree, arch)
+        if not os.path.isdir(top):
+            print(f'mkpkg: {desc}: no staged tree {tree}/{arch} (make it by hand, make NAME-built): '
+                  + ' '.join(st['package'] for st in mine) + f' left out at {arch}')
+            continue
+        inner = tree_entries(top)
+        taken = set()
+        for p in sts[0].get('skip', '').split():
+            hits = [e for e in inner if fnmatch.fnmatchcase(e[0], p)]
+            if not hits:
+                die(f'{desc}: skip: {p} names nothing in {tree}/{arch}')
+            taken.update(e[0] for e in hits)
+        for st in sts:
+            hits_st = []
+            for p in st['files'].split():
+                hits = [e for e in inner if e[0] not in taken and (fnmatch.fnmatchcase(e[0], p) or p == '*')]
+                if not hits:
+                    die(f'{desc}: {st["package"]}: files: {p} names nothing in {tree}/{arch} not already taken')
+                taken.update(e[0] for e in hits)
+                hits_st += hits
+            if st not in mine:
+                continue
+            parch = 'all' if st.get('arch') == 'all' else arch
+            up = st.get('version', sts[0].get('version', '0'))
+            pk = Pkg(st, parch, f'{up}-c4.{count}' + (f'.{c4count}' if parch != 'all' else ''), mtime)
+            for rel, kind, what in hits_st:
+                if kind == 'ilink':
+                    pk.links['/' + rel] = what
+                else:
+                    pk.files['/' + rel] = what
+            for ipath in pk.files:
+                if is_never(ipath):
+                    die(f'{desc}: {pk.name}: {ipath} is a path no package may hold')
+            if parch == 'all':
+                # a C4R program or a script (is_program, below, isn't defined yet)
+                bad = [p for p in pk.files if open(pk.files[p], 'rb').read(3)[:3] == b'C4R' or open(pk.files[p], 'rb').read(2) == b'#!']
+                if bad:
+                    die(f'{desc}: {pk.name} is arch all but holds programs {bad}: give it an arch')
+            for ipath, src in pk.files.items():
+                check_private(src, ipath)
+            for ipath in list(pk.files) + list(pk.links):
+                for a in ((parch,) if parch != 'all' else ('ix32', 'ix64')):
+                    k2 = (a, ipath)
+                    if k2 in owner and owner[k2] != pk.name:
+                        die(f'{ipath} is in both {owner[k2]} and {pk.name}')
+                    owner[k2] = pk.name
+            pkgs.append(pk)
+        left = [e[0] for e in inner if e[0] not in taken]
+        if left:
+            die(f'{desc}: no package takes {left[:8]} ({tree}/{arch}): name them in files: or skip:')
+
 for desc in args.descs:
     if os.path.basename(desc) in ('groups.txt',):
         continue
@@ -287,6 +387,9 @@ for desc in args.descs:
     if not sts or 'from' not in sts[0]:
         die(f'{desc}: its first stanza must say from: games/NAME or ports/NAME')
     frm = sts[0]['from'].rstrip('/')
+    if sts[0].get('tree'):
+        tree_pkgs(desc, sts, frm, sts[0]['tree'].rstrip('/'))
+        continue
     # omit: yes -- a block with no packages at all (sbk, the user's choice):
     # its directory and its programs' names in /usr/games/bin nobody's
     if sts[0].get('omit') == 'yes':

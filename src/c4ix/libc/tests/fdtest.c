@@ -189,7 +189,10 @@ static void files() {
     close(fd);
 }
 
-// fds 0 and 1 moved to FROM a while, for the names that are theirs
+// fds 0 and 1 moved to FROM a while, for the names that are theirs.
+// /dev/tty is no longer fd 0 opened again (plan-nonroot's /dev/tty): it is
+// the controlling terminal, or the console for a task on it -- alice's fds
+// 1 and 2 are, here -- so it opens whatever fd 0 is
 static void std() {
     int in, out, fd, r0, r1, r2, e0, e1, e2;
     in = dup(0); out = dup(1);
@@ -199,7 +202,7 @@ static void std() {
     r1 = open("/dev/tty", O_RDONLY); e1 = errno;
     dup2(in, 0); close(in);
     errno = e0; said("/dev/stdin, on a file she may only write", r0);
-    errno = e1; said("/dev/tty, there", r1);
+    errno = e1; said("/dev/tty, there (the console's, not fd 0's file)", r1);
     if (r0 >= 0) close(r0);
     if (r1 >= 0) close(r1);
     fflush(stdout);

@@ -35,6 +35,11 @@ libc's units (src/c4ix/libc), each including some of these:
   regexec.c   regexec.c               regexec
   tremem.c    tre-mem.c               TRE's allocator
   fnmatch.c   fnmatch.c, glob.c       fnmatch, glob, globfree
+  string.c    strstr.c, memmem.c (src/string/): strstr and memmem, Two-Way
+              (linear time), under musl names that libc's own call; size_t
+              made unsigned long around them, MAX, MIN and BITOP undefined
+              after each (plan-buildtools.md T1: gnulib's configure times
+              strstr)
   musl.c      tsearch.h, tsearch.c, tfind.c, tdelete.c, twalk.c, tdestroy.c
               (src/search/); wcwidth.c, wcswidth.c, nonspacing.h, wide.h
               (src/ctype/); strverscmp.c (src/string/): search.h's tree,

@@ -1,0 +1,48 @@
+bttest: start
+ext: pending 5 writing 1 reading 0 readable 1 writable 1 bufsize 1
+ext: after fflush pending 0
+ext: read h, reading 1 writing 0 ahead 4
+ext: purged, ahead 0, next -1
+ext: error 0, after __fseterr 1
+ext: "r" reading 1 writing 0; locking 1
+fflush in: ab, fflush 0, the descriptor at 2, read() cde, then fgetc f
+fflush pipe: x, fflush 0, then yz
+tmpfile: made, read back: in the tmpfile
+fgetpos 0 fsetpos 0, then: t
+long double: LDBL_MANT_DIG >= DBL_MANT_DIG 1, LDBL_MAX >= DBL_MAX 1, LDBL_EPSILON <= DBL_EPSILON 1
+strtold 2.5: 2.500; sqrtl 16 4 powl 2^10 1024 fabsl -3 3 floorl -2.5 -3 ceill 2.25 3
+frexpl 8: 0.5 4; ldexpl 0.75 4: 12; fmodl 7 3: 1; modfl 3.75: 0.75 3; truncl -1.5 -1 roundl 2.5 3 lroundl -2.5 -3
+difftime 1000000123 1000000000: 123, 5 7: -2
+sscanf %Lf: 6.125; logl 1 0 expl 0 1; copysignl -2; fminl 1 fmaxl 2
+strstr: 4 16 0 40 -1 18
+strstr periodic: 6 3 3
+memmem: 35 -1 0 3
+strstr 64 KB of a, 1 KB of a then b: -1, with b at the end: 64511; memmem 64511
+spawned by posix_spawnp
+spawnp echo: exit 0
+pipe read: through the pipe
+dup2 and close: exit 0
+addopen: exit 0
+the file: [into a file]
+/tmp
+addchdir_np: exit 0
+posix_spawn of nothing: 2
+posix_spawnp of nothing: 2
+addclose -1: 9, adddup2 0 to 100000: 9, addopen -1: 9
+attr flags: 12 (SETSIGDEF 4 SETSIGMASK 8)
+still here
+SIGTERM ignored: exit 0
+SETSIGDEF SIGTERM: signal 15
+this one still ignores SIGTERM
+a child that never closes its file: exit 0
+its file: 2500 bytes
+fflush(0): 0, the file 3 bytes
+slash stat: f/ 20 d/ 0 l2f/ 20 l2d/ 0 lstat l2f/ 20 lstat l2d/ dir 1
+slash open: f/ 20 d/ 0 new/ creat 21 fopen f/ 20
+slash rename: f/ x 20 l2f/ x 20 f x/ 20 d/ d2 0 d2 d/ 0
+slash rmdir: f/ 20 e/./ 22 e/. 22 e/ 0
+slash link: f nf/ 2 l2f/ nf 20 f l2f 17
+slash symlink: a nl/ 2 a l2f/ 17 a d/ 17
+slash readlink: l2f/ 20 l2d/ 22 l2f 0
+slash mkfifo: np/ 2 f/ 17 d/ 17
+bttest: done

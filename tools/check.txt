@@ -54,11 +54,13 @@ test-dosload         quick
 test-oisc4           quick
 test-oisc4-nested    hand   broken: oisc4-lc.c4r has MCPY, which plain c4 has not (c4l refuses it); to mend
 test-c4lc            quick
-test-c4lc-land       quick  && and || give an operand's value, not 1
+test-c4lc-land       quick  && and || give C's 1 or 0 (c4lc, c4fc); c4cc the deciding operand
 test-c4lc-uint       quick  an unsigned int made an int: bit 31 its sign at 64 bits too
 test-c4lc-stdc       quick  __STDC__ 1 and __STDC_VERSION__ 199901L from every compiler; an undeclared call refused
 test-c4lc-vla        quick  VLAs, their words given back, and L"..." (c4fc: the wide strings)
 test-c4lc-nsgaps     quick  NetSurf's gaps: designator chains, inner-size VLAs, function-type parameters, trailing attributes, big data
+test-c4lc-weak       quick  weak definitions and externs (X6): the one kept, a weak extern 0, in three link orders, 32 and 64 bits; about 1 s
+test-c4lc-prio       quick  constructor and destructor priorities (X6): the run order, and through a -r library; about 1 s
 test-c4lc-opassign   in     of=test-c4lc
 test-c4fc            full
 test-c4sc            quick
@@ -86,6 +88,7 @@ test-c4cxx-mysql     hand   MySQL 5.1.73's source is not in the tree: MYSQL_DIR 
 test-srcmap          full
 test-task-mem        full
 test-pkgs-build      full   with=pkg
+test-mkpkg-tree      quick  needs=python   mkpkg's packages from a staged tree (plan-buildtools.md B4), a made-up port, seconds
 
 # ---- C4KE and C4DOS ----
 test-b4ke            full
@@ -218,6 +221,9 @@ test-c4ix-shcompat   in     of=test-c4pc
 test-c4ix-ashtests   in     of=test-c4pc
 test-c4ix-c99        in     of=test-c4pc
 test-c4ix-configure  in     of=test-c4pc
+test-c4ix-m4         hand   needs make m4-built first (GNU m4 built inside C4IX, 45 min: plan-buildtools.md T1); then minutes, against the host's m4 1.4.21, bison 3.8.2 and flex 2.6.4
+test-c4ix-flex       hand   needs make flex-built first (flex built inside C4IX, after make m4-built: plan-buildtools.md T2); then minutes, against the host's flex 2.6.4 and m4 1.4.21
+test-c4ix-bison      hand   needs make bison-built first (GNU Bison built inside C4IX, after make m4-built: plan-buildtools.md T3); then minutes, against bison 3.8.2 built by gcc and the host's m4 1.4.21
 test-c4ix-bsdbuild   full   needs=games,e2fsprogs,m32,python   c99 -lncurses with ncurses's headers (plan-bsdbuild)
 test-c4ix-usrbin     in     of=test-c4pc
 test-c4ix-sigign     in     of=test-c4pc

@@ -172,7 +172,9 @@ if e2fsck -fn $W/disk.img > $W/fsck.txt 2>&1; then ok "e2fsck: nothing wrong"; e
 # unpacked; packages of each kind installed by pkg and removed; long names
 # saved by persist (a pax header for each), read back by the host's tar,
 # and laid back over the system by the next boot
-A=$W/arc; mkdir -p $A/x $A/store
+# (from nothing: a store a run before left -- its tar, its base -- makes
+# this boot lay that session back first, and persist save then failed)
+A=$W/arc; rm -rf $A; mkdir -p $A/x $A/store
 DD=$(rep w 150); FF=$(rep z 200); NN=$(rep A 255); LK=$(rep K 20); TT=$(rep T 200); NB=$(rep B 240)
 if [ "${LN_ARC:-1}" = 0 ]; then
   echo "  skip  archives (LN_ARC=0)"

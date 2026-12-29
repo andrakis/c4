@@ -1344,14 +1344,16 @@ test-c4sc32: c4sc-host32 c4sp32 c4cc32
 	@# -O -mfuse. gc.h's root table held 4096 slots and dropped the rest
 	@# without a word; the host's seven units came to 4,124, so c4opt's
 	@# last literals were collected and reused, and this image jumped to 0.
-	@fail=0; for fl in "-O -mfuse"; do \
+	@# And -mfuse alone: sc_run took "compile -mfuse"'s flag for opt
+	@# mode's, so compile never saw it and wrote a plain image.
+	@fail=0; for fl in "-O -mfuse" "-mfuse"; do \
 	   rm -f .c4sc32_i.c4r .c4sc32_c.c4r; \
 	   ./c4sp32 -c 400000 $(SRCS)/c4sp/lisp/c4lc.lisp $$fl $(TESTS)/c4lc_float.c .c4sc32_i.c4r >/dev/null 2>&1; \
 	   ./c4sc-host32 -c 300000 compile $$fl $(TESTS)/c4lc_float.c .c4sc32_c.c4r >/dev/null 2>&1; \
 	   cmp -s .c4sc32_i.c4r .c4sc32_c.c4r \
 	     || { echo "test-c4sc32: c4lc_float $$fl DIFFERS"; fail=1; }; \
 	 done; [ $$fail = 0 ] || exit 1
-	@echo "  big unit ok: c4lc_float at -O -mfuse, 300,000 cells"
+	@echo "  big unit ok: c4lc_float at -O -mfuse and -mfuse, 300,000 cells"
 	@fail=0; for spec in "sched:-O -g -c -I src/c4ix" "mmu:-O -g -c -I src/c4ix" \
 	        "lib/archive:-O -g -mfuse -c -I src/c4ix/include" \
 	        "libc/stdio:-O -g -fno-builtin -fpic -c -I src/c4ix/libc/include -I src/c4ix/libc" \

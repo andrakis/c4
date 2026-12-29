@@ -243,7 +243,7 @@ int truncate(char *path, off_t len) {
 // ---- processes ----
 
 int execve(char *path, char **argv, char **envp) {
-    int st[4], r;
+    long st[4]; int r;
     r = uexecve(path, argv, envp);
     // it returns only when it failed: EACCES, no x bit for the caller (U2)
     if (r < -1) return fail(0 - r);
@@ -317,7 +317,7 @@ int remove(char *path) { return unlink(path); }
 char *tmpnam(char *s) {
     static char own[L_tmpnam];
     static int n;
-    int st[4], tries;
+    long st[4]; int tries;
     if (!s) s = own;
     for (tries = 0; tries < TMP_MAX; tries++) {
         sprintf(s, "tmp%d.%d", getpid(), n++);
@@ -330,7 +330,7 @@ int rmdir(char *path) {
     return (r = uunlink(path)) < 0 ? unlink_err(path, r) : 0;
 }
 int mkdir(char *path, int mode) {
-    int st[4], r;
+    long st[4]; int r;
     if (NO_PATH(path)) return fail(ENOENT);
     if (ustat(path, st) == 0) return fail(EEXIST);
     if ((r = umkdir2(path, (mode & 4095) | UMODE_GIVEN)) >= 0) return 0;
@@ -473,7 +473,7 @@ static int dir_room(DIR *d, int nl) {
 DIR *opendir(char *path) {
     DIR *d;
     char *buf, *p;
-    int st[4], r, nl;
+    long st[4]; int r, nl;
     if (NO_PATH(path) || ustat(path, st) < 0) { errno = path_errno(path); return 0; }
     if (st[0] != 1) { errno = ENOTDIR; return 0; }
     if (!(d = (DIR *)malloc(sizeof(DIR)))) { errno = ENOMEM; return 0; }

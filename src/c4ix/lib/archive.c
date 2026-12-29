@@ -702,7 +702,7 @@ char *arc_readfile(char *path, int *plen) {
 
 int arc_mkdirs(char *path) {
     char part[C4IX_PATH_MAX];
-    int i, st[4];
+    int i; long st[4];
     i = 0;
     while (path[i] && i < C4IX_PATH_MAX - 1) {
         part[i] = path[i];

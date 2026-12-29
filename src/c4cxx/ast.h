@@ -186,6 +186,7 @@ struct Node {
 	Token *tok;		// where it starts (and the literal / name / op)
 	Token *op;		// the operator
 	int ntoks;		// ND_STR: how many adjacent string tokens
+	int paren;		// ND_SIZEOF_EXPR: its operand written in parentheses
 	Node *lhs, *rhs, *cond, *then, *els, *inc, *body;
 	Node *init_expr;	// ND_FOR: an expression init
 	Decl *decl;		// ND_DECL / ND_FOR's declaration / ND_FUNCDEF / type names

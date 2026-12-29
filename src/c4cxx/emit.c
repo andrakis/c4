@@ -609,8 +609,14 @@ static void expr (Node *n, int minprec)
 		put (")");
 		break;
 	case ND_SIZEOF_EXPR:
-		put ("sizeof ");
-		expr (n->lhs, 14);
+		if (n->paren) {
+			put ("sizeof (");
+			expr (n->lhs, 1);
+			put (")");
+		} else {
+			put ("sizeof ");
+			expr (n->lhs, 14);
+		}
 		break;
 	case ND_VA_ARG:
 		put ("__builtin_va_arg (");

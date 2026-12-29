@@ -2047,8 +2047,13 @@ static Node *unary (void)
 			return n;
 		}
 		{
+			// sizeof (x) and sizeof x mean the same, but c4lc folds only
+			// the first when x is a call with arguments (sizeof f (a) is a
+			// run-time size to it), so the parentheses are kept.
 			Node *n = new_node (ND_SIZEOF_EXPR, t);
+			Token *start = T;
 			n->lhs = unary ();
+			n->paren = equal (start, "(") && skip_parens (start) == T;
 			return n;
 		}
 	}

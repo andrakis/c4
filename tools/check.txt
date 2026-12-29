@@ -350,3 +350,4 @@ test-glib            full   needs=games
 test-mc              full   needs=games,here
 test-pdpmake         full   needs=games,e2fsprogs,m32
 test-sqlite          full   needs=games,e2fsprogs,m32,c4gcc
+test-sqlite-c4lc     full   needs=games,e2fsprogs,m32,c4gcc  the 32-bit sqlite3 by c4lc (SQ_COMPILER=c4lc), kept tested while gcc's ships (plan-gccpkg)

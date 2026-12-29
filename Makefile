@@ -5882,19 +5882,23 @@ test-c4lc-prio: $(LC32_BIN) $(LC64_BIN) c4rlink32 c4rlink c4m32 c4m libc-bare-ob
 	@echo "test-c4lc-prio: OK"
 PHONY += test-c4lc-prio
 
-# what && and || give (src/tests/c4lc_land.c): the last operand looked at,
-# as c4 and c4cc have it, not C's 0 or 1 -- unless -conforming is ever to
-# mean otherwise. Every compiler and every way of calling it must agree.
-test-c4lc-land: $(LC32_BIN) $(LC64_BIN) c4m c4m32 $(C4CC)
+# what && and || give (src/tests/c4lc_land.c): C's 1 or 0 from c4lc, at both
+# word sizes, plain, -O and -conforming, and from c4fc (c4lc-design 14.42;
+# gcc's golden); and from c4cc, c4's own compiler, the operand that decided,
+# as c4 has it (its own golden).
+test-c4lc-land: $(LC32_BIN) $(LC64_BIN) c4m c4m32 $(C4CC) c4th
 	@for f in "" "-O" "-conforming" "-O -conforming"; do \
 	  $(call lc32,-c 400000) $$f -P src/tests/c4lc_land.c .land32.c4r > /dev/null && \
 	  ./c4m32 load-c4r.c -- .land32.c4r | cmp - src/c4sp/tests/expected/c4lc-land.txt && \
 	  $(call lc64,-c 400000) $$f -P src/tests/c4lc_land.c .land64.c4r > /dev/null && \
 	  ./c4m load-c4r.c -- .land64.c4r | cmp - src/c4sp/tests/expected/c4lc-land.txt || \
 	  { echo "test-c4lc-land: FAILED with '$$f'"; exit 1; }; done
+	./c4th $(C4FC_ALL) -e ': GO S" .landfc.c4r" -o S" src/tests/c4lc_land.c" C4FC ; GO' > /dev/null 2>&1 && \
+	  ./c4m load-c4r.c -- .landfc.c4r | cmp - src/c4sp/tests/expected/c4lc-land.txt || \
+	  { echo "test-c4lc-land: c4fc FAILED"; exit 1; }
 	$(C4CC) -o .landcc.c4r src/tests/c4lc_land.c > /dev/null
-	./c4m load-c4r.c -- .landcc.c4r | cmp - src/c4sp/tests/expected/c4lc-land.txt
-	@rm -f .land32.c4r .land64.c4r .landcc.c4r
+	./c4m load-c4r.c -- .landcc.c4r | cmp - src/c4sp/tests/expected/c4lc-land-c4cc.txt
+	@rm -f .land32.c4r .land64.c4r .landcc.c4r .landfc.c4r
 	@echo "test-c4lc-land: OK"
 PHONY += test-c4lc-land
 

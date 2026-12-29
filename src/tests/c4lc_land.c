@@ -1,11 +1,9 @@
-// c4lc_land.c -- && and || give the value of the operand that decided, not
-// 0 or 1 (docs/c4lc-design.md): c4's own rule, kept by every compiler here.
-// `a && b` is b where a is not 0, and 0 where it is; `a || b` is a where a is
-// not 0, and else b. What C says of them is what they say as a condition, and
-// !!(...) is C's value. This pins it, for c4lc at both word sizes, plain and
-// -O, and c4cc and c4fc, which make the same choice -- so comparing them with
-// each other never shows it: a program ported here that stores one and then
-// counts on 0 or 1 (x = a && b; n = n + x) wants the !!.
+// c4lc_land.c -- what && and || give (docs/c4lc-design.md 14.42). c4lc
+// (both word sizes, plain, -O and -conforming) and c4fc give C's 1 or 0,
+// gcc's answers (c4lc-land.txt). c4cc, c4's own compiler, keeps c4's rule:
+// the value of the operand that decided -- `a && b` is b where a is not 0,
+// and 0 where it is; `a || b` is a where a is not 0, and else b
+// (c4lc-land-c4cc.txt). As a condition, and through !!, all agree.
 //
 // Printed: each expression's value, then what it is in a condition, then
 // !!'s. make test-c4lc-land.
@@ -46,6 +44,7 @@ int main() {
     printf("calls: %d\n", calls);
     n = f(2) && f(3);
     printf("f(2) && f(3): %d, calls: %d\n", n, calls);
-    printf("a string: %s\n", (char *)((int)s && (int)s));
+    // a pointer's: 1 in C, the pointer itself in c4
+    printf("a pointer: %d\n", ((int)s && (int)s) == 1);
     return 0;
 }

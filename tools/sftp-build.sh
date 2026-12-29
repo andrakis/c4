@@ -25,8 +25,8 @@ X=${SFTP_CFLAGS-}
 S=third_party/openssh
 INC=src/c4ix/libc/include
 case $BITS in
-32) if [ "${C4LC32:-compiled}" = interp ]; then CC="./c4sp32 -c 400000 src/c4sp/lisp/c4lc.lisp"; COMP=c4sp32
-    else CC="./c4sc-host32 -c 400000 compile"; COMP=c4sc-host32; fi
+32) if [ "${C4LC32:-compiled}" = interp ]; then CC="./c4sp32 -c 600000 src/c4sp/lisp/c4lc.lisp"; COMP=c4sp32
+    else CC="./c4sc-host32 -c 600000 compile"; COMP=c4sc-host32; fi
     LINK=./c4rlink32 ;;
 64) CC="./c4sc-host compile"; COMP=c4sc-host; LINK=./c4rlink ;;
 *) echo "sftp-build: BITS is 32 or 64"; exit 1 ;;

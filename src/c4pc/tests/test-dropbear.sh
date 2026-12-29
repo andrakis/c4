@@ -25,6 +25,8 @@
 # (src/c4ix/accel.mjs) against node's crypto.
 #   DB_LIBJS=1   the 32-bit session on libjs too (slower)
 #   DB_CROSS=N   dbkat -x's rounds (default 6)
+#   PORTS_LP64=1 the 64-bit build LP64 (c4lc -mlp64, /lib/lp64/libc.c4s;
+#                plan-lp64 L6), as disk64.sh's then is
 set -u
 IMAGES=${IMAGES:-src/c4bb/images}
 W=.c4pc/dropbear
@@ -42,7 +44,8 @@ if node libjs/tests/cxcrypt.mjs src/c4ix/accel.mjs libjs/accel.js 100 > $W/cxcry
 else bad "src/c4ix/accel.mjs: $(tail -1 $W/cxcrypt.out)"; grep FAIL $W/cxcrypt.out | head -5; fi
 echo "  ---   the builds"
 tools/db-build.sh 32 $IMAGES/build/lib/libc.c4s $W/out32 $W/obj32 && ok "32 bits: $(ls $W/out32 | tr '\n' ' ')" || bad "the 32-bit build"
-tools/db-build.sh 64 .c4pc/d64/lib/libc.c4s $W/out64 $W/obj64 && ok "64 bits: $(ls $W/out64 | tr '\n' ' ')" || bad "the 64-bit build"
+if [ "${PORTS_LP64:-}" = 1 ]; then L64=.c4pc/d64/lib/lp64/libc.c4s O64=$W/obj64lp M64=" (LP64)"; else L64=.c4pc/d64/lib/libc.c4s O64=$W/obj64 M64=; fi
+tools/db-build.sh 64 $L64 $W/out64 $O64 && ok "64 bits$M64: $(ls $W/out64 | tr '\n' ' ')" || bad "the 64-bit build"
 
 # a drive: the tree's disk, linked (the guest only reads it), with S0's
 # programs laid over it as copies

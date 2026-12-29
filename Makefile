@@ -4184,7 +4184,8 @@ BR_SRCS := third_party/bearssl/FILES $(shell find third_party/bearssl/src third_
 .c4pc/disk64.tar: c4ix.c4r c4sc.c4r c4cc cpp.c4r c4ke.c4r $(LC64_BIN) $(C4RLINK) $(C4LC_LISP) $(C4PC_SRC)/disk64.sh $(C4PC_D64_SRCS) $(DB_SRCS) tools/db-build.sh \
                   $(DOAS_SRCS) tools/doas-build.sh \
                   $(SFTP_SRCS) tools/sftp-build.sh $(BR_SRCS) $(CA_ROOTS) $(wildcard ports/*/c4-images.sh ports/*/*.[ch] ports/*/c4/headers.txt ports/*/c4/include/*.h) tools/port-headers.sh \
-                  third_party/busybox/FILES $(wildcard third_party/busybox/*/*.[ch] third_party/busybox/*/*/*.[ch])
+                  third_party/busybox/FILES $(wildcard third_party/busybox/*/*.[ch] third_party/busybox/*/*/*.[ch]) \
+                  .c4pc/d64-ports.id
 	bash $(C4PC_SRC)/disk64.sh
 	@# not c4ix-dev.tar, /usr for init --dev, as .c4pc/disk.tar has not
 	tar --format=ustar --sort=name --exclude=./c4ix-dev.tar \
@@ -4206,6 +4207,11 @@ C4PC_IX_NEW := mount umount df cp mkfs chmod shutdown reboot c4si setup cc nice 
 # .c4pc/lib again. Until 2026-12-18 none of them named it, and an ISO for
 # testing went out with programs an older compiler had made. (The recipe runs
 # each time; the file, and so its date, changes only when they have.)
+# PORTS_LP64=1 (plan-lp64 L6): disk64's Busybox, Dropbear and fetch LP64
+# (disk64.sh), and test-dropbear's and test-tls's 64-bit programs; the disk
+# is made again when it changes
+.c4pc/d64-ports.id: FORCE
+	@mkdir -p .c4pc; s="PORTS_LP64=$(PORTS_LP64)"; [ "$$s" = "$$(cat $@ 2> /dev/null)" ] || echo "$$s" > $@
 .c4pc/cc32.id: c4sc-host32 c4rlink32 FORCE
 	@mkdir -p .c4pc; s=$$(cat c4sc-host32 c4rlink32 | sha256sum); [ "$$s" = "$$(cat $@ 2> /dev/null)" ] || echo "$$s" > $@
 C4IX_UHDRS := $(wildcard $(SRCS)/c4ix/include/*.h)

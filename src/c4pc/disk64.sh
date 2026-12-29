@@ -179,23 +179,28 @@ $LINK $(for m in $DESKTOP $WINKIT fp; do echo $T/d_$m.c4o; done) \
 # ---- Busybox's network applets (docs/busybox-port.md), at 64 bits:
 # compiled again only when they changed (tools/bb-build.sh), so their
 # objects are kept outside $T ----
-say "Busybox's network applets"
-JOBS=$JOBS G=$G tools/bb-build.sh 64 $T/lib/libc.c4s "$OUT/c4ix-busybox.c4r" .c4pc/bb64
-JOBS=$JOBS G=$G tools/bb-build.sh 64 $T/lib/libc.c4s "$OUT/c4ix-busybox-mmu.c4r" .c4pc/bb64-mmu mmu
-JOBS=$JOBS G=$G tools/bb-build.sh 64 $T/lib/libc.c4s "$OUT/c4ix-busybox-suid.c4r" .c4pc/bb64-suid suid
+# PORTS_LP64=1 (plan-lp64 L6): Busybox, Dropbear and fetch LP64 (c4lc
+# -mlp64, against /lib/lp64/libc.c4s), their objects in directories of their
+# own (lp in the name), so the default's are kept
+PL=; PLIBC=$T/lib/libc.c4s
+[ "${PORTS_LP64:-}" = 1 ] && { PL=lp; PLIBC=$T/lib/lp64/libc.c4s; }
+say "Busybox's network applets${PL:+ (LP64)}"
+JOBS=$JOBS G=$G tools/bb-build.sh 64 $PLIBC "$OUT/c4ix-busybox.c4r" .c4pc/bb64$PL
+JOBS=$JOBS G=$G tools/bb-build.sh 64 $PLIBC "$OUT/c4ix-busybox-mmu.c4r" .c4pc/bb64$PL-mmu mmu
+JOBS=$JOBS G=$G tools/bb-build.sh 64 $PLIBC "$OUT/c4ix-busybox-suid.c4r" .c4pc/bb64$PL-suid suid
 # ... and /bin/doas, the setuid OpenDoas (plan-users.md U5)
 JOBS=$JOBS G=$G tools/doas-build.sh 64 $T/lib/libc.c4s "$OUT" .c4pc/doas/obj64
 # ... and Dropbear's dropbearmulti (docs/c4ix-ssh.md), its objects shared
 # with test-dropbear's 64-bit build
-say "Dropbear"
-DB_LINK=dropbearmulti JOBS=$JOBS G=$G tools/db-build.sh 64 $T/lib/libc.c4s "$OUT" .c4pc/dropbear/obj64
+say "Dropbear${PL:+ (LP64)}"
+DB_LINK=dropbearmulti JOBS=$JOBS G=$G tools/db-build.sh 64 $PLIBC "$OUT" .c4pc/dropbear/obj64$PL
 # ... and OpenSSH's sftp-server, Dropbear's sftp subsystem (S7)
 say "sftp-server"
 JOBS=$JOBS G=$G tools/sftp-build.sh 64 $T/lib/libc.c4s "$OUT/c4ix-sftp-server.c4r" .c4pc/sftp/obj64
 # ... and fetch (docs/c4ix-tls.md), over libtls and BearSSL, its objects
 # shared with test-tls's
-say "fetch"
-BR_LINK=fetch JOBS=$JOBS G=$G tools/br-build.sh 64 $T/lib/libc.c4s "$OUT" .c4pc/bearssl/obj64
+say "fetch${PL:+ (LP64)}"
+BR_LINK=fetch JOBS=$JOBS G=$G tools/br-build.sh 64 $PLIBC "$OUT" .c4pc/bearssl/obj64$PL
 
 # ---- the ports (ports/README.md): each one checked out compiles and links
 # its programs here, at 64 bits (ports/NAME/c4-images.sh c4ix64) ----

@@ -23,6 +23,7 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <sys/stat.h>
+#include <setjmp.h>
 
 extern char **environ;
 
@@ -351,6 +352,60 @@ static void slashes() {
     rmdir("/tmp/bt-sl");
 }
 
+// setjmp where it is no whole condition (plan-perl P1: perl's JMPENV_PUSH
+// is `cur_env.je_ret = setjmp(...)`), and sigsetjmp's mask
+static jmp_buf sjb;
+static sigjmp_buf sjs;
+struct sjenv { int ret; int pad; jmp_buf buf; };
+static volatile int sjcalls;
+static int sjdeep(struct sjenv *e, int n) {
+    ++sjcalls;
+    if (n == 0) longjmp(e->buf, 9);
+    return sjdeep(e, n - 1) + 1;
+}
+static void sj() {
+    volatile int r, k, n;
+    struct sjenv env;
+    sigset_t s, o;
+    r = setjmp(sjb);
+    if (r == 0) longjmp(sjb, 3);
+    printf("setjmp: r = setjmp(b): %d\n", r);
+    k = 0;
+    switch (setjmp(sjb)) {
+    case 0: k = 1; longjmp(sjb, 0);
+    case 1: printf("setjmp: switch, longjmp(b, 0) comes back as 1, k %d\n", k); break;
+    default: printf("setjmp: switch: wrong\n");
+    }
+    sjcalls = 0;
+    env.pad = 77;
+    env.ret = setjmp(env.buf);
+    if (env.ret == 0) sjdeep(&env, 50);
+    printf("setjmp: a member, from 51 calls deep: %d, %d calls, pad %d\n", env.ret, sjcalls, env.pad);
+    n = (setjmp(sjb) == 0) ? 10 : 20;
+    if (n == 10) longjmp(sjb, 5);
+    printf("setjmp: inside ?: %d\n", n);
+    k = !setjmp(sjb);
+    if (k) longjmp(sjb, 1);
+    printf("setjmp: !setjmp in an assignment: %d\n", k);
+    k = 0;
+    r = (k = 4, setjmp(sjb));
+    if (r == 0) { k = 6; longjmp(sjb, 8); }
+    printf("setjmp: a comma's last: %d, k %d\n", r, k);
+    sigemptyset(&s);
+    sigaddset(&s, SIGUSR1);
+    r = sigsetjmp(sjs, 1);
+    if (r == 0) { sigprocmask(SIG_BLOCK, &s, 0); siglongjmp(sjs, 4); }
+    sigprocmask(SIG_BLOCK, 0, &o);
+    printf("setjmp: sigsetjmp(b, 1): %d, SIGUSR1 blocked %d\n", r, sigismember(&o, SIGUSR1));
+    r = sigsetjmp(sjs, 0);
+    if (r == 0) { sigprocmask(SIG_BLOCK, &s, 0); siglongjmp(sjs, 2); }
+    sigprocmask(SIG_BLOCK, 0, &o);
+    printf("setjmp: sigsetjmp(b, 0): %d, SIGUSR1 blocked %d\n", r, sigismember(&o, SIGUSR1));
+    sigprocmask(SIG_UNBLOCK, &s, 0);
+    if (sigsetjmp(sjs, 1)) printf("setjmp: sigsetjmp as a condition, back\n");
+    else siglongjmp(sjs, 1);
+}
+
 int main(int argc, char **argv) {
     FILE *f;
     int i;
@@ -371,6 +426,7 @@ int main(int argc, char **argv) {
     spawn();
     flushall(argv[0]);
     slashes();
+    sj();
     printf("bttest: done\n");
     return 0;
 }

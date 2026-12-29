@@ -488,6 +488,10 @@ Where an older `/etc/passwd` (kept by an upgrade) has no such user, each is `nob
 - Machines and Networks drive the hypervisor's registers, which are root's: on a user's desktop
   they say so (`doas vm ...` works in a Terminal). The VMware clipboard is root's the same way, and
   a user's desktop goes without it.
+- **The hypervisor's desktop is root's** (NR8, the user's choice: VM 0 as an appliance). The CD's
+  hypervisor entries pass no `--live`, so VM 0's desktop is root's and Machines and Networks work
+  there as before. Machines and Networks as root programs of their own, started through doas from a
+  user's desktop, are a later plan (plan-machines-split).
 
 **The graphical login** (NR4). A desktop boot that logs in at all -- `console login on`, or
 `autologin` -- has `/bin/session -g` on the display, for good: it runs `desktop --greeter`, which
@@ -557,5 +561,5 @@ So the live desktop and the text consoles are live's, asked nothing; the install
 through doas without asking. The images and the packages have no `live`, and c4si does not copy
 the running system's people, so an installed disk never has one. Without the MMU the boot is
 root's as before (init says why). Not live: the CD's install entries (root's `setup` and
-`desktop --install`, as before) and the hypervisor's (Machines is root's until NR8).
+`desktop --install`, as before) and the hypervisor's: VM 0's desktop stays root's (NR8, below).
 

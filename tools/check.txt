@@ -59,6 +59,8 @@ test-c4lc-uint       quick  an unsigned int made an int: bit 31 its sign at 64 b
 test-c4lc-stdc       quick  __STDC__ 1 and __STDC_VERSION__ 199901L from every compiler; an undeclared call refused
 test-c4lc-vla        quick  VLAs, their words given back, and L"..." (c4fc: the wide strings)
 test-c4lc-nsgaps     quick  NetSurf's gaps: designator chains, inner-size VLAs, function-type parameters, trailing attributes, big data
+test-c4lc-weak       quick  weak definitions and externs (X6): the one kept, a weak extern 0, in three link orders, 32 and 64 bits; about 1 s
+test-c4lc-prio       quick  constructor and destructor priorities (X6): the run order, and through a -r library; about 1 s
 test-c4lc-opassign   in     of=test-c4lc
 test-c4fc            full
 test-c4sc            quick

@@ -950,3 +950,7 @@ long double ldexpl(long double x, int n) { return ldexp(x, n); }
 long double scalbnl(long double x, int n) { return scalbn(x, n); }
 long lroundl(long double x) { return lround(x); }
 long long llroundl(long double x) { return llround(x); }
+
+// difftime (time.h's, declared in libc.h): A - B in seconds, as a double;
+// here, as it is libc's floating-point unit
+double difftime(long a, long b) { return (double)(a - b); }    // (time_t is a long: libc.h; math.c includes no header)

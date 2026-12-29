@@ -12,6 +12,7 @@ fgetpos 0 fsetpos 0, then: t
 long double: LDBL_MANT_DIG >= DBL_MANT_DIG 1, LDBL_MAX >= DBL_MAX 1, LDBL_EPSILON <= DBL_EPSILON 1
 strtold 2.5: 2.500; sqrtl 16 4 powl 2^10 1024 fabsl -3 3 floorl -2.5 -3 ceill 2.25 3
 frexpl 8: 0.5 4; ldexpl 0.75 4: 12; fmodl 7 3: 1; modfl 3.75: 0.75 3; truncl -1.5 -1 roundl 2.5 3 lroundl -2.5 -3
+difftime 1000000123 1000000000: 123, 5 7: -2
 sscanf %Lf: 6.125; logl 1 0 expl 0 1; copysignl -2; fminl 1 fmaxl 2
 strstr: 4 16 0 40 -1 18
 strstr periodic: 6 3 3

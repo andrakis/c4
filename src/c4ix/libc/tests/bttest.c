@@ -21,6 +21,7 @@
 #include <signal.h>
 #include <spawn.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <sys/stat.h>
 
 extern char **environ;
@@ -146,6 +147,7 @@ static void ldbl() {
     printf("modfl 3.75: %Lg %Lg; truncl -1.5 %Lg roundl 2.5 %Lg lroundl -2.5 %ld\n", x, ip, truncl(-1.5L), roundl(2.5L), lroundl(-2.5L));
     x = 0;
     sscanf("6.125", "%Lf", &x);
+    printf("difftime 1000000123 1000000000: %g, 5 7: %g\n", difftime((time_t)1000000123, (time_t)1000000000), difftime((time_t)5, (time_t)7));
     printf("sscanf %%Lf: %Lg; logl 1 %Lg expl 0 %Lg; copysignl %Lg; fminl %Lg fmaxl %Lg\n",
            x, logl(1.0L), expl(0.0L), copysignl(2.0L, -1.0L), fminl(1.0L, 2.0L), fmaxl(1.0L, 2.0L));
 }

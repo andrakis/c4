@@ -961,6 +961,7 @@ struct tm *gmtime(time_t *t);
 struct tm *localtime(time_t *t);
 time_t mktime(struct tm *tm);
 time_t timegm(struct tm *tm);     // mktime: the time zone is UTC
+double difftime(time_t a, time_t b);  // a - b, seconds (math.c: a double)
 // the time zone, UTC's: tzset sets nothing, and these say so
 extern char *tzname[2];           // "UTC", "UTC"
 extern long timezone;             // 0

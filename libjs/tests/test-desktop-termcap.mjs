@@ -115,8 +115,16 @@ const has = re => termText(re).length > 0;
 const screen = () => frame.filter(t => t.adv === CW).sort((a, b) => a.y - b.y || a.x - b.x).map(t => t.s.trimEnd()).join('\n');
 // the machine run on a while (true, to go on a condition)
 const idle = (n = 60) => { until(() => false, n); return true; };
-// the cursor as drawn: a cell wide, 2 tall
-const cursors = () => rects.filter(r => r.w === CW && r.h === 2);
+// the cursor as drawn: a cell wide, 2 tall, inside the Terminal's black
+// background. Not anything that size elsewhere in the frame: the taskbar's
+// CPU meter is 8 wide and 2 tall at 11-17% (shell.c), and a frame that
+// draws the Terminal may draw the taskbar too
+const termBg = () => rects.find(r => r.rgb === 0 && r.w > 500 && r.h > 300);
+const cursors = () => {
+  const b = termBg();
+  return rects.filter(r => r.w === CW && r.h === 2 && b &&
+    r.x >= b.x && r.x + r.w <= b.x + b.w && r.y >= b.y && r.y + r.h <= b.y + b.h);
+};
 const bad = () => /page fault|killed|panic/.test(consoleText());
 
 check(until(() => consoleText().includes('c4ix@c4ix:/$'), 3000), `C4IX boots in ${MB} MB, MMU on`);

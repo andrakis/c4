@@ -2982,7 +2982,18 @@ include $(wildcard games/*/c4.mk)
 # not checked out.
 PORT_OBJS  :=
 PORT_TESTS :=
+# C4_GCC: gcc's c4 target (c4-gcc, docs: plan-gccpkg), for the ports that
+# choose it in their c4.mk (SQLite's SQ_COMPILER); C4's own system is c4lc's.
+# The install at ~/opt/c4-gcc, else a c4-elf-gcc on the PATH; empty when
+# there is none, and a port that wants it stops and says so.
+C4_GCC ?= $(firstword $(wildcard $(HOME)/opt/c4-gcc/bin/c4-elf-gcc) $(shell command -v c4-elf-gcc 2>/dev/null))
+# GCC_IMAGES: the images a port's c4.mk built with gcc, as the images
+# folder names them (disk/c4ix-sqlite.c4r). gcc writes no source maps yet
+# (plan-gccpkg: "debug maps later"), so test-libjs's map check passes over
+# these alone; exported for it
+GCC_IMAGES :=
 include $(wildcard ports/*/c4.mk)
+export GCC_IMAGES
 ifdef WINDOWS
 # The BSD games' host builds need POSIX -- termios, pwd.h, sys/wait.h --
 # that MinGW, the only 32-bit gcc on Windows, has not got. There they
@@ -3997,6 +4008,10 @@ disk-pkgs: c4ix-pkgs
 # the names and menu lines against the disk's own, private files refused
 test-pkgs-build: c4ix-pkgs
 	python3 -I tools/test-mkpkg.py $(PKG_ARGS)
+# ... and from a staged tree (pkgs/README.md's tree:, plan-buildtools.md B4):
+# a made-up port's, in a scratch tree, with no disk and no build
+test-mkpkg-tree:
+	python3 -I tools/test-mkpkg-tree.py
 # pkgs/base-symbols.list, the table mkpkg gives each package its needs-base:
 # from (tools/pkgabi.py; docs/c4ix-packages.md, "The base a package needs"):
 # each symbol base's libraries export, with the oldest base known to have it.
@@ -4097,7 +4112,7 @@ pkg-publish: c4ix-pkgs
 	python3 -I tools/test-mkpkg.py $(PKG_ARGS) | tail -3
 	PKG_RSH='ssh -i $(PKG_SSH) -o IdentitiesOnly=yes' PKG_KEY=src/c4ix/pkg-keys/c4pkg.pub bash tools/pkg-publish.sh $(PKG_PUBLIC) .c4pc/pkgs-public \
 	  $$(git rev-parse --short=8 HEAD) $(DEST) $(PKG_PUBLIC_KEEP)
-.PHONY: c4ix-pkgs test-pkgs-build test-pkg test-pkg-keep test-pkg-boot test-pkg-kernel test-pkg-revert test-pkg-net test-pkg-hist test-pkgsets test-c4si-net pkg-repo pkg-publish
+.PHONY: c4ix-pkgs test-pkgs-build test-mkpkg-tree test-pkg test-pkg-keep test-pkg-boot test-pkg-kernel test-pkg-revert test-pkg-net test-pkg-hist test-pkgsets test-c4si-net pkg-repo pkg-publish
 # Linux on OpenRISC (plan B, pc/hvor1k.c): c4or1k's modules (its main.c
 # aside) for the kernels, with pc/or1kshim.h in native.h's place, linked
 # into one object whose every symbol objcopy prefixes or1k_ -- the ones it
@@ -4902,6 +4917,38 @@ PHONY += test-c4ix-c99
 test-c4ix-bsdbuild: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar $(if $(wildcard ports/ncurses/c4.mk),ncurses-host ncurses-terminfo)
 	bash $(C4PC_TESTS)/test-c4ix-bsdbuild.sh
 PHONY += test-c4ix-bsdbuild
+# The classic build tools built inside C4IX by their own configure and make
+# (helios ~/gate/plans/plan-buildtools.md): NAME-built runs ports/NAME's
+# c4/build.sh in a 32-bit C4IX (src/c4pc/buildtools/built.sh) and leaves the
+# staged tree in .c4pc/built/NAME/ix32 for pkgs/NAME.txt (mkpkg's tree:).
+# By hand, and before a publish: it takes half an hour and more
+m4-built: c4pc-host c4bb-images
+	bash $(C4PC_SRC)/buildtools/built.sh m4
+PHONY += m4-built
+# ... and the m4 it made against the host's m4 1.4.21, byte for byte: what
+# bison and flex give m4 for the tree's grammars and scanners, m4's examples
+# and a frozen state (src/c4pc/tests/test-c4ix-m4.sh). After make m4-built
+test-c4ix-m4: c4pc-host c4bb-images
+	bash $(C4PC_TESTS)/test-c4ix-m4.sh
+PHONY += test-c4ix-m4
+# flex the same way, GNU m4's stage on its build's PATH (flex runs m4): after
+# make m4-built. test-c4ix-flex holds what it writes, the scanners, headers
+# and reports of the tree's .l files, to the host's flex 2.6.4
+flex-built: c4pc-host c4bb-images
+	bash $(C4PC_SRC)/buildtools/built.sh flex m4
+PHONY += flex-built
+test-c4ix-flex: c4pc-host c4bb-images
+	bash $(C4PC_TESTS)/test-c4ix-flex.sh
+PHONY += test-c4ix-flex
+# GNU Bison the same way (it runs m4 too): after make m4-built.
+# test-c4ix-bison holds the parsers it writes for the tree's grammars to
+# bison 3.8.2 as released, built by gcc from the same tree
+bison-built: c4pc-host c4bb-images
+	bash $(C4PC_SRC)/buildtools/built.sh bison m4
+PHONY += bison-built
+test-c4ix-bison: c4pc-host c4bb-images
+	bash $(C4PC_TESTS)/test-c4ix-bison.sh
+PHONY += test-c4ix-bison
 # configure step 4 (test-c4ix-configure.sh, which test-c4pc runs too):
 # uname, config.guess and config.sub saying c4m32/c4m64-unknown-c4ix, and
 # c4configure putting them in a package and running its configure under ash
@@ -5919,19 +5966,23 @@ test-c4lc-prio: $(LC32_BIN) $(LC64_BIN) c4rlink32 c4rlink c4m32 c4m libc-bare-ob
 	@echo "test-c4lc-prio: OK"
 PHONY += test-c4lc-prio
 
-# what && and || give (src/tests/c4lc_land.c): the last operand looked at,
-# as c4 and c4cc have it, not C's 0 or 1 -- unless -conforming is ever to
-# mean otherwise. Every compiler and every way of calling it must agree.
-test-c4lc-land: $(LC32_BIN) $(LC64_BIN) c4m c4m32 $(C4CC)
+# what && and || give (src/tests/c4lc_land.c): C's 1 or 0 from c4lc, at both
+# word sizes, plain, -O and -conforming, and from c4fc (c4lc-design 14.42;
+# gcc's golden); and from c4cc, c4's own compiler, the operand that decided,
+# as c4 has it (its own golden).
+test-c4lc-land: $(LC32_BIN) $(LC64_BIN) c4m c4m32 $(C4CC) c4th
 	@for f in "" "-O" "-conforming" "-O -conforming"; do \
 	  $(call lc32,-c 400000) $$f -P src/tests/c4lc_land.c .land32.c4r > /dev/null && \
 	  ./c4m32 load-c4r.c -- .land32.c4r | cmp - src/c4sp/tests/expected/c4lc-land.txt && \
 	  $(call lc64,-c 400000) $$f -P src/tests/c4lc_land.c .land64.c4r > /dev/null && \
 	  ./c4m load-c4r.c -- .land64.c4r | cmp - src/c4sp/tests/expected/c4lc-land.txt || \
 	  { echo "test-c4lc-land: FAILED with '$$f'"; exit 1; }; done
+	./c4th $(C4FC_ALL) -e ': GO S" .landfc.c4r" -o S" src/tests/c4lc_land.c" C4FC ; GO' > /dev/null 2>&1 && \
+	  ./c4m load-c4r.c -- .landfc.c4r | cmp - src/c4sp/tests/expected/c4lc-land.txt || \
+	  { echo "test-c4lc-land: c4fc FAILED"; exit 1; }
 	$(C4CC) -o .landcc.c4r src/tests/c4lc_land.c > /dev/null
-	./c4m load-c4r.c -- .landcc.c4r | cmp - src/c4sp/tests/expected/c4lc-land.txt
-	@rm -f .land32.c4r .land64.c4r .landcc.c4r
+	./c4m load-c4r.c -- .landcc.c4r | cmp - src/c4sp/tests/expected/c4lc-land-c4cc.txt
+	@rm -f .land32.c4r .land64.c4r .landcc.c4r .landfc.c4r
 	@echo "test-c4lc-land: OK"
 PHONY += test-c4lc-land
 
@@ -6023,6 +6074,17 @@ test-c4lc-vla: c4sp $(LC32_BIN) $(LC64_BIN) c4m c4m32 c4th
 	@./c4th $(C4FC_ALL) -e ': GO S" .vla_fc.c4r" -o S" .vla_fc.c" C4FC ; GO' 2>&1 | grep -q 'c4fc: a variable-length array' \
 	  || { echo "test-c4lc-vla: c4fc took a VLA"; exit 1; }
 	@echo "  c4fc refuses a VLA, by name"
+	@printf 'long double f(long double x, y) { return x; }\n' > .noty.c
+	@$(call lc64,) -c .noty.c .noty.c4o 2>&1 | grep -q "the parameter y has no type, in a list whose x has one" \
+	  || { echo "test-c4lc-vla: c4lc took a parameter with no type beside a typed one"; exit 1; }
+	@printf 'int g(a, int b) { return b; }\n' > .noty.c
+	@$(call lc32,) -c .noty.c .noty.c4o 2>&1 | grep -q "the parameter a has no type, in a list whose b has one" \
+	  || { echo "test-c4lc-vla: c4lc took a name before a typed parameter"; exit 1; }
+	@printf 'int h(a, b) char *a; { return *a + b; }\nint main() { return h("x", 1) - 121; }\n' > .noty.c
+	@$(call lc64,) .noty.c .noty.c4r > /dev/null && ./c4m load-c4r.c -- .noty.c4r < /dev/null \
+	  || { echo "test-c4lc-vla: c4lc refused a K&R list of names"; exit 1; }
+	@rm -f .noty.c .noty.c4o .noty.c4r
+	@echo "  a parameter with no type beside a typed one refused, by name; K&R's names as before"
 	@rm -f .vla_i.c4r .vla64.c4r .vla32.c4r .vla_fc.c4r .vla_fc.c
 	@echo "test-c4lc-vla: OK"
 PHONY += test-c4lc-vla

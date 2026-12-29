@@ -379,7 +379,11 @@ int  euidaccess(char *path, int mode);
 unsigned int sleep(unsigned int s);
 int  usleep(int us);
 void _exit(int code);
+#ifndef __c4_gcc__
 int  link(char *path, char *newpath);
+#else
+int  link(const char *path, const char *newpath);
+#endif
 int  truncate(char *path, off_t len);
 int  ftruncate(int fd, off_t len);
 // posix.c's: the task's user and group ids are the kernel's (SYS_CRED,
@@ -938,9 +942,14 @@ FILE *fopen(const char *path, const char *mode);
 FILE *freopen(const char *path, const char *mode, FILE *f);
 FILE *fdopen(int fd, const char *mode);
 #endif
+FILE *tmpfile();                        // "w+", a file nobody can name, gone at its last close (posix.c)
 // CMD run by /bin/sh -c, its output to read ("r") or its input to write ("w"),
 // and waited for: pclose gives its status as waitpid does (posix.c)
+#ifndef __c4_gcc__
 FILE *popen(char *cmd, char *mode);
+#else
+FILE *popen(const char *cmd, const char *mode);
+#endif
 int  pclose(FILE *f);
 int   fclose(FILE *f);
 int   fflush(FILE *f);
@@ -981,6 +990,11 @@ long  ftell(FILE *f);
 int   fseek(FILE *f, long off, int whence);
 off_t ftello(FILE *f);          // ftell and fseek with an off_t: past 2 GB too (ftell's long says -1 there)
 int   fseeko(FILE *f, off_t off, int whence);
+// C's place in a FILE, and getting there again: ftello's and fseeko's
+// offset (one locale, a byte a character: no conversion state to keep)
+typedef struct __c4ix_fpos { off_t __pos; } fpos_t;
+int   fgetpos(FILE *f, fpos_t *pos);
+int   fsetpos(FILE *f, fpos_t *pos);
 void  rewind(FILE *f);
 #ifndef __c4_gcc__
 int   sscanf(char *s, char *fmt, ...);
@@ -1046,7 +1060,12 @@ int asprintf(char **out, const char *fmt, ...);
 // ---- getopt ----
 extern char *optarg;
 extern int optind, opterr, optopt;
+#ifndef __c4_gcc__
 int getopt(int argc, char **argv, char *opts);
+#else
+// POSIX's prototype, as ports that bring their own getopt declare it
+int getopt(int argc, char * const *argv, const char *opts);
+#endif
 // GNU's: --name, --name=value and --name value, a name shortened as far as
 // it is not ambiguous. optind = 0 starts over, as glibc has it; OPTS may
 // start with + or -, which are taken as read (no arguments are permuted)
@@ -1059,7 +1078,11 @@ struct option {
 #define no_argument  0
 #define required_argument 1
 #define optional_argument 2
+#ifndef __c4_gcc__
 int getopt_long(int argc, char **argv, char *opts, struct option *lo, int *idx);
+#else
+int getopt_long(int argc, char * const *argv, const char *opts, const struct option *lo, int *idx);
+#endif
 
 // ---- dirent ----
 // A name whole, up to NAME_MAX (plan-longnames M2), and last, as Linux's,
@@ -1122,6 +1145,7 @@ struct tm *gmtime(time_t *t);
 struct tm *localtime(time_t *t);
 time_t mktime(struct tm *tm);
 time_t timegm(struct tm *tm);     // mktime: the time zone is UTC
+double difftime(time_t a, time_t b);  // a - b, seconds (math.c: a double)
 // the time zone, UTC's: tzset sets nothing, and these say so
 extern char *tzname[2];           // "UTC", "UTC"
 extern long timezone;             // 0

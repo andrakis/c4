@@ -143,7 +143,7 @@ $LINK $T/u_c4sp.c4o -l $T/lib/libc4ix.c4s -o "$OUT/c4ix-c4sp.c4r" > /dev/null
 # libc's tests of who may do what: files, root's calls, descriptors
 # and what a program hands the kernel (test-c4ix-perm, -priv, -fd and
 # -bound run them at both sizes), and of libc itself (test-c4ix-libc64)
-LIBC_TESTS="permtest privtest fdtest mmaptest pipetest sptest libctest pictest unixtest forktest regextest nettest pthreadtest randtest ptytest credtest getpasstest strops"
+LIBC_TESTS="permtest privtest fdtest mmaptest pipetest sptest libctest pictest unixtest forktest regextest nettest pthreadtest randtest bttest ptytest credtest getpasstest strops"
 say "libc's tests: boundtest iconvtest $LIBC_TESTS"
 par "-fno-builtin -c -I src/c4ix/libc/include" t_ src/c4ix/libc/tests boundtest $LIBC_TESTS
 par "-conforming -fno-builtin -c -I src/c4ix/libc/include" t_ src/c4ix/libc/tests iconvtest
@@ -251,6 +251,7 @@ cp src/c4ix/include/window.h "$OUT/c4ix-window.h"
 cp src/c4ix/include/wkapp.h "$OUT/c4ix-wkapp.h"
 cp src/c4ix/misc/config.guess "$OUT/c4ix-config.guess"
 cp src/c4ix/misc/config.sub "$OUT/c4ix-config.sub"
+cp src/c4ix/misc/config.site "$OUT/c4ix-config.site"
 cp src/c4ix/misc/more "$OUT/c4ix-more"
 cp src/c4ix/include/c4ix_user.h "$OUT/c4ix_user.h"
 cp src/c4ix/c4ix.h "$OUT/c4ix.h"

@@ -96,15 +96,18 @@ flush () {
 
 # The images the Code Explorer lists carry source maps (Makefile, IMG_G):
 # C4IX's kernel and every c4ix-*.c4r, and the games. An image with a map
-# is longer than its body, which ends at S (c4r-body.py).
+# is longer than its body, which ends at S (c4r-body.py). The images a
+# port built with gcc, which writes no maps yet (plan-gccpkg), are the
+# Makefile's GCC_IMAGES: passed over, and named.
 part_maps () {
 if [ "$(sed -n 's/^IMG_G := //p' Makefile)" = "-g" ]; then
-    nomap=""
+    nomap=""; bygcc=""
     for f in $IMAGES/c4ix32.c4r $IMAGES/disk/c4ix-*.c4r $IMAGES/games/*.c4r; do
         [ -f "$f" ] || continue
+        case " ${GCC_IMAGES:-} " in *" ${f#$IMAGES/} "*) bygcc="$bygcc ${f#$IMAGES/}"; continue ;; esac
         [ "$(python3 -I libjs/tests/c4r-body.py $f | cut -d' ' -f2)" -lt "$(stat -c %s $f)" ] || nomap="$nomap ${f#$IMAGES/}"
     done
-    if [ -z "$nomap" ]; then ok "the explorer's images carry source maps"
+    if [ -z "$nomap" ]; then ok "the explorer's images carry source maps${bygcc:+ (built by gcc, none yet:$bygcc)}"
     else bad "the explorer's images carry source maps (none in:$nomap)"; fi
 fi
 }
@@ -520,9 +523,21 @@ if echo "$out" | sed -n '/^getrandom 32: /,/randtest: done/p' | cmp -s - src/c4i
     ok "randtest: getrandom, /dev/urandom, clock_gettime and time() as the date"
 else bad "randtest: getrandom, /dev/urandom, clock_gettime and time() as the date"
      echo "$out" | sed -n '/^getrandom 32: /,/randtest: done/p' | diff - src/c4ix/libc/tests/randtest.txt | head -10; fi
+# ... and that run's `date`, the host's (the bttest run below has none)
 if echo "$out" | grep -qE '^[A-Z][a-z][a-z] [A-Z][a-z][a-z] [ 0-9][0-9] [0-9][0-9]:[0-9][0-9]:[0-9][0-9] UTC 20[2-9][0-9]$'; then
     ok "date: the host's date"
 else bad "date: the host's date"; echo "$out" | grep -i -E 'date|UTC' | head -3; fi
+
+# What GNU m4, flex and bison's gnulib ask of libc (helios
+# ~/gate/plans/plan-buildtools.md, T0): stdio_ext.h, fflush of a FILE being
+# read, tmpfile, long double, posix_spawn; bttest.txt, line by line, which
+# the host's glibc prints too
+out=$(printf 'bttest\nexit\n' | \
+      timeout 300 $LIBJS -m 64 -c 2000000000 -d $IMAGES/disk $IMAGES/c4ix32.c4r 2>/dev/null)
+if echo "$out" | sed -n '/^bttest: start/,/bttest: done/p' | cmp -s - src/c4ix/libc/tests/bttest.txt; then
+    ok "bttest: stdio_ext.h, fflush of input, tmpfile, long double, posix_spawn"
+else bad "bttest: stdio_ext.h, fflush of input, tmpfile, long double, posix_spawn"
+     echo "$out" | sed -n '/^bttest: start/,/bttest: done/p' | diff - src/c4ix/libc/tests/bttest.txt | head -10; fi
 
 # Pseudo-terminals (docs/c4ix-ssh.md, S1): a pair, the kernel's line
 # discipline (cooked lines and their echo, raw with VMIN and VTIME, the

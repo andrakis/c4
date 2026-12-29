@@ -1,4 +1,5 @@
-// float.h: IEEE single and double, as c4lc's float and double are
+// float.h: IEEE single and double, as c4lc's float and double are (and
+// long double, which is double)
 #ifndef __C4IX_FLOAT_H
 #define __C4IX_FLOAT_H 1
 #define FLT_RADIX 2
@@ -23,4 +24,21 @@
 #define DBL_MAX 1.7976931348623157e+308
 #define DBL_MIN 2.2250738585072014e-308
 #define DBL_EPSILON 2.2204460492503131e-16
+// long double is double to c4lc (c4lc-parse.lisp), so LDBL_* are DBL_*:
+// gnulib's float.h, vasnprintf and the *l modules take them as given
+#define LDBL_MANT_DIG DBL_MANT_DIG
+#define LDBL_DIG DBL_DIG
+#define LDBL_MIN_EXP DBL_MIN_EXP
+#define LDBL_MAX_EXP DBL_MAX_EXP
+#define LDBL_MIN_10_EXP DBL_MIN_10_EXP
+#define LDBL_MAX_10_EXP DBL_MAX_10_EXP
+#define LDBL_MAX DBL_MAX
+#define LDBL_MIN DBL_MIN
+#define LDBL_EPSILON DBL_EPSILON
+#define FLT_TRUE_MIN 1.40129846e-45F
+#define DBL_TRUE_MIN 4.9406564584124654e-324
+#define LDBL_TRUE_MIN DBL_TRUE_MIN
+#define FLT_DECIMAL_DIG 9
+#define DBL_DECIMAL_DIG 17
+#define LDBL_DECIMAL_DIG 17
 #endif

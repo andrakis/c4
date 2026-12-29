@@ -74,7 +74,9 @@ void win_p32(char *p, int v) { p[0] = v; p[1] = v >> 8; p[2] = v >> 16; p[3] = v
 int win_g32(char *p) {
     int v;
     v = (p[0] & 255) | ((p[1] & 255) << 8) | ((p[2] & 255) << 16) | ((p[3] & 255) << 24);
-    if (sizeof(int) == 8) { if (v & 0x80000000L) v = v - 0x80000000L - 0x80000000L; }
+    // 2^31, in decimal: c4's int, the word, in c4lc (14.44) and c4cc alike,
+    // which reads this file inside C4IX and has no L
+    if (sizeof(int) == 8) { if (v & 2147483648) v = v - 2147483648 - 2147483648; }
     return v;
 }
 int win_hi(long a) { if (sizeof(long) == 8) return (a >> 16) >> 16; return 0; }

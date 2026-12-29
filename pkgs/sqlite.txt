@@ -8,6 +8,7 @@ summary: SQLite, a self-contained SQL database engine, and its shell
 description: SQLite 3.55.0's command-line shell as /bin/sqlite3: SQL
  databases in a file each, with JSON, window functions and the math
  functions. Its interface, sqlite3.h and sqlite3ext.h, is with the
- system's headers in /usr/include/libc, for c99.
+ system's headers in /usr/include/libc, for c99. On the 32-bit system it
+ is built by gcc's C4 target, on the 64-bit one by c4lc.
 licence: Public domain
 publish: no

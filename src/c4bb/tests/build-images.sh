@@ -463,7 +463,7 @@ if [ ! -f $OUT/c4ix32.c4r ] || [ ! -f $PB/c4ix.c4r ] || \
     ./c4rlink32 -r .c4bb_ix_libc_iconv.c4o -o .c4bb_lib/libiconv.c4l > /dev/null
     keep .c4bb_ix_libc_iconv.c4o libc/iconv.c4o
     keep .c4bb_lib/libiconv.c4l lib/libiconv.c4l
-    say "libc's tests: libctest, pictest, unixtest, forktest, regextest, iconvtest, pthreadtest, nettest, randtest, ptytest, credtest, gamedirtest, permtest, privtest, fdtest, mmaptest, pipetest, sptest, boundtest, getpasstest"
+    say "libc's tests: libctest, pictest, unixtest, forktest, regextest, iconvtest, pthreadtest, nettest, randtest, bttest, ptytest, credtest, gamedirtest, permtest, privtest, fdtest, mmaptest, pipetest, sptest, boundtest, getpasstest"
     # libctest exercises it (libjs/tests/test-libjs.sh compares its output)
     lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/libctest.c .c4bb_ix_u.c4o > /dev/null
     ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-libctest.c4r > /dev/null
@@ -496,6 +496,9 @@ if [ ! -f $OUT/c4ix32.c4r ] || [ ! -f $PB/c4ix.c4r ] || \
     # randtest: the date and random numbers TLS needs (docs/c4ix-tls.md, TLS0)
     lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/randtest.c .c4bb_ix_u.c4o > /dev/null
     ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-randtest.c4r > /dev/null
+    # bttest: what m4, flex and bison's gnulib ask of libc (plan-buildtools.md, T0)
+    lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/bttest.c .c4bb_ix_u.c4o > /dev/null
+    ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-bttest.c4r > /dev/null
     # strops: libc's string functions held to their loops, the c4str accelerators' (docs/accel.md 7)
     lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/strops.c .c4bb_ix_u.c4o > /dev/null
     ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-strops.c4r > /dev/null
@@ -790,6 +793,7 @@ cp src/c4ix/include/wkapp.h $DISK/c4ix-wkapp.h
 # configure's config.guess and config.sub (/usr/share/misc: c4configure)
 cp src/c4ix/misc/config.guess $DISK/c4ix-config.guess
 cp src/c4ix/misc/config.sub $DISK/c4ix-config.sub
+cp src/c4ix/misc/config.site $DISK/c4ix-config.site
 # /usr/bin/more: Busybox's less (c4ix.vfs.txt)
 cp src/c4ix/misc/more $DISK/c4ix-more
 for f in README.txt hello.c bounce.c mouselock.c appdemo.c; do cp src/c4ix/examples/$f $DISK/c4ix-examples-$f; done

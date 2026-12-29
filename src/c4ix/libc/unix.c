@@ -121,6 +121,36 @@ static int path_errno(char *path) {
     return r < 0 && r != 0 - ERANGE && r != 0 - ENOSYS ? 0 - r : ENOENT;
 }
 
+// A path that ends in '/' (but "/" itself) names a directory, or nothing
+// (POSIX): C4IX's kernel looks the name up without the slash, so libc
+// answers as Linux does -- ENOTDIR for a file (through a symbolic link
+// too), EISDIR for one to make, EEXIST or ENOENT for a new name. gnulib's
+// configure checks stat, lstat, open, rename, rmdir, link, symlink,
+// readlink and mkfifo for it and replaces each that does not; its stat
+// replacement then hid libc.h's struct stat (stat is __c4ix64_stat at 32
+// bits): GNU m4's build, plan-buildtools.md T1. posix.c's use it too
+int __c4ix_slash(char *p) {
+    int n;
+    if (!p) return 0;
+    n = strlen(p);
+    return n > 1 && p[n - 1] == '/';
+}
+// PATH without its trailing slashes, in BUF (PATH_MAX); "/" stays
+static char *slash_cut(char *path, char *buf) {
+    int n;
+    n = strlen(path);
+    if (n >= PATH_MAX) return path;
+    memcpy(buf, path, n + 1);
+    while (n > 1 && buf[n - 1] == '/') buf[--n] = 0;
+    return buf;
+}
+// for a name to make that ends in '/': EEXIST if it is there, else ENOENT
+int __c4ix_slash_new(char *path) {
+    char buf[PATH_MAX];
+    struct stat s;
+    return fail(lstat(slash_cut(path, buf), &s) == 0 ? EEXIST : ENOENT);
+}
+
 int open(char *path, int flags, ...) {
     int fd; long st[4]; int mode;
     struct stat s;
@@ -138,6 +168,12 @@ int open(char *path, int flags, ...) {
     }
     if (NO_PATH(path)) return fail(ENOENT);
     if ((flags & O_DIRECTORY) && stat(path, &s) == 0 && !S_ISDIR(s.st_mode)) return fail(ENOTDIR);
+    // "NAME/": a directory, or nothing -- and nothing made by that name
+    // (stat says ENOTDIR itself for a file there)
+    if (__c4ix_slash(path) && stat(path, &s) < 0) {
+        if (errno == ENOTDIR) return -1;
+        if (flags & O_CREAT) return fail(EISDIR);
+    }
     // O_NOFOLLOW: a symbolic link at the end is refused with ELOOP. The
     // kernel enforces it in the VFS, in one step with the open (sys_open2),
     // so pass the bit through -- a libc lstat-then-open here would be the
@@ -220,7 +256,13 @@ ssize_t pwrite(int fd, void *buf, size_t n, off_t off) {
 // the kernel says why (ENOENT, EEXIST, EACCES, EXDEV ...); its -1 is EPERM:
 // not a file, or not the caller's to link (U2's protected hard links)
 int link(char *path, char *newpath) {
+    struct stat s;
     int r;
+    if (__c4ix_slash(newpath)) return __c4ix_slash_new(newpath);
+    if (__c4ix_slash(path)) {
+        if (stat(path, &s) < 0) return -1;
+        return fail(S_ISDIR(s.st_mode) ? EPERM : ENOTDIR);
+    }
     if ((r = ulink(path, newpath)) == 0) return 0;
     return fail(r < -1 ? 0 - r : EPERM);
 }
@@ -326,8 +368,18 @@ char *tmpnam(char *s) {
     return 0;
 }
 int rmdir(char *path) {
+    char buf[PATH_MAX], *p, *b;
+    struct stat s;
     int r;
-    return (r = uunlink(path)) < 0 ? unlink_err(path, r) : 0;
+    // what is not a directory (a link to one neither) is ENOTDIR, before the
+    // kernel's unlink, which takes a file too, is asked
+    p = slash_cut(path, buf);
+    if (lstat(p, &s) == 0 && !S_ISDIR(s.st_mode)) return fail(ENOTDIR);
+    // its last name . or ..: EINVAL, as POSIX has it ("d/." and "d/./")
+    b = strrchr(p, '/');
+    b = b ? b + 1 : p;
+    if (!strcmp(b, ".") || !strcmp(b, "..")) return fail(EINVAL);
+    return (r = uunlink(p)) < 0 ? unlink_err(p, r) : 0;
 }
 int mkdir(char *path, int mode) {
     long st[4]; int r;
@@ -363,8 +415,17 @@ int usleep(int us) { umsleep(us / 1000); return 0; }
 // one of the working directory's goes as "./TO". (Bare machines and C4DOS,
 // whose urename is a copy and a delete, take TO as a path.)
 int rename(char *from, char *to) {
-    char *t;
+    char *t, b1[PATH_MAX], b2[PATH_MAX];
+    struct stat s;
     int r;
+    // either one "NAME/": FROM must be a directory (ENOTDIR), and the
+    // kernel gets both without the slash
+    if (__c4ix_slash(from) || __c4ix_slash(to)) {
+        if (stat(from, &s) < 0) return -1;
+        if (!S_ISDIR(s.st_mode)) return fail(ENOTDIR);
+        from = slash_cut(from, b1);
+        to = slash_cut(to, b2);
+    }
     t = 0;
     if (strchr(from, '/') && !strchr(to, '/')) {
         if (!(t = malloc(strlen(to) + 3))) return fail(ENOMEM);
@@ -417,12 +478,15 @@ int stat(char *path, struct stat *s) {
     long st[ST_WORDS];
     if (NO_PATH(path) || ustat2(path, st, ST_WORDS) < 0) return fail(path_errno(path));
     stat_fill(s, st);
+    if (__c4ix_slash(path) && !S_ISDIR(s->st_mode)) return fail(ENOTDIR);
     return 0;
 }
 
-// a symbolic link's own record, not what it names (S_IFLNK, its target's length)
+// a symbolic link's own record, not what it names (S_IFLNK, its target's
+// length); "LINK/" is what it names, as stat says (POSIX)
 int lstat(char *path, struct stat *s) {
     long st[ST_WORDS];
+    if (__c4ix_slash(path)) return stat(path, s);
     if (NO_PATH(path) || ulstat2(path, st, ST_WORDS) < 0) return fail(path_errno(path));
     stat_fill(s, st);
     return 0;

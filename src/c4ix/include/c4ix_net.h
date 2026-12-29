@@ -31,7 +31,9 @@ enum {
     NS_ORPHAN = 7, NS_LIP = 8, NS_WORDS = 9,
     TS_CLOSED = 0, TS_LISTEN = 1, TS_SYNSENT = 2, TS_SYNRCVD = 3, TS_EST = 4
 };
-#define NET_ALL 0xffffffffL
+// 2^32-1, in decimal: c4's int, the word, in c4lc (14.44) and c4cc alike,
+// which reads this header inside C4IX and has no L
+#define NET_ALL 4294967295
 
 static int nsys(int num, long a, long b, long c) { return __c4_opcode(c, b, a, num); }
 // a socket: SOCK_UDP or SOCK_ICMP (echo); its fd, or -1

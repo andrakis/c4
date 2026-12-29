@@ -20,6 +20,7 @@ A line that starts with a space continues the key before it.
 | `group`, `summary`, `description`, `licence`, `publish`, `depends`, `recommends`, `provides` | any | copied into the package's +PKG |
 | `source` | the first | `no`: no NAME-source package of the repository's files (made by default) |
 | `omit` | the first | `yes`: no package at all from this block (sbk) |
+| `tree` | the first | a staged tree instead of a block: a port built inside C4IX by its own configure and make, installed with `DESTDIR` and brought out to `TREE/ix32` (and `TREE/ix64`) from the c4 tree's root. `files` and `skip` then name paths in it without the leading `/` (`usr/bin/*`, `usr/share/info/dir`); a symbolic link or a second name of a file is a `+LINKS` line; an arch whose tree isn't there is left out, saying so (`make NAME-built` makes it, by hand). No `NAME-source`: the fork is the source (helios `~/gate/plans/plan-buildtools.md`, B4) |
 
 `publish: no` keeps a package out of `pkgs-public`, the set the CD and any
 public repository get. Registered or private game data is never described

@@ -906,3 +906,51 @@ double erfc(double x) {
     if (x < -6.0) return 2.0;
     return x > 0 ? m_erfccf(x) : 2.0 - m_erfccf(-x);
 }
+
+// ---- long double, which is double to c4lc: the *l calls ----
+long double fabsl(long double x) { return fabs(x); }
+long double sqrtl(long double x) { return sqrt(x); }
+long double cbrtl(long double x) { return cbrt(x); }
+long double truncl(long double x) { return trunc(x); }
+long double floorl(long double x) { return floor(x); }
+long double ceill(long double x) { return ceil(x); }
+long double roundl(long double x) { return round(x); }
+long double expl(long double x) { return exp(x); }
+long double expm1l(long double x) { return expm1(x); }
+long double logl(long double x) { return log(x); }
+long double log10l(long double x) { return log10(x); }
+long double log2l(long double x) { return log2(x); }
+long double log1pl(long double x) { return log1p(x); }
+long double sinl(long double x) { return sin(x); }
+long double cosl(long double x) { return cos(x); }
+long double tanl(long double x) { return tan(x); }
+long double asinl(long double x) { return asin(x); }
+long double acosl(long double x) { return acos(x); }
+long double atanl(long double x) { return atan(x); }
+long double sinhl(long double x) { return sinh(x); }
+long double coshl(long double x) { return cosh(x); }
+long double tanhl(long double x) { return tanh(x); }
+long double rintl(long double x) { return rint(x); }
+long double nearbyintl(long double x) { return nearbyint(x); }
+long double asinhl(long double x) { return asinh(x); }
+long double acoshl(long double x) { return acosh(x); }
+long double atanhl(long double x) { return atanh(x); }
+long double erfl(long double x) { return erf(x); }
+long double erfcl(long double x) { return erfc(x); }
+long double copysignl(long double x, long double y) { return copysign(x, y); }
+long double hypotl(long double x, long double y) { return hypot(x, y); }
+long double fmodl(long double x, long double y) { return fmod(x, y); }
+long double fminl(long double x, long double y) { return fmin(x, y); }
+long double fmaxl(long double x, long double y) { return fmax(x, y); }
+long double powl(long double x, long double y) { return pow(x, y); }
+long double atan2l(long double y, long double x) { return atan2(y, x); }
+long double modfl(long double x, long double *ip) { double i, r; r = modf(x, &i); *ip = i; return r; }
+long double frexpl(long double x, int *e) { return frexp(x, e); }
+long double ldexpl(long double x, int n) { return ldexp(x, n); }
+long double scalbnl(long double x, int n) { return scalbn(x, n); }
+long lroundl(long double x) { return lround(x); }
+long long llroundl(long double x) { return llround(x); }
+
+// difftime (time.h's, declared in libc.h): A - B in seconds, as a double;
+// here, as it is libc's floating-point unit
+double difftime(long a, long b) { return (double)(a - b); }    // (time_t is a long: libc.h; math.c includes no header)

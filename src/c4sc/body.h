@@ -496,7 +496,11 @@ static int sc_run (int argc, char **argv) {
 	else if (argc > 0 && !memcmp(*argv, "pp", 3)) { pp = 1; --argc; ++argv; }
 	else if (argc > 0 && !memcmp(*argv, "ast", 4)) { ast = 1; --argc; ++argv; }
 	else if (argc > 0 && !memcmp(*argv, "opt", 4)) { --argc; ++argv; }
-	if (argc > 0 && !memcmp(*argv, "-mfuse", 7)) { fuse = 1; --argc; ++argv; }
+	// opt mode's -mfuse, and only opt mode's: taken here for every mode,
+	// it was "compile -mfuse"'s too, and compile never saw the flag -- an
+	// unfused, unoptimized image where c4lc.lisp writes a fused one
+	if (!tokens && !pp && !ast && !pptok && !comp && !cpp
+	    && argc > 0 && !memcmp(*argv, "-mfuse", 7)) { fuse = 1; --argc; ++argv; }
 	if (!tokens && !pp && !ast && !pptok && !comp && !cpp && argc < 2) { printf("usage: c4sc-host [opt] [-mfuse] in.c4r out.c4r\n"); return 1; }
 	in = *argv; outname = (tokens || pp || ast || pptok || comp || cpp) ? 0 : argv[1];
 

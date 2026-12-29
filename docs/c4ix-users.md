@@ -574,7 +574,7 @@ So the live desktop and the text consoles are live's, asked nothing; the install
 through doas without asking. The images and the packages have no `live`, and c4si does not copy
 the running system's people, so an installed disk never has one. Without the MMU the boot is
 root's as before (init says why). Not live: the CD's install entries (root's `setup` and
-`desktop --install`, as before) and the hypervisor's: VM 0's desktop stays root's (NR8, below).
+`desktop --install`, as before) and the hypervisor's: VM 0's desktop stays root's (NR8, above).
 
 **Games' saves** (NR9). A game's own folder, `/usr/games/NAME`, is root's (and on the CD and the
 page, the host's): a user cannot keep settings or saved games there. So each game's C4IX glue

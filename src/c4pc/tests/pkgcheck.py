@@ -96,6 +96,12 @@ if cmd == 'extra':
         ('+PKG', b'name: conflict\nversion: 1\narch: all\nsize: 10\nsummary: claims frotz-32\'s program\n'),
         ('+FILES', f'/usr/games/frotz/frotz.c4r {len(data)} {hashlib.sha256(data).hexdigest()}\n'.encode()),
         ('+LINKS', b''), ('+APPS', b''), ('usr/games/frotz/frotz.c4r', data)])
+    # a package for a machine this one is not (K3b): pkg install must refuse it
+    data = b'#!/bin/sh\necho or1k\n'
+    pack(os.path.join(out, 'otherarch.pkg'), [
+        ('+PKG', b'name: otherarch-or1k\nversion: 1\narch: or1k\nsize: 1\nsummary: an OpenRISC package, refused here\n'),
+        ('+FILES', f'/usr/bin/otherarch {len(data)} {hashlib.sha256(data).hexdigest()}\n'.encode()),
+        ('+LINKS', b''), ('+APPS', b''), ('usr/bin/otherarch', data)])
     t, ms = members(find(repo, 'advent-32'))
     mems = []
     for m in t.getmembers():
@@ -137,7 +143,7 @@ if cmd == 'extra':
     data = open(os.path.join(newer, 'ix32', fn), 'rb').read()
     open(os.path.join(newer, 'INDEX'), 'w').write(man + f'kb: {(size + 1023) // 1024}\nfile: ix32/{fn}\n'
                                                    f'sha256: {hashlib.sha256(data).hexdigest()}\n')
-    print('pkgcheck: conflict.pkg, damaged.pkg, bad/ and newer/ in', out)
+    print('pkgcheck: conflict.pkg, damaged.pkg, otherarch.pkg, bad/ and newer/ in', out)
 elif cmd == 'bump':
     repo, out, name, path, text = sys.argv[2:7]
     src = find(repo, name)

@@ -221,6 +221,13 @@ EOF
   # a key line to paste after sshd add ', with two spaces and a # in its
   # comment (this test's host key: any ed25519 key's line will do)
   export C4_KEYLINE="$(cut -d' ' -f1,2 $W/hostkey.pub)  pasted  key  #$bits"
+  # the C library this disk's Busybox loads, for ssh-pty.py's library
+  # check: /bin/busybox is c4ix-busybox.c4r, whose format byte (its fourth)
+  # is 4 for an LP64 image (PORTS_LP64=1, plan-lp64 L6), which loads
+  # /lib/lp64/libc.c4s
+  C4_BB_LIBC=/lib/libc.c4s
+  [ "$(od -An -tu1 -j3 -N1 $base/c4ix-busybox.c4r 2> /dev/null | tr -d ' ')" = 4 ] && C4_BB_LIBC=/lib/lp64/libc.c4s
+  export C4_BB_LIBC
   python3 $HERE/ssh-pty.py $m/pty.log ssh "${SSHO[@]}" -o NumberOfPasswordPrompts=1 -tt root@127.0.0.1 > $m/pty.out 2>&1
   st=$?
   while read -r l; do case $l in ok*) ok "$bits: ${l#ok }" ;; FAIL*) bad "$bits: ${l#FAIL }" ;; esac; done < $m/pty.out

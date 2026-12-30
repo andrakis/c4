@@ -1,6 +1,4 @@
 from: ports/postgres
-# no postgres-source: the release's tree is 200 MB, and the fork is its source
-source: no
 package: postgres
 arch: ix32
 files: *

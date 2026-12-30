@@ -136,8 +136,8 @@ done
 # cedb, the code engine's database server (docs/codeengine.md): src/c4ix/ce's
 # three modules, linked together (src/c4ix/user/BUILD.B4K)
 say "cedb"
-par "-c -D C4IX_SHARED -I src/c4ix/include" ce_ src/c4ix/ce ce_ces1 c4rx cedb ce ceimport
-$LINK $T/ce_ce_ces1.c4o $T/ce_c4rx.c4o $T/ce_cedb.c4o -l $T/lib/libc4ix.c4s -o "$OUT/c4ix-cedb.c4r" > /dev/null
+par "-c -D C4IX_SHARED -I src/c4ix/include" ce_ src/c4ix/ce ce_ces1 c4rx pgwire cepg cedb ce ceimport
+$LINK $T/ce_ce_ces1.c4o $T/ce_c4rx.c4o $T/ce_pgwire.c4o $T/ce_cepg.c4o $T/ce_cedb.c4o -l $T/lib/libc4ix.c4s -o "$OUT/c4ix-cedb.c4r" > /dev/null
 # ... and ce, which runs it and httpd for the page (M1.6), and the page and
 # ceapi themselves, for the manifest's /var/ce (#@ce, below)
 $LINK $T/ce_ce.c4o -l $T/lib/libc4ix.c4s -o "$OUT/c4ix-ce.c4r" > /dev/null

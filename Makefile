@@ -4825,6 +4825,13 @@ PHONY += test-ce-lisp
 test-pgwire: $(LC64_BIN) $(LC32_BIN)
 	bash tools/ce/test-pgwire.sh
 PHONY += test-pgwire
+# plan-cepg P2: `cedb load` and `cedb drop` against a real PostgreSQL (the postgres
+# port's tree, PG_TREE) in 32-bit C4IX under c4pc-host, as test-postgres runs it:
+# three builds loaded, every table of each checked row for row against the CES1
+# store (tools/ce/ce-pgcheck.mjs), a drop and a reload. CE_PGSQL= another tree
+test-ce-pg: postgres-built c4bb-images c4pc-host .c4pc/disk64.tar $(LC32_BIN)
+	CE_PGSQL=$${CE_PGSQL:-$(PG_TREE)} bash tools/ce/test-ce-pg.sh
+PHONY += test-ce-pg
 # plan-cegcc C0: gcc's C4 target writes source maps (c4-gcc c4-maps): the probe
 # tools/ce/gccmap-probe.c at -O0, -O2, -Os with -g and -g0, objects and images,
 # read by libjs/c4r.js; -g changing only the trailer; the -O2 image imported

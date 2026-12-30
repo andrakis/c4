@@ -1,0 +1,52 @@
+#!/bin/ash
+# ce-pg-run.sh -- run by C4IX's ash as root from test-ce-pg's disk (plan-cepg): PostgreSQL
+# from /mnt/a/pg (bin, share, lib), started as the port's own test starts it
+# (ports/postgres/c4/tests/pg-run.sh); a role cedb and an SQL_ASCII database ce; then
+# cedb (/mnt/a/cedb.c4r) loading the store /mnt/a/db's builds (/mnt/a/builds.txt), each
+# timed, and /mnt/a/check.sql's lines (ce-pgcheck.mjs) after each step:
+#   check1: every build loaded;  a load of a build there refused;
+#   check2: build DROP (/mnt/a/drop.txt) dropped;  a drop of a build not there refused;
+#   check3: DROP loaded again (check1's lines again)
+# Every line for the host starts PG, CE or CHK.
+B=/mnt/a/pg/bin
+ulimit -s 4096
+adduser -D -H -s /bin/ash postgres
+chmod 1777 /tmp
+mkdir /mnt/a/pgdata /mnt/a/pglog 2>/dev/null
+chown postgres /mnt/a/pgdata /mnt/a/pglog
+chmod 700 /mnt/a/pgdata
+P() { su -s /bin/ash -c "export PATH=$B:/usr/busybox/mmu/bin:/usr/busybox/bin:\$PATH; $*" postgres; }
+P "initdb -D /mnt/a/pgdata -U postgres --no-locale -E UTF8 --no-sync --no-instructions -c shared_buffers=16MB -c max_connections=12" > /mnt/a/pglog/initdb.out 2>&1
+echo "PG initdb rc=$?"
+P "pg_ctl -D /mnt/a/pgdata -l /mnt/a/pglog/pg.log -w -t 900 -o \"-c listen_addresses=127.0.0.1 -c unix_socket_directories=''\" start" > /dev/null 2>&1
+echo "PG start rc=$?"
+Q="-h 127.0.0.1 -U postgres"
+# the package has psql but not createuser or createdb: the role and the database by SQL
+P "psql $Q -d postgres -X -q -c 'CREATE ROLE cedb LOGIN' -c \"CREATE DATABASE ce OWNER cedb ENCODING 'SQL_ASCII' TEMPLATE template0 LC_COLLATE 'C' LC_CTYPE 'C'\""
+echo "PG createdb rc=$?"
+check() { P "psql -h 127.0.0.1 -U cedb -d ce -X -At -f /mnt/a/check.sql" 2>&1 | sed "s/^CHK /CHK $1 /"; }
+for b in $(cat /mnt/a/builds.txt); do
+  t0=$(date +%s)
+  /mnt/a/cedb.c4r load $b -D /mnt/a/db > /mnt/a/pglog/load$b.out 2>&1
+  echo "CE load $b rc=$? $(( $(date +%s) - t0 )) s"
+  sed "s/^/CE load $b: /" /mnt/a/pglog/load$b.out | tail -12
+done
+check 1
+set -- $(cat /mnt/a/builds.txt); b=$1
+/mnt/a/cedb.c4r load $b -D /mnt/a/db > /mnt/a/pglog/again.out 2>&1
+echo "CE again rc=$? $(grep -c 'never rewritten' /mnt/a/pglog/again.out)"
+d=$(cat /mnt/a/drop.txt)
+/mnt/a/cedb.c4r drop $d > /mnt/a/pglog/drop.out 2>&1
+echo "CE drop $d rc=$?"
+check 2
+/mnt/a/cedb.c4r drop 99 > /mnt/a/pglog/drop99.out 2>&1
+echo "CE drop99 rc=$? $(grep -c 'is not in the database' /mnt/a/pglog/drop99.out)"
+/mnt/a/cedb.c4r load $d -D /mnt/a/db > /mnt/a/pglog/reload.out 2>&1
+echo "CE reload $d rc=$?"
+check 3
+P "psql -h 127.0.0.1 -U cedb -d ce -X -At -c \"select pg_database_size('ce')\"" | sed 's/^/CE size /'
+du -s /mnt/a/pgdata | sed 's/^/CE du /'
+free | sed 's/^/CE free /' | head -3
+P "pg_ctl -D /mnt/a/pgdata -w -t 600 -m fast stop" > /dev/null 2>&1
+echo "PG stop rc=$?"
+tail -5 /mnt/a/pglog/pg.log | sed 's/^/PG log: /'

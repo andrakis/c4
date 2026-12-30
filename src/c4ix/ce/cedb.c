@@ -33,6 +33,10 @@
 
 #include "ce_backend.h"
 #include "c4ix_net.h"
+#include "pgwire.h"
+// cepg.c (plan-cepg): the store in PostgreSQL
+int cepg_load(struct ce_be *be, struct pgw *c, int build, int quiet);
+int cepg_drop(struct pgw *c, int build, int quiet);
 
 enum {
     PORT = 7070, O_NONBLOCK = 2048, SIGTERM = 15, SIGKILL = 9,
@@ -61,6 +65,9 @@ static int usage() {
     ufprintf(STDERR, "       cedb                  whether it is on\n");
     ufprintf(STDERR, "       cedb -d|-f [OPTIONS]  serve, in the background or the foreground\n");
     ufprintf(STDERR, "       cedb -1 [OPTIONS] REQUEST...   the answers on standard output\n");
+    ufprintf(STDERR, "       cedb load N [-D DIR] [PG]      build N of the store copied into PostgreSQL (plan-cepg)\n");
+    ufprintf(STDERR, "       cedb drop N [PG]               build N taken out of PostgreSQL\n");
+    ufprintf(STDERR, "       PG: -P HOST:PORT (127.0.0.1:5432) -U USER (cedb) -B DATABASE (ce)\n");
     return 2;
 }
 
@@ -1390,10 +1397,23 @@ static int openstore(char *db, char *bename) {
     return 0;
 }
 
+// PostgreSQL's address, user and database (cedb load, drop; -b pg)
+static char *pghost = "127.0.0.1", *pguser = "cedb", *pgdb = "ce";
+static int pgport = 5432;
+static struct pgw pgc;
+static int pgopen() {
+    pgw_init(&pgc);
+    if (pgw_open(&pgc, pghost, pgport, pguser, pgdb, "") < 0) {
+        ufprintf(STDERR, "%s: PostgreSQL at %s:%d (user %s, database %s): %s\n", me, pghost, pgport, pguser, pgdb, pgc.err);
+        return -1;
+    }
+    return 0;
+}
+
 int main(int argc, char **argv) {
-    int k, port, mode, fd, pid, st, s;
-    char line[300], pt[12], *db, *bename;
-    port = PORT; db = DB; bename = "ces1";
+    int k, port, mode, fd, pid, st, s, build;
+    char line[300], pt[12], *db, *bename, *c;
+    port = PORT; db = DB; bename = "ces1"; build = 0;
     mode = 0;
     if (argc == 1 || (argc == 2 && !ustrcmp(argv[1], "status"))) return status();
     if (!ustrcmp(argv[1], "on")) mode = 'o';
@@ -1401,8 +1421,14 @@ int main(int argc, char **argv) {
     else if (!ustrcmp(argv[1], "-d")) mode = 'd';
     else if (!ustrcmp(argv[1], "-f")) mode = 'f';
     else if (!ustrcmp(argv[1], "-1")) mode = '1';
+    else if (!ustrcmp(argv[1], "load")) mode = 'L';
+    else if (!ustrcmp(argv[1], "drop")) mode = 'X';
     else return usage();
     k = 2;
+    if (mode == 'L' || mode == 'X') {
+        if (argc < 3 || (build = uatoi(argv[2])) < 1) return usage();
+        k = 3;
+    }
     nopt = 0;
     while (k < argc && argv[k][0] == '-') {
         if (k + 1 >= argc || nopt > 6) return usage();
@@ -1410,11 +1436,31 @@ int main(int argc, char **argv) {
         else if (!ustrcmp(argv[k], "-D")) db = argv[k + 1];
         else if (!ustrcmp(argv[k], "-b")) bename = argv[k + 1];
         else if (!ustrcmp(argv[k], "-c")) ce_cache_kb = uatoi(argv[k + 1]);
+        else if (!ustrcmp(argv[k], "-P")) {
+            pghost = argv[k + 1];
+            c = pghost; while (*c && *c != ':') ++c;
+            if (*c) { *c = 0; pgport = uatoi(c + 1); }
+        }
+        else if (!ustrcmp(argv[k], "-U")) pguser = argv[k + 1];
+        else if (!ustrcmp(argv[k], "-B")) pgdb = argv[k + 1];
         else return usage();
         opts[nopt++] = argv[k]; opts[nopt++] = argv[k + 1];
         k = k + 2;
     }
-    if (port <= 0 || port > 65535 || ce_cache_kb < 64) return usage();
+    if (port <= 0 || port > 65535 || ce_cache_kb < 64 || pgport <= 0 || pgport > 65535) return usage();
+    if ((mode == 'L' || mode == 'X') && k != argc) return usage();
+    if (mode == 'L') {
+        if (openstore(db, "ces1") < 0 || pgopen() < 0) return 1;
+        k = cepg_load(be, &pgc, build, 0);
+        pgw_free(&pgc);
+        return k < 0 ? 1 : 0;
+    }
+    if (mode == 'X') {
+        if (pgopen() < 0) return 1;
+        k = cepg_drop(&pgc, build, 0);
+        pgw_free(&pgc);
+        return k < 0 ? 1 : 0;
+    }
     if (mode == '1') {
         if (k == argc) return usage();
         if (openstore(db, bename) < 0) return 1;

@@ -551,15 +551,15 @@ if [ ! -f $OUT/c4ix32.c4r ] || [ ! -f $PB/c4ix.c4r ] || \
         keep $DISK/c4ix-$u.c4r bin/c4ix-$u.c4r
     done
     # cedb, the code engine's database server (docs/codeengine.md): src/c4ix/ce's
-    # three modules, linked together (BUILD.B4K's names for their objects)
+    # five modules, linked together (BUILD.B4K's names for their objects)
     item cedb
-    for m in ce_ces1:ce_ces1 c4rx:ce_c4rx cedb:cedb; do
+    for m in ce_ces1:ce_ces1 c4rx:ce_c4rx pgwire:ce_pgwire cepg:ce_cepg cedb:cedb; do
         lc32 -c $C4IX_CELLS -O $G -c -D C4IX_SHARED -I src/c4ix/include src/c4ix/ce/${m%%:*}.c .c4bb_ix_${m##*:}.c4o > /dev/null
         keep .c4bb_ix_${m##*:}.c4o user/${m##*:}.c4o
     done
-    ./c4rlink32 .c4bb_ix_ce_ces1.c4o .c4bb_ix_ce_c4rx.c4o .c4bb_ix_cedb.c4o -l .c4bb_lib/libc4ix.c4s -o $DISK/c4ix-cedb.c4r > /dev/null
+    ./c4rlink32 .c4bb_ix_ce_ces1.c4o .c4bb_ix_ce_c4rx.c4o .c4bb_ix_ce_pgwire.c4o .c4bb_ix_ce_cepg.c4o .c4bb_ix_cedb.c4o -l .c4bb_lib/libc4ix.c4s -o $DISK/c4ix-cedb.c4r > /dev/null
     keep $DISK/c4ix-cedb.c4r bin/c4ix-cedb.c4r
-    rm -f .c4bb_ix_ce_ces1.c4o .c4bb_ix_ce_c4rx.c4o .c4bb_ix_cedb.c4o
+    rm -f .c4bb_ix_ce_ces1.c4o .c4bb_ix_ce_c4rx.c4o .c4bb_ix_ce_pgwire.c4o .c4bb_ix_ce_cepg.c4o .c4bb_ix_cedb.c4o
     # vmd is vm, its argv[0] saying autostart (src/c4ix/user/vm.c)
     cp $DISK/c4ix-vm.c4r $DISK/c4ix-vmd.c4r
     keep $DISK/c4ix-vmd.c4r bin/c4ix-vmd.c4r

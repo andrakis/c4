@@ -55,6 +55,11 @@ function lower(n, less) {
   while (lo < hi) { const m = (lo + hi) >> 1; if (less(m)) lo = m + 1; else hi = m; }
   return lo;
 }
+// function F's instructions in A (analyse's, in offset order): [first, past the last]
+function insnRun(a, f) {
+  const at = off => lower(a.insns.length, j => a.insns[j].off < off);
+  return [at(f.start), at(f.start + f.words)];
+}
 
 // a name filter: "^abc" a prefix, else a part anywhere; "" everything
 function matcher(q) {
@@ -152,10 +157,12 @@ export class Oracle {
     const refObj = r => ({ image: r.image, from: nul(r.from), fromsym: nul(r.fromsym), at: r.at, kind: r.kind, target: nul(r.target), delta: sgn(r.delta) });
     const funcObj = f => ({ id: f.id, name: s.str(f.name), start: f.start, words: f.words, file: nul(f.file), line: f.line,
                             endline: f.endline, flags: f.flags, nth: f.nth });
-    // the function's instructions as c4r.js decodes and names them
+    // the function's instructions as c4r.js decodes and names them (a's are
+    // in offset order, so the function's are a run found by binary search)
     const insnsOf = f => {
       const a = this.analysed(s, f.image), fn = a.funcs[f.id - T.images[f.image].func0];
-      return a.insns.filter(ins => ins.off >= f.start && ins.off < f.start + f.words).map(ins => ({ ins, fn, a }));
+      const [lo, hi] = insnRun(a, f);
+      return a.insns.slice(lo, hi).map(ins => ({ ins, fn, a }));
     };
     // the references to (kind, target), in refs-to.idx's order
     const refsTo = (kind, target) => {
@@ -177,11 +184,9 @@ export class Oracle {
       const memo = `${im.id} ${decode}`;
       if (sn.sides.has(memo)) return sn.sides.get(memo);
       const a = decode ? this.analysed(sn, im.id) : null;
-      // instructions from offset OFF on: the first's position (a's are in offset order)
-      const at = off => lower(a.insns.length, j => a.insns[j].off < off);
       const fs = sn.tables.funcs.slice(im.func0, im.func0 + im.nfunc).map(f => {
-        const name = sn.str(f.name);
-        return { f, id: f.id, name, words: f.words, key: funcKey(sn, f), insns: a ? at(f.start + f.words) - at(f.start) : 0 };
+        const name = sn.str(f.name), run = a ? insnRun(a, f) : [0, 0];
+        return { f, id: f.id, name, words: f.words, key: funcKey(sn, f), insns: run[1] - run[0] };
       });
       fs.sort((x, y) => bytesCmp(x.key, y.key) || x.id - y.id);
       const sd = { im, fs, total: fs.reduce((t, x) => t + x.insns, 0) };
@@ -370,8 +375,10 @@ export class Oracle {
         }
         const im = image('image'); done();
         const a = this.analysed(s, im.id);
-        return { build, image: im.id, funcs: T.funcs.slice(im.func0, im.func0 + im.nfunc).map(f => ({
-          func: f.id, insns: a.insns.filter(ins => ins.off >= f.start && ins.off < f.start + f.words).length })) };
+        return { build, image: im.id, funcs: T.funcs.slice(im.func0, im.func0 + im.nfunc).map(f => {
+          const [lo, hi] = insnRun(a, f);
+          return { func: f.id, insns: hi - lo };
+        }) };
       }
     }
     return null;

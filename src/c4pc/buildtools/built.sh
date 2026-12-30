@@ -43,6 +43,9 @@
 #                  first (perl's extensions, from miniperl's xsubpp) in
 #                  minutes, not hours. Never for the build a package is
 #                  made from
+#   BUILT_KEEP=1  a build that succeeds keeps its disk as well (the build
+#                  tree, for running a port's own tests in C4IX after it,
+#                  and for BUILT_REUSE)
 set -u
 N=${1:?NAME}; shift
 P=ports/$N
@@ -129,5 +132,5 @@ rm -rf $OUT/ix32 $W/stage
 debugfs -R "rdump /stage $W" $W/disk.img > /dev/null 2>&1
 [ -d $W/stage ] || { echo "built: no /stage on the disk"; exit 1; }
 mv $W/stage $OUT/ix32
-rm -f $W/disk.img
+if [ "${BUILT_KEEP:-0}" = 1 ]; then echo "built: the disk is kept (BUILT_KEEP): $W/disk.img"; else rm -f $W/disk.img; fi
 echo "built: $OUT/ix32: $(find $OUT/ix32 -type f | wc -l) files, $(du -sh $OUT/ix32 | cut -f1)"

@@ -3087,6 +3087,8 @@
 			(p:globalvar ty n a2 q))))))))
 ;; `T (*f(A))(B)`: a function f taking A that returns a pointer to a
 ;; function taking B returning T -- SQLite's unixDlSym (c4lc-design 14.38).
+;; Its name may be in parentheses, `T (*(f(A)))(B)`: perl's Configure
+;; probes every function with `void *(*(p()))() { return &NAME; }`.
 ;; The pointer is a word, its type read from (B); (A) goes back after the
 ;; name, and the declarator reads f's prototype or definition as it would
 ;; have, returning that type
@@ -3099,17 +3101,23 @@
 		(define k (head (head ts)))
 		(if (if (= k 'Mul) true (if (= k 'Const) true (= k 'Volatile)))
 			(next p:fnretfn/2 (tail ts))
-		(if (= k 'Id) (= (head (head (tail ts))) 'Lparen) false)))))
+		(if (= k 'Id) (= (head (head (tail ts))) 'Lparen)
+		(if (= k 'Lparen)
+			(if (= (head (head (tail ts))) 'Id) (= (head (head (tail (tail ts)))) 'Lparen) false)
+			false))))))
 (define p:fnretfn (lambda (ty attr)
 	(begin
 		(p:advance)
 		(p:advance)
 		(define stars (p:fnstars 0))
 		(p:skipquals)
+		(define wrap (= (p:kind) 'Lparen))
+		(if wrap (p:advance) nil)
 		(define n (p:value))
 		(set! p:nameloc (p:line))
 		(p:advance)
 		(define ps (p:grabparens 0 (list)))
+		(if wrap (p:expect 'Rparen ") after a function's name in parentheses") nil)
 		(p:expect 'Rparen ") in a function declarator")
 		(define rt (+ stars (p:fnsig (p:fnrty ty))))
 		(set! p:toks (+ ps p:toks))

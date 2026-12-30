@@ -3398,3 +3398,15 @@ names counts as a type.
 test-c4lc-vla: the error, with the names, for `long double f(long double
 x, y)` and for a name before a typed one, and K&R's `int f(a, b) char *a;`
 as before.
+
+### 14.53 A function returning a function pointer, its name in parentheses (plan-perl P2, 2026-12-30)
+
+`void *(*(p()))() { return &NAME; }` is perl's Configure's probe of every
+function: about 400 of them. p is a function returning a pointer to a
+function returning `void *`, written with its name and parameter list in
+parentheses. 14.38's p:fnretfn read `T (*f(A))(B)` only, so c4lc said
+"expected ) in a function pointer declarator". Configure then took every
+function for missing: sigaction, snprintf, readlink, copysign and the
+rest. p:fnretfn? and p:fnretfn now take the parenthesized name too.
+c4lc_declfn.c has the probe's form (gcc's answer). c4fc is unchanged, as
+it was for 14.38.

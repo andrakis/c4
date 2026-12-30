@@ -3410,3 +3410,28 @@ function for missing: sigaction, snprintf, readlink, copysign and the
 rest. p:fnretfn? and p:fnretfn now take the parenthesized name too.
 c4lc_declfn.c has the probe's form (gcc's answer). c4fc is unchanged, as
 it was for 14.38.
+
+### 14.54 `c ? p : NULL`, and `*fp` as a value (plan-perl P3, 2026-12-30)
+
+`?:` took its type from its second branch unless the usual arithmetic
+conversions applied, so `c ? p : NULL` was a `void *` and `c ? p : 0` an
+int. C (6.5.15p6) gives both p's type: a null pointer constant takes the
+other operand's. perl's `OpSIBLING(o)` is
+`(0 + (o)->op_moresib ? (o)->op_sibparent : NULL)`, and a member of it was
+"not a struct" (builtin.c, op.c, peep.c, sv.c, universal.c). g:npcarm?
+(a pointer first, then `0` or `0` cast to a pointer) makes the result the
+pointer's type, in g:condtype and g:condexpr. It's a word either way, so
+only the type changes, never the code. `(c ? ip : 0) + 1` is now scaled by
+ip's element, as C has it.
+
+`*fp` of a function pointer, used as a value (`if (*tab->Pushed && ...)`,
+perlio.c), was a "bad dereference". It is a function designator, which
+becomes the pointer again: fp's value and type (g:derefty, and g:expr's
+deref). A call `(*fp)(x)` was already read as a call through fp.
+The rule needs fp typed as a function pointer. At 32 bits a function
+pointer with parameters is one, and so is every function pointer under
+-mlp64 (perl's builds). Without -mlp64 at 64 bits (ILP64), p:fnsig types
+an int-returning function pointer with no floating-point parameters as a
+plain int, so `*fp` of one is still refused.
+
+c4lc_cnull.c (test-c4lc-vla) holds both to gcc's output at 32 and 64 bits.

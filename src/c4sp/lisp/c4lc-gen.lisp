@@ -2184,7 +2184,7 @@
 		(if (if (= h 'call) true (= h 'cmpd)) (if (= h 'call) (g:callty (g:find (g:second e))) (index e 2))
 		(if (= h 'calle) (g:tgtret (g:calltgt (g:second e)))
 		(if (= h 'assign) (g:lvtype (g:second e))
-		(if (= h 'deref) (g:decay (- (g:typeof (g:second e)) g:PTR))
+		(if (= h 'deref) (g:derefty (g:typeof (g:second e)))
 		(if (= h 'addr) (g:addrty (g:second e) (g:lvtype (g:second e)))
 		(if (= h 'lognot) g:INT
 		(if (if (= h 'bitnot) true (= h 'neg)) (g:unres (g:typeof (g:second e)))
@@ -2266,15 +2266,32 @@
 			(not (if (= h 'eq) true (if (= h 'ne) true (if (= h 'lt) true
 				(if (= h 'gt) true (if (= h 'le) true (= h 'ge)))))))
 		false) false) false)))
+;; *X's type: what X points to, but *fp of a function pointer is a function
+;; designator, which becomes the pointer again (c4lc-design 14.54)
+(define g:derefty (lambda (t)
+	(if (g:fnty? t) t (g:decay (- t g:PTR)))))
 (define g:condtype (lambda (e)
 	(begin
 		(define tt (g:typeof (g:third e)))
 		(define et (g:typeof (index e 3)))
+		(if (g:npcarm? tt (index e 3)) tt
 		(if (g:fpbin? tt et) (if (g:fp? tt) (if (g:fp? et) (g:fpuac tt et) tt) et)
 		(if (g:lp?) (g:lpcond tt et)
 		(if (g:llop? false tt et) (g:uac tt et)
 		(if (g:longbin? tt et) (g:uac tt et)
-		(if (g:unsbin? tt et) (g:uac tt et) et))))))))
+		(if (g:unsbin? tt et) (g:uac tt et) et)))))))))
+;; a pointer then a null pointer constant, `c ? p : NULL` (C 6.5.15p6): the
+;; pointer's type, as `c ? NULL : p` has always had (c4lc-design 14.54):
+;; perl's OpSIBLING(o)->op_type, and (c ? ip : 0) + 1 scaled by ip's element
+(define g:npcarm? (lambda (tt x)
+	(if (g:isptr tt) (g:npc? x) false)))
+(define g:npc? (lambda (x)
+	(if (= 'list (typeof x))
+		(if (empty? x) false
+		(if (= (head x) 'num) (= (g:second x) 0)
+		(if (= (head x) 'cast) (if (g:isptr (g:second x)) (g:npc? (g:third x)) false)
+		false)))
+	false)))
 ;; -mlp64's ?: has C's type (6.5.15), not the else-arm's: two arithmetic arms
 ;; meet in the usual arithmetic conversions, a function pointer against an
 ;; integer (its null constant) is the function pointer, and so is a pointer
@@ -3386,13 +3403,18 @@
 		(if (= h 'deref)
 			(begin
 				(g:expr (g:second e))
+				;; *fp of a function pointer is the pointer's value: a
+				;; function designator, which becomes the pointer again (perl's
+				;; `if (*tab->Pushed && ...)`, c4lc-design 14.54)
+				(if (g:fnty? g:ty) nil
+				(begin
 				(if (g:isptr g:ty) nil (g:die "bad dereference"))
 				(set! g:ty (- g:ty g:PTR))
 				(if (g:svalue? g:ty)
 					(set! g:lastarray true)   ;; *structptr is an address
 				(if (g:rowty? g:ty)
 					(begin (set! g:ty (g:decay g:ty)) (set! g:lastarray true))
-				(g:load! g:ty))))		(if (= h 'addr)
+				(g:load! g:ty))))))		(if (= h 'addr)
 			(begin
 				(g:addr (g:second e))
 				(set! g:ty (g:addrty (g:second e) g:ty)))
@@ -3652,6 +3674,8 @@
 		(if ll (g:llval (index e 3)) (g:expr (index e 3)))
 		(if u (begin (g:convert! g:ty rt) (set! g:ty rt)) nil)
 		(if (if ll true (if lp true (g:longbin? tt et))) (set! g:ty rt) nil)
+		;; `c ? p : NULL` is p's type (g:npcarm?): a word either way, so no code
+		(if (g:npcarm? tt (index e 3)) (set! g:ty tt) nil)
 		(g:label! l2))))
 
 ;; ---- statements ----

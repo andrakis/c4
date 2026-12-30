@@ -168,6 +168,19 @@ tabs); a message box; resizable windows (drag the bottom-right corner).
   way, received yellow and sent red, scaled to the largest; and the sockets
   as `netstat` lists them; all `SYS_NETCTL`'s, read each second). The status
   bar says the memory in use on every page.
+- **Packages** (Go > Packages, or `packages` in a Terminal; `pkggui.c` and
+  `pkgq.c`, plan-pkggui P3): the packages by category (All, Installed,
+  Updates, then the INDEX's groups: Games and its kinds, Tools, Development,
+  Desktop, Services, System, Source code, Collections), a list with a column
+  each for the name, the version installed, the newest, the size and the
+  summary (a header sorts by it), a search of names and summaries (Ctrl+F,
+  or type in the list), and the chosen package's About, Dependencies
+  (Needs, Recommends, Required by) and Files (each with its size). Any user
+  may look: pkg says everything (`pkg -C -P show` at once, from the copies
+  kept on the machine, then `pkg -P show`, which fetches what is stale;
+  Refresh, F5: `pkg update`). A banner says when the list is old because a
+  repository could not be reached, and why. Changing packages from it (marks,
+  then doas) is plan-pkggui's P4.
   - A task's memory is its image (code, data, the constructor and
     destructor lists), its stack, its copies of the shared libraries'
     data, and what it allocated (`ualloc`, or `malloc` behind protected

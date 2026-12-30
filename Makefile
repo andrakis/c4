@@ -4268,7 +4268,7 @@ C4PC.COM: $(C4PC_SRC)/dos/start.S $(C4PC_SRC)/dos/c4pcload.c $(C4PC_SRC)/dos/com
 # C4IX's programs this tree has that a C4PC_IMAGES built from another may
 # not (mount, umount, df, cp: the CD's), built as build-images.sh builds
 # them, and laid on the boot disk over its own, named in its manifest's BIN_ALL
-C4PC_IX_NEW := mount umount df cp mkfs chmod shutdown reboot c4si setup cc nice pin hostcp top vm detach eject ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd c4exporter ln ls touch sntp mkfifo fstrim c4configure console sudo session
+C4PC_IX_NEW := mount umount df cp mkfs chmod shutdown reboot c4si setup cc nice pin hostcp top vm detach eject ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd c4exporter ln ls touch sntp mkfifo fstrim c4configure console sudo session packages
 # What these are built with, by what it is and not by its date: a compiler or
 # a linker made again and different makes every program of .c4pc/bin and
 # .c4pc/lib again. Until 2026-12-18 none of them named it, and an ISO for
@@ -4303,7 +4303,7 @@ C4IX_UHDRS := $(wildcard $(SRCS)/c4ix/include/*.h)
 # the desktop as this tree has it (its Install C4IX), built as
 # build-images.sh builds it: its modules and the window kit's, libc's fp.c,
 # against the images' libgui and libarc and this tree's libc4ix
-C4PC_DESK_MODS := shell tools host term files taskmgr apps edit hl explore wall machines netmgr installer appwin draw ui wmcore dialog look95 look31 textgrid savers calc notepad clock
+C4PC_DESK_MODS := shell tools host term files taskmgr apps edit hl explore wall machines netmgr installer pkgq pkggui appwin draw ui wmcore dialog look95 look31 textgrid savers calc notepad clock
 .c4pc/bin/c4ix-desktop.c4r: $(wildcard $(SRCS)/c4ix/user/desktop/*.c $(SRCS)/c4ix/user/desktop/*.h $(SRCS)/winkit/*.c $(SRCS)/winkit/*.h) $(C4IX_UHDRS) .c4pc/cc32.id .c4pc/lib/libc4ix.c4s $(C4PC_IMAGES_DEP) .c4pc/images.from
 	mkdir -p .c4pc/bin .c4pc/desk
 	for m in $(C4PC_DESK_MODS); do src=$(SRCS)/c4ix/user/desktop/$$m.c; [ -f $$src ] || src=$(SRCS)/winkit/$$m.c; \
@@ -5179,6 +5179,12 @@ PHONY += test-c4ix-nonroot
 test-c4ix-session: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_TESTS)/test-c4ix-session.sh
 PHONY += test-c4ix-session
+# the desktop's Packages window (test-c4ix-packages.sh; plan-pkggui P3): a
+# folder repository and a kept list of one that cannot be reached, alice's
+# desktop and root's, at 32 and 64 bits
+test-c4ix-packages: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar c4ix-pkgs
+	bash $(C4PC_TESTS)/test-c4ix-packages.sh
+PHONY += test-c4ix-packages
 # pipes' bound (test-c4ix-pipe.sh, which test-c4pc runs too; docs/c4ix-files.md
 # "Pipes"): pipetest against what it prints under Linux -- 64 KB held, EAGAIN,
 # EPIPE, a writer far ahead of a slow reader, PIPE_BUF whole between two
@@ -5682,7 +5688,7 @@ $(C4IX_ARC_PROGS): c4ix-%.c4r: $(LC64_BIN) $(C4RLINK) $(C4LC_LISP) libarc.c4l li
 # The desktop is several modules (docs/c4ix-desktop.md): each is compiled
 # on its own, then all are linked with libc4ix, like the kernel. WINKIT's
 # are the window kit's (src/winkit), which grin shares.
-C4IX_DESKTOP := shell tools host term files taskmgr apps edit hl explore wall machines netmgr installer appwin
+C4IX_DESKTOP := shell tools host term files taskmgr apps edit hl explore wall machines netmgr installer pkgq pkggui appwin
 WINKIT := draw ui wmcore dialog look95 look31 textgrid savers calc notepad clock
 C4IX_DESKTOP_SRC := $(C4IX_DESKTOP:%=$(C4IX_SRC)/user/desktop/%.c) $(C4IX_SRC)/user/desktop/*.h libjs/guest/gui.h \
                     $(WINKIT:%=src/winkit/%.c) $(wildcard src/winkit/*.h) $(C4IX_SRC)/include/cpustat.h $(C4IX_SRC)/include/c4ix_accel.h $(C4IX_SRC)/libc/fp.c
@@ -5742,7 +5748,7 @@ C4IX_PROGS := c4ix-hello.c4r c4ix-uhello.c4r c4ix-echo.c4r c4ix-wc.c4r \
               c4ix-spin.c4r c4ix-pin.c4r c4ix-nice.c4r c4ix-fmt.c4r c4ix-gui.c4r c4ix-desktop.c4r \
               c4ix-b4ke.c4r c4ix-cc.c4r c4ix-dmesg.c4r c4ix-free.c4r c4ix-mount.c4r c4ix-umount.c4r \
               c4ix-df.c4r c4ix-cp.c4r c4ix-mkfs.c4r c4ix-chmod.c4r \
-              c4ix-shutdown.c4r c4ix-reboot.c4r c4ix-c4si.c4r c4ix-hostname.c4r c4ix-stty.c4r c4ix-ln.c4r c4ix-touch.c4r c4ix-sntp.c4r c4ix-mkfifo.c4r c4ix-fstrim.c4r c4ix-c4configure.c4r c4ix-console.c4r c4ix-sudo.c4r c4ix-session.c4r $(C4IX_ARC_PROGS)
+              c4ix-shutdown.c4r c4ix-reboot.c4r c4ix-c4si.c4r c4ix-hostname.c4r c4ix-stty.c4r c4ix-ln.c4r c4ix-touch.c4r c4ix-sntp.c4r c4ix-mkfifo.c4r c4ix-fstrim.c4r c4ix-c4configure.c4r c4ix-console.c4r c4ix-sudo.c4r c4ix-session.c4r c4ix-packages.c4r $(C4IX_ARC_PROGS)
 # test-c4pc64.sh's (c4pc64-test-deps, above): the programs, and the
 # library ls loads beside them
 c4pc64-progs: $(C4IX_PROGS) libc4ix.c4s

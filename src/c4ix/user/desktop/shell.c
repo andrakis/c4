@@ -659,7 +659,7 @@ enum { M_GO, M_GAMES, M_ACC, M_GROUPS, N_MENUS = 32, N_GAMES = 192, APPS_MAX = 8
 struct go_item { char *label; int kind; int opens; char *cmd; int menu; };
 static struct go_item start_items[] = {
     { "Terminal", K_TERM }, { "Files", K_FILES }, { "Text Editor", K_NOTE }, { "IDE", K_EDIT },
-    { "Calculator", K_CALC }, { "System Monitor", K_TASKS }, { "Machines", K_VMS }, { "Networks", K_NETS }, { "Settings", K_SETTINGS },
+    { "Calculator", K_CALC }, { "System Monitor", K_TASKS }, { "Packages", K_PKGS }, { "Machines", K_VMS }, { "Networks", K_NETS }, { "Settings", K_SETTINGS },
     { "About C4IX", K_ABOUT }, { "-", 0 },
     { "Accessories", 0, M_ACC }, { "Games", 0, M_GAMES }, { "Install C4IX...", GO_CMD, 0, "setup" }, { "Upgrade C4IX...", GO_CMD, 0, "setup -u" },
     { "Run...", GO_RUN }, { "-", 0 },

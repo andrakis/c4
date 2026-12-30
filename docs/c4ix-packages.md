@@ -358,6 +358,10 @@ and pkg says so (`pkg: lib32-32 1-c4.2500 first: doom-32 needs lib32
 enough, pkg refuses and names both. `-f` installs anyway, with a warning,
 and `pkg verify` names the package that needs a newer lib32.
 
+**The Packages window** (plan-pkggui P3): the desktop's Go > Packages, or
+`packages` in its Terminal, shows what `pkg show` says, by category, with each
+package's About, Dependencies and Files (`pkg files`); docs/c4ix-desktop.md.
+
 **Looking without root** (plan-pkggui P1, 2026-12-30). Anyone may look:
 `list`, `search`, `info`, `show`, `files`, `owner`, `verify`, `revert`
 with no set, and `-n` of `install`, `remove`, `upgrade` and `revert`,

@@ -3044,8 +3044,9 @@ static void show_stanza(char *st, char *repo) {
 }
 static int show(int argc, char **argv, int i) {
     char **nm, **ver, *names[MAXPKG], *s;
-    int k, j, best, c, self, uid, r;
+    int k, j, best, c;
     long info[TASKINFO_WORDS];
+    int self, uid, r;
     read_index();
     self = getpid();
     uid = 0 - 1;

@@ -4804,6 +4804,14 @@ PHONY += test-ce-db
 test-ce-lisp: c4sp
 	bash tools/ce/test-ce-lisp.sh
 PHONY += test-ce-lisp
+# plan-cepg P1: pgwire.c (src/c4ix/ce), cedb's PostgreSQL client, built on this
+# host (tools/ce/pgw-host.h) 32-bit, 64-bit and with int a word, each against
+# tools/ce/fake-pg.mjs (trust, MD5, cleartext, SCRAM refused, rows, NULLs,
+# bytea, COPY, errors, a dropped connection, answers not well made); and
+# compiled by c4lc for 64- and 32-bit C4IX
+test-pgwire: $(LC64_BIN) $(LC32_BIN)
+	bash tools/ce/test-pgwire.sh
+PHONY += test-pgwire
 # the calls c4rlink leaves out of an image (its STUB chunk, docs/c4-explorer.md
 # 2.7) through libjs/c4r.js, the host importer, cedb's answers (ce-oracle.mjs)
 # and the page: "call to empty I_StartFrame removed by c4rlink" at the ADJ 0

@@ -912,6 +912,36 @@ make ce-corpus [CE_CONFIGS="lc gO0 gO2 gOs"] [CE_DB=.c4pc/ce-corpus/db] [CE_ID=1
   or to c4lc. Two sets are kept on the lasting hypervisor; older ones go
   with `--drop` and `--gc`.
 
+## PostgreSQL (plan-cepg)
+
+plan-cepg (`~/gate/plans/plan-cepg.md`, helios): the store in PostgreSQL as a
+second backend, chosen by a setting (`cedb -b pg`), CES1 staying the default,
+and the two compared on the lasting hypervisor. Built so far:
+
+**pgwire** (`src/c4ix/ce/pgwire.c`, `pgwire.h`, P1), cedb's PostgreSQL
+client, needing no libpq and the same at either word size:
+
+```
+struct pgw c;  pgw_init(&c);
+pgw_open(&c, HOST, PORT, USER, DB, PASSWORD)      0, or -1 and c.err
+pgw_query(&c, SQL)                                0, or -1; c.nf fields, c.nr rows
+pgw_val(&c, ROW, FIELD), pgw_len(...)             a value (NUL-ended) and its length; 0 for NULL
+pgw_copyin(&c, "COPY t FROM STDIN"), pgw_copydata(&c, B, N), pgw_copyend(&c)
+pgw_quote(OUT, MAX, S)   E'...'      pgw_unhex(HEX, N, OUT)   a bytea's text      pgw_close, pgw_free
+```
+
+- Protocol 3.0 over TCP. Authentication: trust, cleartext and MD5. SCRAM-SHA-256 is
+  refused with a message saying to use trust or md5 in pg_hba.conf.
+- The simple query protocol, values as text. Several statements in one query leave the
+  last one's result.
+- COPY FROM STDIN for loading. A COPY asked by `pgw_query` is answered with CopyFail.
+- **Errors.** A statement the server refuses leaves the connection open, with `c.err` the
+  server's severity, SQLSTATE and message. A connection that ends, or an answer that is
+  not well made (a value's length past its message, fewer fields than said), closes it:
+  `c.fd` is -1, and the caller opens it again.
+- Every u32 on the wire is masked to 32 bits, and MD5 keeps its constants as 16-bit halves,
+  so the same source works in 32- and 64-bit C4IX.
+
 ## The backend interface
 
 cedb's requests are written once, over a store's tables (`struct ce_be`,
@@ -955,4 +985,5 @@ stores them (`ce-write-ces1.mjs`; `ces1_write.c`).
 | test-ce-hostnet | full | Two 64-bit machines (c4pc-host64w) on UDP cables to a learning switch in the test, whose third port is a QEMU with no machine (`-M none`) for its user network (QEMU's hub alone gives slirp every frame, and slirp reset web's connections to db): db (`ce on --disk hd0 --roles db`, cedb alone) and web (`ce on --roles api,web --cedb vm2:7070`). From this host through web: the page, and a third of the quick list, each answer the oracle's. db's cedb stopped: `/api/` answers 502 and the page 200. Started again: answers again, a sample compared. `ce off` on both (`tools/ce/ce-hostnet-test.py`) |
 | test-ce-remote | full | `tools/ce/ce-remote-check.mjs` ("Deploying", step 6) against `tools/ce/ce-serve.mjs` on this host: the page and ceapi (the native c4sp) over a store of the 64-bit disk's programs. Given the store as a folder, every check and request ok; as a tar, unpacked under `--work` and removed after. What it must catch: another store's build (its `rev`), `/api/builds` FAILED even with `--every 25`; a page file not the tree's, that file FAILED; nothing at the address, FAILED at once; no store named, or a folder that is no store, exit 2 |
 | test-ce-lisp | quick | `tools/ce/probe-ce.lisp` with the native c4sp, talking CE1 to `tools/ce/fake-cedb.mjs`, prints `probe-ce.txt` exactly: every escape, `io:`, `net:` and `json:`. Its written form (`c4sp -p`) is a fixed point and runs the same. ceapi's routes: each request of `tools/ce/api-cases.txt` to `fake-cedb.mjs --echo`, the request it made of cedb or the status it answered itself, and 502 with no cedb (`tools/ce/ce-apitest.mjs`). The page: its HTML from answers shaped as cedb's, every kind of operand, a listing in pages, source and references; comparing (plan-cegcc C3): builds' labels and the order offered, base names, library code, CMP's rows (clones summed, only in A or B), their filters, orders and totals, the table, opcodes, the diff, B's rows on A's files, B's links, two counts a source line, `&c=`; the image picker's tree of a build's folders, and the picker driven on stand-in elements (folders opened and shut, a filter typed, Up, Down, Enter and Escape); and ce.js against ce-lib.js and index.html (`tools/ce/ce-page.mjs`) |
+| test-pgwire | quick | pgwire.c built on this host with `tools/ce/pgw-host.h` (POSIX under C4IX's names) three ways (32-bit, 64-bit, and int a word as in 64-bit C4IX), each driver (`tools/ce/pgw-test.c`) against `tools/ce/fake-pg.mjs`, 37 steps: trust, MD5 (right and wrong password), cleartext, SCRAM refused, a refused port, no such host; rows with NULLs and bytea, 20,000 rows, a 300,000-byte value, two results in one query, a notice, an empty query, an error and the next query, COPY of 70 KB read back, COPY refused both ways, the server cutting the connection, answers a few bytes at a time, and two answers not well made; quoting, bytea and MD5's test vectors (`tools/ce/pgwire-test.mjs`). Then pgwire.c compiled by c4lc for 64- and 32-bit C4IX |
 | test-ce-stub | quick | The calls c4rlink leaves out (docs/c4-explorer.md 2.7): `tools/ce/stub-probe.c` and `stub-probe-b.c` (two empty functions, one returning 1) compiled `-g -c` and linked as c4rlink links by default, `--no-gc`, `--no-stubs` and `-g0`; the default image runs. Its STUB chunk names the three calls by address, each on main's ADJ 0 or IMM 1 in c4r.js's analyse, before SMAP; the callees and an uncalled function gone; `--no-gc` four calls, `--no-stubs` none and the JSRs, `-g0` no chunk and the same code. Imported by the host importer (ce-check passes); the oracle's FUNC gives kind 11 with the names, REFS and XREF kind=11 the calls; the page says "call to empty I_StartFrame removed by c4rlink" there (`tools/ce/ce-stub-check.mjs`) |

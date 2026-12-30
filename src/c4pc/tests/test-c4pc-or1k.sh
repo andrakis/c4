@@ -5,7 +5,8 @@
 # all of them).
 #   b1  c4pc.elf and c4pc64.elf with --or1k: Linux the PC's only machine,
 #       its kernel and 9p root (the base set) as modules; the shell's
-#       prompt on COM1, `uname -a`, within the plan's time
+#       prompt on COM1, `uname -a`, within the plan's time; System V IPC
+#       in the kernel (/proc/sysvipc's msg, sem and shm: kernel/c4pc.config)
 #   b2  c4pc.elf --hv (4 processors and 1) and c4pc64.elf: VM 0's
 #       vm create/up/send/stop of linux-openrisc1000, its kernel and base
 #       files read from the CD's /boot/or1k; its console lines "vm1 l1: ..."
@@ -66,7 +67,7 @@ qemu () {
 
 b1 () {
   echo "  ---   b1: --or1k, Linux the PC's only machine"
-  printf 'uname -a\necho B1-$((6*7))\n' > $W/b1-cmds.txt
+  printf 'uname -a\necho B1-$((6*7))\necho IPC-$(ls /proc/sysvipc)\n' > $W/b1-cmds.txt
   for e in c4pc.elf c4pc64.elf; do
     local log=$W/b1-$e.log
     eval "python3 $X 60 '$PROMPT' $W/b1-cmds.txt -- $(qemu $e "--or1k --no-cdrom --no-store" "$VMLINUX or1k-kernel,$IDX or1k-idx,$BLOB or1k-blob")" \
@@ -77,6 +78,8 @@ b1 () {
       { bad "$e: no shell (or1k-expect.py: $(grep -a '\[expect\]' $log | tail -1))"; tail -5 $log | sed 's/^/        /'; continue; }
     grep -aqF "Linux openrisc $KVER " $log && ok "$e: uname -a says Linux openrisc $KVER" || bad "$e: uname -a (not Linux openrisc $KVER)"
     grep -aq '^B1-42' $log && ok "$e: the shell runs a command (B1-42)" || bad "$e: echo B1-\$((6*7))"
+    grep -aq '^IPC-msg sem shm' $log && ok "$e: System V IPC: /proc/sysvipc has msg, sem and shm" \
+      || bad "$e: no System V IPC ($(grep -a '^IPC-' $log | head -1))"
     awk -v t="${t:-99}" 'BEGIN { exit !(t < 10) }' && ok "$e: under 10 s to the prompt" || bad "$e: ${t:-?} s to the prompt (10 at most)"
   done
 }

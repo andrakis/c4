@@ -1577,22 +1577,31 @@ static void mmu_ueput(int p, int wb, int v) {
 // once mmu_adopt and mmu_user_entry have made them in the kernel's: its
 // forged frame (sched_forge: bp, the return, task_lost, argv, argc, the
 // entry) and the vector of its arguments, each 4 bytes, in place. 1, or 0
+// T's frame and vector are T's: read and written in its space, whoever
+// starts it -- the spawner, or T itself at an execve (plan-procspace P2)
+static int mmu_ueput4(struct task *t, int va, int v) {
+    int w[1];
+    w[0] = v;                  // its low 4 bytes, first in memory
+    return uspace_write(t, va, (char *)w, 4);
+}
 int mmu_compat_start(struct task *t) {
     int x[6];
-    int *f, *v;
-    int i, n;
+    int w[1];
+    int f, v, i, n;
     if (!t->w32 || t->sv != SV_FRAME) return 1;
-    f = (int *)t->sv_sp;
+    f = t->sv_sp;
+    if (!uspace_read(t, f, (char *)x, 6 * sizeof(int))) return 0;
     i = 0;
-    while (i < 6) { x[i] = f[i]; ++i; }
-    i = 0;
-    while (i < 6) { mmu_ueput((int)f + 4 * i, 4, x[i]); ++i; }
+    while (i < 6) { if (!mmu_ueput4(t, f + 4 * i, x[i])) return 0; ++i; }
     // argv: its pointers, the null after them too, 8 bytes each to 4
-    if ((v = (int *)x[3])) {
+    if ((v = x[3])) {
         n = 0;
-        while (v[n]) ++n;
+        while (uspace_read(t, v + n * sizeof(int), (char *)w, sizeof(int)) && w[0]) ++n;
         i = 0;
-        while (i <= n) { mmu_ueput((int)v + 4 * i, 4, v[i]); ++i; }
+        while (i <= n) {
+            if (!uspace_read(t, v + i * sizeof(int), (char *)w, sizeof(int)) || !mmu_ueput4(t, v + 4 * i, w[0])) return 0;
+            ++i;
+        }
     }
     return 1;
 }
@@ -1690,6 +1699,53 @@ int copyout(int to, char *from, int n) {
     memcpy((char *)to, from, n);
     return 1;
 }
+
+// ---- another task's memory (plan-procspace P2) ----
+//
+// N bytes at user address VA in T's space, to or from the kernel's BUF, for
+// kernel code that is not running as T: whoever looks at a sleeping task's
+// ring, a spawner writing the frame of a task it made. Page by page, by T's
+// own records: each page in a region T may use there (its own, its root's,
+// a shared library's code, or one not adopted yet), copied by its frame,
+// from T's own tables (a fork's copies: its own) or the kernel's map. A page
+// with no frame -- out on swap, or never touched -- is reached by its user
+// address through the kernel's map (UDIR), whose host copy the engine reads
+// (kswap), until plan-procspace P3 puts swap's state in each space. Nothing is
+// brought in, so the tick may ask. An address below the window is memory's
+// own (the kernel's, or a block not given to any task yet). 1, or 0 where T
+// has no such memory.
+static int uspace_frame(struct task *t, int va) {
+    struct task *o;
+    int *d, *e;
+    o = mmu_root(t);
+    if (o && o->privs == PRIV_USER && (d = (int *)o->mmdir) && (e = MMU_PTE0(d, va)) && (*e & PTE_P))
+        return *e & ~(MMU_PAGE - 1);
+    if (mmu_kdir && (e = MMU_PTE0(mmu_kdir, va)) && (*e & PTE_P) && !(*e & PTE_ALIAS))
+        return *e & ~(MMU_PAGE - 1);
+    return 0;
+}
+static int uspace_copy(struct task *t, int va, char *buf, int n, int w) {
+    struct urgn *r;
+    int f, run;
+    if (n <= 0) return 1;
+    if (!mmu_on || !mmu_uoff || va < mmu_uoff) {
+        if (w) memcpy((char *)va, buf, n); else memcpy(buf, (char *)va, n);
+        return 1;
+    }
+    while (n > 0) {
+        run = MMU_PAGE - (va & (MMU_PAGE - 1));
+        if (run > n) run = n;
+        if (!(r = mmu_rgn_in(va, t)) || (r->owner && r->owner != mmu_root(t) && !r->shared)) return 0;
+        if ((f = uspace_frame(t, va & ~(MMU_PAGE - 1)))) f = f | (va & (MMU_PAGE - 1));
+        else if (r->alias) return 0;
+        else f = va;
+        if (w) memcpy((char *)f, buf, run); else memcpy(buf, (char *)f, run);
+        va = va + run; buf = buf + run; n = n - run;
+    }
+    return 1;
+}
+int uspace_read(struct task *t, int va, char *buf, int n) { return uspace_copy(t, va, buf, n, 0); }
+int uspace_write(struct task *t, int va, char *buf, int n) { return uspace_copy(t, va, buf, n, 1); }
 
 // Are the N bytes at P in T's memory still? Asked of what a task gave the
 // kernel to look at while it sleeps (SYS_EVWAIT's ring), by whoever looks: a

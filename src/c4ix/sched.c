@@ -1230,10 +1230,14 @@ static int sched_pipesready(struct task *t) {
 
 // Has the ring an event -- or is it gone, freed by another thread of the
 // task's while it slept? Then it wakes, to find that out for itself.
+// The ring's words are T's, read in T's space whoever looks (plan-procspace
+// P2): one that cannot be read wakes it too
 static int sched_ringready(struct task *t) {
-    int *ring;
-    ring = (int *)t->ev_ring;
-    return ring && (!mmu_still_has(t, t->ev_ring, 3 * sizeof(int)) || ring[1] != ring[2]);
+    int w[2];
+    if (!t->ev_ring) return 0;
+    if (!mmu_still_has(t, t->ev_ring, 3 * sizeof(int))) return 1;
+    if (!uspace_read(t, t->ev_ring + sizeof(int), (char *)w, 2 * sizeof(int))) return 1;
+    return w[0] != w[1];
 }
 
 int sched_events(struct task *t) {
@@ -2513,11 +2517,13 @@ int sched_fork(int bp) {
 // compat layer copies it and then patches the copy in here. Only
 // valid while the task is still SV_FRAME; once it has run, argv is
 // wherever its own frame put it.
+// The frame is T's, written in its space whoever spawns it (plan-procspace
+// P2): before mmu_adopt, at its memory's address; after, at its user one
 void sched_forge_argv(struct task *t, int argv) {
-    int *x;
+    int v[1];
     if (!t || t->sv != SV_FRAME) return;
-    x = (int *)t->sv_sp;
-    x[3] = mmu_uva(argv);
+    v[0] = mmu_uva(argv);
+    uspace_write(t, t->sv_sp + 3 * sizeof(int), (char *)v, sizeof(int));
 }
 
 // ---- lifecycle ----

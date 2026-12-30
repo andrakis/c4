@@ -1981,6 +1981,8 @@ int  uaccessn(int p, int count, int size, int w);   // ... COUNT things of SIZE 
 int  copyin(char *to, int from, int n);             // N bytes of the task's, into the kernel's: 1, or 0 not its
 int  copyout(int to, char *from, int n);
 int  mmu_still_has(struct task *t, int p, int n);   // ... are they in T's memory still
+int  uspace_read(struct task *t, int va, char *buf, int n);    // another task's memory, by its space (plan-procspace P2)
+int  uspace_write(struct task *t, int va, char *buf, int n);
 // ... and a syscall's three words of arguments, in the task's stack: a page
 // checked once, while the task runs here and nothing anywhere is unmapped
 // (mmu_mapgen), for the check is a fifth of what a syscall costs. Only for

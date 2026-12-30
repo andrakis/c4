@@ -44,6 +44,7 @@
 // cepg.c (plan-cepg): the store in PostgreSQL, and the backend over it (ce_pgx)
 int cepg_load(struct ce_be *be, struct pgw *c, int build, int quiet);
 int cepg_drop(struct pgw *c, int build, int quiet);
+extern int cepg_part;
 int pgx_connect(struct pgw *c, char *host, int port, char *user, char *db);
 int pgx_query(char *sql);
 int pgx_int(int row, int field);
@@ -91,7 +92,8 @@ static int usage() {
     ufprintf(STDERR, "       cedb                  whether it is on\n");
     ufprintf(STDERR, "       cedb -d|-f [OPTIONS]  serve, in the background or the foreground\n");
     ufprintf(STDERR, "       cedb -1 [OPTIONS] REQUEST...   the answers on standard output (REQUEST -: each line of standard input)\n");
-    ufprintf(STDERR, "       cedb load N [-D DIR] [PG]      build N of the store copied into PostgreSQL (plan-cepg)\n");
+    ufprintf(STDERR, "       cedb load N [-D DIR] [--part BYTES] [PG]   build N of the store copied into PostgreSQL (plan-cepg;\n");
+    ufprintf(STDERR, "                                      images in parts of BYTES, 1 MB)\n");
     ufprintf(STDERR, "       cedb drop N [PG]               build N taken out of PostgreSQL\n");
     ufprintf(STDERR, "       PG: -P HOST:PORT (127.0.0.1:5432) -U USER (cedb) -B DATABASE (ce)\n");
     return 2;
@@ -1823,6 +1825,7 @@ int main(int argc, char **argv) {
         }
         else if (!ustrcmp(argv[k], "-U")) pguser = argv[k + 1];
         else if (!ustrcmp(argv[k], "-B")) pgdb = argv[k + 1];
+        else if (!ustrcmp(argv[k], "--part") && uatoi(argv[k + 1]) >= 16) cepg_part = uatoi(argv[k + 1]);
         else return usage();
         opts[nopt++] = argv[k]; opts[nopt++] = argv[k + 1];
         k = k + 2;

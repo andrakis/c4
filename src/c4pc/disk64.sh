@@ -120,27 +120,36 @@ $LINK -r $T/lp64/iconv.c4o -o $T/lib/lp64/libiconv.c4l > /dev/null
 # 64-bit system the control, its guests 64-bit (test-c4pc-ce)
 C4IX_USER="hello uhello echo wc cat sh ps bench cycles ls mkdir top spin pin nice fmt gui b4ke cc dmesg free mount umount df cp mkfs chmod shutdown reboot c4si setup eject hostcp ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd c4exporter ln touch sntp mkfifo fstrim c4configure vm detach console sudo session"
 C4IX_ARC_USER="tar gunzip crc32 splash persist pkg"
-say "programs: $C4IX_USER $C4IX_ARC_USER"
-par "-c -D C4IX_SHARED -I src/c4ix/include" u_ src/c4ix/user $C4IX_USER $(echo $C4IX_ARC_USER | sed 's/splash//')
-$LC -c -I src/c4ix/include src/c4ix/user/splash.c $T/u_splash.c4o > /dev/null
+# PORTS_LP64=1 (plan-lp64 L8e): LP64 too (c4lc -mlp64, their words long),
+# against /lib/lp64's libc4ix, libarc and libgui; splash and vfsload, which
+# carry their libraries, with the LP64 libc4ix.c4l and libarc.c4l ($T/lp64);
+# their objects in $T/lp64. Not ceimport, whose fields are the machine's
+# words as ints (64-bit C4IX only), nor c4sp (plan-lp64 Q5): ILP64 in either
+UL=; UO=u_; ULIB=$T/lib; UST=$T
+[ "${PORTS_LP64:-}" = 1 ] && { UL="-mlp64 "; UO=lp64/u_; ULIB=$T/lib/lp64; UST=$T/lp64; }
+say "programs${UL:+ (LP64)}: $C4IX_USER $C4IX_ARC_USER"
+par "$UL-c -D C4IX_SHARED -I src/c4ix/include" $UO src/c4ix/user $C4IX_USER $(echo $C4IX_ARC_USER | sed 's/splash//')
+$LC $UL-c -I src/c4ix/include src/c4ix/user/splash.c $T/${UO}splash.c4o > /dev/null
 for u in $C4IX_USER; do
-    if [ $u = gui ]; then libs="-l $T/lib/libgui.c4s -l $T/lib/libc4ix.c4s"; else libs="-l $T/lib/libc4ix.c4s"; fi
-    $LINK $T/u_$u.c4o $libs -o "$OUT/c4ix-$u.c4r" > /dev/null
+    if [ $u = gui ]; then libs="-l $ULIB/libgui.c4s -l $ULIB/libc4ix.c4s"; else libs="-l $ULIB/libc4ix.c4s"; fi
+    $LINK $T/$UO$u.c4o $libs -o "$OUT/c4ix-$u.c4r" > /dev/null
 done
 for u in $C4IX_ARC_USER; do
     # splash runs while the boot unpacks the root archive, before anything
     # else may have been: it carries its libraries itself
-    if [ $u = splash ]; then $LINK $T/u_$u.c4o $T/libarc.c4l $T/libc4ix.c4l -o "$OUT/c4ix-$u.c4r" > /dev/null
-    else $LINK $T/u_$u.c4o -l $T/lib/libarc.c4s -l $T/lib/libc4ix.c4s -o "$OUT/c4ix-$u.c4r" > /dev/null; fi
+    if [ $u = splash ]; then $LINK $T/$UO$u.c4o $UST/libarc.c4l $UST/libc4ix.c4l -o "$OUT/c4ix-$u.c4r" > /dev/null
+    else $LINK $T/$UO$u.c4o -l $ULIB/libarc.c4s -l $ULIB/libc4ix.c4s -o "$OUT/c4ix-$u.c4r" > /dev/null; fi
 done
 # cedb, the code engine's database server (docs/codeengine.md): src/c4ix/ce's
 # three modules, linked together (src/c4ix/user/BUILD.B4K)
-say "cedb"
-par "-c -D C4IX_SHARED -I src/c4ix/include" ce_ src/c4ix/ce ce_ces1 c4rx cedb ce ceimport
-$LINK $T/ce_ce_ces1.c4o $T/ce_c4rx.c4o $T/ce_cedb.c4o -l $T/lib/libc4ix.c4s -o "$OUT/c4ix-cedb.c4r" > /dev/null
+say "cedb${UL:+ (LP64; ceimport ILP64)}"
+CO=ce_; [ "${PORTS_LP64:-}" = 1 ] && CO=lp64/ce_
+par "$UL-c -D C4IX_SHARED -I src/c4ix/include" $CO src/c4ix/ce ce_ces1 c4rx cedb ce
+par "-c -D C4IX_SHARED -I src/c4ix/include" ce_ src/c4ix/ce ceimport
+$LINK $T/${CO}ce_ces1.c4o $T/${CO}c4rx.c4o $T/${CO}cedb.c4o -l $ULIB/libc4ix.c4s -o "$OUT/c4ix-cedb.c4r" > /dev/null
 # ... and ce, which runs it and httpd for the page (M1.6), and the page and
 # ceapi themselves, for the manifest's /var/ce (#@ce, below)
-$LINK $T/ce_ce.c4o -l $T/lib/libc4ix.c4s -o "$OUT/c4ix-ce.c4r" > /dev/null
+$LINK $T/${CO}ce.c4o -l $ULIB/libc4ix.c4s -o "$OUT/c4ix-ce.c4r" > /dev/null
 cp "$OUT/c4ix-vm.c4r" "$OUT/c4ix-vmd.c4r"
 # ... and ceimport, a build's images into the store here (M2.1; libarc's CRC)
 $LINK $T/ce_ceimport.c4o -l $T/lib/libarc.c4s -l $T/lib/libc4ix.c4s -o "$OUT/c4ix-ceimport.c4r" > /dev/null
@@ -169,13 +178,13 @@ LP64_TESTS="libctest unixtest nettest"
 par "-mlp64 -fno-builtin -c -I src/c4ix/libc/include" lp64/t_ src/c4ix/libc/tests $LP64_TESTS
 for u in $LP64_TESTS; do $LINK $T/lp64/t_$u.c4o -l $T/lib/lp64/libc.c4s -o "$OUT/c4ix-lp64-$u.c4r" > /dev/null; done
 # hvweb, the hypervisor on the web (plan-hvweb W1), against libc too
-say "hvweb"
+say "hvweb${UL:+ (LP64)}"
 python3 -I tools/hvweb-www.py $T/hvweb-www.h $(ls src/c4ix/user/hvweb/* | sort)
-$LC -fno-builtin -c -I src/c4ix/libc/include -I $T src/c4ix/user/hvweb.c $T/u_hvweb.c4o > /dev/null
-$LINK $T/u_hvweb.c4o -l $T/lib/libc.c4s -o "$OUT/c4ix-hvweb.c4r" > /dev/null
+$LC $UL-fno-builtin -c -I src/c4ix/libc/include -I $T src/c4ix/user/hvweb.c $T/${UO}hvweb.c4o > /dev/null
+$LINK $T/${UO}hvweb.c4o -l $ULIB/libc.c4s -o "$OUT/c4ix-hvweb.c4r" > /dev/null
 # the VFS loader, static (it lays out /lib)
-$LC -c -I src/c4ix/include src/c4ix/user/vfsload.c $T/u_vfsload.c4o > /dev/null
-$LINK $T/u_vfsload.c4o $T/libc4ix.c4l -o "$OUT/c4ix-vfsload.c4r" > /dev/null
+$LC $UL-c -I src/c4ix/include src/c4ix/user/vfsload.c $T/${UO}vfsload.c4o > /dev/null
+$LINK $T/${UO}vfsload.c4o $UST/libc4ix.c4l -o "$OUT/c4ix-vfsload.c4r" > /dev/null
 
 # ---- the desktop: its modules and the window kit's, linked together ----
 # PORTS_LP64=1 (plan-lp64 L8d): LP64 too (c4lc -mlp64, its words long),

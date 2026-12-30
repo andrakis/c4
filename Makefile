@@ -4272,7 +4272,8 @@ C4PC_IX_NEW := mount umount df cp mkfs chmod shutdown reboot c4si setup cc nice 
 # (disk64.sh), and test-dropbear's and test-tls's 64-bit programs; and (L8a)
 # disk64's ncurses tests (nctest), vim and btop, by their c4-images.sh; (L8c)
 # nano and mc; (L8d) disk64's desktop, test-c4ix-appwin's and test-tls's
-# curlget (libcurl's LP64 copy). The disk is made again when it changes
+# curlget (libcurl's LP64 copy); (L8e) disk64's own programs (but ceimport
+# and c4sp), cedb, ce and hvweb. The disk is made again when it changes
 .c4pc/d64-ports.id: FORCE
 	@mkdir -p .c4pc; s="PORTS_LP64=$(PORTS_LP64)"; [ "$$s" = "$$(cat $@ 2> /dev/null)" ] || echo "$$s" > $@
 .c4pc/cc32.id: c4sc-host32 c4rlink32 FORCE

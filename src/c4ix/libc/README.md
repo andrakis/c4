@@ -60,7 +60,11 @@ are LP64 programs, and so is the desktop with its window kit and apps
 (L8d: their words `long`, the device's, the kernel's records and the
 hypervisor's; an LP64 window program's WA_HELLO says its int is 32 bits,
 its palettes being ints, docs/c4ix-desktop.md); test-tls's curlget is
-then LP64 too (libcurl's LP64 copy). NetSurf (32-bit only so far) and the
+then LP64 too (libcurl's LP64 copy); and (L8e) C4IX's own programs, the
+shell, pkg, vm, the servers and the rest of the disk's userland, cedb, ce
+and hvweb, splash and vfsload with LP64 copies of libc4ix.c4l and
+libarc.c4l in them; not ceimport (its fields are the machine's words, as
+ints), nor c4sp. NetSurf (32-bit only so far) and the
 other ports are ILP64 still. libgui (`libjs/guest`) has its LP64 copy since
 plan-lp64 L8b, when c4cc, which builds its sources too, learnt `long`.
 The 32-bit system has one copy, ILP32, which `-mlp64` does not

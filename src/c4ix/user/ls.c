@@ -60,8 +60,7 @@ static void modestr(int mode, char *s) {
 // a line of ls -l for PATH, shown as NAME
 static void ls_long(char *path, char *name) {
     char m[12], t[C4IX_PATH_MAX], d[24];
-    long st[ST_WORDS];
-    int n;
+    long st[ST_WORDS]; int n;
     if (ulstat2(path, st, ST_WORDS) < 0) { uprintf("ls: %s: no such file or directory\n", path); return; }
     modestr(st[ST_MODE], m);
     datestr(st[ST_WTIME], d);
@@ -102,10 +101,7 @@ static int listed_inside(char *p) {
 }
 
 int main(int argc, char **argv) {
-    int k;
-    long st[4];
-    int many, a;
-    long ts[2];
+    int k; long st[4]; int many, a; long ts[2];
 
     a = 1;
     longf = 0;

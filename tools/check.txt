@@ -257,6 +257,7 @@ test-ce-import       full   the code engine's host importer (docs/codeengine.md)
 test-ce-importc      full   needs=python,e2fsprogs with=ports   ceimport in 64-bit C4IX, its snapshot the host importer's, file for file (docs/codeengine.md)
 test-ce-db           full   needs=net,python,e2fsprogs,qemu with=ports   cedb and ceapi in 64-bit C4IX beside tools/ce/ce-oracle.mjs
 test-ce-lisp         quick  c4sp's string escapes and io:, net:, json:; ceapi's routes; the page (docs/codeengine.md)
+test-gcc-maps        full   needs=c4gcc  gcc's C4 target's source maps: a probe at -O0, -O2, -Os, -g against -g0, through the link and the importer (plan-cegcc C0)
 test-pgwire          quick  pgwire.c, cedb's PostgreSQL client, against tools/ce/fake-pg.mjs built three ways (32-bit, 64-bit, int a word); compiled by c4lc at 64 and 32 bits (plan-cepg P1)
 test-ce-stub         quick  the calls c4rlink leaves out (STUB) through c4r.js, the host importer, cedb's answers and the page (docs/codeengine.md)
 test-c4ix-apidispatch full  needs=net,python,e2fsprogs,qemu with=ports   httpd's -A upstreams, pipe and TCP (docs/codeengine.md)

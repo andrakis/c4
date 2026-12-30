@@ -71,7 +71,9 @@ unit() {
   f=$(cflags "$c")
   case $c in
     lc*) $LC compile $f "$src" "$out" > "$out.log" 2>&1 < /dev/null ;;
-    g*) "$C4_GCC" $f "$src" -o "$out" > "$out.log" 2>&1 < /dev/null ;;
+    # gcc: C4IX's libc headers, as the gcc-built ports have them (ports/sqlite/c4.mk), and the
+    # c4lc tests' undeclared calls (c4's builtins) taken as gcc 16 takes them with -fpermissive
+    g*) "$C4_GCC" $f -w -fpermissive -isystem src/c4ix/libc/include "$src" -o "$out" > "$out.log" 2>&1 < /dev/null ;;
   esac
 }
 
@@ -92,7 +94,7 @@ for c in "${CONFIGS[@]}"; do
         mkdir -p "$d/tests"
         for t in $TESTS; do
           if unit "$c" "src/tests/$t.c" "$d/tests/$t.c4r" && [ -s "$d/tests/$t.c4r" ]; then made=$((made + 1))
-          else rm -f "$d/tests/$t.c4r"; skipped+=("tests/$t.c4r: $(grep -v '^;;' "$d/tests/$t.c4r.log" | grep -m1 . | tr -d ';' | cut -c1-150)"); fi
+          else rm -f "$d/tests/$t.c4r"; skipped+=("tests/$t.c4r: $( { grep -m1 -i 'error' "$d/tests/$t.c4r.log" || grep -v '^;;' "$d/tests/$t.c4r.log" | grep -m1 .; } | tr -d ';' | cut -c1-150)"); fi
           [ -f "$d/tests/$t.c4r" ] && rm -f "$d/tests/$t.c4r.log"
         done ;;
       *) echo "ce-corpus: no program set $p (tests)"; exit 1 ;;

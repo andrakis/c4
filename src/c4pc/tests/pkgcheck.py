@@ -76,7 +76,7 @@ def find(repo, name):
     for a in ('ix32', 'ix64', 'all'):
         d = os.path.join(repo, a)
         for f in sorted(os.listdir(d)) if os.path.isdir(d) else []:
-            if f.startswith(name + '_'):
+            if f.startswith(name + '_') and f.endswith('.pkg'):     # not its file list (NAME_VERSION_ARCH.files)
                 return os.path.join(d, f)
     sys.exit(f'pkgcheck: no {name} in {repo}')
 

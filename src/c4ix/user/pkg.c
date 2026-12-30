@@ -16,7 +16,9 @@
 //   pkg show [NAME...]      every package as a program reads them: each
 //                           repository's state, then the newest stanza of
 //                           each name and what this system has of it (show)
-//   pkg files NAME          what it put where
+//   pkg files [-l] NAME     what it put where (-l: each file's size, each
+//                           link's target); one not installed: its file list
+//                           in the repository (files_repo)
 //   pkg owner PATH          which package a file came from
 //   pkg repair              every program 0755, /bin's and the packages', and
 //                           busybox-suid (su, passwd) setuid
@@ -3104,18 +3106,104 @@ static int info(char *name) {
     return 0;
 }
 
-static int files(char *name) {
-    char path[PATHW], *s, *p, w[PATHW], u[PATHW];
-    int k;
-    if (!(s = installed(name))) return fail(name, "is not installed", 0);
-    k = 0;
-    while (k < 2) {
-        if ((s = slurp(db(path, name, k ? "links" : "files"), 0))) {
-            p = s;
-            while (*p) { if (word(&p, w, PATHW)) { unesc(u, w, PATHW); uprintf("%s\n", u); } p = next_line(p); }
+// a package's file list as pkg files says it: +FILES's lines FL, then
+// +LINKS's LN. Each path; LONG (-l): a file's size after it, a link's
+// target ("NEW -> PATH"); -P: "@file PATH SIZE" and "@link NEW PATH", the
+// paths as +FILES writes them (\040 for a space: one word each)
+static int files_long;            // pkg files -l
+static void files_out(char *fl, char *ln) {
+    char w[PATHW], z[PATHW], u[PATHW], v[PATHW], *p;
+    p = fl;
+    while (p && *p) {
+        if (word(&p, w, PATHW)) {
+            word(&p, z, PATHW);
+            if (progress) uprintf("@file %s %s\n", w, z);
+            else { unesc(u, w, PATHW); if (files_long) uprintf("%s %s\n", u, z); else uprintf("%s\n", u); }
         }
-        ++k;
+        p = next_line(p);
     }
+    p = ln;
+    while (p && *p) {
+        if (word(&p, w, PATHW)) {
+            word(&p, z, PATHW);
+            if (progress) uprintf("@link %s %s\n", w, z);
+            else {
+                unesc(u, w, PATHW);
+                if (files_long) { unesc(v, z, PATHW); uprintf("%s -> %s\n", u, v); } else uprintf("%s\n", u);
+            }
+        }
+        p = next_line(p);
+    }
+}
+
+// -P's first line: whose list, its version, and where it came from
+// (installed: the records; list: the repository's file list; package: the
+// package itself, read where it lies)
+static void files_head(char *st, char *from) {
+    char n[256], v[256];
+    if (!progress) return;
+    field(st, "name", n, 256);
+    field(st, "version", v, 256);
+    uprintf("@files %s %s %s\n", n, v, from);
+}
+
+// NAME's files where it is not installed (plan-pkggui P2): its file list in
+// the repository -- NAME_VERSION_ARCH.files beside the package, whose SHA-256
+// is the INDEX's files-sha256: -- fetched once into the cache and taken from
+// there while it is still the INDEX's; a directory's package read where it
+// lies when it has no list (a set from before the lists, on a CD or a disk)
+static int files_repo(char *name) {
+    char file[PATHW], rel[PATHW], path[PATHW], d[PATHW], want[80], hex[72], *b, *l;
+    int k, r, len, has;
+    if ((k = find(name, want_arch)) < 0) return fail(name, "is neither installed nor in a repository", 0);
+    r = idx_repo[k];
+    field(idx_st[k], "file", file, PATHW);
+    len = ustrlen(file);
+    if (len < 5 || ustrcmp(file + len - 4, ".pkg")) return fail(name, "has no package file in its INDEX", 0);
+    ustrcpy(rel, file);
+    ustrcpy(rel + len - 4, ".files");
+    has = field(idx_st[k], "files-sha256", want, 80) && ustrlen(want) == 64;
+    if (!is_http(repos[r])) {
+        upathjoin(path, PATHW, repos[r], rel);
+        if (!has || !exists(path)) {
+            upathjoin(path, PATHW, repos[r], file);
+            if (!exists(path) && !ustrncmp(repos[r], "/mnt/c4pc", 9)) boot_disc();
+            if (read_meta(path) < 0) return fail(path, "is not a package", 0);
+            files_head(idx_st[k], "package");
+            files_out(m_files, m_links);
+            return 0;
+        }
+    } else {
+        if (!has) return fail(name, "has no file list in its repository (a set from before 2026-12-30): its files are known once it is installed", 0);
+        // kept from before, where it is still the one INDEX names
+        b = rel + ustrlen(rel);
+        while (b > rel && b[-1] != '/') --b;
+        path[0] = 0;
+        if (fetch_dir(d, "/var/cache/pkg")) upathjoin(path, PATHW, d, b);
+        if (!path[0] || sha_file(path, hex) < 0 || ustrcmp(hex, want))
+            if (fetch(r, rel, path) < 0) return 0 - 1;
+    }
+    if (has && (sha_file(path, hex) < 0 || ustrcmp(hex, want))) {
+        if (is_http(repos[r])) uunlink(path);
+        return fail(name, "its file list is not the one INDEX names (files-sha256)", 0);
+    }
+    if (!(b = slurp(path, 0))) return fail(path, "cannot be read", 0);
+    // +FILES's lines, then a line "+LINKS", then +LINKS's
+    l = b;
+    while (*l && ustrncmp(l, "+LINKS\n", 7)) l = next_line(l);
+    if (*l) { *l = 0; l = l + 7; }
+    files_head(idx_st[k], "list");
+    files_out(b, l);
+    free(b);
+    return 0;
+}
+
+static int files(char *name) {
+    char path[PATHW], *s;
+    if (!(s = installed(name))) return files_repo(name);
+    files_head(s, "installed");
+    files_out(slurp(db(path, name, "files"), 0), slurp(db(path, name, "links"), 0));
+    free(s);
     return 0;
 }
 
@@ -3810,7 +3898,7 @@ static int repo_cmd(char *how) {
 static int usage() {
     err("usage: pkg [-R ROOT] [--repo DIR|URL]... [--ca FILE] [--arch ix32|ix64] [-P] [-n] [-C] [-y] [-f] [--no-recommends] COMMAND ...\n"
         "  install|add NAME[:ARCH]|FILE.pkg...   remove|del NAME...   upgrade [NAME...]   update   repair\n"
-        "  list [-a]   search WORD   info NAME|FILE.pkg   show [NAME...]   files NAME   owner PATH   verify [NAME]\n"
+        "  list [-a]   search WORD   info NAME|FILE.pkg   show [NAME...]   files [-l] NAME   owner PATH   verify [NAME]\n"
         "  revert [SET [-n] | --undo]   repo [--https | --http | --off]\n");
     return 2;
 }
@@ -3863,6 +3951,7 @@ static int run(char *cmd, int argc, char **argv, int i) {
     if (!ustrcmp(cmd, "list")) return list(i < argc && !ustrcmp(argv[i], "-a"));
     if (!ustrcmp(cmd, "search") && i < argc) return search(argv[i]);
     if (!ustrcmp(cmd, "info") && i < argc) return info(argv[i]) < 0;
+    if (!ustrcmp(cmd, "files") && i < argc && !ustrcmp(argv[i], "-l")) { files_long = 1; ++i; }
     if (!ustrcmp(cmd, "files") && i < argc) return files(argv[i]) < 0;
     if (!ustrcmp(cmd, "owner") && i < argc) return owner(argv[i]) < 0;
     if (!ustrcmp(cmd, "verify")) return verify(i < argc ? argv[i] : 0);

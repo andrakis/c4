@@ -12,6 +12,7 @@ licence: Blood-RE's and Build's licences (BUILDLIC.TXT)
 publish: yes
 
 package: blood-shareware
+group: games-3d
 arch: all
 files: *
 version: 1.11

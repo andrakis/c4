@@ -14,6 +14,10 @@
 #   +PKG    the manifest, key: value
 #   +FILES  /PATH SIZE SHA256, one line a file
 #   +LINKS  /NEWPATH /PATH, one line a hard link
+# and beside it NAME_VERSION_ARCH.files (plan-pkggui P2): its +FILES, a line
+# "+LINKS", then its +LINKS, so that what a package holds can be read before
+# it is fetched (pkg files NAME); INDEX gives its size and SHA-256
+# (files-kb:, files-sha256:), so the signed INDEX covers it too.
 #   +APPS   its /etc/desktop.apps lines
 # then the files at their paths in C4IX's tree, without the leading /. Then
 # INDEX: each package's +PKG, its file, its SHA-256 and installed KB. The
@@ -926,9 +930,16 @@ def write_pkg(p, outdir):
         f.write(data)
     os.replace(tmp, os.path.join(sub, fn))
     gz_made[hashlib.sha256(raw.getvalue()).digest()] = os.path.join(sub, fn)
+    # its file list, beside it (the top): +FILES, "+LINKS", +LINKS
+    side = flist + b'+LINKS\n' + links
+    sfn = fn[:-len('.pkg')] + '.files'
+    with open(os.path.join(sub, sfn + '.tmp'), 'wb') as f:
+        f.write(side)
+    os.replace(os.path.join(sub, sfn + '.tmp'), os.path.join(sub, sfn))
     same = b''.join(l for l in man.splitlines(True) if not l.startswith(b'version: ')) + flist + links + appl
     stanza = man.decode() + f'kb: {(total + 1023) // 1024}\ncontent: {hashlib.sha256(same).hexdigest()}\nfile: {p.arch}/{fn}\n' \
-             f'sha256: {hashlib.sha256(data).hexdigest()}\n'
+             f'sha256: {hashlib.sha256(data).hexdigest()}\n' \
+             f'files-kb: {(len(side) + 1023) // 1024}\nfiles-sha256: {hashlib.sha256(side).hexdigest()}\n'
     return stanza, files, p.links
 
 # INDEX.sig: "ed25519 KEYID SIG", SIG the 64-byte signature of INDEX in hex

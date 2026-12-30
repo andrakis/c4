@@ -25,7 +25,12 @@
 #  - the lock: a live pkg's (pid 1's) refuses a remove, a dead one's is taken
 #    over, and none is left after;
 #  - at 32 bits: remove -n of frotz-32 refused while zork needs it, both
-#    planned together, then removed together.
+#    planned together, then removed together;
+#  - pkg files of zork, not installed (plan-pkggui P2): its file list from
+#    r/ (@files ... list, each @file with its size), kept in ~/.cache/pkg;
+#    -l with sizes and links' targets; a list that is not the INDEX's
+#    refused (t/: zork's list changed); a directory's package read where it
+#    lies; a set from before the lists (o/) says its files come with it.
 set -u
 IMAGES=${PKG_IMAGES:-${C4PC_IMAGES:-src/c4bb/images}}
 REPO=.c4pc/pkgs
@@ -70,14 +75,24 @@ sys.stdout.write(f'serial: {sb}\n' + '\n'.join(out))
 EOF
 sign $B
 total=$(grep -c '^name: ' $B/INDEX)
+# t/: A, zork's file list changed (its INDEX's files-sha256: no longer it);
+# o/: A as a set from before the lists (no files-kb:, files-sha256:)
+zp=$(awk '$0 == "name: zork" {on = 1} on && /^file: / {print $2; exit}' $A/INDEX)
+zf=${zp%.pkg}.files zv=$(awk '$0 == "name: zork" {on = 1} on && /^version: / {print $2; exit}' $A/INDEX)
+[ -n "$zp" ] && [ -f $A/$zf ] || { echo "test-pkg-user: no zork, or no file list beside it ($A/$zf)"; exit 1; }
+mkdir -p $W/www/t $W/www/o
+cp -al $A/ix32 $A/ix64 $A/all $A/INDEX $A/INDEX.sig $W/www/t/
+rm $W/www/t/$zf && { cat $A/$zf; echo "/usr/games/frotz/planted 1 0"; } > $W/www/t/$zf
+cp -al $A/ix32 $A/ix64 $A/all $W/www/o/
+grep -v '^files-kb: \|^files-sha256: ' $A/INDEX > $W/www/o/INDEX && sign $W/www/o
 cp .c4pc/bin/c4ix-pkg.c4r $W/www/pkg32.c4r
 cp .c4pc/disk64/c4ix-pkg.c4r $W/www/pkg64.c4r
 cat > $W/serve.py << 'EOF'
-# the test's web server: www/ as it is, and r/: a/, b/, or nothing (404),
-# after a GET of /flip-a, /flip-b or /flip-gone
+# the test's web server: www/ as it is, and r/: a/, b/, t/, or nothing
+# (404), after a GET of /flip-a, /flip-b, /flip-t or /flip-gone
 import http.server, sys
 state = {'r': 'a'}
-flips = {'/flip-a': 'a', '/flip-b': 'b', '/flip-gone': 'gone'}
+flips = {'/flip-a': 'a', '/flip-b': 'b', '/flip-t': 't', '/flip-gone': 'gone'}
 class H(http.server.SimpleHTTPRequestHandler):
     def translate_path(self, path):
         p = path.split('?', 1)[0]
@@ -123,7 +138,13 @@ for w in 32 64; do
       'echo ==u5' 'pkg -n -P upgrade' 'echo ==end' \
       'echo ==u6' "pkg -n -P remove $n" 'pkg list' 'echo ==end' \
       'echo ==u7' "pkg install $n" 'pkg -C update' 'echo ==end' \
-      'exit' \
+      "$(flip a)" 'echo ==f1' 'pkg -P files zork' 'busybox ls -1 ~/.cache/pkg' 'echo ==end' \
+      'echo ==f2' 'pkg files -l zork' 'echo ==end' \
+      "$(flip t)" "rm ~/.cache/pkg/$(basename $zf)" 'echo ==f3' 'pkg files zork' 'echo ==end' \
+      'mkdir /tmp/d' 'mkdir /tmp/d/all' "busybox wget -q -O /tmp/d/INDEX $U/a/INDEX" "busybox wget -q -O /tmp/d/$zp $U/a/$zp" \
+      'echo ==f4' 'pkg --repo /tmp/d -P files zork' 'echo ==end' \
+      'echo ==f5' "pkg --repo $U/o files zork" 'echo ==end' \
+      "$(flip gone)" 'exit' \
       'echo ==r1' "pkg -P show $n" 'echo ==end' \
       'echo ==r2' 'pkg list -a' 'echo ==end' \
       'echo ==r3' 'pkg upgrade' 'echo ==end' \
@@ -181,6 +202,18 @@ for w in 32 64; do
   u7=$(sec u7 end)
   echo "$u7" | grep -qx "pkg: only root may change the packages" && echo "$u7" | grep -qx "pkg: -C is for a command that changes nothing" &&
     ok "alice: install refused, -C update refused" || bad "alice's refusals: $(echo $u7 | head -c 300)"
+  f1=$(sec f1 end)
+  echo "$f1" | grep -qx "@files zork $zv list" && echo "$f1" | grep -qE "^@file /usr/games/frotz/data/zork1.z3 [0-9]+$" &&
+    echo "$f1" | grep -qx "$(basename $zf)" && ok "files zork, not installed: its list from r/ (@file with sizes), kept in ~/.cache/pkg" ||
+    bad "files of zork from r/: $(echo $f1 | head -c 300)"
+  sec f2 end | grep -qE "^/usr/games/frotz/data/zork1.z3 [0-9]+$" && sec f2 end | grep -qE "^/usr/games/bin/zork1 -> /" &&
+    ok "files -l zork: sizes, and the links' targets" || bad "files -l: $(sec f2 end | head -3 | tr '\n' ' ')"
+  sec f3 end | grep -qx "pkg: zork: its file list is not the one INDEX names (files-sha256)" && ok "a file list that is not the INDEX's: refused" ||
+    bad "the changed list: $(sec f3 end | tr '\n' ' ')"
+  sec f4 end | grep -qx "@files zork $zv package" && sec f4 end | grep -qE "^@file /usr/games/frotz/data/zork1.z3 [0-9]+$" &&
+    ok "a directory with the package and no list: the package read where it lies" || bad "files from a directory: $(sec f4 end | head -3 | tr '\n' ' ')"
+  sec f5 end | grep -qx "pkg: zork: has no file list in its repository (a set from before 2026-12-30): its files are known once it is installed" &&
+    ok "a set from before the lists: said so" || bad "the set without lists: $(sec f5 end | tr '\n' ' ')"
   r1=$(sec r1 end)
   echo "$r1" | grep -qE "^@index $R old $SA [0-9-]+ .*404" && [ "$(key r1 version)" = "$va" ] &&
     ok "root, r/ gone: show takes its old copy (A), with the server's 404" || bad "root's show with r/ gone: $(echo "$r1" | head -2 | tr '\n' ' ')"

@@ -15,7 +15,12 @@
 #  - needs-base: (tools/pkgabi.py check): what each package imports from
 #    base is in the base it names, where that base is at hand;
 #  - each INDEX begins with its serial, the time of the tree's last commit,
-#    the same in both, and the signature (where make signs) covers it.
+#    the same in both, and the signature (where make signs) covers it;
+#  - each package's file list beside it (NAME_VERSION_ARCH.files, plan-pkggui
+#    P2) is its +FILES, "+LINKS", its +LINKS, byte for byte, with INDEX's
+#    files-sha256: and files-kb:;
+#  - every published package has a group, a summary and a description (the
+#    desktop's Packages window shows them).
 import gzip, hashlib, io, os, re, subprocess, sys, tarfile, tempfile
 
 argv = sys.argv[1:]
@@ -129,6 +134,13 @@ for s in idx:
     kb = (sum(int(f[1]) for f in files) + 1023) // 1024
     if int(s['kb']) != kb:
         check(False, f'{s["file"]}: kb {s["kb"]} is its files\' {kb}')
+    # its file list beside it: +FILES, "+LINKS", +LINKS
+    side = t.extractfile('+FILES').read() + b'+LINKS\n' + t.extractfile('+LINKS').read()
+    sf = p[:-len('.pkg')] + '.files'
+    if not os.path.isfile(sf) or open(sf, 'rb').read() != side:
+        check(False, f'{s["file"]}: the file list beside it is its +FILES and +LINKS')
+    elif s.get('files-sha256') != hashlib.sha256(side).hexdigest() or s.get('files-kb') != str((len(side) + 1023) // 1024):
+        check(False, f'{s["file"]}: INDEX\'s files-sha256: and files-kb: are its file list\'s')
     man = rd('+PKG')
     if not man.startswith(f'name: {s["name"]}\nversion: {s["version"]}\narch: {s["arch"]}\n'):
         check(False, f'{s["file"]}: +PKG names it as INDEX does')
@@ -142,7 +154,9 @@ for s in idx:
                 n, tg = l.split()
                 bin32[n[len('/usr/games/bin/'):]] = tg
 check(any(s['name'] == 'tyrian-32' for s in idx), 'tyrian-32 is there to check')
-check(not fails, 'every package\'s SHA-256, layout, payload and kb')
+check(not fails, 'every package\'s SHA-256, layout, payload and kb, and its file list beside it')
+bare = [s['name'] for s in idx if s.get('publish') == 'yes' and not all(s.get(k) for k in ('group', 'summary', 'description'))]
+check(not bare, 'every published package has a group, a summary and a description' + (f': not {bare[:8]}' if bare else ''))
 
 # 3b. the serial: INDEX's first line, signed with the rest
 want = subprocess.run(['git', 'log', '-1', '--format=%cd', '--date=format-local:%Y%m%dT%H%M%SZ'], capture_output=True,

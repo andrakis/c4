@@ -1,5 +1,6 @@
 from: games/pdcurses
 package: pdcurses
+group: development
 arch: ix32
 files: *
 summary: PDCurses' demos: firework, xmas, testcurs, ozdemo, tuidemo

@@ -67,6 +67,14 @@ publish: yes
   not to be.
 - `provides:` names what it stands in for.
 
+**Its file list** (plan-pkggui P2, 2026-12-30). Beside each package in a
+repository is `NAME_VERSION_ARCH.files`: its `+FILES`, a line `+LINKS`,
+then its `+LINKS`, byte for byte. Its INDEX stanza says how big it is and
+its SHA-256 (`files-kb:`, `files-sha256:`), so the signed INDEX covers it
+too, and `pkg files NAME` can say what a package holds before it is
+installed (below). A pkg from before reads no such keys. `tools/pkgsets.py`
+keeps each list with its package, through the sets and the prune.
+
 **Arch.** A program compiled for one word size does not run on the other,
 so a package is one of three:
 - `ix32`, for 32-bit C4IX;
@@ -291,7 +299,7 @@ pkg list [-a]                       installed; -a: the repositories' too ("i" ma
 pkg search WORD                     in names and summaries
 pkg info NAME | FILE.pkg            the manifest
 pkg show [NAME...]                  every package, for a program to read (below, "Looking without root")
-pkg files NAME                      what it put where
+pkg files [-l] NAME                 what it put where; one not installed, what it would (-l: sizes, links' targets)
 pkg owner PATH                      whose a file is
 pkg repair                          every program made 0755 (below, "Modes")
 pkg verify [NAME]                   files changed or missing since they were installed
@@ -400,6 +408,18 @@ packages (`doas pkg ...`).
   with `pid` in it. A second pkg is refused, naming the first (`pkg:
   another pkg is changing the packages: pid N`); the lock of one that has
   ended is taken over. Not with `-R`.
+
+- **`pkg files NAME` of a package not installed** reads its file list
+  from the repository: fetched (into `/var/cache/pkg`, a user's into
+  `~/.cache/pkg`), its SHA-256 held to the INDEX's `files-sha256:`, and
+  kept there for the next time while it is still the INDEX's. A
+  directory's (the CD's, a copied folder's) with no list beside the
+  package reads the package where it lies. A network repository's set from
+  before the lists says so: its files are known once it is installed.
+  `-l` puts each file's size after it, and each link's target (`NEW ->
+  PATH`). With `-P`: a first line `@files NAME VERSION installed|list|package`,
+  then `@file PATH SIZE` and `@link NEW PATH`, the paths as `+FILES` writes
+  them (`\040` for a space).
 
 `make test-pkg-user` (src/c4pc/tests/test-pkg-user.sh) checks all of this,
 at 32 bits and at 64.

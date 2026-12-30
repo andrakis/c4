@@ -136,13 +136,18 @@ export function highlight(t) {
 // source lines FIRST.. as HTML (lines without their newlines)
 //   o.file      the file's id; o.mine: lines this function's code came from
 //   o.counts    line -> instructions (STATS func=); o.cur: the line marked
+//   o.countsB   (comparing, plan-cegcc) line -> B's function's instructions:
+//               a second count, and the bigger of the two marked
 export function sourceHtml(lines, first, o) {
   const html = highlight(lines.join('\n')).split('\n');
   return html.map((l, k) => {
-    const n = first + k, has = o.mine.has(n), cnt = o.counts && o.counts.get(n);
+    const n = first + k, cnt = o.counts && o.counts.get(n), cb = o.countsB && o.countsB.get(n);
+    const has = o.mine.has(n) || cb !== undefined;
+    const two = o.countsB ? `<span class="cnt${cnt > (cb || 0) ? ' big' : ''}">${cnt ? cnt : ''}</span><span class="cnt cb${(cb || 0) > (cnt || 0) ? ' big' : ''}">${cb ? cb : ''}</span>`
+      : `<span class="cnt">${cnt ? cnt : ''}</span>`;
     return `<div class="ln${has ? ' in' : ''}${o.cur === n ? ' cur' : ''}" id="L${n}"${has ? ` style="box-shadow:3px 0 0 ${bandColour(n)} inset"` : ''}>` +
       `<span class="no has" data-srcline="${o.file}:${n}" title="the code from this line">${n}</span>` +
-      `<span class="cnt">${cnt ? cnt : ''}</span><span>${l || ' '}</span></div>`;
+      two + `<span>${l || ' '}</span></div>`;
   }).join('');
 }
 
@@ -201,14 +206,172 @@ export function usersHtml(name, x, ctx) {
     `<h3>used by (${items.length})</h3>` + (items.length ? `<ul>${items.map(i => `<li>${i}</li>`).join('')}</ul>` : '<p class="note">none in the code</p>');
 }
 
-// the page's place: #b=BUILD&i=IMAGE&f=FUNC&at=OFF, or &g=GLOBAL
+// the page's place: #b=BUILD&i=IMAGE&f=FUNC&at=OFF, or &g=GLOBAL; &c=BUILD
+// the build compared with (plan-cegcc)
 export function parseHash(h) {
   const p = new URLSearchParams(h.replace(/^#/, '')), n = k => (p.has(k) && /^\d+$/.test(p.get(k)) ? +p.get(k) : undefined);
-  return { b: n('b'), i: n('i'), f: n('f'), at: n('at'), g: n('g') };
+  return { b: n('b'), i: n('i'), f: n('f'), at: n('at'), g: n('g'), c: n('c') };
 }
 export function makeHash(o) {
-  return '#' + ['b', 'i', 'f', 'at', 'g'].filter(k => o[k] !== undefined && o[k] !== null).map(k => `${k}=${o[k]}`).join('&');
+  return '#' + ['b', 'i', 'f', 'at', 'g', 'c'].filter(k => o[k] !== undefined && o[k] !== null).map(k => `${k}=${o[k]}`).join('&');
 }
+
+// ---- two builds compared (plan-cegcc C3; cedb's MATCH, CMP and OPS) ----
+
+// a build in a picker: what compiled it (build.txt's compiler and cflags),
+// else its label and commit; its word, games, and its set
+export function buildLabel(b) {
+  const w = b.bits ? ` ${esc(b.bits)}-bit` : '';
+  if (b.compiler) return `${b.id}: ${esc(b.compiler.split(' ')[0])}${b.cflags ? ' ' + esc(b.cflags) : ''},${w}${b.set ? ` (${esc(b.set)})` : ''}`;
+  return `${b.id}: ${b.label ? esc(b.label) + ', ' : ''}${esc((b.rev || '').slice(0, 10))}${w}${b.games === 'yes' ? ', games' : ''}`;
+}
+// the builds to compare build A with, best first: A's set's, then the rest
+// newest first; A itself never
+export function compareOrder(builds, a) {
+  const me = builds.find(b => b.id === a), set = me && me.set;
+  const others = builds.filter(b => b.id !== a);
+  const same = others.filter(b => set && b.set === set), rest = others.filter(b => !(set && b.set === set)).reverse();
+  return [...same, ...rest];
+}
+// a function's name as builds are matched by it: up to the first dot (gcc's
+// clones f.constprop.0, f.isra.0, f.part.0, f.cold are f's)
+export const baseName = n => String(n).split('.')[0];
+// library code, hidden from the table by default: no source file (the
+// compiler's helpers), a pseudo-file (<c4lc softfp>), libc's or the
+// headers' trees, and libgcc's
+const LIB = [/^</, /^src\/c4ix\/(libc|lib|include)\//, /^include\//, /(^|\/)libgcc\//];
+export const isLibrary = path => path === null || path === undefined || LIB.some(r => r.test(path));
+
+// CMP's items as the table's rows: words and instructions of each side
+// (several functions of a key, clones, summed), the difference B - A, its
+// share of A in percent (null if A has none), only ('a', 'b' or ''),
+// clones (a key with more than one function on a side), lib
+export function cmpRows(items) {
+  return items.map(it => {
+    const s = (fs, k) => fs.reduce((t, f) => t + f[k], 0);
+    const a = s(it.a, 'words'), b = s(it.b, 'words');
+    return {
+      name: it.name, file: it.file, a, b, ai: s(it.a, 'insns'), bi: s(it.b, 'insns'), d: b - a,
+      pct: it.a.length && a ? Math.round(((b - a) * 1000) / a) / 10 : null,
+      only: !it.b.length ? 'a' : !it.a.length ? 'b' : '', clones: it.a.length > 1 || it.b.length > 1,
+      lib: isLibrary(it.file), aId: it.a.length ? it.a[0].id : null, bId: it.b.length ? it.b[0].id : null,
+      names: [...it.a.map(f => f.name), ...it.b.map(f => f.name)],
+    };
+  });
+}
+// the rows a filter keeps: f.show 'all', 'both', 'a' (only in A), 'b'
+// (only in B), 'clones'; f.lib true to keep library code; f.q a name's part
+export function filterRows(rows, f = {}) {
+  const q = (f.q || '').toLowerCase();
+  return rows.filter(r => (f.lib || !r.lib) && (!q || r.name.toLowerCase().includes(q)) &&
+    (!f.show || f.show === 'all' || (f.show === 'both' ? !r.only : f.show === 'clones' ? r.clones : r.only === f.show)));
+}
+// in order: 'delta' (B's smallest against A's first), '-delta', 'pct', '-pct',
+// 'name', 'a' or 'b' (biggest first); ties by name, then file
+export function sortRows(rows, by = 'delta') {
+  const tie = (x, y) => (x.name < y.name ? -1 : x.name > y.name ? 1 : (x.file || '') < (y.file || '') ? -1 : (x.file || '') > (y.file || '') ? 1 : 0);
+  const pct = r => (r.pct === null ? Infinity : r.pct);
+  const f = { delta: (x, y) => x.d - y.d, '-delta': (x, y) => y.d - x.d, pct: (x, y) => pct(x) - pct(y), '-pct': (x, y) => pct(y) - pct(x),
+              name: () => 0, a: (x, y) => y.a - x.a, b: (x, y) => y.b - x.b }[by] || (() => 0);
+  return [...rows].sort((x, y) => f(x, y) || tie(x, y));
+}
+// the rows' totals: words and instructions each side, B - A, and its percent
+export function totals(rows) {
+  const t = { a: 0, b: 0, ai: 0, bi: 0, n: rows.length };
+  for (const r of rows) { t.a += r.a; t.b += r.b; t.ai += r.ai; t.bi += r.bi; }
+  t.d = t.b - t.a; t.pct = t.a ? Math.round((t.d * 1000) / t.a) / 10 : null;
+  return t;
+}
+export const signed = n => (n > 0 ? '+' + n : String(n));
+const pctText = p => (p === null ? '' : `${p > 0 ? '+' : ''}${p}%`);
+const dCls = d => (d < 0 ? ' less' : d > 0 ? ' more' : '');
+// the image's comparison: its totals (CMP's a and b) and the table of rows,
+// each a link to its function (data-cf A's, data-cbf B's if only there);
+// o.sort the order, o.sel A's function shown
+export function cmpTableHtml(rows, sum, o = {}) {
+  const t = totals(rows);
+  const line = (k, what) => `<tr><td>${what}</td><td>${sum.a[k]}</td><td>${sum.b[k]}</td><td class="d${dCls(sum.b[k] - sum.a[k])}">${signed(sum.b[k] - sum.a[k])}` +
+    ` ${pctText(sum.a[k] ? Math.round(((sum.b[k] - sum.a[k]) * 1000) / sum.a[k]) / 10 : null)}</td></tr>`;
+  const head = (k, what) => `<th data-csort="${o.sort === k ? '-' + k : k}"${o.sort === k || o.sort === '-' + k ? ' class="on"' : ''}>${what}</th>`;
+  let h = `<table class="ctab sum"><tr><th></th><th>A</th><th>B</th><th>B - A</th></tr>` +
+    line('code', 'code words') + line('insns', 'instructions') + line('data', 'data bytes') + line('memsz', 'memory bytes') + line('funcs', 'functions') + '</table>';
+  h += `<p class="kv dim">${t.n} shown: ${t.a} words in A, ${t.b} in B, ${signed(t.d)} ${pctText(t.pct)}</p>`;
+  h += `<table class="ctab"><tr>${head('name', 'function')}${head('a', 'A')}${head('b', 'B')}${head('delta', 'B - A')}${head('pct', '%')}</tr>`;
+  for (const r of rows) {
+    const link = r.aId !== null ? `data-cf="${r.aId}"` : `data-cbf="${r.bId}"`;
+    const tip = `${r.file || 'no source file'}${r.clones ? '; ' + r.names.join(', ') : ''}`;
+    h += `<tr class="crow${r.aId !== null && r.aId === o.sel ? ' sel' : ''}${r.only ? ' only' + r.only : ''}" ${link} title="${esc(tip)}">` +
+      `<td class="n">${esc(r.name)}${r.clones ? ' <span class="m">clones</span>' : ''}</td>` +
+      `<td>${r.only === 'b' ? '-' : r.a}</td><td>${r.only === 'a' ? '-' : r.b}</td>` +
+      `<td class="d${dCls(r.d)}">${r.only === 'a' ? 'only A' : r.only === 'b' ? 'only B' : signed(r.d)}</td><td class="d${dCls(r.d)}">${r.only ? '' : pctText(r.pct)}</td></tr>`;
+  }
+  return h + '</table>' + (rows.length ? '' : '<p class="note">none</p>');
+}
+// OPS of A's function and B's: each opcode's count in both, the most used
+// (in either) first, ties by name
+export function opsHtml(a, b) {
+  const m = new Map();
+  for (const x of a) m.set(x.op, { op: x.op, a: x.n, b: 0 });
+  for (const x of b) { const e = m.get(x.op) || { op: x.op, a: 0, b: 0 }; e.b = x.n; m.set(x.op, e); }
+  const rows = [...m.values()].sort((x, y) => Math.max(y.a, y.b) - Math.max(x.a, x.b) || (x.op < y.op ? -1 : x.op > y.op ? 1 : 0));
+  const sa = a.reduce((t, x) => t + x.n, 0), sb = b.reduce((t, x) => t + x.n, 0);
+  return `<table class="ctab"><tr><th>opcode</th><th>A</th><th>B</th><th>B - A</th></tr>` +
+    rows.map(r => `<tr><td class="n">${esc(r.op)}</td><td>${r.a || ''}</td><td>${r.b || ''}</td><td class="d${dCls(r.b - r.a)}">${r.b - r.a ? signed(r.b - r.a) : ''}</td></tr>`).join('') +
+    `<tr class="tot"><td>all</td><td>${sa}</td><td>${sb}</td><td class="d${dCls(sb - sa)}">${signed(sb - sa)}</td></tr></table>`;
+}
+// a listing as the diff's lines: its labels (L1, L2, ... as cedb numbers a
+// function's, by offset) before their instructions, then op and operand;
+// offsets left out, so two compilers' code lines up where it is the same
+export function diffLines(insns, labels) {
+  const out = [];
+  for (const ins of insns) {
+    const lb = labels.get(ins.off);
+    if (lb) out.push(`${lb}:`);
+    const t = operandText(ins);
+    out.push(t ? `${ins.op} ${t}` : ins.op);
+  }
+  return out;
+}
+// the longest common subsequence's edit of A's lines into B's: [{t: '=' |
+// '-' | '+', a, b}] (a, b the lines); null if A and B are too long
+// (their lengths' product over MAX)
+export function diffOps(A, B, MAX = 4e6) {
+  const n = A.length, m = B.length;
+  if (n * m > MAX) return null;
+  const L = new Uint32Array((n + 1) * (m + 1)), w = m + 1;
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--)
+    L[i * w + j] = A[i] === B[j] ? L[(i + 1) * w + j + 1] + 1 : Math.max(L[(i + 1) * w + j], L[i * w + j + 1]);
+  const ops = [];
+  let i = 0, j = 0;
+  while (i < n && j < m) {
+    if (A[i] === B[j]) { ops.push({ t: '=', a: A[i], b: B[j] }); i++; j++; }
+    else if (L[(i + 1) * w + j] >= L[i * w + j + 1]) ops.push({ t: '-', a: A[i++] });
+    else ops.push({ t: '+', b: B[j++] });
+  }
+  while (i < n) ops.push({ t: '-', a: A[i++] });
+  while (j < m) ops.push({ t: '+', b: B[j++] });
+  return ops;
+}
+// the diff as two columns, A's lines and B's, the same ones beside each other
+export function diffHtml(ops) {
+  if (ops === null) return '<p class="note">too long to compare line by line</p>';
+  const same = ops.filter(o => o.t === '=').length, del = ops.filter(o => o.t === '-').length, add = ops.filter(o => o.t === '+').length;
+  return `<p class="kv dim">${same} the same, ${del} only in A, ${add} only in B</p><div class="diff">` + ops.map(o =>
+    `<div class="dl ${o.t === '=' ? 'eq' : o.t === '-' ? 'del' : 'add'}"><span>${o.a !== undefined ? esc(o.a) : ''}</span><span>${o.b !== undefined ? esc(o.b) : ''}</span></div>`).join('') + '</div>';
+}
+// B's rows with their files as A's (the same path; a file A's image does not
+// have, -1 - its id in B), so that a source line's key is the same in both
+//   pathB(id)  B's file's path; idA(path)  A's file of that path, or undefined
+export function remapRows(rows, pathB, idA) {
+  return rows.map(r => {
+    if (r.file === null) return r;
+    const a = idA(pathB(r.file));
+    return { ...r, file: a !== undefined ? a : -1 - r.file };
+  });
+}
+// B's listing made from listingHtml's: its links say data-bfn, data-bgl and
+// data-bat, so that clicks in it are B's (ce.js), not A's
+export const asB = h => h.replace(/ data-(fn|gl|at)="/g, ' data-b$1="');
 
 // ---- the image picker: a build's images as a tree of their paths' folders
 // (tools/ce/ce-stage.mjs lays a build out so: games/duke3d/..., ports/vim/...,

@@ -5,7 +5,10 @@
 // here and on the host and compares the two snapshots file for file.
 //
 //   ceimport --images DIR --db DB --id N [--src TREE] [--skip-games | --games]
-//            [--label TEXT] [--rev REV] [--made TIME] [--img-g FLAG] [-q]
+//            [--label TEXT] [--rev REV] [--made TIME] [--img-g FLAG]
+//            [--compiler TEXT] [--cflags TEXT] [--set NAME] [--skipped TEXT]...
+//            [--skip PATH]... [-q]
+//   ceimport --drop N --db DB  build N out of the manifest (--gc then removes it)
 //   ceimport --gc --db DB      the build directories no manifest line names, removed
 //
 // --images  the images (.c4r .c4s .c4l, searched below DIR)
@@ -18,6 +21,12 @@
 // --label   what the build is, for people (build.txt: label: TEXT)
 // --rev, --made, --img-g  what build.txt records ("unknown" if not given;
 //           img_g TREE/.img_g's if there is one)
+// --compiler, --cflags  what compiled the images, and how (build.txt:
+//           compiler, cflags; plan-cegcc), 1 to 80 printable characters
+// --set     the comparison set (build.txt: set), 1 to 40 of A-Z a-z 0-9 . _ -
+// --skipped what was left out before the import (build.txt: skipped: A; B),
+//           each 1 to 200 printable characters with no ";", 2,000 in all
+// --skip    an image's path below --images, left out, with a line
 //
 // Each image is read and analysed as libjs/c4r.js's readC4r and analyse
 // read it, and its rows made as tools/ce/ce-tables.mjs makes them: the
@@ -63,6 +72,9 @@ static char *me = "ceimport";
 static int NONE, M32;
 static int quiet, skip_games, o_games, o_id;
 static char *o_images, *o_db, *o_src, *o_rev, *o_made, *o_imgg, *o_label;
+static char *o_compiler, *o_cflags, *o_set, *o_leave[64];
+static char o_skipped[2004];
+static int nleave, do_drop;
 static char lockdir[300];
 static int locked;
 
@@ -1113,14 +1125,60 @@ static void remap(int t, int f, int fe, int kind_only) {
     }
 }
 
+// build DO_DROP out of the manifest, under the lock; its directory stays for --gc
+static int drop() {
+    char path[300], line[300], *b, *p;
+    int i, f;
+    join(lockdir, o_db, "LOCK");
+    if (umkdir(lockdir) < 0) die(lockdir, ": another writer has the store (or one stopped: remove it)", 0);
+    locked = 1;
+    read_manifest();
+    num(line, do_drop);
+    f = -1; i = 0;
+    while (i < nlive) { if (live[i] == do_drop) f = i; ++i; }
+    if (f < 0) die("build ", line, " is not in the manifest");
+    b = xalloc(256 * 64 + 64);
+    ustrcpy(b, "CES1\n");
+    i = 0;
+    while (i < nlive) {
+        if (i != f) {
+            p = b + ustrlen(b);
+            ustrcpy(p, "build "); p = num(p + 6, live[i]); *p++ = ' '; *p = 0;
+            ustrcat(p, ldir + i * 48); ustrcat(p, "\n");
+        }
+        ++i;
+    }
+    join(path, o_db, "MANIFEST.tmp");
+    write_file2(path, b, ustrlen(b), 0, 0);
+    sync_all();
+    p = xalloc(300);
+    join(p, o_db, "MANIFEST");
+    if (urename(path, p) < 0) die("cannot rename ", path, 0);
+    sync_all();
+    free(b); free(p);
+    unlock();
+    say("build ", line, " out of the manifest (--gc removes its directory)");
+    return 0;
+}
+
+// S is 1 to MAX printable ASCII characters
+static int printable(char *s, int max) {
+    int i;
+    i = 0;
+    while (s[i] >= ' ' && s[i] <= '~') ++i;
+    return i > 0 && i <= max && !s[i];
+}
+
 static int usage() {
-    ufprintf(STDERR, "usage: ceimport --images DIR --db DB --id N [--src TREE] [--skip-games | --games] [--label TEXT] [--rev REV] [--made TIME] [--img-g FLAG] [-q]\n");
+    ufprintf(STDERR, "usage: ceimport --images DIR --db DB --id N [--src TREE] [--skip-games | --games] [--label TEXT] [--rev REV] [--made TIME] [--img-g FLAG]\n");
+    ufprintf(STDERR, "                [--compiler TEXT] [--cflags TEXT] [--set NAME] [--skipped TEXT]... [--skip PATH]... [-q]\n");
+    ufprintf(STDERR, "       ceimport --drop N --db DB\n");
     ufprintf(STDERR, "       ceimport --gc --db DB\n");
     return 1;
 }
 
 int main(int argc, char **argv) {
-    char path[600], tmp[400], fin[400], snap[400], line[600], bits[32], *b, *p, *lines, *bt, *tb_;
+    char path[600], tmp[400], fin[400], snap[400], line[600], bits[32], *b, *p, *q, *lines, *bt, *tb_;
     int i, k, n, *ord, len, psid, nskip, do_gc, ntext, st[4], f, sid, nls, tlen, tcap, *mid;
     struct vec tx;
     struct tab *x;
@@ -1144,16 +1202,38 @@ int main(int argc, char **argv) {
         else if (!ustrcmp(p, "--made")) o_made = argv[k + 1];
         else if (!ustrcmp(p, "--img-g")) o_imgg = argv[k + 1];
         else if (!ustrcmp(p, "--label")) o_label = argv[k + 1];
+        else if (!ustrcmp(p, "--compiler")) o_compiler = argv[k + 1];
+        else if (!ustrcmp(p, "--cflags")) o_cflags = argv[k + 1];
+        else if (!ustrcmp(p, "--set")) o_set = argv[k + 1];
+        else if (!ustrcmp(p, "--drop")) { do_drop = uatoi(argv[k + 1]); if (do_drop < 1) die("--drop N: N >= 1", 0, 0); }
+        else if (!ustrcmp(p, "--skip")) { if (nleave >= 64) die("--skip: 64 at most", 0, 0); o_leave[nleave++] = argv[k + 1]; }
+        else if (!ustrcmp(p, "--skipped")) {
+            q = argv[k + 1];
+            if (!printable(q, 200)) die("--skipped: 1 to 200 printable ASCII characters, no \";\"", 0, 0);
+            i = 0; while (q[i]) { if (q[i] == ';') die("--skipped: 1 to 200 printable ASCII characters, no \";\"", 0, 0); ++i; }
+            if (ustrlen(o_skipped) + ustrlen(q) + 2 > 2000) die("--skipped: 2,000 characters at most in all", 0, 0);
+            if (o_skipped[0]) ustrcat(o_skipped, "; ");
+            ustrcat(o_skipped, q);
+        }
         else return usage();
         k = k + 2;
     }
-    if (do_gc) { if (!o_db) return usage(); return gc(); }
+    if (do_gc) { if (!o_db || do_drop) return usage(); return gc(); }
+    if (do_drop) { if (!o_db) return usage(); return drop(); }
     if (!o_images || !o_db || o_id < 1) return usage();
     if (o_games && skip_games) die("--games or --skip-games, not both", 0, 0);
     if (o_label) {
         i = 0;
         while (o_label[i] >= ' ' && o_label[i] <= '~') ++i;
         if (!i || i > 80 || o_label[i]) die("--label: 1 to 80 printable ASCII characters", 0, 0);
+    }
+    if (o_compiler && !printable(o_compiler, 80)) die("--compiler: 1 to 80 printable ASCII characters", 0, 0);
+    if (o_cflags && !printable(o_cflags, 80)) die("--cflags: 1 to 80 printable ASCII characters", 0, 0);
+    if (o_set) {
+        i = 0;
+        while ((o_set[i] >= 'A' && o_set[i] <= 'Z') || (o_set[i] >= 'a' && o_set[i] <= 'z') || (o_set[i] >= '0' && o_set[i] <= '9') ||
+               o_set[i] == '.' || o_set[i] == '_' || o_set[i] == '-') ++i;
+        if (!i || i > 40 || o_set[i]) die("--set: 1 to 40 of A-Z a-z 0-9 . _ -", 0, 0);
     }
     if (ustrlen(o_db) > 200 || ustrlen(o_images) > 200 || ustrlen(o_src) > 200) die("a path too long", 0, 0);
     if (!o_imgg) {
@@ -1187,6 +1267,13 @@ int main(int argc, char **argv) {
 
     // ---- the images, each read, refused, skipped or analysed ----
     walk(o_images, "");
+    i = 0;
+    while (i < nleave) {
+        k = 0;
+        while (k < ip_at.n && ustrcmp(ip + ip_at.a[k], o_leave[i])) ++k;
+        if (k == ip_at.n) die("--skip ", o_leave[i], ": no such image below --images");
+        ++i;
+    }
     ord = iota(ip_at.n);
     msort(ord, ip_at.n, pcmp);
     internz("");
@@ -1195,6 +1282,9 @@ int main(int argc, char **argv) {
     while (k < ip_at.n) {
         p = ip + ip_at.a[ord[k]];
         ++k;
+        i = 0;
+        while (i < nleave && ustrcmp(p, o_leave[i])) ++i;
+        if (i < nleave) { say("skip ", p, ": left out (--skip)"); ++nskip; continue; }
         if (private_(p)) {
             if (!skip_games && !o_games) die(p, ": a private game's image; refused", 0);
             say("skip ", p, ": a private game"); ++nskip; continue;
@@ -1358,7 +1448,7 @@ int main(int argc, char **argv) {
     free(b); free((char *)ord);
 
     // ---- written: build.txt, the tables ----
-    b = xalloc(4096);
+    b = xalloc(8192);
     p = b;
     ustrcpy(p, "id: "); p = num(p + 4, o_id); *p++ = '\n';
     *p = 0; ustrcat(p, "rev: "); ustrcat(p, o_rev); ustrcat(p, "\nmade: "); ustrcat(p, o_made);
@@ -1366,6 +1456,10 @@ int main(int argc, char **argv) {
     ustrcat(p, "\nsource: "); ustrcat(p, o_images); ustrcat(p, "\ntool: ceimport 1\n");
     if (o_label) { ustrcat(p, "label: "); ustrcat(p, o_label); ustrcat(p, "\n"); }
     if (o_games) ustrcat(p, "games: yes\n");
+    if (o_compiler) { ustrcat(p, "compiler: "); ustrcat(p, o_compiler); ustrcat(p, "\n"); }
+    if (o_cflags) { ustrcat(p, "cflags: "); ustrcat(p, o_cflags); ustrcat(p, "\n"); }
+    if (o_set) { ustrcat(p, "set: "); ustrcat(p, o_set); ustrcat(p, "\n"); }
+    if (o_skipped[0]) { ustrcat(p, "skipped: "); ustrcat(p, o_skipped); ustrcat(p, "\n"); }
     ustrcat(p, "images: ");
     p = p + ustrlen(p); p = num(p, nimg); *p++ = '\n'; *p = 0;
     join(path, tmp, "build.txt");

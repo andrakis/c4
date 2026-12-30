@@ -4762,6 +4762,15 @@ PHONY += test-sshd
 test-c4exporter: c4pc-host c4pc-host64w .c4pc/disk64.tar
 	bash $(C4PC_TESTS)/test-c4exporter.sh
 PHONY += test-c4exporter
+# plan-cegcc C1 (docs/codeengine.md, "Comparing compilers"): a corpus
+# compiled once per compiler configuration into a code engine store, one
+# build each, of one set. gcc's configurations need gcc to write source maps.
+CE_CONFIGS ?= lc gO0 gO2 gOs
+CE_DB      ?= .c4pc/ce-corpus/db
+CE_ID      ?= 1
+ce-corpus: $(LC32_BIN)
+	bash tools/ce/ce-corpus.sh --out .c4pc/ce-corpus/out --db $(CE_DB) --id $(CE_ID) $(CE_CONFIGS)
+PHONY += ce-corpus
 # The code engine (docs/codeengine.md), M1.1: the 64-bit disk's C4IX
 # programs into a CES1 store by the host importer, twice and byte-identical,
 # checked against the format's rules and every image against libjs/c4r.js;
@@ -4808,6 +4817,14 @@ PHONY += test-ce-db
 test-ce-lisp: c4sp
 	bash tools/ce/test-ce-lisp.sh
 PHONY += test-ce-lisp
+# plan-cepg P1: pgwire.c (src/c4ix/ce), cedb's PostgreSQL client, built on this
+# host (tools/ce/pgw-host.h) 32-bit, 64-bit and with int a word, each against
+# tools/ce/fake-pg.mjs (trust, MD5, cleartext, SCRAM refused, rows, NULLs,
+# bytea, COPY, errors, a dropped connection, answers not well made); and
+# compiled by c4lc for 64- and 32-bit C4IX
+test-pgwire: $(LC64_BIN) $(LC32_BIN)
+	bash tools/ce/test-pgwire.sh
+PHONY += test-pgwire
 # the calls c4rlink leaves out of an image (its STUB chunk, docs/c4-explorer.md
 # 2.7) through libjs/c4r.js, the host importer, cedb's answers (ce-oracle.mjs)
 # and the page: "call to empty I_StartFrame removed by c4rlink" at the ADJ 0

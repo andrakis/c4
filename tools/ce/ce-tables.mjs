@@ -36,13 +36,17 @@ function listImages(dir) {
 
 // opts: images (dir), src (the tree the maps' paths are relative to),
 // skipGames (skip, saying so, an image whose map names games/), games
-// (import such an image; a private game's still skipped, saying so), say (log)
+// (import such an image; a private game's still skipped, saying so),
+// leave (paths below images to skip, saying so: --skip), say (log)
 export function buildTables(opts) {
   const say = opts.say || (() => {});
   const skipped = [];
   const skip = (path, why) => { skipped.push({ path, why }); say(`skip ${path}: ${why}`); };
-  const imgs = [];
-  for (const path of listImages(opts.images)) {
+  const leave = new Set(opts.leave || []);
+  const imgs = [], all = listImages(opts.images);
+  for (const p of leave) if (!all.includes(p)) throw new Error(`--skip ${p}: no such image below ${opts.images}`);
+  for (const path of all) {
+    if (leave.has(path)) { skip(path, 'left out (--skip)'); continue; }
     if (PRIVATE.test(path)) {
       if (!opts.skipGames && !opts.games) throw new Error(`${path}: a private game's image; refused`);
       skip(path, 'a private game'); continue;

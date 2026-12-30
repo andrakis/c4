@@ -243,6 +243,17 @@ port: sqlite
 # (pkgs/sqlite.txt has publish: no, the user's to decide)
 hidden: yes
 
+name: postgres
+group: tools
+summary: PostgreSQL
+description: PostgreSQL 17, the SQL database server, in /usr/pgsql: the
+ server, initdb, pg_ctl, psql, pgbench and its other tools in
+ /usr/pgsql/bin. 32-bit only.
+port: postgres
+# as sqlite's: the live disk's alone until its package is published
+# (pkgs/postgres.txt has publish: no, the user's to decide)
+hidden: yes
+
 name: src
 group: development
 summary: Sources (/usr/src)

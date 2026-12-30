@@ -235,6 +235,44 @@ static void case_asid(void) {
   b = run_space(TOPB);
   snprintf(t, sizeof t, "... space 2's among them, flushed while 1 ran (%lld)", (long long)b); check(b == 333, t);
 
+  /* more spaces than ways at one page: the oldest goes, nobody's frame is wrong */
+  {
+    static const u32 tops[6] = { TOPA, TOPB, 0x30000, 0x31000, 0x32000, 0x33000 };
+    int good = 1;
+    for (int k = 2; k < 6; k++) {
+      /* tables from 0x60000, four pages a space: clear of the kernel's stack */
+      u32 t0 = tops[k], mid = 0x60000 + 0x4000 * (u32)(k - 2), pt = mid + 0x1000, mid0 = mid + 0x2000, pt0 = mid + 0x3000;
+      memset(m->u8 + t0, 0, 4096); memset(m->u8 + mid, 0, 0x4000);
+      map3(t0, mid, pt, VCODE, UCODE2, P | PU | PX);
+      map3(t0, mid, pt, VDATA, 0x50000 + 0x1000 * (u32)k, P | PU | PW);
+      map3(t0, mid0, pt0, VSTK, USTK, P | PU | PW);
+      wr8(0x50000 + 0x1000 * (u32)k, 1000 + k);
+    }
+    wr8(ent(PT40B, VDATA, 12), DATAB | P | PU | PW | PA | PD);
+    remap_a(DATAA);
+    mwrite(R_FLUSH, 1);
+    for (int round = 0; round < 2; round++)
+      for (int k = 0; k < 6; k++) {
+        mwrite(R_ASID, 10 + k);
+        i64 v = run_space(tops[k]), want = k == 0 ? 111 : k == 1 ? 222 : 1000 + k;
+        if (v != want) { good = 0; printf("    space %d read %lld, not %lld\n", k, (long long)v, (long long)want); }
+      }
+    check(good, "six spaces at one page, four ways: each reads its own, twice round");
+  }
+  /* the generations wearing round: the table is cleared, nothing old comes back */
+  m->mmu->gen = 0xffffffeeu;
+  remap_a(DATAA);
+  mwrite(R_ASID, 1 | ASID_FLUSH);
+  a = run_space(TOPA);
+  remap_a(DATAC);
+  int k = 0;
+  for (; k < 40 && m->mmu->gen > 0x1000; k++) { mwrite(R_ASID, (2 + k) | ASID_FLUSH); }
+  mwrite(R_ASID, 1);
+  i64 a2 = run_space(TOPA);
+  snprintf(t, sizeof t, "generations worn round (%d flushes, now %u): %lld before, %lld after, the old entry gone",
+           k, (unsigned)m->mmu->gen, (long long)a, (long long)a2);
+  check(a == 111 && a2 == 333 && m->mmu->gen < 0x1000, t);
+
   printf("a kernel that never names a space:\n");
   fresh(); spaces();
   a = run_space(TOPA);

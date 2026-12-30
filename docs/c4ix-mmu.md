@@ -152,6 +152,23 @@ pokes 0x500 otherwise, because on native c4m that address is memory.
                   Reads back 0x100 | the pages, a mark plain memory cannot
                   give. In a second window of its own, 0x5C0-0x5DF, after
                   the world's; a 64-bit machine's only. A write flushes
+    0x5C4 LEVELS  r/w the 64-bit tables' levels (plan-bigva B2): 3, three of
+                  512 entries, 9 + 9 + 9 + 12 bits, 512 GB (DIRPAGES does
+                  not apply); else two, as at reset. Reads back 0x100 | the
+                  levels. A write flushes
+    0x5C8 VTOP    r/w with three levels, where user addresses end: a page
+                  multiple, 0 (or past 512 GB) for the reach. Nothing at or
+                  past it is mapped, for user mode, the kernel's map or a
+                  device. A write flushes
+    0x5CC ASID    r/w the space the next PTBR is, 0-4095 (bits 0-11); with
+                  bit 12 (ASID_FLUSH) that space's translations are dropped
+                  first, as when the kernel gives the number to another
+                  space. Once the kernel has written it, a PTBR write keeps
+                  the translations past the arrays (section 5) of every
+                  space, each under its own number; until then it drops
+                  them, as before. Changing it clears the arrays, which are
+                  no space's. INVLPG drops the running space's page, FLUSH
+                  every space's. Reads back the running ASID
 
 ## 5. The TLB: a JS-side cache of translations
 
@@ -166,8 +183,15 @@ translation is not cached or not allowed:
     else -> slow path: page 0, an unaligned word, a fill, or a fault
 
 The arrays cover the first 512 MB of virtual space (131,072 pages, 1.5 MB
-a CPU): memory, and the user window above it (section 11); an address
-above that always walks, and C4IX makes none. A fill writes all three arrays from one PTE, so a page that is
+a CPU): memory, and the user window above it (section 11); to 1 GB, or to
+2 GB on a 64-bit machine past 768 MB of memory. On the 64-bit engine a
+page above them is cached in a table of its own (plan-bigva B2): 4-way,
+16,384 sets (65,536 pages), 1 MB a CPU, made on the first such page. Its
+entries are tagged with a generation of the space's ASID (MMU_ASID), so a
+switch keeps them; a flush of a space or of all of them hands out new
+generations and touches no entry. It is seen only on the slow path, where
+an access misses the arrays and the windows. On the 32-bit engines an
+address above the arrays always walks, and C4IX makes none. A fill writes all three arrays from one PTE, so a page that is
 read and written is walked once. Every fill is logged, so a flush puts
 back -1 only where it wrote, not over all 131,072 entries: a context switch
 costs the pages the outgoing task touched, typically tens.

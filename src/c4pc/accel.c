@@ -28,10 +28,10 @@
 static c4_jmp_buf over_jb[32];           /* where an operation that went on too long goes (acc_over) */
 void acc_probe(machine *m, word addr, word len, int write) {
   if (!C4PC_HAS_MMU || !m->vm || len <= 0) return;
-  u32 last = (u32)addr + (u32)len - 1;
-  for (u32 x = (u32)addr & ~4095u; ; x += 4096) {
+  uword last = (uword)addr + (uword)len - 1;
+  for (uword x = (uword)addr & ~(uword)4095; ; x += 4096) {
     if ((x >> 12) != 0) mmu_frame(m->mmu, (word)x, write);
-    if (((x ^ last) & ~4095u) == 0) break;
+    if (((x ^ last) & ~(uword)4095) == 0) break;
   }
 }
 void acc_args(machine *m, int n, word *a) {

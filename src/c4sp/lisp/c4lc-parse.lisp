@@ -1776,7 +1776,9 @@
 ;; perl's JMPENV_PUSH) the statement becomes a block: the setjmp hoisted
 ;; into an if of its own first,
 ;;   if (__c4ix_setjmp(B)) $sjN = __c4ix_jmpval(B); else $sjN = 0;
-;; and then the statement with $sjN, a hidden local, in its place. libc's
+;; and then the statement with $sjN in its place: a local the block itself
+;; declares first, so its frame slot is where the statement is (c4fc,
+;; which numbers locals in the order it reads them, gives the same). libc's
 ;; longjmp keeps its value in B for __c4ix_jmpval. The setjmp, and a comma
 ;; it ends, are evaluated before the rest of the statement, which C leaves
 ;; undefined for such uses anyway (C11 7.13.1.1). In a loop's condition or
@@ -1857,9 +1859,9 @@
 		(if (p:hassj? a) (p:die "a setjmp inside setjmp's argument") nil)
 		(define t (+ "$sj" (+ "" p:nsj)))
 		(set! p:nsj (+ p:nsj 1))
-		(set! p:hiddens (p:cons (list 'local p:INT t nil nil) p:hiddens))
 		(list
-			(list (list 'if e
+			(list (list 'declstmt (list 'local p:INT t nil nil))
+				(list 'if e
 				(list 'expr (list 'assign (list 'var t) (list 'call "__c4ix_jmpval" a)))
 				(list 'expr (list 'assign (list 'var t) (list 'num 0)))))
 			(list 'var t)))))

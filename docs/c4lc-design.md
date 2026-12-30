@@ -3418,14 +3418,15 @@ its own first:
 
     if (__c4ix_setjmp(B)) $sjN = __c4ix_jmpval(B); else $sjN = 0;
 
-Then comes the statement, with `$sjN`, a hidden int local, where the call
-was. A comma whose last operand holds the setjmp has its other operands
+Then comes the statement, with `$sjN` where the call was. `$sjN` is an int
+the block declares first, so its frame slot is taken where the statement
+is, as a block's own declaration would be. c4fc numbers its locals in the
+order it reads them, so it gives the same slot (c4fc's rewrite, P1b). A comma whose last operand holds the setjmp has its other operands
 turned into statements before it. libc's longjmp keeps its value in word 3
 of the jmp_buf, and `__c4ix_jmpval` reads it back.
 
-Hidden locals keep the function out of the inliner, as compound literals'
-do (attribute 128). The rest of the statement runs after the setjmp, which
-C leaves undefined for these uses anyway (C11 7.13.1.1).
+The rest of the statement runs after the setjmp, which C leaves undefined
+for these uses anyway (C11 7.13.1.1).
 
 Refused, with a message:
 - a setjmp that isn't the whole condition of a loop;

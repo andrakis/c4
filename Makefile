@@ -1283,7 +1283,7 @@ C4SC_BACK_DIFF := c4_jailbreak factorial hello puts reverse \
                   c4lc_m4 c4lc_m4q c4lc_m4v c4lc_m7 c4lc_ll c4lc_m9 c4lc_m9lc \
                   c4lc_m10 c4lc_m10lc c4lc_m11lc c4lc_m12lc c4lc_m13lc \
                   c4lc_linit c4lc_linitlc c4lc_h16 c4lc_u8 c4lc_u32 c4lc_uint \
-                  c4lc_vla c4lc_wstr c4lc_nsgaps c4lc_ternreuse
+                  c4lc_vla c4lc_wstr c4lc_nsgaps c4lc_ternreuse c4lc_sjany
 test-c4sc-back: c4sc-host c4sp $(C4RLINK) $(C4M)
 	@fail=0; for b in $(C4SC_BACK_DIFF); do \
 	   f=$(TESTS)/$$b.c; \
@@ -1969,7 +1969,7 @@ C4FC_GEN_SWEEP := hello puts reverse test_basic test_continue \
                   c4lc_m4 c4lc_m4q c4lc_m4v c4lc_m4std c4lc_m7 c4lc_ll \
                   c4lc_m7fwd c4lc_m9 c4lc_m10 c4lc_linit c4lc_h16 c4lc_u8 \
                   c4lc_u32 c4lc_long c4lc_size c4lc_uint c4lc_wstr \
-                  c4lc_ternreuse c4lc_pdiff
+                  c4lc_ternreuse c4lc_pdiff c4lc_sjany
 
 # #include_next's test headers (src/tests/inclnext, c4lc_inclnext.c): the -I
 # list for c4lc, and for c4fc's preprocessor (PP-PATH) and its driver (-I)

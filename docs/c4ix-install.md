@@ -187,7 +187,9 @@ Enter is Next and Esc is Back; Up and Down move in a list, Space ticks,
 Tab moves between a page's parts, Left and Right change a choice. The
 install is `c4si -a /tmp/installer.answers --progress`, a child of the
 desktop read through a pipe: the desktop and its other windows go on
-meanwhile.
+meanwhile. On a user's desktop each `c4si` is `doas /bin/c4si ...` on a
+pty of the desktop's own, read the same way, the password typed there
+when doas asks (docs/c4ix-users.md, "Acting as the administrator").
 
     desktop --install          # the desktop with Install C4IX open (the CD's entry)
     desktop --install -u       # ... Upgrade C4IX

@@ -73,8 +73,11 @@ if [ -n "${CE_PG64:-}" ]; then
   done
 fi
 # the checks: every build loaded, build 2 out, every build again
-node tools/ce/ce-pgcheck.mjs $W/disk/db --sql $W/disk/check.sql --want $W/want13.txt 1 2 3 > /dev/null || { bad "ce-pgcheck"; exit 1; }
-node tools/ce/ce-pgcheck.mjs $W/disk/db --sql $W/check2.sql --want $W/want2.txt --gone 2 1 2 3 > /dev/null || { bad "ce-pgcheck --gone"; exit 1; }
+# images and patch tables loaded in parts of 4 KB (not 1 MB), so that most have several, and
+# patch records (12 bytes) lie across two
+echo 4096 > $W/disk/part.txt
+node tools/ce/ce-pgcheck.mjs $W/disk/db --sql $W/disk/check.sql --want $W/want13.txt --part 4096 1 2 3 > /dev/null || { bad "ce-pgcheck"; exit 1; }
+node tools/ce/ce-pgcheck.mjs $W/disk/db --sql $W/check2.sql --want $W/want2.txt --part 4096 --gone 2 1 2 3 > /dev/null || { bad "ce-pgcheck --gone"; exit 1; }
 cmp -s $W/disk/check.sql $W/check2.sql || { bad "the check's SQL differs with --gone"; exit 1; }
 echo "1 2 3" > $W/disk/builds.txt; echo 2 > $W/disk/drop.txt
 # the requests cedb answers there, both ways

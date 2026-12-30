@@ -119,8 +119,19 @@ struct termios {
 #define VWERASE 14
 #define VLNEXT 15
 #define VEOL2 16
-enum { TCSANOW = 0, TCSADRAIN = 1, TCSAFLUSH = 2 };
-enum { TCIFLUSH = 0, TCOFLUSH = 1, TCIOFLUSH = 2 };
+// #defines too: perl's POSIX, and ExtUtils::Constant's code for any
+// module, gives a constant only "#ifdef" it
+#define TCSANOW 0
+#define TCSADRAIN 1
+#define TCSAFLUSH 2
+#define TCIFLUSH 0
+#define TCOFLUSH 1
+#define TCIOFLUSH 2
+// tcflow's actions, Linux's values
+#define TCOOFF 0
+#define TCOON 1
+#define TCIOFF 2
+#define TCION 3
 
 int tcgetattr(int fd, struct termios *t);
 int tcsetattr(int fd, int how, const struct termios *t);
@@ -131,6 +142,11 @@ int cfsetispeed(struct termios *t, speed_t s);
 int cfsetospeed(struct termios *t, speed_t s);
 int tcflush(int fd, int q);
 int tcdrain(int fd);
+// C4IX's terminals (the console, ptys) have no flow control to suspend and
+// no line to send a break on: on a terminal both are accepted and do
+// nothing, as tcdrain (posix.c)
+int tcflow(int fd, int action);
+int tcsendbreak(int fd, int duration);
 int tcgetsid(int fd);
 
 #if defined(__cplusplus) && defined(__c4_gcc__)

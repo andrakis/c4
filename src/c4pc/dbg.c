@@ -149,7 +149,7 @@ static word task_id(dbgst *d, machine *m) {
 static word vword(machine *m, word va, int *ok) {
   *ok = 0;
   if (m->mode && m->mmu && m->mmu->on) {
-    i64 w = pte_word(m, (u32)m->mmu->ptbr, (u32)va);
+    i64 w = pte_word(m, (u32)m->mmu->ptbr, (uword)va);
     word pte = w < 0 ? 0 : m->w[w];
     if (!(pte & 1)) return 0;
     uword pa = ((uword)pte & ~(uword)4095) + ((uword)va & 4095);
@@ -721,10 +721,10 @@ static void packet(dbgst *d, char *p) {
   if (starts(p, "qC4.Vm:")) {
     const char *q = p + 7;
     u32 dir = (u32)hexv(&q); if (*q == ',') q++;
-    u32 a = (u32)hexv(&q); if (*q == ',') q++;
+    uva a = (uva)hexv(&q); if (*q == ',') q++;
     unsigned long long n = hexv(&q); if (n > 0x8000) n = 0x8000;
     for (unsigned long long k = 0; k < n; k++) {
-      u32 va = a + (u32)k;
+      uva va = a + (uva)k;
       i64 w = pte_word(m0, dir, va);
       word pte = w < 0 ? 0 : m0->w[w];
       uword pa = ((uword)pte & ~(uword)4095) + (va & 4095);
@@ -736,7 +736,7 @@ static void packet(dbgst *d, char *p) {
   if (starts(p, "qC4.Phys:")) {
     const char *q = p + 9;
     u32 dir = (u32)hexv(&q); if (*q == ',') q++;
-    u32 va = (u32)hexv(&q);
+    uva va = (uva)hexv(&q);
     i64 w = pte_word(m0, dir, va);
     word pte = w < 0 ? 0 : m0->w[w];
     if (!(pte & 1)) { reply(d, "E01"); return; }

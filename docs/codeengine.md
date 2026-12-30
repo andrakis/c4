@@ -977,9 +977,12 @@ The defaults are 127.0.0.1:5432, user `cedb` and database `ce`. The database sho
   the backend gives it, sign-extended from 32 bits (NONE is -1), in an int4. Names are text
   `COLLATE "C"`, so they sort as CES1's bytes do. `ce_funcs` adds `base`, the name up to
   its first dot.
-- **Kept once across builds:** `ce_blobs` holds each image and each image's patch table
+- **Kept once across builds:** `ce_blobparts` holds each image and each image's patch table
   (its run of patch.rec as little-endian u32s: addr, type, val), by kind, CRC-32 and size,
-  in bytea with `STORAGE EXTERNAL`, so a function's slice can be read without the whole.
+  in parts of 1 MB (`cedb load --part BYTES`), a row each (id, part, psize, ...), in bytea
+  with `STORAGE EXTERNAL`. The 32-bit PostgreSQL cannot take a 26 MB image (the 64-bit
+  disk has one) in one COPY line, nor send it back: it ran out of memory on Cyron's db.
+  A request reads only the parts it needs.
   `ce_texts` holds each stored source text with its line starts (an int4 array), by CRC
   and size.
 - **A load** reads the build through the CES1 backend and sends it with COPY, in one
@@ -1013,8 +1016,8 @@ request asked while PostgreSQL is not there answers 500 with its reason.
   as one that sorts after, so cedb's and c4rx's binary searches find the window and stop
   at its end (`c4rx_prep`, the one hook c4rx has for this). Records are kept by build,
   table and id between requests, up to 60,000 of them.
-- **Images and patch tables** are fetched whole and kept, by blob across builds, in an LRU
-  cache of `-c` KB.
+- **Images and patch tables** are fetched a part at a time (the part holding an offset is
+  `part = OFF / psize`) and kept, by blob across builds, in an LRU cache of `-c` KB.
 - **`ce_strs`** holds the CES1 strings that are still handles: a reference's target to an
   external name (from code or data) or a stub's, kinds 5, 10 and 11. `cedb load` writes it.
 - **A build dropped and loaded again** with the same id is found by its `loaded` time:

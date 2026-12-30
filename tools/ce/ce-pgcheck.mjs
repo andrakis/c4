@@ -5,9 +5,11 @@
 // same lines in the database (for psql -At), and the lines themselves,
 // worked out here from the store with ces1.mjs.
 //
-//   node tools/ce/ce-pgcheck.mjs DB --sql FILE --want FILE [--gone N]... BUILD...
+//   node tools/ce/ce-pgcheck.mjs DB --sql FILE --want FILE [--gone N]... [--part BYTES] BUILD...
 //     --gone N: build N expected out of the database (cedb drop): its lines
 //     have count 0, and the blob and text counts leave out what only it used
+//     --part BYTES: the parts cedb load cut images and patch tables into (1 MB):
+//     each blob's line is the MD5 of its parts' MD5s
 
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -16,17 +18,21 @@ import { readSnapshot, readManifest } from './ces1.mjs';
 
 const args = process.argv.slice(2);
 const db = args[0];
-let sqlOut = null, wantOut = null;
+let sqlOut = null, wantOut = null, part = 1048576;
 const gone = new Set(), builds = [];
 for (let i = 1; i < args.length; i++) {
   if (args[i] === '--sql') sqlOut = args[++i];
   else if (args[i] === '--want') wantOut = args[++i];
   else if (args[i] === '--gone') gone.add(+args[++i]);
+  else if (args[i] === '--part') part = +args[++i];
   else builds.push(+args[i]);
 }
 if (!db || !sqlOut || !wantOut || !builds.length) { console.error('usage: ce-pgcheck.mjs DB --sql FILE --want FILE [--gone N]... BUILD...'); process.exit(2); }
 
 const md5 = b => createHash('md5').update(b).digest('hex');
+// a blob as ce_blobparts holds it: the MD5 of its parts' MD5s (an empty blob one empty part)
+const blobHash = b => { const h = []; let at = 0; do { h.push(md5(b.subarray(at, at + part))); at += part; } while (at < b.length); return md5(h.join(':')); };
+const partsSql = col => `(SELECT md5(string_agg(md5(x.bytes), ':' ORDER BY x.part)) FROM ce_blobparts x WHERE x.id = i.${col})`;
 const s32 = v => String(v | 0);                       // a u32 as cedb load stores it: sign-extended
 const live = readManifest(db);
 const snap = id => readSnapshot(join(db, live.find(b => b.id === id).dir));
@@ -59,8 +65,8 @@ for (const b of builds) {
     want.push(out ? line(name, b, 0, '') : line(name, b, recs.length, md5(Buffer.from(recs.map((r, i) => here(s, r, i)).join('\n'), 'latin1'))));
   }
   // each image's blob, its patch table's, and each stored source text with its line starts
-  sql.push(`SELECT 'CHK imgblob ${b} ' || count(*) || ' ' || coalesce(md5(string_agg(md5(x.bytes), ',' ORDER BY i.id)), '-') FROM ce_images i JOIN ce_blobs x ON x.id = i.blob WHERE i.build = ${b};`);
-  sql.push(`SELECT 'CHK patchblob ${b} ' || count(*) || ' ' || coalesce(md5(string_agg(md5(x.bytes), ',' ORDER BY i.id)), '-') FROM ce_images i JOIN ce_blobs x ON x.id = i.patches WHERE i.build = ${b};`);
+  sql.push(`SELECT 'CHK imgblob ${b} ' || count(*) || ' ' || coalesce(md5(string_agg(${partsSql('blob')}, ',' ORDER BY i.id)), '-') FROM ce_images i WHERE i.build = ${b};`);
+  sql.push(`SELECT 'CHK patchblob ${b} ' || count(*) || ' ' || coalesce(md5(string_agg(${partsSql('patches')}, ',' ORDER BY i.id)), '-') FROM ce_images i WHERE i.build = ${b};`);
   sql.push(`SELECT 'CHK texts ${b} ' || count(*) || ' ' || coalesce(md5(string_agg(md5(t.body) || ':' || array_to_string(t.lines, ' '), ',' ORDER BY f.id)), '-') FROM ce_files f JOIN ce_texts t ON t.id = f.textid WHERE f.build = ${b};`);
   sql.push(`SELECT 'CHK build ${b} ' || count(*) || ' ' || coalesce(md5(string_agg(info, '')), '-') FROM ce_builds WHERE id = ${b};`);
   // the strings references name by handle (external names, stubs: kinds 5, 10, 11), each once
@@ -80,8 +86,8 @@ for (const b of builds) {
   if (out) {
     want.push(line('imgblob', b, 0, ''), line('patchblob', b, 0, ''), line('texts', b, 0, ''), line('build', b, 0, ''), line('strs', b, 0, ''));
   } else {
-    want.push(line('imgblob', b, imgs.length, md5(imgs.map(x => md5(x)).join(','))));
-    want.push(line('patchblob', b, patches.length, md5(patches.map(x => md5(x)).join(','))));
+    want.push(line('imgblob', b, imgs.length, md5(imgs.map(blobHash).join(','))));
+    want.push(line('patchblob', b, patches.length, md5(patches.map(blobHash).join(','))));
     want.push(line('texts', b, texts.length, md5(texts.map(t => md5(t.body) + ':' + t.lines.join(' ')).join(','))));
     want.push(line('build', b, 1, md5(readFileSync(join(s.dir, 'build.txt')))));
     want.push(line('strs', b, hs.length, md5(Buffer.from(hs.map(h => `${h},${s.str(h >>> 0)}`).join('\n'), 'latin1'))));
@@ -90,7 +96,7 @@ for (const b of builds) {
   }
 }
 // the shared tables' sizes: one blob per distinct image (kind, CRC, size) and patch table, one text per (CRC, size)
-sql.push(`SELECT 'CHK blobs all ' || count(*) || ' -' FROM ce_blobs;`);
+sql.push(`SELECT 'CHK blobs all ' || count(*) || ' -' FROM ce_blobparts WHERE part = 0;`);
 sql.push(`SELECT 'CHK textrows all ' || count(*) || ' -' FROM ce_texts;`);
 want.push(`CHK blobs all ${usedBlobs.size} -`, `CHK textrows all ${usedTexts.size} -`);
 writeFileSync(sqlOut, sql.join('\n') + '\n');

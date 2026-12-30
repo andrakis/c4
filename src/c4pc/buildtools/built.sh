@@ -28,6 +28,24 @@
 #                  objects): a development build's objects in minutes, C4IX's
 #                  make finding them up to date (plan-perl §3). Never for the
 #                  build a package is made from
+#   BUILT_RECORD=1  the session's compiles (-c) are written down, not made:
+#                  c99-record first on PATH as c99 leaves an empty object
+#                  and a line in /c4record.txt (a link, a probe that
+#                  compiles and links at once, or a compile in the tree's
+#                  top folder, BUILT_PRECOMPILE's, is C4IX's c99's). Its make
+#                  fails at the first link of them, so BUILT_K=1 with it
+#   BUILT_REPLAY=1  with BUILT_REUSE=1, after a BUILT_RECORD session:
+#                  replay.py runs the compiles written down on the host
+#                  (c99-host: C4IX's compiler, the same objects), writes the
+#                  objects onto the disk newer than all the session made,
+#                  and takes c99-record away; the session then links and
+#                  goes on. A port's objects that need its own programs run
+#                  first (perl's extensions, from miniperl's xsubpp) in
+#                  minutes, not hours. Never for the build a package is
+#                  made from
+#   BUILT_KEEP=1  a build that succeeds keeps its disk as well (the build
+#                  tree, for running a port's own tests in C4IX after it,
+#                  and for BUILT_REUSE)
 set -u
 N=${1:?NAME}; shift
 P=ports/$N
@@ -40,6 +58,7 @@ for t in mke2fs debugfs; do command -v $t > /dev/null || { echo "built: no $t (e
 # configure's cache, on the disk: empty, or the last run's when asked
 C="BUILT_CACHE=/mnt/a/config.cache "
 [ "${BUILT_K:-0}" = 1 ] && C="${C}MAKEFLAGS=k "
+[ "${BUILT_RECORD:-0}" = 1 ] && C="${C}BUILT_RECORD_TOP=/mnt/a/$N "
 if [ "${BUILT_REUSE:-0}" = 1 ] && [ -f $W/disk.img ]; then
   # the last run's disk, its objects and all, with c4/build.sh as it is now:
   # for trying fixes to the build, never for the build a package is made from
@@ -47,6 +66,10 @@ if [ "${BUILT_REUSE:-0}" = 1 ] && [ -f $W/disk.img ]; then
   e2fsck -fy $W/disk.img > /dev/null 2>&1     # (a session stopped by hand leaves it unclean)
   debugfs -w -R "rm /$N/c4/build.sh" $W/disk.img > /dev/null 2>&1
   debugfs -w -R "write $P/c4/build.sh /$N/c4/build.sh" $W/disk.img > /dev/null 2>&1
+  if [ "${BUILT_REPLAY:-0}" = 1 ]; then
+    echo "built: the last session's compiles on the host (BUILT_REPLAY)"
+    python3 -I $(dirname $0)/replay.py $W $N . || { echo "built: replay failed ($W/replay.log)"; grep -B3 FAILED $W/replay.log | head -30; exit 1; }
+  fi
   REUSED=1
   C="${C}BUILT_SKIPCONF=1 "
 else
@@ -58,6 +81,11 @@ for d in "$@"; do
   cp -a .c4pc/built/$d/ix32/. $W/src/deps/
 done
 python3 -I $(dirname $0)/mtimes.py $P $W/src/$N || exit 1
+if [ "${BUILT_RECORD:-0}" = 1 ]; then
+  echo "built: the session's compiles written down, not made (BUILT_RECORD)"
+  mkdir -p $W/src/deps/usr/bin
+  cp $(dirname $0)/c99-record $W/src/deps/usr/bin/c99 && chmod 755 $W/src/deps/usr/bin/c99
+fi
 touch -h -d @$(git -C $P log -1 --format=%ct) $W/src $W/src/deps
 if [ "${BUILT_PRECOMPILE:-0}" = 1 ]; then
   [ -f $P/c4/precompile.sh ] || { echo "built: no $P/c4/precompile.sh for BUILT_PRECOMPILE"; exit 1; }
@@ -83,6 +111,8 @@ fi
   echo "cd /mnt/a/$N"
   # its output to the session too, as it goes, and to the disk
   echo "${C}PATH=/mnt/a/deps/usr/bin:/usr/busybox/mmu/bin:/usr/busybox/bin:/bin ash -c 'ash c4/build.sh /mnt/a/stage; echo BUILT-EXIT \$?' < /dev/null 2>&1 | tee /mnt/a/build.log"
+  # BUILT_REPLAY's objects are made newer than this
+  [ "${BUILT_RECORD:-0}" = 1 ] && echo 'touch /mnt/a/c4stamp'
   echo 'cd /'
   echo 'umount /mnt/a'
   echo 'exit'
@@ -102,5 +132,5 @@ rm -rf $OUT/ix32 $W/stage
 debugfs -R "rdump /stage $W" $W/disk.img > /dev/null 2>&1
 [ -d $W/stage ] || { echo "built: no /stage on the disk"; exit 1; }
 mv $W/stage $OUT/ix32
-rm -f $W/disk.img
+if [ "${BUILT_KEEP:-0}" = 1 ]; then echo "built: the disk is kept (BUILT_KEEP): $W/disk.img"; else rm -f $W/disk.img; fi
 echo "built: $OUT/ix32: $(find $OUT/ix32 -type f | wc -l) files, $(du -sh $OUT/ix32 | cut -f1)"

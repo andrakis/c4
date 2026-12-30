@@ -347,14 +347,15 @@ static void m_st4(machine *m, word x, word v) {
  * here, and its bytes are the host's copy (kswap). kpa: physical, or -1 */
 static void kmiss(machine *m, uword x);
 static int halt(machine *m, i32 status);
-static i32 kswap(machine *m, uword x) {
+/* the slot: the entry's bits from 12, 20 of them at 32 bits, 40 at 64 (B2) */
+static i64 kswap(machine *m, uword x) {
   if (!m->udir) return -1;
-  i32 pte = kernel_pte(m, m->udir, (u32)x);
-  return (pte & 1) || !(pte & PTE_SWAP) ? -1 : (i32)((u32)pte >> 12);
+  word pte = kernel_pte(m, m->udir, x);
+  return (pte & 1) || !(pte & PTE_SWAP) ? -1 : (i64)(((uword)pte >> 12) & PTE_SLOT_MASK);
 }
 static i64 kpa(machine *m, uword x) {
   if (m->udir) {
-    i64 p = kernel_phys(m, m->udir, (u32)x, 0);
+    i64 p = kernel_phys(m, m->udir, x, 0);
     if (p < 0 && kswap(m, x) < 0) kmiss(m, x);
     return p;
   }
@@ -371,14 +372,14 @@ static void kmiss(machine *m, uword x) {
 }
 static i64 kaddr(machine *m, uword x) { return m->uwin && x >= m->uwin ? kpa(m, x) : (i64)x; }
 /* the host's copy of a page put out (devices.js swapRd8, swapWr8) */
-static int swap_rd8(machine *m, i32 slot, u32 off) {
+static int swap_rd8(machine *m, i64 slot, u32 off) {
   swap_lock(m);
   u8 *p = swap_page(m, (u32)slot, 0);
   int v = p ? p[off & 4095] : 0;
   swap_unlock(m);
   return v;
 }
-static void swap_wr8(machine *m, i32 slot, u32 off, int v) {
+static void swap_wr8(machine *m, i64 slot, u32 off, int v) {
   swap_lock(m);
   u8 *p = swap_page(m, (u32)slot, 1);
   if (p) p[off & 4095] = (u8)v;
@@ -388,14 +389,14 @@ static i32 kld8(machine *m, uword x) {
   i64 p = kpa(m, x);
   if (p >= 0 && m->dbg_wpr) dbg_wacc(m, (uword)p, 1, 2, 0);
   if (p >= 0) return (int8_t)m->u8[p];
-  i32 s = kswap(m, x);
+  i64 s = kswap(m, x);
   return s < 0 ? 0 : (int8_t)swap_rd8(m, s, (u32)x & 4095);
 }
 static void kst8(machine *m, uword x, i32 v) {
   i64 p = kpa(m, x);
   if (p >= 0 && m->dbg_wpw) dbg_wacc(m, (uword)p, 1, 1, 0);
   if (p >= 0) { m->u8[p] = (u8)v; return; }
-  i32 s = kswap(m, x);
+  i64 s = kswap(m, x);
   if (s >= 0) swap_wr8(m, s, (u32)x & 4095, v & 255);
 }
 static word kbytes32(machine *m, uword x) {

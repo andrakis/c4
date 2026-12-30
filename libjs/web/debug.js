@@ -1,4 +1,4 @@
-// debug.js - the debugger's panel in the page (~/gate/plans/plan-debugger.md
+// debug.js - the debugger's panel in the page (plan-debugger.md
 // D8, docs/debugger.md): ?debug in app.js. The client of the worker's server
 // (worker.js, dbg-server.js), on dbg-client.mjs as tools/c4dbg.mjs is: its
 // wire is page.js's 'dbg' messages.
@@ -165,7 +165,7 @@ export class DebugPanel {
       this.os.prefetch = g => this.fetchImage(g);
       await this.s.setOs(this.os);
     }
-    this.log(`c4dbg: ${target.info.engine}, ${target.info.cpus} CPU${target.info.cpus > 1 ? 's' : ''}, ${base(path)}` +
+    this.log(`c4dbg: ${target.info.engine}, ${target.info.cpus} CPU${target.info.cpus > 1 ? 's' : ''}, ${base(path)} (${prog.img.model})` +
       (prog.map ? `: ${prog.map.rows.length} rows over ${prog.files.length} files` : ': no source map (compile it -g)') +
       (this.os ? `; C4IX, ${(await this.os.tasks()).length} tasks` : ''));
     this.busy = false;

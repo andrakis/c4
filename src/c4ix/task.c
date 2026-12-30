@@ -161,6 +161,17 @@ struct task *task_create(char *name, int entry, int argc, int argv) {
 // The vfork child (sched_vfork). Its stack is its own: the parent's frames
 // below the one that called vfork must survive the child's calls, which
 // is the one thing a stack machine's vfork cannot share (sched.c).
+// a 32-bit program's words (plan-compat32)
+static int task_rd4(int a) {
+    char *p;
+    int v;
+    p = (char *)a;
+    v = (p[0] & 255) | ((p[1] & 255) << 8) | ((p[2] & 255) << 16) | ((p[3] & 255) << 24);
+    if (v & 0x80000000L) v = v | (0 - 1 - 0xFFFFFFFFL);
+    return v;
+}
+static void task_wr4(int a, int v) { char *p; p = (char *)a; p[0] = v; p[1] = v >> 8; p[2] = v >> 16; p[3] = v >> 24; }
+
 struct task *task_vchild(struct task *p) {
     struct task *t;
     if (!(t = task_alloc(p->name))) return 0;
@@ -182,6 +193,11 @@ struct task *task_vchild(struct task *p) {
     t->cpumask = (p->tflags & TF_PINSOFT) ? 0 : p->cpumask;
     TF_PUT(t, TF_PINNED, t->cpumask);
     sched_setnice(t, p->nice);
+    // the signals P ignores, T ignores, and its execve keeps them (POSIX):
+    // libc's popen, system and posix_spawn are vfork and execve, and a child
+    // of a parent that ignores SIGTERM or SIGINT must too (bttest). Its
+    // handlers are P's image's, not its own: only the marks (ck_sig_inherit)
+    ck_sig_inherit(t, p);
     t->spawn_stack = p->spawn_stack;
     t->img_libs = p->img_libs;
     t->img_nlibs = p->img_nlibs;
@@ -191,6 +207,8 @@ struct task *task_vchild(struct task *p) {
     // execve gives it one (task_unborrow lets it go)
     t->env_vec = p->env_vec;
     t->env_data = p->env_data;
+    t->env32 = p->env32;
+    t->w32 = p->w32;              // its word, the parent's (plan-compat32)
     mmu_adopt(t);                 // its stack
     task_append(t);
     task_state(t, TS_READY);
@@ -257,12 +275,15 @@ struct task *task_fork(struct task *p, int bp) {
     t->ckabi = p->ckabi;
     t->iopm = p->iopm;
     t->tls = p->tls;
+    t->w32 = p->w32;
+    t->env32 = p->env32;
     w = (int *)bp;
     t->sv = SV_REGS;
     t->sv_a = 0;
-    t->sv_bp = w[0];
-    t->sv_pc = w[1];
-    t->sv_sp = bp + 2 * sizeof(int);
+    // the fork call's frame: a 32-bit program's in its words (plan-compat32)
+    t->sv_bp = p->w32 ? task_rd4(bp) : w[0];
+    t->sv_pc = p->w32 ? task_rd4(bp + 4) : w[1];
+    t->sv_sp = bp + 2 * (p->w32 ? 4 : sizeof(int));
     sched_lock();
     fd_clone_all(t, p);
     t->cwd = p->cwd;
@@ -323,8 +344,9 @@ struct task *task_thread(struct task *p, int start, int arg) {
     // START(ARG) as a call leaves it: a return address (0: it never
     // returns) under ARG, on its new stack where it sees it (sched_vfork)
     top = mmu_uva(t->stack + (t->stack_words - 8) * sizeof(int));
-    ((int *)top)[0] = 0;
-    ((int *)top)[1] = arg;
+    t->w32 = l->w32;              // its program's word (plan-compat32)
+    if (t->w32) { task_wr4(top, 0); task_wr4(top + 4, arg); }
+    else { ((int *)top)[0] = 0; ((int *)top)[1] = arg; }
     t->sv = SV_REGS;
     t->sv_a = 0;
     t->sv_bp = 0;
@@ -353,6 +375,7 @@ void task_unborrow(struct task *t) {
     // its environment is the parent's too (task_vchild): not its execve's
     // or exit's to free
     if (t->env_vec == p->env_vec) { t->env_vec = 0; t->env_data = 0; }
+    if (t->env32 == p->env32) t->env32 = 0;
     if (p->state == TS_VFORK && p->wait_for == t->id) { task_state(p, TS_READY); TF_CLR(p, TF_NOPAGE); sched_wake = 1; }
 }
 
@@ -644,6 +667,7 @@ static void task_destroy(struct task *t) {
     if (t->cmdline) { free((char *)t->cmdline); t->cmdline = 0; }
     task_drop_image(t);
     if (t->stack) utfree(t, t->stack);
+    task_env32_drop(t);
     if (t->env_vec) utfree(t, t->env_vec);
     if (t->env_data) utfree(t, t->env_data);
     umem_free_all(t, 1);
@@ -711,12 +735,105 @@ void task_release(struct task *t) {
     sched_unlock();
 }
 
+// ---- a zombie's memory, given back as it ends ----
+//
+// A zombie whose parent waits the POSIX way (waitpid: the shell since
+// plan-shell M1) is its parent's to reap, and until then it held all its
+// memory: six 16 MB jobs that had ended, at an interactive shell's prompt,
+// held a 32 MB machine (test-c4ix-loadctl). As Unix's do, a zombie gives
+// its memory back as soon as nobody is on its stack -- its image, heap,
+// stack, arguments, environment and address space, in task_destroy's
+// order -- and only its struct waits for the parent: the status, the name,
+// the counts ps and waitpid read. task_zombify notes its id
+// (task_shed_later); task_reap sheds it at the next safe point, and the
+// idle loop's sweep (task_reap_orphans) any the list had no room for.
+// Not a thread (its memory is its leader's), nor a leader whose threads
+// are in it still.
+enum { SHED_MAX = 64 };
+static int shed_ids[SHED_MAX];
+int task_nshed;
+
+void task_shed_later(struct task *t) {
+    sched_lock();
+    if (task_nshed < SHED_MAX) { shed_ids[task_nshed] = t->id; ++task_nshed; }
+    sched_unlock();
+}
+
+// Without the MMU, N bytes at VA that T reads from a task it started (or
+// one they started) -- the desktop a window's frames, umapfrom -- which
+// mmu_mapfrom has nothing to map for: their owner marked lent (TF_LENT),
+// so that task_shed leaves its memory until it is reaped, as it does
+// under the MMU. There the pages would leave the desktop's space, and its
+// next draw fault; here they would be freed and drawn from all the same,
+// another task's by then (2026-12-27). The owner: the task whose heap
+// block, or whose image (its data in it), holds VA.
+void task_lend(struct task *t, int va, int n) {
+    struct task *c, *p;
+    int *h, k, hit;
+    if (!t || n <= 0) return;
+    sched_lock();
+    c = task_head;
+    while (c) {
+        if (c != t && !(c->tflags & TF_LENT) && c->privs == PRIV_USER) {
+            p = c; k = 0;
+            while (p && p != t && k < 64) { p = p->parent ? task_get(p->parent) : 0; ++k; }
+            if (p == t) {
+                hit = c->img_data && va >= c->img_data && va < c->img_data + c->img_bytes;
+                klock_take(umem_lock);
+                h = (int *)c->ublocks;
+                while (h && !hit) {
+                    if (va >= (int)(h + UBLOCK_WORDS) && va < (int)(h + UBLOCK_WORDS) + h[2]) hit = 1;
+                    h = (int *)h[0];
+                }
+                klock_drop(umem_lock);
+                if (hit) { TF_SET(c, TF_LENT); break; }
+            }
+        }
+        c = c->next;
+    }
+    sched_unlock();
+}
+
+// 1 when T is done with (shed, or never to be), 0 to try again later.
+// Never a task whose memory was lent (TF_LENT, SYS_MAPFROM): the desktop
+// draws a program's frames from its pages until it sees the program has
+// gone, by its pipe, and freeing them takes them out of the desktop's
+// space too (mmu_release) -- the display's next read of them faulted and
+// the desktop was killed (2026-12-27, test-desktop after net &). Such a
+// task's memory goes when it is reaped, as all of it did before.
+static int task_shed(struct task *t) {
+    if (t->state != TS_ZOMBIE || (t->tflags & (TF_THREAD | TF_SHED | TF_LENT)) || t->nthreads) return 1;
+    if (task_busy(t)) return 0;
+    ck_task_free(t);
+    task_drop_image(t);
+    if (t->stack) { utfree(t, t->stack); t->stack = 0; }
+    task_env32_drop(t);
+    if (t->env_vec) { utfree(t, t->env_vec); t->env_vec = 0; }
+    if (t->env_data) { utfree(t, t->env_data); t->env_data = 0; }
+    umem_free_all(t, 1);
+    mmu_task_done(t);
+    TF_SET(t, TF_SHED);
+    mmu_gone();
+    return 1;
+}
+
 // Called from safe points -- the top of a trap, a cooperative
 // switch, the idle loop -- where the kernel is no longer running on
 // a dead task's stack.
 void task_reap() {
     struct task *t, *keep;
+    int i, k;
     sched_lock();
+    // memory lent out whose owner gave it up a second ago (mmu.c)
+    mmu_lent_expire();
+    // zombies' memory first (task_shed_later): those still on a CPU wait
+    i = 0; k = 0;
+    while (i < task_nshed) {
+        t = task_get(shed_ids[i]);
+        if (t && !task_shed(t)) { shed_ids[k] = shed_ids[i]; ++k; }
+        ++i;
+    }
+    task_nshed = k;
     keep = 0;
     while (task_reaplist) {
         t = task_reaplist;
@@ -767,6 +884,8 @@ int task_reap_orphans() {
     sched_lock();
     t = task_head;
     while (t) {
+        // a zombie left to its parent: its memory given back at least
+        if (t->state == TS_ZOMBIE && !(t->tflags & TF_SHED)) task_shed(t);
         if (t->state == TS_ZOMBIE && !task_busy(t)
             && task_parent_is_user(t)) {
             w = t->next;
@@ -835,4 +954,10 @@ int task_fsgid(struct task *t) { return t ? CRED(t)->egid : 0; }
 int task_umask(struct task *t) {
     if (!t) return 18;
     return (FDT(t)->umaskx ^ 18) & 511;
+}
+
+// A 32-bit program's 4-byte twin of its environment's vector (sys.c,
+// SYS_ENVIRON; plan-compat32), which goes when the vector does
+void task_env32_drop(struct task *t) {
+    if (t->env32) { utfree(t, t->env32); t->env32 = 0; }
 }

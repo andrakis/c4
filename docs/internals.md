@@ -468,6 +468,10 @@ own numbering is untouched and the numbers below hold.
 | 92 | `SH` | c4lc, c4fc: a 16-bit store | `*(short *)*sp++ = a`; `a` unchanged, as `SI` | 2026-11-13 |
 | 93 | `LSR` | c4lc, c4fc: an unsigned `>>` by a count known at run time | `a = (unsigned)*sp++ >> a`, the count modulo the word's bits | 2026-11-13 |
 | 94 | `LCU` | c4lc, c4fc: an `unsigned char` load | `a = *(unsigned char *)a`: `LC` without the sign (docs/c4-16bit.md) | 2026-11-13 |
+| 95 | `LW` | none yet (plan-lp64 L2: an LP64 `int`'s load) | `a = *(int32_t *)a`: four bytes, low first, at any address, sign-extended (docs/c4-32bit-access.md). At a 32-bit word `LI` | 2026-12-28 |
+| 96 | `LWU` | none yet (L2: `unsigned int`, `uint32_t`) | `a = *(uint32_t *)a`, zero-extended. At a 32-bit word `LI` | 2026-12-28 |
+| 97 | `SW` | none yet (L2: a 4-byte store) | `*(int32_t *)*sp++ = a`, the low four bytes; `a` unchanged, as `SI`. At a 32-bit word `SI` | 2026-12-28 |
+| 98 | `SXW` | none yet (L2: an LP64 `int`'s wrap) | `a = (int32_t)a`, bit 31 copied up. At a 32-bit word nothing | 2026-12-28 |
 
 A **named-only** opcode is one c4m knows the name of but does not
 execute. With no trap handler installed it halts with "*NAME* (opcode
@@ -477,7 +481,7 @@ mirrored table (c4mp, oisc4, c4bb, libjs) holds the same names at the
 same numbers, the debug disassembler can name them, and `c4l` can say
 what an image needs; `__opcode()` answers with a number for them, so a
 guest must feature-test with `C4I_*` bits, not by name. Opcodes at or
-above `INS_SIZE` (95 since `LCU`) are the custom range, and every kernel
+above `INS_SIZE` (99 since `SXW`; 95 from `LCU`) are the custom range, and every kernel
 and machine has a part of it: C4KE's start at `CO_BASE` (128, §4.2, the
 mailbox's at 248), C4IX's syscalls are 200 to 247 and its C4KE services
 128 to 160 (Part 10), and libjs's accelerators are `0x1000` to `0x1fff`
@@ -758,7 +762,11 @@ destructors (like the `atexit` runner) after.
 
 c4cc writes format version 2. c4lc, c4fc and `c4rlink` write version 3,
 which puts a MEMSZ word in the old header padding, so uninitialized globals
-become zero-filled BSS instead of bytes in the file. Objects may also hold a
+become zero-filled BSS instead of bytes in the file. Version 4 is version
+3 in the LP64 data model, c4lc `-mlp64`'s at 64 bits (a 4-byte `int`,
+docs/c4lc-design.md 14.45): loaders map it as version 3, c4rlink and C4IX's
+loader keep a program's units and libraries to one model, and a 32-bit
+machine refuses it (src/c4cc/README.md). Objects may also hold a
 fifth patch type, -5, which c4rlink resolves, and a trailer of tagged chunks
 (SMAP, c4lc `-g`'s source map) that every loader stops before. `load-c4r.c`
 reads both versions; [src/c4cc/README.md](../src/c4cc/README.md) has the full
@@ -1606,7 +1614,7 @@ C4IX needs c4m's traps and cycle interrupt, so `main` refuses any host whose
    ms not napped or parked, once there are two seconds of them, taken
    when 1/16 or more from the rate before. It drives the log's stamps and
    the CPU times `top`, System Monitor and `c4exporter` show.
-   `make test-c4pc-clock` checks both in QEMU/KVM; `src/c4pc/clock-test.py`
+   `make test-c4pc-clock` checks both in QEMU/KVM; `src/c4pc/tests/clock-test.py`
    runs the same checks over VirtualBox's or VMware's COM1.
 4. `kmem_init` takes the kernel arena (`sl4b.c`), one block for everything
    the kernel keeps for as long as it runs: slabs, the kernel task's and
@@ -1823,8 +1831,16 @@ makes `SYS_NOCLDWAIT` whenever it sets SIGCHLD: 1 when the handler is
 as `TF_NOCLDWAIT` on the task (a thread's goes to its program), a fork's
 child inherits it, and exec clears it (`ck_exec_reset`). When a child
 ends, nothing waits for it and its parent has the flag, `task_zombify`
-releases it at once, so it leaves no zombie, as POSIX has it. A zombie
-holds all its memory until it is reaped. Busybox's httpd ignores SIGCHLD
+releases it at once, so it leaves no zombie, as POSIX has it. Until
+2026-12-27 a zombie held all its memory until it was reaped. Now it gives
+it back as soon as no CPU is on its stack (task.c `task_shed`): its image,
+heap, stack, arguments, environment and address space, in `task_destroy`'s
+order, at the next safe point after `task_zombify` notes it
+(`task_shed_later`; `task_reap`, and the idle loop's sweep for any the list
+had no room for). Only its struct waits for the parent's `waitpid`, with
+the status, the name and the counts. Not a thread, whose memory is its
+leader's, nor a leader whose threads are still in it. test-c4ix-zombie
+checks it with four ended jobs a script has not reaped. Busybox's httpd ignores SIGCHLD
 and never waits for the child it starts for each connection. Before
 this, some 29 of those zombies filled a 64 MB machine, and the next
 connection was reset because its child would not load. forktest checks
@@ -1994,6 +2010,15 @@ and resolves each module's patches against the libraries' exports.
   CPU-local window, so each CPU sees its own task's; under the MMU they are
   on a page user mode may read.
 - A `-fpic` library may use another library's functions, not its globals.
+
+- **One model to a program** (plan-lp64 L3). An LP64 program (c4lc
+  `-mlp64`, format version 4) names its libraries in `/lib/lp64` (c4rlink
+  writes that path), and each library loaded must be LP64 too; an ILP64
+  program's must not be. A mismatch is refused at spawn: `c4ix: loader:
+  /mnt/a/prog needs /lib/lp64/libstub.c4s, which is ILP64, and the program
+  is LP64 (c4lc -mlp64)`. A 32-bit kernel refuses an LP64 program, and
+  compat32 a version-4 32-bit one. The syscalls are words in both models,
+  so nothing else in the kernel knows the model.
 
 The shared libraries are `/lib/libc.c4s` (C4IX's C library, `src/c4ix/libc`),
 `/lib/libc4ix.c4s` (`libc4ix.c` with `window.c` and `cpustat.c`),

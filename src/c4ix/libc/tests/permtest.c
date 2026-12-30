@@ -5,7 +5,7 @@
 // vfork and execv as that user (credtest's way, so it runs the same without
 // the MMU), tries each thing and says what it got; then root again. Every
 // line says what it checks. Its output is compared with permtest.txt (src/
-// c4pc/test-c4ix-perm.sh: in the RAM, on a disk, 32 and 64 bits).
+// c4pc/tests/test-c4ix-perm.sh: in the RAM, on a disk, 32 and 64 bits).
 //
 //   permtest DIR            the test, as root: DIR made, and its files
 //   permtest user NAME DIR  the user NAME's turn (alice, bob): their ids set
@@ -193,6 +193,8 @@ static void user(int alice) {
     said("open f-oth for writing", try_open("f-oth", O_WRONLY));
     said("open f-oth with O_TRUNC", try_open("f-oth", O_RDONLY | O_TRUNC));
     said("open f-none for reading", try_open("f-none", O_RDONLY));
+    said("open nosuch (not there) for writing", try_open("nosuch", O_WRONLY));
+    said("open nosuch (not there) for reading and writing", try_open("nosuch", O_RDWR));
     said("open ownerfirst (0070, alice's) for reading", try_open("ownerfirst", O_RDONLY));
     // directories: x to look in one, r to list it, w to make or remove
     said("stat d-x/in (no x on d-x)", stat(at("d-x/in"), &st));

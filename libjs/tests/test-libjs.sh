@@ -96,15 +96,18 @@ flush () {
 
 # The images the Code Explorer lists carry source maps (Makefile, IMG_G):
 # C4IX's kernel and every c4ix-*.c4r, and the games. An image with a map
-# is longer than its body, which ends at S (c4r-body.py).
+# is longer than its body, which ends at S (c4r-body.py). The images a
+# port built with gcc, which writes no maps yet (plan-gccpkg), are the
+# Makefile's GCC_IMAGES: passed over, and named.
 part_maps () {
 if [ "$(sed -n 's/^IMG_G := //p' Makefile)" = "-g" ]; then
-    nomap=""
+    nomap=""; bygcc=""
     for f in $IMAGES/c4ix32.c4r $IMAGES/disk/c4ix-*.c4r $IMAGES/games/*.c4r; do
         [ -f "$f" ] || continue
+        case " ${GCC_IMAGES:-} " in *" ${f#$IMAGES/} "*) bygcc="$bygcc ${f#$IMAGES/}"; continue ;; esac
         [ "$(python3 -I libjs/tests/c4r-body.py $f | cut -d' ' -f2)" -lt "$(stat -c %s $f)" ] || nomap="$nomap ${f#$IMAGES/}"
     done
-    if [ -z "$nomap" ]; then ok "the explorer's images carry source maps"
+    if [ -z "$nomap" ]; then ok "the explorer's images carry source maps${bygcc:+ (built by gcc, none yet:$bygcc)}"
     else bad "the explorer's images carry source maps (none in:$nomap)"; fi
 fi
 }
@@ -138,13 +141,17 @@ mjs libjs/tests/test-or1k.mjs   || fail=1   # Linux on OpenRISC 1000 (jor1k, lib
 part_hv () {
 mjs libjs/tests/test-hv.mjs "$IMAGES" || fail=1
 IMAGES="$IMAGES" mjs libjs/tests/test-desktop-hv.mjs || fail=1  # Machines' Create VM on VM 0's desktop: its form, a machine made, its name refused again
+IMAGES="$IMAGES" mjs libjs/tests/test-hvsound.mjs || fail=1     # a guest's sound on the page (hvhub.js): its own card, heard attached or holding the view's keys, else VM 0's
 }
 
 # ---- machines booted and driven ------------------------------------------
 part_desktop () {
 mjs libjs/tests/test-desktop.mjs || fail=1
+mjs libjs/tests/test-desktop-longnames.mjs || fail=1  # names of 255 bytes, paths of 361, in Files, the file box and the IDE
 mjs libjs/tests/test-boot-desktop.mjs || fail=1
 mjs libjs/tests/test-desktop-quake.mjs || fail=1  # Quake in a desktop window, with no display of its own
+mjs libjs/tests/test-desktop-bgwin.mjs || fail=1  # several background programs in windows of their own, keys to each, every way of ending them
+mjs libjs/tests/test-desktop-termcap.mjs || fail=1  # the Terminal: its cursor (CSI ? 25 l/h), TERM=c4ix-256color, vim's cursor, btop not in tty mode
 mjs libjs/tests/test-desktop-doom.mjs || fail=1  # Doom in a desktop window, 32 MB, MMU, 4 CPUs: its lent canvas read a page at a time
 }
 part_c4dos () {
@@ -497,6 +504,16 @@ if echo "$out" | sed -n '/^htons 0x1234/,/nettest: done/p' | cmp -s - src/c4ix/l
 else bad "nettest: BSD sockets over loopback, and the names"
      echo "$out" | sed -n '/^htons 0x1234/,/nettest: done/p' | diff - src/c4ix/libc/tests/nettest.txt | head -10; fi
 
+# libc's string functions against their loops (strops.txt): by the c4str
+# accelerators (src/c4str/accel.mjs), and with none (--no-accel)
+for f in "" --no-accel; do
+  out=$(printf 'strops\nexit\n' | timeout 600 $LIBJS -m 64 -c 4000000000 $f -d $IMAGES/disk $IMAGES/c4ix32.c4r 2>/dev/null)
+  if echo "$out" | tr -d '\r' | sed -n '/^strops: [0-9]* checks/,/strops: done/p' | cmp -s - src/c4ix/libc/tests/strops.txt; then
+      ok "strops${f:+ $f}: libc's string functions as their loops"
+  else bad "strops${f:+ $f}: libc's string functions as their loops"
+       echo "$out" | grep -a 'strops\|WRONG' | head -10; fi
+done
+
 # The date and random numbers TLS needs (docs/c4ix-tls.md, TLS0): libjs's
 # world window (world.js), the kernel's generator, /dev/urandom, and libc's
 # getrandom, clock_gettime and time; randtest.txt, line by line; and date
@@ -506,9 +523,21 @@ if echo "$out" | sed -n '/^getrandom 32: /,/randtest: done/p' | cmp -s - src/c4i
     ok "randtest: getrandom, /dev/urandom, clock_gettime and time() as the date"
 else bad "randtest: getrandom, /dev/urandom, clock_gettime and time() as the date"
      echo "$out" | sed -n '/^getrandom 32: /,/randtest: done/p' | diff - src/c4ix/libc/tests/randtest.txt | head -10; fi
+# ... and that run's `date`, the host's (the bttest run below has none)
 if echo "$out" | grep -qE '^[A-Z][a-z][a-z] [A-Z][a-z][a-z] [ 0-9][0-9] [0-9][0-9]:[0-9][0-9]:[0-9][0-9] UTC 20[2-9][0-9]$'; then
     ok "date: the host's date"
 else bad "date: the host's date"; echo "$out" | grep -i -E 'date|UTC' | head -3; fi
+
+# What GNU m4, flex and bison's gnulib ask of libc (helios
+# ~/gate/plans/plan-buildtools.md, T0): stdio_ext.h, fflush of a FILE being
+# read, tmpfile, long double, posix_spawn; bttest.txt, line by line, which
+# the host's glibc prints too
+out=$(printf 'bttest\nexit\n' | \
+      timeout 300 $LIBJS -m 64 -c 2000000000 -d $IMAGES/disk $IMAGES/c4ix32.c4r 2>/dev/null)
+if echo "$out" | sed -n '/^bttest: start/,/bttest: done/p' | cmp -s - src/c4ix/libc/tests/bttest.txt; then
+    ok "bttest: stdio_ext.h, fflush of input, tmpfile, long double, posix_spawn"
+else bad "bttest: stdio_ext.h, fflush of input, tmpfile, long double, posix_spawn"
+     echo "$out" | sed -n '/^bttest: start/,/bttest: done/p' | diff - src/c4ix/libc/tests/bttest.txt | head -10; fi
 
 # Pseudo-terminals (docs/c4ix-ssh.md, S1): a pair, the kernel's line
 # discipline (cooked lines and their echo, raw with VMIN and VTIME, the

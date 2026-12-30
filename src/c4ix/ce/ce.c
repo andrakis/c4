@@ -24,7 +24,7 @@
 //   ce stop               both stopped
 //   ce import ARGS        ceimport --db /var/ce/db ARGS (the store's disk
 //                         mounted first): a build's images into the store,
-//                         --images DIR --id N [--src TREE] [--skip-games] ...
+//                         --images DIR --id N [--src TREE] [--skip-games | --games] ...
 //                         (cedb sees it at its next request)
 //
 // /var/ce/ce.conf, "key = value" lines: port (httpd's, 80), cache (cedb's
@@ -52,7 +52,7 @@ static int usage() {
     ufprintf(STDERR, "       ce on [--disk hdN] [-p PORT] [--roles db,api,web] [--cedb HOST:PORT]   started now and at every boot\n");
     ufprintf(STDERR, "       ce off              stopped, and not at boot\n");
     ufprintf(STDERR, "       ce start | stop     now only\n");
-    ufprintf(STDERR, "       ce import --images DIR --id N [--src TREE] [--skip-games] ...   a build into the store (ceimport)\n");
+    ufprintf(STDERR, "       ce import --images DIR --id N [--src TREE] [--skip-games | --games] ...   a build into the store (ceimport)\n");
     return 2;
 }
 

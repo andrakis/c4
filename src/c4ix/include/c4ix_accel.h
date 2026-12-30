@@ -25,6 +25,9 @@
 // bytes as the C it stands in for, which keeps running where they are none.
 // A "32-bit value" is a word of the program, as c4lc stores an unsigned int
 // (4 bytes, 8 on the 64-bit machine); a 64-bit value is 8 bytes, low first.
+// An LP64 program (c4lc -mlp64, whose unsigned int is 4 bytes; plan-lp64 L6)
+// finds them as "c4ix-lp64", where a 32-bit value is 4 bytes: cx_find asks
+// for it under __c4_lp64__, and a machine that has none gives 0.
 // in and out may be the same place, or apart, not otherwise overlapping.
 //
 //   cx_sha256(b, state, buf, n)   n 64-byte blocks of buf into state, 8
@@ -140,8 +143,30 @@ enum {
 enum { RB_CODE, RB_CODELEN, RB_DATA, RB_DLAST, RB_PATCHES, RB_N, RB_UBASE, RB_DBASE, RB_DCODE,
        RB_SIDX, RB_SCAP, RB_BAD, RB_NS, RB_DONLY, RB_WORDS };
 
+// LIBC'S STRING LOOPS (plan-editors-speed, item 5): the "c4str" module
+// (src/c4str/accel.mjs, c4pc's accel.c), libc's string.c's strlen, strchr,
+// strrchr, strcmp, strncmp, memchr, strncasecmp and strcasecmp, each giving
+// what the loop gives. A module of its own, so that a libc newer than its
+// machine asks for it by name, gets 0 and runs its loops.
+//   b = cs_find(); if (b) n = cs_strlen(b, s);
+enum { CS_STRLEN = 0, CS_STRCHR = 1, CS_STRRCHR = 2, CS_STRCMP = 3, CS_STRNCMP = 4, CS_MEMCHR = 5,
+       CS_STRNCASECMP = 6, CS_STRCASECMP = 7 };
+
 #ifdef __c4_inttypes__
+#define cs_find() ((__c4_info() & CX_INFO) ? __c4_opcode("c4str", CX_FIND) : 0)
+#define cs_strlen(b, s) __c4_opcode((s), (b) + CS_STRLEN)
+#define cs_strchr(b, s, c) __c4_opcode((s), (c), (b) + CS_STRCHR)
+#define cs_strrchr(b, s, c) __c4_opcode((s), (c), (b) + CS_STRRCHR)
+#define cs_strcmp(b, x, y) __c4_opcode((x), (y), (b) + CS_STRCMP)
+#define cs_strncmp(b, x, y, n) __c4_opcode((x), (y), (n), (b) + CS_STRNCMP)
+#define cs_memchr(b, s, c, n) __c4_opcode((s), (c), (n), (b) + CS_MEMCHR)
+#define cs_strncasecmp(b, x, y, n) __c4_opcode((x), (y), (n), (b) + CS_STRNCASECMP)
+#define cs_strcasecmp(b, x, y) __c4_opcode((x), (y), (b) + CS_STRCASECMP)
+#ifdef __c4_lp64__
+#define cx_find() ((__c4_info() & CX_INFO) ? __c4_opcode("c4ix-lp64", CX_FIND) : 0)
+#else
 #define cx_find() ((__c4_info() & CX_INFO) ? __c4_opcode("c4ix", CX_FIND) : 0)
+#endif
 #define cx_os(v) ((__c4_info() & CX_INFO) ? __c4_opcode((v), CX_OS) : 0)
 #define cx_crc32(b, crc, buf, len) __c4_opcode((crc), (buf), (len), (b) + CX_CRC32)
 #define cx_inflate(b, st) __c4_opcode((st), (b) + CX_INFLATE)
@@ -159,6 +184,15 @@ enum { RB_CODE, RB_CODELEN, RB_DATA, RB_DLAST, RB_PATCHES, RB_N, RB_UBASE, RB_DB
 #define cx_ecdsa_vrfy(b, cv, h, hlen, q, sig, slen) __c4_opcode((cv), (h), (hlen), (q), (sig), (slen), (b) + CX_ECDSA_VRFY)
 #define cx_reloc(b, blk) __c4_opcode((blk), (b) + CX_RELOC)
 #else
+#define cs_find() 0
+#define cs_strlen(b, s) 0
+#define cs_strchr(b, s, c) 0
+#define cs_strrchr(b, s, c) 0
+#define cs_strcmp(b, x, y) 0
+#define cs_strncmp(b, x, y, n) 0
+#define cs_memchr(b, s, c, n) 0
+#define cs_strncasecmp(b, x, y, n) 0
+#define cs_strcasecmp(b, x, y) 0
 #define cx_find() 0
 #define cx_os(v) 0
 #define cx_crc32(b, crc, buf, len) 0

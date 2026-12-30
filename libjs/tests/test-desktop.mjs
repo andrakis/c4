@@ -21,7 +21,7 @@ import { readC4r, analyse, insnText } from '../c4r.js';
 import { OPNAMES } from '../../src/c4bb/sim/devices.js';
 import { fileURLToPath } from 'node:url';
 
-const ROOT = fileURLToPath(new URL('../../src/c4bb/images/', import.meta.url));
+const ROOT = process.env.IMAGES || fileURLToPath(new URL('../../src/c4bb/images/', import.meta.url));
 // the screen's size: the desktop's own, until the test tells it another
 let SW = 800, SH = 600;
 const TASK_H = 30;
@@ -213,7 +213,7 @@ const drag = (x0, y0, x1, y1) => {
 };
 // a menu of the topmost window, and an item of it
 const menu = (title, item) => { clickText(title); until(() => has(item)); return clickText(item); };
-const start = item => { click(20, SH - TASK_H + 12); until(() => has('Power Off...')); const ok = clickText(item); settle(); return ok; };
+const start = item => { click(20, SH - TASK_H + 12); until(() => has('Exit Desktop')); const ok = clickText(item); settle(); return ok; };
 // Files' file list: right of its folder tree, inside its window. The
 // window is found by its title (drawn 27 px in from the window's left, 7 down).
 const explorer = () => {
@@ -419,11 +419,32 @@ check(until(() => frame.some(t => /(^|\s)c4ix@c4ix:\/\$/.test(t.s) && t.y > head
 type('echo lines-again\n');
 check(until(() => has('lines-again')), 'and the Terminal edits lines again', screen());
 type('top\n');
-check(until(() => has(/^top - up /), 800), 'top again', screen());
+// The first top's last screen is still above the prompt (q quits it,
+// above): a header there is not this top's. Its own fills the Terminal,
+// no prompt under its header. Waiting for any header, the Ctrl-C could
+// come while the shell's editor still had the keys, typed after "top"
+// as a ^C byte, which top reads and ignores (gate g18b, its disk's
+// packages making the shell a moment slower)
+check(until(() => has(/^top - up /) && !frame.some(t => /(^|\s)c4ix@c4ix:\/\$/.test(t.s) && t.y > headY()), 800), 'top again', screen());
 key('c', 2, 67);
 // top may be stopped partway through a line, and the shell doesn't start
 // its prompt on a fresh one, so the prompt can follow what top had written
 check(until(() => has(/\^C/) && frame.filter(t => /(^|\s)c4ix@c4ix:\/\$/.test(t.s)).length >= 1), 'Ctrl-C stops it and the prompt comes back', screen());
+
+// ---- less (Busybox's, plan-shell D11): a file a screen at a time, its keys as typed ----------------
+// The Terminal has no pty and no /dev/tty: less takes its keys from stdin,
+// the Terminal's (third_party/busybox/patches/0030), and asks for them as
+// they are typed (tcsetattr: ESC _ T r), as top does
+type('seq 1 200 > /tmp/lessin; less /tmp/lessin\n');
+// (each row is the Terminal's 80 columns, blanks and all)
+check(until(() => has('/tmp/lessin') && has(/^1\s*$/) && has(/^5\s*$/), 800) && !has(/^150\s*$/), 'less shows the file from its top, a screen of it', screen());
+key(' ');
+check(until(() => !has(/^1\s*$/) && frame.some(t => /^\d+$/.test(t.s.trim()) && +t.s.trim() > 30), 400), 'Space, the next screen, with no Enter', screen());
+key('q');
+check(until(() => frame.some(t => /(^|\s)c4ix@c4ix:\/\$/.test(t.s)), 400), 'q quits less, the prompt back', screen());
+// and its file goes: Files lists /tmp later, as it was before this section
+type('rm /tmp/lessin; echo after-less\n');
+check(until(() => has('after-less')), 'and the Terminal edits lines again', screen());
 
 // ---- Ctrl-C drops what was typed at the job and not read --------------------------------------
 // as a tty flushes its input: before, the shell read the line next and ran it
@@ -452,8 +473,8 @@ check(has(/\^C/) && inputLine() === '' && !has(/libarc\.c4l/), 'Ctrl-C drops a l
   const said = (r, c) => { key('l', 2, 76); type('stty size\n'); return until(() => termText(`${r} ${c}`).length > 0 && inputLine() === ''); };
   check(said(25, 80), 'stty size: the Terminal is 25 rows of 80 columns', screen());
   // its programs' terminal type (term.c term_type; docs/c4ix-terminal.md)
-  key('l', 2, 76); type('echo $TERM\n');
-  check(until(() => termText('c4ix').length > 0 && inputLine() === ''), 'what a Terminal runs has TERM=c4ix', screen());
+  key('l', 2, 76); type('echo $TERM, $COLORTERM.\n');
+  check(until(() => termText('c4ix-256color, .').length > 0 && inputLine() === ''), 'what a Terminal runs has TERM=c4ix-256color and no COLORTERM', screen());
   // its pipes are a terminal to what runs there, and a shell's pipe is not:
   // libc's isatty, as Busybox's [ -t ] asks it (docs/c4ix-terminal.md, "What
   // is a terminal")
@@ -559,21 +580,21 @@ type('c4cc -o /tmp/bounce.c4r /usr/include/window.h /usr/include/window.c /usr/s
 check(until(() => has(/c4cc: wrote \d+ bytes to ramfs:\/tmp\/bounce.c4r/), 3000), 'c4cc compiles bounce.c inside C4IX', screen());
 type('/tmp/bounce.c4r\n');
 check(until(() => has(/Bounce - compiled inside C4IX/) && has('Click me') && has('Button clicks:'), 1500),
-  'the program makes its Terminal its window, titled and drawn', screen());
+  'the program opens its window (its own, beside the Terminal; WIN_CANVAS=1 the Terminal), titled and drawn', screen());
 const sameRow = (label, value) => { const l = find(label)[0]; return !!l && frame.some(t => t.s === value && Math.abs(t.y - l.y) < 3 && t.x > l.x); };
 clickText('Click me');
 check(until(() => sameRow('Button clicks:', '1'), 400), 'clicking its button counts', screen());
 key('x');
 check(until(() => sameRow('Last key:', 'x'), 400), 'a key typed in the window reaches it');
 key('q');
-check(until(() => has(/bounce: \d+ frames, 1 clicks/) && !has('Click me'), 800), 'q ends it and the window is a terminal again', screen());
+check(until(() => has(/bounce: \d+ frames, 1 clicks/) && !has('Click me'), 800), 'q ends it, and its window goes', screen());
 check(has(/^Terminal - task \d+/), 'with its own title back');
 
 // ---- the mouse locked to a window (window.h's win_lock), as a game in one steers --------------
 type('c4cc -o /tmp/mouselock.c4r /usr/include/window.h /usr/include/window.c /usr/src/c4ix/examples/mouselock.c\n');
 check(until(() => has(/c4cc: wrote \d+ bytes to ramfs:\/tmp\/mouselock\.c4r/), 3000), 'c4cc compiles mouselock.c inside C4IX', screen());
 type('/tmp/mouselock.c4r\n');
-check(until(() => has('Mouse lock') && has('Locked moves:'), 1500), 'it makes its Terminal its window', screen());
+check(until(() => has('Mouse lock') && has('Locked moves:'), 1500), 'it opens its window', screen());
 {
   const l = find('Locked moves:')[0];
   const cx = l.x + 300, cy = l.y + 150;                         // a place on its canvas
@@ -913,7 +934,7 @@ menu('Format', 'Large');
 check(until(() => wordRows().length === 1 && wordRows()[0].font === 3 && wordRows()[0].adv === 8 && wordRows()[0].size === 14),
   'Format > Large: a grid of 8 pixels a column, 14-pixel text', JSON.stringify(wordRows()[0]));
 check(find('hello from c4ix').every(t => t.adv === 8 && t.font === 3), 'in every Text Editor window', JSON.stringify(find('hello from c4ix')));
-// kept: notepad.cfg, which a new desktop reads (below, after Power Off)
+// kept: notepad.cfg, which a new desktop reads (below, after Exit Desktop)
 clickText(/^Terminal - task/);
 type('cat /etc/notepad.cfg\n');
 check(until(() => has(/^wrap 0 font 1 size 2/)), "Format's choices are kept in /etc/notepad.cfg", screen().slice(-300));
@@ -1428,7 +1449,7 @@ until(() => has('Untitled - IDE'));
 txt(':e /usr/src/c4ix/user/desktop/edit.c\n');
 check(until(() => has('edit.c - IDE')), 'the IDE opens edit.c', screen());
 {
-  const src = readFileSync(join(ROOT, '../../../src/c4ix/user/desktop/edit.c'), 'latin1').split('\n');
+  const src = readFileSync(fileURLToPath(new URL('../../src/c4ix/user/desktop/edit.c', import.meta.url)), 'latin1').split('\n');
   const LINES = src.length - 1;
   const e = ed();
   // the line numbers in the gutter, right of a file pane FW wide
@@ -1637,7 +1658,7 @@ until(() => !has('Screen saver'));
 // (--window: by itself it takes the whole display, as gui does below)
 // Only where the game is on the disk: it is an optional submodule
 // (games/README.md), and C4IX's manifest lists it when it is there.
-if (/^\s*wolf3d: ilink/m.test(readFileSync(join(ROOT, 'disk/c4ix.vfs.txt'), 'utf8'))) {
+if (/^\s*wolf3d: (?:ilink|symlink)/m.test(readFileSync(join(ROOT, 'disk/c4ix.vfs.txt'), 'utf8'))) {
   clickText(/^Terminal - task/, 'first');
   type('wolf3d --window\n');
   check(until(() => has(/Unpacking the shareware episode/), 1500), 'wolf3d unpacks the shareware episode the first time', screen());
@@ -1651,8 +1672,10 @@ if (/^\s*wolf3d: ilink/m.test(readFileSync(join(ROOT, 'disk/c4ix.vfs.txt'), 'utf
     key(' ', 0, 32);
     check(until(() => rgbFrames > n + 2 && rgbLast.sum !== before, 1500), 'a key goes to the game, which moves on', `frames ${rgbFrames}`);
   }
+  // (in a window of its own, beside the Terminal: window.c's app window;
+  // WIN_CANVAS=1 would make the Terminal its canvas)
   key('c', 2, 67);
-  check(until(() => has(/^Terminal - task/), 800), 'Ctrl-C stops it, and the window is a Terminal again', screen().slice(-300));
+  check(until(() => !has('Wolfenstein 3D') && has(/^Terminal - task/), 800), 'Ctrl-C stops it, its window goes, and the Terminal is there', screen().slice(-300));
 } else console.log('test-desktop: Wolfenstein 3D is not on the disk (games/README.md): its checks skipped');
 
 // ---- the whole display: a program asks, the desktop gives way, and has it back ----------------
@@ -1683,10 +1706,10 @@ check(until(() => gui.w === SW && has(/^Terminal - task/) && has(/gui: done afte
   // and Your files (tyrian --home), wherever the game is
   const tyrData = existsSync(join(ROOT, 'disk/tyrian/tyrian1.lvl'));
   const games = [['wolf3d', 'Wolfenstein 3D'], ['doom', 'Doom'], ['tyrian', 'Tyrian'], ['rott', 'Rise of the Triad']];
-  const there = games.filter(([g]) => new RegExp(`^\\s*${g}: ilink`, 'm').test(vfs));
+  const there = games.filter(([g]) => new RegExp(`^\\s*${g}: (?:ilink|symlink)`, 'm').test(vfs));
   const hover = (x, y) => ev({ kind: 'move', x, y, buttons: 0 });
   click(20, SH - TASK_H + 12);
-  until(() => has('Power Off...'));
+  until(() => has('Exit Desktop'));
   check(!games.some(([, label]) => has(label)), 'the games are not in the Go menu itself');
   check(has('Games') === (there.length > 0), 'which has Games where a game is on the disk', `${there.length} on the disk`);
   if (there.length) {
@@ -1717,7 +1740,7 @@ check(until(() => gui.w === SW && has(/^Terminal - task/) && has(/gui: done afte
     check(until(() => !has(one), 200), 'and they go once it moves on along Run...', screen().slice(-300));
   }
   key('ESC');
-  until(() => !has('Power Off...'));
+  until(() => !has('Exit Desktop'));
 }
 
 // ---- a game in a window of its own: no shell, the window only its canvas ---------------------
@@ -1754,16 +1777,16 @@ check(until(() => gui.w === SW && has(/^Terminal - task/) && has(/gui: done afte
       return vm.dev.simMs() - at >= STILL;
     }, 3000);
   };
-  if (/^\s*net: ilink/m.test(vfs)) {
+  if (/^\s*net: (?:ilink|symlink)/m.test(vfs)) {
     let f0 = rgbFrames;
     click(20, SH - TASK_H + 12);
-    until(() => has('Power Off...'));
+    until(() => has('Exit Desktop'));
     hover(find('Games')[0]);
     until(() => has('Puzzles'));
     hover(find('Puzzles')[0]);
     until(() => has('Net'));
     clickText('Net');
-    check(until(() => rgbFrames > f0 && has('Net') && !has('Power Off...'), 3000),
+    check(until(() => rgbFrames > f0 && has('Net') && !has('Exit Desktop'), 3000),
       'Go > Games > Puzzles > Net plays in a window of its own, which the game titles', `frames ${rgbFrames - f0} ` + screen().slice(-300));
     check(rgbLast && rgbLast.w === 640 && rgbLast.h === 400 && rgbLast.dw === 640 && rgbLast.dh === 400,
       'its frames the canvas\'s size', JSON.stringify(rgbLast));
@@ -1828,12 +1851,19 @@ check(until(() => gui.w === SW && has(/^Terminal - task/) && has(/gui: done afte
     check(until(() => rgbFrames > f0 && has('Net'), 3000) && terms() === t0, 'so is net typed in Run...', screen().slice(-300));
     key('c', 2, 67);
     check(until(() => !has('Net'), 1500) && terms() === t0, 'Ctrl-C ends it, and the window with it', screen().slice(-300));
-    // typed in a Terminal, it makes that Terminal its canvas, as --window did, and q
-    // gives the Terminal back
+    // typed in a Terminal, it plays in a window of its own beside it (window.c's
+    // app window), and q ends it; with WIN_CANVAS=1 it makes that Terminal
+    // its canvas, as --window did, and q gives the Terminal back
     clickText(/^Terminal - task/, 'first');
     f0 = rgbFrames;
     type('net\n');
-    check(until(() => rgbFrames > f0 && has('Net'), 3000) && terms() < t0, 'net in a Terminal plays in that Terminal', screen().slice(-300));
+    check(until(() => rgbFrames > f0 && has('Net'), 3000) && terms() === t0, 'net in a Terminal plays in a window of its own, beside it', screen().slice(-300));
+    type('q');
+    check(until(() => !has('Net'), 1500) && terms() === t0 && has(/c4ix@c4ix:\/\$ *$/), 'and q ends it, the Terminal at its prompt', screen().slice(-300));
+    clickText(/^Terminal - task/, 'first');
+    f0 = rgbFrames;
+    type('WIN_CANVAS=1 net\n');
+    check(until(() => rgbFrames > f0 && has('Net'), 3000) && terms() < t0, 'WIN_CANVAS=1 net plays in that Terminal', screen().slice(-300));
     type('q');
     check(until(() => terms() === t0, 1500) && !has('Net'), 'and q gives it back', screen().slice(-300));
     // What the Terminal sent Net that Net did not read (a key let go, a frame
@@ -1853,7 +1883,7 @@ check(until(() => gui.w === SW && has(/^Terminal - task/) && has(/gui: done afte
     check(until(() => !has('Net'), 1500) && terms() === t0 && !has(/not found|cannot find/),
       'Esc in that window ends it, and the window goes', screen().slice(-300));
   } else console.log('test-desktop: the Puzzles are not on the disk (games/README.md): their window checks skipped');
-  if (/^\s*thornq: ilink/m.test(vfs)) {
+  if (/^\s*thornq: (?:ilink|symlink)/m.test(vfs)) {
     // Files: a double-click on the program, by its path under /usr/games
     start('Files');
     until(() => has('Files - /'));
@@ -1929,7 +1959,7 @@ check(until(() => filling(SW, SH - TASK_H)), 'a double click on its title maximi
   check(imgdefs === defs + 64, 'and the picture is stretched to it again', `imgdefs ${defs} then ${imgdefs}`);
 }
 start('Calculator');
-check(until(() => has('Hex')) && find('Power Off...').length === 0, 'the Go menu opens from the new taskbar, and Calculator from it');
+check(until(() => has('Hex')) && find('Exit Desktop').length === 0, 'the Go menu opens from the new taskbar, and Calculator from it');
 type('123*456=');
 check(until(() => has('56088')), 'which still works there: 123 * 456 = 56088', screen().slice(-300));
 gui.event({ kind: 'resize', w: 800, h: 600 }); SW = 800; SH = 600;
@@ -1961,7 +1991,7 @@ check(until(() => taskLine(0) && filling(800, 570) && fillAt(800, 570) > fillAt(
     `master ${snd.read32(SND.MASTER)}`);
   key('ESC');
   check(until(() => !has('Mute') && !has('25%')), 'Esc closes it');
-  // (desktop.cfg's "vol 25 mute 1" is read after Power Off, below)
+  // (desktop.cfg's "vol 25 mute 1" is read after Exit Desktop, below)
 }
 
 // ---- Settings > Screen size: 640x480, 1024x768, kept in /etc/desktop.cfg ---------------------
@@ -2069,9 +2099,12 @@ check(find('Screen saver').every(t => t.font === 5) && find('Go').every(t => t.f
 key('ESC');
 until(() => !has('Font size'));
 
-// ---- Power Off --------------------------------------------------------------------------------
-start('Power Off...');
-check(until(() => consoleText().includes('desktop: shut down'), 2000), 'Power Off ends the desktop', consoleText().slice(-500) + ' / screen: ' + screen().slice(-400));
+// ---- Go > Exit Desktop -------------------------------------------------------------------------
+// (Go's last row was Power Off... until 2026-11-23; the test kept that
+// name, so start() waited out its budget each time and this row was
+// never clicked: the checks from here on failed, 2026-12-27)
+start('Exit Desktop');
+check(until(() => consoleText().includes('desktop: shut down'), 2000), 'Go > Exit Desktop ends the desktop', consoleText().slice(-500) + ' / screen: ' + screen().slice(-400));
 typeBytes(vm, new TextEncoder().encode('ps\n'));
 check(until(() => /tasks,/.test(consoleText().split('desktop: shut down').pop())), 'and the console shell carries on');
 const psOut = consoleText().split('desktop: shut down').pop();
@@ -2114,7 +2147,7 @@ check(until(() => find(/word\d/).length === 1 && find(/^kept word0 /).some(t => 
   const puzzles = () => frame.filter(t => /^Puzzle \d\d/.test(t.s));
   const openPuzzles = () => {
     click(20, SH - TASK_H + 12);
-    until(() => has('Power Off...'));
+    until(() => has('Exit Desktop'));
     hover(find('Games')[0]);
     until(() => has('Puzzles'));
     hover(find('Puzzles')[0]);
@@ -2132,17 +2165,17 @@ check(until(() => find(/word\d/).length === 1 && find(/^kept word0 /).some(t => 
   check(until(() => !has('Puzzle 00') && has('Solitaire'), 200), 'another group in its place', screen().slice(-300));
   hover(find('Puzzles')[0]);
   until(() => has('Puzzle 39'));
-  check(clickText('Puzzle 39') && until(() => has(/picked-39/), 800) && !has('Power Off...'), "a row in a group runs its command in a Terminal, and the menu shuts", screen().slice(-300));
+  check(clickText('Puzzle 39') && until(() => has(/picked-39/), 800) && !has('Exit Desktop'), "a row in a group runs its command in a Terminal, and the menu shuts", screen().slice(-300));
   gui.event({ kind: 'resize', w: 640, h: 480 }); SW = 640; SH = 480;
   run(3e5);
   until(() => taskLine(1));
   openPuzzles();
   check(onScreen() && columns() === 3, 'and at 640x480, in 3 columns, over Go if it must', JSON.stringify(puzzles().slice(-2)));
   key('ESC');
-  check(until(() => !has('Power Off...') && !has('Puzzle 00'), 200), 'Esc shuts them all');
+  check(until(() => !has('Exit Desktop') && !has('Puzzle 00'), 200), 'Esc shuts them all');
 }
-start('Power Off...');
-check(until(() => consoleText().split('desktop: shut down').length > 2, 2000), 'and Power Off ends it again');
+start('Exit Desktop');
+check(until(() => consoleText().split('desktop: shut down').length > 2, 2000), 'and Exit Desktop ends it again');
 typeBytes(vm, new TextEncoder().encode('cat /proc/meminfo\n'));
 check(until(() => /^rqlost 0$/m.test(consoleText().split('desktop: shut down').pop()), 2000), 'no task was found off its queue', consoleText().slice(-600));
 process.exit(fail);

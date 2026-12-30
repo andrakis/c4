@@ -285,7 +285,7 @@ libc's `mkfifo`, `mkfifoat` and `mknod(S_IFIFO)` use it.
 | `/dev/stdout`, `/dev/stderr` (`VN_FDREF`) | the task's fd 1 or 2 opened again |
 | `/dev/fd/N` | the task's fd N opened again (`sys_open` knows the name; `/dev/fd` itself lists nothing) |
 | `/dev/stdin` | a task's fd 0 where it is a pipe or a Terminal; on the console, the host's, as before (C4KE's programs read their keys there without waiting) |
-| `/dev/tty` | the controlling terminal (a pty's), else the task's fd 0 as `/dev/stdin` is, else the host's (before) |
+| `/dev/tty` | the controlling terminal: a pty's, or the console for a task on it (fd 0, 1 or 2 the console: the host's, as before); with neither, no terminal (ENXIO, as Linux), never stdin |
 | `/dev/ptmx`, `/dev/pts/N` | the pseudo-terminals (S1, before) |
 
 "Opened again" is what Linux's `/dev/fd/N` does: a new description of what

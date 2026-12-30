@@ -125,6 +125,8 @@ enum {
 	FPU ,
 	// 16-bit loads and store, logical shift right (docs/c4-16bit.md)
 	LH  ,LHU ,SH  ,LSR ,LCU ,
+	// 4-byte loads and store, 4-byte sign extension (docs/c4-32bit-access.md)
+	LW  ,LWU ,SW  ,SXW ,
 	INS_MAX
 };
 
@@ -474,7 +476,9 @@ int vm_opcode_lookup (int nameoff) {
 	// F3: IEEE arithmetic (docs/c4-float.md)
 	"FPU ,"
 	// 16-bit loads and store, logical shift right (docs/c4-16bit.md)
-	"LH  ,LHU ,SH  ,LSR ,LCU ,";
+	"LH  ,LHU ,SH  ,LSR ,LCU ,"
+	// 4-byte access (docs/c4-32bit-access.md)
+	"LW  ,LWU ,SW  ,SXW ,";
 	r = 0;
 	while (r < INS_MAX) {
 		a = name; b = ops + r * 5;
@@ -810,6 +814,12 @@ int o4_size (int op) {
 	if (op == SH) return 12;
 	if (op == LSR) return 23;
 	if (op == LCU) return 7;
+	// 4 bytes (docs/c4-32bit-access.md): the word's low half, and a
+	// store of four bytes
+	if (op == LW) return 8;
+	if (op == LWU) return 5;
+	if (op == SW) return 26;
+	if (op == SXW) return 7;
 	// The syscall class ends at DBG. Bounding it by INS_MAX would make
 	// every opcode appended after DBG look like a syscall.
 	if (op >= OPEN && op <= DBG) return 3;  // syscall class
@@ -1104,6 +1114,53 @@ void translate_one (int i) {
 		emit(RA, 0, P_MATHY);
 		emit(RZ, AND - OR, P_MATHOP);
 		emit(P_MATHV, 0, RA);               // a = (x >> c) & mask
+	}
+	// -- 4 bytes (docs/c4-32bit-access.md) ------------------------------
+	// This machine's word is 8 bytes, read at any address and never
+	// checked, as LI's is: LW and LWU read the word and keep its low four
+	// bytes, with their sign (two shifts) or without (a mask). SW stores
+	// the four bytes one at a time, as SH stores two, and leaves a and the
+	// bytes beside them alone. Each patch is next to what it patches, since
+	// RWW, on for a byte's store, would make the patch a byte too.
+	else if (op == LW || op == SXW) {
+		if (op == LW) {
+			emit(RA, 0, b + 1 * INSTB);     // patch src of #2
+			emit(PH, 0, P_MATHX);           // X = the word at a
+		}
+		else emit(RA, 0, P_MATHX);          // X = a
+		emit(RZ, 32, P_MATHY);
+		emit(RZ, SHL - OR, P_MATHOP);
+		emit(P_MATHV, 0, P_MATHX);          // X = low half << 32
+		emit(RZ, 32, P_MATHY);
+		emit(RZ, SHR - OR, P_MATHOP);
+		emit(P_MATHV, 0, RA);               // a = the low half, signed
+	}
+	else if (op == LWU) {
+		emit(RA, 0, b + 1 * INSTB);         // patch src of #2
+		emit(PH, 0, P_MATHX);               // X = the word at a
+		emit(RZ, ((int)1 << 32) - 1, P_MATHY);
+		emit(RZ, AND - OR, P_MATHOP);
+		emit(P_MATHV, 0, RA);               // a = the low half, unsigned
+	}
+	else if (op == SW) {
+		emit(RSP, 0, b + 1 * INSTB);        // patch src of #2
+		emit(PH, 0, RT0);                   // t0 = [sp] (target address)
+		emit(RSP, 8, RSP);
+		emit(RA, 0, P_MATHX);               // X = a
+		emit(RT0, 0, b + 6 * INSTB + 16);   // patch dst of #7
+		emit(RZ, 1, RWW);
+		emit(RA, 0, PH);                    // byte [t0] = a
+		emit(RZ, 0, RWW);
+		n = 1;
+		while (n < 4) {
+			emit(RZ, 8 * n, P_MATHY);
+			emit(RZ, SHR - OR, P_MATHOP);   // a >> 8n
+			emit(RT0, n, oe + 2 * INSTB + 16);  // patch dst of the store
+			emit(RZ, 1, RWW);
+			emit(P_MATHV, 0, PH);           // byte [t0 + n] = a >> 8n
+			emit(RZ, 0, RWW);
+			n = n + 1;
+		}
 	}
 	else if (op >= OPEN && op <= DBG) { // remaining syscall class
 		emit(RSP, 0, RR0);

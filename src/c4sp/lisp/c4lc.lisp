@@ -31,6 +31,7 @@
 	(define MsBf false)        ;; -mms-bitfields: MSVC's bit-field layout, as gcc's flag
 	(define UChar false)       ;; -funsigned-char: plain char unsigned, as gcc's flag
 	(define ShortEnums false)  ;; -fshort-enums: an enum as small as its values, as gcc's flag
+	(define Lp64 false)        ;; -mlp64: int 4 bytes at 64 bits (plan-lp64, c4lc-design 14.45)
 	(define Paths nil)
 	(define PreDefs nil)
 	(define Args argv)
@@ -130,6 +131,13 @@
 		;; flag make it (p:shortenums). Blood is built so.
 		(if (= (+ "" (head Args)) "-fshort-enums")
 			(begin (set! ShortEnums true) (set! Args (tail Args)) (next flags))
+		;; -mlp64: the LP64 data model on a 64-bit target, int, unsigned,
+		;; int32_t and float 4 bytes, long and pointers 8; -milp64 today's,
+		;; int the word (the default). Either is ignored at 32 bits.
+		(if (= (+ "" (head Args)) "-mlp64")
+			(begin (set! Lp64 true) (set! Args (tail Args)) (next flags))
+		(if (= (+ "" (head Args)) "-milp64")
+			(begin (set! Lp64 false) (set! Args (tail Args)) (next flags))
 		(if (= (+ "" (head Args)) "-P")
 			(begin (set! Pp true) (set! Args (tail Args)) (next flags))
 		(if (= (+ "" (head Args)) "-I")
@@ -173,13 +181,14 @@
 				(set! Paths (+ Paths (list (c4lc:rest (+ "" (head Args))))))
 				(set! Args (tail Args))
 				(next flags))
-		nil)))))))))))))))))))))))))
+		nil)))))))))))))))))))))))))))
 	(flags)
 	(if (< (length Args) 2) (error "usage: c4lc.lisp [-O] [-c] in.c out"))
 	(define In (head Args))
 	(define OutName (index Args 1))
 	(set! lex:conforming Conf)
-	(set! lex:cnums Conf)
+	;; -mlp64 at 64 bits: C's types for literals too (c4lc-design 14.46)
+	(set! lex:cnums (if Conf true (if Lp64 (= (sys:wordsize) 8) false)))
 	(set! gen:objmode Obj)
 	(set! gen:cisc Cisc)
 	(set! gen:fuse Fuse)
@@ -196,6 +205,13 @@
 	(set! p:uchar UChar)
 	(set! gen:uchar UChar)
 	(set! p:shortenums ShortEnums)
+	(set! p:lp64 Lp64)
+	(set! gen:lp64 Lp64)
+	(set! c4r:lp64 (if Lp64 (= (sys:wordsize) 8) false))
+	;; what -mlp64 says to a header, as gcc says it for LP64
+	(if (if Lp64 (= (sys:wordsize) 8) false)
+		(set! PreDefs (+ PreDefs (list "__LP64__=1" "_LP64=1" "__c4_lp64__=1")))
+		nil)
 	(define Toks
 		(if Pp
 			(begin
@@ -211,6 +227,7 @@
 			;; functions), then generate, then the peephole passes
 			(load "c4lc-tree.lisp")
 			(set! tree:objmode Obj)
+			(set! tree:lp64 Lp64)
 			(set! tree:inlining Inline)
 			(set! tree:inlinereport InlRep)
 			(set! Ast (tree:optimize Ast)))
@@ -237,11 +254,14 @@
 			(set! p:uchar UChar)
 			(set! gen:uchar UChar)
 			(set! p:shortenums ShortEnums)
+			(set! p:lp64 Lp64)
+			(set! gen:lp64 Lp64)
 			(set! Ast (parse:program Toks))
 			(if Opt
 				(begin
 					(load "c4lc-tree.lisp")
 					(set! tree:objmode Obj)
+					(set! tree:lp64 Lp64)
 					(set! tree:inlining Inline)
 					(set! tree:inlinereport InlRep)
 					(set! Ast (tree:optimize Ast)))
@@ -269,6 +289,7 @@
 	(set! c4r:bss-size 0)
 	(set! c4r:srcfiles (list))
 	(set! c4r:svars (list))
+	(set! c4r:prio "")
 	(if (file:write OutName Out)
 		(print ";; c4lc:" In "-" (length Out) "bytes -" OutName)
 		(error "c4lc: write failed")))

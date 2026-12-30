@@ -51,6 +51,11 @@ DEPS $(OUT)/libc/randtest.c4o : src/c4ix/libc/tests/randtest.c $(H)
 RUN $(LC) -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/randtest.c $(OUT)/libc/randtest.c4o
 DEPS $(OUT)/bin/c4ix-randtest.c4r : $(OUT)/libc/randtest.c4o $(OUT)/lib/libc.c4s
 RUN c4rlink $(OUT)/libc/randtest.c4o -l $(OUT)/lib/libc.c4s -o $(OUT)/bin/c4ix-randtest.c4r
+# bttest: what m4, flex and bison's gnulib ask of libc (plan-buildtools.md, T0)
+DEPS $(OUT)/libc/bttest.c4o : src/c4ix/libc/tests/bttest.c $(H)
+RUN $(LC) -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/bttest.c $(OUT)/libc/bttest.c4o
+DEPS $(OUT)/bin/c4ix-bttest.c4r : $(OUT)/libc/bttest.c4o $(OUT)/lib/libc.c4s
+RUN c4rlink $(OUT)/libc/bttest.c4o -l $(OUT)/lib/libc.c4s -o $(OUT)/bin/c4ix-bttest.c4r
 # ptytest: pseudo-terminals, their line discipline, sessions (docs/c4ix-ssh.md, S1)
 DEPS $(OUT)/libc/ptytest.c4o : src/c4ix/libc/tests/ptytest.c $(H)
 RUN $(LC) -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/ptytest.c $(OUT)/libc/ptytest.c4o
@@ -61,6 +66,11 @@ DEPS $(OUT)/libc/credtest.c4o : src/c4ix/libc/tests/credtest.c $(H)
 RUN $(LC) -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/credtest.c $(OUT)/libc/credtest.c4o
 DEPS $(OUT)/bin/c4ix-credtest.c4r : $(OUT)/libc/credtest.c4o $(OUT)/lib/libc.c4s
 RUN c4rlink $(OUT)/libc/credtest.c4o -l $(OUT)/lib/libc.c4s -o $(OUT)/bin/c4ix-credtest.c4r
+# gamedirtest: where a game keeps a user's saves (c4games.h, plan-nonroot NR9)
+DEPS $(OUT)/libc/gamedirtest.c4o : src/c4ix/libc/tests/gamedirtest.c $(H)
+RUN $(LC) -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/gamedirtest.c $(OUT)/libc/gamedirtest.c4o
+DEPS $(OUT)/bin/c4ix-gamedirtest.c4r : $(OUT)/libc/gamedirtest.c4o $(OUT)/lib/libc.c4s
+RUN c4rlink $(OUT)/libc/gamedirtest.c4o -l $(OUT)/lib/libc.c4s -o $(OUT)/bin/c4ix-gamedirtest.c4r
 # permtest: what root and two users may do with files (plan-users.md U2)
 DEPS $(OUT)/libc/permtest.c4o : src/c4ix/libc/tests/permtest.c $(H)
 RUN $(LC) -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/permtest.c $(OUT)/libc/permtest.c4o

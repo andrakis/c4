@@ -3,12 +3,13 @@
 # third_party/opendoas.  Lines starting with # are comments.
 #
 # OpenDoas 6.8.2 (Duncaen/OpenDoas, ISC), configured --without-pam
-# --with-shadow --without-timestamp.  pam.c and timestamp.c are left out;
+# --with-shadow --with-timestamp (plan-nonroot.md NR5).  pam.c is left out;
 # libopenbsd/bsd-setres_id.c too (c4ix libc has setresuid/setresgid).
 doas.c
 env.c
 parse.c
 shadow.c
+timestamp.c
 libopenbsd/closefrom.c
 libopenbsd/execvpe.c
 libopenbsd/explicit_bzero.c

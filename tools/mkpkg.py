@@ -24,7 +24,8 @@
 # file lists, stops the build: private game data is never packaged
 # (plan-packages.md, section 7). --list: NAME.list, each package's paths, for
 # the installer. --boot32, --boot64: what an installed disk's /boot holds for
-# GRUB to load, c4pc and the kernel, which make kernel-32 and kernel-64; base
+# GRUB to load, c4pc, the kernel and the display's faces (c4fonts.tar), which
+# make kernel-32 and kernel-64; base
 # depends on them, so pkg upgrade brings a new kernel (pkg.c, "the kernel").
 # --disk-repo DIR: the same again for the packages --disk-repo-names names
 # (each name's 32-bit package, and an arch all one of that name), the
@@ -58,6 +59,7 @@ ap.add_argument('--published', metavar='DIR', help='a published repository (its 
                 ' from the one published under the same version is refused (c4ix.h C4IX_VERSION: bump it)')
 ap.add_argument('--serial', metavar='STAMP', help='the INDEX\'s serial (YYYYMMDDTHHMMSSZ, UTC): the time of'
                 ' the tree\'s last commit otherwise')
+ap.add_argument('--old-name-max', type=int, default=56, help=argparse.SUPPRESS)   # test-mkpkg plants a lower one
 ap.add_argument('descs', nargs='+')
 args = ap.parse_args()
 
@@ -140,6 +142,18 @@ def read_block(path):
         else:
             entries.append((rel, 'file', val or name))
     return entries, apps
+
+def block_names(path):
+    # a block's "#@name NAME PROG" lines (vfs-games.py): another name in
+    # /usr/games/bin for the game's PROG.c4r (games/doom's tdoom)
+    names = []
+    for n, raw in enumerate(open(path).read().split('\n'), 1):
+        if raw.startswith('#@name '):
+            w = raw[len('#@name '):].split()
+            if len(w) != 2:
+                die(f'{path}:{n}: #@name NAME PROG')
+            names.append((w[0], w[1]))
+    return names
 
 def at(base, rel):
     # where an entry is in C4IX's tree: a whole path (#@in), or in base
@@ -264,6 +278,106 @@ pkgs = []           # every Pkg, each arch its own
 owner = {}          # (arch, /path) -> package name, across everything
 apps_paths = set()  # disk-relative paths some package holds, for #@app-if
 
+# ---- packages from a staged tree (tree:, plan-buildtools.md B4) ----
+# A port built inside C4IX by its own configure and make, `make install
+# DESTDIR=...` there, and the staged tree brought out to the host as
+# TREE/ARCH (TREE the first stanza's tree:, from the c4 tree's root; ARCH
+# ix32 or ix64). Its paths are C4IX's, from the root: files: patterns name
+# them without the leading / (usr/bin/m4, usr/share/man/*). A symbolic link
+# in the tree, or a second name of a file in it, is a +LINKS line. An arch
+# whose tree isn't there is left out, saying so: the tree is made by hand
+# (make NAME-built), not by c4ix-pkgs. No NAME-source package: the port's
+# fork is its source (the user's choice, plan-buildtools.md question 3)
+def tree_entries(top):
+    """(path in the tree, kind, what): kind 'file' (its file on the host) or
+    'ilink' (the path, in C4IX's tree, it is another name of)"""
+    out, seen = [], {}
+    for d, dirs, fs in os.walk(top):
+        dirs.sort()
+        names = sorted(fs + [x for x in dirs if os.path.islink(os.path.join(d, x))])
+        for f in names:
+            p = os.path.join(d, f)
+            rel = os.path.relpath(p, top).replace(os.sep, '/')
+            if os.path.islink(p):
+                t = os.readlink(p)
+                t = t if t.startswith('/') else os.path.normpath('/' + os.path.dirname(rel) + '/' + t).replace(os.sep, '/')
+                out.append((rel, 'ilink', t))
+                continue
+            st = os.lstat(p)
+            if not os.path.isfile(p):
+                die(f'{p}: neither a file nor a link: a staged tree holds files')
+            k = (st.st_dev, st.st_ino)
+            if k in seen:
+                out.append((rel, 'ilink', '/' + seen[k]))
+            else:
+                seen[k] = rel
+                out.append((rel, 'file', p))
+    return out
+
+def tree_pkgs(desc, sts, frm, tree):
+    repo = os.path.join(args.root, frm)
+    count, mtime = git_count(repo), git_time(repo)
+    for st in sts:
+        if 'package' not in st:
+            die(f'{desc}: a stanza with no package:')
+        if not st.get('files', '').split():
+            die(f'{desc}: {st["package"]} takes no files:')
+    for arch in ('ix32', 'ix64'):
+        mine = [st for st in sts if arch in st.get('arch', 'ix32').split() or
+                (arch == 'ix32' and st.get('arch') == 'all')]
+        if not mine or (arch == 'ix64' and 'ix64' not in DISKS):
+            continue
+        top = os.path.join(args.root, tree, arch)
+        if not os.path.isdir(top):
+            print(f'mkpkg: {desc}: no staged tree {tree}/{arch} (make it by hand, make NAME-built): '
+                  + ' '.join(st['package'] for st in mine) + f' left out at {arch}')
+            continue
+        inner = tree_entries(top)
+        taken = set()
+        for p in sts[0].get('skip', '').split():
+            hits = [e for e in inner if fnmatch.fnmatchcase(e[0], p)]
+            if not hits:
+                die(f'{desc}: skip: {p} names nothing in {tree}/{arch}')
+            taken.update(e[0] for e in hits)
+        for st in sts:
+            hits_st = []
+            for p in st['files'].split():
+                hits = [e for e in inner if e[0] not in taken and (fnmatch.fnmatchcase(e[0], p) or p == '*')]
+                if not hits:
+                    die(f'{desc}: {st["package"]}: files: {p} names nothing in {tree}/{arch} not already taken')
+                taken.update(e[0] for e in hits)
+                hits_st += hits
+            if st not in mine:
+                continue
+            parch = 'all' if st.get('arch') == 'all' else arch
+            up = st.get('version', sts[0].get('version', '0'))
+            pk = Pkg(st, parch, f'{up}-c4.{count}' + (f'.{c4count}' if parch != 'all' else ''), mtime)
+            for rel, kind, what in hits_st:
+                if kind == 'ilink':
+                    pk.links['/' + rel] = what
+                else:
+                    pk.files['/' + rel] = what
+            for ipath in pk.files:
+                if is_never(ipath):
+                    die(f'{desc}: {pk.name}: {ipath} is a path no package may hold')
+            if parch == 'all':
+                # a C4R program or a script (is_program, below, isn't defined yet)
+                bad = [p for p in pk.files if open(pk.files[p], 'rb').read(3)[:3] == b'C4R' or open(pk.files[p], 'rb').read(2) == b'#!']
+                if bad:
+                    die(f'{desc}: {pk.name} is arch all but holds programs {bad}: give it an arch')
+            for ipath, src in pk.files.items():
+                check_private(src, ipath)
+            for ipath in list(pk.files) + list(pk.links):
+                for a in ((parch,) if parch != 'all' else ('ix32', 'ix64')):
+                    k2 = (a, ipath)
+                    if k2 in owner and owner[k2] != pk.name:
+                        die(f'{ipath} is in both {owner[k2]} and {pk.name}')
+                    owner[k2] = pk.name
+            pkgs.append(pk)
+        left = [e[0] for e in inner if e[0] not in taken]
+        if left:
+            die(f'{desc}: no package takes {left[:8]} ({tree}/{arch}): name them in files: or skip:')
+
 for desc in args.descs:
     if os.path.basename(desc) in ('groups.txt',):
         continue
@@ -273,6 +387,9 @@ for desc in args.descs:
     if not sts or 'from' not in sts[0]:
         die(f'{desc}: its first stanza must say from: games/NAME or ports/NAME')
     frm = sts[0]['from'].rstrip('/')
+    if sts[0].get('tree'):
+        tree_pkgs(desc, sts, frm, sts[0]['tree'].rstrip('/'))
+        continue
     # omit: yes -- a block with no packages at all (sbk, the user's choice):
     # its directory and its programs' names in /usr/games/bin nobody's
     if sts[0].get('omit') == 'yes':
@@ -399,12 +516,17 @@ for desc in args.descs:
                 bad = [p for p in pk.files if p.endswith('.c4r')]
                 if bad:
                     die(f'{desc}: {pk.name} is arch all but holds programs {bad}: give it an arch')
-            # its programs' names in /usr/games/bin (vfs-games.py's #@game-names)
+            # its programs' names in /usr/games/bin (vfs-games.py's #@game-names),
+            # and the block's #@name names for them
             if gdir and not is_src:
                 for ipath in list(pk.files) + list(pk.links):
                     d, f = os.path.split(ipath)
                     if d == base and f.endswith('.c4r'):
                         pk.links['/usr/games/bin/' + f[:-4]] = ipath
+                for nm, prog in block_names(os.path.join(repo, 'c4ix.vfs.txt')):
+                    t = base + '/' + prog + '.c4r'
+                    if t in pk.files or t in pk.links:
+                        pk.links['/usr/games/bin/' + nm] = t
             # a link to another of the package's links is to the file that
             # one names: /usr/games/bin/zork1 to frotz.c4r, not to zork1.c4r,
             # which is itself a link made in the same install
@@ -627,6 +749,26 @@ if not args.no_system:
                 owner[(arch, ipath)] = pk.name
             if pk.files or pk.links or pk.st['package'] == 'base':
                 pkgs.append(pk)
+        # lib32 (plan-compat32 C6): base-32's shared libraries, for 32-bit
+        # programs on the 64-bit system, where pkg puts them at /lib32 and
+        # takes this with every 32-bit package. Not in owner: base-32 has
+        # the same paths, at ix32, and the 32-bit system needs no lib32
+        if arch == 'ix32' and 'base' in bypkg:
+            l32 = Pkg({'package': 'lib32', 'group': 'system',
+                       'summary': "The 32-bit system's shared libraries, for 32-bit programs on 64-bit C4IX",
+                       'description': "base-32's libraries (/lib/*.c4s), which pkg puts at /lib32 on a 64-bit system"
+                                      ' that runs 32-bit programs (its /proc/cpuinfo says compat32); every 32-bit'
+                                      ' package installed there takes it with it. Not for the 32-bit system, whose'
+                                      ' base has them.',
+                       'licence': 'GPL-2.0 (C4: see /usr/LICENSE)', 'publish': 'yes'}, arch, f'1-c4.{c4count}', c4time)
+            for ipath, src in bypkg['base'].files.items():
+                if pkgabi.is_lib(ipath):
+                    l32.files[ipath] = src
+            for ipath, t in bypkg['base'].links.items():
+                if pkgabi.is_lib(ipath):
+                    l32.links[ipath] = t
+            if l32.files:
+                pkgs.append(l32)
 
 # ---- the groups: packages that only depend ----
 groups_txt = [d for d in args.descs if os.path.basename(d) == 'groups.txt']
@@ -659,6 +801,24 @@ for p in pkgs:
     v = pkgabi.needs_base(imps, base_ex[p.arch], ABI_TABLE.get(p.arch), f'1-c4.{c4count}')
     if v:
         p.st['needs-base'] = v
+
+# ---- names an old C4IX can take (2026-12-28): a kernel from before the long
+# names (c4pc 2026-12-27) holds a name of at most 63 bytes and a path of 255,
+# and a pkg from before 2026-12-26 puts each file in place as PATH.pkgnew
+# first. Such a pkg installs any package (it reads no needs-base:), so the
+# last name of a path may be 56 bytes (63 - 7), a directory's 63, a path
+# 248: else that pkg stops half way through the package, on the Pi's
+# upgrade from base 1674 (src-32, Busybox's ash tests: rehearsed 12-28)
+OLD_PATH = 255 - len('.pkgnew')
+def too_long_for_old(path):
+    parts = path.strip('/').split('/')
+    return (len(path.encode()) > OLD_PATH or len(parts[-1].encode()) > args.old_name_max
+            or any(len(x.encode()) > 63 for x in parts[:-1]))
+for p in pkgs:
+    bad = sorted(f for f in list(p.files) + list(p.links) if too_long_for_old(f))
+    if bad:
+        die(f'{p.name}: {len(bad)} path(s) an old C4IX cannot take (names over {args.old_name_max} bytes, '
+            f'directories over 63, paths over {OLD_PATH}): {bad[0]}' + (f' and {len(bad) - 1} more' if len(bad) > 1 else ''))
 
 names = {GUARD} | {p.name for p in pkgs} | {w for p in pkgs for w in p.st.get('provides', '').split()}
 for p in pkgs:

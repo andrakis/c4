@@ -58,6 +58,7 @@ static Buf begin (void)
 }
 
 static void expr (Node *n, int minprec);
+static char *type_name_str (Decl *d);
 static void const_expr (Node *n, int minprec);
 static void initz (Init *in);
 static void spec (Spec *sp);
@@ -163,6 +164,7 @@ static char *declarator_str (Type *t, char *inner)
 // ---- specifiers ----
 
 static void group (Decl *d, int members);
+static int in_funcdef;		// one () writes a definition's declarator (X6)
 
 static void spec (Spec *sp)
 {
@@ -178,7 +180,14 @@ static void spec (Spec *sp)
 	if (sp->qual & Q_CONST) W ("const");
 	if (sp->qual & Q_VOLATILE) W ("volatile");
 	if (sp->qual & Q_RESTRICT) W ("restrict");
-	if (sp->kind == SP_WORDS) {
+	if (sp->kind == SP_TYPEOF) {
+		W ("__typeof__ (");
+		if (sp->typeof_type)
+			put (type_name_str (sp->typeof_type));
+		else
+			expr (sp->typeof_expr, 1);
+		put (")");
+	} else if (sp->kind == SP_WORDS) {
 		if (sp->kw)
 			W (sp->kw);	// C++: a class named by its tag
 		for (i = 0; i < sp->nwords; i++) {
@@ -244,11 +253,16 @@ static void spec (Spec *sp)
 static void one (Decl *d)
 {
 	char *s = declarator_str (d->type, d->name ? xstrndup (d->name->loc, d->name->len) : "");
+	int weak = d->spec && (d->spec->storage & ST_WEAK), fn = d->type && d->type->kind == TY_FUNC;
+	if (weak && !fn)
+		put (" __attribute__((weak))");	// X6: data's, before its name (c4lc takes it there)
 	if (*s) {
 		if (out.n && out.p[out.n - 1] != ' ')
 			put (" ");
 		put (s);
 	}
+	if (weak && fn && !in_funcdef)
+		put (" __attribute__((weak))");	// a function's, after its parameters
 	if (d->width) {
 		put (" : ");
 		const_expr (d->width, 3);
@@ -270,11 +284,29 @@ static void group (Decl *d, int members)
 	for (; d && d->spec == sp && (first || !d->first_of_spec); d = d->next) {
 		if (!d->name && !d->width && d->type == 0)
 			break;
+		if (d->omit)
+			continue;
 		if (!first)
 			put (",");
 		one (d);
 		first = 0;
 	}
+}
+
+// is every declarator of the group from D left out? (X2: C functions
+// declared again with other parameters)
+static int group_omitted (Decl *d)
+{
+	Spec *sp = d->spec;
+	int first = 1;
+	if (sp->hoisted && !d->name && !d->type)
+		return 1;	// a local class's definition, at file scope (X2b)
+	if (sp->has_body)
+		return 0;
+	for (; d && d->spec == sp && (first || !d->first_of_spec); d = d->next, first = 0)
+		if (!d->omit)
+			return 0;
+	return 1;
 }
 
 // ---- initializers ----
@@ -283,6 +315,26 @@ static void initz (Init *in)
 {
 	InitItem *it;
 	if (!in->is_list) {
+		if (in->expr->pmf_init) {
+			// a member function pointer's value, braced: C takes no
+			// compound literal in a static initializer (X2b)
+			put (in->expr->pmf_init);
+			return;
+		}
+		if (opt_cplusplus && in->expr->is_const && !in->expr->unsure && in->expr->ty &&
+		    (in->expr->ty->kind == T_LLONG || in->expr->ty->kind == T_ULLONG) && in->expr->kind != ND_NUM) {
+			// X3: a long long constant as its value: c4lc folds no cast of
+			// one wider than a word in an initializer (mysqld.cc's
+			// (longlong) LONGLONG_MAX in my_long_options)
+			long long v = in->expr->val;
+			if (in->expr->ty->kind == T_ULLONG)
+				buf_fmt (&out, "0x%llxULL", (unsigned long long)v);
+			else if (v == (-9223372036854775807LL - 1))
+				put ("(-9223372036854775807LL - 1)");
+			else
+				buf_fmt (&out, "%lldLL", v);
+			return;
+		}
 		const_expr (in->expr, 2);	// C++: a const variable as its value
 		return;
 	}
@@ -331,7 +383,7 @@ static int prec (Node *n)
 	case ND_COND: return 3;
 	case ND_BINARY: return binprec (n->op);
 	case ND_CAST: case ND_TCAST: case ND_PREFIX: case ND_SIZEOF_TYPE: case ND_SIZEOF_EXPR: return 14;
-	case ND_POSTFIX: case ND_CALL: case ND_INDEX: case ND_MEMBER: case ND_COMPLIT: case ND_TMPREF: return 15;
+	case ND_POSTFIX: case ND_CALL: case ND_INDEX: case ND_MEMBER: case ND_COMPLIT: case ND_TMPREF: case ND_PMFCALL: return 15;
 	default: return 16;
 	}
 }
@@ -520,6 +572,29 @@ static void expr (Node *n, int minprec)
 		}
 		break;
 	case ND_BINARY:
+		if (n->pmf_cmp) {
+			// member function pointers (X3): their two words, (a.f == b.f
+			// && a.adj == b.adj), or (a.f == 0 && !(a.adj & 1)) against a
+			// null one
+			int ne = equal (n->op, "!=");
+			put (ne ? "!(" : "(");
+			expr (n->lhs, 15);
+			if (n->pmf_cmp == 2) {
+				// a virtual one's f is its slot, maybe 0; its adj is odd
+				put (".f == 0 && !(");
+				expr (n->lhs, 15);
+				put (".adj & 1))");
+				break;
+			}
+			put (".f == ");
+			expr (n->rhs, 15);
+			put (".f && ");
+			expr (n->lhs, 15);
+			put (".adj == ");
+			expr (n->rhs, 15);
+			put (".adj)");
+			break;
+		}
 		expr (n->lhs, p);
 		put (" ");
 		puttok (n->op);
@@ -536,7 +611,9 @@ static void expr (Node *n, int minprec)
 	case ND_COND:
 		expr (n->cond, 4);
 		put (" ? ");
-		expr (n->then, 1);
+		// a comma expression in the middle in parentheses: C takes it bare,
+		// c4lc does not (c4lc_ternreuse.c's f15, f17)
+		expr (n->then, 2);
 		put (" : ");
 		expr (n->els, 3);
 		break;
@@ -575,8 +652,14 @@ static void expr (Node *n, int minprec)
 		put (")");
 		break;
 	case ND_SIZEOF_EXPR:
-		put ("sizeof ");
-		expr (n->lhs, 14);
+		if (n->paren) {
+			put ("sizeof (");
+			expr (n->lhs, 1);
+			put (")");
+		} else {
+			put ("sizeof ");
+			expr (n->lhs, 14);
+		}
 		break;
 	case ND_VA_ARG:
 		put ("__builtin_va_arg (");
@@ -586,10 +669,28 @@ static void expr (Node *n, int minprec)
 		put (")");
 		break;
 	case ND_OFFSETOF:
+		if (n->is_const) {
+			// its value, which c4lc can take (it has no __builtin_offsetof)
+			buf_fmt (&out, "%lldu", n->val);
+			break;
+		}
 		put ("__builtin_offsetof (");
 		put (type_name_str (n->decl));
 		put (", ");
 		puttok (n->name);
+		{
+			Desig *d;
+			for (d = n->desig; d; d = d->next) {
+				if (d->field) {
+					put (".");
+					puttok (d->field);
+				} else {
+					put ("[");
+					expr (d->index, 1);
+					put ("]");
+				}
+			}
+		}
 		put (")");
 		break;
 	case ND_COMPLIT:
@@ -623,6 +724,42 @@ static void expr (Node *n, int minprec)
 		puttok (n->op);
 		put (" ");
 		puttok (n->name);
+		break;
+	case ND_PMFCALL:
+		// ((F) ((pm.adj & 1) ? ((void **) *(void ***) ((char *) p + (pm.adj >> 1)))
+		// [(int) pm.f] : pm.f)) ((char *) p + (pm.adj >> 1), args) (X2; X3: the
+		// virtual bit in adj, the slot in f)
+		put ("((");
+		puttok (n->tok);
+		put (") ((((");
+		expr (n->rhs, 1);
+		put (").adj) & 1) ? ((void **) *(void ***) ((char *) (");
+		expr (n->lhs, 1);
+		put (") + ((");
+		expr (n->rhs, 1);
+		put (").adj >> 1)))[(int) (");
+		expr (n->rhs, 1);
+		put (").f] : (");
+		expr (n->rhs, 1);
+		put (").f)) ((void *) ((char *) (");
+		expr (n->lhs, 1);
+		put (") + ((");
+		expr (n->rhs, 1);
+		put (").adj >> 1))");
+		for (a = n->args; a; a = a->next) {
+			put (", ");
+			expr (a, 2);
+		}
+		put (")");
+		break;
+	case ND_STMTEXPR:
+		put ("(");
+		stmt (n->body);
+		put (")");
+		break;
+	case ND_ALIGNOF:
+		// its value, as c4lc has no __alignof__; unsigned, as gcc types it
+		buf_fmt (&out, "%lldu", n->val);
 		break;
 	case ND_TMPREF: {
 		// a const reference to an rvalue: a compound literal, an array of one
@@ -754,6 +891,31 @@ static void decl_stmt (Decl *d)
 {
 	Decl *g = d, *k;
 	while (g) {
+		if (g->spec && g->spec->expand && g->rty && !g->omit && g->name) {
+			// X3: of a typedef of an array of unknown size, which is left
+			// out: `extern struct st_mysql_plugin builtin_binlog_plugin[];`
+			char *t = ty_str (g->rty, xstrndup (g->name->loc, g->name->len));
+			if (!t)
+				error_at (g->name, "a declaration of a type C cannot name");
+			if (g->spec->storage & ST_EXTERN)
+				put ("extern ");
+			else if (g->spec->storage & ST_STATIC)
+				put ("static ");
+			put (t);
+			if (g->init) {
+				put (" = ");
+				initz (g->init);
+			}
+			put (";");
+			g = g->next;
+			continue;
+		}
+		if (group_omitted (g)) {
+			g = g->next;
+			while (g && !g->first_of_spec)
+				g = g->next;
+			continue;
+		}
 		group (g, 0);
 		put (";");
 		// C++: constructor calls, in order, after the declaration
@@ -817,14 +979,28 @@ static void stmt (Node *n)
 	case ND_NULL:
 		put (";");
 		break;
+	case ND_ASM:
+		puttok (n->tok);
+		break;
 	case ND_EXPR_STMT:
 		check_expr (n->lhs);
+		if (n->cleanup) {
+			// its temporaries destroyed after it (X2b), in braces: it may be
+			// an if's or a loop's
+			put ("{ ");
+			expr (n->lhs, 1);
+			put (";");
+			cleanup (n->cleanup);
+			put (" }");
+			break;
+		}
 		expr (n->lhs, 1);
 		put (";");
 		break;
 	case ND_DECL:
 		decl_stmt (n->decl);
 		check_decls (n->decl, 0);
+		cleanup (n->cleanup);
 		break;
 	case ND_IF:
 		check_expr (n->cond);
@@ -941,12 +1117,27 @@ static void stmt (Node *n)
 		put (";");
 		break;
 	case ND_GOTO:
+		if (n->cleanup) {
+			// the objects of the scopes it leaves, destroyed first (X2b)
+			put ("{");
+			cleanup (n->cleanup);
+			put (" goto ");
+			puttok (n->name);
+			put ("; }");
+			break;
+		}
 		put ("goto ");
 		puttok (n->name);
 		put (";");
 		break;
 	case ND_LABEL:
 		puttok (n->name);
+		if (n->body && n->body->kind == ND_DECL) {
+			// C (before C23) takes no declaration right after a label
+			put (": ;");
+			stmt (n->body);
+			break;
+		}
 		put (":");
 		sub (n->body);
 		break;
@@ -987,8 +1178,19 @@ static void funcdef (Node *n)
 {
 	Decl *d = n->decl, *k;
 	mark (n->tok);
+	if (d->spec->storage & ST_WEAK) {
+		// X6: a weak definition says so in a prototype first: gcc takes
+		// no attribute after a definition's parameters, c4lc none before
+		// its type
+		spec (d->spec);
+		one (d);
+		put (";");
+		nl ();
+	}
 	spec (d->spec);
+	in_funcdef = 1;
 	one (d);
+	in_funcdef = 0;
 	for (k = d->kr; k; ) {
 		Decl *g = k;
 		put (" ");
@@ -1020,6 +1222,8 @@ static void top (Node *n)
 		if (out.n && out.p[out.n - 1] != '\n')
 			nl ();
 		puttok (n->tok);
+	} else if (n->kind == ND_TEMPLATE) {
+		// a template prints nothing itself: its instantiations do (pre, post)
 	} else {
 		mark (n->tok);
 		decl_stmt (n->decl);

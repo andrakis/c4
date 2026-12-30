@@ -520,6 +520,8 @@ float strtof(char *s, char **end) {
     return *(float *)&w;
 }
 double atof(char *s) { return strtod(s, 0); }
+// long double is double to c4lc
+long double strtold(char *s, char **end) { return strtod(s, end); }
 
 // scanf's %f (stdio.c, which never says double itself): the number at the
 // start of TEXT into *DST, a double or a float; 0 if there is none

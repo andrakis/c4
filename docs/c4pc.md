@@ -38,7 +38,7 @@ run there unchanged. It is in `src/c4pc/`.
 | done | the 64-bit system (docs/c4pc-64.md): the engine at either word size from one source (`C4PC_W64`: c4pc-host64w, c4pcw64.elf), and C4IX compiled 64-bit -- kernel, libraries, programs, desktop, compilers -- on a disk of its own (disk64.sh); three ISO entries beside the 32-bit ones; the MMU at 64 bits (512 eight-byte entries a table). The games stay on the 32-bit system |
 | *measured* | test-c4ix's session and 18 test programs byte for byte native c4m's (`c4pc-host64w --c4m`), c4mp's SMP transcripts on 4 CPUs; c4pcw64.elf in QEMU byte and cycle for cycle c4pc-host64w; the 64-bit desktop, a CD, ext2, 4 CPUs; from the ISO under KVM, the desktop (on 1 and 4 processors) and the text entry; `cc` and `c4cc` compile and run a program inside |
 | done | SATA disks (pc/ahci.c): an AHCI controller's ATA disks by DMA, beside the IDE ones -- the default controller of QEMU's q35 and of new VirtualBox and VMware VMs; test-c4pc-ahci installs onto one and boots it on q35 |
-| not yet | General MIDI (no synth: games play the AdLib), an NVMe or virtio disk, a SATA CD drive, persist's store on a SATA disk |
+| not yet | General MIDI (no synth: games play the AdLib), an NVMe disk, a SATA CD drive, persist's store on a SATA disk |
 
 ## One engine, two front ends
 
@@ -66,9 +66,9 @@ src/c4pc/
                         ap.c and aptramp.S (the other processors), libc.c, link.ld;
                         c4pc64.elf: boot64.S in boot.S's place
   dos/                  C4PC.COM: the DOS loader
-  test-c4pc.sh          make test-c4pc: C4IX on libjs, c4pc-host and QEMU, without an MMU and with one
-  test-c4pc-mmu.sh      ... test-c4ix-mmu.mjs's wild programs, on libjs, c4pc-host and QEMU
-  test-c4pc-progs.sh    ... and test-libjs's native-oracle programs on libjs and c4pc-host
+  tests/                the tests (tests/README.md): test-c4pc.sh is make test-c4pc, C4IX on libjs,
+                        c4pc-host and QEMU, without an MMU and with one; test-c4pc-mmu.sh test-c4ix-mmu.mjs's
+                        wild programs; test-c4pc-progs.sh test-libjs's native-oracle programs; and the rest
 ```
 
 **Two things a bare i386 needed that Linux did not.** Ubuntu's libgcc is
@@ -96,6 +96,19 @@ pc/boot.S's own on the bare PC). mmu.js runs a copy of its user loop
 without the windows' offsets while they are all 0 and hands over to the
 general one, a cycle later, when one is not; mmu.c has one loop and
 counts that cycle the same way, so that the two agree to the cycle.
+
+**Two-page directories at 64 bits.** A 64-bit C4IX puts its user window
+above memory. Its directory is two pages in one run, 1,024 entries of 2 MB
+each: it says so through `MMU_DIRPAGES` (0x5c0, a second MMU window after
+the world's), and the walks then reach 2 GB, not 1 GB. So the window fits
+above up to 1.75 GB of memory, as at 32 bits. The register reads back with
+a mark (0x100), so a kernel on an older c4pc, whose page 0 is memory there,
+sees it is not walked so and keeps the 1 GB rules. A kernel from before it
+never writes it, and runs as it always did. Past 1.75 GB there is no room
+for a window, so c4pc lays out a 64-bit machine with an MMU in its first
+1.75 GB, and says so at boot. `--all-memory` keeps all of it, with user
+addresses physical: no fork, swap or mmap. The third page-table level
+(plan-bigva B2, B3) will put the window higher.
 
 **What differs from libjs.** No mailbox, downloads or General MIDI
 synth, so INFO says so and C4IX does without; on several CPUs at once,
@@ -844,7 +857,7 @@ that a program chose the arguments of.
 - **The router's ports and a name lookup's id** are random, not counted up.
 
 `make test-c4pc-fuzz` builds the engine and its devices with ASan and UBSan and
-gives them random and damaged input (src/c4pc/fuzz.c says the kinds), the same
+gives them random and damaged input (src/c4pc/tests/fuzz.c says the kinds), the same
 seeds each time; `FUZZ_FROM` and `FUZZ_SEEDS` take others. `make
 test-c4pc-flush` watches the commands QEMU's disk is sent. What neither covers:
 the drivers for a real machine's hardware (pc/*.c but for what hv.c shares), and
@@ -962,10 +975,11 @@ docs/c4ix-install.md has the layout and how GRUB is set up.
 
 ### Version
 
-c4pc has a version of its own, apart from C4IX's (`C4IX_VERSION`, 1.1.0 in
+c4pc has a version of its own, apart from C4IX's (`C4IX_VERSION`, 1.2.0 in
 src/c4ix/c4ix.h): MAJOR.MINOR.PATCH in `src/c4pc/version.h`, kept by hand
 there and nowhere else, starting at 1.1.0 (2026-12-26), the number C4IX
-had then; from there the two move apart. It is bumped in the commit that changes a c4pc
+had then; from there the two move apart. 1.2.0 (2026-12-27) is the second
+(version.h says what grew). It is bumped in the commit that changes a c4pc
 that is published (the kernel packages' /boot, the ISO): PATCH for a fix,
 MINOR when what a machine can see or use grows (a device, a window's
 register, a hypervisor command), MAJOR when something a C4IX or a guest
@@ -1122,19 +1136,27 @@ PRESENT copies what changed to the front:
 
 - rectangles, outlines and lines on whole pixels, as a canvas strokes
   them at +0.5; circles with coverage; images over what is there by their
-  alpha; BLIT8 and framebuffer frames scaled by the nearest pixel
+  alpha; BLIT8, BLIT32 and framebuffer frames scaled by the nearest pixel
+  (BLIT32 drawn as it is reads only the rows and columns its clip leaves)
   (`imageSmoothingEnabled` false); clips as a canvas's (CLEAR inside one);
-- text in c4pc's own faces, anti-aliased and unhinted, as a browser
-  draws a canvas's: `mkfont.py` reads the system's free fonts with
-  fonttools at build time and writes their outlines for the characters
-  0-255 as C tables (`.c4pc/fontdata.c`), which `font.c` fills at any size
-  and keeps. TEXT2's nine faces are DejaVu Sans Mono (mono, Lucida),
-  Liberation Sans and Bold (the UI face), Liberation Mono (Courier),
-  DejaVu Sans and Bold (Verdana), Liberation Serif and Bold. A string is
-  the face's width, near what the window kit guesses (`ui_len * 6` to `7`),
-  not the browser's to the pixel. Liberation is under the SIL OFL 1.1,
-  DejaVu the Bitstream Vera licence; each face's copyright lines go into
-  the generated file beside its data.
+- text in `.c4f` faces (plan-fonts), anti-aliased and unhinted, as a
+  browser draws a canvas's: `font.c` fills them at any size with `c4f.c`,
+  the core NetSurf's `font_c4.c` shares, and keeps what it made. The faces
+  are `ports/fonts`' (Liberation and DejaVu, made by `mkfont.py --c4f
+  --latin1`: the characters 0-255, as TEXT2's are bytes), given to c4pc as
+  a boot module -- `/boot/c4fonts.tar`, GRUB's `module ... fonts` in each
+  entry with a screen; the installer copies it -- or by c4pc-host's
+  `--fonts DIR|FILE.tar|none` (else `.fonts/c4pc` beside it, when there).
+  One face is compiled in (`mkfont.py --fallback`: DejaVu Sans Mono), so
+  text is drawn with none given, and a character a face has not got is
+  drawn in it. TEXT2's nine faces are found by family and weight (`gui.c`
+  FONTMAP): DejaVu Sans Mono (mono, Lucida), Liberation Sans and Bold (the
+  UI face), Liberation Mono (Courier), DejaVu Sans and Bold (Verdana),
+  Liberation Serif and Bold; a family not given is the fallback's. A
+  string is the face's width, near what the window kit guesses (`ui_len *
+  6` to `7`), not the browser's to the pixel; a glyph past 256 pixels is not
+  drawn. Liberation is under the SIL OFL 1.1, DejaVu the Bitstream Vera
+  licence; c4fonts.tar has each family's README with them.
 
 On a PC (`pc/screen.c`) the front goes to a linear framebuffer: VMware's
 SVGA II's, the Bochs display adapter's (BGA, PCI 1234:1111 in QEMU and

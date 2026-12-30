@@ -1,5 +1,5 @@
 /* ahci.c -- the PC's SATA disks as block devices (dev.c BLK_*), beside
- * ata.c's IDE ones (~/gate/plans/plan-fastdisk.md D2): an AHCI controller
+ * ata.c's IDE ones (plan-fastdisk.md D2): an AHCI controller
  * (PCI class 1.6, interface 1), the default disk controller of new
  * VirtualBox and VMware VMs and of QEMU's q35, where c4pc found no disk
  * before. Every port with an ATA disk on it (its signature 101h), read and

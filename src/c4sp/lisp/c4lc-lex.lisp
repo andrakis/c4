@@ -105,6 +105,8 @@
 	("for" For) ("continue" Continue)
 	("static" Static) ("extern" Extern) ("__attribute__" Attribute)
 	("constructor" Constructor) ("destructor" Destructor)
+	;; __attribute__((weak)) (plan-c4cxx X6): a name elsewhere (p:untag)
+	("weak" Weak) ("__weak__" Weak)
 	("struct" Struct) ("union" Union) ("typedef" Typedef) ("do" Do)
 	("float" Float) ("double" Double)
 	;; void IS char in c4, as in c4's own symbol seeding. It has a kind
@@ -151,8 +153,9 @@
 ;; A literal on a 32-bit host (M8) is read again in four 16-bit limbs, which
 ;; a 32-bit word carries without overflow; one that says ll is a NumLL
 ;; (NumULL with a u) whose value is (LO HI). Without the suffix a literal
-;; keeps c4's rule (14.3) however large: code written for the 64-bit word,
-;; 0x7FFFFFFFFFFFFFFF in c4sp's own float library, wraps to a word here.
+;; keeps c4's rule (14.3) however large if it is decimal (a hex or octal
+;; one has C's type, lex:chex): c4lc's own helpers, lexed with c4's rule,
+;; write their 64-bit constants as halves.
 (define lex:wlo 0)
 (define lex:whi 0)
 (define lex:wide (lambda (i e base l0 l1 l2 l3)
@@ -189,6 +192,12 @@
 ;; source lexes as it always did; the helpers c4lc writes itself
 ;; (p:llsrc, p:fpsrc) are lexed without it (c4lc-parse's p:withll).
 (define lex:cnums false)
+;; ... and without it, hex and octal literals have C's types (14.44): c4's
+;; rule kept 0x80000000 a signed int, -2^31 at 32 bits, so 0x80000000 / n,
+;; 0xFFFFFFFF + 1, x >> 31 on one and -1 < 0xFFFFFFFF were not C's. A
+;; decimal literal is lexed as before unless -conforming. Off while c4lc
+;; lexes its own helpers (p:withll, p:withfp), as lex:cnums is.
+(define lex:chex true)
 ;; 10L and 10LL on a 64-bit target: a long, which against a uint32 is not
 ;; what an int is (c4lc-design 14.23). At 32 bits 10L is the word, as 10 is
 (define lex:numk (lambda ()
@@ -946,9 +955,11 @@
 				;; arm the <...> header scan; cleared at end of line.
 				;; Only after a '#': "include" is a name like any
 				;; other, and `include && count < 2` (vim's
-				;; textobject.c) is no header
+				;; textobject.c) is no header. #include_next's too
+				;; (c4lc-design 14.33)
 				(if lex:pp
-					(if (= name "include") (set! lex:want-header (lex:afterhash? (- i 1))) nil) nil)
+					(if (if (= name "include") true (= name "include_next"))
+						(set! lex:want-header (lex:afterhash? (- i 1))) nil) nil)
 				;; In pp mode an identifier carries a fourth field: 1
 				;; when '(' TOUCHES it. That single bit is what
 				;; separates "#define ADD(a,b) ..." (function-like)
@@ -977,7 +988,7 @@
 				(next lex:go pe line
 					(lex:emit
 						(if (> pe e) (list 'PpNum (lex:text i pe) line)
-						(if lex:cnums (lex:ctok wide (!= c 48) line)
+						(if (if lex:cnums true (if lex:chex (= c 48) false)) (lex:ctok wide (!= c 48) line)
 						(if wide
 							(list (if (= lex:sfx 0) 'NumLL 'NumULL) (list lex:wlo lex:whi) line)
 						(list (if (= lex:sfx 0) (lex:numk) (if (= lex:sfx 1) 'NumU 'NumUL))

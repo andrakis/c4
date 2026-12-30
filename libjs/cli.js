@@ -40,7 +40,7 @@
 //                loops, as on any other machine
 //   --debug PORT the debugger (dbg.js) listens on 127.0.0.1:PORT, 0 for
 //                any free port; it says which on stderr. tools/c4dbg.mjs
-//                attaches (~/gate/plans/plan-debugger.md)
+//                attaches (plan-debugger.md)
 //   --debug-wait ... and the machine waits, before its first instruction,
 //                for the debugger to say go
 //   --no-osaccel ... nor C4IX's own (src/c4ix/accel.mjs): its gunzip, tar and

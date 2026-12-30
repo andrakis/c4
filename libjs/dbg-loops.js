@@ -1,5 +1,5 @@
 // dbg-loops.js - the debugger's copies of the interpreter's loops
-// (~/gate/plans/plan-debugger.md 2.2).
+// (plan-debugger.md 2.2).
 //
 // A breakpoint is never written into the code: code is shared between
 // tasks, moves with swap, and is read by programs that check it. Instead,
@@ -170,7 +170,7 @@ export const runPlainDbg = loopCopy(Machine.prototype.runPlain, 'runPlainDbg', [
   ['if (x >= 0x1000 && x < glo) u8[x] = a;', `if (x >= 0x1000 && x < glo${notW('x')}) u8[x] = a;`],
   ['if (x >= 0x1000 && x < glo - 1) { u8[x] = a; u8[x + 1] = a >> 8; }',
    `if (x >= 0x1000 && x < glo - 1${notW('x')}${notW('(x + 1)')}) { u8[x] = a; u8[x + 1] = a >> 8; }`],
-  // loads: LI and LIP, LC, LH, LHU, LCU, ADDL, LDG and PSHG
+  // loads: LI and LIP (and LW, LWU: LI's case), LC, LH, LHU, LCU, ADDL, LDG and PSHG
   ['if ((a & 3) === 0 && a >= 0x1000 && a < glo) a = i32[a >> 2] | 0;', `if ((a & 3) === 0 && a >= 0x1000 && a < glo${notR('a')}) a = i32[a >> 2] | 0;`, 2],
   ['if (a >= 0x1000 && a < glo) a = (u8[a] << 24) >> 24;', `if (a >= 0x1000 && a < glo${notR('a')}) a = (u8[a] << 24) >> 24;`],
   ['if (a >= 0x1000 && a < glo - 1) a = ((u8[a] | (u8[a + 1] << 8)) << 16) >> 16;',

@@ -101,7 +101,13 @@ packages:
 
 So a game you own plays from your files in /home/NAME without the
 shareware package. It reaches you as today: the page's Uploads, or scp.
-Every game and port also has a `NAME-source` package, arch `all`, group
+A port built inside C4IX by its own `./configure` and make (GNU m4,
+flex, bison: helios `~/gate/plans/plan-buildtools.md`) comes from a staged
+tree instead (`tree:` in pkgs/README.md): `make install DESTDIR=...` in
+the machine, the tree brought out to the host, its paths C4IX's.
+`tools/test-mkpkg-tree.py` (`make test-mkpkg-tree`) checks that on a
+made-up port; such a port has no `NAME-source` package, as its fork is
+its source. Every other game and port has one, arch `all`, group
 `sources`: the repository's files at /usr/games/NAME or /usr/ports/NAME,
 where the IDE's Code tab finds them. Super Blit Kart has no package at
 all (`omit: yes`): the licence on its art is not settled, so it stays on
@@ -206,7 +212,9 @@ What feeds it:
   - an entry no package takes;
   - a file two packages take;
   - a file from outside the disks.
-- **The `/usr/games/bin` names** are worked out as vfs-games.py does.
+- **The `/usr/games/bin` names** are worked out as vfs-games.py does: one for
+  each program, and one for each `#@name NAME PROG` line of the block (Doom's
+  `tdoom`). Each is a hard link in `+LINKS`; the disk's are symbolic links.
 - **The menu lines** are the block's `#@app` lines. An `#@app-if PATH` line
   is kept only where some package holds PATH. That is how Tyrian 2.1's
   menu entry stays out: its data is never packaged.
@@ -232,7 +240,8 @@ package's paths.
   and only what may never be packaged;
 - the packages' `/usr/games/bin` names and menu lines are the disk's own
   (`c4ix.vfs.txt`, `c4ix-desktop.apps`);
-- a private file, planted by name and then by SHA-256, stops the build.
+- a private file, planted by name and then by SHA-256, stops the build;
+- so does a name too long for an old C4IX, planted by a lower bound.
 
 ## What may be in a package
 
@@ -248,6 +257,12 @@ Only what the tree builds, and only what may be passed on.
 - `pkgs/tyrian.txt` skips Tyrian's `data/`, so the `tyrian` package is the
   program alone.
 - `pkgs/deny-names.txt` lists names no package may hold.
+- **Names an old C4IX can take.** A pkg from before 2026-12-26 installs any
+  package, on a kernel from before the long names (names of 63 bytes,
+  paths of 255), putting each file in place as `PATH.pkgnew` first. So
+  mkpkg refuses a package with a file or link name over 56 bytes, a
+  directory name over 63 or a path over 248: that pkg would stop half way
+  through it (the Pi's upgrade from base 1674, 2026-12-28).
 - `PKG_DENY` names files of SHA-256s no package may hold. On the build host,
   `~/.config/c4pkg/private.sha256` (mode 600) holds the hashes of the
   private copies there, less those the shareware packages also have. It
@@ -282,6 +297,8 @@ pkg verify [NAME]                   files changed or missing since they were ins
 pkg revert                          the sets the repositories keep (below, "Going back")
 pkg revert SET [-n]                 every installed package to its version in SET
 pkg revert --undo                   the hold lifted, then pkg upgrade
+pkg repo                            /etc/pkg.conf's repositories, in the order pkg asks them
+pkg repo --https | --http | --off   the public repository's line (below, "The public repository")
 ```
 
 **Options:**
@@ -307,9 +324,26 @@ pkg revert --undo                   the hold lifted, then pkg upgrade
 - `--no-recommends`: install only what is depended on.
 
 **Names.** `pkg install doom` installs `doom-32` on the 32-bit system,
-because it provides `doom`. There is no `doom-64`, so the 64-bit system
-says no repository has it. `doom-shareware`, arch `all`, installs on
+because it provides `doom`. There is no `doom-64`. A 64-bit system whose
+kernel runs 32-bit programs (`/proc/cpuinfo` says `compat32`) takes
+`doom-32` instead, and says so. `doom-shareware`, arch `all`, installs on
 either.
+
+**32-bit packages on the 64-bit system.** Where a name has no ix64
+package and the kernel says `compat32`, pkg installs the ix32 one. Its
+dependencies are found at ix32 too. It brings `lib32-32` with it, the
+32-bit base's shared libraries, in place of base. Any path under `/lib/`
+in a 32-bit package goes to `/lib32/`, in the files it installs and in
+its records. A 32-bit program's loader looks for its libraries there.
+`name:ix32` asks for the 32-bit package outright. `lib32-32` is not for
+the 32-bit system, whose base has the same files. mkpkg makes `lib32-32`
+from base-32's libraries. A 32-bit package's `needs-base:` is held against
+the `lib32-32` there will be, as the others' are against base ("The base
+a package needs", below): where it is too old, a newer one goes in first,
+and pkg says so (`pkg: lib32-32 1-c4.2500 first: doom-32 needs lib32
+1-c4.2500 (this system has 1-c4.2402)`). Where no repository has one new
+enough, pkg refuses and names both. `-f` installs anyway, with a warning,
+and `pkg verify` names the package that needs a newer lib32.
 
 **Repositories.** Without `--repo`, pkg reads `/etc/pkg.conf`: one
 `repo DIR` line each, searched in order. For one name, the newest version
@@ -356,9 +390,10 @@ repository, which needs no certificate.
    file nobody owns, such as one of a game's files already on the live
    disk, is taken over.
 4. Refuses if the disk has not the room.
-5. Unpacks every file to `PATH.pkgnew`, checking each one's SHA-256 against
-   `+FILES` as it goes. Only when all are there does it rename them over
-   their paths. A damaged package leaves nothing behind.
+5. Unpacks every file under a short name beside it (`DIR/.pkgnew.N`, so
+   that a name as long as C4IX allows, 63 bytes, has room), checking each
+   one's SHA-256 against `+FILES` as it goes. Only when all are there does
+   it rename them over their paths. A damaged package leaves nothing behind.
 6. Makes its links, and appends its menu lines to `/etc/desktop.apps`.
 7. Writes its records in `/usr/lib/pkg/records`: `NAME.pkg`, `.files`, `.links`
    and `.apps`, which are its own four members as they were.
@@ -403,7 +438,7 @@ one had are removed, where they are still as they were installed.
   package's is kept, the package's beside it as `PATH.pkgnew`. `pkg remove` refuses such a record: install
   the package first, then remove it.
 
-`make test-pkg-keep` (src/c4pc/test-pkg-keep.sh) checks all of this.
+`make test-pkg-keep` (src/c4pc/tests/test-pkg-keep.sh) checks all of this.
 
 **Upgrading from a pkg older than 2026-12-16.** That pkg kept none of the
 above. Upgrading `base`, it would put the first `/etc/passwd` back (the
@@ -564,6 +599,29 @@ everything else, which puts it right. The key is not in `depends:` on
 purpose: an older pkg would take `base>=1-c4.1901` for a package no
 repository has, and refuse every upgrade.
 
+A Pi running base 1-c4.1674 (2026-12-16) hit this on 2026-12-27. `pkg
+install doom` put doom-32 0-c4.21.2402 in, and the loader then refused it
+for `__c4ix64_stat`, a name that base 1-c4.2402 brought in (32-bit `off_t`,
+plan-2gb A4). Nothing in an INDEX can make such a pkg refuse one package
+and still upgrade:
+- A name in `depends:` that only the new base provides would have it
+  install that base and the kernel without asking, from any `pkg install`,
+  while the old kernel still runs. The pkgs of 2026-12-21 on read no such
+  name either, and they would do the same where their base is new enough
+  already.
+- A name nothing provides would stop every `pkg upgrade` of the package.
+
+On such a machine, upgrade first. Either use plain `pkg upgrade`, which
+brings base with the rest, or let the new pkg do it, which asks and puts
+the kernel first:
+```
+pkg install pkg-new                    the new pkg as /usr/lib/pkg/pkg, which reads needs-base:
+/usr/lib/pkg/pkg upgrade               base and the kernel first, asked; then restart
+```
+On the Pi the restart takes the new kernel from `/boot` (docs/c4ix-pi.md,
+"A new kernel from inside it"). The program an older pkg put on the old
+base is not damaged: once base is upgraded, it starts.
+
 **The desktop's Go menu** reads `/etc/desktop.apps` again whenever its
 size or change count has moved since it last read it (shell.c,
 `apps_changed`). It checks each time Go is opened. So a game installed or
@@ -604,20 +662,65 @@ repo /mnt/c4pc/pkgs
 pkg mounts the disc at /mnt/c4pc when it is not there, as `c4si`
 does (the CD whose label is C4PC). On a machine booted from the CD,
 `pkg install doom` therefore needs no network, and the installer installs
-its components from there. A machine of the hypervisor's has no CD
-unless one is given it, so `c4si` installing in one (2026-12-21, the
-user's ask) puts the public repository first in the new disk's
-pkg.conf, and keeps the CD's line only where the machine has the C4PC
-CD (vm.cfg `cdrom pc` or the ISO):
+its components from there.
+
+**The public repository** (since 2026-12-26; the user: "default to the
+HTTPS source, and allow users to drop it back to HTTP if they need the
+performance"). Every disk asks `https://pkgs.jaithe.dev/` too, so that
+`pkg upgrade` brings what is newer there. `base`'s own `/etc/pkg.conf` has
+the line (the images' file, `src/c4bb/tests/vfs-games.py`: the live CD's,
+the page's and cli.js's as well), so a disk installed from the packages
+has it as base wrote it, and `pkg verify` finds the file unchanged; an
+older disk whose pkg.conf nobody changed gets it with its next upgrade of
+`base`. `c4si` puts it in where a disk's file has no internet
+repository: a PC's, a Hyper-V machine's and the hypervisor's own (VM 0)
+after the CD's line, which is faster where the CD is in (for one version
+in both, pkg takes the first repository's); a guest of the hypervisor's
+first (base's file put in that order), as since 2026-12-21, with the CD's line kept only where the
+machine has the C4PC CD (vm.cfg `cdrom pc` or the ISO):
 ```
-repo https://pkgs.jaithe.dev/
+# a PC's: base's file (its other comments left out here); /usr/share/pkgs,
+# the boot disk's own, is skipped on a disk that has none
+repo /usr/share/pkgs
 repo /mnt/c4pc/pkgs
+# the public repository, https (pkg repo --http: plain http, faster; --off: none)
+repo https://pkgs.jaithe.dev/
 ```
-It changes only a stock pkg.conf (one with the CD's line): an upgrade
-keeps one the person edited, but for the `repo http://pkgs.jaithe.dev/`
-line it wrote until 2026-12-23, which it makes https in place (the user,
-2026-12-23: "move it over to https"). Installs on
-a PC are as before.
+**https is the default.** Plain http is faster (no handshake for each
+file), and still safe from a changed package: the INDEX's signature is
+checked either way, and every package's SHA-256 against it. What https
+adds is privacy and a check of which host answered. To drop back to http:
+- at install, `repo=http://pkgs.jaithe.dev/` in the answers, or
+  `setup -r http://pkgs.jaithe.dev/` (`desktop --install -r` the same);
+- afterwards, as root:
+
+      pkg repo --http
+
+  `pkg repo --https` puts https back, `pkg repo --off` takes the line out
+  (a machine with no network), and `pkg repo` lists the repositories in
+  the order pkg asks them. `pkg -n repo --http` shows the file it would
+  write; `-R ROOT` changes a mounted disk's. By hand, the same is one
+  line of `/etc/pkg.conf`: `repo http://pkgs.jaithe.dev/` in place of the
+  https one.
+
+Lodestar serves both, http with no redirect. **With no network**, the
+public repository is skipped and the CD's packages are used: pkg says one
+line, `pkg: https://pkgs.jaithe.dev/: ...: can't find host pkgs.jaithe.dev
+(the other repositories' packages only)`, and goes on, its exit status
+what the rest of it makes it. Where no network card or no DNS server is
+there, that costs about a fifth of a second; where a DNS server is set but
+does not answer, about 3 s (C4IX's resolver, two tries of 1.5 s); where
+the name is found but the host never answers, about 6 s (TCP's five tries
+at connecting, 0.2 s doubling). Where the network repository is the only
+one, or the first, pkg says why it could not be read, as before.
+
+An upgrade (`c4si -u`, setup's Upgrade) keeps the disk's pkg.conf. It adds
+the public line only where the file has no internet repository at all,
+and never after `pkg repo --off`. The `repo http://pkgs.jaithe.dev/` line
+c4si wrote in guests until 2026-12-23 is made https (the user, 2026-12-23:
+"move it over to https"), but not one that `pkg repo --http` chose: its
+comment says so. A `repo=` of the public repository's in the upgrade's
+answers puts that line in all the same.
 
 **Signatures.** An `INDEX.sig` beside `INDEX` holds one line:
 ```
@@ -803,7 +906,7 @@ pkg revert SET puts every installed package back to its version there
 - A set's INDEX is asked for by name, so its serial is neither held against
   the serials kept ("Serials", above) nor kept.
 
-`make test-pkg-revert` (src/c4pc/test-pkg-revert.sh) installs a PC in QEMU
+`make test-pkg-revert` (src/c4pc/tests/test-pkg-revert.sh) installs a PC in QEMU
 from the CD, at 32 bits and at 64, every boot after the install with
 `REVERT_MEM` MB (64, the Pi's). Its repository, a folder of a second disk,
 keeps three sets of what the CD installed: one older than pkg revert
@@ -817,7 +920,7 @@ passes the held packages over and install refuses one. Last, `pkg revert
 --undo` and a restart: the newest set again, nothing held. e2fsck finds the
 disk clean.
 
-**The test.** `make test-pkg` (src/c4pc/test-pkg.sh) does three things:
+**The test.** `make test-pkg` (src/c4pc/tests/test-pkg.sh) does three things:
 1. Puts the packages, this tree's pkg and some packages made to be
    refused (pkgcheck.py) on an ext2 disk.
 2. Boots C4IX on c4pc-host and c4pc-host64w with a blank target disk
@@ -829,7 +932,7 @@ Where the tree has made `c4pc.iso`, test-pkg also boots with it as the
 CD. It lists its packages, which makes pkg mount it, and installs
 games-text from it into a blank disk.
 
-`make test-pkg-net` (src/c4pc/test-pkg-net.sh) does the same over HTTP:
+`make test-pkg-net` (src/c4pc/tests/test-pkg-net.sh) does the same over HTTP:
 1. Serves the packages with python3's http.server, which C4IX on
    c4pc-host reaches through a QEMU user network at 10.4.0.254, as
    test-ssh's machines do.
@@ -856,7 +959,7 @@ test-tls's throwaway CA:
 - an http repository that redirects to https, followed;
 - booted again with no date: said, and the update works.
 
-`make test-pkg-hist` (src/c4pc/test-pkg-hist.sh) serves two sets in the
+`make test-pkg-hist` (src/c4pc/tests/test-pkg-hist.sh) serves two sets in the
 layout above ("Old sets"), the newer one with a package a version on, and
 at 32 bits and at 64:
 1. Installs the package from the older set, and upgrades it from the
@@ -927,7 +1030,7 @@ SHA-256 is checked before it goes in.
 starts again: `/boot` has a whole kernel and a whole menu at every moment,
 each file the old one or the new one. The new files are written out to the
 disk before the first takes its place, and the old ones keep a second name
-(`NAME.pkgwas`) meanwhile. An upgrade cut short can leave the new c4pc with
+(`DIR/.pkgwas.N`) meanwhile. An upgrade cut short can leave the new c4pc with
 the old kernel or the other way round; `pkg upgrade` again finishes it. Where
 the disk has no room for the kernel package and 64 KB more, pkg says that it
 does not fit, and changes nothing. The old kernel is kept beside the new one,
@@ -964,7 +1067,7 @@ c4pc f9a27aa2, put the new kernel in first and restart
 (`pkg install kernel-32`, `reboot`, `pkg upgrade`): the old kernel can
 damage files in an upgrade that writes more than fits in its memory.
 
-`make test-pkg-kernel` (src/c4pc/test-pkg-kernel.sh) does all of this on a
+`make test-pkg-kernel` (src/c4pc/tests/test-pkg-kernel.sh) does all of this on a
 PC in QEMU, at 32 and at 64 bits: the question answered both ways, the
 restart, the rest of the system after it, the old kernel from GRUB's menu,
 no terminal, a full disk, and `/boot` after every single write the upgrade
@@ -1007,6 +1110,7 @@ What each version added:
 |---|---|---|
 | 1.0.0 | 2026-12-22 | the first: the version itself, in the boot line, `/proc/version` and `uname -r` |
 | 1.1.0 | 2026-12-23 | `#!` scripts: execve and spawn of a file that begins `#!` run the interpreter its first line names, as Linux's do (docs/c4ix-design.md, "#! scripts"); and mmap, `SYS_MMAN` (mmap, munmap, mprotect, msync, madvise: src/c4ix/mmap.c, docs/c4ix-mmu.md), so 303 calls. MINOR: the calls grew, and a script run by ash now runs the interpreter it names, not ash |
+| 1.2.0 | 2026-12-27 | `fstrim` and hole punching, `SYS_FSTRIM` and `SYS_FPUNCH` (plan-trim); a signal ignored stays ignored across spawn, exec and fork, `SYS_SIGIGN`; file names up to 255 bytes and paths up to 1023, with `SYS_READDIR2` for whole names (plan-longnames); so 313 calls (311 is free). On the 64-bit kernel, 32-bit programs (`compat32` in /proc/cpuinfo, plan-compat32) and a user window up to 1 GB. MINOR: the calls grew. (The 2026-12-26 set's 1.1.0 had 308 already: `SYS_FTRUNC64`, `SYS_FALLOC`, `SYS_FHOLE` and `SYS_HALTHOLD`, plan-2gb, came without a bump.) |
 
 ### Why the running kernel is not replaced
 

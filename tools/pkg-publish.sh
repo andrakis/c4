@@ -2,7 +2,7 @@
 # pkg-publish.sh PUBLIC SRC COMMIT DEST [KEEP] -- make pkg-publish's sending
 # (docs/c4ix-packages.md, "The public repository"; plan-pkghistory.md H1).
 #
-# PUBLIC (helios: ~/c4pkgs/public) is the whole public repository in the
+# PUBLIC (the publishing host: ~/c4pkgs/public) is the whole public repository in the
 # layout tools/pkgsets.py keeps: every set published, its pool, sets/. The
 # built set SRC (.c4pc/pkgs-public) is added to it as STAMP-COMMIT, the KEEP
 # newest sets are kept (0, the default: all, until there is an archive), and

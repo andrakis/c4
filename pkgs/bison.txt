@@ -1,0 +1,16 @@
+from: ports/bison
+tree: .c4pc/built/bison
+package: bison
+arch: ix32
+files: *
+version: 3.8.2
+group: tools
+depends: m4
+summary: GNU Bison, the parser generator (and yacc)
+description: GNU Bison 3.8.2 as /usr/bin/bison and /usr/bin/yacc, with liby.a,
+ its skeletons in /usr/share/bison, and its manual page and info manual.
+ Built inside C4IX by its own configure and make (make bison-built,
+ plan-buildtools.md T3); the fork andrakis/c4-bison is its source. It runs
+ m4 (the m4 package).
+licence: GPL-3.0-or-later WITH Bison-exception-2.2
+publish: no

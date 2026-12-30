@@ -12,11 +12,11 @@
 // name; a thread's is a word of its block (libc.h's errno)
 #undef errno
 int errno;
-int *__c4ix_tb();
+long *__c4ix_tb();
 int *__c4ix_errno() {
-    int *tb;
+    long *tb;
     tb = __c4ix_tb();
-    return tb ? tb + 4 : &errno;
+    return tb ? (int *)(tb + 4) : &errno;
 }
 #define errno (*__c4ix_errno())
 
@@ -121,8 +121,38 @@ static int path_errno(char *path) {
     return r < 0 && r != 0 - ERANGE && r != 0 - ENOSYS ? 0 - r : ENOENT;
 }
 
+// A path that ends in '/' (but "/" itself) names a directory, or nothing
+// (POSIX): C4IX's kernel looks the name up without the slash, so libc
+// answers as Linux does -- ENOTDIR for a file (through a symbolic link
+// too), EISDIR for one to make, EEXIST or ENOENT for a new name. gnulib's
+// configure checks stat, lstat, open, rename, rmdir, link, symlink,
+// readlink and mkfifo for it and replaces each that does not; its stat
+// replacement then hid libc.h's struct stat (stat is __c4ix64_stat at 32
+// bits): GNU m4's build, plan-buildtools.md T1. posix.c's use it too
+int __c4ix_slash(char *p) {
+    int n;
+    if (!p) return 0;
+    n = strlen(p);
+    return n > 1 && p[n - 1] == '/';
+}
+// PATH without its trailing slashes, in BUF (PATH_MAX); "/" stays
+static char *slash_cut(char *path, char *buf) {
+    int n;
+    n = strlen(path);
+    if (n >= PATH_MAX) return path;
+    memcpy(buf, path, n + 1);
+    while (n > 1 && buf[n - 1] == '/') buf[--n] = 0;
+    return buf;
+}
+// for a name to make that ends in '/': EEXIST if it is there, else ENOENT
+int __c4ix_slash_new(char *path) {
+    char buf[PATH_MAX];
+    struct stat s;
+    return fail(lstat(slash_cut(path, buf), &s) == 0 ? EEXIST : ENOENT);
+}
+
 int open(char *path, int flags, ...) {
-    int fd, st[4], mode;
+    int fd; long st[4]; int mode;
     struct stat s;
     va_list ap;
     va_list walk;
@@ -138,6 +168,12 @@ int open(char *path, int flags, ...) {
     }
     if (NO_PATH(path)) return fail(ENOENT);
     if ((flags & O_DIRECTORY) && stat(path, &s) == 0 && !S_ISDIR(s.st_mode)) return fail(ENOTDIR);
+    // "NAME/": a directory, or nothing -- and nothing made by that name
+    // (stat says ENOTDIR itself for a file there)
+    if (__c4ix_slash(path) && stat(path, &s) < 0) {
+        if (errno == ENOTDIR) return -1;
+        if (flags & O_CREAT) return fail(EISDIR);
+    }
     // O_NOFOLLOW: a symbolic link at the end is refused with ELOOP. The
     // kernel enforces it in the VFS, in one step with the open (sys_open2),
     // so pass the bit through -- a libc lstat-then-open here would be the
@@ -175,15 +211,15 @@ ssize_t read(int fd, char *buf, int n) {
 int __libc_wr_errno(int fd);
 extern void (*__c4ix_write_err)(int fd);
 static void write_err(int fd) { errno = __libc_wr_errno(fd); }
-void __attribute__((constructor)) __unix_write_err() { __c4ix_write_err = write_err; }
+void __attribute__((constructor (100))) __unix_write_err() { __c4ix_write_err = write_err; }
 
 // A RAM file seeks; anything else is a pipe, the console or a host file
 off_t lseek(int fd, off_t off, int whence) {
-    int r, st[ST_WORDS], pos[2];
-    if (sizeof(int) == 4) {
+    long r, st[ST_WORDS], pos[2];
+    if (sizeof(long) == 4) {
         // two words: SYS_LSEEK64 (docs/c4ix-lfs.md), which a kernel without
         // C4IX_LFS answers too, to 2 GB less a byte
-        pos[0] = (int)off; pos[1] = (int)(off >> 32);
+        pos[0] = (long)off; pos[1] = (long)(off >> 32);
         if (ulseek64(fd, pos, whence) >= 0) return ((off_t)pos[1] << 32) | ((off_t)pos[0] & 0xFFFFFFFFll);
     } else if ((r = ulseek(fd, off, whence)) >= 0) return r;
     if (ufstat(fd, st, ST_WORDS) < 0) return fail(EBADF);
@@ -220,7 +256,13 @@ ssize_t pwrite(int fd, void *buf, size_t n, off_t off) {
 // the kernel says why (ENOENT, EEXIST, EACCES, EXDEV ...); its -1 is EPERM:
 // not a file, or not the caller's to link (U2's protected hard links)
 int link(char *path, char *newpath) {
+    struct stat s;
     int r;
+    if (__c4ix_slash(newpath)) return __c4ix_slash_new(newpath);
+    if (__c4ix_slash(path)) {
+        if (stat(path, &s) < 0) return -1;
+        return fail(S_ISDIR(s.st_mode) ? EPERM : ENOTDIR);
+    }
     if ((r = ulink(path, newpath)) == 0) return 0;
     return fail(r < -1 ? 0 - r : EPERM);
 }
@@ -243,7 +285,7 @@ int truncate(char *path, off_t len) {
 // ---- processes ----
 
 int execve(char *path, char **argv, char **envp) {
-    int st[4], r;
+    long st[4]; int r;
     r = uexecve(path, argv, envp);
     // it returns only when it failed: EACCES, no x bit for the caller (U2)
     if (r < -1) return fail(0 - r);
@@ -262,7 +304,7 @@ int fork() {
 
 // The kernel's exit code and signal, as POSIX encodes them in a status
 int waitpid(int pid, int *status, int options) {
-    int r, st[2];
+    int r; long st[2];
     st[0] = 0; st[1] = 0;
     if ((r = uwaitpid(pid, st, options & WNOHANG)) < 0) return fail(ECHILD);
     if (r > 0 && status) *status = st[1] ? st[1] & 127 : (st[0] & 255) << 8;
@@ -286,11 +328,22 @@ int dup2(int fd, int to) {
     if (r != fd) __libc_net_dup(fd, r);
     return r;
 }
+#ifdef __c4_lp64__
+// LP64 (plan-lp64): the kernel writes two words, and the caller has two ints
+int pipe(int *fds) {
+    long w[2];
+    if (upipe(w) < 0) return fail(EMFILE);
+    fds[0] = w[0];
+    fds[1] = w[1];
+    return 0;
+}
+#else
 int pipe(int *fds) { return upipe(fds) < 0 ? fail(EMFILE) : 0; }
+#endif
 // the kernel's errno (ENOENT, EACCES, EBUSY ...); its -1 is EPERM (U2: a
 // sticky directory's entry of someone else's) where the entry is there
 static int unlink_err(char *path, int r) {
-    int st[4];
+    long st[4];
     if (r < -1) return fail(0 - r);
     return fail(ulstat2(path, st, 1) == 0 ? EPERM : ENOENT);
 }
@@ -306,7 +359,7 @@ int remove(char *path) { return unlink(path); }
 char *tmpnam(char *s) {
     static char own[L_tmpnam];
     static int n;
-    int st[4], tries;
+    long st[4]; int tries;
     if (!s) s = own;
     for (tries = 0; tries < TMP_MAX; tries++) {
         sprintf(s, "tmp%d.%d", getpid(), n++);
@@ -315,11 +368,21 @@ char *tmpnam(char *s) {
     return 0;
 }
 int rmdir(char *path) {
+    char buf[PATH_MAX], *p, *b;
+    struct stat s;
     int r;
-    return (r = uunlink(path)) < 0 ? unlink_err(path, r) : 0;
+    // what is not a directory (a link to one neither) is ENOTDIR, before the
+    // kernel's unlink, which takes a file too, is asked
+    p = slash_cut(path, buf);
+    if (lstat(p, &s) == 0 && !S_ISDIR(s.st_mode)) return fail(ENOTDIR);
+    // its last name . or ..: EINVAL, as POSIX has it ("d/." and "d/./")
+    b = strrchr(p, '/');
+    b = b ? b + 1 : p;
+    if (!strcmp(b, ".") || !strcmp(b, "..")) return fail(EINVAL);
+    return (r = uunlink(p)) < 0 ? unlink_err(p, r) : 0;
 }
 int mkdir(char *path, int mode) {
-    int st[4], r;
+    long st[4]; int r;
     if (NO_PATH(path)) return fail(ENOENT);
     if (ustat(path, st) == 0) return fail(EEXIST);
     if ((r = umkdir2(path, (mode & 4095) | UMODE_GIVEN)) >= 0) return 0;
@@ -352,8 +415,17 @@ int usleep(int us) { umsleep(us / 1000); return 0; }
 // one of the working directory's goes as "./TO". (Bare machines and C4DOS,
 // whose urename is a copy and a delete, take TO as a path.)
 int rename(char *from, char *to) {
-    char *t;
+    char *t, b1[PATH_MAX], b2[PATH_MAX];
+    struct stat s;
     int r;
+    // either one "NAME/": FROM must be a directory (ENOTDIR), and the
+    // kernel gets both without the slash
+    if (__c4ix_slash(from) || __c4ix_slash(to)) {
+        if (stat(from, &s) < 0) return -1;
+        if (!S_ISDIR(s.st_mode)) return fail(ENOTDIR);
+        from = slash_cut(from, b1);
+        to = slash_cut(to, b2);
+    }
     t = 0;
     if (strchr(from, '/') && !strchr(to, '/')) {
         if (!(t = malloc(strlen(to) + 3))) return fail(ENOMEM);
@@ -375,12 +447,12 @@ int access(char *path, int mode) {
 }
 
 // the kernel's record (ST_*) as a struct stat
-static void stat_fill(struct stat *s, int *st) {
+static void stat_fill(struct stat *s, long *st) {
     memset((char *)s, 0, sizeof(struct stat));
     s->st_mode = st[ST_MODE];
     // the size whole, from its two words (ST_SIZE_LO, ST_SIZE_HI): past 2 GB
     // on a disk of a kernel with C4IX_LFS
-    if (sizeof(int) == 4) s->st_size = ((off_t)st[ST_SIZE_HI] << 32) | ((off_t)st[ST_SIZE_LO] & 0xFFFFFFFFll);
+    if (sizeof(long) == 4) s->st_size = ((off_t)st[ST_SIZE_HI] << 32) | ((off_t)st[ST_SIZE_LO] & 0xFFFFFFFFll);
     else s->st_size = st[ST_SIZE];
     // its times, to the second (memset: no nanoseconds). Where the kernel
     // knows none (a host's file, a machine with no date), the order of
@@ -403,22 +475,25 @@ static void stat_fill(struct stat *s, int *st) {
 }
 
 int stat(char *path, struct stat *s) {
-    int st[ST_WORDS];
+    long st[ST_WORDS];
     if (NO_PATH(path) || ustat2(path, st, ST_WORDS) < 0) return fail(path_errno(path));
     stat_fill(s, st);
+    if (__c4ix_slash(path) && !S_ISDIR(s->st_mode)) return fail(ENOTDIR);
     return 0;
 }
 
-// a symbolic link's own record, not what it names (S_IFLNK, its target's length)
+// a symbolic link's own record, not what it names (S_IFLNK, its target's
+// length); "LINK/" is what it names, as stat says (POSIX)
 int lstat(char *path, struct stat *s) {
-    int st[ST_WORDS];
+    long st[ST_WORDS];
+    if (__c4ix_slash(path)) return stat(path, s);
     if (NO_PATH(path) || ulstat2(path, st, ST_WORDS) < 0) return fail(path_errno(path));
     stat_fill(s, st);
     return 0;
 }
 
 int fstat(int fd, struct stat *s) {
-    int st[ST_WORDS];
+    long st[ST_WORDS];
     if (ufstat(fd, st, ST_WORDS) < 0) return fail(EBADF);
     stat_fill(s, st);
     return 0;
@@ -429,7 +504,9 @@ int fstat(int fd, struct stat *s) {
 // opendir reads every entry's name at once, and readdir gives them from
 // there: the kernel numbers a directory's entries, and a program that
 // removes the entry it just read (rm -r) would otherwise find the next one
-// moved up into its place, and skip it. The names come many to a call
+// moved up into its place, and skip it. "." and ".." come first, as
+// POSIX's readdir gives them (K13); the kernel lists neither, and its
+// calls stay so for what reads them directly (ureaddir: C4IX's own tools). The names come many to a call
 // (ureaddir2, SYS_READDIR2: whole, up to 255 bytes; plan-longnames M2) and
 // sit one after another in NAMES, each with its 0, AT[i] where the i'th
 // starts: a name costs its length, not a fixed slot.
@@ -459,10 +536,23 @@ static int dir_room(DIR *d, int nl) {
     return 0;
 }
 
+// "." or ".." into D, a directory: 0, or -1 for no memory
+static int dir_dot(DIR *d, char *nm) {
+    int nl;
+    nl = strlen(nm);
+    if (dir_room(d, nl) < 0) return -1;
+    memcpy(d->names + d->used, nm, nl + 1);
+    d->at[d->n] = d->used;
+    d->dirs[d->n] = 1;
+    d->used = d->used + nl + 1;
+    ++d->n;
+    return 0;
+}
+
 DIR *opendir(char *path) {
     DIR *d;
     char *buf, *p;
-    int st[4], r, nl;
+    long st[4]; int r, nl, k;
     if (NO_PATH(path) || ustat(path, st) < 0) { errno = path_errno(path); return 0; }
     if (st[0] != 1) { errno = ENOTDIR; return 0; }
     if (!(d = (DIR *)malloc(sizeof(DIR)))) { errno = ENOMEM; return 0; }
@@ -472,7 +562,10 @@ DIR *opendir(char *path) {
     if (!(d->ent = (struct dirent *)malloc(sizeof(struct dirent))) || !(buf = malloc(RD2_BUF))) { closedir(d); errno = ENOMEM; return 0; }
     strncpy(d->path, path, PATH_MAX - 1);
     d->path[PATH_MAX - 1] = 0;
-    while ((r = ureaddir2(d->path, d->n, buf, RD2_BUF)) > 0) {
+    if (dir_dot(d, ".") < 0 || dir_dot(d, "..") < 0) { free(buf); closedir(d); errno = ENOMEM; return 0; }
+    k = 0;                             // the kernel's entries, numbered from 0
+    while ((r = ureaddir2(d->path, k, buf, RD2_BUF)) > 0) {
+        k = k + r;
         p = buf;
         while (r > 0) {
             nl = strlen(p + 1);
@@ -488,7 +581,7 @@ DIR *opendir(char *path) {
     }
     free(buf);
     // its names not the caller's to read (U2: no r on it): EACCES
-    if (r < 0 && !d->n) { closedir(d); errno = 0 - r; return 0; }
+    if (r < 0 && !k) { closedir(d); errno = 0 - r; return 0; }
     return d;
 }
 
@@ -508,15 +601,17 @@ struct dirent *readdir(DIR *d) { return dir_next(d); }
 // The dirent of programs built before plan-longnames M2, which call
 // readdir, scandir and alphasort by those names in /lib/libc.c4s: a
 // 64-byte name first. They get the entries whose names fit it, and no
-// other: never a name cut short (as the kernel's SYS_READDIR, D2)
+// other: never a name cut short (as the kernel's SYS_READDIR, D2), and
+// not "." or "..", which they were written without (K13)
 struct __dirent64 {
     char d_name[64];
     int d_type;
     ino_t d_ino;
 };
+static int dir_isdot(char *s) { return s[0] == '.' && (!s[1] || (s[1] == '.' && !s[2])); }
 static struct __dirent64 *dir_next64(DIR *d) {
     struct __dirent64 *o;
-    while (d->index < d->n && strlen(d->names + d->at[d->index]) > 63) ++d->index;
+    while (d->index < d->n && (strlen(d->names + d->at[d->index]) > 63 || dir_isdot(d->names + d->at[d->index]))) ++d->index;
     if (d->index >= d->n) return 0;
     if (!d->oent && !(d->oent = malloc(sizeof(struct __dirent64)))) { errno = ENOMEM; return 0; }
     o = (struct __dirent64 *)d->oent;
@@ -551,19 +646,19 @@ int dirfd(DIR *d) {
 // sorted by CMP (qsort's, on the pointers) if there is one. A copy is as
 // long as its name needs (d_name is last), not a whole struct dirent;
 // OLD: the 64-byte dirent's, whole
-static int dir_scan(char *path, char ***list, int filter, int cmp, int old) {
+static int dir_scan(char *path, char ***list, __c4_fnword filter, __c4_fnword cmp, int old) {
     DIR *d;
     char *e, *c, **v, **nv;
     int n, cap, sz;
     if (!(d = opendir(path))) return -1;
     cap = 16;
-    if (!(v = (char **)malloc(cap * sizeof(int)))) { closedir(d); errno = ENOMEM; return -1; }
+    if (!(v = (char **)malloc(cap * sizeof(char *)))) { closedir(d); errno = ENOMEM; return -1; }
     n = 0;
     while ((e = old ? (char *)dir_next64(d) : (char *)dir_next(d))) {
         if (filter && !filter(e)) continue;
         if (n == cap) {
             cap = cap * 2;
-            if (!(nv = (char **)realloc((char *)v, cap * sizeof(int)))) break;
+            if (!(nv = (char **)realloc((char *)v, cap * sizeof(char *)))) break;
             v = nv;
         }
         if (old) sz = sizeof(struct __dirent64);
@@ -581,12 +676,12 @@ static int dir_scan(char *path, char ***list, int filter, int cmp, int old) {
         return -1;
     }
     closedir(d);
-    if (cmp && n > 1) qsort((char *)v, n, sizeof(int), cmp);
+    if (cmp && n > 1) qsort((char *)v, n, sizeof(char *), cmp);
     *list = v;
     return n;
 }
 // scandir and alphasort (libc.h names them __scandir_l, __alphasort_l)
-int scandir(char *path, struct dirent ***list, int filter, int cmp) { return dir_scan(path, (char ***)list, filter, cmp, 0); }
+int scandir(char *path, struct dirent ***list, __c4_fnword filter, __c4_fnword cmp) { return dir_scan(path, (char ***)list, filter, cmp, 0); }
 int alphasort(struct dirent **a, struct dirent **b) { return strcoll((*a)->d_name, (*b)->d_name); }
 
 // ... and by their old names, for the programs built before M2
@@ -594,7 +689,7 @@ int alphasort(struct dirent **a, struct dirent **b) { return strcoll((*a)->d_nam
 #undef scandir
 #undef alphasort
 struct __dirent64 *readdir(DIR *d) { return dir_next64(d); }
-int scandir(char *path, struct __dirent64 ***list, int filter, int cmp) { return dir_scan(path, (char ***)list, filter, cmp, 1); }
+int scandir(char *path, struct __dirent64 ***list, __c4_fnword filter, __c4_fnword cmp) { return dir_scan(path, (char ***)list, filter, cmp, 1); }
 int alphasort(struct __dirent64 **a, struct __dirent64 **b) { return strcoll((*a)->d_name, (*b)->d_name); }
 
 // ---- getopt: POSIX's, with "--" and grouped flags ----
@@ -607,14 +702,21 @@ static int optpos;
 
 int getopt(int argc, char **argv, char *opts) {
     char *a, *p;
-    int c;
+    int c, inorder;
     optarg = 0;
     if (optind == 0) { optind = 1; optpos = 0; }       // glibc's way to start over
-    if (*opts == '+' || *opts == '-') ++opts;           // GNU's: no permuting, which this never does
+    // GNU's '+': no permuting, which this never does; and '-': each
+    // argument that is no option comes back in its place, as option 1 with
+    // it in optarg (Busybox's ulimit: `ulimit -s 4096` is -s, then 4096)
+    inorder = *opts == '-';
+    if (*opts == '+' || *opts == '-') ++opts;
     if (optind >= argc) return -1;
     a = argv[optind];
     if (optpos == 0) {
-        if (a[0] != '-' || a[1] == 0) return -1;
+        if (a[0] != '-' || a[1] == 0) {
+            if (inorder) { optarg = a; ++optind; return 1; }
+            return -1;
+        }
         if (a[1] == '-' && a[2] == 0) { ++optind; return -1; }
         optpos = 1;
     }
@@ -625,6 +727,12 @@ int getopt(int argc, char **argv, char *opts) {
         if (opterr && opts[0] != ':') fprintf(stderr, "%s: unknown option -- %c\n", argv[0], c);
         if (!a[optpos]) { ++optind; optpos = 0; }
         return '?';
+    }
+    // GNU's '::': an argument only in the same word, else none
+    if (p[1] == ':' && p[2] == ':') {
+        if (a[optpos]) optarg = a + optpos;
+        ++optind; optpos = 0;
+        return c;
     }
     if (p[1] == ':') {
         if (a[optpos]) optarg = a + optpos;
@@ -756,7 +864,7 @@ time_t mktime(struct tm *tm) { return timegm(tm); }
 // The date where the machine has one (the kernel's SYS_CLOCK, from the
 // host: docs/c4ix-tls.md), else the seconds since the boot, as before
 time_t time(time_t *t) {
-    int s, ts[2];
+    int s; long ts[2];
     if (uclock(0, ts) == 0) s = ts[0];
     else s = __time() / 1000;
     if (t) *t = s;
@@ -766,7 +874,7 @@ time_t time(time_t *t) {
 // Linux's clocks: the realtime ones are the date (the boot's seconds on a
 // machine without one); every other the time since the start
 int clock_gettime(clockid_t id, struct timespec *tp) {
-    int ts[2];
+    long ts[2];
     if (id < 0 || id > CLOCK_BOOTTIME) return fail(EINVAL);
     if ((id != CLOCK_REALTIME && id != CLOCK_REALTIME_COARSE) || uclock(0, ts) < 0) uclock(1, ts);
     if (tp) { tp->tv_sec = ts[0]; tp->tv_nsec = ts[1]; }

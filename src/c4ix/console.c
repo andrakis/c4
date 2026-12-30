@@ -355,7 +355,7 @@ static void klog_c(int c) {
 // only come out slow: the fastest is kept. Short windows (KLOG_CAL_MINW
 // ms of chunks where reads are cheap, up to KLOG_CAL_MAXW where they are
 // not): on a core shared with two busy programs, some 1 ms windows still
-// fall wholly in c4pc's turn (helios, 2026-12-14). At least KLOG_CAL_MIN windows, then
+// fall wholly in c4pc's turn (the build host, 2026-12-14). At least KLOG_CAL_MIN windows, then
 // more until the three fastest agree to 1/32, or KLOG_CAL_GIVE ms of the
 // clock have gone. Gives up (0) if the clock does not move in a hundred
 // million cycles.
@@ -855,23 +855,51 @@ static struct tty *tty_of(struct vnode *vn) {
 
 static int tq_avail(struct vnode *vn) { return vn ? vn->size - vn->rpos : 0; }
 
-static int tq_put(struct vnode *vn, char *b, int n) {
+// Room for WANT more bytes in VN's queue, grown if it must be: WANT, or
+// less where there is no memory for more (what is held then moved to the
+// start, and the room left after it is all there is)
+static int tq_reserve(struct vnode *vn, int want) {
     char *nd;
-    int live, cap;
-    if (!vn || n <= 0) return 0;
+    int live, cap, k;
+    if (!vn) return 0;
     if (vn->rpos && vn->rpos == vn->size) { vn->rpos = 0; vn->size = 0; }
-    if (vn->size + n > vn->cap) {
-        live = vn->size - vn->rpos;
-        cap = vn->cap ? vn->cap : 256;
-        while (cap < live + n) cap = cap * 2;
-        if (!(nd = vfs_malloc(cap))) return 0;
+    if (vn->size + want <= vn->cap) return want;
+    live = vn->size - vn->rpos;
+    cap = vn->cap ? vn->cap : 256;
+    while (cap < live + want) cap = cap * 2;
+    if ((nd = vfs_malloc(cap))) {
         if (live) memcpy(nd, vn->data + vn->rpos, live);
         if (vn->data) free(vn->data);
         vn->data = nd;
         vn->cap = cap;
         vn->rpos = 0;
         vn->size = live;
+        return want;
     }
+    if (vn->rpos) {
+        k = 0;
+        while (k < live) { vn->data[k] = vn->data[vn->rpos + k]; ++k; }
+        vn->rpos = 0;
+        vn->size = live;
+    }
+    return vn->cap - vn->size;
+}
+
+// Bytes a queue had no memory for. The slave's writes reserve room first
+// (tty_write) and are told what was taken, so these are the rest: the
+// echo, the master's keys in, a line pushed. Said in the kernel's log at
+// the 1st, 2nd, 4th, 8th... time, with the bytes so far
+static int tty_lostn, tty_lostb;
+static void tty_lost(int n) {
+    ++tty_lostn;
+    tty_lostb = tty_lostb + n;
+    if (!(tty_lostn & (tty_lostn - 1)))
+        klog("pty: no memory for a queue: %d bytes lost in %d puts so far\n", tty_lostb, tty_lostn);
+}
+
+static int tq_put(struct vnode *vn, char *b, int n) {
+    if (!vn || n <= 0) return 0;
+    if (tq_reserve(vn, n) < n) { tty_lost(n); return 0; }
     memcpy(vn->data + vn->size, b, n);
     vn->size = vn->size + n;
     return n;
@@ -1139,10 +1167,13 @@ static void tty_obyte(struct tty *p, int c) {
 }
 
 // vfs_write on either side: the slave's bytes out, the master's in. -1
-// once the master is gone (Linux's EIO)
+// once the master is gone (Linux's EIO). The slave's: how many were taken,
+// fewer than LEN (0 none) when the master's queue had no memory for more;
+// sys_write waits and puts the rest, as for a full queue
+enum { TTY_PIECE = 32768 };
 int tty_write(struct vnode *vn, char *buf, int len) {
     struct tty *p;
-    int i, k, o;
+    int i, k, o, n, end, r;
     if (!(p = tty_of(vn))) return -1;
     i = 0;
     ++p->busy;
@@ -1150,12 +1181,20 @@ int tty_write(struct vnode *vn, char *buf, int len) {
         if (p->hup || !p->m) { --p->busy; return -1; }
         o = p->tw[TW_OFLAG];
         while (i < len) {
-            // a run with nothing to change goes as it is
-            k = i;
-            while (k < len && !p->tst && buf[k] != 27 && !((o & T_OPOST) && (buf[k] == 10 || buf[k] == 13))) ++k;
-            if (k > i) { tq_put(p->m, buf + i, k - i); i = k; continue; }
-            tty_obyte(p, buf[i] & 255);
-            ++i;
+            // room first for a piece: a byte may come out as two (ONLCR),
+            // and an ESC _ T held back may come out with five more
+            n = len - i;
+            if (n > TTY_PIECE) n = TTY_PIECE;
+            if ((r = tq_reserve(p->m, 2 * n + 8)) < 2 * n + 8 && (n = (r - 8) / 2) <= 0) break;
+            end = i + n;
+            while (i < end) {
+                // a run with nothing to change goes as it is
+                k = i;
+                while (k < end && !p->tst && buf[k] != 27 && !((o & T_OPOST) && (buf[k] == 10 || buf[k] == 13))) ++k;
+                if (k > i) { tq_put(p->m, buf + i, k - i); i = k; continue; }
+                tty_obyte(p, buf[i] & 255);
+                ++i;
+            }
         }
     } else {
         while (i < len) { tty_in(p, buf[i]); ++i; }
@@ -1163,7 +1202,7 @@ int tty_write(struct vnode *vn, char *buf, int len) {
     tty_wake(p);
     --p->busy;
     if (p->dead) tty_free(p);
-    return len;
+    return i;
 }
 
 // ---- reads ----

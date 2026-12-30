@@ -1,0 +1,156 @@
+# src/c4ix/compat32.tab -- what each system call's arguments are, for a
+# 32-bit task on the 64-bit kernel (plan-compat32, step C0).
+#
+# One line a call, every call sys_argsin (sys.c) has a case for, and no
+# other: tools/compat32-check.py refuses a table that is out of step with
+# it (make test-compat32-table). compat32.c (C3) is made to follow it.
+#
+#   NAME  ARGS  ITEM...
+#
+# ARGS: the words read from the task's stack (sys_argsin's k[]: 3, or 4
+# where it reads u[3]). Each is read as 4 bytes and sign-extended; a
+# pointer is a user address, under the window's top, the same value.
+# ITEM, for what an argument points at (N its index in k[]):
+#   -            nothing: numbers and descriptors only
+#   path@N       a path (uarg_str): bytes, as it is
+#   vec@N        a vector of strings (uveccopy): 4-byte pointers, read as such
+#   bytes@N      a buffer of bytes, read or written: as it is
+#   in@N:W       W words the call reads: each widened (sign-extended) into a
+#                kernel buffer, k[N] pointed at it
+#   out@N:W      W words the call writes: a kernel buffer, each word
+#                narrowed (its low 32 bits) into the task's after the call
+#   io@N:W       both
+#   ptr          the call returns a user address (it stays under the window's top)
+#   hand:WHAT    translated by hand in compat32.c (WHAT says why)
+# W: a number, or kK (the value of k[K]), stat(kK) (sys.c stat_words),
+# kK*3, or a name from c4ix.h (TW_WORDS, TASKINFO_WORDS).
+# A trailing "if ..." says when the item applies, as sys_argsin has it.
+#
+# C0's findings, where they decide a line:
+#  - CLOCK, LSEEK64 and FTRUNC64 carry 64-bit values as two words, low then
+#    high (libc unix.c lseek at 32 bits). The 64-bit kernel is built with
+#    C4IX_LFS and joins the halves itself, so widening each word and
+#    narrowing it back is all they need. CLOCK 2 and 3 read the record
+#    (the date set), so CLOCK is io, though sys_argsin checks it as written.
+#  - WAITPID writes its status in the call (sys_waitpid), not later; no
+#    call keeps a user pointer to write through after it returns.
+#  - FUTEX keeps the address only as a key (t->fx_addr); its compare reads
+#    the word, which for a 32-bit task is 4 bytes: hand.
+#  - MMAN's record is copied in (uarg_rec) before mm_map reads it; its
+#    offset is one word, so a 32-bit task maps to 2 GB of a file, as on 32-bit C4IX.
+#  - READDIR2's entries are bytes (vfs_direntries: a kind byte, a name, a 0).
+
+# numbers and descriptors
+CLOSE      3  -
+EXIT       3  -
+YIELD      3  -
+WAIT       3  -
+SBRK       3  ptr
+GETPID     3  -
+DUP        3  -
+DUP2       3  -
+CYCLES     3  -                      # the count truncated to 32 bits, as on a 32-bit kernel
+KILL       3  -
+SLEEP      3  -
+AVAIL      3  -
+INTR       3  -
+CLOEXEC    3  -
+STACK      3  ptr
+DISCARD    3  -
+VFORK      3  -                      # sched_vfork: the child gets w32 (C3)
+LSEEK      3  -
+FTRUNCATE  3  -
+DISPLAY    3  -
+FALLOC     3  -                      # block numbers, words
+FHOLE      3  -
+HALTHOLD   3  -
+FSTRIM     3  -
+FPUNCH     3  -
+THREAD     3  hand:the-new-thread-gets-w32-and-its-tls-word-is-4-bytes
+AFFINITY   3  -
+NICE       3  -
+IOPERM     3  -
+MAPFROM    3  -
+FDGIVE     3  -
+SYNC       3  -
+SHUTDOWN   3  -
+SOCKET     3  -
+BIND       3  -
+CONNECT    3  -
+LISTEN     3  -
+SHUTSOCK   3  -
+FORK       3  -                      # sched_fork: the child gets w32 (C3)
+NOCLDWAIT  3  -
+FCHDIR     3  -
+WINSZ      3  -
+UMASK      3  -
+SIGIGN     3  -
+
+# bytes, read or written as they are
+WRITE      3  bytes@1
+READ       3  bytes@1
+GETCWD     3  bytes@0
+GETRANDOM  3  bytes@0
+HOSTNAME   3  bytes@1
+FDPATH     3  bytes@1
+TASKARGS   3  bytes@1
+BLKIO      3  bytes@2
+FUTEX      3  hand:a-4-byte-word-compared-at-k1
+
+# paths
+OPEN       3  path@0
+MKNOD      3  path@0
+CHDIR      3  path@0
+MKDIR      3  path@0
+UNLINK     3  path@0
+CHROOT     3  path@0
+UMOUNT     3  path@0
+ACCESS     3  path@0
+CHMOD      3  path@0 if k2!=1
+CHOWN      4  path@0 if !(k3&1)
+MOUNT      3  path@1
+MKFS       3  path@2 if k2
+LINK       3  path@0 path@1
+RENAME     3  path@0 path@1
+LAZYFILE   3  path@0 path@1
+RELAZY     3  path@0 path@1
+SYMLINK    3  path@0 path@1
+READDIR    3  path@0 bytes@2
+READDIR2   4  path@0 bytes@2
+READLINK   3  path@0 bytes@1
+REALPATH   3  path@0 bytes@1
+
+# a path and words
+STAT       3  path@0 out@1:stat(k2)
+LSTAT      3  path@0 out@1:stat(k2)
+STATFS     3  path@0 out@1:7
+UTIME      3  path@0 in@1:4
+
+# programs
+SPAWN      3  path@0 vec@2
+EXECVE     3  path@0 vec@1 vec@2     # the loader decides the new image's word (C2)
+ENVIRON    3  vec@1 if k0==1
+
+# words written, read, or both
+PIPE       3  out@0:2
+SOCKPAIR   3  out@1:2 if k0==SP_MAKE
+TASKINFO   3  out@1:TASKINFO_WORDS
+CLOCK      3  io@1:2
+LSEEK64    3  io@1:2
+FTRUNC64   3  in@1:2
+FSTAT      3  out@1:stat(k2)
+WAITPID    3  out@1:2 if k1
+ACCEPT     3  out@1:2 if k1
+ALARM      3  out@2:2 if k2
+SOCKINFO   3  out@2:2 if k1<=1
+FMAP       3  out@2:3
+NETCTL     3  io@1:k2 if k0==0||k0==3||k0==4  path@1 if k0==2
+EVWAIT     3  io@1:3 if k1
+POLL       3  io@0:k1*3
+FCNTL      3  io@2:5 if k1>=5&&k1<=7
+TTY        3  io@2:TW_WORDS if k0==TTY_GETATTR||k0==TTY_SETATTR
+MMAN       3  in@1:6                 # mm_sys's record; its result is the return value
+SENDTO     3  in@1:4 hand:the-record-names-a-buffer-of-bytes
+RECVFROM   3  io@1:5 hand:the-record-names-a-buffer-of-bytes
+CPUSTAT    3  hand:struct-cpustat-mixes-int-and-long-long
+CRED       3  hand:by-op-cred_argsin

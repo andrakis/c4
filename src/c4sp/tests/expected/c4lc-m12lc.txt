@@ -8,6 +8,7 @@ fib 55 110
 box 4 8 5 10, lo 4 8
 reader e 5 0 / 0 1
 arr 6
+arrsize 3 5 4
 loop 20
 convert 440 4 40
 sizeof 5

@@ -1,3 +1,5 @@
+pthreadtest: two processes pass 50 turns by semaphores in a shared map: ok
+pthreadtest: ... and each semaphore is 0 after: ok
 pthreadtest: four threads count 4000 under a pthread mutex: ok
 pthreadtest: pthread_join gives each thread's value: ok
 pthreadtest: pthread_once runs once: ok
@@ -17,4 +19,7 @@ pthreadtest: a timed wait ends at its time: ok
 pthreadtest: one already past does not wait: ok
 pthreadtest: a signal ends one before its time: ok
 pthreadtest: and no later sleep: ok
+pthreadtest: three threads take 300 posts of a semaphore: ok
+pthreadtest: a timed wait on an empty one ends ETIMEDOUT: ok
+pthreadtest: and one with a post takes it: ok
 pthreadtest: done

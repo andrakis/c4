@@ -6,6 +6,19 @@
 
 #include "sys.h"
 #include "libc.h"
+#include "../include/c4ix_accel.h"
+
+// The string loops below are the host's where the machine has them (the
+// "c4str" module: c4ix_accel.h, plan-editors-speed item 5): one instruction
+// for a whole string, where each byte here is 25 or so. The module's base is
+// asked for again every CS_ASK calls (cs_find decodes the module's name on
+// libjs), so the machine's switch for its accelerators is followed within
+// a moment; 0 where it has none, and the loops run, as on every machine
+// before these.
+enum { CS_ASK = 4096 };
+static int cs_b, cs_left;
+static int cs_ask() { cs_left = CS_ASK; cs_b = cs_find(); return cs_b; }
+#define cs_base() (--cs_left > 0 ? cs_b : cs_ask())
 
 char *memcpy(char *d, char *s, int n) {
     if (n > 0) __libc_memcpy(d, s, n);
@@ -33,7 +46,8 @@ char *memmove(char *d, char *s, int n) {
 }
 
 char *memchr(char *s, int c, int n) {
-    int i;
+    int i, b;
+    if ((b = cs_base())) return (char *)cs_memchr(b, s, c, n);
     c = c & 255;
     i = 0;
     while (i < n) { if ((s[i] & 255) == c) return s + i; ++i; }
@@ -42,6 +56,8 @@ char *memchr(char *s, int c, int n) {
 
 int strlen(char *s) {
     char *p;
+    int b;
+    if ((b = cs_base())) return cs_strlen(b, s);
     p = s;
     while (*p) ++p;
     return p - s;
@@ -57,22 +73,30 @@ int strnlen(char *s, int n) {
 }
 
 int strcmp(char *a, char *b) {
+    int x;
+    if ((x = cs_base())) return cs_strcmp(x, a, b);
     while (*a && *a == *b) { ++a; ++b; }
     return (*a & 255) - (*b & 255);
 }
 
 int strncmp(char *a, char *b, int n) {
+    int x;
+    if ((x = cs_base())) return cs_strncmp(x, a, b, n);
     while (n > 0 && *a && *a == *b) { ++a; ++b; --n; }
     if (n == 0) return 0;
     return (*a & 255) - (*b & 255);
 }
 
 int strcasecmp(char *a, char *b) {
+    int x;
+    if ((x = cs_base())) return cs_strcasecmp(x, a, b);
     while (*a && tolower(*a) == tolower(*b)) { ++a; ++b; }
     return tolower(*a & 255) - tolower(*b & 255);
 }
 
 int strncasecmp(char *a, char *b, int n) {
+    int x;
+    if ((x = cs_base())) return cs_strncasecmp(x, a, b, n);
     while (n > 0 && *a && tolower(*a) == tolower(*b)) { ++a; ++b; --n; }
     if (n == 0) return 0;
     return tolower(*a & 255) - tolower(*b & 255);
@@ -107,6 +131,8 @@ char *strncat(char *d, char *s, int n) {
 }
 
 char *strchr(char *s, int c) {
+    int b;
+    if ((b = cs_base())) return (char *)cs_strchr(b, s, c);
     c = c & 255;
     while (1) {
         if ((*s & 255) == c) return s;
@@ -142,6 +168,8 @@ char *dirname(char *path) {
 
 char *strrchr(char *s, int c) {
     char *r;
+    int b;
+    if ((b = cs_base())) return (char *)cs_strrchr(b, s, c);
     c = c & 255;
     r = 0;
     while (1) {
@@ -152,16 +180,30 @@ char *strrchr(char *s, int c) {
     return r;
 }
 
-char *strstr(char *h, char *n) {
-    int k;
-    if (!*n) return h;
-    k = strlen(n);
-    while (*h) {
-        if (*h == *n && !strncmp(h, n, k)) return h;
-        ++h;
-    }
-    return 0;
-}
+// strstr and memmem: musl 1.2.5's (musl/strstr.c, musl/memmem.c, MIT; its
+// README), Two-Way, linear in the haystack. The loops here before were
+// quadratic, and gnulib's configure (GNU m4's: plan-buildtools.md T1)
+// times strstr with alarm(5) as its watchdog, which on C4IX ends nothing
+// (SIGALRM's default does nothing here): configure waited for ever. Each
+// sees size_t unsigned, as musl's code wants (its ip = -1 wraps), under
+// its own name; libc's own prototypes call them
+#define size_t unsigned long
+#define strstr __musl_strstr
+#define memmem __musl_memmem
+#undef MAX
+#undef MIN
+#include "musl/strstr.c"
+#undef MAX
+#undef MIN
+#undef BITOP
+#include "musl/memmem.c"
+#undef MAX
+#undef MIN
+#undef BITOP
+#undef strstr
+#undef memmem
+#undef size_t
+char *strstr(char *h, char *n) { return __musl_strstr(h, n); }
 
 char *strdup(char *s) {
     char *r;
@@ -258,17 +300,11 @@ char *strcasestr(char *h, char *n) {
 }
 
 // N's NN bytes in H's HN, or 0; an empty N is at H, as glibc has it
+// (musl's, above, linear time)
 char *memmem(char *h, int hn, char *n, int nn) {
-    char *end;
     if (nn <= 0) return h;
     if (hn < nn) return 0;
-    end = h + hn - nn;
-    while (h <= end) {
-        if (!(h = memchr(h, n[0] & 255, end - h + 1))) return 0;
-        if (!memcmp(h, n, nn)) return h;
-        ++h;
-    }
-    return 0;
+    return (char *)__musl_memmem(h, hn, n, nn);
 }
 
 static char *strtok_save;
@@ -301,3 +337,7 @@ int strxfrm(char *d, char *s, int n) {
     if (k < n) memcpy(d, s, k + 1);
     return k;
 }
+
+// BSD's names for strchr and strrchr (strings.h)
+char *index(char *s, int c) { return strchr(s, c); }
+char *rindex(char *s, int c) { return strrchr(s, c); }

@@ -13,6 +13,10 @@
 // comment in sys.c). ilink(path) entries are resolved the same way:
 // after every real file has loaded, read the target back through the
 // VFS (now populated) and write a second copy under the alias name.
+// C4IX only: symlink(PATH) makes the entry a symbolic link to PATH, one
+// program under a second name rather than a second copy of it (the games'
+// names in /usr/games/bin, src/c4bb/tests/vfs-games.py), made once
+// everything else is there.
 // C4IX only: a directory line can say hostdir(PREFIX), and holds every
 // host file the sizes table lists under that prefix (load_hostdirs). Any
 // line's value may end in mode(NNNN), octal: the file's or directory's
@@ -27,7 +31,11 @@ enum {
     MAX_LINES   = 4000,
     MAX_VARS    = 32,
     MAX_WORDS   = 256,  // BIN_ALL: 67 with setup and fetch (64 dropped the last, eject)
-    MAX_ENTRIES = 600,  // c4ix.vfs.txt with every game: 313 (Blood brought 27; 300 dropped others)
+    // c4ix.vfs.txt with every game: 313 (Blood brought 27; 300 dropped others);
+    // 619 with plan-shell D11's /usr/bin (2026-12-27), and 600 dropped the
+    // last games' names in /usr/games/bin, so Go > Games lost them. Three
+    // words an entry, while vfsload runs
+    MAX_ENTRIES = 2000,
     MAX_SUBST   = 8,
     READ_CAP    = 262144,
     SUBST_SLOP  = 512,
@@ -92,7 +100,7 @@ int    g_subst_depth;
 
 char **g_entry_path;
 char **g_entry_value;
-int   *g_entry_is_ilink;
+int   *g_entry_is_ilink;     // 0 a file, 1 an ilink, 2 a file made lazy, 3 a symlink
 int    g_nentries;
 
 ///
@@ -366,6 +374,8 @@ void emit_value(char *path, char *value) {
     char *inner;
     inner = paren_inner(value, "ilink");
     if (inner) { add_entry(path, inner, 1); return; }
+    inner = paren_inner(value, "symlink");
+    if (inner) { add_entry(path, inner, 3); return; }
     inner = paren_inner(value, "file");
     if (inner) {
         int comma, i;
@@ -638,7 +648,7 @@ char *host_of(char *path) {
     i = g_ent_head[hname(path, ustrlen(path))];
     while (i) {
         --i;
-        if (g_entry_is_ilink[i] != 1 && !ustrcmp(g_entry_path[i], path)) return g_entry_value[i];
+        if (g_entry_is_ilink[i] != 1 && g_entry_is_ilink[i] != 3 && !ustrcmp(g_entry_path[i], path)) return g_entry_value[i];
         i = g_ent_next[i];
     }
     return 0;
@@ -782,6 +792,15 @@ int load_entries() {
                 uclose(ilFd);
                 if (ilLen >= 0 && !write_vfs_file(g_entry_path[i], ilBuf, ilLen)) ++ok;
             }
+        }
+        ++i;
+    }
+    // the symbolic links, last: what they name is there by now
+    i = 0;
+    while (i < g_nentries && !g_nomem) {
+        if (g_entry_is_ilink[i] == 3) {
+            if (usymlink(g_entry_value[i], g_entry_path[i]) == 0) ++ok;
+            else uprintf("vfsload: symlink %s -> %s could not be made\n", g_entry_path[i], g_entry_value[i]);
         }
         ++i;
     }

@@ -234,7 +234,7 @@ first. After H2 that no longer matters (H2, "What it gained").
 
 ### Tests
 
-- **`make test-tls`** (`src/c4pc/test-tls.sh`), in test-c4pc too, at 32 and 64 bits: the disks'
+- **`make test-tls`** (`src/c4pc/tests/test-tls.sh`), in test-c4pc too, at 32 and 64 bits: the disks'
   `fetch` against servers on the build host, whose certificates are under a CA made for the run and
   thrown away. It fetches over RSA and ECDSA chains, as root and as another user, with
   ChaCha20-Poly1305 and AES-GCM, and checks every refusal above by its reason. It also runs
@@ -370,7 +370,7 @@ until the user turns http off: that, and anything else there, is the user's root
 
 ### Tests
 
-`make test-pkg-net` (src/c4pc/test-pkg-net.sh) runs its HTTP checks over https too, against
+`make test-pkg-net` (src/c4pc/tests/test-pkg-net.sh) runs its HTTP checks over https too, against
 test-tls's server and throwaway CA. It also checks:
 - refusals without the CA and of an expired certificate, with their reasons;
 - pkg.conf's `ca` line, and an http line used where the https one is refused;

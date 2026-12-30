@@ -73,14 +73,16 @@ if [ "$N" -ge 2 ]; then
     else bad "starts $N processors, an idle task each, and says how they run"; echo "$out" | grep -E 'processors|idle' | head -6; fi
 fi
 
-# The shell's wildcards, and rm -r: what a rebuild from clean needs
+# The shell's wildcards, and rm -r: what a rebuild from clean needs. After
+# it ls /tmp shows no g, and shows .doas, doas's timestamps, which the kernel
+# makes at boot (vfs.c, plan-nonroot NR5)
 out=$(printf 'mkdir /tmp/g\nmkdir /tmp/g/sub\necho a > /tmp/g/a.txt\necho b > /tmp/g/b.txt\necho c > /tmp/g/c.c\necho d > /tmp/g/sub/d.txt\necho /tmp/g/*.txt /tmp/g/?.c /tmp/g/*.none\nrm /tmp/g/*.txt\nls /tmp/g\nrm /tmp/g\nrm -r /tmp/g\nls /tmp\nexit\n' | c4ix 400000000)
 if echo "$out" | grep -qxF "/tmp/g/a.txt /tmp/g/b.txt /tmp/g/c.c /tmp/g/*.none" &&
    echo "$out" | grep -qxF "rm: /tmp/g is a directory with things in it: rm -r" &&
-   echo "$out" | grep -qxF "(/tmp is empty)" && echo "$out" | grep -qx "c.c" && echo "$out" | grep -qx "sub/" &&
+   echo "$out" | grep -qxF ".doas/" && ! echo "$out" | grep -qxF "g/" && echo "$out" | grep -qx "c.c" && echo "$out" | grep -qx "sub/" &&
    ! echo "$out" | grep -qxE "a.txt|b.txt"; then
     ok "wildcards expand, sorted; rm takes them, and rm -r a tree"
-else bad "wildcards expand, sorted; rm takes them, and rm -r a tree"; echo "$out" | grep -E 'tmp|rm|txt' | head -8; fi
+else bad "wildcards expand, sorted; rm takes them, and rm -r a tree"; echo "$out" | grep -E 'tmp|rm|txt|doas|^g/' | head -8; fi
 
 out=$(printf "wait $U\nls /usr/lib\ncat /usr/src/c4ix/user/tar.c\nexit\n" | c4ix 2000000000)
 if echo "$out" | grep -qF "unpacking c4ix-root.tgz in the background as task $U" &&
@@ -141,15 +143,25 @@ fi
 # snapshot's two rows must be whole: ps writes a row in pieces, and a spin's
 # tick on the same console can split one. Not the last snapshot alone: the
 # spins tick on a timer, and while both are finishing the plain one catches
-# up (4.2 times in five snapshots, 2.85 in the sixth, at c4pc-u1)
+# up (4.2 times in five snapshots, 2.85 in the sixth, at c4pc-u1). The two
+# spins are told apart by their parents -- the favoured one is nice's
+# child, the plain one the shell's -- not by their ids: which task is made
+# first, the shell's next ps or nice's spin, is the scheduler's to say
+# (until 2026-12-27 the test took ids 6 and 9, and a faster sh made the
+# favoured spin 8 and ps 9)
 if [ "$N" -eq 1 ]; then
     out=$(printf "wait $U\nspin 300 &\nnice -n -3 spin 300 &\nps\nps\nps\nps\nps\nps\nexit\n" | c4ix 2500000000)
     shares=$(echo "$out" | awk '
         function cyc(v,  m) { m = 1; if (v ~ /k$/) m = 1e3; if (v ~ /M$/) m = 1e6; if (v ~ /G$/) m = 1e9; sub(/[kMG]$/, "", v); return v * m }
-        function snap() { if (x != "" && y != "") { n++; if (cyc(y) > 3 * cyc(x)) good++; all = all " " x "/" y } x = ""; y = "" }
+        function snap(  i, a, x, y) {
+            x = ""; y = ""
+            for (i = 1; i <= ns; i++) { split(sp[i], a, " "); if (nid != "" && a[1] == nid) y = a[2]; else x = a[2] }
+            if (x != "" && y != "") { n++; if (cyc(y) > 3 * cyc(x)) good++; all = all " " x "/" y }
+            ns = 0; nid = ""
+        }
         /^  ID  PPID/ { snap(); next }
-        NF == 8 && $1 == 6 && $8 == "spin" { x = $7 }
-        NF == 8 && $1 == 9 && $8 == "spin" { y = $7 }
+        NF == 8 && $8 == "nice" { nid = $1 }
+        NF == 8 && $8 == "spin" { sp[++ns] = $2 " " $7 }
         END { snap(); print n + 0, good + 0, all }')
     n=${shares%% *}; rest=${shares#* }; good=${rest%% *}
     if [ "$n" -ge 3 ] && [ $((good * 2)) -gt "$n" ]; then

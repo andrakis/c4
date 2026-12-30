@@ -3,6 +3,8 @@
 #include <stdio.h>
 #include <stdarg.h>
 #define TWO(LAST, N) va_list ap; int x, y; va_start(ap, LAST); x = va_arg(ap, int); y = N > 1 ? va_arg(ap, int) : 0; va_end(ap)
+#elif defined(__c4_lp64__)
+#define TWO(LAST, N) long *ap; int x, y; ap = *((long **)&LAST - 1); x = ap[1]; y = N > 1 ? ap[2] : 0
 #else
 #define TWO(LAST, N) int *ap, x, y; ap = *((int **)&LAST - 1); x = ap[1]; y = N > 1 ? ap[2] : 0
 #endif

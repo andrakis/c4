@@ -1,7 +1,7 @@
 /* mmu-loop.h -- mmu.c's user-mode loop (run_user): mmu.js's runUser.
  *
  * mmu.c includes it twice: as run_user (RUN_DBG 0), and as run_user_dbg
- * (RUN_DBG 1), the debugger's (dbg.c, ~/gate/plans/plan-debugger.md),
+ * (RUN_DBG 1), the debugger's (dbg.c, plan-debugger.md),
  * which looks before each instruction at a byte of the user breakpoints'
  * page table -- the task's virtual addresses -- or at the byte that says
  * an access or a catch is due, and stops there for one, and keeps the
@@ -12,7 +12,7 @@ static int RUN_NAME(mmu *u, i64 max_cycles) {
   machine *m = u->m;
   word *const mw = m->w;
   u8 *const mu = m->u8;
-  const u32 wm = m->wmask;
+  const u32 wm = ENG_WMASK(m);
 #define MW(x) mw[((uword)(x) >> WSH) & wm]
   const i32 *const rd = u->rd, *const wr = u->wr;
   if (m->dv->halted) return STOP_HALT;
@@ -197,6 +197,27 @@ static int RUN_NAME(mmu *u, i64 max_cycles) {
         if (p >= 0) a = mu[(uword)p | ((uword)a & 4095)];
         else { SAVEP(pc - WB); a = p_rd8(u, a) & 255; FAULTED(); }
         break;
+      /* 32 bits (docs/c4-32bit-access.md): four bytes in one page, or the long way */
+      case OP_LW:
+      case OP_LWU:
+        v = (uword)a >> 12; p = v < LIMIT ? rd[v] : -1;
+        if (p >= 0 && (a & 4095) <= 4092) { u32 w4; memcpy(&w4, mu + ((uword)p | ((uword)a & 4095)), 4); a = (word)(i32)w4; }
+        else { SAVEP(pc - WB); a = p_rd4(u, a); FAULTED(); }
+        if (op == OP_LWU) a = (word)(u32)a;
+        break;
+      case OP_SW:
+        x = SW(sp);
+        v = (uword)x >> 12; p = v < LIMIT ? wr[v] : -1;
+        if (p >= 0 && (x & 4095) <= 4092) { u32 w4 = (u32)a; memcpy(mu + ((uword)p | ((uword)x & 4095)), &w4, 4); sp += WB; }
+        else {
+          SAVEP(pc - WB);
+          p_wr4(u, x, a);
+          FAULTED_H();
+          sp += WB;
+          URECHECK();
+        }
+        break;
+      case OP_SXW: a = (word)(i32)a; break;
       case OP_PSH: sp -= WB; SW(sp) = a; break;
       case OP_OR: a = SW(sp) | a; sp += WB; break;
       case OP_XOR: a = SW(sp) ^ a; sp += WB; break;
@@ -322,6 +343,11 @@ static int RUN_NAME(mmu *u, i64 max_cycles) {
         /* fall through */
       default: {
         SAVEP(pc);
+        if (op >= ACC_BASE && op < ACC_END && fast_user(u, op, pc - WB, sp, bp, a) == 0) {
+          FAULTED();
+          a = m->a;
+          break;
+        }
         int s = sys_user(u, op, pc - WB, sp, bp, a);
         LOAD();
         cycle = m->cycle;

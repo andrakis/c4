@@ -96,6 +96,7 @@ enum {
   OP_LXI, OP_SXI, OP_TRAW,
   OP_LDL, OP_LDG, OP_PSHL, OP_PSHG, OP_LEAP, OP_IMMP, OP_LIP, OP_ADDL, OP_STL, OP_POPA, OP_FPU,
   OP_LH, OP_LHU, OP_SH, OP_LSR, OP_LCU,
+  OP_LW, OP_LWU, OP_SW, OP_SXW,      /* 4-byte access (docs/c4-32bit-access.md) */
   INS_SIZE
 };
 extern const char OPNAMES[];   /* 5 bytes an opcode, the ROM at 0x200 */
@@ -341,11 +342,21 @@ typedef struct blkdev {
    * machine. 0: the device has none (BLK_FLAGS without BLK_F_DISCARD).
    * Last, so that nothing a driver sets moves */
   int (*discard)(struct blkdev *, u32 lba, u32 n);
+  /* a flush that may say "not yet" (plan-spflush fix 4: dev.c's BLK_CMD
+   * 11): 0 done, 1 not yet -- what it was told is not all on its disks, and
+   * the kernel asks again -- or -1 failed. Never waits on another machine.
+   * 0: the device has none (BLK_FLAGS without BLK_F_FLUSHWAIT; BLK_CMD 3 is
+   * its flush). Set by hv.c's sparse images, whose writes into holes VM 0
+   * makes room for at its own pace */
+  int (*flush_try)(struct blkdev *);
 } blkdev;
 
 /* ---- the MMU's registers, a window at 0x500 (mmu.c, libjs/mmu.js) ---- */
 #define MMU_BASE  0x500
 #define MMU_END   0x540
+/* ... and its second window, after the world's: MMU_DIRPAGES (mmu.c) */
+#define MMU2_BASE 0x5c0
+#define MMU2_END  0x5e0
 /* a C4IX page table entry's bits the host looks at (src/c4bb/sim/arena.js) */
 #define PTE_PIN   0x200
 #define PTE_SWAP  0x400
@@ -396,6 +407,7 @@ smap *smap_new(void);
 void *smap_get(smap *m, const char *k);
 void smap_set(smap *m, const char *k, void *v);   /* v replaces; the old one is the caller's */
 void *smap_del(smap *m, const char *k);           /* the old value, or 0 */
+int smap_next(smap *m, u32 *i, const char **k, void **v);   /* from *I on (0 first): 1 a key, 0 no more */
 
 /* u32 -> pointer */
 typedef struct imap imap;
@@ -436,13 +448,32 @@ typedef struct mmu {
   i32 cwins[12]; int ncwins;           /* lo, len, off of each code window kept */
   i32 misses, faults;
   int on, general;
-  word ptbr, ksp, iopm, faddr, finfo, fpc;
-  word s_lo, s_len, s_off, c_lo, c_len, c_off;   /* the stack and code windows */
-  word pte_at;                         /* probe's: the word the entry was read from */
-  word fpu_v;
+  /* words, laid out as the first copy lays them out in the second copy too
+   * (wfield): c4pcw64.elf's 32-bit engine runs a 32-bit task on the 64-bit
+   * engine's MMU (plan-compat32) */
+  wfield ptbr, ksp, iopm, faddr, finfo, fpc;
+  wfield s_lo, s_len, s_off, c_lo, c_len, c_off;   /* the stack and code windows */
+  wfield pte_at;                       /* probe's: the word the entry was read from */
+  wfield fpu_v;
   /* a block opcode a fault stopped part way (block) */
-  struct { int has; word op, pc, sp, ptbr, d, s, n, k; } part;
+  struct { int has; wfield op, pc, sp, ptbr, d, s, n, k; } part;
   void *jb;                            /* where a fault goes (a c4_jmp_buf), or 0 */
+  /* 32-bit tasks on the 64-bit word (plan-compat32; last, so that nothing
+   * above moves): w32, the running task's words are 4 bytes (MMU_WMODE),
+   * so user mode is the 32-bit engine's loop (mmu_run); pte64 and levels,
+   * the shape of the tables that loop walks -- the 64-bit kernel's 8-byte
+   * entries, two levels -- where its own are the 32-bit machine's; limit,
+   * the pages the arrays above cache (each copy's LIMIT); ktrap, the
+   * engine whose frame the kernel reads: a trap from the 32-bit loop is the
+   * 64-bit engine's (engine.c trap) */
+#if WB == 8 || defined(C4PC_WSECOND)
+  int w32, pte64, levels; u32 limit;
+  int (*ktrap)(machine *m, int64_t type, int64_t param, int64_t handler);
+  /* the 64-bit tables' directory is two pages, 1,024 entries, and the two
+   * levels reach 2 GB (MMU_DIRPAGES 2, C4IX's mmu_dir2); 0 at reset: one
+   * page, 1 GB, as every kernel before it */
+  int dir2;
+#endif
 } mmu;
 
 struct machine {
@@ -574,6 +605,15 @@ struct machine {
   volatile u8 dbg_wst;
   int dbg_how; wfield dbg_howarg;
   word *dbg_ring;
+  /* wmask for 4-byte words: what the 32-bit engine indexes the arena by.
+   * The same as wmask on a 32-bit machine; on a 64-bit one twice its words
+   * and one, so that c4pcw64.elf's 32-bit engine reaches all of a 64-bit
+   * machine's arena when it runs a 32-bit task there (plan-compat32). Last,
+   * as the debugger's are, so that nothing above moves. Only where there
+   * are two words (the 32-bit machine's own builds have it not) */
+#if WB == 8 || defined(C4PC_WSECOND)
+  u32 wmask4;
+#endif
 };
 
 /* the swap's lock: its pages, and its registers, are every CPU's own to
@@ -640,6 +680,7 @@ void plat_wait(int k, volatile int *kick, int seen, int ms);
 void plat_kick(int k, volatile int *kick);
 
 machine *machine_new(u32 arena_bytes, drive **drives, int ndrives, double mhz);
+extern int mmu_all_memory;          /* --all-memory: a 64-bit machine keeps memory past 768 MB, with no window (mmu.c) */
 /* the image, its arguments: the trampoline set up, the heap laid out (boot.js) */
 int machine_boot(machine *m, const u8 *image, u32 len, int argc, char **argv);
 int machine_run(machine *m, i64 max_cycles);
@@ -677,12 +718,24 @@ mmu *mmu_new(machine *m);              /* fitted, off until the guest turns it o
 void mmu_reset(mmu *u);
 void mmu_rethrow(mmu *u);              /* the fault u has recorded, raised (par.c) */
 int mmu_run(mmu *u, i64 max_cycles);
+/* plan-compat32: the 32-bit engine's user loop on a 64-bit machine's MMU,
+ * in c4pcw64.elf and c4pc-host64w (its name there w32_mmu_run_compat;
+ * where there is no 32-bit copy, none, and MMU_WMODE stays 0) */
+int mmu_run_compat(mmu *u, i64 max_cycles);
+/* the arena by 4-byte words in the 32-bit copy (wmask4); by words else */
+#ifdef C4PC_WSECOND
+#define ENG_WMASK(m) ((m)->wmask4)
+#else
+#define ENG_WMASK(m) ((m)->wmask)
+#endif
 word mmu_read32(mmu *u, word x);       /* its registers, kernel mode's */
 void mmu_write32(mmu *u, word x, word v);
 /* user mode's loads and stores for sys(), the FPU, OPCD: a fault goes to
  * the innermost catch (u->jb) */
 word mmu_ld32(mmu *u, word x);
 word mmu_ld8(mmu *u, word x);
+word mmu_ld4(mmu *u, word x);        /* LW's 4 bytes, sign-extended (docs/c4-32bit-access.md) */
+void mmu_st4(mmu *u, word x, word v);  /* SW's */
 /* the physical page at va for a read or a write, or the fault (accel.c) */
 word mmu_frame(mmu *u, word va, int write);
 void mmu_st32(mmu *u, word x, word v);
@@ -710,6 +763,7 @@ word eng_guard_lo(machine *m);
 /* an accelerator (accel.c): a STOP, or -1 for a number nobody has */
 int accel_op(machine *m, word op);
 int eng_sys(machine *m, word op);
+int accel_fast(machine *m, word op);   /* the c4str accelerators from the run loops (accel.c) */
 i64 eng_boundary(machine *m, i64 cycle, i64 next_irq);
 int eng_need_checks(machine *m);
 void eng_opv_trap(machine *m, word op);
@@ -761,13 +815,14 @@ void eng_rom_store(machine *m, word x, word v);
 word eng_bus_rd32(machine *m, u32 a);
 i32 eng_bus_rd8s(machine *m, u32 a);
 void eng_bus_wr32(machine *m, u32 a, word v);
+void eng_bus_wr4(machine *m, u32 a, word v);   /* SW's 4 bytes below 0x1000 at 64 bits */
 void eng_bus_wr8(machine *m, u32 a, i32 v);
 static inline int has_operand(word i) {
   return i <= OP_ADJ || i == OP_JSRI || i == OP_JSRS || (i >= OP_LDL && i <= OP_IMMP) || i == OP_STL;
 }
 static inline int is_plain_op(word i) {
   return (i >= OP_LEV && i <= OP_MOD) || i == OP__JMP || i == OP__ADJ || i == OP_C4CY ||
-         i == OP_JMPA || i == OP_LIP || i == OP_ADDL || i == OP_POPA || (i >= OP_LH && i <= OP_LCU);
+         i == OP_JMPA || i == OP_LIP || i == OP_ADDL || i == OP_POPA || (i >= OP_LH && i <= OP_SXW);
 }
 /* the ROM a guest never stores to: below 0x20, and the opcode names */
 static inline int is_rom(word x, word n) {

@@ -53,6 +53,6 @@ void openlog(char *ident, int option, int facility);
 void closelog();
 int setlogmask(int mask);
 void syslog(int pri, char *fmt, ...);
-void vsyslog(int pri, char *fmt, int *ap);
+void vsyslog(int pri, char *fmt, va_list ap);
 
 #endif

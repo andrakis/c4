@@ -40,14 +40,17 @@ if grep -q '^usr/: hostdir(usr/)' <(tr -d '\t' < $D/c4ix.vfs.txt) && [ -f $D/usr
 else bad "the disk has /usr's sources as lazy files (usr/), not the archive's include/"; fi
 
 # ---- 32 MB, no MMU, no drive 1 ----
-out=$(printf 'wait 4\ncat /proc/meminfo\ncc -o /tmp/h.c4r /usr/src/c4ix/examples/hello.c\n/tmp/h.c4r\ncat /usr/src/c4ix/user/echo.c | wc\nls /usr/docs\nexit\n' | \
+# wait 4: the archive's unpacker (persist), its status after it. The shell
+# says nothing of a child it waits for, as ash does ("[4] done (0)" was
+# C4IX's old sh's, and is said now only for a task not its child)
+out=$(printf 'wait 4; echo "unpacked $?"\ncat /proc/meminfo\ncc -o /tmp/h.c4r /usr/src/c4ix/examples/hello.c\n/tmp/h.c4r\ncat /usr/src/c4ix/user/echo.c | wc\nls /usr/docs\nexit\n' | \
       timeout 600 $LIBJS -m 32 -c 8000000000 -d $D $IMAGES/c4ix32.c4r 2>&1 | tr -d '\r')
 used=$(echo "$out" | sed -n 's/^used \([0-9]*\)$/\1/p' | head -1)
-if echo "$out" | grep -qF "[4] done (0)" && ! echo "$out" | grep -qE 'persist:.*(out of memory|does not fit|failed)|tar: cannot' &&
+if echo "$out" | grep -q "unpacked 0$" && ! echo "$out" | grep -qE 'persist:.*(out of memory|does not fit|failed)|tar: cannot' &&
    [ -n "$used" ] && [ "$used" -lt 8192 ]; then
     ok "32 MB, no MMU, no drive 1: the archive unpacks with nothing said, ${used} KB of the heap in use after"
 else bad "32 MB, no MMU, no drive 1: the archive unpacks with nothing said, under 8 MB of the heap in use after"
-    echo "$out" | grep -E 'persist|tar:|done|^used' | head -5; fi
+    echo "$out" | grep -E 'persist|tar:|done|^unpacked|^used' | head -5; fi
 if echo "$out" | grep -qF "hello from a program compiled inside C4IX"; then ok "cc compiles a program on the minimal archive, and it runs"
 else bad "cc compiles a program on the minimal archive, and it runs"; echo "$out" | grep -E 'cc|c4lc|hello' | head -5; fi
 b=$(wc -c < src/c4ix/user/echo.c); n=$(wc -l < src/c4ix/user/echo.c)

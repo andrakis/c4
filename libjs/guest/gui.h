@@ -19,7 +19,12 @@
 // compilers accept: locals at the top of each function, literal enum
 // values.
 //
-//   int *region;
+// The rings, the framebuffer's pixels, a palette and the registers are the
+// machine's words, so they are long (plan-lp64 4.5): the same as int at 32
+// bits and in an ILP64 program, the 8-byte word in an LP64 one (c4lc
+// -mlp64, /lib/lp64/libgui.c4s). c4cc takes long as its int.
+//
+//   long *region;
 //   if (!gui_present()) { printf("not fitted\n"); return 0; }
 //   region = malloc(65536);
 //   gui_attach(region, 65536, 640, 480);
@@ -46,14 +51,15 @@ enum {
 	GUI_SCREEN = 0x444, GUI_SCRDROP = 0x448, GUI_SWITCH = 0x44c,
 	GUI_MODE = 0x450, GUI_MODEIX = 0x454, GUI_MODEWH = 0x458,
 	GUI_CAP_SCREENS = 16, GUI_CAP_MODES = 32,
-	GUI_CAP_GUEST = 64   // GUEST: the hypervisor's VM 0 draws a machine's screen (c4pc, the page's ?system=hv)
+	GUI_CAP_GUEST = 64,  // GUEST: the hypervisor's VM 0 draws a machine's screen (c4pc, the page's ?system=hv)
+	GUI_CAP_BLIT32 = 128 // BLIT32: 32-bit pixels from memory (plan-native-windows)
 };
 // commands
 enum {
 	GUI_CLEAR = 1, GUI_RECT = 2, GUI_RECTO = 3, GUI_LINE = 4, GUI_CIRCLE = 5, GUI_TEXT = 6,
 	GUI_PIXEL = 7, GUI_PRESENT = 8, GUI_SIZE = 9, GUI_IMGDEF = 10, GUI_IMG = 11,
 	GUI_CLIP = 12, GUI_NOCLIP = 13, GUI_TEXT2 = 14, GUI_CURSOR = 15, GUI_BLIT8 = 16,
-	GUI_GUEST = 17
+	GUI_GUEST = 17, GUI_BLIT32 = 18
 };
 // pointers for gui_cursor: the host's own, so moving it draws nothing
 // GUI_PTR_LOCK: none, and the mouse locked to the display (the browser's
@@ -88,11 +94,11 @@ enum { GUI_M_MOVE = 1, GUI_M_BUTTONS = 2, GUI_M_KEYS = 4, GUI_M_WINDOW = 8, GUI_
 // how gui_irq raises HARD_IRQ(3), and the functions (gui.c)
 enum { HIRQ_GUI = 3 };
 int gui_present ();
-int gui_attach (int *region, int bytes, int w, int h);
+int gui_attach (long *region, int bytes, int w, int h);
 void gui_detach ();
 void gui_events (int mask);
 void gui_flush ();
-int *gui_frame (int type, int n);
+long *gui_frame (int type, int n);
 void gui_commit ();
 void gui_cmd0 (int type);
 void gui_cmd3 (int type, int a, int b, int c);
@@ -110,16 +116,20 @@ void gui_noclip ();
 void gui_size (int w, int h);
 void gui_text (int x, int y, int rgb, int size, char *s);
 void gui_text2 (int x, int y, int rgb, int size, int font, int advance, char *s, int n);
-void gui_imgdef (int id, int w, int h, int *pixels);
+void gui_imgdef (int id, int w, int h, long *pixels);
 void gui_image (int id, int x, int y);
-void gui_blit8 (int x, int y, int w, int h, char *src, int pitch, int *pal, int dw, int dh);
+void gui_blit8 (int x, int y, int w, int h, char *src, int pitch, long *pal, int dw, int dh);
+// w x h pixels at src, each 0x00RRGGBB in 4 bytes whatever the word, pitch
+// bytes a row (src and pitch whole pixels), drawn at (x, y) scaled to dw x dh
+// (0: as they are); where GUI_CAPS has GUI_CAP_BLIT32
+void gui_blit32 (int x, int y, int w, int h, char *src, int pitch, int dw, int dh);
 // hypervisor machine ID's screen, as it last showed, scaled into x, y, w x h
 // (GUI_CAP_GUEST: Machines' view of a machine, docs/c4pc-hypervisor.md)
 void gui_guest (int id, int x, int y, int w, int h);
 void gui_show ();
 int gui_poll (int *ev);
-void gui_fb (int *pixels, int pitch);
-void gui_fb_columns (int *pixels);
+void gui_fb (long *pixels, int pitch);
+void gui_fb_columns (long *pixels);
 void gui_flip (int w, int h);
 void gui_irq (int on);
 int gui_mouse_x ();
@@ -131,7 +141,7 @@ int gui_clock ();
 // the size the display gave, and the events ring (for uevwait)
 int  gui_width ();
 int  gui_height ();
-int *gui_events_ring ();
+long *gui_events_ring ();
 
 #ifndef C4IX_SHARED
 #include "gui.c"

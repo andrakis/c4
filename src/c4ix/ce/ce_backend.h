@@ -23,7 +23,8 @@ enum { NM_NAME, NM_WHAT, NM_N };
 enum { CE_MAXFIELDS = 20 };
 // refs' kinds, files' and functions' flags, names' kinds (docs/codeengine.md)
 enum { R_CALL = 1, R_TAKEN = 2, R_GLOBAL = 3, R_STRING = 4, R_EXTERN = 5, R_DATA = 6, R_CODE = 7,
-       R_DFUNC = 8, R_DDATA = 9, R_DEXTERN = 10 };
+       R_DFUNC = 8, R_DDATA = 9, R_DEXTERN = 10,
+       R_STUB = 11 };
 enum { FF_TEXT = 1, FN_MADE = 1, NK_IMAGE = 1, NK_FILE = 2, NK_FUNC = 3, NK_GLOBAL = 4 };
 // patch types (load-c4r.c): an operand that is a code address
 enum { P_CODE = -1 };

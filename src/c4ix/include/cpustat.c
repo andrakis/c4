@@ -5,7 +5,7 @@
 #include "cpustat.h"
 
 int cpu_sample(struct cpusample *s) {
-    return ucpustat((int *)&s->h, (int *)s->t, CPU_MAXT);
+    return ucpustat((long *)&s->h, (long *)s->t, CPU_MAXT);
 }
 
 // the record for task id in s, or -1

@@ -8,8 +8,9 @@
 //   ftpserver stop [-p PORT]              stop it (every one, if no -p)
 //   ftpserver status                      the ones running
 //
-// Logins are root's, with its password (set it with: busybox passwd);
-// -a takes anonymous logins too, any name and password, as root. Each
+// Logins are by a user's own name and password, and Busybox's ftpd becomes
+// that user (docs/c4ix-users.md); -a takes anonymous logins too, any name and
+// password, as the ftp user (nobody where there is none). Each
 // login sees DIR as / and nothing above it. Uploads, new folders, renames
 // and deletes are allowed; -r makes it read-only. Passive and active mode
 // both work.
@@ -110,6 +111,22 @@ static int status_one(int port) {
     return 0;
 }
 
+// /etc/passwd has user NAME
+static int has_user(char *name) {
+    char buf[8192], *p;
+    int n, len;
+    if ((n = uslurp("/etc/passwd", buf, 8191)) <= 0) return 0;
+    buf[n] = 0;
+    len = ustrlen(name);
+    p = buf;
+    while (*p) {
+        if (!ustrncmp(p, name, len) && p[len] == ':') return 1;
+        while (*p && *p != '\n') ++p;
+        if (*p) ++p;
+    }
+    return 0;
+}
+
 // root's line in /etc/shadow: 0 a password set, 1 none (locked: no login),
 // 2 empty (any password), 3 no line or no file
 static int root_password() {
@@ -142,7 +159,7 @@ static void say_where(int port, int anon) {
         return;
     }
     p = uipstr(v[NI_IP], a);
-    uprintf("  connect to ftp://%s%s/ as %s -- plain FTP (in WinSCP: FTP, no encryption);\n", p, url, anon ? "root, or anonymous" : "root");
+    uprintf("  connect to ftp://%s%s/ as %s -- plain FTP (in WinSCP: FTP, no encryption);\n", p, url, anon ? "a user with a password, or anonymous" : "a user with a password");
     uprintf("  passive mode and active mode both work\n");
     if ((v[NI_MAC] & 255) == 6) uprintf("  (this machine is bridged onto the PC's LAN: any computer there can connect)\n");
     else if (v[NI_GW] && v[NI_GW] == v[NI_DNS]) {
@@ -217,7 +234,9 @@ int main(int argc, char **argv) {
     av[ac++] = "tcpsvd"; av[ac++] = "-vE"; av[ac++] = "0"; av[ac++] = uitoa(port, n);
     av[ac++] = ftpd; av[ac++] = "-v";
     if (!ro) av[ac++] = "-w";
-    if (anon) { av[ac++] = "-a"; av[ac++] = "root"; }
+    // anonymous logins as the ftp user (plan-nonroot.md NR1), or nobody where
+    // /etc/passwd has no ftp: they reach what anyone may
+    if (anon) { av[ac++] = "-a"; av[ac++] = has_user("ftp") ? "ftp" : "nobody"; }
     av[ac++] = dir;
     av[ac] = 0;
 
@@ -258,7 +277,7 @@ int main(int argc, char **argv) {
         uclose(fd);
     }
 
-    uprintf("%s: serving %s on port %d, %s, logins as root%s (Busybox ftpd, %s build; task %d)\n", me, dir, port,
+    uprintf("%s: serving %s on port %d, %s, logins by password%s (Busybox ftpd, %s build; task %d)\n", me, dir, port,
         ro ? "read-only" : "uploads allowed", anon ? " or anonymous" : "", mmu ? "the MMU" : "the NOMMU", pid);
     say_where(port, anon);
     pw = root_password();
@@ -266,7 +285,7 @@ int main(int argc, char **argv) {
         uprintf("  NOTE: root has no password, so no one can log in as root: set one with: busybox passwd%s\n",
             anon ? "" : "\n  (or serve anonymous logins: ftpserver -a)");
     } else if (pw == 2) uprintf("  NOTE: root's password is empty: anyone can log in as root (busybox passwd sets one)\n");
-    if (anon) uprintf("  NOTE: anonymous logins are on: anyone who can reach this machine can %s %s\n", ro ? "read" : "read and change", dir);
+    if (anon) uprintf("  NOTE: anonymous logins are on: anyone who can reach this machine can %s what the ftp user may in %s\n", ro ? "read" : "read and change", dir);
     uprintf("  stop it with: ftpserver stop%s%s   (log: %s)\n", port == 21 ? "" : " -p ", port == 21 ? "" : uitoa(port, n), logf);
     return 0;
 }

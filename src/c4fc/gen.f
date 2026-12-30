@@ -195,7 +195,7 @@ VARIABLE VUNUSED   0 VUNUSED !
    n >op @ oADD = n >op @ oSUB = OR IF
       lt T-PTR? IF
          n >op @ oADD = IF lt EXIT THEN
-         lt T-STEP 1 > n >rhs @ CT lt = AND IF t_wlong EXIT THEN  lt EXIT THEN
+         n >rhs @ CT lt = IF t_wlong EXIT THEN  lt EXIT THEN
       lt n >rhs @ CT T-LONGBIN? IF lt n >rhs @ CT T-UAC EXIT THEN
       lt n >rhs @ CT T-UNSBIN? IF lt n >rhs @ CT T-UAC EXIT THEN
       lt T-SUMTY EXIT THEN
@@ -354,6 +354,10 @@ DEFER BF-ASGN ( lhs rhs -- )
 \ then, costs no reading back. Under -O, what is left once DROP? is taken
 \ out: a cast's operand, each of a comma's operands, or nothing; and of a
 \ store to a local nothing reads (DS-SYM?), its value.
+\ a test's expression, whose value is wanted only as zero or not (14.42:
+\ an && or an || there keeps c4's code)
+VARIABLE TRUTHOF   0 TRUTHOF !
+: TGEN ( n -- )  DUP TRUTHOF !  GEN  0 TRUTHOF ! ;
 : EFFECT ( x -- ) {: x | v -- :}
    OPTIMIZE @ IF
       x DROP? IF EXIT THEN
@@ -369,6 +373,7 @@ DEFER BF-ASGN ( lhs rhs -- )
    x >TAG n_asgn = x >TAG n_opasgn = OR IF
       x >lhs @ BFI 0< 0= IF 1 VUNUSED !  x GEN EXIT THEN THEN
    x >TAG n_asgn = IF x CT t_uchar = VUNUSED ! THEN
+   x >TAG n_land = x >TAG n_lor = OR IF x TGEN EXIT THEN
    x GEN ;
 
 :M GEN n_asgn {: n | u -- :}
@@ -1038,7 +1043,7 @@ VARIABLE UFN   0 UFN !
 \ with the -1 pushed FIRST, because C4's MUL takes its left operand off
 \ the stack.
 
-:M GEN n_not   >opnd @ GEN  oPSH OP,  0 oIMM OP2,  oEQ  OP, ;M
+:M GEN n_not   >opnd @ TGEN  oPSH OP,  0 oIMM OP2,  oEQ  OP, ;M
 \ an unsigned operand stays unsigned, and a 64-bit host's uint is cut
 \ back into its 32 bits
 : UNCUT, ( n -- )  >opnd @ CT T-UNRES t_uint = W64? AND IF M32 MASK, THEN ;
@@ -1122,19 +1127,112 @@ VARIABLE UFN   0 UFN !
 :M CQ n_postinc  >opnd @ CQ ;M
 :M CQ n_postdec  >opnd @ CQ ;M
 
+\ -- a tested value still in A (c4lc-gen's g:reuse, c4lc-design 14.33) --
+\ BZ leaves A as it was, so where the code after a test that falls
+\ through reads the tested lvalue again before anything is emitted --
+\ `p ? p->x : 0`, `p && p->x`, `if (p) return *p;` -- the value is
+\ already there. The test marks it (RU-MARK), the branch arms it
+\ (RU-ARM) and GEN takes it (RU-HOOK) for a node equal to the tested
+\ one while neither CN nor NLAB has moved: no code, no place to arrive
+\ from elsewhere. Only a read of a non-volatile object: a variable, *,
+\ a member and [] of such, subscripts a number or such a variable, never
+\ a struct or a row. A volatile is read again, as C asks.
+VARIABLE RU-X   0 RU-X !                  \ the armed node, or 0
+VARIABLE RU-CN   VARIABLE RU-LB
+VARIABLE RU-TAKEN   0 RU-TAKEN !
+: RU-NV? ( n -- f )  CQ DROP-VBITS AND 0= ;
+: RU-VAR? ( n -- f )  >TAG DUP n_var = SWAP n_gvar = OR ;
+: RU-PURE? ( n -- f ) {: n | k c -- f :}
+   n >TAG TO k
+   n RU-VAR? IF
+      n >sym @ y.class @ TO c
+      c c_loc = c c_glo = OR c c_extg = OR 0= IF 0 EXIT THEN
+      n RU-NV? EXIT THEN
+   k n_deref = IF n >opnd @ RECURSE 0= IF 0 EXIT THEN  n RU-NV? EXIT THEN
+   k n_member = IF
+      n >lhs @ DUP >TAG n_addr = IF >opnd @ THEN
+      RECURSE 0= IF 0 EXIT THEN  n RU-NV? EXIT THEN
+   k n_index = IF
+      n >lhs @ RECURSE 0= IF 0 EXIT THEN
+      n >rhs @ NUM? 0= IF
+         n >rhs @ RU-VAR? 0= IF 0 EXIT THEN
+         n >rhs @ RECURSE 0= IF 0 EXIT THEN THEN
+      n RU-NV? EXIT THEN
+   0 ;
+\ ... whose value is an address, not a load: a struct or a row
+: RU-AGG? ( n -- f ) {: n | k -- f :}
+   n >TAG TO k
+   n RU-VAR? IF n >sym @ y.ct @ T-AGG? EXIT THEN
+   k n_deref = IF n >opnd @ CT 2 - T-AGG? EXIT THEN
+   k n_member = IF n >magg @ IF -1 EXIT THEN  n >mtype @ T-AGG? EXIT THEN
+   k n_index = IF n >lhs @ CT T-DEREF T-AGG? EXIT THEN
+   -1 ;
+: NODE= ( a b -- f ) {: a b | k -- f :}
+   a >TAG b >TAG <> IF 0 EXIT THEN
+   a >TAG TO k
+   a RU-VAR? IF a >sym @ b >sym @ = EXIT THEN
+   k n_num = IF a >val @ b >val @ =  a >nty @ b >nty @ = AND EXIT THEN
+   k n_deref = k n_addr = OR IF a >opnd @ b >opnd @ RECURSE EXIT THEN
+   k n_member = IF
+      a >moff @ b >moff @ <> IF 0 EXIT THEN   a >mtype @ b >mtype @ <> IF 0 EXIT THEN
+      a >magg @ b >magg @ <> IF 0 EXIT THEN   a >mq @ b >mq @ <> IF 0 EXIT THEN
+      a >masz @ b >masz @ <> IF 0 EXIT THEN   a >mbit @ b >mbit @ <> IF 0 EXIT THEN
+      a >lhs @ b >lhs @ RECURSE EXIT THEN
+   k n_index = IF
+      a >lhs @ b >lhs @ RECURSE 0= IF 0 EXIT THEN
+      a >rhs @ b >rhs @ RECURSE EXIT THEN
+   0 ;
+: RU-OFF ( -- )  0 RU-X !  0 'GEN-HOOK ! ;
+: RU-HOOK ( n -- f ) {: n -- f :}
+   CN @ RU-CN @ <>  NLAB @ RU-LB @ <> OR IF RU-OFF 0 EXIT THEN
+   n RU-X @ NODE= IF RU-OFF  1 RU-TAKEN +!  -1 EXIT THEN
+   0 ;
+\ just after the test is generated: the node, or 0 when it is no such read
+: RU-MARK ( x -- x|0 ) {: x -- x|0 :}
+   x RU-PURE? 0= IF 0 EXIT THEN
+   x RU-AGG? IF 0 EXIT THEN
+   x ;
+\ just after the branch
+: RU-ARM ( x|0 -- ) {: x -- :}
+   x 0= IF RU-OFF EXIT THEN
+   x RU-X !  CN @ RU-CN !  NLAB @ RU-LB !  ['] RU-HOOK 'GEN-HOOK ! ;
+
 \ -- short-circuit and the conditional ---------------------------------
 
-:M GEN n_lor {: n | m -- :}
-   n >lhs @ GEN   oBNZ BR, TO m   n >rhs @ GEN   m >RES ;M
-:M GEN n_land {: n | m -- :}
-   n >lhs @ GEN   oBZ  BR, TO m   n >rhs @ GEN   m >RES ;M
+\ && and || (c4lc-design 14.42): C's are 1 or 0. c4's, BZ or BNZ over
+\ the right operand, leave the deciding operand's value, which a test
+\ needs and no more. Where the value is used, an operand that may be
+\ neither is made 1 or 0 (NORMB,: PSH, IMM 0, NE); where it is only
+\ tested -- TGEN's node (an if's, a loop's, ?:'s, !'s) or a statement's
+\ or a comma's that goes nowhere (EFFECT) -- the code is c4's still.
+\ 1 && b and 0 || b, kept by tree.f, are b's truth (KNUM?).
+: NORMB, ( n -- )  BOOLV? 0= IF oPSH OP,  0 oIMM OP2,  oNE OP,  RU-OFF THEN ;
+: KNUM? ( n nz -- f ) {: n nz -- f :}
+   n NUM? 0= IF 0 EXIT THEN  n >val @ 0<> nz = ;
+\ 1 && x or 0 || x as a test is x, and leaves x's value in A (RU-MARK)
+: KNUMCORE ( n -- n' ) {: n -- n' :}
+   n >TAG n_land = IF n >lhs @ -1 KNUM? IF n >rhs @ RECURSE EXIT THEN THEN
+   n >TAG n_lor = IF n >lhs @ 0 KNUM? IF n >rhs @ RECURSE EXIT THEN THEN
+   n ;
+:M GEN n_lor {: n | m t -- :}
+   n TRUTHOF @ = TO t   0 TRUTHOF !
+   n >lhs @ 0 KNUM? IF
+      n >rhs @ TGEN   t 0= IF n >rhs @ NORMB, RU-OFF THEN  EXIT THEN
+   n >lhs @ TGEN   t 0= IF n >lhs @ NORMB, THEN
+   oBNZ BR, TO m   n >rhs @ TGEN   t 0= IF n >rhs @ NORMB, THEN   m >RES ;M
+:M GEN n_land {: n | m x t -- :}
+   n TRUTHOF @ = TO t   0 TRUTHOF !
+   n >lhs @ -1 KNUM? IF
+      n >rhs @ TGEN   t 0= IF n >rhs @ NORMB, RU-OFF THEN  EXIT THEN
+   n >lhs @ TGEN   n >lhs @ KNUMCORE RU-MARK TO x   oBZ  BR, TO m   x RU-ARM
+   n >rhs @ TGEN   t 0= IF n >rhs @ NORMB, THEN   RU-OFF   m >RES ;M
 \ c4's ?: has its else-arm's type; with an unsigned arm in it both arms
 \ convert to the usual arithmetic type instead, as C says.
 : CONDU? ( n -- f )  DUP >body @ CT SWAP >else @ CT T-UNSBIN? ;
 : CONDT ( n -- t )   DUP >body @ CT SWAP >else @ CT T-UAC ;
-:M GEN n_cond {: n | m1 m2 -- :}
-   n >cond @ GEN   oBZ BR, TO m1
-   n >body @ GEN
+:M GEN n_cond {: n | m1 m2 x -- :}
+   n >cond @ TGEN   n >cond @ RU-MARK TO x   oBZ BR, TO m1   x RU-ARM
+   n >body @ GEN   RU-OFF
    n CONDU? IF n >body @ CT n CONDT CONVERT, THEN
    oJMP BR, TO m2
    m1 >RES
@@ -1169,10 +1267,10 @@ CREATE CNTM MMAX CELLS ALLOT   VARIABLE CNTN   0 CNTN !
 :M STMT n_cont   DROP CNT, ;M
 :M STMT n_empty  DROP ;M
 
-:M STMT n_if {: n | m1 m2 -- :}
+:M STMT n_if {: n | m1 m2 x -- :}
    TCUR @
-   n >cond @ GEN   oBZ BR, TO m1
-   n >body @ STMT
+   n >cond @ TGEN   n >cond @ RU-MARK TO x   oBZ BR, TO m1   x RU-ARM
+   n >body @ STMT   RU-OFF
    n >else @ IF
       oJMP BR, TO m2   m1 >RES   n >else @ STMT   m2 >RES
    ELSE
@@ -1190,10 +1288,11 @@ CREATE CNTM MMAX CELLS ALLOT   VARIABLE CNTN   0 CNTN !
 :M STMT n_while {: n | top m bb cb -- :}
    TCUR @
    BRKN @ TO bb   CNTN @ TO cb
-   CHERE TO top
+   CHERE TO top   LABEL-MARK
    -1 TO m
-   n >cond @ DUP KTRUE? IF DROP ELSE GEN  oBZ BR, TO m THEN
-   n >body @ STMT
+   n >cond @ DUP KTRUE? IF DROP ELSE
+      DUP TGEN  RU-MARK  oBZ BR, TO m  RU-ARM THEN
+   n >body @ STMT   RU-OFF
    oJMP top BACK,
    m 0< 0= IF m >RES THEN
    bb cb CHERE top RESOLVE-LOOP
@@ -1202,12 +1301,12 @@ CREATE CNTM MMAX CELLS ALLOT   VARIABLE CNTN   0 CNTN !
 :M STMT n_do {: n | top m bb cb cont -- :}
    TCUR @
    BRKN @ TO bb   CNTN @ TO cb
-   CHERE TO top
+   CHERE TO top   LABEL-MARK
    n >body @ STMT
-   CHERE TO cont
+   CHERE TO cont   LABEL-MARK
    n >cond @ DUP KINT? IF
       >val @ IF oJMP top BACK, THEN
-   ELSE GEN  oBNZ top BACK, THEN
+   ELSE TGEN  oBNZ top BACK, THEN
    bb cb CHERE cont RESOLVE-LOOP
    TCUR ! ;M
 
@@ -1217,11 +1316,12 @@ CREATE CNTM MMAX CELLS ALLOT   VARIABLE CNTN   0 CNTN !
    TCUR @
    BRKN @ TO bb   CNTN @ TO cb
    n >init @ ?DUP IF DUP ALLOCA-PRE EFFECT THEN
-   CHERE TO top
+   CHERE TO top   LABEL-MARK
    -1 TO m                              \ patch 0 is a real patch index
-   n >cond @ ?DUP IF DUP KTRUE? IF DROP ELSE GEN  oBZ BR, TO m THEN THEN
-   n >body @ STMT
-   CHERE TO cont
+   n >cond @ ?DUP IF DUP KTRUE? IF DROP ELSE
+      DUP TGEN  RU-MARK  oBZ BR, TO m  RU-ARM THEN THEN
+   n >body @ STMT   RU-OFF
+   CHERE TO cont   LABEL-MARK
    n >step @ ?DUP IF DUP ALLOCA-PRE EFFECT THEN
    oJMP top BACK,
    m 0< 0= IF m >RES THEN
@@ -1268,7 +1368,7 @@ VARIABLE CURSW   0 CURSW !
 4096 CONSTANT SWRANGE
 
 :M STMT n_case {: n | w i -- :}
-   CURSW @ TO w
+   CURSW @ TO w   LABEL-MARK
    w 0= IF ." c4fc: case outside a switch" .AT CR ABORT THEN
    w w.cv @ IF
       n >val @ w w.cv @ V,   CHERE w w.ca @ V,
@@ -1279,7 +1379,7 @@ VARIABLE CURSW   0 CURSW !
       CHERE  w w.ent @  i CELLS +  !
    THEN ;M
 :M STMT n_default {: n | w -- :}
-   CURSW @ TO w
+   CURSW @ TO w   LABEL-MARK
    w 0= IF ." c4fc: default outside a switch" .AT CR ABORT THEN
    CHERE w w.def ! ;M
 

@@ -347,6 +347,9 @@ int login_main(int argc UNUSED_PARAM, char **argv)
 		LOGIN_OPT_f = (1<<0),
 		LOGIN_OPT_h = (1<<1),
 		LOGIN_OPT_p = (1<<2),
+#ifdef __c4__
+		LOGIN_OPT_S = (1<<3),
+#endif
 	};
 	char *fromhost;
 	char username[USERNAME_SIZE];
@@ -392,7 +395,13 @@ int login_main(int argc UNUSED_PARAM, char **argv)
 	bb_daemon_helper(DAEMON_CLOSE_EXTRA_FDS);
 
 	username[0] = '\0';
+#ifdef __c4__
+	/* C4IX (plan-nonroot.md NR3): -S, the seat not taken -- init's console
+	 * logins on a desktop boot whose display is a user's session */
+	opt = getopt32(argv, "f:h:pS", &opt_user, &opt_host);
+#else
 	opt = getopt32(argv, "f:h:p", &opt_user, &opt_host);
+#endif
 	if (opt & LOGIN_OPT_f) {
 		if (!run_by_root)
 			bb_simple_error_msg_and_die("-f is for root only");
@@ -599,7 +608,8 @@ int login_main(int argc UNUSED_PARAM, char **argv)
 	 * before change_identity drops it; init resets the seat to root when
 	 * the session ends. Only /bin/login (a console or guest login) does
 	 * this: an SSH login (Dropbear, no login applet) never owns the seat. */
-	setseat(pw->pw_uid);
+	if (!(opt & LOGIN_OPT_S))
+		setseat(pw->pw_uid);
 #endif
 	change_identity(pw);
 	setup_environment(pw->pw_shell,

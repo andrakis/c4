@@ -90,6 +90,8 @@ VARIABLE DESS   VARIABLE DESN
 \ 16-bit loads and store, logical shift right (docs/c4-16bit.md)
 90 CONSTANT oLH   91 CONSTANT oLHU  92 CONSTANT oSH   93 CONSTANT oLSR
 94 CONSTANT oLCU
+\ 4-byte loads and store, 4-byte sign extension (docs/c4-32bit-access.md)
+95 CONSTANT oLW   96 CONSTANT oLWU  97 CONSTANT oSW   98 CONSTANT oSXW
 
 BEGIN-STRUCTURE SYMR
    FIELD: y.name  FIELD: y.nlen  FIELD: y.type  FIELD: y.class  FIELD: y.val
@@ -163,7 +165,12 @@ VARIABLE TP                             \ the token cursor
 \ whatever was compiled next; c4lc gets it right because its labels sit
 \ in the instruction list and break the chain.
 VARIABLE LABMAX   -1 LABMAX !
-: LABEL@ ( addr -- )  LABMAX @ MAX LABMAX ! ;
+\ NLAB counts the places code can be arrived at from somewhere else --
+\ every branch target, and each loop's head and a case's start, which
+\ c4lc labels as it reaches them (gen.f's RU-HOOK, c4lc-gen's g:nemit)
+VARIABLE NLAB   0 NLAB !
+: LABEL-MARK ( -- )  1 NLAB +! ;
+: LABEL@ ( addr -- )  LABMAX @ MAX LABMAX !  LABEL-MARK ;
 : LABEL-RESET ( -- )  -1 LABMAX ! ;
 : LABEL-HERE? ( -- f )  LABMAX @ CHERE >= ;
 

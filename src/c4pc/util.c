@@ -105,6 +105,17 @@ void *smap_del(smap *m, const char *k) {
   return v;
 }
 
+/* the next key and value from slot *I on (*I is moved past it): 1, or 0
+ * past the last. For walking a map that is not changed meanwhile (a drive's
+ * files, written out: pc/hv.c's home drive) */
+int smap_next(smap *m, u32 *i, const char **k, void **v) {
+  while (*i < m->cap) {
+    u32 j = (*i)++;
+    if (m->k[j] && m->k[j] != TOMB) { *k = m->k[j]; *v = m->v[j]; return 1; }
+  }
+  return 0;
+}
+
 /* ---- u32 -> pointer: the same, keyed by number (0 is a key too) ---- */
 struct imap { u32 cap, n, used; u32 *k; u8 *st; void **v; };   /* st: 0 empty, 1 full, 2 tomb */
 static u32 ihash(u32 x) { x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16; return x; }

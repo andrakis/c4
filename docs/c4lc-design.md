@@ -780,6 +780,77 @@ stops a link.
 in c4lc and in c4fc, and the two still emit the same bytes (c4fc's side
 is in [c4fc-design.md](c4fc-design.md), "Integer types").
 
+
+### 13.2 Weak symbols (2026-12-29, plan-c4cxx X6)
+
+`__attribute__((weak))`, between a declarator's stars and its name, after
+a prototype's parameters, or ahead of the type at file scope (before or
+after `static`/`extern`: opendoas's `__attribute__((weak)) void
+__explicit_bzero_hook(...)`), as `constructor` goes, sets the symbol's
+`ATTR_WEAK` (0x100). The gcc port's assembler (c4as) is to set the same bit
+for `.weak` and for every global symbol of a `.comdat` group, and c4cxx for
+its link-once code (inline functions, template instances, key-less
+vtables), which is the same rule.
+
+- **A weak definition gives way (c4rlink, `weak_plan`).** Of a name's
+  definitions, the first that is not weak is kept, or else the first weak
+  one. Every reference of the units whose copy gave way moves to it: calls
+  and other code addresses (`code_ref`, an exact entry), code addresses in
+  data (vtables), and a global's data references (as a tentative
+  definition's, `ref_at`). Their own copies stay, unreached, and gc drops
+  the functions. No warning; two that are not weak are as 13.1 has them.
+- **A weak extern nothing defines is 0** in a program, in code and in data,
+  and its patch goes, so that no loader moves it. A `-r` library leaves it
+  for the link that uses the library. It links no `--start-lib` member (as
+  ld does no archive's: libgcc's thread checks of pthread's functions),
+  though a member linked for another reason resolves it.
+- **c4lc does not make a weak function's body part of another:** `-O`
+  neither inlines it (T3, T4: `t:noinline?`) nor tail-calls it (c4opt's
+  `JSR f; LEV` -> `JMP f+2` takes the callee's ENT from this unit's copy,
+  and c4rlink moves only calls to the entry).
+- **A definition in the static link beats a shared library's**, weak or
+  not: a name some input defines is resolved there, and only what no input
+  defines is left to the `-l` library (and so to the loader), as ELF has
+  it. A weak extern a `-l` library defines stays a reference for the
+  loader; only one nothing defines is 0.
+- c4fc drops the attribute with the others it has no use for (not yet
+  refused). `test-c4lc-weak`: three units, three link orders, 32 and 64
+  bits, plain and `-O`.
+
+### 13.3 Constructor and destructor priorities (2026-12-29, plan-c4cxx X6)
+
+`__attribute__((constructor (N)))` and `destructor (N)` (and on a
+prototype, after its parameters) give the function's entry in the
+constructor or destructor list priority N; one without is 65535. A program
+runs constructors lowest priority first and destructors highest first, as
+gcc's `.init_array.N` and `.fini_array.N` do; those of one priority in link
+order, as before. The lists in a `.c4r` stay one word an entry, so no loader
+changed: the priorities are in the object, and c4rlink orders the lists.
+
+- **The object's `prio` chunk** (in the extension trailer after S, docs/
+  c4-explorer.md 2.1; its last letter lower case, so a tool that changes
+  the code keeps it): the tag `prio` (the bytes p r i o, low first), a
+  length word, then one word for each constructor list entry, in the
+  list's order, then one for each destructor list entry: each its priority.
+  The length is (constructors + destructors) x the word's bytes. An object
+  whose entries are all 65535 has no chunk, so it is the bytes it was. c4lc
+  writes it (c4lc-gen's `g:priochunk`) before SVAR and SMAP; the gcc port's
+  c4as writes it from `.c4ctor SYM,PRIO` and `.c4dtor SYM,PRIO`.
+- **c4rlink** reads it (load-c4r.c keeps it for c4rlink only, with
+  `LOADC4R_SVAR`), gives each merged entry its priority, and sorts the
+  lists (`order_cnde`, a stable insertion sort: nothing moves when all are
+  65535). A `-r` library writes the chunk for its merged lists when any
+  entry has a priority, for the link that uses it.
+- In a static link libc's own constructors are entries like the program's,
+  at 65535, after the program's in link order: a constructor of the
+  program's with a priority runs before them, and one that prints there
+  finds stdio not set up. gcc keeps 0-100 for the implementation; giving
+  libc's constructors and destructors such a priority is left for the gcc
+  port's libstdc++ step.
+- `test-c4lc-prio`: three units against gcc's build of the same files
+  (constructors note their order, `main` prints it, destructors print),
+  three link orders, 32 and 64 bits, plain and `-O`, and through a `-r`
+  library.
 ### 14.1 The types
 
 | type | code (+2 per `*`) | `sizeof` | value range |
@@ -1422,9 +1493,10 @@ checks each of these, its golden gcc's, at 32 and 64 bits, plain, `-O` and
   which is not `== true`. It converts at an assignment, a compound assignment,
   a `return`, a cast, a local's initializer and a prototyped argument, from a
   float by comparing with 0.0 and from a long long by both its words. An argument
-  through a function pointer does not convert, as it never has. Storing a long
-  long in one with no cast is refused rather than cut to its low word. A global's
-  constant initializer stays as written.
+  through a function pointer does not convert, as it never has. A long long
+  stored in one with no cast converts by both its words too (14.35); it used
+  to be refused rather than cut to its low word. A global's constant
+  initializer stays as written.
 - **Function pointers with floats in their signatures** (`p:FN0`, `p:fnsigs`).
   `float (*anim_length)(...)` used to be refused, and every unit of the
   collection declares it. A pointer that returns or takes a float or a double now
@@ -2548,6 +2620,113 @@ say, to an `int`. A function used before its definition in the same unit
 is still found (`g:prepass`). `test-c4lc-stdc` checks the refusal
 (`src/tests/c4lc_undecl.c`).
 
+### 14.33 A tested value still in A (2026-12-27)
+
+**The waste.** `return uthr_slot ? (int *)*uthr_slot : 0;` (libc4ix's
+`uthr_tb`) worked out `uthr_slot` for the test and then again for the
+arm, though BZ leaves A as it was: under `-fpic` that is six
+instructions, `IMM off; PSH; IMM __c4_dbase; LI; ADD; LI`, before the
+`LI` the arm wanted. The same in `p && p->x`, `if (p) return *p;`,
+`s.p ? *s.p : d`, `a[i] ? a[i] : d`, and in the body of `while (p)` and
+`for (; p;)`.
+
+**The rule.** After the branch of `?:`, `&&`, `if`, `while` or `for`
+falls through, A holds the tested value, so the first read of exactly
+that lvalue takes it from A instead of emitting it, provided:
+- nothing has been emitted since the branch: no instruction (so no call,
+  no store, no `++`), and no label (a loop head, a `case`, a `goto`'s
+  target: code can arrive there with something else in A). `-g`'s line
+  items do not count, so `-g` changes no byte (§15);
+- the tested expression reads a non-volatile object and does nothing
+  else: a variable (local, global or extern), `*`, `->`, `.` and `[]` of
+  such, a subscript a number or such a variable. Nothing volatile at any
+  level of any of it, so a pointer to volatile is read again too (more
+  than C asks, and simple);
+- its value is a load, not an address: no struct, no array; and no
+  `long long` or float, whose test is a call or a comparison, not the
+  value;
+- its names still mean the same objects: a block may have declared one
+  again (`if (p) { static int *p = &q; return *p; }` reads the inner p).
+
+`||` is left alone: after BNZ falls through, the value is 0, and nobody
+dereferences it. A volatile is read again, as C asks.
+
+**Where.** c4lc-gen.lisp's `g:rmark` (after `g:texpr`), `g:rarm!` (after
+the branch) and `g:rhit?`/`g:rtake` at the top of `g:expr`; `g:nemit`
+counts what `g:emit` emits. c4fc does the same (gen.f's `RU-MARK`,
+`RU-ARM`, `RU-HOOK` through a hook on its GEN generic, dsl.f's
+`HOOKED-GENERIC:`), with `CN` and a label count, `NLAB` (emit.f), bumped
+at every branch target, loop head and case, for `g:nemit`: test-c4fc
+holds the two to the same bytes, C4IX's kernel and c4th included.
+
+**What it changed.** The old compiler and the new each compiled every
+unit of the 64-bit disk, the 32-bit images and the CD (helios
+`~/gate/ternreuse/wrap.sh`, `sum.sh`): 6,924 compiles, none failing with
+either. 1,554 of the 32-bit objects and 690 of the 64-bit ones changed,
+none grew, and they are 165,052 and 152,928 bytes smaller (0.12% and
+0.13% of them, `-g`'s maps included; `cmp/changed.tsv` lists each with
+its saving). The most: C4IX's `sh` (5,416 bytes at 64 bits), C4KE
+(2,776 at 32), `hvweb` and `c4si` (about 2,200 each), the kernel's `vfs`
+and `mmu` (2,140 and 1,860). `uthr_tb` is `IMM; PSH; IMM; LI; ADD; LI;
+BZ; LI; JMP` under `-fpic` now, and `IMM; LI; BZ; LI; JMP` without.
+
+`test-c4lc` checks `src/tests/c4lc_ternreuse.c`: twenty functions, each
+with globals of its own, so that c4rdump's patch listing says how often
+each is read (`src/c4sp/tests/ternreuse.sh`): once where the value is
+taken from A, and every time where a volatile object, a volatile pointer,
+a pointer to volatile, a call, a store, a test with a side effect, a name
+declared again or a loop head comes between. Plain, `-O`, `-g` and
+`-minline`, with gcc's answers at 64 bits and, by lc32, at 32. It is in
+`C4FC_GEN_SWEEP` and `C4SC_BACK_DIFF` too.
+
+### 14.34 `#include_next` (2026-12-27)
+
+gcc's `#include_next <NAME>` is `#include <NAME>` searched for in the `-I`
+directories after the one the file it is in was found in. A header uses it
+to wrap the one of the same name it hides: bsd-games' `include/stdio.h`,
+`stdlib.h`, `string.h`, `signal.h`, `termios.h` and `sys/cdefs.h`,
+`sys/poll.h`, `sys/ttydefaults.h` add BSD's extras to the system's, and
+gnulib's replacement headers, in many GNU packages, do the same. c4lc
+stopped at it ("unknown directive"), so bsd-games' own build could not
+compile a unit (plan-bsdbuild B3).
+
+**c4lc** (`c4lc-pp.lisp`): `pp:resolve` leaves in `pp:lastnext` the `-I`
+directories after the one a file was found in, `(list DIRS)`, or false
+when it was not found through the list (the file compiled, a `"..."`
+beside its includer, an absolute name). `pp:include` carries it in the
+PPDir marker before the file's tokens, and the includer's in the one
+after, as it carries the directory and the name, so `pp:curnext` is the
+current file's while its tokens are read. `#include_next` resolves with
+ANGLE `'Next`: `pp:curnext`'s directories, or, in a file not found
+through the list, the whole list as `<...>` has it, as gcc does (gcc
+warns in the main file). Its name may be `"..."` or `<...>`: the search
+is the same. The lexer reads `<NAME>` after `#include_next` as one header
+name, as after `#include` (`c4lc-lex.lisp`). A name no later directory
+has stops the compile: "cannot find include_next: NAME". The guard
+optimisation (14.29) is keyed by a header's text, so a wrapper and the
+header it wraps are two headers to it.
+
+**c4fc** (`pp.f`) is the same: the index of the `-I` path after a file's
+own, per file serial (`FNEXT`, beside `FDIR` and `FNAME`), -1 when not
+found through the list; `PP-RESOLVE-NEXT`, and the directive
+`include_next`; `lex.f` arms the header-name scan for it.
+
+**The test**: `src/tests/c4lc_inclnext.c` with `-I src/tests/inclnext/a
+-I .../b -I .../c`: a wrapper of a guarded header included twice, a
+chain of three, a name with a directory that skips a directory without
+it, `#include_next` in the file compiled, and the `"..."` form; gcc's
+answers (`c4lc-inclnext.txt`) from the Lisp at 64 bits and lc32 at 32
+(test-c4lc), c4lc's tokens and image from c4fc (test-c4fc), and
+`c4lc_inclnext_miss.c`'s failure.
+
+**What it changed**: nothing compiled before. Every unit of the 32-bit
+images and the 64-bit disk was compiled by the old compiler and the new
+(helios `~/gate/bsdbuild/pjob3.sh` on penguin, the old c4sc-host and
+c4sc-host32 kept from before the change): 6,118 objects, 4,043 at 32 bits
+and 2,075 at 64, all the same
+bytes, none failing with one and not the other (test-c4lc, test-c4fc,
+test-c4ix-c99 and test-c4ix-bsdbuild pass with it).
+
 ## 15. Source maps: `-g` (track S, S0-S2, 2026-10-24)
 
 docs/c4-explorer.md §2 is the design. This section records what c4lc does.
@@ -2710,3 +2889,536 @@ nothing is noted, and with it the image is the same up to the end of S.
 **Still to come**:
 - S4 and S5: c4fc and c4cc;
 - S6: maps on by default.
+
+### 14.35 A long long made a `_Bool` without a cast (2026-12-28)
+
+At 32 bits a long long is two words, and its value in A is where they are.
+A cast to `_Bool` already made it `x != 0LL`; anywhere else C converts (an
+assignment, a compound one, a local's initializer, a `return`, a
+prototyped argument) c4lc stopped: "a long long made a _Bool without a
+cast", refused rather than cut to the low word. PostgreSQL 17's search
+without SIMD (`port/simd.h`, `vector8_has_le`) stores a 64-bit mask in a
+`bool` so, and its JSON lexer and UTF-8 checks use it (study-mariadb.md,
+gap F10).
+
+**c4lc** (`c4lc-gen.lisp`): `g:convert!` and `g:sconv!` make a long long a
+`_Bool` with `g:llbool!`: the value's address pushed and `__c4ll_nz`
+called, as the truth of a condition is (`g:texpr`). At 64 bits a long long
+is the word, and the conversion was the word's already. No unit that
+compiled before compiles differently: each such conversion was a stop.
+
+**c4fc** has no `_Bool`.
+
+`src/tests/c4lc_llbool.c` (test-c4lc-vla, gcc's golden): each conversion,
+a mask whose low word is 0, the top bit, -1, and simd.h's function itself.
+
+### 14.36 A comma expression as `?:`'s middle operand (2026-12-28)
+
+C's grammar is `logical-OR-expression ? expression : conditional-expression`:
+the middle operand is a whole expression, commas and all, so `c ? f(), 1 :
+0` is `(f(), 1)` when `c` holds. c4lc read it as an assignment expression
+and stopped at the comma: "expected colon in conditional". PostgreSQL 17's
+`pgstat_should_count_relation` and `INSTR_TIME_SET_CURRENT_LAZY` (13 of its
+units) and SQLite's `putVarint32` are written so (study-mariadb.md, gap F2).
+
+**c4lc** (`c4lc-parse.lisp`): `p:climb` parses the middle operand with
+`p:fullexpr`, which makes a `(comma ...)` node as a statement's would. The
+third operand stays a conditional expression. Only units that stopped at
+such a comma compile differently.
+
+**c4fc** still reads an assignment expression there (`parse.f` defines
+`FULLEXPR` after `EXPR`).
+
+`src/tests/c4lc_condcomma.c` (test-c4lc-vla, gcc's golden): PostgreSQL's
+and SQLite's macro shapes, an assignment in the middle, a middle not taken
+(its calls not made), and a nested one.
+
+### 14.37 `sizeof` of a call in a constant expression (2026-12-28)
+
+A constant expression may ask `sizeof` of any expression, which names a type
+and is not evaluated: `sizeof (f (x))` is the size of what `f` returns,
+and `f` is not called. c4lc's constant folder (`p:ctyof`) typed variables,
+members, `[ ]`, `*`, `&`, casts and `++`/`--`, and stopped at a call: "sizeof
+of this expression is not a constant here". PostgreSQL without
+`_Static_assert` checks its list macros' types with `StaticAssertStmt`'s
+fallback, `((void) sizeof (struct { int static_assert_failure : COND ? 1 :
+-1; }))`, and `dlist_container (T, m, dlist_tail_node (&h))` puts
+`sizeof (dlist_tail_node (&h))` in that width: 23 of its units
+(study-mariadb.md, gap F4).
+
+**c4lc** (`c4lc-parse.lisp`): each prototype and definition notes its
+name and return type (`p:fnrets`, emptied with `p:gvars` for each unit),
+and `p:ctyof` types a `call` node by it. A call to a function not declared
+before it stops, as before, with its name. A call through a pointer
+(`calle`) is not typed here. And `&p->m` of a struct member, which the list
+macros ask of their head (`sizeof (&lock->procLocks)`): `p:carray?` took
+any member whose record has a byte count for an array, and a struct
+member's has one too; it is an array only when its type is not a struct's
+(`p:svalue?`). And an operator's result (`p:ctyop`): PostgreSQL's
+`pg_atomic` macros ask `sizeof (startptr + count)`, two 64-bit unsigneds,
+whose sum C makes an `unsigned long long`: a pointer's type for `+` and `-`
+on one, `int` for a pointer difference, then the floats, the long longs,
+and `p:uac` for the rest; a shift is its left operand promoted, a
+comparison or `&&` an `int`, a number its own type.
+
+**c4fc**: its bit-field widths take a constant expression without `sizeof`
+of an expression (unchanged).
+
+`src/tests/c4lc_szcall.c` (test-c4lc-vla, gcc's golden): PostgreSQL's
+assertion as it expands, with calls, members, a local, `&` of a struct
+member and a null pointer's member, in a bit-field's width and an array's
+size, and the calls counted (none made). All 23 of PostgreSQL's units that
+stopped here compile: one needed the call, 21 the struct member, and
+xlog.c the operator.
+
+### 14.38 Functions that return function pointers (2026-12-28)
+
+`T (*f(A))(B)` declares a function `f` taking `A` that returns a pointer
+to a function taking `B` returning `T`; `T (*(*p)(A))(B)` declares a
+pointer to such a function. c4lc read neither: "bad global declaration"
+for the first, ") in a function pointer declarator" for the second.
+SQLite's `sqlite3_vfs.xDlSym`, `unixDlSym` and `sqlite3OsDlSym` are
+written so, and its cast of `dlsym` is the second's abstract form
+(study-mariadb.md, gap F1).
+
+**c4lc** (`c4lc-parse.lisp`): every function pointer is a word here, so
+both are read by taking the returned pointer's type from `(B)` first:
+
+- `p:fnptrdecl` sees a group in the group, `( * ( *`, and `p:fnptrnest`
+  takes the inner tokens, reads `(B)` after them as the returned
+  pointer's type, then reads the inner tokens, `(*p)(A)`, as a
+  declarator of their own with that type for their `T`. A group may be
+  one again, and the name may be missing (a cast, `sizeof`) or an
+  array. Members, locals, parameters, typedefs and type names all go
+  through `p:fnptrdecl`.
+- `p:declarator` (file scope) sees `( * NAME (` and `p:fnretfn` puts
+  `(A)` back after the name, as a function typedef's declarations do,
+  and reads `f`'s prototype or definition returning the pointer's type.
+  A block-scope prototype of such a function is still refused.
+
+Only units that stopped at such a declarator compile differently.
+
+**c4fc** reads neither still.
+
+`src/tests/c4lc_declfn.c` (test-c4lc-vla, gcc's golden): a prototype and
+a definition, a definition with none before it, struct members, a local,
+an array of them, a parameter, a cast, `sizeof`, and calls through each.
+
+### 14.39 Case labels in blocks inside the switch (2026-12-28)
+
+C allows a `case` or `default` label anywhere in a switch's statement,
+not only at the top level of its braces: Duff's device puts them in a
+`do` loop's body, and SQLite's amalgamation puts some in an `if`'s block.
+c4lc took them only at the top level, as c4cc did, and stopped at one in
+a block: "semicolon" (study-mariadb.md, gap F3, whose stand-in was
+`nestfix.py`).
+
+**c4lc** (`c4lc-parse.lisp`): while the parser is in a switch's body
+(`p:swdepth`), `p:stmt` reads a case or default label as a label of its
+own, `$caseN` (`p:nestedcase`), and records it for the innermost switch.
+`p:switchstmt` then begins the switch's items with `case C: goto $caseN;`
+for each. So the generator, the optimizer and the inliner see a goto and
+a label, which they all handled already (M7b): a function with one is not
+inlined, and no branch with a label in it is dropped as dead. A switch in
+a nested block keeps its own labels. Only units that stopped at such a
+label compile differently.
+
+**c4fc** still takes them at the top level only.
+
+`src/tests/c4lc_nestcase.c` (test-c4lc-vla, gcc's golden): Duff's device
+at each remainder, labels in an `if`'s block, a nested block, a `while`'s
+body and just before a `}`, two in a row, a nested default, and a switch
+in a nested block with nested labels of its own.
+
+### 14.40 Calls through pointers to variadic functions (2026-12-28)
+
+A direct call to a variadic function passes the arguments past the named
+ones as c4cc did: `__c4cc_make_va` bundles them, and the va pointer it
+gives fills the one slot after the named parameters, where the callee's
+`va_start` looks. A call through a pointer passed every argument as
+written, and a pointer's type did not say whether the function was
+variadic, so a variadic function called that way took its first extra
+argument for its va pointer. SQLite calls libc's `fcntl` through
+`osFcntl`, a pointer from its syscall table cast to `int (*)(int, int,
+...)`, and a file lock's `struct flock *` was read as a va pointer: a
+page fault at the first file database (study-mariadb.md, gap F12).
+
+**c4lc**: a parameter list with `...` is always parsed (`p:vaparams?`) and
+gives a function pointer type of its own, whose `p:fnsigs` entry carries
+ARGC, its named parameters and the va slot (`p:newfnty/va`; `p:fnfind`
+keeps variadic and plain signatures apart). A call through a pointer of
+that type, a variable's (`g:call/n`) or any other expression's
+(`g:callexpr/2`, casts included), pushes the named arguments converted to
+their types and the rest with C's default promotions, then bundles the
+rest as a direct call does (`g:vabundle`). Only units that call through
+such a pointer compile differently.
+
+**c4fc** still passes them as written.
+
+`src/tests/c4lc_vaptr.c` (test-c4lc, through the preprocessor beside
+c4lc_vwide's, plain, -O and -minline at 32 and 64 bits; gcc's golden): local, global,
+typedef, array and struct-member pointers, SQLite's generic table cast
+back at the call, fcntl's shape (two named, a pointer written through),
+a string, no extra argument at all, and direct calls as before.
+
+### 14.42 && and || are 1 or 0 (2026-12-29)
+
+c4's `a && b` is `a; BZ L; b; L:` and its `a || b` `a; BNZ L; b; L:`,
+which leave in A the operand that decided: `s && 5` was 5, `!s || 7` 7,
+and `p || n > 0`, with p a pointer, p. C has 1 or 0 (6.5.13, 6.5.14). A
+test needs no more than c4's, and most of these are tests; a value is
+another thing. SQLite's index range scan (where.c) looks its seek opcode
+up as `aStartOp[(start_constraints<<2) + (startEq<<1) + bRev]`, with
+`start_constraints = pRangeStart || nEq>0` and `startEq = !pRangeStart
+|| pRangeStart->eOperator & (WO_LE|WO_GE)`: the pointer, shifted, read
+far past the table, and a `select ... where y > 1` on an index killed
+sqlite3 at both word sizes (study-mariadb.md, F16).
+
+**c4lc** (`c4lc-gen.lisp`): where an && or || has its value used, an
+operand that may be other than 1 or 0 (anything but a comparison, a `!`,
+or a float, whose truth is a comparison) is made 1 or 0 (`g:normbool!`:
+PSH, IMM 0, NE): for &&, the right one (a left one that decides is 0
+already); for ||, both, the left before its BNZ. A test's expression
+(`g:texpr`: an if's, a loop's, ?:'s and !'s, `g:truthof`) and a
+statement's whose value goes nowhere (`g:effect/0`) have c4's code
+still. `c4lc-tree.lisp`: `1 && b` and `0 || b` fold to b only when b is
+1 or 0 itself, and to 1 or 0 when b is a constant (so an `if` on `1 &&
+0` is folded away, as before), else stay for the generator, which makes
+them b alone in a test, as before, and b's 1 or 0 elsewhere; `5 || b` is
+1, `0 && b` 0.
+
+**c4fc** has the same, line for line (`gen.f`'s TGEN, NORMB,, KNUM?,
+KNUMCORE; `tree.f`'s BOOLV? and FOLD), so the two compilers' code stays
+the same; test-c4lc-vla runs `c4fc_logval.c` (no long long or floats,
+which c4fc has not) through c4fc against gcc's answers. test-c4lc's
+`c4lc_l2.c`, whose output must be
+c4cc's (c4's own compiler, c4's values), prints `x != 0` for its
+`x = 0 || side(8)`. test-c4lc-vla: `c4lc_logval.c` (gcc's golden,
+at 32 and 64 bits, plain, -O and -minline): values assigned, returned,
+passed, indexed, shifted, summed, from pointers, ints, chars, long longs
+and floats, nested, with constants, short-circuiting counted; the same in
+tests; SQLite's lookup.
+
+### 14.43 Long long values in a brace initializer, with casts (2026-12-28)
+
+A global's brace element is folded one of two ways. An integer constant
+expression goes to `p:initconst`, whose evaluator works on all of a long
+long's 64 bits at 32 bits (E1). Anything with a string, a float, an `&`,
+a name that is no constant or a type name goes to `p:cfold`, which also
+folds addresses but works in the word. A cast is a type name, so at 32
+bits `{ "admin", ((AclMode) (1 << 9) & 0xFFFFFFFF) << 32 }`, AclMode an
+unsigned long long, had its shift done in the word: 512, not 512 << 32.
+PostgreSQL's `role_priv_map[]` holds `ACL_GRANT_OPTION_FOR(ACL_CREATE)`
+so, and `pg_has_role(..., 'MEMBER WITH ADMIN OPTION')` answered as
+'MEMBER' did (its privileges test; study-mariadb.md, gaps X1 and F14).
+
+**c4lc** (`c4lc-parse.lisp`): at 32 bits `p:foldscan` takes a cast to an
+integer type (int, unsigned, long, short, char, signed, qualifiers, or a
+typedef of an integer type: `p:intcast-end`) for no type name, and an `&`
+after an operand for the binary one, not an address (`p:foldscan/p`'s PO):
+so such an element is an integer constant expression still, and
+`p:initconst` folds it. At 64 bits a long long is the word, `p:cfold` gets
+it right, and nothing changes there (`p:initconst` does not yet type a
+cast to unsigned long long at 64 bits as `p:cfold` does).
+
+**c4fc** has no long long.
+
+`src/tests/c4lc_llinit.c` (test-c4lc-vla, gcc's golden): PostgreSQL's
+table, mixed members with negative and shifted long longs and casts to
+short and unsigned char, an array of unsigned long longs built with casts,
+and a scalar for comparison.
+
+### 14.44 Hex and octal literals have C's types (2026-12-29)
+
+c4's rule (14.3) kept an unsuffixed literal a signed int however large,
+and `-conforming` gave C's types (14.19) only where it was asked for,
+which C4IX's `cc` never does. So without it `0x80000000` was -2^31 at
+32 bits: `0x80000000 / n` was negative, `0xFFFFFFFF / 7` 0, `0xF0000000
+>> 28` -1, `0x80000000 > 0` false; and at both word sizes `0xFFFFFFFF +
+(unsigned long long) 1` wrapped or did not as the word did, and `-1 <
+0xFFFFFFFF` was true (study-mariadb.md, F15).
+
+**c4lc** (`c4lc-lex.lisp`, `lex:chex`): a hex or octal literal is typed as
+`-conforming` types every literal (`lex:ctok`): unsigned int from 2^31 to
+2^32-1, then long or long long, then unsigned past the signed range, the
+`u` and `l` suffixes as C has them. A decimal literal keeps c4's rule
+without `-conforming`. The C c4lc splices in itself (`p:llsrc`,
+`p:fpsrc`) is lexed with c4's rule still (`p:withll`, `p:withfp`).
+
+**c4fc**'s lexer (`lex.f`, HEXK) types them so too, at 64 bits, its one
+word size, so its tokens stay c4lc's (test-c4fc lexes the tree with
+both). test-c4lc-vla: `c4lc_hexlit.c` (gcc's golden) at 32 and 64 bits,
+plain, -O and -minline: division, shifts, wrapping, comparisons with
+ints, negation, widening to 64 bits, octal, a table's initializer,
+literals past 32 and past 63 bits, and small ones and suffixes as
+before.
+
+### 14.45 `-mlp64`: four-byte ints at 64 bits, storage (plan-lp64 L2a, 2026-12-28)
+
+At 64 bits c4's `int` is the word (14.1). Real 64-bit Unix is LP64: `int`,
+`unsigned`, `int32_t` and `float` are 4 bytes, `long`, pointers and
+`size_t` 8. PostgreSQL's tuples, pages and catalog structs are laid over
+those 4-byte types (~/gate/plans/plan-lp64.md, which measured why c4's own
+code stays as it is: about 8,100 places in it take `int` for a word).
+`-mlp64` gives a unit the LP64 model; `-milp64` is today's, and the
+default. At 32 bits both are ILP32 and change nothing. This is the
+storage half; what an `int`'s arithmetic gives is L2b's (14.46), so a
+value past 32 bits is cut where it is stored, as it would be in C's 4
+bytes, and not before.
+
+- **Sizes:** `int`, `unsigned`, `__c4_int32` and `float` are 4 bytes and
+  4-aligned (`p:w4?`, `t:w4?`, `g:w4?`: the parser's, the tree pass's and the
+  generator's sizes agree). Arrays and members pack by them, so struct
+  layout is gcc -m64's (`p:slayout` as before, with these sizes); a bit-field
+  of an `int` type has a 4-byte unit.
+- **Function pointers are pointers.** c4 has typed a pointer to a function
+  returning `void`, `char` or `int` as `int` (14.25). Under `-mlp64` every
+  function pointer has a type of its own (`p:fnsig`), 8 bytes, so a table of
+  them is a table of pointers.
+- **Loads and stores:** `LW` (an `int` or `int32_t`), `LWU` (an `unsigned`
+  or a `float`) and `SW`, the 4-byte opcodes (plan-lp64 L1), wherever such a
+  value is in memory: globals, members, elements, through pointers, and a
+  local or a parameter in its word slot, read and written by its low four
+  bytes there (so `*&i` and `i` agree). An `unsigned` load needs no mask:
+  `LWU` zero-extends. Initialized data writes 4 bytes for each (`g:put4`),
+  and a wide string's characters are 4 bytes (`wchar_t` is an `int`).
+- **An address cannot initialize a 4-byte int** (`int x = (int)&y;` at file
+  scope, or such an element): an error, as gcc's. A pointer's or a function
+  pointer's slot is patched as a word, as always.
+- **The image says it:** an `-mlp64` object or image is format version 4
+  (c4r.lisp's `c4r:lp64`): v3's layout, its ints 4 bytes. load-c4r.c loads
+  it. c4rlink links only units of one model and writes theirs, an LP64
+  program's `-l` libraries at `/lib/lp64/`, and C4IX's loader refuses a
+  library of the other model (plan-lp64 L3; src/c4cc/README.md's format).
+- **Headers** are told by `__LP64__`, `_LP64` and `__c4_lp64__`, defined
+  by both drivers (c4lc.lisp, c4sc's body.h) under `-mlp64` at 64 bits.
+
+Measured: the 6,432 compiles of the 2026-12-26 full compare run (the
+64-bit disk, the 32-bit images, the CD), without the flag, are the same
+bytes before and after (helios ~/gate/lp64/cmp-l2a.txt).
+
+Tests: `c4lc_lp64.c` (sizes, offsets, a struct's bytes, strides, extending
+loads, neighbour-keeping stores, initialized data, an address-taken local,
+bit-fields, function-pointer tables, floats, a wide string), gcc -m64's
+golden at 64 bits by the Lisp and lc64, gcc -m32's at 32, in test-c4lc
+plain, `-O` and `-minline`.
+
+### 14.46 `-mlp64`: C's int at 64 bits, semantics (plan-lp64 L2b, 2026-12-29)
+
+14.45 made `-mlp64`'s ints 4 bytes in memory and left their arithmetic
+the word's. This is the other half: under `-mlp64` on a 64-bit target the
+unit computes as gcc -m64 does. At 32 bits, and without the flag, nothing
+here changes (every rule below asks `p:lp?`, `g:lp?` or `t:lp?` first).
+
+- **`int` is C's 32-bit int.** It takes `__c4_int32`'s machinery (14.19)
+  whole: kept sign-extended in a word, a result that can leave the range
+  (`+ - * << /`, unary `-`, the value of `++x` and `--x`) cut back, and a
+  conversion to it from anything wider (a cast, an assignment, a return,
+  an inlined call's argument) cut too. The cut is `SXW` (plan-lp64 L1),
+  one instruction, where `int32_t` at ILP64 spends six. `g:i32?` (and
+  `p:i32?`) is "int32_t, or -mlp64's int"; `g:i32t` the type an int32
+  operation gives, `int` here. `__c4_int32` is `int` under `-mlp64`, as at
+  32 bits, so `int32_t` and `int` are one type, as in C. Plain and signed
+  int, enums, the implicit int and the promotions of the narrow types were
+  `p:INT` already, so `p:specdone` and the promotions needed nothing new:
+  what changed is what `p:INT` means to the generator, `p:tfold`
+  (constants fold at 32 bits) and `p:convval`.
+- **Conversions are C's.** int meets long (`p:LL`, the word) in long, and
+  long from int is the sign-extended word itself; int from long, from a
+  pointer or from an unsigned is cut and sign-extended; `unsigned` stays
+  32 bits, masked. The usual arithmetic conversions were already C's with
+  `long` a type of its own (14.23).
+- **Literals** take C's types: `-mlp64` at 64 bits turns on `lex:cnums`
+  (14.19), whatever `-conforming` says: `2147483648` and `4294967295` are
+  `long`, `0x80000000` is `unsigned`, `0x100000000` `long`,
+  `0xFFFFFFFFFFFFFFFF` `unsigned long`. An unsigned long constant past 2^63
+  keeps its type in an initializer (`p:lpuns?`), so a double it initializes
+  is its value; c4 had read its bits as a negative word.
+- **`?:` takes C's type** (`g:lpcond`), not the else-arm's (14.1): two
+  arithmetic arms meet in the usual conversions, each converted to it; a
+  pointer or a function pointer against an integer (its null constant) is
+  the pointer. So `(k ? p : 0) + 1` steps by elements and `(k ? 1L : i) * i`
+  is a long product. The parser types no `?:` beyond folding one.
+- **`sizeof` is `unsigned long`** (`p:szty`, `g:szty`; plan-lp64 Q6), C's
+  `size_t` at LP64, so `-1 < sizeof x` is false, as gcc has it. ILP64's
+  signed size (14.25) is unchanged.
+- **A case label** is converted to the type the switch's value promotes to
+  (`g:swcase`): `case 0x80000000:` of an int is INT_MIN.
+- **Warnings**, as gcc's: "cast from pointer to integer of different size"
+  (a pointer, a function pointer or a function's name made a `char`,
+  `short`, `int` or `unsigned`; not a `_Bool`) and "cast to pointer from
+  integer of different size" (one of those made a pointer, unless it is a
+  constant). They name the function and the line, and the compile goes on.
+  They are printed as c4lc's other warnings are (the const ones), on its
+  standard output: c4sp has no standard error.
+- `sizeof L"..."` counts 4 bytes a character, `wchar_t` being an int.
+
+What is not done here: libc's LP64 forms (`va_list` a `long *`, the
+printf and scanf widths, `size_t`, malloc's alignment) are plan-lp64
+L5's, in libc's LP64 copy, /lib/lp64/libc.c4s (src/c4ix/libc/README.md,
+"Two copies"); `c4lc_vwide.c` and `c4lc_lp64b.c` read their bundle's
+words as longs under `__c4_lp64__` themselves. An enum constant past
+INT_MAX is still `int` (gcc makes it unsigned).
+
+c4lc's builtins were typed `int` (L2b's limit); since plan-lp64 L6, under
+`-mlp64` at 64 bits, those that give an address (`malloc`, `realloc`,
+`memset`, `memcpy`, `__c4_ops_list`, `__builtin_alloca`, a VLA's
+`__builtin_vla`) are `void *` (`g:sysptrs`), and those that give a machine
+word (`__c4_opcode`, `__opcode`, `__builtin`, `__c4_invoke`, `__c4_signal`,
+`install_trap_handler`, `__c4_cas`, `__c4_xchg`, `__c4_fadd`,
+`__c4_cycles`, `__time`) are `long` (`g:syswords`, `g:systy`). As `int`,
+sizeof gave 4, arithmetic on the result was an int's, cut to 32 bits (an
+address past 2 GB lost its top half), and `char *p = malloc(n)` was warned
+of. The rest stay `int`, and ILP64's and 32 bits' types are unchanged.
+A char pointer's difference (`p - q`, both `char *`) is a `long` under
+`-mlp64` too; it had the pointer's type, as at ILP64, so `(int)(p - q)`
+was warned of as a pointer cast.
+Test: `c4lc_lp64c.c`, one golden for gcc -m64 and -m32 and c4lc in both
+models.
+
+Measured: the 6,432 compiles of the full compare run, without the flag,
+are the same bytes before and after (helios ~/gate/lp64/cmp-l2b.txt).
+
+Tests: `c4lc_lp64b.c` (int wrap in globals, locals, members, elements and
+through pointers, ++ and -- and the compound assignments, folded
+constants; promotions; int against long and unsigned, in calls, returns
+and assignments; tables of function pointers; a variadic's int and long
+arguments; under `__LP64__` the literals' types, `?:`, `sizeof`'s type and
+a case label), gcc -m64 -fwrapv's golden at 64 bits by the Lisp and lc64,
+with both warnings, gcc -m32 -fwrapv's at 32 with neither, plain, `-O` and
+`-minline`; and the batteries `c4lc_m4 m9 long size fnret h16 u8 uint i32
+cnum edgaps vwide` under `-mlp64` at 64 bits against their goldens, which
+are gcc -m64's answers (test-c4lc).
+
+### 14.47 The difference of two char pointers (2026-12-28)
+
+`p - q` of two pointers of one type is C's `ptrdiff_t`, a `long`: the word,
+signed (`g:WLONG`; an `int` on a 32-bit target, where the two are one type).
+c4lc made it so for every element size but one: with `char *`, `unsigned
+char *` and `void *` (void is char), whose difference needs no division, it
+kept the pointers' own type, in `g:typeof` and in `g:expr` alike. The number
+was right; what it met was not. Against an `unsigned int` a pointer is no
+`long`, so at 64 bits `(p - q) < 1u` and `(p - q) * u` took the unsigned
+answer where C takes the signed one, and `sizeof (p - q)` was a pointer's
+size (the same 8, by luck). Found by plan-lp64's measurement, where it made
+`(int)(s - q + 1)` look like a pointer cut to an int (~/gate/plans/plan-lp64.md
+section 8). c4fc's type rule (`CT` of `n_bin`, gen.f) had the same test and
+has the same fix; its code was already right.
+
+The difference itself is still one `SUB`. What changed, over every compile
+of the 2026-12-26 full compare run (6,432: the 64-bit disk, the 32-bit
+images, the CD), by the compiler before and after (helios ~/gate/lp64,
+cmp.sh and cmp-new.txt): 6,282 are the same bytes, 100 fail alike before and
+after (their inputs are made in other trees), and 50 differ, 20 at 64 bits
+and 30 at 32, none failing:
+
+- 33 only reorder: an operand that is a difference is now a `long`, so it is
+  no longer moved to the left as a pointer is (strlcat, Dropbear's compat.c,
+  Busybox's ash, vim, c4m.c, the c4bb firmware);
+- 7 are 2 or 3 words shorter for the same reason (`5 + (last - in)` is no
+  longer stepped as a pointer: zlib's inffast, pcre2, mc, NetSurf, Simon
+  Tatham's net.c), and 4 one `ADD` longer, a constant no longer folded into
+  a pointer's step (vim's userfunc.c and message.c at both sizes);
+- 6 now give C's answer where they did not: at 32 bits a difference widened
+  to a `long long` takes its sign (vim's evalfunc.c and strings.c, eight
+  sites of `(varnumber_T)(p - q)`, whose high word was 0); against an
+  `unsigned long` it orders as unsigned (vim's highlight.c at both sizes,
+  NetSurf's libnsbmp); and divided by a `size_t` it divides unsigned, by the
+  helper (glib's gqsort.c), as C has it.
+
+Tests: `c4lc_pdiff.c`, gcc -m32's and -m64's goldens, in test-c4lc plain,
+`-O` and `-minline`, and in `C4FC_GEN_SWEEP`.
+
+
+### 14.48 `sizeof` of a call without parentheses (2026-12-29)
+
+`sizeof f (x)` is `sizeof (f (x))`: a postfix expression's call is part of
+sizeof's operand. c4lc folded the parenthesized form (14.37) but made
+`int s[sizeof tail_node (&h)]` a VLA, as its scan for a run-time size
+(`p:vlasize?`) skipped the operand with `p:vlaskip`, whose `p:skippost`
+took `[...]`, `.m` and `->m` after a name but not a call's parentheses,
+and went on into the arguments, where `h`, no constant, made the size
+run-time (a 643-byte object where the parenthesized form gives 215; the
+c4cxx session found it). `sizeof narrow ()` folded already: no name in
+its arguments.
+
+**c4lc** (`c4lc-parse.lisp`): `p:skippost` skips a call's `(...)` too, for
+`p:vlaskip` and for `p:skipunary` (a global initializer's scan,
+`p:foldscan`).
+
+test-c4lc-vla: `c4lc_szcall.c` (gcc's golden) asks the bare forms' sizes
+-- an array sized by two calls, a bit-field's width, a double's -- and
+`c4lc_szbare.c` is compiled with and without `-D SZ_PAREN` at 32 and 64
+bits: a local array, a two-dimensional one and a static global sized so,
+whose objects must be the same bytes.
+
+### 14.49 `-mlp64`: a local int array's initializer, 4 bytes an element (plan-lp64 L7, 2026-12-29)
+
+A block-scope array given a brace list (or `L"..."`) is filled by stores
+after ENT (`g:eminit/0`): bytes for a char array, two bytes for a short
+one (`g:linit/half`), and otherwise a word a step (`g:linit/word`, LEA's
+word offsets). Under `-mlp64` an int, unsigned, int32_t, float or wchar_t
+element is 4 bytes, and its array's frame room 4 bytes an element, but its
+stores were still a word a step: element i landed at 8i, the odd elements
+were left 0, and the second half of the list was written past the array
+into the locals beside it. PostgreSQL's `index_build` has
+`const int progress_index[] = { ... }` in a block beside its `int
+save_nestlevel`, which then held 15 (`PROGRESS_SCAN_BLOCKS_TOTAL`), and
+`AtEOXact_GUC` failed its assertion (or, without asserts, the buffer pins
+went wrong later: initdb's `VACUUM FREEZE`).
+
+**c4lc** (`c4lc-gen.lisp`): such an array's mode is 4 (`g:w4?`), and
+`g:linit/w4` stores each element with SW at 4 bytes a step, as a global's
+array is laid out (`g:delems`' 4). Long lists already went by a template
+of the array's bytes (`g:ltemplate`, `g:iput`), which was right. At ILP64
+and at 32 bits nothing changes (`g:w4?` is false there).
+
+**c4fc** is ILP64 only (plan-lp64 Q8).
+
+`src/tests/c4lc_lp64d.c` (test-c4lc, one golden for gcc -m64 and -m32,
+the Lisp and lc64 with and without `-mlp64`, lc32): index_build's shape,
+int, unsigned, int32_t, short and char lists with their zero fill and
+their neighbours, a long list and a long zero fill (the template), floats,
+wide strings, and a function entered again.
+
+### 14.50 A parameter with no type beside one with a type (2026-12-30)
+
+`long double f(long double x, y)` is no prototype C has: once one parameter
+has a type, each must (C11 6.7.6.3; gcc refuses it). c4lc took y for an
+int, as it takes a K&R list's names (`int f(a, b) char *a; ...`, M13),
+and said nothing, which hid a bug in libc's two-argument long double
+wrappers until gcc compiled them (fixed on c4pc-mathl).
+
+**c4lc** (`c4lc-parse.lisp`, `p:params/2`, `p:noty!`): a list with a
+parameter that has a type and one that is a name alone stops: "the
+parameter y has no type, in a list whose x has one". A list of names alone
+is K&R's still, an int each until `p:krdecls` says otherwise; `...` after
+names counts as a type.
+
+test-c4lc-vla: the error, with the names, for `long double f(long double
+x, y)` and for a name before a typed one, and K&R's `int f(a, b) char *a;`
+as before.
+
+### 14.51 `-mlp64`: a NULL initializer is data, not start-up code (plan-lp64 L8c, 2026-12-30)
+
+A global whose initializer `p:init` cannot take is set by `__c4lc_init`, the
+unit's constructor (M9, above): `p:dyninit?` sends it there when its tokens
+hold a type name, and `(void *)0` does. Under `-mlp64` libc's `NULL` is
+`((void *)0)` (libc.h, plan-lp64 L5), so every `static T *p = NULL;` became
+one. Nothing could tell, said M9, short of another constructor reading the
+global first; writing it first is the other half. glib's `glib_init`, a
+constructor, makes the quark table (`quark_ht`, gquark.c); gquark.c's own
+`__c4lc_init`, after it, set the table back to NULL, and every LP64 glib
+program stopped at its first `g_quark_from_static_string`.
+
+**c4lc** (`c4lc-parse.lisp`, `p:lpnull?`, `p:nullcast`): under `-mlp64` at 64
+bits an initializer that is `(void *)0` or `((void *)0)` alone is no
+start-up initializer; `p:init` takes it, as a zero in the data, as it always
+has in braces. At 32 bits and in ILP64, where `NULL` is `0`, nothing
+changes, and a `(void *)0` written out is set at start-up still (the same
+order question, which no port there has met: a follow-up).
+
+test-c4lc: `c4lc_lp64e.c` (Lisp and lc64, `-mlp64`, plain, `-O`,
+`-minline`): globals given `((void *)0)`, `(void *)0` and a macro of it, set
+by a constructor before main, keep what it set; a `(char *)0` and a float
+quotient, still start-up initializers, have their values.

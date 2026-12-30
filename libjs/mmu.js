@@ -530,9 +530,10 @@ export class Mmu {
         mm.bp = nbp; mm.pc = npc; sp = bp + 8;
         break;
       }
-      case OP.LI: a = m.ld32(a); break;
+      case OP.LI: case OP.LW: case OP.LWU: a = m.ld32(a); break;
       case OP.LC: a = m.ld8(a); break;
-      case OP.SI: x = m.ld32(sp); m.st32(x, a); sp += 4; break;
+      case OP.SI: case OP.SW: x = m.ld32(sp); m.st32(x, a); sp += 4; break;
+      case OP.SXW: break;
       case OP.SC: x = m.ld32(sp); m.st8(x, a); sp += 4; a = (a << 24) >> 24; break;
       case OP.LH: a = ((m.ld8(a) & 255) | (m.ld8((a + 1) | 0) << 8)) | 0; break;
       case OP.LHU: a = (m.ld8(a) & 255) | ((m.ld8((a + 1) | 0) & 255) << 8); break;
@@ -911,6 +912,8 @@ export class Mmu {
           if ((pc - cLo) >>> 0 < cLen) { y = cycle + ((cLo + cLen + 4 - pc) >> 3); if (y < lim) lim = y; } else lim = -1;
           break;
         case 9:  /* LI  */
+        case 95: /* LW: at 32 bits LI (docs/c4-32bit-access.md) */
+        case 96: /* LWU */
           v = a >>> 12; p = v < LIMIT ? rd[v] : -1;
           if (p >= 0 && (a & 3) === 0) a = i32[(p | (a & 4095)) >> 2];
           else {
@@ -929,6 +932,7 @@ export class Mmu {
           }
           break;
         case 11: /* SI  */
+        case 97: /* SW: SI */
           x = i32[(sp + sOff) >> 2];
           v = x >>> 12; p = v < LIMIT ? wr[v] : -1;
           if (p >= 0 && (x & 3) === 0) { i32[(p | (x & 4095)) >> 2] = a; sp += 4; }
@@ -985,6 +989,7 @@ export class Mmu {
           }
           break;
         case 93: /* LSR */ a = (i32[(sp + sOff) >> 2] >>> a) | 0; sp += 4; break;
+        case 98: /* SXW: nothing at 32 bits */ break;
         case 94: /* LCU */
           v = a >>> 12; p = v < LIMIT ? rd[v] : -1;
           if (p >= 0) a = u8[p | (a & 4095)];
@@ -1187,7 +1192,7 @@ export class Mmu {
 
 // The identity loop. An identity map -- C4IX's, every page at its own
 // address -- makes every window's offset 0, and the adds that apply them
-// are 5% of a user-heavy run on helios (docs/c4ix-mmu.md 12). So the
+// are 5% of a user-heavy run on the build host (docs/c4ix-mmu.md 12). So the
 // dispatcher runs a copy of runUser without them: made here from
 // runUser's own text, so the two cannot drift apart, which hands over to
 // runUser for good (general) the first time a window is not identity. A

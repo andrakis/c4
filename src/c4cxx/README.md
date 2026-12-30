@@ -492,6 +492,290 @@ Blood through c4lc does not yet have Watcom's layouts. c4lc compiles
 every unit (`blood-units.sh -compile`), but nothing links or runs that
 yet.
 
+## MySQL 5.1 (from 2026-12-28)
+
+c4cxx's next target is MySQL 5.1.73's server, the last MySQL that builds
+with autoconf and C++98: about 430,000 lines of C++ in 135 units (sql/, the
+C++ clients and the storage engines' handlers) beside 547,000 of C. It uses
+no exceptions, no RTTI and no C++ library, but most of the rest of C++98:
+10 class templates (693 instantiated functions; non-type parameters, full
+specializations, function and member templates), multiple inheritance in 9
+class layouts, a vptr below an empty base (`handler : Sql_alloc`), class
+`operator new` in 16 classes with 558 placement-new sites, pointers to data
+members and to virtual member functions, `goto` out of scopes with
+destructors (2,231), namespaces and the named casts. It brings its own
+`operator new`, `delete` and `__cxa_pure_virtual` (mysys/my_new.cc). The
+plan grows c4cxx in steps, each with its own tests: C++98 basics, object
+lifetime, Itanium layout with multiple inheritance, `new`/`delete`, member
+pointers, link-once definitions (c4lc and c4rlink), templates (by replaying
+a template's tokens with its arguments bound), MySQL's units, then mysqld
+built from c4cxx's C by gcc against R0's test results, then by c4lc, then
+running in C4IX.
+
+### X0, the references (2026-12-28)
+
+- **R0** (`mysql-r0.sh build`): MySQL 5.1.73 built natively by gcc and g++
+  `-m32 -fno-exceptions -fno-rtti` with its own configure and Makefiles,
+  the engines C4IX's configure chose, and no C++ library: mysqld links with
+  an empty libstdc++. Its x86 text is 5.2 MB at `-O1`.
+- **R0's tests** (`mysql-r0.sh mtr`): the main suite runs 321 tests in
+  86 s on 6 workers: 310 pass, 11 fail, 164 are skipped (InnoDB, SSL,
+  partitions and the like are not built) and 4 are disabled, the same on
+  every run. The 11 are the 2013 suite on 2026's hosts: event schedules in
+  2020 now in the past (events_1, events_2, events_bugs), results recorded
+  at 64 bits (myisam, variables, mysql_client_test), optimizer plans
+  (group_min_max, distinct, type_timestamp), repair and mysqldump. Later
+  builds are held to R0's list, not to all passing.
+- **The quick subset** (`mysql-r0.sh quick`, `mysql/quick.txt`): 90 of the
+  tests that pass, across SQL, functions, types, the three engines, stored
+  routines, triggers, views and prepared statements: 7.1 s of test time
+  natively, for gates against a server much slower than native.
+- **The units** (`mysql-units.sh`, `make test-c4cxx-mysql`): g++ `-m32`
+  compiles all 135 with C4IX's config.h (`mysql/config.h`, which MySQL's
+  configure wrote inside C4IX) and no C++ library: the oracle every later
+  step keeps. c4cxx parses 2 of them, with glibc's or C4IX's headers: every
+  other unit stops at `include/my_compiler.h:86`, a template, with C4IX's
+  headers, or at `#include_next` in glibc's `limits.h`, which c4cxx does not
+  take yet.
+- **C4IX's libc headers are not yet C++**: `size_t` is `int` (unless
+  `__C4IX_UNSIGNED_SIZE_T`) and `memcpy` and its kin take `char *` and an
+  `int`. g++ rejects MySQL with them, so the units' oracle uses glibc's,
+  and the first step makes C4IX's right for C++.
+
+### X1, MySQL parses (2026-12-28)
+
+**All 135 of MySQL's C++ units parse** (`mysql-units.sh -parse`, with
+C4IX's headers and with glibc's), from 2 before. The plan's order changed
+here: every unit stopped at the templates in `include/my_compiler.h`, so
+the parser came first, all of it, and the sweep of MySQL's units now shows
+what sema needs next, most common first. What the parser takes now:
+
+- **Templates, kept as their tokens** (`Template` in ast.h, `ND_TEMPLATE`):
+  `template <class T, size_t N = 4>` declarations of classes and functions,
+  explicit specializations (`template<> struct my_alignment_imp<4>`), out-
+  of-line members (`template <class T> int THD::f (T *)`), member templates,
+  explicit instantiations. A class or function template's name is known to
+  the parser, so `X<args>` reads as a template-id in types, functional casts
+  and base initializers, and `f<args>`; a `>` inside the arguments closes
+  them, and `>>` closes two. Sema does not instantiate them yet: a use is
+  refused with a message.
+- **Class scopes**: a member's name hides the same name outside the class
+  in its member functions, defined in the class or as `X::f` outside, and in
+  classes derived from it (`File_parser`'s member `file_type` beside the
+  enum `file_type`). Nested types stay at file scope under their own names.
+- `static_cast`, `const_cast` and `reinterpret_cast` (lowered as C casts; to
+  a reference, `*(T *) &x`); `if (int e = f ())`; the unnamed namespace
+  (its functions and objects static); `using Base::name;` in a class; a
+  function typedef in a class; `enum X::Y` and `X::Y::Z`; `X::Y::f` defined
+  outside; `(X (a, b))` as a functional cast in parentheses.
+- **Parsed and refused for now**, each by its own message: pointers to
+  members (`ulong SV::*`, `.*`, `->*`), `new (args) T`, explicit destructor
+  calls (`p->~X ()`, `obj.X::~X ()`), a base's `X::operator= (rhs)` called by
+  name. Named namespaces are refused (MySQL has none).
+- **For glibc's headers** (the gcc oracle): `#include_next`, gcc's
+  statement expressions and `__extension__` in expressions, asm statements
+  (kept as their text), `__alignof__`, and `__builtin_offsetof (T, a.b[i])`.
+- **Fixed in passing:** a comma expression in `?:`'s middle operand is now
+  written in parentheses, which c4lc wants (`src/tests/c4lc_ternreuse.c`'s
+  output did not compile with c4lc).
+- **C4IX's libc** gained `sys/ttydefaults.h` (libedit's `readline.h` wants it).
+
+`mysql-units.sh -translate` gets 3 units through. Sema's first gaps come
+before any template is used: with C4IX's headers, libc.h's `char *stpcpy
+(char *, char *)` against MySQL's own `(char *, const char *)` (two `extern
+"C"` functions to C++, so libc.h must be made right for C++), and with
+glibc's, `__typeof`. Then templates' instantiation, in every unit.
+
+Tests (`test-cxx.sh`): `t_cxx98a.cpp` (the named casts, `if` declarations,
+the unnamed namespace, `using`, a function typedef in a class, nested types
+through two classes, a member hiding an enum, `?:` with a comma),
+`g_gnu2.cpp` (statement expressions, `__alignof__`, asm, offsetof with an
+index), and a new kind, `p_*.cpp`, programs that g++ `-fsyntax-only` and
+`c4cxx -parse` must both take: `p_templates.cpp` (MySQL's templates in
+their shapes) and `p_members.cpp` (pointers to members, placement new,
+class `operator new`, explicit destructor calls). The refusals
+`e_template.cpp`, `e_tclass.cpp`, `e_memptr.cpp`, `e_namespace.cpp`.
+
+### X2, first part: what MySQL's headers need (2026-12-28)
+
+What the sweep of MySQL's units (`mysql-units.sh -translate -c4ix`) asked
+for next, in its order; each with a program in `tests/` that prints as g++
+`-m32`'s does, through gcc and through c4lc on c4m32:
+
+- **Templates instantiated** (plan section 8, `t_tmpl1.cpp`): a use
+  `X<args>` copies the template's tokens, its name made the instance's
+  (`List_I4Item_E`), a type parameter a typedef of its argument that the C
+  declares (`List_I4Item_E__T`), a value parameter its number; the copy is
+  parsed and typed at file scope and printed before the declaration that
+  needed it, once in a unit. Explicit specializations are chosen by their
+  arguments (`Bitmap<64>`), defaults fill missing arguments, members
+  defined outside the class (`template <class T> T *List<T>::nth (int)`)
+  are made for each instance, a base `X<args>` and its init list entry by
+  the template's name work. Function templates deduce from `T`, `T *`,
+  `const T &` and `X<T> &`, or take `f<int> (...)`, and are static in each
+  unit. Not yet: member templates (`THD::binlog_prepare_pending_rows_event`),
+  partial specializations (refused), function specializations (refused).
+- **`new` and `delete`** (`t_mi1.cpp`): `new (args) T` and a class's own
+  `operator new`, by overload resolution, then the constructor only if the
+  storage is not 0 (MySQL's `operator new`s are `throw ()`: 0 for no
+  memory); `delete` of a class with its own `operator delete` calls it, and
+  through a virtual destructor its deleting destructor (`X__DD`, the vtable
+  slot `_ddel`), so that the dynamic class's operator delete gets the
+  storage. The runtime gained `__c4x_delete_dd`.
+- **Several bases and Itanium's layout, first part** (`t_mi1.cpp`): a
+  polymorphic class over a base without virtuals (`handler : Sql_alloc`,
+  `st_lex : Query_tables_list`), with its own vtable pointer first; an empty
+  base takes no room (as Itanium's); several bases with data, each at its
+  offset (`_bN`); conversions to a base at an offset are `&p->_bN` (0 kept
+  0), and casts back subtract the offset; every base built and destroyed in
+  order, an empty one at `this`. Sizes agree with g++'s in the tests.
+- **A second polymorphic base** (`t_mi2.cpp`: THD : Statement : ilink,
+  Query_arena; Item_splocal's Settable_routine_parameter): each such
+  base's subobject has a vtable of its own for the class (`C__vtbl_N`),
+  whose entries overridden above it are thunks adjusting `this`
+  (`X__f__codes__thnN`); constructors, destructors and the implicit copy set
+  those vtable pointers; a virtual call of such a base's function on the
+  derived class goes through its subobject; a function overriding such a
+  base's virtual is virtual. Not yet: `delete` through a pointer to such a
+  base (it frees at the subobject's address), virtual bases (refused).
+- **`const` overloads** (`t_const1.cpp`): `f () const` is a function of its
+  own (`X__f__vK`); a const object takes only const ones, `this` in a const
+  member function is const, and otherwise the non-const one wins.
+- **Pointers to members** (`t_pm1.cpp`): a data member's is its offset
+  (`int` in C), a member function's `struct __c4x_pmf { void *f; int adj;
+  }`, `f` the function or (X3) its vtable slot with `adj`'s low bit set; `&X::m`, `.*`,
+  `->*`, and calls through them, virtual or not (`Item::walk`).
+- **The implicit copy constructor** (`t_arr1.cpp`), made once in a unit
+  when a copy needs more than the bytes: the bytes, then the copy
+  constructors of bases and members that have them, and the vtable pointer.
+- **Arrays of objects** as members (`my_decimal dec_buf[3]`) and locals,
+  element by element (up to 64), destroyed last first; members of an
+  anonymous union in an init list; a base named by a typedef and built as a
+  copy (`my_decimal : decimal_t`); `Base::operator=` by name, of a class
+  without one, as a struct assignment.
+- A C function declared again with other parameters (MySQL's `stpcpy`
+  against libc.h's) is the one function, of its first type; `__typeof`;
+  `__builtin_offsetof` and `__alignof__` written as their values for c4lc.
+
+`mysql-units.sh -translate -c4ix`: 79 of 135 units translate, from 3. Of the rest, 27 stop at a `goto` out of a scope with destructors, 20 at `table_def`'s constructors, and the others at one thing each (temporaries with destructors, `new (root) T[n]` of a class, the address of an overloaded function, a member template).
+
+### X2, second part: every MySQL unit translates (2026-12-28)
+
+- **`goto` out of scopes with objects to destroy** (`t_life1.cpp`,
+  MySQL's `goto err;`): the labels of a function are found first, with the
+  scopes around each; a `goto` destroys, last first, the objects of each
+  scope it leaves, and a jump back in the same scope those made since the
+  label. A label just before a declaration is written `label: ;`, as C
+  before C23 takes no declaration there.
+- **Temporaries with destructors** (`t_life2.cpp`, `String (...)`,
+  `transaction (...)`): destroyed at the end of their full expression, the
+  last made first: after an expression statement (braced, so that an `if`
+  without braces keeps them), after a declaration, and after a `return`'s
+  value is kept and before the function's own objects. Refused: in a branch
+  of `?:`, `&&` or `||` (made only sometimes), in a condition, or in a
+  global's value.
+- **An implicit constructor that cannot be made** is an error only when
+  it is used: `RPL_TABLE_LIST`'s member `table_def` has no default
+  constructor, and nothing builds an `RPL_TABLE_LIST` by default.
+- **`new (args) K[n]` and a class's own `operator new[]`** (`t_new2.cpp`,
+  `new (thd->mem_root) Copy_field[n]`): the storage from that operator,
+  each element built by the default constructor (`__c4x_build_vec` in the
+  runtime). As the Itanium ABI says, a cookie of 4 bytes (the count) comes
+  first when the class has a destructor or its `operator delete[]` takes
+  the size, as `Sql_alloc`'s does, so that the operator is asked for what
+  g++ asks for. `delete[]` of such a class is still refused.
+- **Member function templates of a class** (`t_mtmpl1.cpp`,
+  `THD::binlog_prepare_pending_rows_event`): declared in the class and
+  defined outside it, made where another member function calls them, with
+  the parameter deduced from the arguments: a member function
+  `f_I<args>_E` of the class, static in each unit. Not yet: one defined in
+  its class, or called on another object.
+- **Local classes with member functions** (`sql_insert.cc`'s `MY_HOOKS`,
+  with virtuals): the struct, prototypes and vtable go before the function
+  at file scope, the bodies after it.
+- Friend functions are declared at file scope after their class, as g++'s
+  old friend injection had it (`stringcmp`, `rb_delete_fixup`); `while (T
+  *x = e)`; a `?:` of two lvalues of one class is an lvalue; a class's own
+  unary `operator&` (`Write_on_release_cache`); the address of an
+  overloaded function, chosen by the function pointer it is assigned to;
+  a member function pointer as a static initializer
+  (`Arg_comparator::comparator_matrix`); a nested class's member functions
+  see the enclosing class's names; enumerators of two classes' enums with
+  one name (each event's `TYPE_CODE`); `T ()` of a type not a class, 0 as
+  a T (`my_thread_id ()`).
+- `mysql/config.h` gained three C4IX fallbacks: `finite` as `isfinite`,
+  `difftime` as a subtraction, and MySQL's own `pthread_kill` stand-in for
+  systems without it (a thread is not interrupted by a signal; for the
+  step that runs `mysqld`).
+
+`mysql-units.sh -translate -c4ix`: 135 of 135 units translate (X2a left
+79). Blood's C is unchanged but for `label: ;` where a label stands before
+a declaration.
+
+### X3: every MySQL unit compiles, with gcc and with c4lc (2026-12-28)
+
+`mysql-units.sh -compile -c4ix`: gcc `-m32` and c4lc (`-fno-builtin`, as
+C4IX's programs are built) compile what c4cxx writes for each of the 135
+units. 135 of 135 units compile (X2b left them translated only; with gcc first stopped at `typedef char bool`, then c4lc took 15 minutes a unit). Blood's C changes only by `struct X;` declarations before first uses.
+
+What it took, each with a program in `tests/` (`t_x3a`, `t_x3b`, `t_tmpl2`,
+`t_nest1`):
+
+- **c4lc's preprocessor took time quadratic in `# N "file"` markers**:
+  each marker moved the line numbers of every token to the end of the
+  file, and c4cxx writes one before most declarations. It now stops at the
+  next marker, whose own delta comes from its own line, so the lines come
+  out the same (Blood's 80 units' objects, plain and `-g`, and a C corpus
+  are the same bytes). sql_db.cc's C took 15 minutes and takes 15 seconds;
+  8,000 markers 75 s and now 2.6 s.
+- **Nested types of one name in several classes** (`Item::Type`,
+  `Statement::Type`; `Field`'s and others'), which C has at file scope: the
+  first keeps its name, as Watcom-era code wants, the others are
+  `Class__name`; each class's members, prototypes and inline bodies are
+  typed in its own scope first, and `X::Inner` looks in X. A struct first
+  named in a member without its body is declared where the class is, and a
+  struct first named in a friend's parameters is declared before it (C
+  would scope it to the prototype). A class template's nested types and
+  typedefs are each instance's (`Queue_I..._E__queue_item`).
+- **Member function pointers**: compared (`==`, `!=`, against 0), set to
+  0, and in static tables; the virtual bit moved from `f` to `adj`'s low bit
+  (the Itanium ABI's ARM variant), as C does not promise functions even
+  addresses: gcc `-O0` put one at an odd one, and a call through it crashed.
+  A data member pointer's null is -1.
+- C wants or c4lc wants: a const member initialized through a cast; an
+  array of a struct not yet complete declared when the struct is (or as
+  `char[]`, cast at each use, when the unit never completes it); a typedef
+  of an array of unknown size left out and its declarations written out; a
+  `long long` constant in an initializer as its value; a `long long` or a
+  floating value made a `bool` through a cast; a virtual function returning
+  a function pointer through a typedef of the return type; `B::m` reaching
+  the base's `m` past a derived class's own.
+- `mysql/config.h`: `HAVE_BOOL` (configure's C++ test, which the C-only run
+  in C4IX could not make), and no `HAVE_ALLOCA`: c4lc makes an alloca only
+  where its size can be worked out ahead of the statement, and MySQL's own
+  fallback is `my_malloc`.
+
+### X6: link-once code, `-flinkonce` (2026-12-29)
+
+What every unit that uses it makes, the same in each -- inline member and
+free functions, the instances of class and function templates (their
+members defined outside the class too), member templates' instances,
+implicit copy constructors and key-less vtables -- has been `static` in
+each unit: right, and one copy per unit. With `-flinkonce` it is weak
+(`__attribute__((weak))`), and c4rlink keeps one (docs/c4lc-design.md
+13.2: the first that is not weak, else the first; every unit's calls and
+vtable words moved to it), as ld does gcc's. A function's attribute is on a
+prototype written before its definition (gcc takes none after a
+definition's parameters, c4lc none before its type); data's before its
+name. A local class's code stays static (another unit's local class of the
+name is another class), and so do thunks, whose names are numbered in each
+unit, and deleting destructors.
+
+The flag is off by default: Blood's C is as before. `tests/l_once/` (three
+units sharing a header of each kind, `l_*/` runs with `-flinkonce`) prints
+as g++'s does; linked, 5,733 bytes against 9,231 static, 22 functions kept
+against 50, 35 weak copies given way. `mysql-units.sh -compile -c4ix` with `C4CXX_FLAGS=-flinkonce`: 135 of 135.
+
 ## Files
 
 | file | what |
@@ -500,7 +784,7 @@ yet.
 | `ast.h` | the syntax tree: `Spec` and declarator chains, statements, expressions |
 | `lex.c` | text to preprocessing tokens: line splices (CR LF too), comments, pp-numbers, prefixed literals, C++'s `::` `.*` `->*` |
 | `pp.c` | the preprocessor. Macros by Prosser's algorithm (hidesets). Stringize, paste, variadic (named, GNU comma). `#if` with `defined`, in intmax_t and uintmax_t as c4lc's and c4fc's (64 bits, unsigned kept track of, an operand that is not evaluated may divide by zero). Includes found as c4lc finds them. `#pragma` passed through. `__c4_inttypes__` predefined, and `__cplusplus` for C++ |
-| `parse.c` | C to the tree, with typedef names tracked by scope; K&R definitions, bit-fields, designated initializers, compound literals, attributes kept as their tokens. C++: class bodies, qualified names, constructors and init lists, references, default arguments, `X x (args)`, `extern "C"`, `new`/`delete`, functional casts |
+| `parse.c` | C to the tree, with typedef names tracked by scope; K&R definitions, bit-fields, designated initializers, compound literals, attributes kept as their tokens. C++: class bodies, qualified names, constructors and init lists, references, default arguments, `X x (args)`, `extern "C"`, `new`/`delete`, functional casts. X1: templates kept as their tokens and template-ids, class scopes, the named casts, pointers to members, placement new, the unnamed namespace, `using` in a class, gcc's statement expressions and asm |
 | `types.h`, `types.c` | C's types, their layout (gcc -m32's), conversions, and their names as C |
 | `sema.c` | scopes, tags, `#pragma pack`, declarations to types, expression types, constant folding. C++ (M3): classes and their scopes, member calls, constructors, destructors and their cleanups, references, default arguments, a unit's initializer. M4: mangling and overloads. M5: bases, vtables, `new` and `delete` |
 | `rt/libc4cxx.c` | the runtime c4cxx's C calls: `__c4x_new`, `__c4x_delete`, their arrays, `__c4x_pure` (outside `src/c4cxx/*.c`, which is c4cxx itself) |
@@ -514,4 +798,7 @@ yet.
 | `blood-c4lc.sh` | M7's test: Blood built by c4 alone plays its demo loop on the bare machine, under C4DOS and in C4IX, against the host build (`make test-c4cxx-blood-c4lc`) |
 | `blood-oracle.sh` | M6's oracle: Blood from c4cxx's C by gcc against c4-Blood's host build, frame for frame, and the sizes (`make test-c4cxx-blood`) |
 | `blood-units.sh` | Blood's C++ units through c4cxx (`-parse` by default; `-compile` with Watcom's layouts, then gcc and c4lc) |
-| `tests/` | the preprocessor's cases, with their output (checked against gcc -E); `t_*.cpp` programs, `m_*/` programs of several units, `e_*.cpp` refusals and `rt-gxx.cpp` (g++'s runtime) for `test-cxx.sh` |
+| `mysql-units.sh` | MySQL 5.1.73's 135 C++ units: `-gxx` (g++ `-m32`, the oracle), `-parse` (default), `-translate`, `-compile` (then gcc and, with `-c4ix`, c4lc); glibc's headers or `-c4ix` C4IX's. `MYSQL_DIR` is MySQL's source, `MYSQL_GEN` holds `lex_hash.h` (`make test-c4cxx-mysql`) |
+| `mysql-r0.sh` | R0: MySQL built natively by gcc and g++ `-m32` without a C++ library, and mysql-test-run on it (`build`, `mtr`, `quick`) |
+| `mysql/` | for both: `config.h` and `mysql_version.h` from MySQL's configure inside C4IX, `units.txt`, `quick.txt`, `cxxinc/new` (placement new), `shim/` (the curses declarations `client/mysql.cc` needs), `termcap-stub.c` |
+| `tests/` | the preprocessor's cases, with their output (checked against gcc -E); `t_*.cpp` programs, `m_*/` programs of several units, `e_*.cpp` refusals, `p_*.cpp` programs only parsed, and `rt-gxx.cpp` (g++'s runtime) for `test-cxx.sh` |

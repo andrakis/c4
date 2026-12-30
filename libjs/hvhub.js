@@ -23,6 +23,10 @@
 // 'input' and go to the guest's display, or its terminal (input). An
 // attached guest gets a bar across its top: for 4 s, and again while the
 // pointer rests at the top edge, with Back to Machines (fsBar).
+//
+// Sound: when VM 0 has a sound card (page.js snd) each guest has one of
+// its own, and one machine is heard, as hv.c's: the attached guest, else
+// one whose view holds the keys, else VM 0 (hear).
 
 import { C4M } from './page.js';
 import { slotViews, headerView, H_ATTACHED, W, SCREEN, HV_MAX } from './hv.js';
@@ -130,9 +134,11 @@ export class HvHub {
     // a system of another machine's: Linux on OpenRISC 1000 is jor1k's
     // (or1k.js), its kernel and files the host's sysroot, its CPU jor1k's
     if (ks && ks.arch === 'or1k') return this.startOr1k(m, ks, canvas, term);
-    const vm = new C4M({ display: canvas, terminal: term });
+    // a sound card when VM 0 has one (hv.c snd_new), heard as hear() says
+    const vm = new C4M({ display: canvas, terminal: term, snd: !!this.vm0.sound });
     const g = { vm, canvas, term, name: m.name, id: m.id, runId: m.runId, lines: [] };
     this.guests.set(m.id, g);
+    this.hear();
     vm.on('hv-detach', () => this.detach());
     vm.on('error', e => console.error(`hv: vm${m.id} ${m.name}:`, e.message));
     // its drive 0: the host's disk, or the boot archive VM 0 gave it, as files
@@ -188,6 +194,22 @@ export class HvHub {
     g.vm.terminate();
     g.canvas.remove(); g.term.remove();
     if (this.shown === id) this.show(0);
+    else this.hear();
+  }
+
+  // The machine heard (hv.c hv_snd_fill): the attached guest, else one
+  // whose view in Machines holds the keys (INPUT 6), else VM 0. Each has a
+  // card of its own (start); the others' are kept quiet (page.js SoundOut).
+  heardId() {
+    if (this.shown && this.guests.has(this.shown)) return this.shown;
+    for (const g of this.guests.values()) if (g.keys) return g.id;
+    return 0;
+  }
+  hear() {
+    const id = this.heardId();
+    this.heard = id;
+    if (this.vm0.sound) this.vm0.sound.hear(id === 0);
+    for (const g of this.guests.values()) if (g.vm.sound) g.vm.sound.hear(g.id === id);
   }
   killAll() { for (const id of [...this.guests.keys()]) this.kill(id); }
 
@@ -210,6 +232,7 @@ export class HvHub {
       (text ? g.term : g.canvas).focus();
       this.shownEl = text ? g.term : g.canvas;
     } else if (c0) c0.focus();
+    this.hear();
     this.fsBar(id, g);
     if (this.opts.onShow) this.opts.onShow(id, g ? g.name : 'control');
   }
@@ -344,6 +367,8 @@ export class HvHub {
           this.buttonsTo(g, 0, ev);
         }
         ev({ kind: 'focus', focus: m.a ? 1 : 0 });
+        g.keys = !!m.a;
+        this.hear();
         return;
     }
   }

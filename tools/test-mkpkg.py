@@ -11,6 +11,7 @@
 #  - the packages' /usr/games/bin names are the disk manifest's, and
 #    their menu lines the disk's desktop.apps (less Tyrian 2.1's);
 #  - a planted private file stops the build: by name, and by SHA-256;
+#  - so does a name an old C4IX cannot take (a lower --old-name-max);
 #  - needs-base: (tools/pkgabi.py check): what each package imports from
 #    base is in the base it names, where that base is at hand;
 #  - each INDEX begins with its serial, the time of the tree's last commit,
@@ -87,6 +88,9 @@ with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(OUT))) as t
     open(hashes, 'w').write(hashlib.sha256(open(wad, 'rb').read()).hexdigest() + '  doom1.wad\n')
     r = run(os.path.join(tmp, 'c'), os.path.join(tmp, 'cp'), ['--deny-hashes', hashes])
     check(r.returncode != 0 and 'private file' in r.stderr, 'a private SHA-256 stops the build')
+    # names an old C4IX cannot take: with the bound at 20 bytes, some package has one
+    r = run(os.path.join(tmp, 'd'), os.path.join(tmp, 'dp'), ['--old-name-max', '20'])
+    check(r.returncode != 0 and 'an old C4IX cannot take' in r.stderr, 'a name too long for an old C4IX stops the build')
 
 # 3. INDEX and each package
 idx = index(OUT)
@@ -176,7 +180,7 @@ for d in argv:
 
 # 5. against what the disk's own manifest and menu say
 man = open(os.path.join(DISK32, 'c4ix.vfs.txt')).read()
-disk_bin = {m.group(1): m.group(2) for m in re.finditer(r'^\s*(\S+): ilink\((/usr/games/[^)]+\.c4r)\)\s*$', man, re.M)
+disk_bin = {m.group(1): m.group(2) for m in re.finditer(r'^\s*(\S+): (?:ilink|symlink)\((/usr/games/[^)]+\.c4r)\)\s*$', man, re.M)
             if m.group(2).split('/')[3] not in omitted}
 # (the names; a package's link goes to the file itself, the manifest's may
 # go to another name of it: zork1 to frotz.c4r, not zork1.c4r)

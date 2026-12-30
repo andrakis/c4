@@ -307,10 +307,10 @@ int sc_ast (int argc, char **argv) {
 // either way. -g0, no map, is the default.
 int sc_compile (int argc, char **argv) {
 	int *paths, *predefs, *ptail, *dtail, *e, *ast, *m, *out, *r, *toks;
-	int  pass, opt, obj, usepp, cisc, fuse, fpu, inl, inlrep, conf, nobuiltin, pic, lines, msbf, uchar, senum;
+	int  pass, opt, obj, usepp, cisc, fuse, fpu, inl, inlrep, conf, nobuiltin, pic, lines, msbf, uchar, senum, lp64;
 	char *in, *outname;
 
-	opt = obj = usepp = cisc = fuse = fpu = inl = inlrep = conf = nobuiltin = pic = lines = msbf = uchar = senum = 0;
+	opt = obj = usepp = cisc = fuse = fpu = inl = inlrep = conf = nobuiltin = pic = lines = msbf = uchar = senum = lp64 = 0;
 	paths = predefs = ptail = dtail = 0;
 	while (argc > 0 && **argv == '-') {
 		if      (!memcmp(*argv, "-O", 3)) opt = 1;
@@ -331,6 +331,8 @@ int sc_compile (int argc, char **argv) {
 		else if (!memcmp(*argv, "-mms-bitfields", 15)) msbf = 1;
 		else if (!memcmp(*argv, "-funsigned-char", 16)) uchar = 1;
 		else if (!memcmp(*argv, "-fshort-enums", 14)) senum = 1;
+		else if (!memcmp(*argv, "-mlp64", 7)) lp64 = 1;     // plan-lp64, as c4lc.lisp
+		else if (!memcmp(*argv, "-milp64", 8)) lp64 = 0;
 		else if (!memcmp(*argv, "-I", 3) && argc > 1) {
 			usepp = 1;   // -I implies -P, exactly as c4lc.lisp does
 			e = cons(mk_string(argv[1]), 0);
@@ -376,7 +378,8 @@ int sc_compile (int argc, char **argv) {
 	sc_init_opt();
 
 	L_lex_58conforming = conf ? cell_true : cell_false;
-	L_lex_58cnums = conf ? cell_true : cell_false;
+	// -mlp64 at 64 bits: C's types for literals too (c4lc.lisp the same)
+	L_lex_58cnums = (conf || (lp64 && sizeof(void *) == 8)) ? cell_true : cell_false;
 	L_gen_58objmode = obj ? cell_true : cell_false;
 	L_gen_58cisc = cisc ? cell_true : cell_false;
 	L_gen_58fuse = fuse ? cell_true : cell_false;
@@ -393,6 +396,18 @@ int sc_compile (int argc, char **argv) {
 	L_p_58uchar = uchar ? cell_true : cell_false;
 	L_gen_58uchar = uchar ? cell_true : cell_false;
 	L_p_58shortenums = senum ? cell_true : cell_false;
+	L_p_58lp64 = lp64 ? cell_true : cell_false;
+	L_gen_58lp64 = lp64 ? cell_true : cell_false;
+	L_c4r_58lp64 = (lp64 && sizeof(void *) == 8) ? cell_true : cell_false;
+	// what -mlp64 says to a header (c4lc.lisp the same, in the same order)
+	if (lp64 && sizeof(void *) == 8) {
+		static char *lpdefs[] = { "__LP64__=1", "_LP64=1", "__c4_lp64__=1" };
+		int k;
+		for (k = 0; k < 3; k++) {
+			e = cons(mk_string(lpdefs[k]), 0);
+			if (dtail) { dtail[CELL_B] = (int)e; dtail = e; } else predefs = dtail = e;
+		}
+	}
 
 	if (usepp) {
 		L_pp_58paths = paths;
@@ -413,6 +428,7 @@ int sc_compile (int argc, char **argv) {
 		if (c4sp_err) { printf("c4sc-host: %s\n", c4sp_err_msg); return 1; }
 		if (opt) {
 			L_tree_58objmode = obj ? cell_true : cell_false;
+			L_tree_58lp64 = lp64 ? cell_true : cell_false;
 			L_tree_58inlining = inl ? cell_true : cell_false;
 			L_tree_58inlinereport = inlrep ? cell_true : cell_false;
 			ast = L_tree_58optimize(ast);
@@ -438,6 +454,8 @@ int sc_compile (int argc, char **argv) {
 		L_p_58msbf = msbf ? cell_true : cell_false;
 		L_p_58uchar = uchar ? cell_true : cell_false;
 		L_p_58shortenums = senum ? cell_true : cell_false;
+		L_p_58lp64 = lp64 ? cell_true : cell_false;
+		L_gen_58lp64 = lp64 ? cell_true : cell_false;
 	}
 	if (opt) {
 		L_opt_58fuse_45on = fuse ? cell_true : cell_false;
@@ -496,7 +514,11 @@ static int sc_run (int argc, char **argv) {
 	else if (argc > 0 && !memcmp(*argv, "pp", 3)) { pp = 1; --argc; ++argv; }
 	else if (argc > 0 && !memcmp(*argv, "ast", 4)) { ast = 1; --argc; ++argv; }
 	else if (argc > 0 && !memcmp(*argv, "opt", 4)) { --argc; ++argv; }
-	if (argc > 0 && !memcmp(*argv, "-mfuse", 7)) { fuse = 1; --argc; ++argv; }
+	// opt mode's -mfuse, and only opt mode's: taken here for every mode,
+	// it was "compile -mfuse"'s too, and compile never saw the flag -- an
+	// unfused, unoptimized image where c4lc.lisp writes a fused one
+	if (!tokens && !pp && !ast && !pptok && !comp && !cpp
+	    && argc > 0 && !memcmp(*argv, "-mfuse", 7)) { fuse = 1; --argc; ++argv; }
 	if (!tokens && !pp && !ast && !pptok && !comp && !cpp && argc < 2) { printf("usage: c4sc-host [opt] [-mfuse] in.c4r out.c4r\n"); return 1; }
 	in = *argv; outname = (tokens || pp || ast || pptok || comp || cpp) ? 0 : argv[1];
 

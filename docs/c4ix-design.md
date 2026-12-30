@@ -671,7 +671,9 @@ with nothing shown). On one CPU, a spinner at -3 beside one at 0 gets
   `$SHELL`, and `/bin/sh` is C4IX's own), Busybox's tools come first on
   `PATH` while it runs, and `CC` is `c99`. `uname` is Busybox's, in both
   builds (`/bin/uname`): `-s` C4IX, `-m` c4m32 or c4m64, `-r` the kernel's
-  version, `-o` C4IX. `make test-c4ix-configure` holds them.
+  version, `-o` C4IX. ash runs with a 4 MB stack (in a vfork child, after
+  `ustack`): a task's 256 KB gave out in MySQL 5.1's `config.status`
+  (2026-12-28). `make test-c4ix-configure` holds them.
 
 - **c4m inside C4IX** (409e8c0, 2026-10-21): `/bin/c4m` is c4m.c built
   for the VM, lending its guest the outer machine's `FLT`, and the disk
@@ -794,6 +796,9 @@ with nothing shown). On one CPU, a spinner at -3 beside one at 0 gets
   `/dev/stdin` and `/dev/tty` name a task's own stdin when that is a
   pipe (C4KE's shell under c4m in a Terminal polls them), and a
   read on a non-blocking descriptor with nothing yet returns -1.
+  (Since plan-nonroot, `/dev/tty` is the controlling terminal alone --
+  a pty's, or the console for a task on it -- and ENXIO with neither:
+  C4KE's programs fall back to `/dev/stdin`.)
 
 - **`SIGH` guarded** (2026-10-22): `__c4_signal` sets the machine's
   handler for a signal, which in C4IX is the kernel's own. A protected
@@ -913,9 +918,11 @@ with nothing shown). On one CPU, a spinner at -3 beside one at 0 gets
     (`c4ix-persist 2`, `snap a|b`, `base ID`), which each save writes
     once its tar is named. A boot whose walk finds nothing (a kernel
     older than persist) saves nothing that boot. The root archive's id
-    is `DIGEST TARSIZE`; an archive that inflates to another size is a
-    stale copy, read but not kept under that id. The page's side of a
-    publish is in libjs/README.md, "Publishing".
+    is `DIGEST CRC TARSIZE` (the CRC-32 of the tar it inflates to, since
+    2026-12-28; an older disk's `DIGEST TARSIZE` is held to its size
+    alone); an archive that inflates to another size, or to a tar of
+    another CRC, is a stale copy, read but not kept under that id. The
+    page's side of a publish is in libjs/README.md, "Publishing".
   - *The shell* gained `rm` and `mv`, over the `uunlink` and `urename`
     syscalls that Files and the IDE already used.
   - *The boot script* (2026-12-10, docs/c4ix-ssh.md S3): `persist boot`
@@ -1427,7 +1434,7 @@ log was `/log/kernel`. `pin` and `nice` look where the shell does.
 | `/lib` | the shared libraries a program links with `-l` |
 | `/usr` | the repository: `/usr/include` and `/usr/lib` from the minimal root archive; `/usr/src`, `/usr/docs`, `/usr/libjs` lazy files on the libjs disk, or the `src` package (below, "The minimal root archive") |
 | `/usr/games/NAME` | each game, its data, and its settings and saved games (Doom, ROTT and Wolf3D change to it; Tyrian names it, `tyr-c4ix.c`) |
-| `/usr/games/bin` | each game's programs by name, ilinks into those directories, so `doom` runs from anywhere |
+| `/usr/games/bin` | each game's programs by name, symbolic links into those directories (the one program, not a copy; a package's are hard links), so `doom` runs from anywhere; and other names for some of them (`tdoom`, Doom in a terminal) |
 | `/build` | what `b4ke -C /usr` makes, already made: the `build` package, or `--dev` |
 | `/etc` | the desktop's settings, `desktop.cfg`, `ide.cfg` and `notepad.cfg`; `desktop.apps`, the games' lines for Go > Games |
 | `/var/log/kernel` | the console, logged (`console.c`) |
@@ -2363,9 +2370,11 @@ and `sh -c` keep the `PATH` they were given, as POSIX's shell does
 (2026-12-23, the user's choice), so a `./configure` run with Busybox's tools
 first on `PATH` still has them in the shell it runs itself again in; one
 given no `PATH` starts at the default too. So `ssh host 'cmd'`, which
-Dropbear runs as `sh -c cmd`, has Dropbear's `PATH`: `/usr/bin:/bin`, or
-`/usr/sbin:/usr/bin:/sbin:/bin` for root. `/usr/games/bin` is not on it,
-while an `ssh host` login's prompt has it. `/usr/bin` holds Busybox's
+Dropbear runs as `sh -c cmd`, has Dropbear's `PATH`: `/usr/bin:/bin:/usr/games/bin`,
+or `/usr/sbin:/usr/bin:/sbin:/bin:/usr/games/bin` for root
+(`third_party/dropbear/localoptions.h`). `/usr/games/bin` is last, as on
+an `ssh host` login's prompt, so `ssh -t host tdoom` finds the game
+(2026-12-27; before, only the login's prompt had it). `/usr/bin` holds Busybox's
 tools that C4IX has none of its own for (`grep`, `sed`, `sort`, `sleep` ...:
 docs/busybox-port.md, plan-shell D11), so neither order of the two
 shadows a C4IX program.
@@ -2424,6 +2433,10 @@ costs about 60-80 ms at 20 MHz and 25-30 ms more per MB the shell holds
 (helios `~/gate/plans/plan-shell.md`, 2.1), so the shell keeps its pools
 small between commands and forks nothing else: a plain `( ... )` and
 `$(...)` still run in it.
+What `$(...)` prints goes into the command's words in pieces, the runs
+between IFS characters, not a character at a time (2026-12-27): 1.3 MB of
+it costs about 62 million cycles at 32 bits, where it cost 376
+(test-c4ix-cmdsub).
 
 **`exec`** (2026-12-23), as POSIX has it, for autoconf's configure above all
 (`exec 5>>config.log`, `exec 6>&1`, `exec 7<&0 </dev/null`, and `exec
@@ -2581,7 +2594,7 @@ script keeps the `PATH` it was given. `c4configure` is unchanged and still
 the short way: it puts C4IX's config.guess and config.sub in, sets `PATH`,
 `CC=c99` and `--disable-dependency-tracking`, and runs ash itself.
 
-**The test:** `make test-c4ix-shebang` (`src/c4pc/test-c4ix-shebang.sh`, in
+**The test:** `make test-c4ix-shebang` (`src/c4pc/tests/test-c4ix-shebang.sh`, in
 test-c4pc), at 32 and 64 bits. From ash and from C4IX's `sh` it runs a
 `#! /bin/ash -e` script with arguments, a `#!/usr/busybox/mmu/bin/sed -f`
 one on stdin and on a file, a script that runs both, and one whose

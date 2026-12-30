@@ -96,11 +96,20 @@ talos, which runs it in helios's tree over NFS.
   a directory entry added (in a block with room, else a new block) and
   removed (merged into the one before), truncate, unlink, link, rename,
   mkdir and rmdir, the mtime and ctime set from the clock.
-- Consistency: every change is on the disk by the end of the operation
-  that made it (ext2_commit, after each of the VFS's): a file's own
-  blocks as they are written, then the bitmaps, then the other metadata,
-  so a block is marked used before anything on the disk points at it,
-  and a machine stopped part way leaves a disk e2fsck repairs. The
+- Consistency: every change is on the disk within 250 ms of the operation
+  that made it (ext2_commit, after each of the VFS's, waits E2_COMMIT_MS
+  so that what the operations of a moment change is written once; sync,
+  fsync, an unmount, the write-behind's runs and a punch commit at once):
+  a file's own blocks as they are written, then at the commit the
+  bitmaps, then the other metadata, each run of adjacent blocks one
+  command, so a block is marked used before anything on the disk points
+  at it, and a machine stopped part way leaves a disk e2fsck repairs. A
+  block freed since the last commit is not made again until the next
+  (the disk may still have it in a file), and a block put out of the
+  cache meanwhile goes after its bitmaps. plan-editors-speed (item 3,
+  2026-12-28): closing mc's viewer was 50 one-block writes and is 14,
+  five small files made 41 and make 11; a machine killed in the middle
+  of writing leaves what e2fsck -fn finds clean, its counts aside. The
   superblock's counts are written at most once a second (and at sync and
   unmount); it is marked not clean while mounted (s_state), clean at
   unmount, so a disk never unmounted is checked.
@@ -176,7 +185,7 @@ the VFS's machinery for those carries over:
   replaces a file, or an empty directory, at the new path. To another
   filesystem or across a mount it says EXDEV, and the shell's `mv`, as
   Busybox's, copies instead and removes what it copied: between the RAM
-  and a disk, and between two disks (src/c4pc/test-c4ix-mv.sh, which runs
+  and a disk, and between two disks (src/c4pc/tests/test-c4ix-mv.sh, which runs
   both mvs).
 - Names: up to 255 bytes, as ext2 and Linux allow (`VN_NAME_MAX`, its 0
   too; plan-longnames). A vnode keeps a name of up to 31 bytes in itself
@@ -194,7 +203,7 @@ the VFS's machinery for those carries over:
   bytes (`PATH_MAX`, M3): four levels of the longest names; /proc/mounts
   is as long as its mount points' paths. Before M0 such names were cut to 63 bytes: two that began alike became
   one, and the cut name matched neither on the disk
-  (src/c4pc/test-c4ix-longnames.sh).
+  (src/c4pc/tests/test-c4ix-longnames.sh).
 - stat gives the inode's mode, size, links and number, and a device of
   its own (4), which persist does not go into: the disk is its own
   persistence.

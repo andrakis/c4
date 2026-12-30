@@ -4,7 +4,7 @@
 // alice to start hers and a setuid one; then alice (1000, this program
 // again by vfork and execv, as permtest's users are) tries each call on
 // each, and root the same ones, which work. Every line says what it checks;
-// compared with privtest.txt (src/c4pc/test-c4ix-priv.sh: with the MMU and
+// compared with privtest.txt (src/c4pc/tests/test-c4ix-priv.sh: with the MMU and
 // without).
 //
 //   privtest DIR          the test, as root (DIR for a setuid copy)

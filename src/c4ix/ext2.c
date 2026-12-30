@@ -13,10 +13,11 @@
 // kept as they are, not read; when their inode goes, the block goes too,
 // or its count of the inodes sharing it drops (ea_drop).
 //
-// Every change goes to the disk by the end of the operation that made it
-// (ext2_commit, which the VFS calls after each): a file's own blocks
-// first, as they are written, then the bitmaps, then the rest of the
-// metadata, so a block or inode is marked used before anything on the
+// Every change goes to the disk within E2_COMMIT_MS of the operation that
+// made it (ext2_commit, which the VFS calls after each, waits that long so
+// that the operations of a moment write their blocks once): a file's own
+// blocks first, as they are written, then the bitmaps, then the rest of
+// the metadata, so a block or inode is marked used before anything on the
 // disk points at it. Blocks of metadata (bitmaps, inode tables,
 // directories, indirect blocks) go through a small cache, kept until the
 // commit (or until the cache needs the room): a 64 KB write that made 16
@@ -63,6 +64,8 @@ struct e2fs {
     // the blocks freed since the commit, to give back (plan-trim): runs of
     // first block and count, 0 where its disk takes no discards
     int *trim; int ntrim, trim_lost, trim_off;
+    int owed;                  // a commit waits for ext2_commit_due (ext2_commit)
+    int commit_now;            // ... or goes at once: the blocks freed meanwhile overflowed
 };
 static struct e2fs e2_mounts[E2_MAXFS];
 
@@ -74,6 +77,45 @@ static char *c_data[E2_CACHE];
 static int c_size[E2_CACHE];   // the bytes c_data holds: a block of the biggest size it was used for
 static int c_dirty[E2_CACHE];  // changed since the disk had it: written at the commit
 static int c_clock;
+
+// A commit waits E2_COMMIT_MS (plan-editors-speed, item 3), so that what
+// the operations of a moment change goes to the disk once: mc closing its
+// viewer is 15 calls (a file written to a temporary name and renamed, modes
+// set, a lock made and removed), and each committed was 50 writes of the
+// same few bitmap, inode and directory blocks, every one a polled command
+// on a Hyper-V disk. ext2_commit_due is when: the idle loop naps to it and
+// each syscall looks (sched.c, sys.c, vfs_e2_tick). sync, fsync, an unmount,
+// the write-behind's runs and a punch commit at once (ext2_commit_now), and
+// the disk between two commits is the last commit's, whole.
+// A block freed meanwhile is not made again until the commit: a file's own
+// blocks are written straight to the disk, and the names and inode the disk
+// still has could point at it. Past E2_FREED of them, the next commit goes
+// at once.
+enum { E2_COMMIT_MS = 250, E2_FREED = 128, E2_RUNBLKS = 16 };
+int ext2_commit_due;            // the ms by which a waiting commit is made; 0 none waits
+static struct e2fs *fr_fs[E2_FREED];
+static int fr_blk[E2_FREED];
+static int nfreed;
+static void freed_note(struct e2fs *fs, int b) {
+    if (nfreed < E2_FREED) { fr_fs[nfreed] = fs; fr_blk[nfreed] = b; ++nfreed; }
+    else fs->commit_now = 1;
+}
+static int freed_has(struct e2fs *fs, int b) {
+    int i;
+    i = 0;
+    while (i < nfreed) { if (fr_blk[i] == b && fr_fs[i] == fs) return 1; ++i; }
+    return 0;
+}
+static void freed_clear(struct e2fs *fs) {
+    int i, j;
+    i = 0; j = 0;
+    while (i < nfreed) {
+        if (fr_fs[i] != fs) { fr_fs[j] = fr_fs[i]; fr_blk[j] = fr_blk[i]; ++j; }
+        ++i;
+    }
+    nfreed = j;
+}
+
 // the two slots last found, looked at before the rest: a file being
 // written goes between its indirect block and the bitmap, block after
 // block, and a walk of all 48 slots for each (bget, then bput) was most
@@ -122,10 +164,22 @@ static int e2_run(struct e2fs *fs) {
     n = n / fs->bsize * fs->bsize;
     return n < fs->bsize ? fs->bsize : n;
 }
+static int is_bitmap(struct e2fs *fs, int b);
+// FS's changed bitmaps written: before any other block of it is, so that
+// the disk never has a block or inode in use that its bitmap calls free
+static void flush_bitmaps(struct e2fs *fs) {
+    int i;
+    i = 0;
+    while (i < E2_CACHE) {
+        if (c_fs[i] == fs && c_dirty[i] && is_bitmap(fs, c_blk[i]) && bwrite_from(fs, c_blk[i], 1, c_data[i]) >= 0) c_dirty[i] = 0;
+        ++i;
+    }
+}
 // cache slot I made free for another block: what it holds written first
-// if it changed. 1, or 0 if the disk refused it
+// if it changed (bitmaps before anything else). 1, or 0 if the disk refused it
 static int evict(int i) {
     if (c_fs[i] && c_dirty[i]) {
+        if (!is_bitmap(c_fs[i], c_blk[i])) flush_bitmaps(c_fs[i]);
         if (bwrite_from(c_fs[i], c_blk[i], 1, c_data[i]) < 0) return 0;
         c_dirty[i] = 0;
     }
@@ -133,16 +187,20 @@ static int evict(int i) {
 }
 // block B's bytes, cached; 0 if it cannot be read
 static char *bget(struct e2fs *fs, int b) {
-    int i, old;
+    int i, old, clean;
     ++c_clock;
     if ((i = c_find(fs, b)) >= 0) { c_age[i] = c_clock; return c_data[i]; }
-    old = 0;
+    old = 0; clean = 0 - 1;
     i = 0;
     while (i < E2_CACHE) {
         if (c_fs[i] == fs && c_blk[i] == b) { c_age[i] = c_clock; c_saw(i); return c_data[i]; }
         if (c_age[i] < c_age[old]) old = i;
+        // a clean slot rather than a changed one: a commit that waits
+        // keeps its blocks to write them once
+        if (!(c_fs[i] && c_dirty[i]) && (clean < 0 || c_age[i] < c_age[clean])) clean = i;
         ++i;
     }
+    if (clean >= 0) old = clean;
     if (!evict(old)) return 0;
     // a buffer too small for this filesystem's blocks (one an unmounted
     // disk of smaller blocks left) is made again
@@ -178,15 +236,17 @@ static void bforget(struct e2fs *fs, int b) {
 }
 // a block that is about to be overwritten whole: cached, zeroed, not read
 static char *bzero_get(struct e2fs *fs, int b) {
-    int i, old;
+    int i, old, clean, found;
     ++c_clock;
-    old = 0;
+    old = 0; clean = 0 - 1; found = 0;
     i = 0;
     while (i < E2_CACHE) {
-        if (c_fs[i] == fs && c_blk[i] == b) { old = i; break; }
+        if (c_fs[i] == fs && c_blk[i] == b) { old = i; found = 1; break; }
         if (c_age[i] < c_age[old]) old = i;
+        if (!(c_fs[i] && c_dirty[i]) && (clean < 0 || c_age[i] < c_age[clean])) clean = i;
         ++i;
     }
+    if (!found && clean >= 0) old = clean;
     if (!(c_fs[old] == fs && c_blk[old] == b) && !evict(old)) return 0;
     c_dirty[old] = 0;
     // a buffer too small for this filesystem's blocks (one an unmounted
@@ -409,7 +469,7 @@ int ext2_trim_online(struct e2fs *fs, int on) {
 
 // a free block, near group GOAL; marked used. 0 when there is none
 static int balloc(struct e2fs *fs, int goal) {
-    int g, k, n, bit, byte, b0, nb, from, h, wrapped;
+    int g, k, n, bit, byte, b0, nb, from, h, wrapped, pass, skipped, g0;
     char *bm;
     // the blocks the write-behind's runs keep back are theirs: a write
     // they held has been told it is done (vfs.c, vfs_wb_held)
@@ -418,6 +478,10 @@ static int balloc(struct e2fs *fs, int goal) {
     // (a file being written: its next block beside its last), else GOAL's
     h = fs->hint - fs->first_data;
     if (h >= 0 && fs->hint < fs->blocks && rd16(gd(fs, h / fs->bpg) + 12)) goal = h / fs->bpg;
+    g0 = goal;
+    pass = 0; skipped = 0;
+  while (1) {
+    goal = g0;
     k = 0;
     while (k < fs->ngroups) {
         g = (goal + k) % fs->ngroups;
@@ -435,6 +499,8 @@ static int balloc(struct e2fs *fs, int goal) {
             byte = bm[n >> 3] & 255;
             if (byte == 255) { n = (n | 7) + 1; continue; }
             bit = 1 << (n & 7);
+            // freed since the commit: the disk may still have it in a file
+            if (!(byte & bit) && !pass && nfreed && freed_has(fs, fs->first_data + g * fs->bpg + n)) { ++skipped; ++n; continue; }
             if (!(byte & bit)) {
                 bm[n >> 3] = byte | bit;
                 bput(fs, b0);
@@ -445,7 +511,10 @@ static int balloc(struct e2fs *fs, int goal) {
             ++n;
         }
     }
+    // nothing free but what was freed since the commit: that, then
+    if (!pass && skipped) { pass = 1; continue; }
     return 0;
+  }
 }
 static void bfree(struct e2fs *fs, int b) {
     int g, n, b0;
@@ -461,6 +530,7 @@ static void bfree(struct e2fs *fs, int b) {
     counts(fs, g, 1, 0, 0);
     bforget(fs, b);
     trim_note(fs, b);
+    freed_note(fs, b);
 }
 // a free inode, in group GOAL or after it; marked used. 0 when there is none
 static int ialloc(struct e2fs *fs, int goal, int isdir) {
@@ -1786,19 +1856,43 @@ static int is_bitmap(struct e2fs *fs, int b) {
 // what FS changed, written: the bitmaps, the other cached blocks, the
 // group descriptors. 0, or -1 if the disk refused one
 static int e2_flush(struct e2fs *fs) {
-    int i, pass, bad, per, k;
+    int i, j, pass, bad, per, k, n, t, ord[E2_CACHE];
+    char *run;
     bad = 0;
     pass = 0;
+    // a run's buffer: adjacent blocks (a group's two bitmaps, an inode
+    // table's) in one command
+    run = vfs_malloc(E2_RUNBLKS * fs->bsize);
     while (pass < 2) {
+        // the pass's blocks, by number
+        n = 0;
         i = 0;
         while (i < E2_CACHE) {
             if (c_fs[i] == fs && c_dirty[i] && (pass || is_bitmap(fs, c_blk[i]))) {
-                if (bwrite_from(fs, c_blk[i], 1, c_data[i]) < 0) bad = 1; else c_dirty[i] = 0;
+                j = n;
+                while (j > 0 && c_blk[ord[j - 1]] > c_blk[i]) { ord[j] = ord[j - 1]; --j; }
+                ord[j] = i;
+                ++n;
             }
             ++i;
         }
+        i = 0;
+        while (i < n) {
+            k = 1;
+            while (run && i + k < n && k < E2_RUNBLKS && c_blk[ord[i + k]] == c_blk[ord[i]] + k) ++k;
+            if (k == 1) {
+                if (bwrite_from(fs, c_blk[ord[i]], 1, c_data[ord[i]]) < 0) bad = 1; else c_dirty[ord[i]] = 0;
+            } else {
+                t = 0;
+                while (t < k) { memcpy(run + t * fs->bsize, c_data[ord[i + t]], fs->bsize); ++t; }
+                if (bwrite_from(fs, c_blk[ord[i]], k, run) < 0) bad = 1;
+                else { t = 0; while (t < k) { c_dirty[ord[i + t]] = 0; ++t; } }
+            }
+            i = i + k;
+        }
         ++pass;
     }
+    if (run) free(run);
     if (fs->gd_dirty) {
         per = fs->bsize / 32;
         k = 0;
@@ -1811,17 +1905,35 @@ static int e2_flush(struct e2fs *fs) {
     }
     return bad ? 0 - 1 : 0;
 }
+// the operation's changes: committed within E2_COMMIT_MS (above)
 int ext2_commit(struct e2fs *fs) {
+    if (fs->ro) return 0;
+    if (E2_COMMIT_MS > 0 && !fs->commit_now) {
+        fs->owed = 1;
+        if (!ext2_commit_due) { ext2_commit_due = __time() + E2_COMMIT_MS; if (!ext2_commit_due) ext2_commit_due = 1; }
+        return 0;
+    }
+    return ext2_commit_now(fs);
+}
+// every commit that waits, made: its time has come (vfs_e2_tick)
+void ext2_commit_owed() {
+    int i;
+    ext2_commit_due = 0;
+    i = 0;
+    while (i < E2_MAXFS) { if (e2_mounts[i].used && e2_mounts[i].owed) ext2_commit_now(&e2_mounts[i]); ++i; }
+}
+int ext2_commit_now(struct e2fs *fs) {
     int r;
     if (fs->ro) return 0;
     r = e2_flush(fs);
+    if (!r) { fs->owed = 0; fs->commit_now = 0; freed_clear(fs); }
     if (!r && fs->ntrim) trim_send(fs);         // the blocks it freed, once the disk has the bitmaps
     if (fs->sb_dirty && (__time() - fs->sb_when >= 1000 || __time() < fs->sb_when) && sb_write(fs) < 0) r = 0 - 1;
     return r;
 }
 int ext2_sync(struct e2fs *fs) {
     if (fs->ro) return 0;
-    if (!e2_flush(fs) && fs->ntrim) trim_send(fs);
+    if (!e2_flush(fs)) { fs->owed = 0; fs->commit_now = 0; freed_clear(fs); if (fs->ntrim) trim_send(fs); }
     if (fs->sb_dirty) sb_write(fs);
     return blk_flush(fs->dev);
 }
@@ -1833,6 +1945,8 @@ int ext2_umount(struct e2fs *fs) {
         blk_flush(fs->dev);
     }
     cache_drop(fs);
+    freed_clear(fs);
+    fs->owed = 0; fs->commit_now = 0;
     free(fs->sb); free(fs->gdt);
     if (fs->gd_dirty) free(fs->gd_dirty);
     fs->gd_dirty = 0;

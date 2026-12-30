@@ -83,7 +83,10 @@
 	;; Appended.
 	LH LHU SH LSR
 	;; an unsigned char's load. Appended.
-	LCU))
+	LCU
+	;; 4-byte loads and store, 4-byte sign extension
+	;; (docs/c4-32bit-access.md). Appended.
+	LW LWU SW SXW))
 (define c4r:nops (length c4r:ops))
 
 ;; does opcode n take an operand word? LEA..ADJ are 0..7; JSRI 61 JSRS 62;
@@ -706,6 +709,10 @@
 ;; roundtrip (decode then encode) reproduces a v2 image as v2 and a v3
 ;; image as v3, byte-identically.
 (define c4r:v3 false)
+;; an -mlp64 image (plan-lp64, c4lc-design 14.45) is version 4: v3's
+;; layout, its ints 4 bytes. The compiler sets this; a roundtrip keeps a
+;; module's own version
+(define c4r:lp64 false)
 
 ;; extra in-memory data bytes beyond the module's Data string: the
 ;; word-align pad plus the BSS size the compiler segregated out (see
@@ -723,6 +730,9 @@
 ;; chunks the next encode appends to the module's own (test-srcmap's
 ;; fixture). Reset by whoever sets it, as c4r:bss-extra is.
 (define c4r:extra-chunks (list))
+;; the constructors' and destructors' priorities (c4lc-gen's g:priochunk):
+;; a "prio" chunk's bytes, or "" for none. Reset as c4r:svars is.
+(define c4r:prio "")
 
 ;; The compiler's source files, (PATH SIZE CRC) by file number, when it
 ;; compiled with -g: then encode makes a source map of the code's line
@@ -774,10 +784,11 @@
 	(define Chunks (+ (if (> (length M) 9) (index M 9) (list))
 		;; the variables (c4lc's c4r:svars) go before the map, which stays
 		;; the last chunk (tools that take it from the file's end)
+		(+ (if (= 0 (length c4r:prio)) (list) (list (list "prio" c4r:prio)))
 		(+ (if (empty? c4r:srcfiles) (list)
 				(+ (if (empty? c4r:svars) (list) (list (list "SVAR" (c4r:svar Code))))
 					(list (list "SMAP" (c4r:smap Code Codelen)))))
-			c4r:extra-chunks)))
+			c4r:extra-chunks))))
 	(define TrailerLen (if (empty? Chunks) 0 (+ W (c4r:trailer-size Chunks 0) W)))
 
 	;; total file size (only the STORED data bytes are written)
@@ -793,7 +804,7 @@
 
 	;; header
 	(string:byte! Out 0 67) (string:byte! Out 1 52) (string:byte! Out 2 82)
-	(string:byte! Out 3 (if EmitV3 3 Version))
+	(string:byte! Out 3 (if EmitV3 (if c4r:lp64 4 (if (= Version 4) 4 3)) Version))
 	(string:byte! Out 4 Wordbits)
 	(define I 5)
 	;; padding word (byte 5): MEMSZ in v3, else 'p' filler as asm-c4r uses

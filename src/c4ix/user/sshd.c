@@ -30,8 +30,9 @@
 // source's (/proc/random says weak or none: a bare PC without RDSEED or
 // RDRAND), since a key made from them could be guessed.
 //
-// Every login is root, over the whole machine: C4IX has no users yet.
-// Root logs in with its password (/etc/shadow, set by busybox passwd) or
+// Root and the machine's other users log in (plan-users.md U6), each as
+// themselves (others_login, below). Root logs in with its password
+// (/etc/shadow, set by busybox passwd) or
 // with a key in /root/.ssh/authorized_keys, ed25519 only (PuTTYgen:
 // "EdDSA", Ed25519). sshd on asks for a password when root has neither,
 // since the server would let no one in. With -s only keys work, which is

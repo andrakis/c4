@@ -1,0 +1,15 @@
+from: ports/flex
+tree: .c4pc/built/flex
+package: flex
+arch: ix32
+files: *
+version: 2.6.4
+group: tools
+depends: m4
+summary: flex, the fast lexical analyser generator
+description: flex 2.6.4 as /usr/bin/flex (and flex++), with libfl.a,
+ FlexLexer.h, its manual page and info manual. Built inside C4IX by its own
+ configure and make (make flex-built, plan-buildtools.md T2); the fork
+ andrakis/c4-flex is its source. It runs m4 (the m4 package).
+licence: BSD-2-Clause (flex's COPYING)
+publish: no

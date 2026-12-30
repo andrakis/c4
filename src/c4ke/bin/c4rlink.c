@@ -60,6 +60,21 @@
 //    a copy of KeyMapping no one had written.
 //  - Two non-static definitions of a function, or of a function and a
 //    global, keep the first and warn.
+//  - Constructors and destructors run in their priorities' order (an
+//    object's prio chunk, c4lc's `constructor (N)`, docs/c4lc-design.md
+//    13.3): constructors lowest first, destructors highest first, as gcc
+//    has them; of one priority (65535 unless said) in link order, as
+//    before (order_cnde). A -r library keeps the chunk; a program needs
+//    none, its lists are in the order to run.
+//  - A weak definition (ATTR_WEAK, a compiler's __attribute__((weak)),
+//    and how c4cxx makes link-once code: inline functions, template
+//    instances, vtables) gives way to a definition that is not weak; of
+//    weak ones alone the first in link order is kept. Every reference of
+//    the modules that gave way, code or data, is moved to it (weak_plan,
+//    code_ref, ref_at), and gc drops the functions left unreached. A weak
+//    extern no module defines is 0, not an error (resolve_patches); a -r
+//    library leaves it for the link that uses the library. A weak extern
+//    links no --start-lib member, as ld's archives (lib_add).
 //  - Symbol-typed patches (JSR to an extern function) are rewritten to CODE
 //    patches once the symbol is resolved. Any still unresolved at the end are
 //    an error, unless -r (library mode) is given.
@@ -89,11 +104,22 @@
 // defines stays a symbol patch in the output, and the output records
 // that it needs LIB: a static global named __c4_needed whose value is
 // the data offset of LIB's run-time path, "/lib/" and LIB's base name.
+// A program's data word naming what LIB defines stays a DSYM patch (-5),
+// and a static __c4_dsym says the image has some (add_dsym).
 // C4IX's loader (src/c4ix/loader.c) reads those, loads each library,
 // and resolves the patches against what it exports. The record is a
 // symbol rather than a new section because every reader of .c4r in
 // this repo already skips symbols it has no use for; so a dynamic
 // image keeps its symbol table, and -s is refused for one.
+//
+// The data model (plan-lp64 L3, docs/c4lc-design.md 14.45): an object
+// c4lc -mlp64 wrote at 64 bits is format version 4, LP64 (int 4 bytes,
+// long and pointers a word); any other is ILP64, or ILP32 at 32 bits. One
+// program is one model, so a link of objects, members (--start-lib) or -l
+// libraries of both is refused, naming a file of each (model_check), and
+// the image is the inputs' model: version 4 for LP64. An LP64 program's
+// -l libraries are /lib/lp64/'s at run time (cl_libpath), where C4IX keeps
+// the LP64 copies beside /lib's ILP64 ones (plan-lp64 Q9).
 //
 // Source maps (docs/c4-explorer.md 2.4): an object compiled with -g
 // carries an SMAP chunk after S, which says what file and line each run
@@ -127,15 +153,23 @@ enum {
 	CL_ALIAS,        // int *, the module's globals merged into another's (common_plan):
 	                 //   (offset, bytes, where the one kept is in the master) each
 	CL_NALIAS,       // int, entries in CL_ALIAS
+	CL_CALIAS,       // int *, the module's weak functions that gave way (weak_plan):
+	                 //   (code offset, where the one kept is in the master) each
+	CL_NCALIAS,      // int, entries in CL_CALIAS
 	CL__Sz
 };
 
 int cl_verbose, cl_debug, cl_libmode, cl_strip, cl_striptool, cl_nomap;
+int cl_wantprio;     // a -r library whose entries have priorities: write its prio chunk
 
 // A symbol attribute beside c4cc.c's ATTR_* (whose bits stop at 0x40): a
 // global with no initializer, a tentative definition, which c4lc and c4fc
 // mark in an object (common_plan)
 enum { ATTR_COMMON = 0x80 };
+// and a weak symbol (plan-c4cxx X6, shared with the gcc port's c4as): a
+// definition that gives way to one that is not weak, or an extern that is
+// 0 when nothing defines it
+enum { ATTR_WEAK = 0x100 };
 
 // A data word holding a symbol's address (M7b): ADDRESS is a byte offset
 // into data, VALUE the symbol's id. Only objects and libraries carry it --
@@ -144,13 +178,17 @@ enum { ATTR_COMMON = 0x80 };
 // DDATA, so no image a loader sees has one. For data, the word holds an
 // offset to add, Doom's &S_sfx[sfx_pistol] (zero for the symbol itself).
 enum { C4R_PTYPE_DSYM = -5 };
+// A patch resolve_patches has done with (a weak extern nothing defines,
+// made 0), dropped by drop_patches; never written.
+enum { C4R_PTYPE_NONE = -9 };
 // -l: per library, its loaded structure, its run-time path, and whether
 // anything was resolved against it. CL_LIBMAX of them, malloc'd: c4cc
 // has no global arrays.
-enum { CL_LIBMAX = 8, CLL_STRUCT = 0, CLL_PATH, CLL_USED, CLL__Sz };
+enum { CL_LIBMAX = 8, CLL_STRUCT = 0, CLL_PATH, CLL_USED, CLL_FILE, CLL__Sz };
 int *cl_libs;
 int  cl_nlibs;
 int  cl_needed_at;    // where add_needed puts the next library's name
+int  cl_ndsym;        // a program's data words naming a library's symbol (add_dsym)
 
 // A module's data offset OFF, in the merged image. Every module's
 // initialized data comes first, each at its CL_OFFSET_DATA; then the
@@ -181,6 +219,75 @@ static int ref_at (int *cl, int off) {
 		a = a + 3; ++i;
 	}
 	return data_at(cl, off);
+}
+
+// The model (above): 1 for an LP64 link, once model_check has run
+int cl_lp64;
+static int cl_islp64 (int *hdr) { return hdr[C4R_HDR_VERSION] == 4; }
+static char *cl_model (int *hdr) {
+	if (hdr[C4R_HDR_VERSION] == 4) return "LP64 (-mlp64)";
+	return hdr[C4R_HDR_WORDBITS] == 32 ? "ILP32" : "ILP64";
+}
+
+// 0 when the modules and the -l libraries are all one model (cl_lp64 says
+// which), or 1 having named a file of each
+static int model_check (char *spec, int *c4rs, int count) {
+	int   i, *hdr, *first;
+	char *fname, *name;
+	first = 0; fname = 0;
+	i = 0;
+	while (i < count + cl_nlibs) {
+		if (i < count) {
+			hdr = (int *)c4rs[i * CL__Sz + CL_HEADER];
+			name = (char *)c4rs[i * CL__Sz + CL_FILE];
+		} else {
+			hdr = (int *)((int *)cl_libs[(i - count) * CLL__Sz + CLL_STRUCT])[C4R_HEADER];
+			name = (char *)cl_libs[(i - count) * CLL__Sz + CLL_FILE];
+		}
+		if (!first) { first = hdr; fname = name; }
+		else if (cl_islp64(hdr) != cl_islp64(first)) {
+			printf("%s: %s is %s and %s is %s: a program's objects and libraries are all one model\n",
+				   spec, fname, cl_model(first), name, cl_model(hdr));
+			return 1;
+		}
+		++i;
+	}
+	cl_lp64 = first ? cl_islp64(first) : 0;
+	return 0;
+}
+
+// Each -l library's run-time path: /lib/ and its base name, or /lib/lp64/
+// and it for an LP64 program. 1 if out of memory
+static int cl_libpath () {
+	int   k, i, n;
+	char *dir, *arg, *p;
+	dir = cl_lp64 ? "/lib/lp64/" : "/lib/";
+	n = 0; while (dir[n]) ++n;
+	k = 0;
+	while (k < cl_nlibs) {
+		arg = (char *)cl_libs[k * CLL__Sz + CLL_PATH];
+		i = 0; while (arg[i]) ++i;
+		if (!(p = malloc(n + i + 1))) return 1;
+		memcpy(p, dir, n);
+		memcpy(p + n, arg, i + 1);
+		cl_libs[k * CLL__Sz + CLL_PATH] = (int)p;
+		++k;
+	}
+	return 0;
+}
+
+// Where in the merged image a reference of module CL to its code offset
+// OFF lands: its own code, unless OFF is a weak function of the module
+// that gave way to another module's (weak_plan), when it is that one.
+static int code_ref (int *cl, int off) {
+	int *a, i;
+	a = (int *)cl[CL_CALIAS];
+	i = 0;
+	while (i < cl[CL_NCALIAS]) {
+		if (off == a[0]) return a[1];
+		a = a + 2; ++i;
+	}
+	return cl[CL_OFFSET_CODE] + off;
 }
 
 static void show_help (char *spec) {
@@ -303,7 +410,24 @@ static int import_symbols (int *master, int *cl) {
 		} else {
 			msym = (int *)master[C4R_SYMBOLS] + (m * C4R_SYMB__Sz);
 			mdefined = !(msym[C4R_SYMB_ATTRS] & ATTR_EXTERN);
-			if (defined && !mdefined) {
+			if (defined && mdefined && ((sym[C4R_SYMB_ATTRS] | msym[C4R_SYMB_ATTRS]) & ATTR_WEAK)) {
+				// a weak definition and another (weak_plan has moved the
+				// references): the master's is the one kept, the first that
+				// is not weak, or the first of weak ones alone
+				if ((msym[C4R_SYMB_ATTRS] & ATTR_WEAK) && !(sym[C4R_SYMB_ATTRS] & ATTR_WEAK)) {
+					msym[C4R_SYMB_TYPE]  = sym[C4R_SYMB_TYPE];
+					msym[C4R_SYMB_CLASS] = sym[C4R_SYMB_CLASS];
+					msym[C4R_SYMB_ATTRS] = sym[C4R_SYMB_ATTRS];
+					if (sym[C4R_SYMB_CLASS] == C4R_SCLASS_Fun)
+						msym[C4R_SYMB_VALUE] = sym[C4R_SYMB_VALUE] + offsetCode;
+					else if (sym[C4R_SYMB_CLASS] == C4R_SCLASS_Glo)
+						msym[C4R_SYMB_VALUE] = ref_at(cl, sym[C4R_SYMB_VALUE]);
+				}
+			} else if (!defined && (msym[C4R_SYMB_ATTRS] & ATTR_EXTERN)) {
+				// two externs: weak only if every one is
+				if (!(sym[C4R_SYMB_ATTRS] & ATTR_WEAK))
+					msym[C4R_SYMB_ATTRS] = msym[C4R_SYMB_ATTRS] & ~ATTR_WEAK;
+			} else if (defined && !mdefined) {
 				// This module provides a definition for an extern: resolve it.
 				msym[C4R_SYMB_TYPE]  = sym[C4R_SYMB_TYPE];
 				msym[C4R_SYMB_CLASS] = sym[C4R_SYMB_CLASS];
@@ -336,6 +460,50 @@ static int import_symbols (int *master, int *cl) {
 		++i;
 		sym = sym + C4R_SYMB__Sz;
 	}
+	return 0;
+}
+
+// Module C4R's priority for its list entry K (its constructors first, then
+// its destructors): its prio chunk's word K, or 65535 without one
+static int prio_of (int *c4r, int k) {
+	if (!c4r[C4R_PRIO] || (k + 1) * (int)sizeof(int) > c4r[C4R_PRIOLEN]) return 65535;
+	return *(int *)((char *)c4r[C4R_PRIO] + k * (int)sizeof(int));
+}
+
+// The merged constructors (or destructors, DESC) in their priorities'
+// order, lowest first (highest first), those of one priority as they
+// were: an insertion sort, which moves nothing when all are 65535
+static void order_cnde (int *list, int n, int desc) {
+	int i, j, p, v, q;
+	i = 1;
+	while (i < n) {
+		p = list[i * C4R_CNDE__Sz + C4R_CNDE_Priority];
+		v = list[i * C4R_CNDE__Sz + C4R_CNDE_Value];
+		j = i - 1;
+		while (j >= 0) {
+			q = list[j * C4R_CNDE__Sz + C4R_CNDE_Priority];
+			if (desc ? q >= p : q <= p) break;
+			list[(j + 1) * C4R_CNDE__Sz + C4R_CNDE_Priority] = q;
+			list[(j + 1) * C4R_CNDE__Sz + C4R_CNDE_Value] = list[j * C4R_CNDE__Sz + C4R_CNDE_Value];
+			--j;
+		}
+		list[(j + 1) * C4R_CNDE__Sz + C4R_CNDE_Priority] = p;
+		list[(j + 1) * C4R_CNDE__Sz + C4R_CNDE_Value] = v;
+		++i;
+	}
+}
+
+// Does any merged entry have a priority other than 65535 (a -r library's
+// prio chunk is written then)?
+static int any_prio (int *master) {
+	int *mhdr, *l, i;
+	mhdr = (int *)master[C4R_HEADER];
+	l = (int *)master[C4R_CONSTRUCTORS];
+	i = 0;
+	while (i < mhdr[C4R_HDR_CONSTRUCTLEN]) { if (l[i * C4R_CNDE__Sz + C4R_CNDE_Priority] != 65535) return 1; ++i; }
+	l = (int *)master[C4R_DESTRUCTORS];
+	i = 0;
+	while (i < mhdr[C4R_HDR_DESTRUCTLEN]) { if (l[i * C4R_CNDE__Sz + C4R_CNDE_Priority] != 65535) return 1; ++i; }
 	return 0;
 }
 
@@ -376,13 +544,14 @@ static int merge_c4rs (int *master, int *c4rs, int count) {
 				       (char *)cl[CL_FILE]);
 		}
 
-		// Constructors and destructors, rebased by the code offset
+		// Constructors and destructors, rebased by the code offset, each
+		// with its priority (the prio chunk's, or 65535)
 		src = (int *)c4r[C4R_CONSTRUCTORS];
 		n = hdr[C4R_HDR_CONSTRUCTLEN];
 		i = 0;
 		while (i < n) {
 			dst = (int *)master[C4R_CONSTRUCTORS] + (mhdr[C4R_HDR_CONSTRUCTLEN] * C4R_CNDE__Sz);
-			dst[C4R_CNDE_Priority] = src[C4R_CNDE_Priority];
+			dst[C4R_CNDE_Priority] = prio_of(c4r, i);
 			dst[C4R_CNDE_Value]    = src[C4R_CNDE_Value] + offsetCode;
 			mhdr[C4R_HDR_CONSTRUCTLEN] = mhdr[C4R_HDR_CONSTRUCTLEN] + 1;
 			src = src + C4R_CNDE__Sz;
@@ -393,7 +562,7 @@ static int merge_c4rs (int *master, int *c4rs, int count) {
 		i = 0;
 		while (i < n) {
 			dst = (int *)master[C4R_DESTRUCTORS] + (mhdr[C4R_HDR_DESTRUCTLEN] * C4R_CNDE__Sz);
-			dst[C4R_CNDE_Priority] = src[C4R_CNDE_Priority];
+			dst[C4R_CNDE_Priority] = prio_of(c4r, hdr[C4R_HDR_CONSTRUCTLEN] + i);
 			dst[C4R_CNDE_Value]    = src[C4R_CNDE_Value] + offsetCode;
 			mhdr[C4R_HDR_DESTRUCTLEN] = mhdr[C4R_HDR_DESTRUCTLEN] + 1;
 			src = src + C4R_CNDE__Sz;
@@ -419,13 +588,13 @@ static int merge_c4rs (int *master, int *c4rs, int count) {
 				dstPatch[C4R_PAT_ADDRESS] = offsetCode + srcPatch[C4R_PAT_ADDRESS];
 			if (pid == C4R_PTYPE_CODE) {
 				dstPatch[C4R_PAT_TYPE]  = pid;
-				dstPatch[C4R_PAT_VALUE] = offsetCode + srcPatch[C4R_PAT_VALUE];
+				dstPatch[C4R_PAT_VALUE] = code_ref(cl, srcPatch[C4R_PAT_VALUE]);
 			} else if (pid == C4R_PTYPE_DATA) {
 				dstPatch[C4R_PAT_TYPE]  = pid;
 				dstPatch[C4R_PAT_VALUE] = ref_at(cl, srcPatch[C4R_PAT_VALUE]);
 			} else if (pid == C4R_PTYPE_DCODE) {
 				dstPatch[C4R_PAT_TYPE]  = pid;
-				dstPatch[C4R_PAT_VALUE] = offsetCode + srcPatch[C4R_PAT_VALUE];
+				dstPatch[C4R_PAT_VALUE] = code_ref(cl, srcPatch[C4R_PAT_VALUE]);
 			} else if (pid == C4R_PTYPE_DDATA) {
 				dstPatch[C4R_PAT_TYPE]  = pid;
 				dstPatch[C4R_PAT_VALUE] = ref_at(cl, srcPatch[C4R_PAT_VALUE]);
@@ -576,6 +745,28 @@ static int lib_defines (char *name, int len) {
 	return -1;
 }
 
+// A program whose data names a library's symbol (cl_ndsym) says so with a
+// static __c4_dsym, its value 0: the loader walks the patches for those
+// only when it is there, so no other image loads any slower. The symbol
+// table has room: main allocates one more spare entry for it.
+static int add_dsym (int *master) {
+	int *mhdr, *sym, n;
+	if (!cl_ndsym) return 0;
+	mhdr = (int *)master[C4R_HEADER];
+	n = mhdr[C4R_HDR_SYMBOLSLEN];
+	sym = (int *)master[C4R_SYMBOLS] + (n * C4R_SYMB__Sz);
+	sym[C4R_SYMB_ID]      = n;
+	sym[C4R_SYMB_TYPE]    = 1;                  // int
+	sym[C4R_SYMB_CLASS]   = C4R_SCLASS_Glo;
+	sym[C4R_SYMB_ATTRS]   = ATTR_STATIC;
+	sym[C4R_SYMB_NAMELEN] = 9;
+	if (!(sym[C4R_SYMB_NAME] = (int)c4r_strcpy_alloc("__c4_dsym"))) return 1;
+	sym[C4R_SYMB_VALUE]   = 0;
+	mhdr[C4R_HDR_SYMBOLSLEN] = n + 1;
+	if (cl_verbose) printf("c4rlink: %d data words name a library's symbols\n", cl_ndsym);
+	return 0;
+}
+
 // Record each library something was resolved against: its run-time path
 // in the data, and a static __c4_needed symbol pointing at it. The layout
 // (main) left room for every library's name before the BSS; nothing in the
@@ -609,6 +800,26 @@ static int add_needed (int *master) {
 	return 0;
 }
 
+// The patches resolve_patches is done with (C4R_PTYPE_NONE) taken out of
+// the table, the rest kept in order
+static void drop_patches (int *master) {
+	int *mhdr, *patch, *dst, i, n, k;
+	mhdr = (int *)master[C4R_HEADER];
+	patch = dst = (int *)master[C4R_PATCHES];
+	n = mhdr[C4R_HDR_PATCHLEN];
+	i = 0; k = 0;
+	while (i < n) {
+		if (patch[C4R_PAT_TYPE] != C4R_PTYPE_NONE) {
+			if (dst != patch) memcpy(dst, patch, sizeof(int) * C4R_PAT__Sz);
+			dst = dst + C4R_PAT__Sz;
+			++k;
+		}
+		patch = patch + C4R_PAT__Sz;
+		++i;
+	}
+	mhdr[C4R_HDR_PATCHLEN] = k;
+}
+
 static int resolve_patches (int *master) {
 	int *mhdr, *patch, *sym, i, n, t, k, unresolved;
 
@@ -637,9 +848,21 @@ static int resolve_patches (int *master) {
 					       sym[C4R_SYMB_NAMELEN], (char *)sym[C4R_SYMB_NAME]);
 					++unresolved;
 				}
+			} else if (!cl_libmode &&
+			           (k = lib_defines((char *)sym[C4R_SYMB_NAME], sym[C4R_SYMB_NAMELEN])) >= 0) {
+				// a shared library's symbol in a program's data word: the
+				// patch stays a DSYM, and C4IX's loader writes the address
+				// into the word (link_dsyms) -- SQLite's aSyscall[] of
+				// libc's functions (study-mariadb.md, gap K1). Not in a
+				// library's (-r): a cached library's data copies are
+				// patched from its -3/-4 patches alone (mod_data_relocate)
+				cl_libs[k * CLL__Sz + CLL_USED] = 1;
+				++cl_ndsym;
+			} else if ((sym[C4R_SYMB_ATTRS] & ATTR_WEAK) && !cl_libmode) {
+				// a weak extern nothing defines, in data: 0, as above
+				*(int *)((char *)master[C4R_DATA] + patch[C4R_PAT_ADDRESS]) = 0;
+				patch[C4R_PAT_TYPE] = C4R_PTYPE_NONE;
 			} else {
-				// a shared library's symbol in a data word would need the
-				// loader to patch data, which it does not yet
 				++unresolved;
 				if (!cl_libmode)
 					printf("c4rlink: undefined symbol '%.*s' (named in data)\n",
@@ -665,6 +888,11 @@ static int resolve_patches (int *master) {
 				// a shared library has it: the patch stays a symbol
 				// reference, for the loader
 				cl_libs[k * CLL__Sz + CLL_USED] = 1;
+			} else if ((sym[C4R_SYMB_ATTRS] & ATTR_WEAK) && !cl_libmode) {
+				// a weak extern nothing defines: 0, and the patch goes,
+				// so that no loader moves it (drop_patches)
+				((int *)master[C4R_CODE])[patch[C4R_PAT_ADDRESS]] = 0;
+				patch[C4R_PAT_TYPE] = C4R_PTYPE_NONE;
 			} else {
 				++unresolved;
 				if (!cl_libmode)
@@ -1029,6 +1257,9 @@ static int link_svar (int *master, int *c4rs, int count) {
 // glued to the next one, which then stays or goes with it.
 
 int cl_gc;
+// stub_calls' calls left out (below): code address (moved by gc_functions;
+// -1 once its code is gone), the callee's name (malloc'd), its length
+int *cl_stub_at, *cl_stub_nm, *cl_stub_nl, cl_nstub, cl_stubcap;
 
 // Does opcode OP carry an operand word? (c4m.c's c4m_has_operand)
 static int gc_operand (int op) {
@@ -1616,6 +1847,13 @@ static int gc_functions (int *master, int *c4rs, int count) {
 	}
 	free(idmap);
 
+	// the calls stub_calls left out, where their code went (or gone with it)
+	i = 0;
+	while (i < cl_nstub) {
+		r = gc_region(rs, nreg, cl_stub_at[i]);
+		cl_stub_at[i] = gc_live[r] ? newpos[r] + cl_stub_at[i] - rs[r] : -1;
+		++i;
+	}
 	if (master[C4R_SRCMAP] && gc_srcmap(master, rs, newpos, nreg)) {
 		printf("c4rlink: warning: out of memory for the source map; the image has none\n");
 		free((char *)master[C4R_SRCMAP]);
@@ -1648,7 +1886,118 @@ static int gc_functions (int *master, int *c4rs, int count) {
 // whole image, so a call from one object to another's stub goes too (Shadow
 // Warrior's audiolib to sw-snd.c's DPMI_LockMemory). --no-stubs keeps
 // every call. Returns 0, or 1 when out of memory.
+//
+// Each call left out is noted (stub_note): where it was and the name of
+// the function it called, which gc_functions then usually drops. An image
+// with a source map gets them as a STUB chunk (docs/c4-explorer.md 2.7),
+// so an explorer can say at that ADJ 0 or IMM what the call was instead
+// of showing a call with no JSR.
 int cl_stubs;
+
+// The name of the function at code word T: a defined function's symbol,
+// else the source map's function there (c4lc's helpers), else none. Its
+// length into *LEN.
+static char *stub_name (int *master, int t, int *len) {
+	int *mhdr, *sym, i, n, nf, start, l, pl, x, flags, nfiles;
+	char *p;
+	mhdr = (int *)master[C4R_HEADER];
+	sym = (int *)master[C4R_SYMBOLS];
+	n = mhdr[C4R_HDR_SYMBOLSLEN];
+	i = 0;
+	while (i < n) {
+		if (sym[C4R_SYMB_CLASS] == C4R_SCLASS_Fun && !(sym[C4R_SYMB_ATTRS] & ATTR_EXTERN) && sym[C4R_SYMB_VALUE] == t) {
+			*len = sym[C4R_SYMB_NAMELEN];
+			return (char *)sym[C4R_SYMB_NAME];
+		}
+		sym = sym + C4R_SYMB__Sz; ++i;
+	}
+	p = cl_map(master);
+	if (p) {
+		cl_mat = 1;
+		flags = cl_mu(p);
+		nfiles = cl_mu(p);
+		i = 0;
+		while (i < nfiles) { pl = cl_mu(p); cl_mat = cl_mat + pl; cl_mu(p); if (flags & 1) cl_mat = cl_mat + 4; ++i; }
+		nf = cl_mu(p);
+		i = 0; start = 0;
+		while (i < nf) {
+			start = start + cl_mu(p);
+			l = cl_mu(p);
+			pl = cl_mu(p);
+			x = cl_mat;
+			cl_mat = cl_mat + pl;
+			cl_mu(p); cl_mu(p);
+			if (start == t) { *len = pl; return p + x; }
+			++i;
+		}
+	}
+	*len = 0;
+	return "";
+}
+
+// Note that the call at code word A to the function at T was left out
+static int stub_note (int *master, int a, int t) {
+	int *na, *nn, *nl, cap, len, i;
+	char *nm, *s;
+	if (cl_nstub == cl_stubcap) {
+		cap = cl_stubcap ? cl_stubcap * 2 : 64;
+		na = malloc(sizeof(int) * cap); nn = malloc(sizeof(int) * cap); nl = malloc(sizeof(int) * cap);
+		if (!na || !nn || !nl) return 1;
+		i = 0;
+		while (i < cl_nstub) { na[i] = cl_stub_at[i]; nn[i] = cl_stub_nm[i]; nl[i] = cl_stub_nl[i]; ++i; }
+		if (cl_stubcap) { free(cl_stub_at); free(cl_stub_nm); free(cl_stub_nl); }
+		cl_stub_at = na; cl_stub_nm = nn; cl_stub_nl = nl; cl_stubcap = cap;
+	}
+	nm = stub_name(master, t, &len);
+	if (!(s = malloc(len + 1))) return 1;
+	memcpy(s, nm, len);
+	s[len] = 0;
+	cl_stub_at[cl_nstub] = a;
+	cl_stub_nm[cl_nstub] = (int)s;
+	cl_stub_nl[cl_nstub] = len;
+	++cl_nstub;
+	return 0;
+}
+
+// The STUB chunk's payload (docs/c4-explorer.md 2.7): a version (1), the
+// count, then per call by address the address as a delta from the one
+// before, the name's length and the name. 0 when there are none (or out
+// of memory), else an sb whose bytes are the payload.
+static int *stub_chunk () {
+	int *sb, i, j, a, nm, nl, prev;
+	// by address, the calls whose code stayed (insertion sort: few)
+	i = 1;
+	while (i < cl_nstub) {
+		a = cl_stub_at[i]; nm = cl_stub_nm[i]; nl = cl_stub_nl[i];
+		j = i;
+		while (j > 0 && cl_stub_at[j - 1] > a) {
+			cl_stub_at[j] = cl_stub_at[j - 1]; cl_stub_nm[j] = cl_stub_nm[j - 1]; cl_stub_nl[j] = cl_stub_nl[j - 1];
+			--j;
+		}
+		cl_stub_at[j] = a; cl_stub_nm[j] = nm; cl_stub_nl[j] = nl;
+		++i;
+	}
+	j = 0; i = 0;
+	while (i < cl_nstub) { if (cl_stub_at[i] >= 0) ++j; ++i; }
+	if (!j) return 0;
+	cl_oom = 0;
+	sb = sb_new();
+	sb_u(sb, 1);
+	sb_u(sb, j);
+	prev = 0; i = 0;
+	while (i < cl_nstub) {
+		if (cl_stub_at[i] >= 0) {
+			sb_u(sb, cl_stub_at[i] - prev);
+			prev = cl_stub_at[i];
+			sb_u(sb, cl_stub_nl[i]);
+			sb_mem(sb, (char *)cl_stub_nm[i], cl_stub_nl[i]);
+		}
+		++i;
+	}
+	if (cl_oom) { sb_free(sb); return 0; }
+	return sb;
+}
+
 static int stub_calls (int *master, int *c4rs, int count) {
 	int *mhdr, *code, *sym, *patch, *q, *w;
 	int  codelen, n, np, i, k, a, t, op, pc, kept, done;
@@ -1657,6 +2006,7 @@ static int stub_calls (int *master, int *c4rs, int count) {
 	mhdr = (int *)master[C4R_HEADER];
 	code = (int *)master[C4R_CODE];
 	codelen = mhdr[C4R_HDR_CODELEN];
+	cl_nstub = 0;
 	if (!codelen) return 0;
 	start = malloc(codelen + 1);
 	ins = malloc(codelen + 1);
@@ -1718,6 +2068,7 @@ static int stub_calls (int *master, int *c4rs, int count) {
 		}
 		if (k) {
 			if (cl_debug) printf("c4rlink: stub: the call at %d to %d left out\n", a - 1, t);
+			if (stub_note(master, a - 1, t)) { free(start); free(ins); free(pat); return 1; }
 			++done;
 		} else {
 			if (w != q) {
@@ -1737,7 +2088,7 @@ static int stub_calls (int *master, int *c4rs, int count) {
 
 static int c4r_write (int *c4r, char *file) {
 	int  fd, i, n, tmp, vfsput;
-	int *hdr, *p, *sym;
+	int *hdr, *p, *sym, *stub;
 	char version, wordbits, tmpc;
 
 	// Writing under the VM. There is no write() syscall on c4/c4m, which
@@ -1854,18 +2205,41 @@ static int c4r_write (int *c4r, char *file) {
 		++i;
 	}
 	// The extension trailer (docs/c4-explorer.md 2.1): 'X', the SVAR
-	// chunk's tag, length and payload padded to a word, the SMAP chunk's
-	// the same way (the last, as c4lc writes it), then a 0 tag. link_svar
-	// made the variables and link_srcmap the map, or there are none and
-	// nothing follows S.
-	if (c4r[C4R_SRCMAP] || c4r[C4R_SVARS]) {
+	// chunk's tag, length and payload padded to a word (first a -r
+	// library's prio chunk, its priorities: cl_wantprio), the STUB chunk's
+	// (the calls stub_calls left out: only beside a map, so an image
+	// without one is the bytes it was), the SMAP chunk's the same way (the
+	// last, as c4lc writes it), then a 0 tag. link_svar made the variables
+	// and link_srcmap the map, or there are none and nothing follows S.
+	stub = c4r[C4R_SRCMAP] && cl_nstub ? stub_chunk() : 0;
+	if (c4r[C4R_SRCMAP] || c4r[C4R_SVARS] || cl_wantprio) {
 		writechecked(fd, "X\0\0\0\0\0\0\0", sizeof(int));
+		if (cl_wantprio) {
+			// a -r library's priorities, for the link that uses it
+			tmp = c4r__charword('p', 'r', 'i', 'o'); writechecked(fd, &tmp, sizeof(int));
+			n = (hdr[C4R_HDR_CONSTRUCTLEN] + hdr[C4R_HDR_DESTRUCTLEN]) * sizeof(int);
+			writechecked(fd, &n, sizeof(int));
+			p = (int *)c4r[C4R_CONSTRUCTORS];
+			i = 0;
+			while (i < hdr[C4R_HDR_CONSTRUCTLEN]) { tmp = p[i * C4R_CNDE__Sz + C4R_CNDE_Priority]; writechecked(fd, &tmp, sizeof(int)); ++i; }
+			p = (int *)c4r[C4R_DESTRUCTORS];
+			i = 0;
+			while (i < hdr[C4R_HDR_DESTRUCTLEN]) { tmp = p[i * C4R_CNDE__Sz + C4R_CNDE_Priority]; writechecked(fd, &tmp, sizeof(int)); ++i; }
+		}
 		if (c4r[C4R_SVARS]) {
 			tmp = c4r__charword('S', 'V', 'A', 'R'); writechecked(fd, &tmp, sizeof(int));
 			n = c4r[C4R_SVARSLEN];                 writechecked(fd, &n, sizeof(int));
 			writechecked(fd, (char *)c4r[C4R_SVARS], n);
 			n = (sizeof(int) - n % sizeof(int)) % sizeof(int);
 			if (n) writechecked(fd, "\0\0\0\0\0\0\0\0", n);
+		}
+		if (stub) {
+			tmp = c4r__charword('S', 'T', 'U', 'B'); writechecked(fd, &tmp, sizeof(int));
+			n = stub[SB_LEN];                      writechecked(fd, &n, sizeof(int));
+			writechecked(fd, (char *)stub[SB_BYTES], n);
+			n = (sizeof(int) - n % sizeof(int)) % sizeof(int);
+			if (n) writechecked(fd, "\0\0\0\0\0\0\0\0", n);
+			sb_free(stub);
 		}
 		if (c4r[C4R_SRCMAP]) {
 			tmp = c4r__charword('S', 'M', 'A', 'P'); writechecked(fd, &tmp, sizeof(int));
@@ -2033,8 +2407,11 @@ static int lib_add (int *cl) {
 		if (lib_def(sym)) {
 			if (!(e = nh_find((char *)sym[C4R_SYMB_NAME], sym[C4R_SYMB_NAMELEN], 1))) { free(refd); return 1; }
 			e[NE_FLAGS] = e[NE_FLAGS] | NF_DEF;
-		} else if ((sym[C4R_SYMB_ATTRS] & ATTR_EXTERN) && !(sym[C4R_SYMB_ATTRS] & ATTR_STATIC) &&
+		} else if ((sym[C4R_SYMB_ATTRS] & ATTR_EXTERN) && !(sym[C4R_SYMB_ATTRS] & (ATTR_STATIC | ATTR_WEAK)) &&
 		           sym[C4R_SYMB_ID] >= 0 && refd[sym[C4R_SYMB_ID]]) {
+			// (a weak extern wants nothing: as ld does an archive's, a
+			// member is not linked for it, though it is resolved against
+			// one linked for another reason)
 			if (!(e = nh_find((char *)sym[C4R_SYMB_NAME], sym[C4R_SYMB_NAMELEN], 1))) { free(refd); return 1; }
 			e[NE_FLAGS] = e[NE_FLAGS] | NF_REF;
 		}
@@ -2151,7 +2528,7 @@ static int lib_select (int *c4rs, int count, int nsym) {
 // c4cc's objects (asm-c4r's) mark nothing and say nothing of a BSS:
 // nothing of them is tentative.
 
-enum { DF_CL, DF_SYM, DF_KIND, DF_SIZE, DF_NEXT, DF__Sz };
+enum { DF_CL, DF_SYM, DF_KIND, DF_SIZE, DF_NEXT, DF_WEAK, DF__Sz };
 enum { DK_TENT, DK_INIT, DK_FUN };
 int cl_warncommon;
 
@@ -2189,6 +2566,80 @@ static int add_alias (int *cl, int off, int extent, int to) {
 	return 0;
 }
 
+// Module CL's weak function at code offset OFF is the one at master offset TO
+static int add_calias (int *cl, int off, int to) {
+	int *a;
+	if (!cl[CL_CALIAS]) {
+		if (!(cl[CL_CALIAS] = (int)malloc(sizeof(int) * 2 * ((int *)cl[CL_HEADER])[C4R_HDR_SYMBOLSLEN])))
+			return 1;
+		cl[CL_NCALIAS] = 0;
+	}
+	a = (int *)cl[CL_CALIAS] + 2 * cl[CL_NCALIAS];
+	a[0] = off; a[1] = to;
+	cl[CL_NCALIAS] = cl[CL_NCALIAS] + 1;
+	return 0;
+}
+
+// Name E's definitions DEFS, when one is weak: the one kept is the first
+// that is not weak, or else the first; every weak one besides is moved to
+// it, a function's references by code_ref, a global's by ref_at (as a
+// tentative one's), and gives way (import_symbols). Those that are not
+// weak are left to common_plan's rules. 1 if E had a weak one, 0 if not,
+// -1 out of memory.
+static int weak_plan (int *e, int *defs) {
+	int *d, *w, *cl, *sym, *wcl, *wsym;
+	int  x, nweak, strong;
+	nweak = 0; w = 0; strong = 0;
+	x = e[NE_FLAGS] - 1;
+	// (the list runs backwards: the last kept is the first in link order)
+	while (x >= 0) {
+		d = defs + x * DF__Sz;
+		if (d[DF_WEAK]) ++nweak;
+		if (!d[DF_WEAK]) { w = d; strong = 1; }
+		else if (!strong) w = d;
+		x = d[DF_NEXT];
+	}
+	if (!nweak) return 0;
+	wcl = (int *)w[DF_CL];
+	wsym = (int *)w[DF_SYM];
+	x = e[NE_FLAGS] - 1;
+	while (x >= 0) {
+		d = defs + x * DF__Sz;
+		x = d[DF_NEXT];
+		if (d == w || !d[DF_WEAK]) continue;
+		cl = (int *)d[DF_CL];
+		sym = (int *)d[DF_SYM];
+		if (cl_verbose)
+			printf("c4rlink: weak '%.*s': '%s' uses the one in '%s'\n",
+			       sym[C4R_SYMB_NAMELEN], (char *)sym[C4R_SYMB_NAME],
+			       (char *)cl[CL_FILE], (char *)wcl[CL_FILE]);
+		if (d[DF_KIND] == DK_FUN) {
+			if (w[DF_KIND] != DK_FUN) {
+				printf("c4rlink: '%.*s' is a function in '%s' and a global in '%s'\n",
+				       sym[C4R_SYMB_NAMELEN], (char *)sym[C4R_SYMB_NAME], (char *)cl[CL_FILE], (char *)wcl[CL_FILE]);
+				continue;
+			}
+			if (add_calias(cl, sym[C4R_SYMB_VALUE], wcl[CL_OFFSET_CODE] + wsym[C4R_SYMB_VALUE])) return -1;
+		} else {
+			if (w[DF_KIND] == DK_FUN) {
+				printf("c4rlink: '%.*s' is a global in '%s' and a function in '%s'\n",
+				       sym[C4R_SYMB_NAMELEN], (char *)sym[C4R_SYMB_NAME], (char *)cl[CL_FILE], (char *)wcl[CL_FILE]);
+				continue;
+			}
+			if (add_alias(cl, sym[C4R_SYMB_VALUE], d[DF_SIZE], data_at(wcl, wsym[C4R_SYMB_VALUE]))) return -1;
+		}
+	}
+	// the rest, if more than one is not weak, as common_plan has them
+	nweak = 0;
+	x = e[NE_FLAGS] - 1;
+	while (x >= 0) {
+		d = defs + x * DF__Sz;
+		if (!d[DF_WEAK]) ++nweak;
+		x = d[DF_NEXT];
+	}
+	return nweak < 2;
+}
+
 // Decide, for every global more than one of the COUNT modules defines,
 // which is kept, and alias the others to it. Run once every module's
 // place in the merged image is known. NSYM bounds the names. Returns 0,
@@ -2221,6 +2672,7 @@ static int common_plan (int *c4rs, int count, int nsym) {
 				}
 				d = defs + nd * DF__Sz;
 				d[DF_CL] = (int)cl; d[DF_SYM] = (int)sym;
+				d[DF_WEAK] = (sym[C4R_SYMB_ATTRS] & ATTR_WEAK) != 0;
 				if (sym[C4R_SYMB_CLASS] == C4R_SCLASS_Fun) { d[DF_KIND] = DK_FUN; d[DF_SIZE] = 0; }
 				else {
 					d[DF_KIND] = (sym[C4R_SYMB_ATTRS] & ATTR_COMMON) ||
@@ -2240,10 +2692,14 @@ static int common_plan (int *c4rs, int count, int nsym) {
 	while (k < cl_nen) {
 		e = cl_ne + k * NE__Sz;
 		++k;
+		// weak ones first (weak_plan); then those that are not, as before
+		if ((x = weak_plan(e, defs)) < 0) { free(cl_nh); free(cl_ne); free(defs); return -1; }
+		if (x) continue;
 		ninit = 0; nfun = 0; ndef = 0; w = 0;
 		x = e[NE_FLAGS] - 1;
 		while (x >= 0) {
 			d = defs + x * DF__Sz;
+			if (d[DF_WEAK]) { x = d[DF_NEXT]; continue; }
 			++ndef;
 			if (d[DF_KIND] == DK_FUN) ++nfun;
 			else if (d[DF_KIND] == DK_INIT) {
@@ -2268,7 +2724,7 @@ static int common_plan (int *c4rs, int count, int nsym) {
 		while (x >= 0) {
 			d = defs + x * DF__Sz;
 			x = d[DF_NEXT];
-			if (d == w) continue;
+			if (d == w || d[DF_WEAK]) continue;
 			cl = (int *)d[DF_CL];
 			sym = (int *)d[DF_SYM];
 			// (its extent less the word after it, against an upper bound)
@@ -2290,7 +2746,7 @@ static int common_plan (int *c4rs, int count, int nsym) {
 }
 
 int main (int argc, char **argv) {
-	int   i, endargs, endopt, failed, unresolved, inlib;
+	int   i, endargs, endopt, failed, unresolved, inlib, mergefail;
 	int  *master, *loaded;
 	int  *c4rs, *c4rs_it, c4r_alloc, c4r_pos;
 	char *spec, *arg, *outfile;
@@ -2329,6 +2785,7 @@ int main (int argc, char **argv) {
 	endargs = 0;
 	inlib = 0;
 	failed = 0;
+	mergefail = 0;
 
 	// Allocate structures
 	if (!(master = c4r_create_empty())) {
@@ -2391,14 +2848,14 @@ int main (int argc, char **argv) {
 						printf("%s: failed to load library '%s', aborting\n", spec, *argv);
 						return 2;
 					}
-					// at run time it is /lib/ and its base name
+					// at run time it is /lib/ (/lib/lp64/ for an LP64
+					// program: cl_libpath, once the model is known) and
+					// its base name
 					arg = *argv; while (*arg) ++arg;
 					while (arg > *argv && *(arg - 1) != '/') --arg;
-					i = 0; while (arg[i]) ++i;
 					cl_libs[cl_nlibs * CLL__Sz + CLL_STRUCT] = (int)loaded;
-					cl_libs[cl_nlibs * CLL__Sz + CLL_PATH] = (int)malloc(i + 6);
-					memcpy((char *)cl_libs[cl_nlibs * CLL__Sz + CLL_PATH], "/lib/", 5);
-					memcpy((char *)cl_libs[cl_nlibs * CLL__Sz + CLL_PATH] + 5, arg, i + 1);
+					cl_libs[cl_nlibs * CLL__Sz + CLL_PATH] = (int)arg;
+					cl_libs[cl_nlibs * CLL__Sz + CLL_FILE] = (int)*argv;
 					cl_libs[cl_nlibs * CLL__Sz + CLL_USED] = 0;
 					++cl_nlibs;
 					arg = "";
@@ -2457,6 +2914,13 @@ int main (int argc, char **argv) {
 		show_help(spec);
 		return 1;
 	}
+
+	// One model (plan-lp64 L3), and the libraries' run-time paths by it
+	if (model_check(spec, c4rs, c4r_pos)) {
+		printf("%s: link failure\n", spec);
+		return 1;
+	}
+	if (cl_libpath()) { printf("%s: out of memory\n", spec); return 4; }
 
 	// Library members: only those wanted stay
 	if ((c4r_pos = lib_select(c4rs, c4r_pos, count_sym)) < 0) {
@@ -2525,6 +2989,7 @@ int main (int argc, char **argv) {
 	// count can end up below count_sym after deduplication.
 	if (cl_verbose) printf("%s: allocating master structure...\n", spec);
 	hdr = (int *)master[C4R_HEADER];
+	if (cl_lp64) hdr[C4R_HDR_VERSION] = 4;      // the inputs' model (model_check)
 	if (!(master[C4R_CODE] = (int)malloc((i = sizeof(int) * count_code)))) {
 		printf("%s: failed to allocate %d bytes for master code\n", spec, i);
 		return 4;
@@ -2555,14 +3020,22 @@ int main (int argc, char **argv) {
 		printf("%s: failed to allocate %d bytes for master destructors\n", spec, i);
 		return 7;
 	}
-	// CL_LIBMAX spare entries: add_needed's __c4_needed symbols
-	if (!(master[C4R_SYMBOLS] = (int)malloc((i = sizeof(int) * C4R_SYMB__Sz * (count_sym + CL_LIBMAX))))) {
+	// CL_LIBMAX spare entries: add_needed's __c4_needed symbols; and one
+	// for add_dsym's __c4_dsym
+	if (!(master[C4R_SYMBOLS] = (int)malloc((i = sizeof(int) * C4R_SYMB__Sz * (count_sym + CL_LIBMAX + 1))))) {
 		printf("%s: failed to allocate %d bytes for master symbols\n", spec, i);
 		return 8;
 	}
 
 	// Merge, canonicalize patch order, resolve, write
-	if (merge_c4rs(master, c4rs, c4r_pos) ||
+	if (!merge_c4rs(master, c4rs, c4r_pos)) {
+		// constructors lowest priority first, destructors highest first
+		order_cnde((int *)master[C4R_CONSTRUCTORS], hdr[C4R_HDR_CONSTRUCTLEN], 0);
+		order_cnde((int *)master[C4R_DESTRUCTORS], hdr[C4R_HDR_DESTRUCTLEN], 1);
+		cl_wantprio = cl_libmode && any_prio(master);
+	} else
+		mergefail = 1;
+	if (mergefail ||
 	    canonicalize_patches(master)) {
 		printf("%s: link failure\n", spec);
 		failed = 1;
@@ -2570,6 +3043,7 @@ int main (int argc, char **argv) {
 		printf("%s: %d unresolved symbol reference(s)\n", spec, unresolved);
 		failed = 1;
 	} else {
+		drop_patches(master);
 		if (hdr[C4R_HDR_ENTRY] == -1 && !cl_libmode)
 			printf("%s: warning: no entry point in any input\n", spec);
 		// Trim the merged data's trailing zeros for storage: DATALEN
@@ -2581,7 +3055,7 @@ int main (int argc, char **argv) {
 		// of the image entirely.)
 		// Before the trim, so data-resident patch slots that are now
 		// zero can also fall off the end.
-		if (add_needed(master)) { printf("%s: out of memory\n", spec); return 4; }
+		if (add_needed(master) || add_dsym(master)) { printf("%s: out of memory\n", spec); return 4; }
 		if (cl_strip && hdr[C4R_HDR_SYMBOLSLEN] && !cl_striptool) {
 			k = 0;
 			while (k < cl_nlibs) { if (cl_libs[k * CLL__Sz + CLL_USED]) { cl_strip = 0; k = cl_nlibs; } ++k; }

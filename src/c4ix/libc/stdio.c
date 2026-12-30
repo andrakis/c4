@@ -4,8 +4,8 @@
 // goes out a write() at a time: when it fills, at a newline on a line-
 // buffered stream (stdout when it is a terminal... and C4IX's consoles
 // and pipes are all terminals as far as this library can tell, so stdout
-// is line-buffered), at fflush and fclose, and at exit. stderr is not
-// buffered at all. Input reads a buffer's worth at a time.
+// is line-buffered), at fflush and fclose, and at exit: every FILE open
+// then, as C has it (fflush(0) too). stderr is not buffered at all. Input reads a buffer's worth at a time.
 //
 // fseek and ftell move a FILE over lseek, dropping what it had read ahead
 // or writing out what it had waiting; fread takes what the buffer holds
@@ -38,6 +38,7 @@ FILE **__c4ix_stdin() { return &stdin; }
 FILE **__c4ix_stdout() { return &stdout; }
 FILE **__c4ix_stderr() { return &stderr; }
 
+static void file_add(FILE *f);
 static FILE *file_new(int fd, int flags) {
     FILE *f;
     if (!(f = (FILE *)malloc(sizeof(FILE)))) return 0;
@@ -49,11 +50,16 @@ static FILE *file_new(int fd, int flags) {
     f->ungot = -1;
     // its lock: malloc's memory is not zeroed without the MMU
     f->lk = 0; f->lkown = 0; f->lkdep = 0;
+    file_add(f);
     return f;
 }
 
-// stdin, stdout and stderr exist before main does
-void __attribute__((constructor)) __stdio_init() {
+// stdin, stdout and stderr exist before main does, and before a program's
+// own constructors: libc's run at priority 100, which gcc keeps for the
+// implementation, and a program's at 101 and up (docs/c4lc-design.md 13.3).
+// A shared libc.c4s's run first anyway (C4IX's loader); this is for static
+// links (the bare machine, C4DOS)
+void __attribute__((constructor (100))) __stdio_init() {
     stdin = file_new(0, __F_READ);
     stdout = file_new(1, __F_WRITE | __F_LINE);
     stderr = file_new(2, __F_WRITE | __F_UNBUF);
@@ -73,13 +79,13 @@ static int file_buf(FILE *f) {
 // whose owner is the thread's block (the first thread's is 1), so that a
 // call inside another -- vfprintf's fputc, fclose's fflush -- takes it
 // again. Nothing is locked until the program makes a thread.
-int *__c4ix_tb();
+long *__c4ix_tb();
 int __c4ix_threads();
-void umutex_lock(int *m);
-void umutex_unlock(int *m);
-static int stdio_me() { int *tb; tb = __c4ix_tb(); return tb ? (int)tb : 1; }
+void umutex_lock(long *m);
+void umutex_unlock(long *m);
+static long stdio_me() { long *tb; tb = __c4ix_tb(); return tb ? (long)tb : 1; }
 static void stdio_lock(FILE *f) {
-    int me;
+    long me;
     if (!__c4ix_threads()) return;
     me = stdio_me();
     if (f->lkown == me) { ++f->lkdep; return; }
@@ -92,10 +98,57 @@ static void stdio_unlock(FILE *f) {
     if (--f->lkdep == 0) { f->lkown = 0; umutex_unlock(&f->lk); }
 }
 
+// Every FILE open, for fflush(0) and exit, which C has write out what each
+// holds. Before, only stdout's and stderr's went: a program that never
+// closed what it wrote -- Busybox sed's `w FILE`, which gnulib's headers
+// are made by (GNU m4's build: plan-buildtools.md T1) -- lost its last
+// buffer, the file cut at a multiple of BUFSIZ. The list has its own lock
+// once there are threads
+static FILE **file_all;
+static int file_n, file_cap, file_lk;
+static void file_add(FILE *f) {
+    FILE **n;
+    if (__c4ix_threads()) umutex_lock(&file_lk);
+    if (file_n == file_cap) {
+        n = (FILE **)realloc((char *)file_all, (file_cap ? file_cap * 2 : 16) * sizeof(FILE *));
+        if (n) { file_all = n; file_cap = file_cap ? file_cap * 2 : 16; }
+    }
+    if (file_n < file_cap) file_all[file_n++] = f;
+    if (__c4ix_threads()) umutex_unlock(&file_lk);
+}
+static void file_drop(FILE *f) {
+    int i;
+    if (__c4ix_threads()) umutex_lock(&file_lk);
+    i = 0;
+    while (i < file_n && file_all[i] != f) ++i;
+    if (i < file_n) file_all[i] = file_all[--file_n];
+    if (__c4ix_threads()) umutex_unlock(&file_lk);
+}
+static int fflush__u(FILE *f);
+// what every FILE has written and not sent: fflush(0). Not what one read
+// ahead, which POSIX leaves alone there (glibc's too). Each under its lock
+static int flush_all() {
+    FILE *f;
+    int i, r;
+    r = 0;
+    i = 0;
+    while (1) {
+        if (__c4ix_threads()) umutex_lock(&file_lk);
+        f = i < file_n ? file_all[i] : 0;
+        if (__c4ix_threads()) umutex_unlock(&file_lk);
+        if (!f) break;
+        stdio_lock(f);
+        if (fflush__u(f) == EOF) r = EOF;
+        stdio_unlock(f);
+        ++i;
+    }
+    return r;
+}
+
 
 static int fflush__u(FILE *f) {
     int n, w;
-    if (!f) { fflush(stdout); fflush(stderr); return 0; }
+    if (!f) return flush_all();
     if (!(f->flags & __F_DIRTY)) return 0;
     f->flags = f->flags & ~__F_DIRTY;
     if (f->pos == 0) return 0;
@@ -385,7 +438,7 @@ static void scan_store64(int *dst, int size, long long vv) {
     else { dst[0] = (int)vv; dst[1] = (int)(vv >> 16 >> 16); }
 }
 
-static int scan_core(struct src *r, char *fmt, int *ap) {
+static int scan_core(struct src *r, char *fmt, va_list ap) {
     int done, c, skip, width, size, conv, base, neg, digits, d, k, inv, lo, hi;
     unsigned int v;
     long long vv;
@@ -421,10 +474,19 @@ static int scan_core(struct src *r, char *fmt, int *ap) {
         if (*fmt == 'h') { ++fmt; size = 1; if (*fmt == 'h') { ++fmt; size = 2; } }
         else if (*fmt == 'l') { ++fmt; size = 4; if (*fmt == 'l') { ++fmt; size = 3; } }
         else if (*fmt == 'L' || *fmt == 'q') { ++fmt; size = 3; }
+#ifdef __c4_lp64__
+        // LP64: size_t, intmax_t and ptrdiff_t are a long's 8 bytes, as l
+        else if (*fmt == 'z' || *fmt == 'j' || *fmt == 't') { ++fmt; size = 4; }
+#else
         else if (*fmt == 'z' || *fmt == 'j' || *fmt == 't') ++fmt;
+#endif
         conv = *fmt++;
         if (conv == 'n') {
+#ifdef __c4_lp64__
+            if (!skip) scan_store(va_arg(ap, int *), size == 4 ? 3 : size, r->n);   // %ln: 8 bytes
+#else
             if (!skip) scan_store(va_arg(ap, int *), size == 4 ? 0 : size, r->n);
+#endif
             continue;
         }
         if (conv != 'c' && conv != '[') {
@@ -528,27 +590,33 @@ static int scan_core(struct src *r, char *fmt, int *ap) {
         if (!digits) return c == EOF && done == 0 ? EOF : done;
         if (neg) { v = -v; vv = 0 - vv; }
         if (!skip) {
+#ifdef __c4_lp64__
+            // LP64: %d an int's 4 bytes, %ld and %lld 8, low ones first
+            if (size == 3 || size == 4) scan_store64(va_arg(ap, int *), size, vv);
+            else scan_store(va_arg(ap, int *), size, v);
+#else
             if (size == 3 || (sizeof(int) == 8 && (size == 0 || size == 4))) scan_store64(va_arg(ap, int *), size, vv);
             else scan_store(va_arg(ap, int *), size == 4 ? 0 : size, v);
+#endif
             ++done;
         }
     }
     return done;
 }
 
-static int vfscanf__u(FILE *f, char *fmt, int *ap) {
+static int vfscanf__u(FILE *f, char *fmt, va_list ap) {
     struct src r;
     r.f = f; r.s = 0; r.n = 0;
     return scan_core(&r, fmt, ap);
 }
 
-int vsscanf(char *s, char *fmt, int *ap) {
+int vsscanf(char *s, char *fmt, va_list ap) {
     struct src r;
     r.f = 0; r.s = s; r.n = 0;
     return scan_core(&r, fmt, ap);
 }
 
-int vscanf(char *fmt, int *ap) { return vfscanf(stdin, fmt, ap); }
+int vscanf(char *fmt, va_list ap) { return vfscanf(stdin, fmt, ap); }
 
 int sscanf(char *s, char *fmt, ...) {
     va_list ap;
@@ -585,6 +653,12 @@ int scanf(char *fmt, ...) {
 
 int feof(FILE *f) { return (f->flags & __F_EOF) != 0; }
 int ferror(FILE *f) { return (f->flags & __F_ERR) != 0; }
+int getw(FILE *f) {
+    int w;
+    return fread(&w, sizeof(int), 1, f) == 1 ? w : EOF;
+}
+int putw(int w, FILE *f) { return fwrite(&w, sizeof(int), 1, f) == 1 ? 0 : EOF; }
+
 void clearerr(FILE *f) { f->flags = f->flags & ~(__F_EOF | __F_ERR); }
 int fileno(FILE *f) { return f->fd; }
 
@@ -645,6 +719,7 @@ FILE *fdopen(int fd, char *mode) {
 static int fclose__u(FILE *f) {
     int r;
     if (!f) return EOF;
+    file_drop(f);
     r = fflush(f);
     if (close(f->fd) < 0) r = EOF;
     if (f->flags & __F_OWNBUF) free(f->buf);
@@ -744,10 +819,10 @@ static int pos_at(char *s, int *len) {
     *len = i + 1;
     return n;
 }
-static int *pos_arg(char *fmt, int *ap, int want) {
+static va_list pos_arg(char *fmt, va_list ap, int want) {
     char *s;
     int i, len, ll, w;
-    if (sizeof(int) == 8) return ap + want - 1;
+    if (sizeof(long) == 8) return ap + want - 1;     // a 64-bit machine's: a word each
     i = 1;
     while (i < want) {
         w = 1;
@@ -772,11 +847,14 @@ static int *pos_arg(char *fmt, int *ap, int want) {
     return ap;
 }
 
-static int fmt_core(struct sink *k, char *fmt, int *ap) {
+static int fmt_core(struct sink *k, char *fmt, va_list ap) {
     int left, zero, plus, space, alt, width, prec, c, v, n, ll, pos;
     unsigned int hi, lo;
     char *s, *fmt0;
-    int *ap0;
+    va_list ap0;
+#ifdef __c4_lp64__
+    long w;
+#endif
     fmt0 = fmt;
     ap0 = ap;
     while ((c = *fmt++)) {
@@ -815,12 +893,55 @@ static int fmt_core(struct sink *k, char *fmt, int *ap) {
         // pushes it (c4lc-design 14.7)
         ll = 0;
         while (*fmt == 'h' || *fmt == 'l' || *fmt == 'z' || *fmt == 'j' || *fmt == 't' || *fmt == 'L' || *fmt == 'q') {
+#ifdef __c4_lp64__
+            // LP64 (plan-lp64): ll is 1 for any length but h and hh, the
+            // word's conversion; without one, an int's, the word's low 32 bits
+            if (*fmt != 'h') ll = 1;
+#else
             // ll, q, and j (an intmax_t is a long long): two words at 32 bits
             if (*fmt == 'q' || *fmt == 'j' || (*fmt == 'l' && fmt[1] == 'l')) ll = sizeof(int) == 4;
+#endif
             ++fmt;
         }
         c = *fmt++;
         if (pos) ap = pos_arg(fmt0, ap0, pos);
+#ifdef __c4_lp64__
+        if (c == 'd' || c == 'i' || c == 'u' || c == 'x' || c == 'X' || c == 'o') {
+            w = va_arg(ap, long);
+            if (!ll) w = (c == 'd' || c == 'i') ? (long)(int)w : (long)(unsigned int)w;
+            n = 0;
+            if ((c == 'd' || c == 'i') && w < 0) { n = 1; w = 0 - w; }
+            hi = (unsigned int)(w >> 32);
+            lo = (unsigned int)w;
+            if (c == 'd' || c == 'i') fmt_int(k, hi, lo, n, 10, 0, left, zero, plus, space, 0, width, prec);
+            else if (c == 'u') fmt_int(k, hi, lo, 0, 10, 0, left, zero, 0, 0, 0, width, prec);
+            else if (c == 'o') fmt_int(k, hi, lo, 0, 8, 0, left, zero, 0, 0, alt, width, prec);
+            else fmt_int(k, hi, lo, 0, 16, c == 'X', left, zero, 0, 0, alt, width, prec);
+            continue;
+        }
+        if (c == 'p') {
+            w = va_arg(ap, long);
+            if (w) fmt_int(k, (unsigned int)(w >> 32), (unsigned int)w, 0, 16, 0, left, zero, 0, 0, 1, width, prec);
+            else {
+                s = "(nil)";
+                if (!left) sink_pad(k, ' ', width - 5);
+                while (*s) { sink_put(k, *s); ++s; }
+                if (left) sink_pad(k, ' ', width - 5);
+            }
+            continue;
+        }
+        if (c == 'n') {
+            if (ll) *va_arg(ap, long *) = k->n;
+            else *va_arg(ap, int *) = k->n;
+            continue;
+        }
+        if (c == 'f' || c == 'e' || c == 'g' || c == 'E' || c == 'G' || c == 'F') {
+            // a double: its word's bits
+            w = va_arg(ap, long);
+            fmt_fp(k, (unsigned int)(w >> 32), (unsigned int)w, c, left, zero, plus, space, alt, width, prec);
+            continue;
+        }
+#endif
         hi = 0;
         if (ll && (c == 'd' || c == 'i' || c == 'u' || c == 'x' || c == 'X' || c == 'o')) hi = va_arg(ap, unsigned int);
         // a 64-bit machine's word, which every length is there: its two
@@ -830,8 +951,8 @@ static int fmt_core(struct sink *k, char *fmt, int *ap) {
             v = va_arg(ap, int);
             n = 0;
             if ((c == 'd' || c == 'i') && v < 0) { n = 1; v = 0 - v; }
-            hi = (v >> 16 >> 16) & 0xFFFFFFFF;
-            lo = v & 0xFFFFFFFF;
+            hi = (v >> 16 >> 16) & 0xFFFFFFFFL;
+            lo = v & 0xFFFFFFFFL;
             if (c == 'd' || c == 'i') fmt_int(k, hi, lo, n, 10, 0, left, zero, plus, space, 0, width, prec);
             else if (c == 'u') fmt_int(k, hi, lo, 0, 10, 0, left, zero, 0, 0, 0, width, prec);
             else if (c == 'o') fmt_int(k, hi, lo, 0, 8, 0, left, zero, 0, 0, alt, width, prec);
@@ -888,14 +1009,14 @@ static int fmt_core(struct sink *k, char *fmt, int *ap) {
     return k->n;
 }
 
-static int vfprintf__u(FILE *f, char *fmt, int *ap) {
+static int vfprintf__u(FILE *f, char *fmt, va_list ap) {
     struct sink k;
     k.f = f; k.s = 0; k.cap = 0; k.n = 0;
     fmt_core(&k, fmt, ap);
     return ferror(f) ? -1 : k.n;
 }
 
-int vsnprintf(char *s, int n, char *fmt, int *ap) {
+int vsnprintf(char *s, int n, char *fmt, va_list ap) {
     struct sink k;
     k.f = 0; k.s = s; k.cap = n; k.n = 0;
     fmt_core(&k, fmt, ap);
@@ -903,8 +1024,8 @@ int vsnprintf(char *s, int n, char *fmt, int *ap) {
     return k.n;
 }
 
-int vsprintf(char *s, char *fmt, int *ap) { return vsnprintf(s, INT_MAX, fmt, ap); }
-int vprintf(char *fmt, int *ap) { return vfprintf(stdout, fmt, ap); }
+int vsprintf(char *s, char *fmt, va_list ap) { return vsnprintf(s, INT_MAX, fmt, ap); }
+int vprintf(char *fmt, va_list ap) { return vfprintf(stdout, fmt, ap); }
 
 int printf(char *fmt, ...) {
     va_list ap;
@@ -940,7 +1061,7 @@ int sprintf(char *s, char *fmt, ...) {
 }
 
 // a new block holding what FMT makes: its length, or -1
-int vasprintf(char **out, char *fmt, int *ap) {
+int vasprintf(char **out, char *fmt, va_list ap) {
     char one[4];
     int n;
     n = vsnprintf(one, 1, fmt, ap);
@@ -990,14 +1111,78 @@ void perror(char *s) {
 
 // ---- the FILE calls, each under its FILE's lock (threads, above) ----
 
+// fflush of a FILE being read (POSIX 2008, as glibc does): the descriptor
+// goes back to where the reader is, and what was read ahead goes, so that
+// a child given the descriptor reads on from there (m4's syscmd, gnulib's
+// fflush and freadseek). A pipe or a terminal, which can't go back
+// (ESPIPE), keeps what was read ahead
+static int fflush_in(FILE *f) {
+    int ahead;
+    if ((f->flags & __F_DIRTY) || !(f->flags & __F_READ)) return 0;
+    ahead = f->len - f->pos + (f->ungot >= 0);
+    if (ahead <= 0) return 0;
+    if (lseek(f->fd, -ahead, SEEK_CUR) < 0) return errno == ESPIPE ? 0 : EOF;
+    f->pos = 0;
+    f->len = 0;
+    f->ungot = -1;
+    return 0;
+}
+
 int fflush(FILE *f) {
     int r;
-    if (!f) return fflush__u(f);       // every FILE: each locked in its own call
+    if (!f) return flush_all();        // every FILE: each locked in its own call
     stdio_lock(f);
     r = fflush__u(f);
+    if (r == 0) r = fflush_in(f);
     stdio_unlock(f);
     return r;
 }
+
+// ---- stdio_ext.h: a look into a FILE (glibc's, Solaris's and musl's) ----
+//
+// gnulib's closeout, fpending, freading, fpurge, fseterr, freadahead,
+// freadptr and freadseek call these when the libc has them. Without them
+// gnulib reaches into the FILE of each libc it knows, and on this one stops
+// at "#error Please port gnulib ... to your platform" (m4, bison, flex).
+// Unlocked, as glibc's are
+size_t __fpending(FILE *f) { return (f->flags & __F_DIRTY) ? f->pos : 0; }   // bytes written, not yet out
+size_t __fbufsize(FILE *f) { return f->buf ? BUFSIZ : 0; }
+int __freadable(FILE *f) { return (f->flags & __F_READ) != 0; }
+int __fwritable(FILE *f) { return (f->flags & __F_WRITE) != 0; }
+// opened only to read, or read from last
+int __freading(FILE *f) {
+    if (!(f->flags & __F_READ)) return 0;
+    if (!(f->flags & __F_WRITE)) return 1;
+    return !(f->flags & __F_DIRTY) && (f->len > 0 || f->ungot >= 0 || (f->flags & __F_EOF));
+}
+// opened only to write, or written to last
+int __fwriting(FILE *f) {
+    if (!(f->flags & __F_WRITE)) return 0;
+    return !(f->flags & __F_READ) || (f->flags & __F_DIRTY) != 0;
+}
+int __flbf(FILE *f) { return (f->flags & __F_LINE) != 0; }
+// what is buffered, either way, thrown away
+void __fpurge(FILE *f) {
+    f->pos = 0;
+    f->len = 0;
+    f->ungot = -1;
+    f->flags = f->flags & ~(__F_DIRTY | __F_EOF);
+}
+int fpurge(FILE *f) { __fpurge(f); return 0; }     // the BSDs' name
+void __fseterr(FILE *f) { f->flags = f->flags | __F_ERR; }
+void _flushlbf() { fflush(stdout); }               // the line-buffered FILEs: stdout's the one
+int __fsetlocking(FILE *f, int type) { return 1; } // FSETLOCKING_INTERNAL, whatever is asked
+// musl's: bytes read ahead and not yet taken; where they are, and taking some
+size_t __freadahead(FILE *f) {
+    if (f->flags & __F_DIRTY) return 0;
+    return f->len - f->pos + (f->ungot >= 0);
+}
+char *__freadptr(FILE *f, size_t *sizep) {
+    if ((f->flags & __F_DIRTY) || f->ungot >= 0 || f->pos >= f->len) return 0;
+    *sizep = f->len - f->pos;
+    return f->buf + f->pos;
+}
+void __freadptrinc(FILE *f, size_t inc) { f->pos = f->pos + inc; }
 
 int fputc(int c, FILE *f) {
     int r;
@@ -1104,13 +1289,23 @@ int fseeko(FILE *f, off_t off, int whence) {
     return r;
 }
 
+// fgetpos and fsetpos: ftello's and fseeko's place, as an fpos_t (flex's
+// tables writer goes back to a header's size by them)
+int fgetpos(FILE *f, fpos_t *pos) {
+    off_t at;
+    if ((at = ftello(f)) < 0) return -1;
+    pos->__pos = at;
+    return 0;
+}
+int fsetpos(FILE *f, fpos_t *pos) { return fseeko(f, pos->__pos, SEEK_SET); }
+
 void rewind(FILE *f) {
     stdio_lock(f);
     rewind__u(f);
     stdio_unlock(f);
 }
 
-int vfscanf(FILE *f, char *fmt, int *ap) {
+int vfscanf(FILE *f, char *fmt, va_list ap) {
     int r;
     stdio_lock(f);
     r = vfscanf__u(f, fmt, ap);
@@ -1140,7 +1335,7 @@ int fclose(FILE *f) {
     return r;
 }
 
-int vfprintf(FILE *f, char *fmt, int *ap) {
+int vfprintf(FILE *f, char *fmt, va_list ap) {
     int r;
     stdio_lock(f);
     r = vfprintf__u(f, fmt, ap);

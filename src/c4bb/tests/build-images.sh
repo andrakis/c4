@@ -328,7 +328,7 @@ cp src/c4ke/include/service.h $DISK/
 C4IX_MODS="boot console va host sl4b task sched vfs sys c4ke loader mmu mmap blk ext2 net init"
 # (vm and detach: the hypervisor's, which the page has too: its "C4PC
 # hypervisor" system, libjs/hv.js; vmd is vm under another name)
-C4IX_USER="hello uhello echo wc cat sh ps bench cycles ls mkdir top spin pin nice fmt gui b4ke cc dmesg free mount umount df cp mkfs chmod shutdown reboot c4si setup ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd c4exporter threadtest vm detach ln touch sntp mkfifo fstrim c4configure console"
+C4IX_USER="hello uhello echo wc cat sh ps bench cycles ls mkdir top spin pin nice fmt gui b4ke cc dmesg free mount umount df cp mkfs chmod shutdown reboot c4si setup ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd c4exporter threadtest vm detach ln touch sntp mkfifo fstrim c4configure console sudo session"
 # userland that also links libarc (gzip and tar): the root archive's unpacker
 C4IX_ARC_USER="tar gunzip crc32 splash persist pkg"
 # c4sp arena, in cells. 8000000 was a guess with no measurement behind
@@ -420,14 +420,15 @@ if [ ! -f $OUT/c4ix32.c4r ] || [ ! -f $PB/c4ix.c4r ] || \
     LCPIC="lc32 -c $C4IX_CELLS -O $G -fpic -c -D C4IX_SHARED -I src/c4ix/include"
     $LCPIC src/c4ix/lib/libc4ix.c .c4bb_ix_s_libc4ix.c4o > /dev/null
     $LCPIC src/c4ix/include/window.c .c4bb_ix_s_window.c4o > /dev/null
+    $LCPIC src/c4ix/include/wkapp.c .c4bb_ix_s_wkapp.c4o > /dev/null
     $LCPIC src/c4ix/include/cpustat.c .c4bb_ix_s_cpustat.c4o > /dev/null
-    ./c4rlink32 -r .c4bb_ix_s_libc4ix.c4o .c4bb_ix_s_window.c4o .c4bb_ix_s_cpustat.c4o -o .c4bb_lib/libc4ix.c4s > /dev/null
+    ./c4rlink32 -r .c4bb_ix_s_libc4ix.c4o .c4bb_ix_s_window.c4o .c4bb_ix_s_wkapp.c4o .c4bb_ix_s_cpustat.c4o -o .c4bb_lib/libc4ix.c4s > /dev/null
     $LCPIC -mfuse src/c4ix/lib/archive.c .c4bb_ix_s_arc.c4o > /dev/null
     ./c4rlink32 -r .c4bb_ix_s_arc.c4o -o .c4bb_lib/libarc.c4s > /dev/null
     $LCPIC -I libjs/guest libjs/guest/gui.c .c4bb_ix_s_gui.c4o > /dev/null
     $LCPIC -I libjs/guest libjs/guest/snd.c .c4bb_ix_s_snd.c4o > /dev/null
     ./c4rlink32 -r .c4bb_ix_s_gui.c4o .c4bb_ix_s_snd.c4o -o .c4bb_lib/libgui.c4s > /dev/null
-    for m in libc4ix window cpustat arc gui snd; do keep .c4bb_ix_s_$m.c4o lib/shared-$m.c4o; done
+    for m in libc4ix window wkapp cpustat arc gui snd; do keep .c4bb_ix_s_$m.c4o lib/shared-$m.c4o; done
     for m in libc4ix libarc libgui; do
         keep .c4bb_lib/$m.c4s lib/$m.c4s
         cp .c4bb_lib/$m.c4s $DISK/c4ix-$m.c4s
@@ -462,7 +463,7 @@ if [ ! -f $OUT/c4ix32.c4r ] || [ ! -f $PB/c4ix.c4r ] || \
     ./c4rlink32 -r .c4bb_ix_libc_iconv.c4o -o .c4bb_lib/libiconv.c4l > /dev/null
     keep .c4bb_ix_libc_iconv.c4o libc/iconv.c4o
     keep .c4bb_lib/libiconv.c4l lib/libiconv.c4l
-    say "libc's tests: libctest, pictest, unixtest, forktest, regextest, iconvtest, pthreadtest, nettest, randtest, ptytest, credtest, permtest, privtest, fdtest, mmaptest, pipetest, sptest, boundtest, getpasstest"
+    say "libc's tests: libctest, pictest, unixtest, forktest, regextest, iconvtest, pthreadtest, nettest, randtest, bttest, ptytest, credtest, gamedirtest, permtest, privtest, fdtest, mmaptest, pipetest, sptest, boundtest, getpasstest"
     # libctest exercises it (libjs/tests/test-libjs.sh compares its output)
     lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/libctest.c .c4bb_ix_u.c4o > /dev/null
     ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-libctest.c4r > /dev/null
@@ -495,12 +496,21 @@ if [ ! -f $OUT/c4ix32.c4r ] || [ ! -f $PB/c4ix.c4r ] || \
     # randtest: the date and random numbers TLS needs (docs/c4ix-tls.md, TLS0)
     lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/randtest.c .c4bb_ix_u.c4o > /dev/null
     ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-randtest.c4r > /dev/null
+    # bttest: what m4, flex and bison's gnulib ask of libc (plan-buildtools.md, T0)
+    lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/bttest.c .c4bb_ix_u.c4o > /dev/null
+    ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-bttest.c4r > /dev/null
+    # strops: libc's string functions held to their loops, the c4str accelerators' (docs/accel.md 7)
+    lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/strops.c .c4bb_ix_u.c4o > /dev/null
+    ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-strops.c4r > /dev/null
     # ptytest: pseudo-terminals, their line discipline, sessions (docs/c4ix-ssh.md, S1)
     lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/ptytest.c .c4bb_ix_u.c4o > /dev/null
     ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-ptytest.c4r > /dev/null
     # credtest: who a task is, its user and group ids (plan-users.md U1)
     lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/credtest.c .c4bb_ix_u.c4o > /dev/null
     ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-credtest.c4r > /dev/null
+    # gamedirtest: where a game keeps a user's saves (c4games.h, plan-nonroot NR9)
+    lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/gamedirtest.c .c4bb_ix_u.c4o > /dev/null
+    ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-gamedirtest.c4r > /dev/null
     # permtest: what root and two users may do with files (plan-users.md U2)
     lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/permtest.c .c4bb_ix_u.c4o > /dev/null
     ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-permtest.c4r > /dev/null
@@ -572,7 +582,7 @@ if [ ! -f $OUT/c4ix32.c4r ] || [ ! -f $PB/c4ix.c4r ] || \
     dobjs=""
     step "C4IX's desktop:"
     # (the C4IX shell's own, then the window kit's, src/winkit, which grin shares)
-    for m in shell tools host term files taskmgr apps edit hl explore wall machines netmgr installer draw ui wmcore dialog look95 look31 textgrid savers calc notepad clock; do
+    for m in shell tools host term files taskmgr apps edit hl explore wall machines netmgr installer appwin draw ui wmcore dialog look95 look31 textgrid savers calc notepad clock; do
         item $m
         src=src/c4ix/user/desktop/$m.c
         [ -f $src ] || src=src/winkit/$m.c
@@ -739,9 +749,22 @@ fi
 # source copies.
 say "C4IX's sources on the disk, and c4m as a C4IX program (c4lc)"
 # with the block of each game and port that is on the disk (games/NAME/c4ix.vfs.txt,
-# ports/NAME/c4ix.vfs.txt)
+# ports/NAME/c4ix.vfs.txt): its program, c4ix-NAME*.c4r, or for a port of
+# files and no program (ports/fonts: the faces NetSurf draws in) the first
+# disk file its block names. Without that, /usr/share/fonts/c4ix was not
+# in the manifest and NetSurf drew every page in its internal font
+on_disk () {
+    ls $DISK/c4ix-$(basename $1)*.c4r > /dev/null 2>&1 && return 0
+    [ -f $1/c4ix.vfs.txt ] || return 1
+    grep -v '^[[:space:]]*#' $1/c4ix.vfs.txt | grep -q '\.c4r[[:space:]]*$' && return 1
+    local f=$(grep -v '^[[:space:]]*#' $1/c4ix.vfs.txt | sed -n 's/^[[:space:]]*[^:]*: \(c4ix-[^[:space:]]*\)[[:space:]]*$/\1/p' | head -1)
+    [ -n "$f" ] && [ -f $DISK/$f ]
+}
 python3 -I src/c4bb/tests/vfs-games.py src/c4bb/fs/c4ix.vfs.txt $DISK/c4ix.vfs.txt \
-    $(for g in $GAMES $PORTS; do if ls $DISK/c4ix-$(basename $g)*.c4r > /dev/null 2>&1; then echo $g; fi; done)
+    $(for g in $GAMES $PORTS; do if on_disk $g; then echo $g; fi; done)
+# ... and far enough from vfsload's MAX_ENTRIES: past it the boot drops
+# files without a word to the build (tools/vfs-count.py: 80% stops it)
+python3 -I tools/vfs-count.py $DISK/c4ix.vfs.txt src/c4ix/user/vfsload.c
 # the installer's GRUB entries (/usr/share/install/versions.txt: plan-installer.md)
 cp src/c4pc/pc/versions.txt $DISK/c4ix-versions.txt
 # the boot logo, for splash (src/c4ix/art/mkc4p.py made it from Kiln's PNG),
@@ -766,10 +789,14 @@ cp src/c4ix/include/c4ix_accel.h $DISK/c4ix_accel.h
 lc32 -c $C4IX_CELLS -O $G -P -I src/c4ix/include -I include -I . -D C4CC=1 -D __c4cc__=1 c4m.c $DISK/c4ix-c4m.c4r > /dev/null
 # what C4IX's own compilers are for (docs/c4ix-desktop.md, part three)
 cp src/c4ix/include/window.h $DISK/c4ix-window.h
+cp src/c4ix/include/wkapp.h $DISK/c4ix-wkapp.h
 # configure's config.guess and config.sub (/usr/share/misc: c4configure)
 cp src/c4ix/misc/config.guess $DISK/c4ix-config.guess
 cp src/c4ix/misc/config.sub $DISK/c4ix-config.sub
-for f in README.txt hello.c bounce.c mouselock.c; do cp src/c4ix/examples/$f $DISK/c4ix-examples-$f; done
+cp src/c4ix/misc/config.site $DISK/c4ix-config.site
+# /usr/bin/more: Busybox's less (c4ix.vfs.txt)
+cp src/c4ix/misc/more $DISK/c4ix-more
+for f in README.txt hello.c bounce.c mouselock.c appdemo.c; do cp src/c4ix/examples/$f $DISK/c4ix-examples-$f; done
 # c4th, the Forth that compiles images to stdout (the C4IX shell's
 # redirection is its file write), with the sources it reads.
 cp c4th32.c4r $DISK/c4th.c4r
@@ -1082,12 +1109,13 @@ tar --format=ustar --sort=name --mtime=@$IMAGE_DATE --owner=0 --group=0 --numeri
 # drive 1: a boot whose archive has the same id unpacks that copy, not this
 # (src/c4ix/user/persist.c); and its date, the image's, which vfsload gives
 # the kernel (the first archive's, so a --dev boot's too). The id is
-# "DIGEST TARSIZE": the tar's size, which persist checks against what the
-# archive inflates to, tells a stale copy a browser kept from the archive
-# the id names (plan-pgup)
+# "DIGEST CRC TARSIZE": the tar's CRC-32 (8 hex digits) and size, which
+# persist checks against what the archive inflates to, tell a stale copy a
+# browser kept from the archive the id names (plan-pgup; the CRC since
+# 2026-12-28, the size last, where an older persist reads it)
 for a in c4ix-root; do
     echo $IMAGE_DATE > $DISK/$a.tgz.date
-    echo "$(sha256sum $DISK/$a.tgz | cut -c1-16) $(gzip -dc $DISK/$a.tgz | wc -c)" > $DISK/$a.tgz.id
+    echo "$(sha256sum $DISK/$a.tgz | cut -c1-16) $(python3 -I -c 'import sys, gzip, zlib; print("%08x" % zlib.crc32(gzip.open(sys.argv[1]).read()))' $DISK/$a.tgz) $(gzip -dc $DISK/$a.tgz | wc -c)" > $DISK/$a.tgz.id
 done
 # ... and /usr's sources, docs and top files as lazy files on the disk too
 # (c4ix.vfs.txt's usr/: hostdir(usr/)), as the games' and Busybox's are: the

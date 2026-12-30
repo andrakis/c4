@@ -38,6 +38,26 @@ void *__c4x_new_vec (unsigned int n, unsigned int size, void *(*ctor) (void *), 
 	return p;
 }
 
+// new (args) T[n], or of T's own operator new[], of a class with a
+// constructor or destructor (X2b): the elements built in RAW, the storage
+// that operator new[] gave, after COOKIE bytes (0 or more, the count in the
+// word before the elements); 0 if it gave none
+void *__c4x_build_vec (void *raw, unsigned int n, unsigned int size, void *(*ctor) (void *), int cookie)
+{
+	char *p = raw;
+	unsigned int i;
+	if (!p)
+		return 0;
+	if (cookie) {
+		p += cookie;
+		*(unsigned int *)(p - 4) = n;
+	}
+	if (ctor)
+		for (i = 0; i < n; i++)
+			ctor (p + i * size);
+	return p;
+}
+
 void __c4x_delete (void *p)
 {
 	if (p)
@@ -63,6 +83,17 @@ void __c4x_delete_v (void *p, int slot)
 		void (**vt) (void *) = *(void (***) (void *))p;
 		vt[slot] (p);
 		free (p);
+	}
+}
+
+// delete p of a class with its own operator delete and a virtual destructor
+// (X2): its deleting destructor, SLOT, which destroys it and gives its
+// storage back by the dynamic class's operator delete
+void __c4x_delete_dd (void *p, int slot)
+{
+	if (p) {
+		void (**vt) (void *) = *(void (***) (void *))p;
+		vt[slot] (p);
 	}
 }
 

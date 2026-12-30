@@ -155,7 +155,9 @@
 ;; entry in p:fnsigs is (TYPE RETURN PARAMS), for what a call through it
 ;; makes of its arguments and of what comes back (c4lc-gen's g:tgtret).
 ;; Two of the same signature are the same type. Any other function pointer
-;; stays an int.
+;; stays an int. A variadic one's entry is (TYPE RETURN PARAMS ARGC), ARGC
+;; its named parameters and the va slot after them, which a call through
+;; it fills as a direct call does (c4lc-gen's g:vabundle; 14.40).
 (define p:FN0 1025216)
 ;; int32_t on a 64-bit target (c4lc-design 14.19): a signed integer of
 ;; exactly 32 bits, kept in a word sign-extended -- every load extends
@@ -168,23 +170,48 @@
 ;; made. c4fc has no such type: its stdint.h keeps int (c4lc predefines
 ;; __c4_int32__).
 (define p:I32 1024960)
+;; -mlp64 (plan-lp64, c4lc-design 14.45): on a 64-bit target, int,
+;; unsigned, int32_t and float are 4 bytes in memory and every function
+;; pointer is a pointer of its own type; long and pointers stay the word
+(define p:lp64 false)
+(define p:lp? (lambda () (if p:lp64 (= p:WORD 8) false)))
+(define p:w4? (lambda (ty)
+	(if (p:lp?) (if (= ty p:INT) true (if (= ty 768) true (if (= ty p:I32) true (= ty p:FLOAT)))) false)))
+;; ... and its semantics (c4lc-design 14.46): int is C's 32-bit int, kept
+;; sign-extended in a word as int32_t is (p:I32's machinery, every result
+;; that can leave the range cut back), and __c4_int32 is int there, as at
+;; 32 bits; a sizeof is C's size_t, unsigned long (plan-lp64 Q6)
+(define p:i32? (lambda (t) (if (= t p:I32) true (if (= t p:INT) (p:lp?) false))))
+(define p:szty (lambda () (if (p:lp?) p:ULONG p:SIZE)))
 (define p:fnsigs nil)
 (define p:nfnsigs 0)
 (define p:newfnty (lambda (rt pts)
 	(begin
-		(define old (p:fnfind rt pts p:fnsigs))
+		(define old (p:fnfind rt pts nil p:fnsigs))
 		(if old old
 		(begin
 			(define ty (+ p:FN0 (* 64 p:nfnsigs)))
 			(set! p:nfnsigs (+ p:nfnsigs 1))
 			(set! p:fnsigs (p:cons (list ty rt pts) p:fnsigs))
 			ty)))))
-(define p:fnfind (lambda (rt pts l)
+;; ... a variadic one's, PTS its named parameters' types
+(define p:newfnty/va (lambda (rt pts)
+	(begin
+		(define argc (+ (length pts) 1))
+		(define old (p:fnfind rt pts argc p:fnsigs))
+		(if old old
+		(begin
+			(define ty (+ p:FN0 (* 64 p:nfnsigs)))
+			(set! p:nfnsigs (+ p:nfnsigs 1))
+			(set! p:fnsigs (p:cons (list ty rt pts argc) p:fnsigs))
+			ty)))))
+;; the type of that signature, variadic or not as VA (nil, or its ARGC)
+(define p:fnfind (lambda (rt pts va l)
 	(if (empty? l) false
 	(begin
 		(define s (head l))
-		(if (if (= (p:second s) rt) (p:samepts? (p:third s) pts) false) (head s)
-		(next p:fnfind rt pts (tail l)))))))
+		(if (if (= (p:second s) rt) (if (p:samepts? (p:third s) pts) (= (index s 3) va) false) false) (head s)
+		(next p:fnfind rt pts va (tail l)))))))
 ;; nil (a list not read) or the same types in the same order
 (define p:samepts? (lambda (a b)
 	(if (if (= a nil) true (= b nil)) (if (= a nil) (= b nil) false)
@@ -237,7 +264,7 @@
 	(if (= t p:SHORT) (p:sext v 16)
 	(if (= t p:USHORT) (bit:and v 65535)
 	(if (= t p:UINT) (bit:and v p:M32)
-	(if (= t p:I32) (p:sext v 32)
+	(if (p:i32? t) (p:sext v 32)
 	v)))))))))
 ;; ... from a value of type f: an unsigned int made an int at 64 bits takes
 ;; its sign from bit 31, as c4lc-gen's g:u2i? has it
@@ -268,13 +295,13 @@
 		(define cmp (if (= op 'eq) true (if (= op 'ne) true (if (= op 'lt) true
 			(if (= op 'gt) true (if (= op 'le) true (= op 'ge)))))))
 		(set! p:ft (if cmp p:INT r))
-		(if (if (= r p:INT) true (if (= r p:LL) true (= r p:SIZE))) (p:sarith op a b)
-		;; int32: the word's arithmetic, cut back to 32 bits (a compare's
-		;; 0 or 1 is unchanged by it)
-		(if (= r p:I32)
+		;; int32, and -mlp64's int: the word's arithmetic, cut back to 32
+		;; bits (a compare's 0 or 1 is unchanged by it)
+		(if (p:i32? r)
 			(begin
 				(define v (p:sarith op a b))
 				(if (= v 'nofold) v (p:sext v 32)))
+		(if (if (= r p:INT) true (if (= r p:LL) true (= r p:SIZE))) (p:sarith op a b)
 		(if (if (= r p:UINT) (= p:WORD 8) false)
 			(p:narith op (bit:and a p:M32) (if shift b (bit:and b p:M32)))
 		(p:uarith op a b)))))))
@@ -928,12 +955,13 @@
 (define p:ctysize (lambda (ty)
 	(if (= ty 0) 1
 	(if (if (p:svalue? ty) true (p:rowty? ty)) (p:second (p:slay ty))
+	(if (p:w4? ty) 4
 	(if (< ty 512) p:WORD
 	(if (> (- (- ty 512) (* 64 (/ (- ty 512) 64))) 0) p:WORD
 	(if (if (= ty 512) true (if (= ty 576) true (= ty p:BOOL))) 1
 	(if (if (= ty 640) true (= ty 704)) 2
 	(if (if (= ty 896) true (if (= ty 960) true (= ty p:DOUBLE))) 8
-	p:WORD)))))))))
+	p:WORD))))))))))
 ;; ... an array type's, `sizeof (guintptr[16])` (glib's gvariant.c): V by each [N]
 (define p:constdims (lambda (v what)
 	(if (= (p:kind) 'Brak)
@@ -955,7 +983,7 @@
 					(p:expect 'Rparen ") after sizeof")
 					tv)
 			(p:csizeofx (p:expr 21) what)))
-		(set! p:ct p:SIZE)
+		(set! p:ct (p:szty))
 		v)))
 ;; the globals so far, for sizeof in a constant: ((NAME TYPE SIZE) ...),
 ;; TYPE as declared (an array's is its element's plus a pointer level)
@@ -1011,13 +1039,54 @@
 		;; here is its element's pointer
 		(if (if (= h 'addr) (not (p:carray? (p:second e) what)) false)
 			(+ (p:ctyof (p:second e) what) p:PTR)
-		(p:die (+ what ": sizeof of this expression is not a constant here"))))))))))))
+		;; a call (14.37): its function's return type, the call not made.
+		;; PostgreSQL's StaticAssertStmt without _Static_assert asks
+		;; sizeof (dlist_tail_node (...)) in a bit-field's width
+		(if (= h 'call) (p:fnret (p:second e) what)
+		;; an operator's result, as C's conversions make it: PostgreSQL's
+		;; pg_atomic macros ask sizeof (startptr + count), two uint64s
+		(if (p:member?/atom h '(add sub mul div mod band bor bxor)) (p:ctyop h e what)
+		(if (p:member?/atom h '(shl shr)) (p:ctyprom (p:ctyof (p:second e) what))
+		(if (p:member?/atom h '(eq ne lt gt le ge land lor)) p:INT
+		(if (= h 'num) (if (= (length e) 3) (p:third e) p:INT)
+		(p:die (+ what ": sizeof of this expression is not a constant here")))))))))))))))))
+;; a pointer type: one star or more on any base (p:PTR is 2 a level, and
+;; every base is 0, 1 or a multiple of 64)
+(define p:cptr? (lambda (t) (>= (bit:and t 63) 2)))
+;; an integer or floating type promoted, long long and unsigned long long kept
+(define p:ctyprom (lambda (t)
+	(if (if (= t p:LL) true (if (= t p:ULL) true (if (= t p:DOUBLE) true (= t p:FLOAT)))) t (p:promote t))))
+;; the type of A op B for an arithmetic operator: a pointer's, or C's usual
+;; conversions (p:uac, with the long longs and the floats it leaves out)
+(define p:ctyop (lambda (h e what)
+	(begin
+		(define ta (p:ctyof (p:second e) what))
+		(define tb (p:ctyof (p:third e) what))
+		(if (if (p:cptr? ta) (p:member?/atom h '(add sub)) false) (if (if (= h 'sub) (p:cptr? tb) false) (if (p:lp?) p:LL p:INT) ta)
+		(if (if (p:cptr? tb) (= h 'add) false) tb
+		(if (if (= ta p:DOUBLE) true (= tb p:DOUBLE)) p:DOUBLE
+		(if (if (= ta p:FLOAT) true (= tb p:FLOAT)) p:FLOAT
+		(if (if (= ta p:ULL) true (= tb p:ULL)) p:ULL
+		(if (if (= ta p:LL) true (= tb p:LL)) p:LL
+		(p:uac ta tb))))))))))
+;; the functions declared so far, for sizeof of a call in a constant:
+;; ((NAME RETURN-TYPE) ...)
+(define p:fnrets (list))
+(define p:fnret (lambda (n what)
+	(begin
+		(define f (p:assoc n p:fnrets))
+		(if f (p:second f) (p:die (+ what (+ ": sizeof of a call to " (+ n ", not declared before it"))))))))
 ;; an array that expression e names (a variable or a member)
 (define p:carray? (lambda (e what)
 	(begin
 		(define h (head e))
 		(if (= h 'var) (if (= (p:third (p:gvar (p:second e) what)) nil) false true)
-		(if (if (= h 'member) true (= h 'arrow)) (if (= (index (p:membrec e what) 3) nil) false true)
+		;; a member's BYTES is set for an array and for a struct (14.37):
+		;; a struct is no array, and &s->m is a pointer to it
+		(if (if (= h 'member) true (= h 'arrow))
+			(begin
+				(define r (p:membrec e what))
+				(if (= (index r 3) nil) false (not (p:svalue? (p:third r)))))
 		false)))))
 
 ;; a static const scalar named by the current token, or false
@@ -1465,9 +1534,14 @@
 		(begin
 			(define e (p:expr 21))
 			(if (= (head e) 'var) (p:sizeofname (p:second e))
+			;; an array compound literal, (cmpd N T* COUNT INIT): its
+			;; value is its storage's address, but its size is the array's
+			;; -- gnulib's and bison's ARRAY_CARDINALITY ((T []) {...})
+			(if (if (= (head e) 'cmpd) (not (= (index e 3) nil)) false)
+				(list 'mul (list 'sizeof (- (p:third e) p:PTR)) (list 'num (index e 3)))
 			(begin
 				(define rs (p:vlarowsize e))
-				(if rs rs (list 'sizeofe e)))))))))
+				(if rs rs (list 'sizeofe e))))))))))
 
 ;; parenthesized: cast, or (expr[, expr...]). A cast begins with a
 ;; type keyword or a typedef name -- the registries disambiguate
@@ -1615,10 +1689,12 @@
 			(begin
 				(p:advance)
 				(next p:climb (list 'assign lhs (p:expr 1)) lev))
+		;; the middle operand is a full expression, commas and all, as C's
+		;; grammar has it: `c ? f(), 1 : 0` (c4lc-design 14.36)
 		(if (= k 'Cond)
 			(begin
 				(p:advance)
-				(define t (p:expr 1))
+				(define t (p:fullexpr))
 				(p:expect 'Colon "colon in conditional")
 				(next p:climb (list 'cond lhs t (p:expr 2)) lev))
 		;; a call through any expression (M7b): ops[i](x), s->fn(x),
@@ -1702,6 +1778,8 @@
 		(if (= k 'Lbrace) (p:block)
 		(if (= k 'Semi) (begin (p:advance) '(empty))
 		(if (= k 'Do) (p:dostmt)
+		(if (if (> p:swdepth 0) (if (= k 'Case) true (= k 'Default)) false)
+			(p:nestedcase k)
 		;; goto and labels (M7b). `goto` is no keyword in this lexer or
 		;; c4fc's, so the statement is known by its shape: goto NAME ;
 		(if (if (= k 'Id) (if (= (p:value) "goto") (= (head (head (tail p:toks))) 'Id) false) false)
@@ -1733,7 +1811,7 @@
 		(begin
 			(define e (p:fullexpr))
 			(p:expect 'Semi "semicolon")
-			(list 'expr e))))))))))))))))))))
+			(list 'expr e)))))))))))))))))))))
 
 ;; `_Static_assert ( CONST [, "message"] ) ;` (E1, C2: glib's ghash.c,
 ;; gtree.c, gbytes.c; C23's static_assert, which assert.h may make of it,
@@ -1859,8 +1937,16 @@
 			(p:expect 'Semi "semicolon after return")
 			(list 'return e))))))
 
-;; switch (expr) { case C: ... default: ... }: case/default only at
-;; the top level of the switch braces, exactly as c4cc
+;; switch (expr) { case C: ... default: ... }: the switch's items are the
+;; labels and statements at the top level of its braces. A case or default
+;; label in a block inside them (Duff's device; SQLite's amalgamation; C
+;; allows one anywhere in the switch's statement) is a label of its own,
+;; `$caseN` (p:nestedcase), and the switch's items begin with `case C:
+;; goto $caseN;` for each (c4lc-design 14.39). A function with one is no
+;; inliner's, as with any label.
+(define p:swdepth 0)       ;; switches the parser is in
+(define p:swnested nil)    ;; the innermost one's nested labels: ((NAME ITEM)...)
+(define p:ncase 0)
 (define p:switchstmt (lambda ()
 	(begin
 		(p:advance)
@@ -1868,7 +1954,38 @@
 		(define c (p:fullexpr))
 		(p:expect 'Rparen "close paren after switch value")
 		(p:expect 'Lbrace "open brace after switch")
-		(p:cons 'switch (p:cons c (p:switchbody (list)))))))
+		(define outer p:swnested)
+		(set! p:swnested (list))
+		(set! p:swdepth (+ p:swdepth 1))
+		(define items (p:switchbody (list)))
+		(set! p:swdepth (- p:swdepth 1))
+		(define nested p:swnested)
+		(set! p:swnested outer)
+		(p:cons 'switch (p:cons c (+ (p:swjumps nested (list)) items))))))
+;; `case C: goto $caseN;` for each nested label, in the order they came
+(define p:swjumps (lambda (ns acc)
+	(if (empty? ns) acc
+	(next p:swjumps (tail ns)
+		(p:cons (p:second (head ns)) (p:cons (list 'goto (head (head ns))) acc))))))
+;; at a case or default label in a block inside the switch's braces: it
+;; labels the statement after it, or an empty one before a '}'
+(define p:nestedcase (lambda (k)
+	(begin
+		(p:advance)
+		(define item
+			(if (= k 'Case)
+				(begin
+					(define v (p:const "'case'"))
+					(p:expect 'Colon "colon after case")
+					(list 'case v))
+			(begin
+				(p:expect 'Colon "colon after default")
+				'(default))))
+		(set! p:ncase (+ p:ncase 1))
+		(define ln (+ "$case" (+ "" p:ncase)))
+		(set! p:swnested (p:cons (list ln item) p:swnested))
+		(list 'labeled ln
+			(if (= (p:kind) 'Rbrace) '(empty) (p:stmt))))))
 (define p:switchbody (lambda (acc)
 	(begin
 		(define k (p:kind))
@@ -1889,8 +2006,10 @@
 
 ;; ---- declarations ----
 
-;; __attribute__((constructor|destructor)) between stars and the name;
-;; returns the attr bit
+;; __attribute__((constructor|destructor|weak)) between stars and the
+;; name; returns the attr bit. weak is c4rlink's ATTR_WEAK (256): a
+;; definition another that is not weak replaces, or the first of weak ones
+;; alone (plan-c4cxx X6, c4cxx's link-once code)
 (define p:attribute (lambda ()
 	(begin
 		(p:advance)
@@ -1899,8 +2018,20 @@
 		(define a
 			(if (= (p:kind) 'Constructor) 1
 			(if (= (p:kind) 'Destructor) 2
-			(p:die "unknown attribute"))))
+			(if (= (p:kind) 'Weak) 256
+			(p:die "unknown attribute")))))
 		(p:advance)
+		;; constructor (N), destructor (N): its priority, lowest first for
+		;; constructors and last for destructors (gcc's; the object's prio
+		;; chunk, which c4rlink orders the lists by: c4lc-design 13.3)
+		(if (if (< a 3) (= (p:kind) 'Lparen) false)
+			(begin
+				(p:advance)
+				(if (= (p:kind) 'Num) nil (p:die "a constructor's or destructor's priority is a number"))
+				(set! p:attrprio (p:value))
+				(p:advance)
+				(p:expect 'Rparen ") after a priority"))
+			nil)
 		(p:expect 'Rparen ") closing attribute")
 		(p:expect 'Rparen ")) closing attribute")
 		a)))
@@ -1926,6 +2057,51 @@
 ;; consumes `( * [qualifiers] [NAME] [[N]] ) ( ... )`; returns (NAME SIZE),
 ;; NAME false when there is none and SIZE nil when it is no array
 (define p:fnptrdecl (lambda ()
+	(if (p:fnptrnest? p:toks) (p:fnptrnest) (p:fnptrdecl/1))))
+;; `T (*(*p)(A))(B)`: p points to a function taking A that returns a
+;; pointer to a function taking B returning T -- SQLite's sqlite3_vfs.xDlSym
+;; (c4lc-design 14.38). The returned pointer's type is read from (B), after
+;; the group; the group, `(*p)(A)`, is then read as a declarator of its
+;; own, with that type for its T. Any depth: the group may be one again.
+(define p:fnptrnest? (lambda (ts)
+	(p:fnptrnest/2 (tail (tail ts)))))
+(define p:fnptrnest/2 (lambda (ts)
+	(begin
+		(define k (head (head ts)))
+		(if (if (= k 'Mul) true (if (= k 'Const) true (= k 'Volatile)))
+			(next p:fnptrnest/2 (tail ts))
+		(if (= k 'Lparen) (= (head (head (tail ts))) 'Mul) false)))))
+(define p:fnptrnest (lambda ()
+	(begin
+		(define rt (p:fnrty p:lastty))
+		(p:advance)
+		(p:advance)
+		(define stars (p:fnstars 0))
+		(p:skipquals)
+		(define inner (p:grabto 0 (list)))
+		(define ft (+ stars (p:fnsig rt)))
+		(define rest p:toks)
+		(define lt p:lastty)
+		(set! p:toks (+ inner (list (list 'Eof 0 0))))
+		(set! p:lastty ft)
+		(define r (p:fnptrdecl))
+		(set! p:lastty lt)
+		(if (= (p:kind) 'Eof) nil (p:die "bad function pointer declarator"))
+		(set! p:toks rest)
+		r)))
+;; the tokens up to the ')' that closes the group they are in, which is
+;; consumed and left out
+(define p:grabto (lambda (d acc)
+	(begin
+		(define t (head p:toks))
+		(define k (head t))
+		(if (= k 'Eof) (p:die "unterminated declarator")
+		(begin
+			(p:advance)
+			(if (if (= k 'Rparen) (= d 0) false) (p:reverse acc)
+			(next p:grabto (if (= k 'Lparen) (+ d 1) (if (= k 'Rparen) (- d 1) d))
+				(p:cons t acc))))))))
+(define p:fnptrdecl/1 (lambda ()
 	(begin
 		;; the pointer's own type says what a call through it gives, and what
 		;; goes in (p:newfnty): an unsigned, a long, a pointer. A float or a
@@ -2006,15 +2182,28 @@
 		;; called by br_multihash_out (docs/c4ix-tls.md). A struct first
 		;; named in a parsed list is given an id here; c4fc, which takes no
 		;; floats or long longs, skips the list
-		(define hasfp (if (p:fpparams? p:toks 0) true
-			(if (= p:WORD 4) (p:someparams? p:toks) false)))
+		;; A list with `...` is always parsed, and gives a type of its own:
+		;; a call through it bundles what comes after the named ones (14.40)
+		(define va (p:vaparams? p:toks 0))
+		(define hasfp (if va true (if (p:fpparams? p:toks 0) true
+			(if (= p:WORD 4) (p:someparams? p:toks) false))))
 		(define pts
 			(if hasfp
 				(begin
 					(p:advance)
 					(p:ptypes (head (p:params (list))) (list)))
 			(begin (p:skipparens 0) nil)))
-		(if (if hasfp true (not (= rt p:INT))) (p:newfnty rt pts) p:INT))))
+		(if va (p:newfnty/va rt pts)
+		(if (if hasfp true (if (p:lp?) true (not (= rt p:INT)))) (p:newfnty rt pts) p:INT)))))
+;; a `...` in the parameter list at this '(' (its own, not a parameter's)
+(define p:vaparams? (lambda (toks d)
+	(begin
+		(define k (head (head toks)))
+		(if (= k 'Eof) false
+		(if (= k 'Lparen) (next p:vaparams? (tail toks) (+ d 1))
+		(if (= k 'Rparen) (if (= d 1) false (next p:vaparams? (tail toks) (- d 1)))
+		(if (if (= k 'Dot) (= d 1) false) true
+		(next p:vaparams? (tail toks) d))))))))
 ;; a parameter in the list at this '(': not `()` and not `(void)`
 (define p:someparams? (lambda (toks)
 	(begin
@@ -2209,10 +2398,14 @@
 ;; (llnum LO HI T), as the literal alone is: glib's G_GUINT64_CONSTANT writes
 ;; each in parentheses, (0x7137449123ef65cdULL), and its high word was lost
 ;; (SHA-512's table of constants, E6).
+;; -mlp64: an unsigned constant whose bits are a negative word's (past 2^63)
+;; keeps its type, unsigned long, so that a double it initializes is its
+;; value (c4lc-gen's g:fpconst)
+(define p:lpuns? (lambda (v t) (if (p:lp?) (if (< v 0) (p:unsigned? t) false) false)))
 (define p:initconst (lambda ()
 	(begin
 		(define v (p:constw "initializer"))
-		(if (not (p:wide? v)) (list 'num v)
+		(if (not (p:wide? v)) (if (p:lpuns? v p:ct) (list 'num v p:ULONG) (list 'num v))
 		(begin
 			(define t (if (= (w64:iu v) 1) p:ULL p:LL))
 			(define lo (p:wlow v))
@@ -2405,7 +2598,9 @@
 	(if (p:allnum? items) (list 'braces (p:nums items (list))) (list 'agg items))))
 (define p:allnum? (lambda (l)
 	(if (empty? l) true
-	(if (if (= (head (head l)) 'num) (not (p:fpnum? (head l))) false) (next p:allnum? (tail l)) false))))
+	(if (if (= (head (head l)) 'num) (if (p:fpnum? (head l)) false (not (p:ulnum? (head l)))) false) (next p:allnum? (tail l)) false))))
+;; a (num V ULONG) initializer, which only p:lpuns? makes
+(define p:ulnum? (lambda (n) (if (= (length n) 3) (= (index n 2) p:ULONG) false)))
 (define p:nums (lambda (l acc)
 	(if (empty? l) (p:reverse acc) (next p:nums (tail l) (p:cons (p:second (head l)) acc)))))
 ;; how many elements an (agg ...) list fills: designators move the index
@@ -2526,11 +2721,21 @@
 ;;
 ;; `(void)` is no parameters at all. A parameter may have no name, as in
 ;; a prototype's `int f(int, char *)`; it gets one no source can spell.
-(define p:params (lambda (acc)
+;; A name alone is K&R's (int f(a, b) char *a; ..., p:krdecls), an int
+;; until a declaration says otherwise; but beside a parameter that has a
+;; type it is C's error, as gcc has it (14.50): `long double f(long double
+;; x, y)` is no list of names, and y is no int. TYPED and BARE: the first
+;; parameter of each kind so far.
+(define p:params (lambda (acc) (p:params/2 acc false false)))
+(define p:noty! (lambda (typed bare)
+	(if (if typed bare false)
+		(p:die (+ "the parameter " (+ bare (+ " has no type, in a list whose " (+ typed " has one")))))
+	nil)))
+(define p:params/2 (lambda (acc typed bare)
 	(begin
 		(define k (p:kind))
 		(if (= k 'Rparen)
-			(begin (p:advance) (list (p:reverse acc) false))
+			(begin (p:noty! typed bare) (p:advance) (list (p:reverse acc) false))
 		(if (if (= k 'Void) (if (empty? acc) (= (head (head (tail p:toks))) 'Rparen) false) false)
 			(begin (p:advance) (p:advance) (list (p:reverse acc) false))
 		(if (= k 'Dot)
@@ -2539,9 +2744,13 @@
 				(p:expect 'Dot "expected more dots")
 				(p:expect 'Dot "expected more dots")
 				(p:expect 'Rparen ") after ...")
+				(p:noty! (if typed typed "...") bare)
 				(list (p:reverse acc) true))
 		(begin
 			(if (= k 'Static) (p:die "parameters cannot be marked static") nil)
+			;; a name with no type before it (no type word, qualifier or
+			;; typedef's name): K&R's, or the error above
+			(define nt (if (= k 'Id) (if (p:declstart-tok? (head p:toks)) false (p:value)) false))
 			(define bt (p:basetype p:INT))
 			(define ty0 (p:stars bt p:bq))
 			(define fp (if (p:fnptr?) (p:fnptrdecl) (if (p:fnparam?) (p:fnparamdecl) false)))
@@ -2558,7 +2767,9 @@
 			(if (if (= (p:kind) 'Comma) true (= (p:kind) 'Rparen)) nil
 				(p:die "bad parameter declaration"))
 			(if (= (p:kind) 'Comma) (p:advance) nil)
-			(next p:params (p:cons (p:qnode (list ty n) q) acc)))))))))
+			(next p:params/2 (p:cons (p:qnode (list ty n) q) acc)
+				(if typed typed (if nt false n))
+				(if bare bare nt)))))))))
 
 ;; ---- static locals (M7b) ----
 ;;
@@ -2858,6 +3069,7 @@
 		(define ty (p:stars bt bq))
 		(define q p:sq)
 		(p:fnsplice)
+		(if (p:fnretfn? p:toks) (p:fnretfn ty attr)
 		(if (p:fnptr?)
 			(begin
 				(define fp (p:fnptrdecl))
@@ -2865,14 +3077,43 @@
 				(p:globalvar/2 p:fnty (head fp) attr 0 (p:second fp)))
 		(begin
 			(define a2
-				(if (= (p:kind) 'Attribute) (+ attr (p:attribute)) attr))
+				(if (= (p:kind) 'Attribute) (bit:or attr (p:attribute)) attr))
 			(if (= (p:kind) 'Id) nil (p:die "bad global declaration"))
 			(define n (p:value))
 			(set! p:nameloc (p:line))
 			(p:advance)
 			(if (= (p:kind) 'Lparen)
 				(p:function ty n a2 q)
-			(p:globalvar ty n a2 q)))))))
+			(p:globalvar ty n a2 q))))))))
+;; `T (*f(A))(B)`: a function f taking A that returns a pointer to a
+;; function taking B returning T -- SQLite's unixDlSym (c4lc-design 14.38).
+;; The pointer is a word, its type read from (B); (A) goes back after the
+;; name, and the declarator reads f's prototype or definition as it would
+;; have, returning that type
+(define p:fnretfn? (lambda (ts)
+	(if (= (head (head ts)) 'Lparen)
+		(if (= (head (head (tail ts))) 'Mul) (p:fnretfn/2 (tail (tail ts))) false)
+		false)))
+(define p:fnretfn/2 (lambda (ts)
+	(begin
+		(define k (head (head ts)))
+		(if (if (= k 'Mul) true (if (= k 'Const) true (= k 'Volatile)))
+			(next p:fnretfn/2 (tail ts))
+		(if (= k 'Id) (= (head (head (tail ts))) 'Lparen) false)))))
+(define p:fnretfn (lambda (ty attr)
+	(begin
+		(p:advance)
+		(p:advance)
+		(define stars (p:fnstars 0))
+		(p:skipquals)
+		(define n (p:value))
+		(set! p:nameloc (p:line))
+		(p:advance)
+		(define ps (p:grabparens 0 (list)))
+		(p:expect 'Rparen ") in a function declarator")
+		(define rt (+ stars (p:fnsig (p:fnrty ty))))
+		(set! p:toks (+ ps p:toks))
+		(p:function rt n attr 0))))
 
 ;; K&R parameter declarations (M13), between a definition's ) and its {:
 ;; int f(a, b) char *a; int b; { ... }, which Rise of the Triad's qsort
@@ -2922,14 +3163,19 @@
 			;; any, follow.
 			(begin
 				(if (= 8 (bit:and attr 8)) (set! p:staticfns (p:cons n p:staticfns)) nil)
-				(if (= 0 (bit:and attr1 3)) nil
-					(set! p:ctorfns (p:cons (list n (bit:and attr1 3)) p:ctorfns)))
+				(if (= 0 (bit:and attr1 259)) nil
+					(set! p:ctorfns (p:cons (list n (bit:and attr1 259)) p:ctorfns)))
+				(if (if p:attrprio (> (bit:and attr1 3) 0) false)
+					(set! p:ctorprios (p:cons (list n p:attrprio) p:ctorprios)) nil)
+				(set! p:attrprio nil)
+				(set! p:fnrets (p:cons (list n ty) p:fnrets))
 				(define pq (p:pquals ps (list)))
 				(define pn (list 'proto ty n (p:ptypes ps (list)) va (+ a2 16)))
 				(if (if (= rq 0) (p:allzero? pq) false) pn
 					(+ pn (list rq pq))))
 			(begin
-				(p:expect 'Lbrace "function body")				(set! p:locals (p:paramnames ps (list)))
+				(p:expect 'Lbrace "function body")
+				(set! p:fnrets (p:cons (list n ty) p:fnrets))				(set! p:locals (p:paramnames ps (list)))
 				(set! p:lvars (p:pvars ps (list)))
 				(set! p:curfn n)
 				(set! p:srenames (list))
@@ -2953,6 +3199,9 @@
 				(define ls1 (if (empty? p:hiddens) ls (+ ls (p:reverse p:hiddens))))
 				;; a VLA's mark, 0 before any declaration runs: first
 				(define ls2 (if (empty? p:vlamarks) ls1 (p:cons (head ls1) (+ (p:reverse p:vlamarks) (tail ls1)))))
+				(if (if p:attrprio (> (bit:and a2 3) 0) false)
+					(set! p:ctorprios (p:cons (list n p:attrprio) p:ctorprios)) nil)
+				(set! p:attrprio nil)
 				(define a2d (p:deflinkage n a2))
 				(define a3 (if (if (empty? p:hiddens) (empty? p:vlamarks) false) a2d (bit:or a2d 128)))
 				(set! p:hiddens (list))
@@ -2968,11 +3217,13 @@
 (define p:deflinkage (lambda (n a)
 	(begin
 		(define a1 (if (= 16 (bit:and a 16)) (- a 16) a))
-		;; a prototype's constructor or destructor is its definition's
+		;; a prototype's constructor, destructor or weak is its definition's
 		(define c (p:assoc n p:ctorfns))
 		(define a0 (if c (bit:or a1 (p:second c)) a1))
 		(if (p:member? n p:staticfns) (bit:or a0 8) a0))))
-(define p:ctorfns nil)   ;; ((NAME BITS) ...): constructor 1, destructor 2
+(define p:ctorfns nil)   ;; ((NAME BITS) ...): constructor 1, destructor 2, weak 256
+(define p:attrprio nil)  ;; the last constructor (N)'s N, for the function it is on
+(define p:ctorprios nil) ;; ((NAME N) ...): a constructor's or destructor's priority
 ;; attributes after a function's parameter list (p:untag leaves only
 ;; constructor and destructor)
 (define p:tailattrs (lambda (a)
@@ -3062,11 +3313,42 @@
 ;; no constant up to the next , or ; (a sizeof's operand aside: c4lc-
 ;; parse's p:constsizeof answers sizeof of a global)
 (define p:endtok? (lambda (k) (if (= k 'Comma) true (= k 'Semi))))
+;; Under -mlp64 libc's NULL is ((void *)0) (libc.h), which p:init takes as
+;; 0, as it always has in braces: so `static T *p = NULL;` is no start-up
+;; initializer there, but a zero in the data, as `= 0` is. Set by
+;; __c4lc_init instead, it was set after a constructor of a unit before it
+;; had stored the global (glib's quark table, NULL again after glib_init:
+;; plan-lp64 L8c). Only under -mlp64, where NULL has that form; the other
+;; models' objects are the bytes they were.
+(define p:lpnull? (lambda ()
+	(if (p:lp?)
+		(begin
+			(define r (p:nullcast p:toks))
+			(if r (p:endtok? (head (head r))) false))
+		false)))
+;; the tokens after `(void *)0` or `((void *)0)` at TS, or false
+(define p:nullcast (lambda (ts)
+	(if (= (head (head ts)) 'Lparen)
+		(if (= (head (head (tail ts))) 'Void)
+			(if (= (head (index ts 2)) 'Mul)
+				(if (= (head (index ts 3)) 'Rparen)
+					(if (= (head (index ts 4)) 'Num)
+						(if (= (p:second (index ts 4)) 0) (tail (tail (tail (tail (tail ts))))) false)
+					false)
+				false)
+			false)
+		(if (= (head (head (tail ts))) 'Lparen)
+			(begin
+				(define r (p:nullcast (tail ts)))
+				(if r (if (= (head (head r)) 'Rparen) (tail r) false) false))
+			false))
+	false)))
 (define p:dyninit? (lambda ()
 	(begin
 		(define k (p:kind))
 		(define k2 (head (head (tail p:toks))))
 		(if (p:strtok? k) false
+		(if (p:lpnull?) false
 		;; &a[k] is a + k, set at start-up (Doom's `boolean *mousebuttons =
 		;; &mousearray[1];`)
 		(if (= k 'And) (if (= k2 'Id) (if (p:endtok? (head (head (tail (tail p:toks))))) false true) true)
@@ -3074,7 +3356,7 @@
 		(if (if (= k 'Id) (p:endtok? k2) false) false
 		(if (if (p:fptok? k) (p:endtok? k2) false) false
 		(if (if (= k 'Sub) (if (p:fptok? k2) (p:endtok? (head (head (tail (tail p:toks))))) false) false) false
-		(p:dynscan p:toks 0))))))))))
+		(p:dynscan p:toks 0)))))))))))
 (define p:dynscan (lambda (ts d)
 	(begin
 		(define t (head ts))
@@ -3099,12 +3381,15 @@
 		(if (if (= k 'Mul) true (= k 'And)) (next p:skipunary (tail ts))
 		(if (= k 'Id) (p:skippost (tail ts))
 		ts)))))
+;; ... and what follows an operand: [...], .m, ->m, and a call's (...), as
+;; in sizeof f (x) (14.48)
 (define p:skippost (lambda (ts)
 	(begin
 		(define k (head (head ts)))
+		(if (= k 'Lparen) (next p:skippost (p:skipgroup ts 0))
 		(if (= k 'Brak) (next p:skippost (p:skipbrak (tail ts) 1))
 		(if (if (= k 'Dot) true (= k 'Arrow)) (next p:skippost (tail (tail ts)))
-		ts)))))
+		ts))))))
 (define p:skipbrak (lambda (ts d)
 	(begin
 		(define k (head (head ts)))
@@ -3250,11 +3535,17 @@
 	(if (= (p:kind) 'PragmaPack) (begin (p:pragmapack) (next p:top acc))
 	(if (p:sassert?) (begin (p:sassert) (next p:top acc))
 	(begin
-		(define attr 0)
+		;; an __attribute__ ahead of the type, before or after static or
+		;; extern, as opendoas's `__attribute__((weak)) void
+		;; __explicit_bzero_hook(...)`: the same bits as between the stars
+		;; and the name (p:attribute). p:untag leaves only the groups with
+		;; constructor, destructor or weak; the rest are gone already.
+		(define attr (p:tailattrs 0))
 		(if (= (p:kind) 'Static)
-			(begin (p:advance) (set! attr (+ attr 8))) nil)
+			(begin (p:advance) (set! attr (bit:or attr 8))) nil)
 		(if (= (p:kind) 'Extern)
-			(begin (p:advance) (set! attr (+ attr 16))) nil)
+			(begin (p:advance) (set! attr (bit:or attr 16))) nil)
+		(set! attr (p:tailattrs attr))
 		(if (= (p:kind) 'Enum)
 			(begin
 				(define ed (p:enumdecl))
@@ -3291,11 +3582,12 @@
 			(if (p:implicitint? t (tail toks))
 				(next p:untag (tail toks) (p:cons (+ (list 'Int 0) (tail (tail t))) acc))
 			(next p:untag (tail toks) acc))
-		;; constructor and destructor are keywords in an attribute alone: a
-		;; parameter's name, as glib's gthread.h has one, is a name
-		(if (if (= (head t) 'Constructor) true (= (head t) 'Destructor))
+		;; constructor, destructor and weak are keywords in an attribute
+		;; alone: a parameter's name, as glib's gthread.h has one, is a name
+		(if (if (= (head t) 'Constructor) true (if (= (head t) 'Destructor) true (= (head t) 'Weak)))
 			(next p:untag (tail toks) (p:cons (if (p:inattr? acc) t
-				(+ (list 'Id (if (= (head t) 'Constructor) "constructor" "destructor")) (tail (tail t)))) acc))
+				(+ (list 'Id (if (= (head t) 'Constructor) "constructor" (if (= (head t) 'Destructor) "destructor" "weak")))
+					(tail (tail t)))) acc))
 		(if (= (head t) 'Attribute)
 			(begin
 				(define g (p:attrgroup (tail toks) 0 false))
@@ -3322,7 +3614,7 @@
 	(begin
 		(define k (head (head toks)))
 		(define d2 (if (= k 'Lparen) (+ d 1) (if (= k 'Rparen) (- d 1) d)))
-		(define keep2 (if keep true (if (= k 'Constructor) true (= k 'Destructor))))
+		(define keep2 (if keep true (if (= k 'Constructor) true (if (= k 'Destructor) true (= k 'Weak)))))
 		(if (if (= d2 0) (= k 'Rparen) false) (list (tail toks) keep2)
 		(next p:attrgroup (tail toks) d2 keep2))))))
 
@@ -3531,29 +3823,68 @@ static int *__c4ll_neg(int *d, int *a) {
 		(if (= k 'WStr) (p:die "a wide string in a global's initializer: only by itself")
 		(p:foldscan p:toks 0))))))))))))
 ;; up to the element's end: a string, a float, an &, a type name or a name
-;; that is no constant (a sizeof's operand aside, as in p:dynscan)
-(define p:foldscan (lambda (ts d)
+;; that is no constant (a sizeof's operand aside, as in p:dynscan). At 32
+;; bits two of those are no reason (14.43): a cast to an integer type, and
+;; a binary & (one after an operand: PO). The element is then still an
+;; integer constant expression, which p:initconst folds with all of a long
+;; long's 64 bits, where p:cfold works in the word: PostgreSQL's
+;; ACL_GRANT_OPTION_FOR(ACL_CREATE), ((AclMode) x & 0xFFFFFFFF) << 32, in
+;; role_priv_map[] was x. At 64 bits a long long is the word, p:cfold is
+;; right, and nothing changes.
+(define p:foldscan (lambda (ts d) (p:foldscan/p ts d false)))
+(define p:foldscan/p (lambda (ts d po)
 	(begin
 		(define t (head ts))
 		(define k (head t))
 		(if (= k 'Eof) false
 		(if (if (= d 0) (p:ilend? k) false) false
 		(if (= k 'Sizeof)
-			(next p:foldscan
+			(next p:foldscan/p
 				(if (= (head (head (tail ts))) 'Lparen) (p:skipgroup (tail ts) 0)
 				(p:skipunary (tail ts)))
-				d)
+				d true)
+		(if (if (= p:WORD 4) (if (= k 'Lparen) (p:intcast-end (tail ts) false) false) false)
+			(next p:foldscan/p (p:intcast-end (tail ts) false) d false)
+		(if (if (= p:WORD 4) (if po (= k 'And) false) false)
+			(next p:foldscan/p (tail ts) d false)
 		(if (if (p:strtok? k) true (if (p:fptok? k) true (= k 'And))) true
 		(if (p:declstart-tok? t) true
 		(if (if (= k 'Id) (= (p:constname? (p:second t)) false) false) true
-		(next p:foldscan (tail ts)
+		(next p:foldscan/p (tail ts)
 			(if (if (= k 'Lparen) true (= k 'Brak)) (+ d 1)
-			(if (if (= k 'Rparen) true (= k 'Rbrak)) (- d 1) d))))))))))))
+			(if (if (= k 'Rparen) true (= k 'Rbrak)) (- d 1) d))
+			(p:operandtok? k)))))))))))))
+;; a token after which an & is the binary one
+(define p:operandtok? (lambda (k)
+	(if (p:numtok? k) true
+	(if (p:lltok? k) true
+	(if (= k 'Rparen) true
+	(if (= k 'Rbrak) true (= k 'Id)))))))
+;; at the tokens after a '(': the tokens after its ')' when what is between
+;; is an integer type alone -- int, unsigned, long, short, char, signed and
+;; their qualifiers, or a typedef of an integer type -- else false. SEEN: a
+;; type word was there.
+(define p:intcast-end (lambda (ts seen)
+	(begin
+		(define t (head ts))
+		(define k (head t))
+		(if (= k 'Rparen) (if seen (tail ts) false)
+		(if (if (= k 'Int) true (if (= k 'Unsigned) true (if (= k 'Long) true (if (= k 'Short) true
+		    (if (= k 'Char) true (= k 'Signed))))))
+			(next p:intcast-end (tail ts) true)
+		(if (if (= k 'Const) true (= k 'Volatile)) (next p:intcast-end (tail ts) seen)
+		(if (if (= k 'Id) (if seen false (p:inttypedef? (p:second t))) false)
+			(next p:intcast-end (tail ts) true)
+		false)))))))
+(define p:inttypedef? (lambda (n)
+	(begin
+		(define a (p:assoc n p:typedefs))
+		(if a (p:intty? (p:second a)) false))))
 (define p:foldinit (lambda ()
 	(begin
 		(define v (p:cfold (p:expr 1)))
 		(define h (head v))
-		(if (= h 'int) (list 'num (p:second v))
+		(if (= h 'int) (if (p:lpuns? (p:second v) (p:third v)) (list 'num (p:second v) p:ULONG) (list 'num (p:second v)))
 		(if (= h 'flt) (list 'fval v)
 		(if (= h 'adr)
 			(if (= (p:third v) 0) (list 'name (p:second v)) (list 'gaddr (p:second v) (p:third v)))
@@ -3579,9 +3910,9 @@ static int *__c4ll_neg(int *d, int *a) {
 			(list 'int (if (p:cftrue? (p:cfold (p:second e))) (if (p:cftrue? (p:cfold (p:third e))) 1 0) 0) p:INT)
 		(if (= h 'lor)
 			(list 'int (if (p:cftrue? (p:cfold (p:second e))) 1 (if (p:cftrue? (p:cfold (p:third e))) 1 0)) p:INT)
-		(if (= h 'sizeof) (list 'int (p:ctysize (p:second e)) p:SIZE)
-		(if (= h 'sizeofa) (list 'int (p:csizeofx (list 'var (p:second e)) "initializer") p:SIZE)
-		(if (= h 'sizeofe) (list 'int (p:csizeofx (p:second e) "initializer") p:SIZE)
+		(if (= h 'sizeof) (list 'int (p:ctysize (p:second e)) (p:szty))
+		(if (= h 'sizeofa) (list 'int (p:csizeofx (list 'var (p:second e)) "initializer") (p:szty))
+		(if (= h 'sizeofe) (list 'int (p:csizeofx (p:second e) "initializer") (p:szty))
 		(if (p:assoc/atom h p:cfops) (p:cfbin h (p:cfold (p:second e)) (p:cfold (p:third e)))
 		(p:cfdie)))))))))))))))))))))
 (define p:cfops '((add) (sub) (mul) (div) (mod) (shl) (shr) (band) (bor) (bxor)
@@ -3908,11 +4239,14 @@ static int *__c4ll_neg(int *d, int *a) {
 		(begin
 			(define pp lex:pp)
 			(define cn lex:cnums)
+			(define ch lex:chex)
 			(set! lex:pp false)
 			(set! lex:cnums false)
+			(set! lex:chex false)
 			(define hs (lex:string-at p:fpsrc (p:helperbase "<c4lc softfp>")))
 			(set! lex:pp pp)
 			(set! lex:cnums cn)
+			(set! lex:chex ch)
 			(+ (p:droplast tokens (list)) hs))
 	tokens)))
 
@@ -4627,11 +4961,14 @@ static int __c4fp_hw() {
 		(begin
 			(define pp lex:pp)
 			(define cn lex:cnums)
+			(define ch lex:chex)
 			(set! lex:pp false)
 			(set! lex:cnums false)
+			(set! lex:chex false)
 			(define hs (lex:string-at p:llsrc (p:helperbase "<c4lc long long>")))
 			(set! lex:pp pp)
 			(set! lex:cnums cn)
+			(set! lex:chex ch)
 			(+ (p:droplast tokens (list)) hs))
 	tokens)))
 ;; ---- the helpers a unit's code needs (2026-12-23) ----
@@ -4640,7 +4977,7 @@ static int __c4fp_hw() {
 ;; unit that included them had softfp.c's 95 helpers spliced in, and the
 ;; long long ones at 32 bits: lexed, parsed and, under -O, walked by the
 ;; tree passes in every compile, though the generator compiles only the
-;; helpers a unit calls (helios ~/gate/plans/compiler-speed-investigation.md,
+;; helpers a unit calls (compiler-speed-investigation.md,
 ;; section 9). Now when only the headers say so -- no token of the unit's
 ;; own files (any not included with <...>) does -- this first pass leaves
 ;; them out, still
@@ -4702,11 +5039,14 @@ static int __c4fp_hw() {
 		(set! p:enumtags (list))
 		(set! p:staticfns (list))
 		(set! p:ctorfns (list))
+		(set! p:ctorprios (list))
+		(set! p:attrprio nil)
 		(set! p:sconsts (list))
 		(set! p:locals (list))
 		(set! p:structs (list))
 		(set! p:slayouts (list))
 		(set! p:gvars (list))
+		(set! p:fnrets (list))
 		(set! p:rows (list))
 		(set! p:inner nil)
 		(set! p:dyninits (list))
@@ -4716,7 +5056,7 @@ static int __c4fp_hw() {
 		(set! p:fnsigs (list))
 		(set! p:nfnsigs 0)
 		(set! p:typedefs (list (list "_Bool" p:BOOL 0)
-			(list "__c4_int32" (if (= p:WORD 8) p:I32 p:INT) 0)))
+			(list "__c4_int32" (if (if (= p:WORD 8) (not (p:lp?)) false) p:I32 p:INT) 0)))
 		(set! p:pending (list))
 		(p:cons 'program (p:top (list))))))
 

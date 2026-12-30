@@ -31,11 +31,14 @@
 #define WINKIT_H 1
 
 // the largest screen the kit lays out for (arrays sized by it), a path,
-// and the window chrome's measures, which every look shares
+// a name, and the window chrome's measures, which every look shares
 // WK_MAX_W x WK_MAX_H: the largest screen the kit lays itself out on, the
 // largest of c4pc's modes (pc/screen.c MODES); a larger display is used
-// only that far
-enum { WK_MAX_W = 2560, WK_MAX_H = 1600, WK_PATH = 256, WK_NAME = 64 };
+// only that far. WK_PATH is a path's buffer, C4IX's PATH_MAX (1024);
+// WK_FNAME a file's name in a folder, C4IX's NAME_MAX (255) and its end;
+// WK_NAME a short name of the kit's own (a program's, the file box's
+// patterns).
+enum { WK_MAX_W = 2560, WK_MAX_H = 1600, WK_PATH = 1024, WK_FNAME = 256, WK_NAME = 64 };
 enum { BORDER = 4, TITLE_H = 18, MENU_H = 20 };
 
 // ---- what the kit and its windows share -----------------------------------
@@ -150,7 +153,10 @@ struct wk_class {
 struct wk_menu { char *title; char **items; };
 // an item whose first byte is WK_CHECKED is drawn with a check mark beside
 // it, and without that byte ("-" is a separator)
-enum { WK_CHECKED = 1 };
+enum { WK_CHECKED = 1,
+       WK_GREY = 2 };                 // ... and one whose first byte is WK_GREY (before any WK_CHECKED)
+                                      // is drawn greyed and cannot be chosen. A tab in an item
+                                      // puts what follows it (its shortcut) at the drop-down's right
 enum { WK_CMD_STEP = 256, WK_POPUP = 200 };
 #define WK_CMD(m, i) ((m) * WK_CMD_STEP + (i))
 
@@ -184,6 +190,8 @@ void  wk_raise(int w);
 int   wk_focus();                     // the window with the keyboard, or 0
 void  wk_size(int w, int *cw, int *ch);                     // its client area now
 void  wk_place(int w, int x, int y, int ww, int hh);        // the whole window's rectangle
+void  wk_fullscreen(int w, int on);   // the window over the whole screen, with no chrome (on 0: as it was)
+int   wk_fullscreen_top();            // the focused window, if it is on the whole screen; else 0
 int   wk_find(struct wk_class *c);    // the first window of the class, or 0
 int   wk_next(int w);                 // the windows in the order they opened: 0 starts, 0 ends
 struct wk_class *wk_class_of(int w);
@@ -194,6 +202,7 @@ int   wk_now();                       // milliseconds of machine time
 // dialogs: the answer reaches the owner's class, or the shell's for 0
 void  wk_msgbox(int owner, int dialog, char *title, char *text, int buttons);
 void  wk_inputbox(int owner, int dialog, char *title, char *prompt, char *buf, int max);
+void  wk_passbox(int owner, int dialog, char *title, char *prompt, char *buf, int max);   // its text as stars, wiped after
 void  wk_filebox(int owner, int dialog, int save, char *pattern, char *buf, int max);
                                       // buf: the start folder or name in, the path chosen out;
                                       // pattern: "*", "*.c;*.h", or types and their patterns,
@@ -228,6 +237,8 @@ void d_image(int id, int x, int y);
 void d_guest(int id, int x, int y, int w, int h);   // a hypervisor machine's screen (gui_guest)
 // w x h 8-bit pixels at src through 256 colours at pal, scaled to dw x dh
 void d_blit8(int x, int y, int w, int h, char *src, int pitch, int *pal, int dw, int dh);
+// w x h 32-bit pixels (0x00RRGGBB, 4 bytes each) at src, scaled to dw x dh (0: as they are)
+void d_blit32(int x, int y, int w, int h, char *src, int pitch, int dw, int dh);
 int  d_damage_within(int x, int y, int w, int h);   // 1 if all that is being redrawn is inside
 int  ui_mix(int a, int b, int t, int n);   // a colour T/N of the way from A to B
 
@@ -368,7 +379,7 @@ int   wk_fread(int fd, char *buf, int n);
 int   wk_fwrite(int fd, char *buf, int n);
 void  wk_fclose(int fd);
 int   wk_readdir(char *dir, int i, char *name);   // entry i: 1 a folder, 0 a file, -1 no more
-                                                  // (name holds WK_NAME bytes)
+                                                  // (name holds WK_FNAME bytes)
 
 // ---- the accessories --------------------------------------------------------
 extern struct wk_class calc_class;

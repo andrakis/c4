@@ -100,6 +100,30 @@
 (define g:ll? (lambda (t) (if (= g:WORD 4) (if (= t g:LL) true (if (= t g:ULL) true (= t g:DOUBLE))) false)))
 (define g:BITS (* 8 g:WORD))
 (define g:W64 (= g:WORD 8))
+;; -mlp64 (c4lc-parse's p:w4?, c4lc-design 14.45): int, unsigned, int32_t
+;; and float are 4 bytes in memory, loaded with LW (signed) or LWU and
+;; stored with SW; a local or a parameter keeps its word slot, read and
+;; written there the same way
+(define gen:lp64 false)
+(define g:lp? (lambda () (if gen:lp64 g:W64 false)))
+(define g:w4? (lambda (ty)
+	(if (g:lp?) (if (= ty g:INT) true (if (= ty g:UINT) true (if (= ty g:I32) true (= ty g:FLOAT)))) false)))
+;; -mlp64's int (c4lc-design 14.46) is C's 32-bit int: int32_t's machinery
+;; (g:I32, below), a result that can leave 32 bits cut back with SXW, and
+;; __c4_int32 is int there. g:i32? is either kind, g:i32t the type an int32
+;; operation gives; a sizeof is unsigned long (g:szty, plan-lp64 Q6)
+(define g:i32? (lambda (t) (if (= t g:I32) true (if (= t g:INT) (g:lp?) false))))
+(define g:i32t (lambda () (if (g:lp?) g:INT g:I32)))
+(define g:szty (lambda () (if (g:lp?) g:ULONG g:SIZE)))
+;; four bytes of v at byte off of the data, low first
+(define g:put4 (lambda (off v)
+	(begin
+		(string:byte! g:data off (bit:and v 255))
+		(string:byte! g:data (+ off 1) (bit:and (bit:shr v 8) 255))
+		(string:byte! g:data (+ off 2) (bit:and (bit:shr v 16) 255))
+		(string:byte! g:data (+ off 3) (bit:and (bit:shr v 24) 255)))))
+;; a wide character's size: wchar_t is an int
+(define g:wchsize (lambda () (if (g:lp?) 4 g:WORD)))
 (define g:WLONG (if g:W64 g:LL g:INT))    ;; long, whichever the target
 ;; a type as a .c4r symbol records it: a 64-bit target's long is int's code
 ;; there, as it always was, whatever its pointer level; and so is a
@@ -119,7 +143,13 @@
 (define g:nlabel 0)       ;; next label id
 (define g:ty 0)           ;; c4cc's ty: type of the value in the accumulator
 
-(define g:emit (lambda (i) (set! g:code (g:cons i g:code))))
+;; g:nemit counts what is emitted, past -g's zero-size line and func
+;; items, so that g:reuse can tell that nothing ran since a branch
+(define g:nemit 0)
+(define g:emit (lambda (i)
+	(begin
+		(if (if (= (head i) 'line) true (= (head i) 'func)) nil (set! g:nemit (+ g:nemit 1)))
+		(set! g:code (g:cons i g:code)))))
 ;; the last instruction emitted, past -g's zero-size line and func items
 (define g:lastreal (lambda (c)
 	(if (empty? c) (list 'none)
@@ -303,15 +333,17 @@
 	(begin
 		(g:dalign)
 		(define at g:dlen)
-		(define nb (* (+ (length s) 1) g:WORD))
+		(define nb (* (+ (length s) 1) (g:wchsize)))
 		(g:dneed (+ at nb))
 		(g:dwstr/2 s 0 at)
 		(set! g:dlen (+ at nb))
 		at)))
 (define g:dwstr/2 (lambda (s i at)
-	(if (>= i (length s)) (string:word! g:data (+ at (* i g:WORD)) 0)
+	(if (>= i (length s))
+		(if (g:lp?) (g:put4 (+ at (* i 4)) 0) (string:word! g:data (+ at (* i g:WORD)) 0))
 	(begin
-		(string:word! g:data (+ at (* i g:WORD)) (string:byte s i))
+		(if (g:lp?) (g:put4 (+ at (* i 4)) (string:byte s i))
+			(string:word! g:data (+ at (* i g:WORD)) (string:byte s i)))
 		(next g:dwstr/2 s (+ i 1) at)))))
 
 (define g:dpatches nil)   ;; (dcode BYTEOFF LABEL) / (ddata BYTEOFF VALOFF) /
@@ -328,6 +360,8 @@
 (define g:syms nil)
 (define g:loc 0)          ;; c4cc's loc: LEA offset base inside a function
 (define g:cons* nil)      ;; constructor labels (code L)
+(define g:conprio* nil)   ;; their priorities (p:ctorprios), the same order
+(define g:desprio* nil)   ;; the destructors'
 (define g:des* nil)       ;; destructor labels
 
 (define g:lookup (lambda (n l)
@@ -395,13 +429,28 @@
 	(if (empty? l) false
 	(if (= (head l) n) true
 	(next g:inlist n (tail l))))))
+;; what a builtin gives. An int, as c4cc has it, but under -mlp64 (plan-lp64
+;; L6) an int is 4 bytes and a pointer 8: there the ones that give an address
+;; are void * (char *, c4's void *) and the ones that give a machine word
+;; (another opcode's answer, a handler, an atomic's old word, the clock) are
+;; long, so their results are whole words with the types gcc's are
+(define g:sysptrs '("malloc" "realloc" "memset" "memcpy" "__c4_ops_list"
+	"__builtin_alloca" "__builtin_vla"))
+(define g:syswords '("__opcode" "__builtin" "__c4_opcode" "__c4_invoke"
+	"__c4_signal" "install_trap_handler" "__c4_cas" "__c4_xchg" "__c4_fadd"
+	"__c4_cycles" "__time"))
+(define g:systy (lambda (n)
+	(if (g:lp?)
+		(if (g:inlist n g:sysptrs) g:PTR
+		(if (g:inlist n g:syswords) g:LL g:INT))
+	g:INT)))
 (define g:sysinit (lambda (l)
 	(if (empty? l) nil
 	(begin
 		(if (if gen:nobuiltin (g:inlist (head (head l)) g:libcnames) false)
 			nil
 			(set! g:syms (g:cons
-				(list (head (head l)) 'sys g:INT (g:second (head l))) g:syms)))
+				(list (head (head l)) 'sys (g:systy (head (head l))) (g:second (head l))) g:syms)))
 		(next g:sysinit (tail l))))))
 
 ;; ---- break/continue targets ----
@@ -620,9 +669,10 @@
 	(begin (g:emit '(PSH)) (g:emit (list 'IMM m)) (g:emit '(AND)))))
 ;; sign-extend the low n bits of a
 (define g:sext! (lambda (n)
+	(if (if (= n 32) (g:lp?) false) (g:emit '(SXW))
 	(begin
 		(g:emit '(PSH)) (g:emit (list 'IMM (- g:BITS n))) (g:emit '(SHL))
-		(g:emit '(PSH)) (g:emit (list 'IMM (- g:BITS n))) (g:emit '(SHR)))))
+		(g:emit '(PSH)) (g:emit (list 'IMM (- g:BITS n))) (g:emit '(SHR))))))
 ;; flip the sign bit, which turns unsigned order into signed order
 (define g:xmin! (lambda ()
 	(begin (g:emit '(PSH)) (g:emit (list 'IMM g:MIN)) (g:emit '(XOR)))))
@@ -632,11 +682,12 @@
 (define g:convert! (lambda (f t)
 	(if (if (g:fp? f) true (g:fp? t))
 		(if (= f t) nil (g:die "internal: a float or double converted without its helper"))
+;; a long long made a _Bool is 0 or 1 by both its words, as its truth is
+	;; (g:texpr): never its low word, which a 64-bit mask may leave 0
 	(if (g:ll? f)
 		(if (g:ll? t) nil
-		(begin
-			(if (= t g:BOOL) (g:die "a long long made a _Bool without a cast") nil)
-			(g:emit '(LI)) (g:convert! (if (= f g:ULL) g:UINT g:INT) t)))
+		(if (= t g:BOOL) (g:llbool!)
+		(begin (g:emit '(LI)) (g:convert! (if (= f g:ULL) g:UINT g:INT) t))))
 	(if (g:ll? t) (g:die "internal: a long long is made before its operand, not after")
 	(g:convert!/2 f t))))))
 (define g:convert!/2 (lambda (f t)
@@ -657,8 +708,8 @@
 				(if (if (= f g:UCHAR) true (if (= f g:USHORT) true (= f g:UINT))) nil
 					(g:mask! g:M32))
 			nil)
-		(if (= t g:I32)
-			(if (if (= f g:I32) true (g:narrow? f)) nil (g:sext! 32))
+		(if (g:i32? t)
+			(if (if (g:i32? f) true (g:narrow? f)) nil (g:sext! 32))
 		;; an unsigned int made an int, on a 64-bit target: what a C with a
 		;; 32-bit int gives, the value's bit 31 its sign -- (int)4294967295u is
 		;; -1, and -u and the difference of two unsigneds can be below 0 once
@@ -677,18 +728,21 @@
 	(if (if (g:fp? f) true (g:fp? t)) (g:convert! f t)
 	(if (g:ll? f)
 		(if (g:ll? t) nil
-		(begin
-			(if (= t g:BOOL) (g:die "a long long made a _Bool without a cast") nil)
-			(g:emit '(LI)) (g:sconv! (if (= f g:ULL) g:UINT g:INT) t)))
+		(if (= t g:BOOL) (g:llbool!)
+		(begin (g:emit '(LI)) (g:sconv! (if (= f g:ULL) g:UINT g:INT) t))))
 	(g:sconv!/2 f t)))))
+;; the long long in A (where its words are) made 0 or 1
+(define g:llbool! (lambda ()
+	(begin (g:emit '(PSH)) (g:llcall "__c4ll_nz" 1))))
 (define g:sconv!/2 (lambda (f t)
 	(if (= t g:CHAR) nil
-	(if (= t g:INT) (if (g:u2i? f) (g:sext! 32) nil)
+	(if (if (= t g:INT) (not (g:lp?)) false) (if (g:u2i? f) (g:sext! 32) nil)
 	(if (= t g:ULONG) nil
 	(g:convert! f t))))))
 
 ;; loads and stores by type
 (define g:load! (lambda (ty)
+	(if (g:w4? ty) (g:emit (if (if (= ty g:INT) true (= ty g:I32)) '(LW) '(LWU)))
 	(if (if (= ty g:CHAR) true (if (= ty g:SCHAR) true (= ty g:BOOL))) (g:emit '(LC))
 	(if (= ty g:UCHAR) (g:emit '(LCU))
 	(if (= ty g:SHORT) (g:emit '(LH))
@@ -696,7 +750,7 @@
 	(if (if (if (= ty g:UINT) true (= ty g:FLOAT)) g:W64 false) (begin (g:emit '(LI)) (g:mask! g:M32))
 	(if (= ty g:I32) (begin (g:emit '(LI)) (g:sext! 32))
 	(if (g:ll? ty) nil
-	(g:emit '(LI)))))))))))
+	(g:emit '(LI))))))))))))
 ;; SC leaves in A the byte it stored as a signed char (c4's own rule, right for
 ;; char), so the value of an assignment to an unsigned char, or of its ++ or --,
 ;; has to be cut back to 0..255: (uc = 255) == 255. g:effect says when nobody wants
@@ -725,10 +779,11 @@
 (define g:stl! (lambda (lv)
 	(g:emit (list 'STL (- g:loc (index (g:find (g:second lv)) 3))))))
 (define g:store! (lambda (ty)
+	(if (g:w4? ty) (g:emit '(SW))
 	(if (g:ll? ty) (g:llcopy)
 	(if (g:bytety? ty) (g:emit '(SC))
 	(if (g:halfty? ty) (g:emit '(SH))
-	(g:emit '(SI)))))))
+	(g:emit '(SI))))))))
 
 ;; ---- struct types (L7) ----
 ;; encoding: 1024 + 64*id + 2*ptrlevel (see c4lc-parse.lisp)
@@ -767,13 +822,14 @@
 ;; storage size in bytes of a value of type ty
 (define g:tysize (lambda (ty)
 	(if (= ty g:CHAR) 1
+	(if (g:w4? ty) 4
 	(if (< ty 512) g:WORD
 	(if (g:isptr ty) g:WORD
 	(if (if (g:svalue? ty) true (g:rowty? ty)) (g:second (g:sinfo ty))
 		(if (g:bytety? ty) 1
 		(if (g:halfty? ty) 2
 		(if (if (g:ll? ty) true (= ty g:DOUBLE)) 8
-		g:WORD)))))))))
+		g:WORD))))))))))
 ;; sizeof an expression (M7b), worked out from its type without
 ;; evaluating it: a string literal is its bytes and the NUL, an array
 ;; member its whole storage, and everything else its type's size
@@ -781,7 +837,7 @@
 	(begin
 		(define h (head x))
 		(if (= h 'str) (+ (length (g:second x)) 1)
-		(if (= h 'wstr) (* (+ (length (g:second x)) 1) g:WORD)
+		(if (= h 'wstr) (* (+ (length (g:second x)) 1) (g:wchsize))
 		;; an element or what a pointer points at, before a row decays
 		(if (if (= h 'index) true (= h 'deref)) (g:tysize (g:lvtype x))
 		(if (= h 'member) (g:membsize (g:typeof (g:second x)) (g:third x))
@@ -1045,11 +1101,13 @@
 (define g:bfload! (lambda (bf)
 	(if (= (head bf) 1) (g:emit '(LCU))
 	(if (= (head bf) 2) (g:emit '(LHU))
-	(g:emit '(LI))))))
+	(if (if (= (head bf) 4) (g:lp?) false) (g:emit '(LWU))
+	(g:emit '(LI)))))))
 (define g:bfstore! (lambda (bf)
 	(if (= (head bf) 1) (g:emit '(SC))
 	(if (= (head bf) 2) (g:emit '(SH))
-	(g:emit '(SI))))))
+	(if (if (= (head bf) 4) (g:lp?) false) (g:emit '(SW))
+	(g:emit '(SI)))))))
 (define g:shift! (lambda (n op)
 	(if (> n 0)
 		(begin
@@ -1422,10 +1480,39 @@
 	(g:texpr/2 e))))
 (define g:texpr/2 (lambda (e)
 	(begin
+		(set! g:truthof e)
 		(g:expr e)
+		(set! g:truthof nil)
 		(if (g:ll? g:ty)
 			(begin (g:emit '(PSH)) (g:llcall "__c4ll_nz" 1) (set! g:ty g:INT))
 		nil))))
+;; && and || (14.42): C's are 1 or 0. c4's, BZ or BNZ over the right
+;; operand, leave the deciding operand's value, which a test needs and no
+;; more. So where the value is used, an operand that may be neither 1 nor 0
+;; is made 1 or 0; where it is only tested -- the expression g:texpr has
+;; (G:TRUTHOF: an if's, a loop's, ?:'s, !'s) or a statement's whose value
+;; goes nowhere -- the code is c4's still.
+(define g:truthof nil)
+(define g:boolval? (lambda (x)
+	(if (g:cmpnode? (head x)) true
+	(if (= (head x) 'lognot) true
+	(if g:fpon (g:fp? (g:typeof x)) false)))))
+;; a constant int literal, nonzero (NZ true) or 0
+(define g:knum? (lambda (x nz)
+	(if (= (head x) 'num)
+		(if (g:fp? (g:typeof x)) false
+		(if nz (if (= (g:second x) 0) false true) (= (g:second x) 0)))
+	false)))
+;; 1 && x or 0 || x as a test is x, and leaves x's value in A (g:rmark)
+(define g:knumcore (lambda (x)
+	(if (if (= (head x) 'land) (g:knum? (g:second x) true) false) (g:knumcore (g:third x))
+	(if (if (= (head x) 'lor) (g:knum? (g:second x) false) false) (g:knumcore (g:third x))
+	x))))
+(define g:normbool! (lambda (x)
+	(if (g:boolval? x) nil
+	(begin
+		(g:emit '(PSH)) (g:emit '(IMM 0)) (g:emit '(NE))
+		(set! g:reuse nil)))))
 ;; two words onto the stack for a call, the high one first
 (define g:llpush (lambda (e)
 	(begin
@@ -1979,6 +2066,9 @@
 		(define h (head it))
 		(if (if (= h 'num) (= (g:nz (index it 2)) ty) false) it
 		(if (if (= h 'llnum) (= (index it 3) ty) false) it
+		;; -mlp64's unsigned long past 2^63 (c4lc-parse's p:lpuns?)
+		(if (if (= h 'num) (if (g:lp?) (if (= (index it 2) g:ULONG) (< (g:second it) 0) false) false) false)
+			(g:fpwide (w64:iword (g:second it) 1) ty)
 		(if (if (= h 'num) (not (g:fp? (g:nz (index it 2)))) false)
 			;; (the one int with no positive: g:fpint negates)
 			(if (if (< (g:second it) 0) (= (g:second it) (- 0 (g:second it))) false)
@@ -1991,7 +2081,7 @@
 		;; a float constant initializing a double, or a double a float
 		(if (if (= h 'num) (g:fp? (g:nz (index it 2))) (= h 'llnum))
 			(p:fvalinit (p:litrat it) ty)
-		(g:die "a float or double object needs a constant initializer")))))))))
+		(g:die "a float or double object needs a constant initializer"))))))))))
 ;; a 64-bit integer (w64:) as a literal of float type ty, rounded once
 (define g:fpwide (lambda (v ty)
 	(begin
@@ -2100,7 +2190,7 @@
 		(if (if (= h 'bitnot) true (= h 'neg)) (g:unres (g:typeof (g:second e)))
 		(if (g:incdec? h) (g:lvtype (g:second e))
 		(if (= h 'cast) (g:second e)
-		(if (if (= h 'sizeof) true (if (= h 'sizeofa) true (= h 'sizeofe))) g:SIZE
+		(if (if (= h 'sizeof) true (if (= h 'sizeofa) true (= h 'sizeofe))) (g:szty)
 		(if (if (= h 'index) true (if (= h 'member) true (= h 'arrow))) (g:decay (g:lvtype e))
 		(if (= h 'cond) (g:condtype e)
 		(if (if (= h 'land) true (= h 'lor)) g:INT
@@ -2137,13 +2227,17 @@
 		(if (if (= h 'add) true (= h 'sub))
 			(if (g:isptr lt)
 				(if (= h 'add) lt
-				;; a pointer difference is a long (C's ptrdiff_t)
-				(if (if (> (g:elemsize lt) 1) (= lt rt) false) g:WLONG lt))
+				;; a pointer difference is a long (C's ptrdiff_t), a char
+				;; pointer's too (c4lc-design 14.47); under -mlp64 a char
+				;; pointer less another pointer as well (plan-lp64 L6): (int)(p - q)
+				;; is no pointer cast there
+				(if (= lt rt) g:WLONG
+				(if (if (g:lp?) (g:isptr rt) false) g:WLONG lt)))
 			(if (g:longbin? lt rt) (g:uac lt rt)
-			(if (g:unsbin? lt rt) (g:uac lt rt) (if (g:i32bin? h lt rt e) g:I32 (g:sumty lt)))))
+			(if (g:unsbin? lt rt) (g:uac lt rt) (if (g:i32bin? h lt rt e) (g:i32t) (g:sumty lt)))))
 		(if (if (= h 'shl) true (= h 'shr))
 			(if (g:arith? lt) (g:unres lt) g:INT)
-		(if (g:i32bin? h lt rt e) g:I32
+		(if (g:i32bin? h lt rt e) (g:i32t)
 		(if (if (g:longbin? lt rt) (not (g:cmpnode? h)) false) (g:uac lt rt)
 		(if (if (g:unsbin? lt rt)
 				(not (if (= h 'eq) true (if (= h 'ne) true (if (= h 'lt) true
@@ -2166,7 +2260,7 @@
 	false)))
 (define g:i32bin? (lambda (h lt rt e)
 	(if (g:arith? lt) (if (g:arith? rt)
-		(if (if (= (g:uac lt rt) g:I32) true
+		(if (if (g:i32? (g:uac lt rt)) true
 			(if (= lt g:I32) (if (= rt g:INT) (g:lit32? (g:third e)) false)
 			(if (= rt g:I32) (if (= lt g:INT) (g:lit32? (g:second e)) false) false)))
 			(not (if (= h 'eq) true (if (= h 'ne) true (if (= h 'lt) true
@@ -2177,9 +2271,24 @@
 		(define tt (g:typeof (g:third e)))
 		(define et (g:typeof (index e 3)))
 		(if (g:fpbin? tt et) (if (g:fp? tt) (if (g:fp? et) (g:fpuac tt et) tt) et)
+		(if (g:lp?) (g:lpcond tt et)
 		(if (g:llop? false tt et) (g:uac tt et)
 		(if (g:longbin? tt et) (g:uac tt et)
-		(if (g:unsbin? tt et) (g:uac tt et) et)))))))
+		(if (g:unsbin? tt et) (g:uac tt et) et))))))))
+;; -mlp64's ?: has C's type (6.5.15), not the else-arm's: two arithmetic arms
+;; meet in the usual arithmetic conversions, a function pointer against an
+;; integer (its null constant) is the function pointer, and so is a pointer
+;; against an integer; anything else is the else-arm's, as c4 has it
+(define g:lpcond (lambda (tt et)
+	(if (g:lpconv? tt et) (g:uac tt et)
+	(if (if (g:fnty? tt) (if (g:fnty? et) false (g:arith? et)) false) tt
+	(if (if (g:isptr tt) (g:arith? et) false) tt
+	et)))))
+;; ... the arms to convert: both arithmetic, neither a function pointer
+(define g:lpconv? (lambda (tt et)
+	(if (if (g:arith? tt) (g:arith? et) false)
+		(if (g:fnty? tt) false (not (g:fnty? et)))
+	false)))
 
 ;; ---- and what it is qualified with ----
 ;;
@@ -2221,6 +2330,34 @@
 		(if (= h 'cond) (bit:or (g:qualof (g:third e)) (g:qualof (index e 3)))
 		(if (= h 'comma) (g:qualof (g:last (tail e)))
 		0)))))))))))))
+
+;; -mlp64 (c4lc-design 14.46): gcc's warnings for a cast between a pointer
+;; and an integer of another size (-Wpointer-to-int-cast,
+;; -Wint-to-pointer-cast), a pointer being 8 bytes and an int 4. As gcc,
+;; not for a _Bool, nor for an integer constant made a pointer; a function's
+;; name (whose type c4 gives as its return type's) is a pointer
+(define g:lpwarn (lambda (what)
+	(print (+ "warning: " what " (in function " g:curfn (g:fnwhere g:curfn) ")"))))
+(define g:ptrish? (lambda (t) (if (g:isptr t) true (g:fnty? t))))
+(define g:fndesig? (lambda (x)
+	(if (= (head x) 'var)
+		(begin
+			(define s (g:find (g:second x)))
+			(if s (if (= (g:second s) 'fun) true (= (g:second s) 'ext)) false))
+	false)))
+(define g:constexpr? (lambda (x)
+	(if (= (head x) 'num) true
+	(if (if (= (head x) 'neg) true (= (head x) 'cast)) (g:constexpr? (if (= (head x) 'neg) (g:second x) (g:third x)))
+	false))))
+(define g:castwarn (lambda (f t x)
+	(if (if (if (g:ptrish? f) true (g:fndesig? x))
+			(if (g:arith? t) (if (g:fnty? t) false (if (= t g:BOOL) false (< (g:tysize t) g:WORD))) false) false)
+		(g:lpwarn "cast from pointer to integer of different size")
+	(if (if (g:ptrish? t)
+			(if (g:arith? f) (if (g:fnty? f) false (if (g:fndesig? x) false
+				(if (g:constexpr? x) false (< (g:tysize f) g:WORD)))) false) false)
+		(g:lpwarn "cast to pointer from integer of different size")
+	nil))))
 
 ;; the diagnostics, worded identically in c4fc (src/c4fc/gen.f)
 (define g:wcheck (lambda (lv what)
@@ -2264,7 +2401,7 @@
 		(if stl (g:stl! (g:second e)) (g:store! t))
 		(if (if post false (if used (= t g:UCHAR) false)) (g:mask! 255) nil)
 		(if (if post false (if used (if (= t g:UINT) g:W64 false) false)) (g:mask! g:M32) nil)
-		(if (if post false (if used (= t g:I32) false)) (g:sext! 32) nil)
+		(if (if post false (if used (g:i32? t) false)) (g:sext! 32) nil)
 		(set! g:ty t))))
 
 ;; x++ / x-- (post): as pre, then undo the adjustment in the result
@@ -2347,14 +2484,14 @@
 				(g:unsbin? t rt0))
 			(g:ubinary e opname t rt0)
 		(if (if (if (= opname 'SHL) true (= opname 'SHR))
-				(if (g:arith? t) (= (g:promote t) g:I32) false)
+				(if (g:arith? t) (g:i32? (g:promote t)) false)
 				(g:i32bin? (g:opnode opname) t rt0 e))
 			(begin
 				(g:binary/2 e opname t)
 				(if (if (= opname 'ADD) true (if (= opname 'SUB) true (if (= opname 'MUL) true
 						(if (= opname 'SHL) true (= opname 'DIV)))))
 					(g:sext! 32) nil)
-				(set! g:ty g:I32))
+				(set! g:ty (g:i32t)))
 		(begin
 			(g:binary/2 e opname t)
 			;; a long or a size among them: the word's code, its type
@@ -2428,12 +2565,15 @@
 				(g:emit '(ADD))
 				(set! g:ty (g:sumty t)))
 		(if (= opname 'SUB)
-			(if (if (if (g:isptr t) (> es 1) false) (= t g:ty) false)
-				(begin        ;; ptr - ptr: difference in elements
+			(if (if (g:isptr t) (= t g:ty) false)
+				(begin        ;; ptr - ptr: difference in elements, a long
 					(g:emit '(SUB))
-					(g:emit '(PSH))
-					(g:emit (list 'IMM es))
-					(g:emit '(DIV))
+					(if (> es 1)
+						(begin
+							(g:emit '(PSH))
+							(g:emit (list 'IMM es))
+							(g:emit '(DIV)))
+						nil)
 					(set! g:ty g:WLONG))
 			(begin
 				(if (> es 1)
@@ -2443,7 +2583,8 @@
 						(g:emit '(MUL)))
 					nil)
 				(g:emit '(SUB))
-				(set! g:ty (g:sumty t))))
+				;; a char pointer less a pointer: a long under -mlp64 (g:bintype/2)
+				(set! g:ty (if (if (g:lp?) (if (g:isptr t) (g:isptr g:ty) false) false) g:WLONG (g:sumty t)))))
 		(begin
 			(g:emit (list opname))
 			(set! g:ty g:INT)))))))
@@ -2489,6 +2630,30 @@
 ;; ... the types its arguments take; nil, as written
 (define g:fnps (lambda (t)
 	(if (g:fnty? t) (g:third (p:assoc t p:fnsigs)) nil)))
+;; ... and when the function is variadic, its named parameters and the va
+;; slot (c4lc-parse's ARGC), else false
+(define g:fnva (lambda (t)
+	(if (g:fnty? t)
+		(begin
+			(define a (index (p:assoc t p:fnsigs) 3))
+			(if (= a nil) false a))
+	false)))
+;; A call through a pointer to a variadic function (14.40): the T words
+;; pushed so far, past its named ones, bundled through __c4cc_make_va as
+;; g:call/n bundles a direct call's -- the va pointer the last argument,
+;; in the slot after the named ones. Gives what is left pushed, ARGC.
+(define g:vafname "a call through a pointer to a variadic function")
+(define g:vabundle (lambda (t argc)
+	(begin
+		(define mv (g:find "__c4cc_make_va"))
+		(if (if mv (if (= (g:second mv) 'fun) true (= (g:second mv) 'ext)) false) nil
+			(g:die "vararg support requires __c4cc_make_va, include stdarg.h"))
+		(g:emit (list 'IMM (+ (- t argc) 1)))
+		(g:emit '(PSH))
+		(g:emit (list 'JSR (g:funref mv)))
+		(g:emit (list 'ADJ (+ (- t argc) 2)))
+		(g:emit '(PSH))
+		argc)))
 ;; ... and what a call by name gives: a function's type, a variable's
 ;; through g:fnret. The pointers aside, as ever, the variable's own type.
 (define g:callty (lambda (s)
@@ -2794,13 +2959,13 @@
 		(if hit
 			(begin
 				(g:emit (list 'LEA (g:second hit))) (g:emit '(LI))
-				(set! g:ty g:INT))
+				(set! g:ty (g:systy "__builtin_alloca")))
 		(begin
 		(if g:allocaready nil
 			(g:die "__builtin_alloca: one a statement, not under ?: && || , or sizeof"))
 		(set! g:allocaready false)
 		(g:emit (list 'LEA g:allocas)) (g:emit '(LI))
-		(set! g:ty g:INT))))))
+		(set! g:ty (g:systy "__builtin_alloca")))))))
 ;; the entry for call e, taken out of the table, or false
 (define g:allocatake (lambda (e l acc)
 	(if (empty? l) false
@@ -2818,10 +2983,14 @@
 		(define cl (g:second s))
 		;; a known function's parameters (types, masks) for the const check
 		(define kf (if (= cl 'fun) true (= cl 'ext)))
-		(define t0 (g:pushargs (tail (tail e)) 0
+		;; a variable holding a pointer to a variadic function (14.40)
+		(define pva (if kf false (g:fnva (g:third s))))
+		(define t00 (g:pushargs (tail (tail e)) 0
 			(if kf (index s 8) (g:fnps (g:third s))) (if kf (index s 9) nil)
 			;; a call through a variable holding a pointer: its arguments as written
-			(if (if (= cl (quote loc)) true (if (= cl (quote glo)) true (= cl (quote extg)))) "a call through a pointer" n)))		(define rty (g:callty s))
+			(if (if (= cl (quote loc)) true (if (= cl (quote glo)) true (= cl (quote extg))))
+				(if pva g:vafname "a call through a pointer") n)))
+		(define t0 (if pva (g:vabundle t00 pva) t00))		(define rty (g:callty s))
 		(define llr (if kf (g:sret? rty) (if (g:fnty? (g:third s)) (g:sret? rty) false)))
 		(define rtmp (if llr (if (g:ll? rty) (g:ltemp) (g:ltempw (g:pw rty))) 0))
 		(define t t0)
@@ -2922,8 +3091,12 @@
 (define g:callexpr/2 (lambda (e tgt)
 	(begin
 		(define rty (g:typeof e))
-		(define t0 (g:pushargs (tail (tail e)) 0 (g:fnps (g:typeof tgt)) nil
-			"a call through a pointer"))
+		;; a pointer to a variadic function: the extra arguments bundled
+		;; (14.40), before the return pointer and the return address
+		(define va (g:fnva (g:typeof tgt)))
+		(define t00 (g:pushargs (tail (tail e)) 0 (g:fnps (g:typeof tgt)) nil
+			(if va g:vafname "a call through a pointer")))
+		(define t0 (if va (g:vabundle t00 va) t00))
 		;; a double's, a long long's and a struct's value comes back through
 		;; the caller's pointer, as g:call/n passes it
 		(define llr (g:sret? rty))
@@ -3116,7 +3289,9 @@
 		(if (= h 'assign)
 			(if (= (g:lvtype (g:second x)) g:UCHAR) (set! g:vunused true) nil)
 		nil)))
-		(g:expr x))))
+		(if (if (= h 'land) true (= h 'lor)) (set! g:truthof x) nil)
+		(g:expr x)
+		(set! g:truthof nil))))
 
 ;; (opassign L (op L R)): a[i++] += x. L's address goes in a temporary, once,
 ;; and the rest is the plain form over *temporary, (ltempv OFF TYPE) being that
@@ -3135,7 +3310,8 @@
 		(define d (list 'deref (list 'ltempv off pt)))
 		(list 'assign d (list (head rhs) d (g:third rhs))))))
 (define g:expr (lambda (e)
-	(if g:fpon (if (g:fpnode? e) (g:fpexpr e) (g:expr/0 e)) (g:expr/0 e))))
+	(if (if g:reuse (g:rhit? e) false) (g:rtake)
+	(if g:fpon (if (g:fpnode? e) (g:fpexpr e) (g:expr/0 e)) (g:expr/0 e)))))
 (define g:expr/0 (lambda (e)
 	(if (= (head e) 'opassign) (if (g:bfinfo (g:second e)) (g:bfopassign e) (g:expr (g:oplower e)))
 	(if (= (head e) 'bftemp) (g:bfget e)
@@ -3248,7 +3424,7 @@
 				(g:emit '(MUL))
 				(set! g:ty (g:unres g:ty))
 				(if (if (= g:ty g:UINT) g:W64 false) (g:mask! g:M32) nil)
-				(if (= g:ty g:I32) (g:sext! 32) nil))
+				(if (g:i32? g:ty) (g:sext! 32) nil))
 		(if (= h 'preinc) (g:preincdec e 'ADD)
 		(if (= h 'predec) (g:preincdec e 'SUB)
 		(if (= h 'postinc) (g:postincdec e 'ADD 'SUB)
@@ -3264,12 +3440,13 @@
 					(g:expr (list 'ne (g:third e) (list 'llnum 0 0 (g:typeof (g:third e)))))
 				(begin
 					(g:expr (g:third e))
+					(if (g:lp?) (g:castwarn g:ty (g:second e) (g:third e)) nil)
 					(g:convert! g:ty (g:second e))))
 				(set! g:ty (g:second e)))
 		(if (g:sizeofnode? h)
 			(begin
 				(g:emit (list 'IMM (g:sizeofval e)))
-				(set! g:ty g:SIZE))
+				(set! g:ty (g:szty)))
 		(if (= h 'calle) (g:callexpr e)
 		(if (= h 'index)
 			(if (if gen:cisc (g:cisc-eligible-index? e) false)
@@ -3293,27 +3470,59 @@
 				(g:memberaddr e true)
 				(if g:lastarray nil (g:load! g:ty)))
 		(if (= h 'cond) (g:condexpr e)
+		(if (if (= h 'land) (g:knum? (g:second e) true) false)
+			;; 1 && b, kept by c4lc-tree.lisp: b's truth
+			(begin
+				(define truth (if g:truthof (= g:truthof e) false))
+				(set! g:truthof nil)
+				(g:texpr (g:third e))
+				(if truth nil
+				(begin
+					(g:normbool! (g:third e))
+					(set! g:reuse nil)
+					(set! g:ty g:INT))))
+		(if (if (= h 'lor) (g:knum? (g:second e) false) false)
+			;; 0 || b, the same
+			(begin
+				(define truth (if g:truthof (= g:truthof e) false))
+				(set! g:truthof nil)
+				(g:texpr (g:third e))
+				(if truth nil
+				(begin
+					(g:normbool! (g:third e))
+					(set! g:reuse nil)
+					(set! g:ty g:INT))))
 		(if (= h 'land)
 			(begin
+				(define truth (if g:truthof (= g:truthof e) false))
+				(set! g:truthof nil)
 				(g:texpr (g:second e))
+				(define rm (g:rmark (g:knumcore (g:second e))))
 				(define l (g:newlabel))
 				(g:emit (list 'BZ (list 'code l)))
+				(g:rarm! rm)
 				(g:texpr (g:third e))
+				(if truth nil (g:normbool! (g:third e)))
+				(set! g:reuse nil)
 				(g:label! l)
 				(set! g:ty g:INT))
 		(if (= h 'lor)
 			(begin
+				(define truth (if g:truthof (= g:truthof e) false))
+				(set! g:truthof nil)
 				(g:texpr (g:second e))
+				(if truth nil (g:normbool! (g:second e)))
 				(define l2 (g:newlabel))
 				(g:emit (list 'BNZ (list 'code l2)))
 				(g:texpr (g:third e))
+				(if truth nil (g:normbool! (g:third e)))
 				(g:label! l2)
 				(set! g:ty g:INT))
 		(if (= h 'comma) (g:comma (tail e))
 			(begin
 				(define b (g:assoc/atom h g:binops))
 				(if b (g:binary e (g:second b))
-				(g:die (+ "bad expression node: " (+ "" h))))))))))))))))))))))))))))))))))))))))))
+				(g:die (+ "bad expression node: " (+ "" h))))))))))))))))))))))))))))))))))))))))))))
 
 (define g:varexpr (lambda (n)
 	(begin
@@ -3350,6 +3559,74 @@
 				(g:load! g:ty))
 		(set! g:lastarray true)))))
 
+;; ---- a tested value still in A (docs/c4lc-design.md 14.33) ----
+;;
+;; BZ (and BNZ) leave A as it was, so where the code after a test that
+;; falls through reads the tested lvalue again before it emits anything,
+;; the value is already there: `p ? p->x : 0`, `p && p->x`,
+;; `if (p) return *p;`, `while (n) n = n->next;`. The test marks it
+;; (g:rmark, after g:texpr), the branch arms it (g:rarm!), and g:expr
+;; takes it (g:rtake) for an expression equal to the tested one, while
+;; g:nemit says nothing has been emitted since the branch -- no call, no
+;; store, no label to arrive from somewhere else -- and its names still
+;; mean the same objects (a block may have declared one again). Only a
+;; read of a non-volatile object counts: a variable, *, ->, . and [] of
+;; such, subscripts of a number or such a variable; nothing that is a
+;; long long or a float (g:texpr's test is a call or a comparison then),
+;; a struct or an array. A volatile is read again, as C asks.
+(define g:reuse nil)      ;; (X SYMS TY LASTARRAY NEMIT) armed, or nil
+(define g:nreuse 0)       ;; how often a value was taken
+;; nothing volatile at any level, so an array's elements too, whichever
+;; level its declaration gave them (g:dropvar?'s rule)
+(define g:rnv? (lambda (e) (= 0 (bit:and (g:qualof e) g:VBITS))))
+(define g:rpure? (lambda (e)
+	(begin
+		(define h (head e))
+		(if (= h 'var)
+			(if (g:member? (g:second (g:find (g:second e))) '(loc glo extg)) (g:rnv? e) false)
+		(if (if (= h 'deref) true (if (= h 'arrow) true (= h 'member)))
+			(if (g:rpure? (g:second e)) (g:rnv? e) false)
+		(if (= h 'index)
+			(if (g:rpure? (g:second e))
+				(if (if (= (head (g:third e)) 'num) true
+						(if (= (head (g:third e)) 'var) (g:rpure? (g:third e)) false))
+					(g:rnv? e) false)
+				false)
+		false))))))
+;; the symbols X's names stand for, in order
+(define g:rsyms (lambda (e)
+	(begin
+		(define h (head e))
+		(if (= h 'var) (list (g:find (g:second e)))
+		(if (= h 'num) (list)
+		(if (= h 'index) (+ (g:rsyms (g:second e)) (g:rsyms (g:third e)))
+		(g:rsyms (g:second e))))))))
+(define g:rok? (lambda (x)
+	(begin
+		(define t (g:typeof x))
+		(if (g:ll? t) false
+		(if (g:fp? t) false
+		(if (g:svalue? t) false
+		(if (g:rowty? t) false
+		(g:rpure? x))))))))
+;; just after g:texpr X: what taking it must give back, or nil
+(define g:rmark (lambda (x)
+	(if g:lastarray nil
+	(if (g:rok? x) (list x (g:rsyms x) g:ty g:lastarray) nil))))
+;; just after the branch
+(define g:rarm! (lambda (m)
+	(set! g:reuse (if m (+ m (list g:nemit)) nil))))
+(define g:rhit? (lambda (e)
+	(if (= g:nemit (index g:reuse 4))
+		(if (= e (head g:reuse)) (= (g:rsyms e) (g:second g:reuse)) false)
+		(begin (set! g:reuse nil) false))))
+(define g:rtake (lambda ()
+	(begin
+		(set! g:ty (index g:reuse 2))
+		(set! g:lastarray (index g:reuse 3))
+		(set! g:reuse nil)
+		(set! g:nreuse (+ g:nreuse 1)))))
+
 ;; c4's ?: has its else-arm's type. With an unsigned arm in it, both
 ;; arms convert to the usual arithmetic type instead, as C says.
 (define g:condexpr (lambda (e)
@@ -3357,19 +3634,24 @@
 		(define tt (g:typeof (g:third e)))
 		(define et (g:typeof (index e 3)))
 		(define ll (g:llop? false tt et))
-		(define u (if ll false (g:unsbin? tt et)))
-		(define rt (g:uac tt et))
+		;; -mlp64: C's type (g:lpcond), both arms converted to it
+		(define lp (g:lp?))
+		(define u (if ll false (if lp (g:lpconv? tt et) (g:unsbin? tt et))))
+		(define rt (if lp (g:lpcond tt et) (g:uac tt et)))
 		(g:texpr (g:second e))
+		(define rm (g:rmark (g:second e)))
 		(define l1 (g:newlabel))
 		(define l2 (g:newlabel))
 		(g:emit (list 'BZ (list 'code l1)))
+		(g:rarm! rm)
 		(if ll (g:llval (g:third e)) (g:expr (g:third e)))
+		(set! g:reuse nil)
 		(if u (g:convert! g:ty rt) nil)
 		(g:emit (list 'JMP (list 'code l2)))
 		(g:label! l1)
 		(if ll (g:llval (index e 3)) (g:expr (index e 3)))
 		(if u (begin (g:convert! g:ty rt) (set! g:ty rt)) nil)
-		(if (if ll true (g:longbin? tt et)) (set! g:ty rt) nil)
+		(if (if ll true (if lp true (g:longbin? tt et))) (set! g:ty rt) nil)
 		(g:label! l2))))
 
 ;; ---- statements ----
@@ -3541,10 +3823,13 @@
 		(define sj (if (= g:allocas 0) 0 (if (g:sjcall? (g:second s)) (g:ltempw 1) 0)))
 		(if (= sj 0) nil (g:sjkeep sj))
 		(g:texpr (g:second s))
+		(define rm (g:rmark (g:second s)))
 		(define l1 (g:newlabel))
 		(g:emit (list 'BZ (list 'code l1)))
+		(g:rarm! rm)
 		(g:sjback sj)
 		(g:stmt (g:third s))
+		(set! g:reuse nil)
 		(if (= (index s 3) nil)
 			(begin
 				(if (= sj 0) (g:label! l1)
@@ -3576,10 +3861,13 @@
 		(if tested
 		(begin
 			(g:texpr (g:second s))
-			(g:emit (list 'BZ (list 'code lend))))
+			(define rm (g:rmark (g:second s)))
+			(g:emit (list 'BZ (list 'code lend)))
+			(g:rarm! rm))
 		nil)
 		(define here g:lineloc)
 		(g:stmt (g:third s))
+		(set! g:reuse nil)
 		(g:loopline here)
 		(g:emit (list 'JMP (list 'code lc)))
 		(if tested (g:label! lend) (g:label-jumped! lend))
@@ -3603,10 +3891,13 @@
 		(if tested
 		(begin
 			(g:texpr (g:third s))
-			(g:emit (list 'BZ (list 'code lend))))
+			(define rm (g:rmark (g:third s)))
+			(g:emit (list 'BZ (list 'code lend)))
+			(g:rarm! rm))
 		nil)
 		(define here g:lineloc)
 		(g:stmt (index s 4))
+		(set! g:reuse nil)
 		(g:loopline here)
 		(g:label! lstep)
 		(if (= (index s 3) nil) nil (g:effect/s (index s 3)))
@@ -3635,6 +3926,14 @@
 ;; patch the loader resolves. JMPA needs c4m at runtime, as in c4cc.
 
 (define g:swcases nil)    ;; ((V LABEL) ...) of the innermost switch
+;; -mlp64 (c4lc-design 14.46): a case's value converted to the type the
+;; switch's value promotes to, as C's: `case 0x80000000:` of an int is
+;; INT_MIN there, an int being 32 bits. g:swty is the innermost switch's
+(define g:swty 1)
+(define g:swcase (lambda (v)
+	(if (g:lp?)
+		(if (g:i32? g:swty) (p:sext v 32) (if (= g:swty g:UINT) (bit:and v g:M32) v))
+	v)))
 (define g:swdef nil)      ;; its default label, or nil
 (define g:SWRANGE 4096)
 
@@ -3655,7 +3954,7 @@
 		(define it (head items))
 		(if (= (head it) 'case)
 			(begin
-				(define v (g:second it))
+				(define v (g:swcase (g:second it)))
 				(if (g:swfind v g:swcases)
 					(g:die (+ "duplicate case value " v)) nil)
 				(define lc (g:newlabel))
@@ -3750,6 +4049,8 @@
 	(begin
 		(define here g:lineloc)
 		(g:iexpr (g:second s))
+		(define osw g:swty)
+		(set! g:swty (if (g:arith? g:ty) (g:promote g:ty) g:INT))
 		(define ld (g:newlabel))
 		(define lend (g:newlabel))
 		(define ob g:brk)
@@ -3765,6 +4066,7 @@
 		(set! g:brk ob)
 		(set! g:swcases ocases)
 		(set! g:swdef odef)
+		(set! g:swty osw)
 		(g:emit (list 'JMP (list 'code lend)))
 		(g:loopline here)
 		(g:label! ld)
@@ -3880,8 +4182,10 @@
 							(index d 4)
 							nil (g:nz (index d 6)) (index d 3) (index d 7))
 						g:syms))
+					;; (its weak bit, 256: c4rlink makes it 0 when nothing
+					;; defines it)
 					(set! g:externs (g:cons
-						(list (g:third d) (g:second d) (index d 4) 129 nil)
+						(list (g:third d) (g:second d) (index d 4) 129 nil (bit:and (g:nz (index d 5)) 256))
 						g:externs))
 					(set! g:nexterns (+ g:nexterns 1)))
 			(begin
@@ -4000,11 +4304,17 @@
 		(set! g:dlen (+ g:dlen 1))
 		(next g:dzero (- nb 1))))))
 
-;; write brace-list values as words or bytes, zero-filling to s elements
+;; write brace-list values as words or bytes, zero-filling to s elements;
+;; bytewise is true (a byte), 2 (two bytes), 4 (four: -mlp64's int,
+;; unsigned, int32_t) or false (a word)
 (define g:delems (lambda (vs s bytewise)
 	(if (= s 0) nil
 	(begin
 		(define v (if (empty? vs) 0 (head vs)))
+		(if (= bytewise 4)
+			(begin
+				(g:put4 g:dlen v)
+				(set! g:dlen (+ g:dlen 4)))
 		(if (= bytewise 2)
 			(begin
 				(string:byte! g:data g:dlen (bit:and v 255))
@@ -4014,7 +4324,7 @@
 			(begin
 				(string:byte! g:data g:dlen v)
 				(set! g:dlen (+ g:dlen 1)))
-			(g:dword v)))
+			(g:dword v))))
 		(next g:delems (if (empty? vs) vs (tail vs)) (- s 1) bytewise)))))
 
 ;; the qualifier mask of the global being allocated (a mailbox, so the
@@ -4060,6 +4370,8 @@
 		;; one __c4lc_init sets (dynz, p:dyninits) is a zero, as `T x = 0;`
 		(define init (if (if (= init0 nil) false (= (head init0) 'dynz)) (list 'num 0)
 			(if (= init0 nil) nil (g:llinit (g:fpinit init0 ty) ty))))
+		(if (if (g:w4? ty) (if (= init nil) false (g:addrinit? (head init))) false)
+			(g:die (+ "-mlp64: an address does not fit the 4-byte " n)) nil)
 		(define at
 			;; no initializer -> BSS (one word); otherwise placed in data
 			(if (= init nil) (g:tballoc (if (g:ll? ty) 8 g:WORD) (g:tattrs gattrs))
@@ -4124,7 +4436,7 @@
 					(g:die (+ "struct arrays cannot be initialized: " n)) nil)
 				(if (> (length (g:second init)) s)
 					(g:die (+ "too many initializers for " n)) nil)
-				(g:delems (g:second init) s bytewise))
+				(g:delems (g:second init) s (if (g:w4? elem) 4 bytewise)))
 		(if (if (= (head init) 'str) (= bytewise true) false)
 			(begin				;; C drops the NUL of a string that fills the array exactly (M13)
 				(if (< s (length (g:second init)))
@@ -4136,7 +4448,7 @@
 			(begin
 				(if (< s (length (g:second init)))
 					(g:die (+ "string does not fit the array " n)) nil)
-				(g:delems (g:strbytes (g:second init) 0 (list)) s false))
+				(g:delems (g:strbytes (g:second init) 0 (list)) s (if (g:w4? elem) 4 false)))
 		(g:die (+ "unsupported array initializer for " n)))))
 		(set! g:syms (g:cons (list n 'glo ty at bytes gattrs g:gq) g:syms)))))
 ;; what an L"..." may initialize an array of: wchar_t (int), or unsigned
@@ -4306,8 +4618,8 @@
 (define g:iwstrfill/2 (lambda (s i off)
 	(if (>= i (length s)) nil
 	(begin
-		(define at (+ off (* i g:WORD)))
-		(if (= g:imode 'put) (string:word! g:data at (string:byte s i))
+		(define at (+ off (* i (g:wchsize))))
+		(if (= g:imode 'put) (if (g:lp?) (g:put4 at (string:byte s i)) (string:word! g:data at (string:byte s i)))
 		(if (= g:imode 'local) (g:lstore g:INT at (list 'num (string:byte s i))) nil))
 		(next g:iwstrfill/2 s (+ i 1) off)))))
 (define g:iscalar (lambda (ty off it)
@@ -4323,6 +4635,8 @@
 	(begin
 		(define it (g:llinit (g:fpinit it0 ty) ty))
 		(define h (head it))
+		(if (if (= g:imode 'put) (if (g:w4? ty) (g:addrinit? h) false) false)
+			(g:die "-mlp64: an address does not fit a 4-byte element of an initializer") nil)
 		(if (= h 'llnum)
 			(if (= g:imode 'put)
 				(begin
@@ -4406,6 +4720,10 @@
 		(next g:remapdsym (tail ps) base (g:cons
 			(if (= (head p) 'dsym) (list 'dsym (g:second p) (+ base (g:third p))) p)
 			acc))))))
+;; the initializer forms that are an address (a data or code patch)
+(define g:addrinit? (lambda (h)
+	(if (= h 'str) true (if (= h 'wstr) true (if (= h 'name) true
+	(if (= h 'fnaddr) true (if (= h 'gaddr) true (= h 'sadr))))))))
 (define g:iput (lambda (ty off v)
 	(if (g:ll? ty)
 		(begin
@@ -4416,7 +4734,8 @@
 		(begin
 			(string:byte! g:data off (bit:and v 255))
 			(string:byte! g:data (+ off 1) (bit:and (bit:shr v 8) 255)))
-	(string:word! g:data off v))))))
+	(if (g:w4? ty) (g:put4 off v)
+	(string:word! g:data off v)))))))
 
 ;; ---- a local aggregate's initializer (M7b) ----
 ;;
@@ -4734,13 +5053,29 @@
 		(g:linit/byte val (* 2 idx) (bit:and v 255))
 		(g:linit/byte val (+ (* 2 idx) 1) (bit:and (bit:shr v 8) 255)))))
 
-;; mode: true = bytes, 2 = 16-bit halves, false = words
+;; -mlp64's 4-byte element (g:w4?: int, unsigned, int32_t, float, and so
+;; wchar_t): an SW at 4 bytes a step, as a global's array has them
+;; (g:delems' 4). A word store a step would put the elements 8 bytes apart
+;; and write past the array into its neighbours.
+(define g:linit/w4 (lambda (val idx v)
+	(begin
+		(g:emit (list 'LEA (- g:loc val)))
+		(g:emit '(PSH))
+		(g:emit (list 'IMM (* 4 idx)))
+		(g:emit '(ADD))
+		(g:emit '(PSH))
+		(if (= 'list (typeof v)) (g:emit v) (g:emit (list 'IMM v)))
+		(g:emit '(SW)))))
+
+;; mode: true = bytes, 2 = 16-bit halves, 4 = -mlp64's 4-byte elements,
+;; false = words
 (define g:linit/elems (lambda (val vs s idx bytewise)
 	(if (>= idx s) nil
 	(begin
 		(define v (if (empty? vs) 0 (head vs)))
 		(if (= bytewise 2) (g:linit/half val idx v)
-		(if bytewise (g:linit/byte val idx v) (g:linit/word val idx v)))
+		(if (= bytewise 4) (g:linit/w4 val idx v)
+		(if bytewise (g:linit/byte val idx v) (g:linit/word val idx v))))
 		(next g:linit/elems val (if (empty? vs) vs (tail vs)) s (+ idx 1) bytewise)))))
 
 ;; an array of S numbers from VS: stored one by one, every element, or
@@ -4799,7 +5134,8 @@
 			(if (= size nil) false
 			(if (g:bytety? (- (g:second d) g:PTR)) true
 			(if (g:halfty? (- (g:second d) g:PTR)) 2
-			false))))		(if (= init nil) nil
+			(if (g:w4? (- (g:second d) g:PTR)) 4
+			false)))))		(if (= init nil) nil
 		(if (= (head init) 'fpinit)
 			(begin
 				(g:emit (list 'LEA (- g:loc val)))
@@ -4854,7 +5190,7 @@
 			(begin
 				(if (< size (length (g:second init)))
 					(g:die (+ "string does not fit the array " (g:third d))) nil)
-				(g:linitarr d val (g:strbytes (g:second init) 0 (list)) size false))
+				(g:linitarr d val (g:strbytes (g:second init) 0 (list)) size bytewise))
 		(if (if (= (head init) 'agg) true (= (head init) 'braces)) (g:localaggr d val)		(g:die (+ "unsupported array initializer for " (g:third d)))))))))))))
 
 (define g:localinits (lambda (ls)
@@ -5056,9 +5392,39 @@
 			nil)
 		(set! g:syms oldsyms)
 		(if (= 1 (bit:and attrs 1))
-			(set! g:cons* (g:cons (list 'code (index s 3)) g:cons*)) nil)
+			(begin
+				(set! g:cons* (g:cons (list 'code (index s 3)) g:cons*))
+				(set! g:conprio* (g:cons (g:prio-of n p:ctorprios) g:conprio*)))
+			nil)
 		(if (= 2 (bit:and attrs 2))
-			(set! g:des* (g:cons (list 'code (index s 3)) g:des*)) nil))))
+			(begin
+				(set! g:des* (g:cons (list 'code (index s 3)) g:des*))
+				(set! g:desprio* (g:cons (g:prio-of n p:ctorprios) g:desprio*)))
+			nil))))
+
+;; a constructor's or destructor's priority (p:ctorprios), 65535 if none
+(define g:prio-of (lambda (n l)
+	(if (empty? l) 65535
+	(if (= (head (head l)) n) (g:second (head l))
+	(next g:prio-of n (tail l))))))
+;; the object's prio chunk (c4lc-design 13.3): a word for each
+;; constructor, then each destructor, in their lists' order; nothing when
+;; every one is 65535, so that an object without priorities is the bytes
+;; it was
+(define g:priochunk (lambda (cps dps)
+	(if (g:alldefault? (+ cps dps)) ""
+	(begin
+		(define all (+ cps dps))
+		(define s (string:alloc (* g:WORD (length all))))
+		(g:priowords all s 0)
+		s))))
+(define g:alldefault? (lambda (l)
+	(if (empty? l) true (if (= (head l) 65535) (next g:alldefault? (tail l)) false))))
+(define g:priowords (lambda (l s at)
+	(if (empty? l) s
+	(begin
+		(string:word! s at (head l))
+		(next g:priowords (tail l) s (+ at g:WORD))))))
 
 (define g:decl (lambda (d)
 	(begin
@@ -5115,8 +5481,8 @@
 		(define x (head exts))
 		(next g:extsection (tail exts) (+ id 1)
 			(g:cons (list id (g:recty (g:second x)) (index x 3)
-				(bit:or 16 (bit:or (if (g:third x) 32 0)
-					(if (= (index x 4) nil) 0 64)))
+				(bit:or (g:nz (index x 5)) (bit:or 16 (bit:or (if (g:third x) 32 0)
+					(if (= (index x 4) nil) 0 64))))
 				(head x) 0) acc))))))
 
 ;; rewrite (OP (extph K)) operands into (OP (extern BASE+K)) symbol
@@ -5241,6 +5607,7 @@
 (define gen:module (lambda (ast)
 	(begin
 		(set! g:code (list))
+		(set! g:reuse nil)
 		(set! g:nlabel 0)
 		(set! g:jumped (list))
 		(set! g:ilabs (list))
@@ -5253,6 +5620,8 @@
 		(set! g:syms (list))
 		(set! g:cons* (list))
 		(set! g:des* (list))
+		(set! g:conprio* (list))
+		(set! g:desprio* (list))
 		(set! g:brk nil)
 		(set! g:cont nil)
 		(set! g:swcases nil)
@@ -5317,6 +5686,7 @@
 				(set! code (g:remapext code base (list)))
 				(set! g:dpatches (g:remapdsym g:dpatches base (list))))
 			nil)
+		(set! c4r:prio (g:priochunk (g:reverse g:conprio*) (g:reverse g:desprio*)))
 		(list 2 (* 8 g:WORD) (if (if m (= (g:second m) 'fun) false) (list 'code (index m 3)) -1)
 			code
 			(string:substr g:data 0 g:dlen)

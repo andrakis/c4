@@ -173,9 +173,9 @@ static void vfs_imgsum() {
     if (!w || e <= w) return;
     vfs_imgkb = (*(int *)C4IX_IMG_END - *(int *)C4IX_IMG_CODE + 1023) / 1024;
     h = -2128831035;                      // FNV's offset basis, 0x811c9dc5
-    h = (h ^ (int)sizeof(int)) * 16777619 & 0xffffffff;
+    h = (h ^ (int)sizeof(int)) * 16777619 & 0xffffffffL;
     while (w < e) {
-        h = (h ^ (*w & 0xffffffff)) * 16777619 & 0xffffffff;
+        h = (h ^ (*w & 0xffffffffL)) * 16777619 & 0xffffffffL;
         ++w;
     }
     vfs_imgid = h;
@@ -403,6 +403,7 @@ static void vfs_proc(struct vnode *vn) {
             if (k & C4IX_I_SMP) n = vfs_puts(vn->data, n, (k & C4IX_I_PAR) ? " smp threads" : " smp");
             if (k & C4IX_I_MMU) n = vfs_puts(vn->data, n, " mmu");
             if (k & C4IX_I_LM) n = vfs_puts(vn->data, n, " lm");
+            if (mmu_compat) n = vfs_puts(vn->data, n, " compat32");   // 32-bit programs run here (plan-compat32)
             if (k & C4IX_I_BLK) n = vfs_puts(vn->data, n, " disks");
             n = vfs_puts(vn->data, n, "\n\n");
             ++size;
@@ -486,6 +487,11 @@ void vfs_init() {
     // silently conjured on first use. Everyone's, sticky (01777, U2): a
     // file in it is its owner's alone to remove or rename
     if ((vn = vfs_mkdir("/tmp"))) vn->mode = 1023 | 4096;
+    // /tmp/.doas: doas's timestamps (persist, plan-nonroot.md NR5), root's
+    // and 0700, made here before any user could make something of theirs
+    // at that name in a directory everyone writes (doas refuses one that
+    // is not root's own 0700 directory, and does not follow a link)
+    if ((vn = vfs_mkdir("/tmp/.doas"))) vn->mode = 448 | 4096;
     // /dev/null: reads end at once, writes go nowhere (VN_NULL)
     vfs_devdir = vfs_mkdir("/dev");
     if ((vn = vfs_ramfile("/dev/null"))) vn->type = VN_NULL;
@@ -1133,6 +1139,27 @@ int vfs_trim_slow() {
         vn = p;
     }
     sched_unlock();
+}
+
+// A disk's file bigger than VFS_KEEP is read where it is, at every read
+// (above). A program's file was read whole from the disk at each exec: at
+// 64 bits 26 MB for vim, 13 MB for mc, 1.6 MB for each Busybox command,
+// every one a polled command or more on a Hyper-V disk (plan-editors-speed,
+// item 2). Such a file, up to VFS_PROG_KEEP, is kept in RAM as a small one
+// is, where twice its size can be had now without letting anything else
+// go: the cache's files are dropped as before when memory is wanted
+// (vfs_reclaim, the oldest first), and the file is read from the disk again
+// after that. A file of up to VFS_READ_KEEP read from its start (a script:
+// netrw's 470 KB) the same. Under the VFS's lock.
+enum { VFS_PROG_KEEP = 33554432, VFS_READ_KEEP = 1048576 };
+void vfs_keep_big(struct vnode *vn, int max) {
+    char *p;
+    if (!vn || !vn->lazy || !vn->e2 || vn->size <= VFS_KEEP || vn->size > max) return;
+    if (vn->writers || vn->mmaps || vfs_short()) return;
+    if (!C4OFF_SMALL(vn->e2size) || C4OFF_LO(vn->e2size) != vn->size) return;
+    if (!(p = (char *)malloc(vn->size * 2 + 2))) return;
+    free(p);
+    vfs_fill(vn);
 }
 
 char *vfs_malloc(int n) {
@@ -3401,25 +3428,26 @@ int vfs_statfs(char *path, int *out) {
     return 0;
 }
 // everything changed on every disk written back, and each disk's
-// superblock and cache: how many files could not be
+// superblock and cache: how many files could not be, or -1 where a disk's
+// flush failed (plan-spflush fix 4: fsync's EIO)
 int vfs_sync() {
-    int i, bad;
+    int i, bad, fl;
     // what the maps changed, written to their files first (mmap.c)
     bad = mm_sync() ? 1 : 0;
     sched_lock();
     if (wb_flush_all() < 0) bad = bad + 1;
     wb_commit();
     vfs_wb_due = 0;
-    i = 0;
+    i = 0; fl = 0;
     while (i < VFS_MOUNTS) {
-        if (vfs_mpt[i]) { bad = bad + e2_flush_tree(vfs_mpt[i]) + e2_ixflush(vfs_mfs[i]); ext2_sync(vfs_mfs[i]); }
+        if (vfs_mpt[i]) { bad = bad + e2_flush_tree(vfs_mpt[i]) + e2_ixflush(vfs_mfs[i]); if (ext2_sync(vfs_mfs[i]) < 0) fl = 1; }
         ++i;
     }
     // and every disk's cache, for what was written to it raw (SYS_BLKIO)
     i = 0;
-    while (i < blk_count()) { blk_flush(i); ++i; }
+    while (i < blk_count()) { if (blk_flush(i) < 0) fl = 1; ++i; }
     sched_unlock();
-    return bad;
+    return fl ? 0 - 1 : bad;
 }
 // PATH's permission bits made MODE's (and the disk's, on one): 0, -1, or
 // -13 where the walk may not search a directory (U2)
@@ -3836,6 +3864,8 @@ int vfs_read(struct file *f, char *buf, int len) {
     if (vn->lazy && (!(vfs_spans || vn->e2) || (vn->size <= VFS_KEEP && !vfs_short()))) {
         if (!vfs_fill(vn) && !(vfs_spans || vn->e2)) { sched_unlock(); return -1; }
     }
+    // a disk's file of up to 1 MB read from its start: kept while there is room
+    if (vn->lazy && vn->e2 && C4OFF_SMALL(f->pos) && !C4OFF_LO(f->pos)) vfs_keep_big(vn, VFS_READ_KEEP);
     if (vn->lazy) {
         n = vfs_pread(vn, buf, f->pos, len);
         if (n > 0) C4OFF_ADD(f->pos, n);
@@ -4022,7 +4052,7 @@ static void wb_commit() {
     int i;
     if (!wb_owed) return;
     wb_owed = 0;
-    for (i = 0; i < VFS_MOUNTS; i++) if (vfs_mfs[i]) ext2_commit(vfs_mfs[i]);
+    for (i = 0; i < VFS_MOUNTS; i++) if (vfs_mfs[i]) ext2_commit_now(vfs_mfs[i]);
 }
 // the runs' buffers not in use, given back (memory short: vfs_reclaim)
 static int wb_free() {
@@ -4031,6 +4061,12 @@ static int wb_free() {
     for (i = 0; i < VFS_NWB; i++)
         if (wb_buf[i] && !wb_vn[i] && i != wb_writing) { free(wb_buf[i]); wb_buf[i] = 0; n = n + VFS_WB; }
     return n;
+}
+// ext2's commits that wait (ext2.c, E2_COMMIT_MS), made: their time is up
+void vfs_e2_tick() {
+    sched_lock();
+    ext2_commit_owed();
+    sched_unlock();
 }
 // everything waiting, to the disk now and committed: the 5 s are up
 void vfs_wb_tick() {
@@ -4194,7 +4230,7 @@ int vfs_punch(struct vnode *vn, int first, int n) {
     if (wb_flush_vn(vn) < 0) { sched_unlock(); return 0 - 1; }
     r = ext2_punch(vn->e2, vn->e2ino, first, n);
     vfs_e2_wrote(vn->e2, vn->e2ino);
-    if (ext2_commit(vn->e2) < 0) r = 0 - 1;
+    if (ext2_commit_now(vn->e2) < 0) r = 0 - 1;
     sched_unlock();
     return r;
 }

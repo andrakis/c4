@@ -22,6 +22,11 @@
 //                           whole set: STAMP-COMMIT, or its STAMP or COMMIT),
 //                           the kernel last; they are held there after
 //   pkg revert --undo       the hold lifted, then pkg upgrade: the newest again
+//   pkg repo                /etc/pkg.conf's repositories, in the order pkg asks
+//   pkg repo --https|--http|--off   the public repository's line
+//                           (pkgs.jaithe.dev): https, the default; plain http,
+//                           faster (no TLS; the INDEX's signature still
+//                           checked); or out. -n: the file it would write
 //
 //   -R ROOT       act on the system whose / is ROOT (a mounted disk the
 //                 installer is filling): its records, its /etc/desktop.apps
@@ -49,7 +54,8 @@
 // A package's needs-base: VERSION (tools/pkgabi.py) is the oldest base whose
 // libraries export every name its programs import from them. Installing or
 // upgrading it onto an older base puts the newer base (and the kernel it
-// depends on) in first, or refuses, naming the version (base_first). A pkg
+// depends on) in first, or refuses, naming the version (base_first); an
+// ix32 package's on the 64-bit system, a newer lib32 (lib32_for). A pkg
 // from before it reads no such key and installs as it always did.
 //   --no-recommends   only what is depended on
 //
@@ -57,9 +63,10 @@
 // +LINKS and +APPS, then its files at their paths. Installing reads it
 // twice: the first four members, to check that nothing another package
 // owns would be overwritten and that it fits; then every file into
-// PATH.pkgnew, its SHA-256 checked against +FILES as it goes, and only
-// when all are there, each renamed over PATH. A failure leaves the old
-// files and takes the .pkgnew ones away. The records are in
+// a short name beside PATH (DIR/.pkgnew.K, K its place in +FILES: see
+// beside), its SHA-256 checked against +FILES as it goes, and only when
+// all are there, each renamed over PATH. A failure leaves the old files
+// and takes the new ones away. The records are in
 // /usr/lib/pkg/records: NAME.pkg, NAME.files, NAME.links, NAME.apps -- the
 // package's own four members, as it had them. A path there writes a
 // backslash, space, tab or newline as \\, \040, \011, \012.
@@ -125,6 +132,12 @@ static char *repos[MAXREPO];      // --repo, else /etc/pkg.conf's
 static int nrepo;
 static int progress, dry, force, norec, yes;
 static char want_arch[8];         // ix32 or ix64
+// 32-bit programs on the 64-bit system (plan-compat32 C6): where the kernel
+// runs them (/proc/cpuinfo's compat32), a name with no ix64 package is the
+// ix32 one, which takes lib32 (the 32-bit system's shared libraries) with it,
+// its depends at ix32 too, and its /lib files at /lib32
+static char dep_arch[8];          // an ix32 package's depends: ix32, while they are planned
+static int lib32_on;              // installing an ix32 package on the 64-bit system
 
 // ---------------------------------------------------------------- small things
 
@@ -133,7 +146,16 @@ static int M32;                   // 0xffffffff at either word size
 static void out(char *s) { write(STDOUT, s, ustrlen(s)); }
 static void err(char *s) { write(STDERR, s, ustrlen(s)); }
 
+// a network repository's failure held back (read_index: another answered
+// before it), its first reason kept for one line instead
+static int hush;
+static char hush_why[320];
+
 static int fail(char *name, char *what, char *more) {
+    if (hush) {
+        if (!hush_why[0]) { ustrcpy(hush_why, what); if (more && ustrlen(hush_why) + ustrlen(more) < 318) ustrcat(hush_why, more); }
+        return 0 - 1;
+    }
     if (progress) { uprintf("@error %s %s%s\n", name ? name : "-", what, more ? more : ""); }
     else { ufprintf(STDERR, "%s: %s%s%s%s\n", me, name ? name : "", name ? ": " : "", what, more ? more : ""); }
     return 0 - 1;
@@ -172,10 +194,26 @@ static char *slurp(char *path, int *plen) {
     return c;
 }
 
+// a short second name beside PATH, for pkg's work, into O (which may be
+// PATH): DIR/.pkgTAG.K, or DIR/.pkgTAG where K < 0. Never PATH.pkgnew and
+// the like: a name in C4IX is at most VN_NAME_MAX - 1, 63 bytes, so one of
+// 57 or more had no room for it (2026-12-26: Busybox's ash tests in src-64
+// could not be put in place). K is the file's place in +FILES (or the
+// link's in +LINKS), so that one package's files never share a name
+static char *beside(char *o, char *path, char *tag, int k) {
+    char nb[16], *e;
+    if (o != path) ustrcpy(o, path);
+    e = o + ustrlen(o);
+    while (e > o && *(e - 1) != '/') --e;
+    e = ustpcpy(ustpcpy(e, ".pkg"), tag);
+    if (k >= 0) { *e++ = '.'; ustpcpy(e, uitoa(k, nb)); }
+    return o;
+}
+
 static int put_file(char *path, char *data, int len) {
     int fd;
     char tmp[PATHW];
-    ustpcpy(ustpcpy(tmp, path), ".pkgtmp");
+    beside(tmp, path, "tmp", 0 - 1);
     if ((fd = uopen(tmp, O_WR | O_CREATE | O_TRUNCATE)) < 0) return 0 - 1;
     if (len && write(fd, data, len) != len) { uclose(fd); uunlink(tmp); return 0 - 1; }
     uclose(fd);
@@ -220,14 +258,14 @@ static char *next_line(char *p) {
 // ---------------------------------------------------------------- SHA-256
 
 static int K256[64] = {
-    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x428a2f98, 0x71374491, 0xb5c0fbcfL, 0xe9b5dba5L, 0x3956c25b, 0x59f111f1, 0x923f82a4L, 0xab1c5ed5L,
+    0xd807aa98L, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1feL, 0x9bdc06a7L, 0xc19bf174L,
+    0xe49b69c1L, 0xefbe4786L, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152L, 0xa831c66dL, 0xb00327c8L, 0xbf597fc7L, 0xc6e00bf3L, 0xd5a79147L, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92eL, 0x92722c85L,
+    0xa2bfe8a1L, 0xa81a664bL, 0xc24b8b70L, 0xc76c51a3L, 0xd192e819L, 0xd6990624L, 0xf40e3585L, 0x106aa070,
     0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2 };
+    0x748f82ee, 0x78a5636f, 0x84c87814L, 0x8cc70208L, 0x90befffaL, 0xa4506cebL, 0xbef9a3f7L, 0xc67178f2L };
 
 static int sh_st[8];
 static char sh_buf[64];
@@ -277,8 +315,8 @@ static void sh_blocks(char *p, int n) {
 }
 
 static void sh_init() {
-    sh_st[0] = 0x6a09e667 & M32; sh_st[1] = 0xbb67ae85 & M32; sh_st[2] = 0x3c6ef372 & M32; sh_st[3] = 0xa54ff53a & M32;
-    sh_st[4] = 0x510e527f & M32; sh_st[5] = 0x9b05688c & M32; sh_st[6] = 0x1f83d9ab & M32; sh_st[7] = 0x5be0cd19 & M32;
+    sh_st[0] = 0x6a09e667 & M32; sh_st[1] = 0xbb67ae85L & M32; sh_st[2] = 0x3c6ef372 & M32; sh_st[3] = 0xa54ff53aL & M32;
+    sh_st[4] = 0x510e527f & M32; sh_st[5] = 0x9b05688cL & M32; sh_st[6] = 0x1f83d9ab & M32; sh_st[7] = 0x5be0cd19 & M32;
     sh_n = sh_len = 0;
 }
 
@@ -617,6 +655,22 @@ enum { HTTP_WAIT = 30000, DATE_FLOOR = 1795996800 };
 // reason in a file): asked again without it.
 static int nodate_said;
 static int fetch_has_e = 1;
+// /bin/fetch with its stderr to /dev/null: with -e it writes the reason in a
+// file, which pkg says itself (once, in its own words)
+static int spawn_quiet(char *path, int ac, char **av) {
+    int save, nul, pid;
+    save = udup(2);
+    nul = uopen("/dev/null", O_WR);
+    if (save < 0 || nul < 0) {
+        if (save >= 0) uclose(save);
+        if (nul >= 0) uclose(nul);
+        return spawn(path, ac, av);
+    }
+    udup2(nul, 2); uclose(nul);
+    pid = spawn(path, ac, av);
+    udup2(save, 2); uclose(save);
+    return pid;
+}
 static int https_get(char *url, char *out) {
     char tmp[PATHW], why[PATHW], more[320], *av[20], *w, *e;
     int ac, pid, st, t[2], nodate, n;
@@ -638,7 +692,7 @@ static int https_get(char *url, char *out) {
         if (nodate) av[ac++] = "-T";
         av[ac++] = url; av[ac] = 0;
         uunlink(why);
-        if ((pid = spawn("/bin/fetch", ac, av)) < 0) return fail(url, "cannot be fetched: /bin/fetch did not start", 0);
+        if ((pid = fetch_has_e ? spawn_quiet("/bin/fetch", ac, av) : spawn("/bin/fetch", ac, av)) < 0) return fail(url, "cannot be fetched: /bin/fetch did not start", 0);
         st = uwait(pid);
         if (st == 4 && fetch_has_e) { fetch_has_e = 0; continue; }    // an older fetch
         break;
@@ -948,7 +1002,7 @@ static int index_from(int r, char *rel, int serials) {
         // the boot disk's own (/usr/share/pkgs: the page's, cli.js's) is
         // empty on a disk made without it, c4pc's and an installed one's:
         // no repository there, and nothing to say
-        if (!progress && ustrcmp(repos[r], "/usr/share/pkgs")) ufprintf(STDERR, "%s: no %s from %s\n", me, rel, repos[r]);
+        if (!progress && !hush && ustrcmp(repos[r], "/usr/share/pkgs")) ufprintf(STDERR, "%s: no %s from %s\n", me, rel, repos[r]);
         return 0 - 1;
     }
     // its signature (INDEX.sig): an HTTP repository's must be there and
@@ -989,8 +1043,18 @@ static void read_index() {
     int r;
     read_conf();
     if (nidx) return;
+    // a network repository after one that answered (the CD's, a disk's)
+    // that does not answer itself: one line, not three -- a machine with no
+    // network has the CD's packages and is not told off for it every time
     r = 0;
-    while (r < nrepo) { index_from(r, "INDEX", 1); ++r; }
+    while (r < nrepo) {
+        hush = is_http(repos[r]) && nidx > 0;
+        hush_why[0] = 0;
+        if (index_from(r, "INDEX", 1) < 0 && hush && !progress)
+            ufprintf(STDERR, "%s: %s: %s (the other repositories' packages only)\n", me, repos[r], hush_why[0] ? hush_why : "no INDEX");
+        hush = 0;
+        ++r;
+    }
 }
 
 // ---------------------------------------------------------------- holds
@@ -1164,6 +1228,11 @@ static char th[512];
 static int th_n, t_left, t_pad, t_meta_done, t_stop, t_bad;
 static char t_name[PATHW];
 static int t_size;
+// a member's whole name, past ustar's 100 (and 155) bytes: from a GNU 'L'
+// member or a pax 'x' header's path= before it (plan-longnames M5), for
+// the next member; T_LTYPE the 'L', 'x' or 'g' being read
+static char t_lname[PATHW];
+static int t_ltype;
 // the first four members, kept
 static char *m_pkg, *m_files, *m_links, *m_apps;
 static char *m_cur; static int m_cur_n;
@@ -1195,6 +1264,32 @@ static int f_find(char *path) {
         h = (h + 1) & (f_hcap - 1);
     }
     return 0 - 1;
+}
+
+// P, a path under /lib/, as /lib32/'s, in place (PATHW)
+static void lib32_path(char *p) {
+    char t[PATHW];
+    ustrcpy(t, p + 4);
+    ustpcpy(ustpcpy(p, "/lib32"), t);
+}
+// +FILES or +LINKS with each word that is a path under /lib/ made /lib32/'s:
+// a new block (the old one is the archive reader's)
+static char *lib32_text(char *text) {
+    char *o, *q, *p;
+    int n;
+    n = 0;
+    p = text;
+    while (*p) { if (ustarts(p, "/lib/")) ++n; ++p; }
+    if (!(o = malloc(ustrlen(text) + 2 * n + 1))) return text;
+    q = o;
+    p = text;
+    while (*p) {
+        // a word's start: the line's, or after a space or a tab
+        if (ustarts(p, "/lib/") && (p == text || p[-1] == '\n' || p[-1] == ' ' || p[-1] == '\t')) { q = ustpcpy(q, "/lib32/"); p = p + 5; continue; }
+        *q++ = *p++;
+    }
+    *q = 0;
+    return o;
 }
 
 static void files_table(char *text) {
@@ -1242,6 +1337,38 @@ static char x_head[4];                // the file's first bytes: is it a program
 static int x_wr;                      // what the write that failed gave
 static int x_hn;
 
+// a long name's member read (T_LTYPE's, N bytes at P) into t_lname: 0, or
+// -1 where it will not parse or is longer than pkg's paths (PATHW, less
+// room for ROOT and .pkgnew). A pax header's other records, and a global
+// header, are passed over. (Not libarc's: pkg runs on an older libarc)
+static int long_take(char *p, int n) {
+    int at, l, k, v, e;
+    if (t_ltype == 'g') return 0;
+    if (t_ltype == 'L') {
+        k = 0; while (k < n && p[k]) ++k;
+        if (!k || k >= PATHW - 64) return 0 - 1;
+        memcpy(t_lname, p, k); t_lname[k] = 0;
+        return 0;
+    }
+    at = 0;
+    while (at < n && p[at]) {
+        l = 0; k = at;
+        while (k < n && p[k] >= '0' && p[k] <= '9') { l = l * 10 + (p[k] - '0'); ++k; }
+        if (k >= n || p[k] != ' ' || l <= 0 || at + l > n) return 0 - 1;
+        ++k;
+        e = at + l - 1;
+        v = k; while (v < e && p[v] != '=') ++v;
+        if (v >= e) return 0 - 1;
+        if (v - k == 4 && p[k] == 'p' && p[k + 1] == 'a' && p[k + 2] == 't' && p[k + 3] == 'h') {
+            ++v;
+            if (e - v <= 0 || e - v >= PATHW - 64) return 0 - 1;
+            memcpy(t_lname, p + v, e - v); t_lname[e - v] = 0;
+        }
+        at = at + l;
+    }
+    return 0;
+}
+
 static int member_start() {
     char *p;
     int k;
@@ -1255,11 +1382,23 @@ static int member_start() {
     t_size = octal(th + 124, 12);
     t_left = t_size;
     t_pad = (512 - (t_size & 511)) & 511;
+    if (th[156] == 'L' || th[156] == 'x' || th[156] == 'g') {
+        if (t_size > 65536) { t_bad = 8; return 0 - 1; }
+        t_ltype = th[156];
+        m_cur = malloc(t_size + 1);
+        m_cur_n = 0;
+        m_cur[t_size] = 0;
+        return 0;
+    }
+    if (t_lname[0]) { ustrcpy(t_name, t_lname); t_lname[0] = 0; }
     if (t_name[0] == '+') {
         if (t_meta_done) { t_bad = 1; return 0 - 1; }
         m_cur = malloc(t_size + 1);
         m_cur_n = 0;
         m_cur[t_size] = 0;
+        // pass two reads them again: pass one's stay (an ix32 package's
+        // on the 64-bit system made /lib32's)
+        if (x_on) return 0;
         if (!ustrcmp(t_name, "+PKG")) m_pkg = m_cur;
         else if (!ustrcmp(t_name, "+FILES")) m_files = m_cur;
         else if (!ustrcmp(t_name, "+LINKS")) m_links = m_cur;
@@ -1270,13 +1409,14 @@ static int member_start() {
     t_meta_done = 1;
     m_cur = 0;
     if (!x_on) { t_stop = 1; return 0 - 1; }       // pass one ends at the first file
-    // pass two: PATH.pkgnew under ROOT, if +FILES names it
+    // pass two: DIR/.pkgnew.K beside PATH under ROOT, if +FILES names it
     p = x_path;
     *p++ = '/';
     ustrcpy(p, t_name);
+    if (lib32_on && ustarts(x_path, "/lib/")) lib32_path(x_path);
     if ((k = f_find(x_path)) < 0 || f_size[k] != t_size) { t_bad = 2; return 0 - 1; }
     f_seen[k] = 1;
-    ustrcat(at(x_path, f_path[k]), ".pkgnew");
+    beside(x_path, at(x_path, f_path[k]), "new", k);
     // its directory, made
     p = x_path + ustrlen(x_path);
     while (p > x_path && *p != '/') --p;
@@ -1291,6 +1431,14 @@ static int member_start() {
 
 static int member_end() {
     char hex[72];
+    int k_ok;
+    if (m_cur && t_ltype) {
+        k_ok = long_take(m_cur, m_cur_n);
+        free(m_cur);
+        m_cur = 0; t_ltype = 0;
+        if (k_ok < 0) { t_bad = 8; return 0 - 1; }
+        return 0;
+    }
     if (m_cur) { m_cur = 0; return 0; }
     if (x_fd < 0) return 0;
     uclose(x_fd);
@@ -1347,6 +1495,7 @@ static int tar_put(char *buf, int len) {
 
 static void read_reset() {
     th_n = t_left = t_pad = t_meta_done = t_stop = t_bad = 0;
+    t_ltype = 0; t_lname[0] = 0;
     m_cur = 0;
     x_fd = 0 - 1;
 }
@@ -1391,25 +1540,111 @@ static int planned(char *name) {
     return 0;
 }
 
+// 1 where this 64-bit system runs 32-bit programs: its kernel says
+// compat32 in /proc/cpuinfo (the running kernel's, a -R target's too)
+static int compat32_was;
+static int compat32() {
+    char *b, *p;
+    if (sizeof(int) == 4) return 0;
+    if (!compat32_was) {
+        compat32_was = 1;
+        if ((b = slurp("/proc/cpuinfo", 0))) {
+            p = b;
+            while (*p && !ustarts(p, " compat32")) ++p;
+            if (*p) compat32_was = 2;
+            free(b);
+        }
+    }
+    return compat32_was == 2;
+}
+// ST is an ix32 package's, and this the 64-bit system's
+static int is32on64(char *st) {
+    char a[16];
+    field(st, "arch", a, 16);
+    return sizeof(int) == 8 && !ustrcmp(a, "ix32");
+}
+
 static int add_plan(char *st, char *file, int top);
 
 // NAME's depends and recommends into the plan first, then NAME
 static int want(char *name, int top, int optional) {
     char arch[16];
-    int k;
-    ustrcpy(arch, want_arch);
+    int k, given;
+    ustrcpy(arch, dep_arch[0] ? dep_arch : want_arch);
     k = 0;
     while (name[k] && name[k] != ':') ++k;
-    if (name[k] == ':') { ustrcpy(arch, name + k + 1); name[k] = 0; }
+    given = name[k] == ':';
+    if (given) { ustrcpy(arch, name + k + 1); name[k] = 0; }
     if (is_guard(name)) return 0;
     if (planned(name)) return 0;
     if (!top && have(name)) return 0;
     if (top && !force && is_held(name)) return held_refuse(name);
-    if ((k = find(name, arch)) < 0) {
+    k = find(name, arch);
+    // none at ix64: the 32-bit one, where this system runs 32-bit programs
+    if (k < 0 && !given && !ustrcmp(arch, "ix64") && compat32() && (k = find(name, "ix32")) >= 0 && !progress)
+        uprintf("%s: %s: no 64-bit package; the 32-bit one (this system runs 32-bit programs)\n", me, name);
+    if (k < 0) {
         if (optional) return 0;
         return fail(name, "no repository has it", 0);
     }
     return add_plan(idx_st[k], 0, top);
+}
+
+// the lib32 there will be: the plan's (or one being planned), else the
+// installed one; its version into V, 0 where there is none
+static int installed_as(char *name, char *o);
+static int lib32_will(char *v) {
+    char p[256], n[256], *s;
+    int k;
+    k = 0;
+    while (k < nplan) {
+        field(plan_st[k], "provides", p, 256);
+        if (in_list(p, "lib32")) { field(plan_st[k], "version", v, 256); return 1; }
+        ++k;
+    }
+    k = 0;
+    while (k < nvisit) {
+        field(visit_st[k], "provides", p, 256);
+        if (in_list(p, "lib32")) { field(visit_st[k], "version", v, 256); return 1; }
+        ++k;
+    }
+    if (!installed_as("lib32", n) || !(s = installed(n))) return 0;
+    field(s, "version", v, 256);
+    free(s);
+    return v[0] != 0;
+}
+
+// the lib32 an ix32 package ST takes with it on the 64-bit system, in place
+// of base. Its needs-base: is base-32's version, whose libraries lib32-32 of
+// that version holds, so it is held against the lib32 there will be, as
+// base_first holds the others against base: none yet, the newest a
+// repository has; one too old, a newer one first, said; none new enough
+// anywhere, refused, naming both (-f: on anyway, with a warning)
+static int lib32_for(char *st) {
+    char need[256], have[256], w[256], name[256], msg[LINEW];
+    int k;
+    k = find("lib32-32", "ix32");
+    if (!lib32_will(have)) {
+        if (k < 0) return fail("lib32", "no repository has it", 0);
+        return add_plan(idx_st[k], 0, 0);
+    }
+    if (!field(st, "needs-base", need, 256) || !need[0] || vercmp(have, need) >= 0) return 0;
+    field(st, "name", name, 256);
+    if (force) {
+        if (!progress) uprintf("%s: warning: %s needs lib32 %s or newer, and this system has lib32-32 %s: installed anyway (-f)\n", me, name, need, have);
+        return 0;
+    }
+    ustpcpy(ustpcpy(ustpcpy(ustpcpy(msg, "needs lib32 "), need), " or newer, and this system has lib32-32 "), have);
+    if (k >= 0) field(idx_st[k], "version", w, 256);
+    if (k < 0 || vercmp(w, need) < 0) {
+        ustrcat(msg, ": no repository has a new enough one");
+        if (k >= 0) { ustrcat(msg, " (the newest is "); ustrcat(msg, w); ustrcat(msg, ")"); }
+        return fail(name, msg, " (-f to install it anyway)");
+    }
+    // (one already in this plan is older: another of its packages took it)
+    if (planned("lib32")) return fail(name, msg, ": the plan has the older one");
+    if (!progress) uprintf("%s: lib32-32 %s first: %s needs lib32 %s (this system has %s)\n", me, w, name, need, have);
+    return add_plan(idx_st[k], 0, 0);
 }
 
 static int add_plan(char *st, char *file, int top) {
@@ -1429,7 +1664,18 @@ static int add_plan(char *st, char *file, int top) {
     visit_st[nvisit++] = st;
     field(st, "depends", deps, LINEW);
     p = deps;
-    while (word(&p, w, 256)) if (want(w, 0, 0) < 0) { --nvisit; return 0 - 1; }
+    // an ix32 package on the 64-bit system: its depends at ix32, and lib32
+    // (not the 32-bit system's base: its libraries alone, at /lib32)
+    if (is32on64(st)) {
+        ustrcpy(dep_arch, "ix32");
+        field(st, "provides", v, 256);
+        if (!in_list(v, "lib32") && lib32_for(st) < 0) { dep_arch[0] = 0; --nvisit; return 0 - 1; }
+    }
+    while (word(&p, w, 256)) {
+        if (is32on64(st) && !ustrcmp(w, "base")) continue;   // lib32 is its base here
+        if (want(w, 0, 0) < 0) { dep_arch[0] = 0; --nvisit; return 0 - 1; }
+    }
+    dep_arch[0] = 0;
     --nvisit;
     if (nplan >= MAXPKG) return fail(name, "too many packages at once", 0);
     plan_st[nplan] = st;
@@ -1650,7 +1896,7 @@ static int make_links(char *name) {
                     i = ustrlen(tmp);
                     while (i > 0 && tmp[i] != '/') --i;
                     tmp[i] = 0; arc_mkdirs(tmp);
-                    ustpcpy(ustpcpy(tmp, path), ".pkgnew");
+                    beside(tmp, path, "ln", k);
                     uunlink(tmp);
                     // renamed over NEW: what was there replaced only once the link is made
                     if (ulink(path2, tmp) == 0 && urename(tmp, path) == 0) { done[k] = 1; --left; made = 1; }
@@ -1676,9 +1922,10 @@ static int make_links(char *name) {
 
 // PATH, U under /etc, is a person's (changed since OLD's record of it, or
 // not in it) and is not what the package has, NEW's bytes, SHA: kept. NEW
-// stays beside it as PATH.pkgnew where the package's has changed too
+// stays beside it as PATH.pkgnew where the package's has changed too (a
+// name /etc's short ones have room for; where it has not, NEW goes)
 static int keep_etc(char *old, char *u, char *path, char *new, char *sha) {
-    char hex[72], was[72];
+    char hex[72], was[72], pn[PATHW];
     int sz, had;
     if (!ustarts(u, "/etc/") || !exists(path)) return 0;
     had = in_record(old, u, &sz, was);
@@ -1691,7 +1938,14 @@ static int keep_etc(char *old, char *u, char *path, char *new, char *sha) {
     if (had && !ustrcmp(was, sha)) {
         uunlink(new);
         if (!progress) uprintf("%s: kept %s: changed since it was installed\n", me, u);
-    } else if (!progress) uprintf("%s: kept %s: changed here; the package's own is %s.pkgnew\n", me, u, u);
+    } else {
+        ustpcpy(ustpcpy(pn, path), ".pkgnew");
+        uunlink(pn);
+        if (urename(new, pn) < 0) {
+            uunlink(new);
+            if (!progress) uprintf("%s: kept %s: changed here; the package's own could not be put beside it as %s.pkgnew\n", me, u, u);
+        } else if (!progress) uprintf("%s: kept %s: changed here; the package's own is %s.pkgnew\n", me, u, u);
+    }
     return 1;
 }
 
@@ -1839,7 +2093,7 @@ static void fix_once() {
 // and a whole menu under their names. The new files are on the disk, the
 // drive's own cache written out (disk_sync), before the first is renamed.
 // And while one is renamed over the old one, the old one has a second name,
-// NAME.pkgwas: the disk gets the directory and the old file's inode one
+// DIR/.pkgwas.K (beside): the disk gets the directory and the old file's inode one
 // after the other, in no order one may count on, and an inode with a name
 // left is never freed. test-pkg-kernel.sh looks at /boot after every write.
 //
@@ -1867,16 +2121,16 @@ static int from_boot() { return !root[0] && (exists("/boot/grub/grub.cfg") || ex
 // everything written so far is on the disk: SYS_SYNC
 static void disk_sync() { __c4_opcode(0, 0, 0, 252); }
 // PATH's second name while a new file takes its place (above). 0, or -1
-static int hold_name(char *path) {
+static int hold_name(char *path, int k) {
     char was[PATHW];
     if (!exists(path)) return 0;
-    ustpcpy(ustpcpy(was, path), ".pkgwas");
+    beside(was, path, "was", k);
     uunlink(was);
     return ulink(path, was);
 }
-static void drop_name(char *path) {
+static void drop_name(char *path, int k) {
     char was[PATHW];
-    ustpcpy(ustpcpy(was, path), ".pkgwas");
+    beside(was, path, "was", k);
     if (exists(was)) uunlink(was);
 }
 
@@ -1911,8 +2165,10 @@ static int kern_keep() {
 }
 
 // grub.cfg's entry from P up to E, over again into O with the kernel before:
-// each /boot/NAME of a multiboot or module line as NAME.old. The end of it,
-// or 0 if one of them was not kept
+// each /boot/NAME of a multiboot or module line as NAME.old -- but the
+// display's faces as they are when none were kept (a disk that had none
+// before; any kernel draws in them). The end of it, or 0 if one of them was
+// not kept
 static char *old_entry(char *o, char *p, char *e) {
     char f[PATHW], *q, *l;
     int n;
@@ -1927,7 +2183,13 @@ static char *old_entry(char *o, char *p, char *e) {
             n = 0;
             while (l[n] && l[n] != ' ' && l[n] != 10 && n < PATHW - 8) { f[n] = l[n]; ++n; }
             ustrcpy(f + n, ".old");
-            if (!exists(f)) return 0;
+            if (!exists(f)) {
+                f[n] = 0;
+                if (ustrcmp(f, "/boot/c4fonts.tar")) return 0;
+                memcpy(o, p, q - p); o = o + (q - p);
+                p = q;
+                continue;
+            }
             memcpy(o, p, l + n - p); o = o + (l + n - p);
             o = ustpcpy(o, ".old");
             p = l + n;
@@ -1988,14 +2250,81 @@ static int menu_old() {
             k = write(n, o, e - o) == e - o;
             uclose(n);
             disk_sync();
-            if (k && (hold_name(cfg) < 0 || urename(f, cfg) < 0)) k = 0;
+            if (k && (hold_name(cfg, 0 - 1) < 0 || urename(f, cfg) < 0)) k = 0;
             if (!k) uunlink(f);
             disk_sync();
-            drop_name(cfg);
+            drop_name(cfg, 0 - 1);
         }
     }
     free(o); free(b);
     return k > 0;
+}
+
+// GRUB's menu and the display's faces (plan-fonts), after a kernel package:
+// with /boot/c4fonts.tar, each entry with a screen (a multiboot line of
+// /boot/ with --gui or --desktop) loads it, so a disk installed before the
+// kernel packages had it gets them; without (a revert to such a package),
+// no entry names it, as GRUB stops at a module it cannot find. The entries
+// of the kernel before (menu_old's) stay as they are. 1 if it was written
+static int line_has(char *p, char *q, char *s) {
+    int n;
+    n = ustrlen(s);
+    while (p + n <= q) { if (!ustrncmp(p, s, n)) return 1; ++p; }
+    return 0;
+}
+static int menu_fonts() {
+    char *b, *o, *e, *p, *q, *l, *cfg, f[PATHW];
+    int n, k, skip, in, gui, has, have, changed;
+    cfg = "/boot/grub/grub.cfg";
+    if (exists("/boot/loader") || !(b = slurp(cfg, &n))) return 0;
+    have = exists("/boot/c4fonts.tar");
+    k = 0;
+    p = b; while (*p) { ++k; p = next_line(p); }
+    o = malloc(n + 64 * k + 64);
+    e = o;
+    skip = 0; in = 0; gui = 0; has = 0; changed = 0;
+    p = b;
+    while (*p) {
+        q = next_line(p);
+        l = p;
+        while (*l == ' ' || *l == 9) ++l;
+        if (ustarts(p, OLD_ON)) skip = 1;
+        if (!skip) {
+            if (ustarts(l, "menuentry ")) { in = 1; gui = 0; has = 0; }
+            else if (in && ustarts(l, "multiboot /boot/") && (line_has(l, q, " --gui ") || line_has(l, q, " --desktop"))) gui = 1;
+            else if (in && ustarts(l, "module /boot/c4fonts.tar")) {
+                has = 1;
+                if (!have) { p = q; ++changed; continue; }
+            } else if (in && *l == '}') {
+                if (gui && !has && have) {
+                    memcpy(e, p, l - p); e = e + (l - p);
+                    e = ustpcpy(e, "  module /boot/c4fonts.tar c4fonts.tar fonts\n");
+                    ++changed;
+                }
+                in = 0;
+            }
+        }
+        if (ustarts(p, OLD_OFF)) skip = 0;
+        memcpy(e, p, q - p); e = e + (q - p);
+        p = q;
+    }
+    *e = 0;
+    k = 0;
+    if (changed) {
+        // (put_file's way, with what a menu needs: menu_old)
+        ustrcpy(f, "/boot/grub/grub.cfg.pkgtmp");
+        if ((n = uopen(f, O_WR | O_CREATE | O_TRUNCATE)) >= 0) {
+            k = write(n, o, e - o) == e - o;
+            uclose(n);
+            disk_sync();
+            if (k && (hold_name(cfg, 0 - 1) < 0 || urename(f, cfg) < 0)) k = 0;
+            if (!k) uunlink(f);
+            disk_sync();
+            drop_name(cfg, 0 - 1);
+        }
+    }
+    free(o); free(b);
+    return k;
 }
 
 // is someone at a terminal: fd 0 and fd 1 both a pty's, the console of a
@@ -2166,7 +2495,7 @@ static int hold_back() {
     return 0;
 }
 
-// a write into PATH.pkgnew gave less than it was given: which, and what
+// a write into a new file (DIR/.pkgnew.K) gave less than it was given: which, and what
 static char *write_why(char *v) {
     char nb[16];
     ustpcpy(ustpcpy(ustpcpy(ustpcpy(v, ": writing "), x_path), " gave "), uitoa(x_wr, nb));
@@ -2188,6 +2517,10 @@ static int install_one(int k) {
         if (ustrcmp(hex, v)) return fail(name, "is not the package INDEX names (its SHA-256 differs): ", file);
     }
     if (read_meta(file) < 0) return fail(name, "is not a package: ", file);
+    // an ix32 package on the 64-bit system: its /lib files are /lib32's,
+    // in what it puts in place and in its records (plan-compat32 C6)
+    lib32_on = !ustrcmp(arch, "ix32") && sizeof(int) == 8;
+    if (lib32_on) { m_files = lib32_text(m_files); m_links = lib32_text(m_links); }
     files_table(m_files);
     // nothing another package owns is overwritten
     if ((i = owned_by_other(name, &who)) >= 0 && !force) {
@@ -2198,7 +2531,7 @@ static int install_one(int k) {
     if (!fits(kb)) return fail(name, "does not fit on the disk", 0);
     if (progress) uprintf("@pkg %s %d\n", name, kb);
     else uprintf("%s: installing %s %s (%s, %d KB)%s%s\n", me, name, ver, arch, kb, root[0] ? " into " : "", root);
-    // pass two: every file into PATH.pkgnew
+    // pass two: every file into DIR/.pkgnew.K beside its PATH
     x_on = 1;
     read_reset();
     // the inflater's own failure (out of memory, a short read, a CRC that
@@ -2211,10 +2544,10 @@ static int install_one(int k) {
     if (!r && g < 0) r = 7;
     if (r) {
         i = 0;
-        while (i < f_n) { ustrcat(at(path, f_path[i]), ".pkgnew"); uunlink(path); ++i; }
+        while (i < f_n) { uunlink(beside(path, at(path, f_path[i]), "new", i)); ++i; }
         if (r == 4) return fail(name, "a file's SHA-256 is not what +FILES says: the package is damaged", 0);
         if (g < 0 && arc_error && !t_bad) { ustpcpy(ustpcpy(v, ": "), arc_error); return fail(name, "could not be unpacked", v); }
-        return fail(name, "could not be unpacked", r == 3 ? ": cannot write under the root" : (r == 5 ? write_why(v) : 0));
+        return fail(name, "could not be unpacked", r == 3 ? ": cannot write under the root" : r == 8 ? ": a name in it is longer than pkg's paths, or will not read" : (r == 5 ? write_why(v) : 0));
     }
     // ... and only then over PATH, but a person's under /etc
     copied = by_copy(name);
@@ -2228,17 +2561,17 @@ static int install_one(int k) {
         else if (!root[0]) kern_other = 1;
         r = 0;
         i = 0;
-        while (i < f_n) { if (hold_name(at(path, f_path[i])) < 0) r = 1; ++i; }
+        while (i < f_n) { if (hold_name(at(path, f_path[i]), i) < 0) r = 1; ++i; }
         if (r) {
             i = 0;
-            while (i < f_n) { drop_name(at(path, f_path[i])); ustrcat(at(path, f_path[i]), ".pkgnew"); uunlink(path); ++i; }
+            while (i < f_n) { drop_name(at(path, f_path[i]), i); uunlink(beside(path, path, "new", i)); ++i; }
             return fail(name, "the kernel before it could not be kept: nothing was replaced", 0);
         }
     }
     i = 0;
     while (i < f_n) {
         at(path, f_path[i]);
-        ustpcpy(ustpcpy(path2, path), ".pkgnew");
+        beside(path2, path, "new", i);
         if (keep_etc(old, f_path[i], path, path2, f_sha[i])) { ++i; continue; }
         if (!kern) uunlink(path);
         if (urename(path2, path) < 0) return fail(name, "cannot put in place ", f_path[i]);
@@ -2247,15 +2580,17 @@ static int install_one(int k) {
     if (kern) {
         disk_sync();
         i = 0;
-        while (i < f_n) { drop_name(at(path, f_path[i])); ++i; }
+        while (i < f_n) { drop_name(at(path, f_path[i]), i); ++i; }
         if (kern_new) kern_menu = menu_old();
     }
     // links, NEW OLD each: in passes, so that one to another of this
-    // package's links is made after it; each as NEW.pkgnew renamed over NEW,
+    // package's links is made after it; each as DIR/.pkgln.K renamed over NEW,
     // so a link that cannot be made leaves what was there
     if (make_links(name) < 0) return 0 - 1;
     // what an older version had that this one has not
     if (old) { if (!copied) drop_stale(old); free(old); }
+    // (a kernel package's faces, there or gone: GRUB's menu after them)
+    if (kern && from_boot()) menu_fonts();
     // its menu lines: an older version's out, these in
     old = slurp(db(path, name, "apps"), 0);
     if (old || m_apps[0]) apps_update(old, m_apps);
@@ -2526,8 +2861,8 @@ static int owner(char *want_path) {
 static int base_will(char *name, char *v);
 
 static int verify(char *only) {
-    char *names[MAXPKG], path[PATHW], *s, *p, w[PATHW], u[PATHW], hex[72], bn[256], bv[256];
-    int n, k, sz, bad, got, st[4];
+    char *names[MAXPKG], path[PATHW], *s, *p, w[PATHW], u[PATHW], hex[72], bn[256], bv[256], ln[256], lv[256];
+    int n, k, sz, bad, got, st[4], hb, hl;
     n = installed_all(names);
     bad = 0;
     k = 0;
@@ -2550,15 +2885,21 @@ static int verify(char *only) {
         ++k;
     }
     // ... and none needs a newer base than the one installed (needs-base:;
-    // one installed with -f, or by a pkg from before it)
+    // one installed with -f, or by a pkg from before it); an ix32 package's
+    // on the 64-bit system, a newer lib32
     nplan = 0;
-    if (base_will(bn, bv)) {
+    nvisit = 0;
+    hb = base_will(bn, bv);
+    hl = 0;
+    if (sizeof(int) == 8 && installed_as("lib32", ln) && (s = installed(ln))) { field(s, "version", lv, 256); free(s); hl = lv[0] != 0; }
+    if (hb || hl) {
         k = 0;
         while (k < n) {
             if ((!only || !ustrcmp(only, names[k])) && (s = installed(names[k]))) {
-                if (field(s, "needs-base", w, PATHW) && w[0] && vercmp(bv, w) < 0) {
-                    uprintf("%s: needs base %s or newer, and %s is %s: pkg upgrade %s\n", names[k], w, bn, bv, bn);
-                    ++bad;
+                if (field(s, "needs-base", w, PATHW) && w[0]) {
+                    if (!is32on64(s)) {
+                        if (hb && vercmp(bv, w) < 0) { uprintf("%s: needs base %s or newer, and %s is %s: pkg upgrade %s\n", names[k], w, bn, bv, bn); ++bad; }
+                    } else if (hl && vercmp(lv, w) < 0) { uprintf("%s: needs lib32 %s or newer, and %s is %s: pkg upgrade %s\n", names[k], w, ln, lv, ln); ++bad; }
                 }
                 free(s);
             }
@@ -2657,7 +2998,8 @@ static int plan_needs(char *need, char *who) {
     need[0] = 0;
     k = 0;
     while (k < nplan) {
-        if (field(plan_st[k], "needs-base", v, 256) && v[0] && (!need[0] || vercmp(v, need) > 0)) {
+        // (an ix32 package's on the 64-bit system: lib32's, which comes with it)
+        if (!is32on64(plan_st[k]) && field(plan_st[k], "needs-base", v, 256) && v[0] && (!need[0] || vercmp(v, need) > 0)) {
             ustrcpy(need, v);
             field(plan_st[k], "name", who, 256);
         }
@@ -3016,11 +3358,99 @@ static int am_root() {
     return 1;
 }
 
+// ---------------------------------------------------------------- pkg repo
+//
+// The public repository's line in /etc/pkg.conf (under ROOT), and the
+// comment above it that says how it was chosen. c4si writes the same lines
+// on every install (since 2026-12-26, the user: "default to the HTTPS
+// source, and allow users to drop it back to HTTP if they need the
+// performance"), and an upgrade keeps what pkg repo chose. --https and
+// --http put the line where the public one was, else after the last repo
+// line (the CD's first: faster, where it is in); --off leaves its comment
+// alone, which c4si reads as "not again". Lodestar serves both, http with
+// no redirect.
+static char *PUB_HTTPS = "repo https://pkgs.jaithe.dev/";
+static char *PUB_HTTP = "repo http://pkgs.jaithe.dev/";
+static char *MARK_PUB = "# the public repository, https (pkg repo --http: plain http, faster; --off: none)";
+static char *MARK_HTTP = "# the public repository, plain http: chosen for speed (pkg repo --https: back to https)";
+static char *MARK_OFF = "# the public repository: off (pkg repo --https puts it back)";
+// a URL of the public repository's, either way
+static int pub_url(char *u) {
+    char *h;
+    if (!ustrncmp(u, "https://pkgs.jaithe.dev", 23)) h = u + 23;
+    else if (!ustrncmp(u, "http://pkgs.jaithe.dev", 22)) h = u + 22;
+    else return 0;
+    return *h == '/' || *h == ':' || *h == 10 || *h == 13 || !*h;
+}
+static int pub_line(char *p) {
+    while (*p == ' ' || *p == 9) ++p;
+    if (ustrncmp(p, "repo", 4) || (p[4] != ' ' && p[4] != 9)) return 0;
+    p = p + 4;
+    while (*p == ' ' || *p == 9) ++p;
+    return pub_url(p);
+}
+static int pub_mark(char *p) { return !ustrncmp(p, "# the public repository", 23); }
+static int is_repo_line(char *p) {
+    while (*p == ' ' || *p == 9) ++p;
+    return !ustrncmp(p, "repo", 4) && (p[4] == ' ' || p[4] == 9);
+}
+
+static int repo_cmd(char *how) {
+    char path[PATHW], *b, *p, *q, *o, *nb, *mark, *line;
+    int n, k, where, last, len, mode;
+    at(path, "/etc/pkg.conf");
+    if (!how) {
+        read_conf();
+        if (!nrepo) { uprintf("%s: no repositories (%s has no repo line)\n", me, path); return 1; }
+        n = 0; k = 0;
+        while (k < nrepo) {
+            uprintf("repo %s%s\n", repos[k], pub_url(repos[k]) ? (is_https(repos[k]) ? "   (the public repository, https)" : "   (the public repository, plain http)") : "");
+            if (pub_url(repos[k])) n = 1;
+            ++k;
+        }
+        if (ca_file) uprintf("ca %s\n", ca_file);
+        if (!n) uprintf("%s: the public repository is not asked (pkg repo --https adds it)\n", me);
+        return 0;
+    }
+    if (!ustrcmp(how, "--https")) mode = 1;
+    else if (!ustrcmp(how, "--http")) mode = 2;
+    else if (!ustrcmp(how, "--off")) mode = 0;
+    else return usage();
+    if (!(b = slurp(path, &n))) { b = dup(""); n = 0; }
+    nb = malloc(n + 512);
+    // the public lines and their comments out, where the first was noted
+    o = nb; where = 0 - 1; last = 0 - 1; p = b;
+    while (*p) {
+        q = next_line(p);
+        if (pub_line(p) || pub_mark(p)) { if (where < 0) where = o - nb; p = q; continue; }
+        line = o;
+        while (p < q) *o++ = *p++;
+        if (o[0 - 1] != 10) *o++ = 10;
+        if (is_repo_line(line)) last = o - nb;
+    }
+    len = o - nb;
+    k = where >= 0 ? where : last >= 0 ? last : len;
+    mark = mode == 1 ? MARK_PUB : mode == 2 ? MARK_HTTP : MARK_OFF;
+    o = malloc(len + 512);
+    memcpy(o, nb, k);
+    p = ustpcpy(o + k, mark); *p++ = 10;
+    if (mode) { p = ustpcpy(p, mode == 1 ? PUB_HTTPS : PUB_HTTP); *p++ = 10; }
+    memcpy(p, nb + k, len - k);
+    p = p + len - k;
+    *p = 0;
+    if (dry) { out(o); return 0; }
+    if (put_file(path, o, p - o) < 0) return fail(path, "cannot be written", 0);
+    if (mode == 1) uprintf("%s: %s: the public repository over https (%s)\n", me, path, PUB_HTTPS + 5);
+    else if (mode == 2) uprintf("%s: %s: the public repository over plain http (%s): faster, the INDEX's signature still checked\n", me, path, PUB_HTTP + 5);
+    else uprintf("%s: %s: the public repository is not asked (pkg repo --https puts it back)\n", me, path);
+    return 0;
+}
+
 static int usage() {
     err("usage: pkg [-R ROOT] [--repo DIR|URL]... [--ca FILE] [--arch ix32|ix64] [-P] [-n] [-y] [-f] [--no-recommends] COMMAND ...\n"
         "  install|add NAME[:ARCH]|FILE.pkg...   remove|del NAME...   upgrade [NAME...]   repair\n"
         "  list [-a]   search WORD   info NAME|FILE.pkg   files NAME   owner PATH   verify [NAME]\n"
-        "  revert [SET [-n] | --undo]\n");
+        "  revert [SET [-n] | --undo]   repo [--https | --http | --off]\n");
     return 2;
 }
 
@@ -3056,7 +3486,7 @@ int main(int argc, char **argv) {
     may_keep = r;
     if (!r && (!ustrcmp(cmd, "install") || !ustrcmp(cmd, "add") || !ustrcmp(cmd, "remove") ||
         !ustrcmp(cmd, "del") || !ustrcmp(cmd, "upgrade") || !ustrcmp(cmd, "update") || !ustrcmp(cmd, "repair") ||
-        (!ustrcmp(cmd, "revert") && i < argc))) {
+        (!ustrcmp(cmd, "revert") && i < argc) || (!ustrcmp(cmd, "repo") && i < argc && !dry))) {
         if (progress) uprintf("@error - only root may change the packages\n");
         else err("pkg: only root may change the packages\n");
         return 1;
@@ -3101,6 +3531,7 @@ int main(int argc, char **argv) {
         if (!progress) uprintf("%s: %d packages in %d repositories\n", me, nidx, nrepo);
         return nrepo && nidx ? 0 : 1;
     }
+    if (!ustrcmp(cmd, "repo")) return repo_cmd(i < argc ? argv[i] : 0);
     if (!ustrcmp(cmd, "list")) return list(i < argc && !ustrcmp(argv[i], "-a"));
     if (!ustrcmp(cmd, "search") && i < argc) return search(argv[i]);
     if (!ustrcmp(cmd, "info") && i < argc) return info(argv[i]) < 0;

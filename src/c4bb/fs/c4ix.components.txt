@@ -1,5 +1,5 @@
 # c4ix.components.txt -- what the installer offers to install
-# (src/c4ix/user/c4si.c, ~/gate/plans/plan-installer.md 2.4): SOURCE.
+# (src/c4ix/user/c4si.c, plan-installer.md 2.4): SOURCE.
 # src/c4bb/tests/vfs-games.py writes each disk's own copy,
 # c4ix-components.txt, with the games and ports that disk has and what
 # they put where; it is /usr/share/install/components.txt.
@@ -227,6 +227,21 @@ description: POSIX make, with GNU make's common extensions (ifeq, :=,
  include), as /bin/make: it builds programs from their makefiles with cc.
 port: pdpmake
 depends: devel
+# the live disk's alone until its package is published (pkgs/make.txt has
+# publish: no, the user's to decide): the CD's repository has no make-32,
+# and while the installer offered it, every install from the CD failed
+hidden: yes
+
+name: sqlite
+group: tools
+summary: SQLite
+description: SQLite's shell, sqlite3: SQL databases in a file each, made,
+ queried and changed from the command line, with JSON, window functions
+ and the math functions.
+port: sqlite
+# as make's: the live disk's alone until its package is published
+# (pkgs/sqlite.txt has publish: no, the user's to decide)
+hidden: yes
 
 name: src
 group: development

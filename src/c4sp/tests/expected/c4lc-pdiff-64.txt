@@ -1,0 +1,16 @@
+size 1
+d -7
+lt 1 1
+gt 0
+div -3 3
+mod -1
+shr -4
+mulu 7
+ul 1
+uchar -8 1
+void 7
+arg -7
+int -7
+tern -7
+plus -6
+cmp 1

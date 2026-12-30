@@ -323,7 +323,8 @@ VARIABLE T-SU   0 T-SU !
    \ why `#define int long` is legal and why `#ifndef int` asks about a
    \ macro rather than about a type. pp.f classifies them at the end.
    PPMODE @ IF
-      a u S" include" BYTES2= IF s 1- AFTER-HASH? WANT-HDR ! THEN   \ arm the <...> scan
+      a u S" include" BYTES2= a u S" include_next" BYTES2= OR
+      IF s 1- AFTER-HASH? WANT-HDR ! THEN            \ arm the <...> scan
       CH 40 = IF 1 T-ADJ ! THEN                      \ '(' TOUCHES the name
       Id a u TOK, EXIT
    THEN
@@ -352,8 +353,18 @@ VARIABLE T-SU   0 T-SU !
    BEGIN CH PPNC?  CH 43 = CH 45 = OR  POS @ 1- PEEK PPEXP? AND  OR
    WHILE 1 POS +! REPEAT
    s SPELLED  PpNum SRC @ s + POS @ s - TOK, ;
+\ A hex or octal literal past INT_MAX has C's type (c4lc-lex.lisp's
+\ lex:chex, c4lc-design 14.44): without a u, unsigned long past 2^63,
+\ and unsigned int from 2^31 to 2^32-1 when it has no l either. A decimal
+\ one, and any with a u, are as SCAN-SUFFIX says.
+: HEXK ( v k s -- v k' ) {: v k s -- v k' :}
+   SRC @ s + C@ 48 <> IF v k EXIT THEN
+   k Num = k NumL = OR 0= IF v k EXIT THEN
+   v 0< IF v NumUL EXIT THEN
+   k Num = v 2147483647 > AND v 4294967295 > 0= AND IF v NumU EXIT THEN
+   v k ;
 : T-NUM {: | s -- :}
-   POS @ TO s  SCAN-NUMBER SCAN-SUFFIX
+   POS @ TO s  SCAN-NUMBER SCAN-SUFFIX  s HEXK
    PPMODE @ 0<> CH PPNC? AND IF 2DROP s T-PPNUM EXIT THEN
    s SPELLED  SWAP 0 TOK, ;
 \ every kind that carries a number in t.val

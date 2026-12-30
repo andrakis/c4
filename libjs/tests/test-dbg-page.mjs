@@ -1,5 +1,5 @@
-// test-dbg-page.mjs - the debugger's panel in the page (~/gate/plans/
-// plan-debugger.md D8, docs/debugger.md): C4IX booted with ?debug, to its
+// test-dbg-page.mjs - the debugger's panel in the page
+// (plan-debugger.md D8, docs/debugger.md): C4IX booted with ?debug, to its
 // shell on the terminal. In the panel, ls's source opened from the
 // program list and the line of its main clicked: a breakpoint that waits
 // for ls. Then `ls /` typed at the shell: the machine stops there, in ls's

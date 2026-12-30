@@ -75,14 +75,21 @@
 ;; compute, unsigned operands included.
 
 ;; sizeof a non-struct type, as c4lc-gen's g:tysize answers it
+;; -mlp64 (c4lc-parse's p:w4?): int, unsigned, int32_t and float in 4 bytes
+(define tree:lp64 false)
+(define t:w4? (lambda (ty)
+	(if (if tree:lp64 (= (sys:wordsize) 8) false)
+		(if (= ty 1) true (if (= ty 768) true (if (= ty 1024960) true (= ty 1025024))))
+	false)))
 (define t:tysize (lambda (ty)
 	(if (= ty 0) 1
+	(if (t:w4? ty) 4
 	(if (< ty 512) (sys:wordsize)
 	(if (> (- (- ty 512) (* 64 (/ (- ty 512) 64))) 0) (sys:wordsize)
 	(if (if (= ty 512) true (if (= ty 576) true (= ty 1025152))) 1
 	(if (if (= ty 640) true (= ty 704)) 2
 	(if (if (= ty 896) true (if (= ty 960) true (= ty 1025088))) 8
-	(sys:wordsize)))))))))
+	(sys:wordsize))))))))))
 
 (define t:binops '(add sub mul div mod shl shr band bor bxor
 	eq ne lt gt le ge))
@@ -108,7 +115,7 @@
 			(begin
 				(set! t:nfold (+ t:nfold 1))
 				;; word size follows the host, like c4lc-gen's g:WORD
-				(t:mknum (t:tysize (t:second e)) p:SIZE)))
+				(t:mknum (t:tysize (t:second e)) (p:szty))))
 		(if (= h 'call)
 			(t:cons 'call (t:cons (t:second e) (t:fexprs (tail (tail e)) (list))))
 		(if (= h 'comma) (t:cons 'comma (t:fexprs (tail e) (list)))
@@ -167,25 +174,42 @@
 				(t:fexpr (t:third e))))
 		(list 'cond c (t:fexpr (t:third e)) (t:fexpr (index e 3)))))))
 
-;; c4's a && b: BZ over b -- yields b's value when a is truthy, else
-;; a's value (0)
+;; a && b and a || b with a constant a (14.42): C's value is 1 or 0. A
+;; constant that decides is that, 0 or 1; else the value is b's truth,
+;; which b is itself only when b is 1 or 0 (a comparison, a !), a
+;; constant b's being its 1 or 0 (so an if on 1 && 0 is folded away), and
+;; otherwise stays `1 && b` or `0 || b`, which the generator makes b alone
+;; in a test and b's 1 or 0 where it is used (c4lc-gen.lisp, g:knum?). That is no fold:
+;; t:nfold is not counted, nor is it folded again.
+(define t:boolval? (lambda (b)
+	(if (= 'list (typeof b))
+		(if (= (head b) 'lognot) true
+		(if (= (head b) 'eq) true (if (= (head b) 'ne) true (if (= (head b) 'lt) true
+		(if (= (head b) 'gt) true (if (= (head b) 'le) true (= (head b) 'ge)))))))
+	false)))
 (define t:fland (lambda (e)
 	(begin
 		(define a (t:fexpr (t:second e)))
 		(if (t:num? a)
+			(if (= (t:second a) 0)
+				(begin (set! t:nfold (+ t:nfold 1)) (list 'num 0))
 			(begin
-				(set! t:nfold (+ t:nfold 1))
-				(if (= (t:second a) 0) a (t:fexpr (t:third e))))
+				(define b (t:fexpr (t:third e)))
+				(if (t:boolval? b) (begin (set! t:nfold (+ t:nfold 1)) b)
+				(if (t:num? b) (begin (set! t:nfold (+ t:nfold 1)) (list 'num (if (= (t:second b) 0) 0 1)))
+				(list 'land (list 'num 1) b)))))
 		(list 'land a (t:fexpr (t:third e)))))))
-
-;; c4's a || b: BNZ over b -- yields a's value when truthy, else b's
 (define t:flor (lambda (e)
 	(begin
 		(define a (t:fexpr (t:second e)))
 		(if (t:num? a)
-			(begin
-				(set! t:nfold (+ t:nfold 1))
-				(if (= (t:second a) 0) (t:fexpr (t:third e)) a))
+			(if (= (t:second a) 0)
+				(begin
+					(define b (t:fexpr (t:third e)))
+					(if (t:boolval? b) (begin (set! t:nfold (+ t:nfold 1)) b)
+					(if (t:num? b) (begin (set! t:nfold (+ t:nfold 1)) (list 'num (if (= (t:second b) 0) 0 1)))
+					(list 'lor (list 'num 0) b))))
+			(begin (set! t:nfold (+ t:nfold 1)) (list 'num 1)))
 		(list 'lor a (t:fexpr (t:third e)))))))
 
 (define t:flognot (lambda (e)
@@ -596,6 +620,11 @@
 ;; that converts (the narrow integers and uint) the conversion is written
 ;; out as a cast. char keeps c4's own behaviour.
 (define t:convty? (lambda (ty)
+	(if (if (= ty 1) (t:lp?) false) true (t:convty?/0 ty))))
+;; -mlp64's int is C's 32-bit int (c4lc-design 14.46): a wider argument is
+;; cut, as an int32's is
+(define t:lp? (lambda () (if tree:lp64 (= (sys:wordsize) 8) false)))
+(define t:convty?/0 (lambda (ty)
 	(if (= ty 512) true (if (= ty 576) true (if (= ty 640) true
 	(if (= ty 704) true (if (= ty 768) true (if (= ty 1025152) true
 	;; int32 at 64 bits (c4lc-parse's p:I32): a wider argument is cut
@@ -1211,10 +1240,12 @@
 ;; struct to change); one that returns a struct, through its caller's
 ;; pointer (M12); one that makes a compound literal (attribute 128, M12),
 ;; whose hidden local the renaming does not know
+;; (a weak function, 256, may be another unit's at link time: c4rlink.c)
 (define t:noinline? (lambda (d)
 	(if (t:sparams? (index d 3)) true
 	(if (t:svty? (t:second d)) true
-	(= 128 (bit:and (index d 5) 128))))))
+	(if (= 256 (bit:and (index d 5) 256)) true
+	(= 128 (bit:and (index d 5) 128)))))))
 (define t:svty? (lambda (ty)
 	(if (>= ty 1024) (if (< ty 1024960) (= 0 (- (- ty 1024) (* 64 (/ (- ty 1024) 64)))) false) false)))
 ;; a struct passed by value (M9): the callee changes a copy, and a splice

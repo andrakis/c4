@@ -3,7 +3,8 @@
 // link, rename and truncate; symbolic links; waitpid; and vfork with execve
 // and an environment;
 // then signals with handlers, alarm and setitimer, /dev/null, and
-// /proc/self/exe (M7, Busybox's network applets).
+// /proc/self/exe (M7, Busybox's network applets); every FILE written out
+// at exit and on return from main (c4pc-exitflush).
 // Its output is compared with unixtest.txt (libjs/tests/test-libjs.sh),
 // and every line says what it checks.
 //
@@ -456,7 +457,7 @@ static void test_procpid() {
     statpid = 0;
     if ((fd = open("/proc/self/stat", O_RDONLY)) >= 0) { n = read(fd, b, 255); b[n > 0 ? n : 0] = 0; close(fd); statpid = atoi(b) == getpid() && strstr(b, "(") != 0; }
     cmd = 0;
-    if ((fd = open("/proc/self/cmdline", O_RDONLY)) >= 0) { n = read(fd, b, 255); close(fd); cmd = n > 8 && !strcmp(b, "unixtest"); }
+    if ((fd = open("/proc/self/cmdline", O_RDONLY)) >= 0) { n = read(fd, b, 255); close(fd); cmd = n > 8 && (!strcmp(b, "unixtest") || !strcmp(b, "lp64-unixtest")); }
     n = readlink("/proc/self/exe", b, 255);
     b[n > 0 ? n : 0] = 0;
     exe = strstr(b, "unixtest") != 0;
@@ -823,11 +824,73 @@ static void va_many(char *what, ...) {
     printf("\n");
 }
 
+// exit, and a return from main, write out every FILE (c4pc-exitflush):
+// before, only stdout's and stderr's went, and a return from main ran no
+// atexit function either, so a file never closed lost its last buffer.
+// Children that write 2,500 bytes and never close the file: one returns
+// from main, one calls exit, one returns with an atexit function that
+// writes a file of its own; and fflush(0) of a FILE of this task's
+static void ef_atexit() {
+    int fd;
+    fd = open("/tmp/ut-atexit", O_WRONLY | O_CREAT | O_TRUNC, 420);
+    write(fd, "atexit ran\n", 11);
+    close(fd);
+}
+static int ef_child(char *how, char *path) {
+    FILE *f;
+    int i;
+    f = fopen(path, "w");
+    i = 0;
+    while (i < 2496) { fputc('a' + i % 26, f); ++i; }
+    fputs("end\n", f);
+    if (!strcmp(how, "atexit")) atexit(ef_atexit);
+    if (!strcmp(how, "exit")) exit(0);
+    return 0;
+}
+static int ef_size(char *path) {
+    char b[512];
+    int fd, n, k;
+    if ((fd = open(path, O_RDONLY)) < 0) return -1;
+    n = 0;
+    while ((k = read(fd, b, 512)) > 0) n = n + k;
+    close(fd);
+    return n;
+}
+static void test_exitflush() {
+    char *av[5], *hows[3], buf[16];
+    FILE *f;
+    int i, pid, st, fd, n, r;
+    hows[0] = "return"; hows[1] = "exit"; hows[2] = "atexit";
+    unlink("/tmp/ut-atexit");
+    i = 0;
+    while (i < 3) {
+        av[0] = "unixtest"; av[1] = "noclose"; av[2] = hows[i]; av[3] = "/tmp/ut-noclose"; av[4] = 0;
+        fflush(stdout);
+        if (!(pid = vfork())) { execve(self, av, env_hello); _exit(127); }
+        waitpid(pid, &st, 0);
+        printf("exitflush: %s, the file never closed: %d bytes\n", hows[i], ef_size("/tmp/ut-noclose"));
+        unlink("/tmp/ut-noclose");
+        ++i;
+    }
+    n = 0;
+    if ((fd = open("/tmp/ut-atexit", O_RDONLY)) >= 0) { n = read(fd, buf, 15); close(fd); }
+    buf[n > 0 ? n - 1 : 0] = 0;
+    printf("exitflush: the atexit function on return from main: %s\n", n > 0 ? buf : "did not run");
+    unlink("/tmp/ut-atexit");
+    f = fopen("/tmp/ut-flush0", "w");
+    fputs("abc", f);
+    r = fflush(0);
+    printf("exitflush: fflush(0) %d, the file %d bytes\n", r, ef_size("/tmp/ut-flush0"));
+    fclose(f);
+    unlink("/tmp/ut-flush0");
+}
+
 int main(int argc, char **argv) {
     int ok;
     if (argc >= 3 && !strcmp(argv[1], "lockprobe")) return lockprobe(argv[2]);
     if (argc >= 3 && !strcmp(argv[1], "statvfs")) return statvfs_main(argv[2]);
     if (argc >= 2 && !strcmp(argv[1], "child")) return child_main(argc, argv);
+    if (argc >= 4 && !strcmp(argv[1], "noclose")) return ef_child(argv[2], argv[3]);
     if (argc >= 3 && !strcmp(argv[1], "sleep")) { usleep(atoi(argv[2]) * 1000); return 3; }
     if (argc >= 3 && !strcmp(argv[1], "fd")) {
         printf("vfork: after exec, the close-on-exec fd %s\n", fcheck(atoi(argv[2])) ? "is open" : "is closed");
@@ -856,6 +919,7 @@ int main(int argc, char **argv) {
     test_execl();
     test_pollerr();
     test_poll_eintr();
+    test_exitflush();
     va_wide("va_arg", 1, 131LL, "then", -5000000000LL, 7);
     va_nest("va_end", 1, 2, 3, 4, 5, 6, 0, 0);
     va_many("many:", "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t",

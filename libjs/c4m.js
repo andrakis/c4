@@ -41,8 +41,11 @@ export const OP = {
   LH: 90, LHU: 91, SH: 92, LSR: 93,
   // an unsigned char's load
   LCU: 94,
+  // 4-byte loads and store, 4-byte sign extension (docs/c4-32bit-access.md):
+  // a 64-bit machine's; at libjs's 32-bit word LW = LWU = LI, SW = SI, SXW none
+  LW: 95, LWU: 96, SW: 97, SXW: 98,
 };
-export const INS_SIZE = 95;
+export const INS_SIZE = 99;
 OPNAMES.match(/.{5}/g).forEach((n, i) => {
   const name = n.slice(0, 4).trim();
   if (OP[name] !== undefined && OP[name] !== i)
@@ -71,7 +74,7 @@ export function isRom(x, n) {
 export function isPlainOp(i) {
   return (i >= OP.LEV && i <= OP.MOD) || i === OP._JMP || i === OP._ADJ || i === OP.C4CY ||
          i === OP.JMPA || i === OP.LIP || i === OP.ADDL || i === OP.POPA ||
-         (i >= OP.LH && i <= OP.LCU);
+         (i >= OP.LH && i <= OP.SXW);
 }
 
 export const TRAP = { ILLOP: 0, HARD_IRQ: 1, SOFT_IRQ: 2, SIGNAL: 3, SEGV: 4, OPV: 5, PM_VIOLATION: 6, DEBUG: 7 };
@@ -1169,9 +1172,10 @@ export class Machine {
         this.bp = i32[bp >> 2]; this.pc = i32[(bp >> 2) + 1]; sp = bp + 8;
         break;
       }
-      case OP.LI: a = this.ld32(a); break;
+      case OP.LI: case OP.LW: case OP.LWU: a = this.ld32(a); break;
       case OP.LC: a = this.ld8(a); break;
-      case OP.SI: x = i32[sp >> 2]; sp += 4; this.st32(x, a); break;
+      case OP.SI: case OP.SW: x = i32[sp >> 2]; sp += 4; this.st32(x, a); break;
+      case OP.SXW: break;
       case OP.SC: x = i32[sp >> 2]; sp += 4; this.st8(x, a); a = (a << 24) >> 24; break;
       case OP.LH: a = this.ld16(a); break;
       case OP.LHU: a = this.ld16(a) & 0xffff; break;
@@ -1298,6 +1302,8 @@ export class Machine {
           case 7:  /* ADJ */ sp = (sp + (i32[pc >> 2] << 2)) | 0; pc += 4; break;
           case 8:  /* LEV */ sp = bp; bp = i32[sp >> 2]; pc = i32[(sp >> 2) + 1]; sp += 8; break;
           case 9:  /* LI  */
+          case 95: /* LW: at 32 bits LI (docs/c4-32bit-access.md) */
+          case 96: /* LWU */
             if ((a & 3) === 0 && a >= 0x1000 && a < glo) a = i32[a >> 2] | 0;
             else {
               this.pc = pc; this.sp = sp; this.bp = bp; this.a = a; this.cycle = cycle;
@@ -1314,6 +1320,7 @@ export class Machine {
             }
             break;
           case 11: /* SI  */
+          case 97: /* SW: SI */
             x = i32[sp >> 2]; sp += 4;
             if ((x & 3) === 0 && x >= 0x1000 && x < glo) i32[x >> 2] = a;
             else {
@@ -1372,6 +1379,7 @@ export class Machine {
             }
             break;
           case 93: /* LSR */ a = (i32[sp >> 2] >>> a) | 0; sp += 4; break;
+          case 98: /* SXW: nothing at 32 bits */ break;
           case 94: /* LCU */
             if (a >= 0x1000 && a < glo) a = u8[a];
             else {

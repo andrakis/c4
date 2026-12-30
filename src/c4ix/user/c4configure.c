@@ -1,5 +1,5 @@
 // C4IX userland: c4configure -- a package's ./configure, run as C4IX runs
-// one (helios ~/gate/plans/configure-investigation.md, step 4).
+// one (configure-investigation.md, step 4).
 //
 //   c4configure [ARG...]     ./configure ARG..., under ash
 //
@@ -14,15 +14,22 @@
 // - PATH has /usr/busybox/mmu/bin and /usr/busybox/bin first, the tools a
 //   configure script calls (sed, awk, expr, ...): only while it runs.
 // - CC is c99, cc driven as gcc is, unless CC is set.
+// - CONFIG_SITE is /usr/share/misc/config.site, unless it is set: what
+//   configure's own probes get wrong on C4IX (that the calls libc.h
+//   renames at 32 bits are there: plan-buildtools.md T1).
 // - --disable-dependency-tracking first, where the script knows it and
 //   no ARG names it: automake's tracking needs GNU make, which C4IX has
 //   not, and config.status stops at its depfiles step without it.
 //
-// Then ash ./configure ARG... in its place: its status is configure's.
+// Then ash ./configure ARG..., its status configure's (128 + N for a
+// signal N), with a stack of CFG_STACK bytes: a task's 256 KB was too few
+// for ash running a big configure (MySQL 5.1's config.status, its long
+// here-documents, overran it: study-mariadb.md, gap T6). ash runs in a
+// vfork child, whose exec takes the stack its parent asked for (sys.c).
 // The MMU's: ash forks.
 #include "c4ix_user.h"
 
-enum { PATHW = 512, NENV = 256 };
+enum { PATHW = 512, NENV = 256, CFG_STACK = 4194304 };
 
 static char *MISC = "/usr/share/misc/";
 
@@ -100,8 +107,9 @@ static int isvar(char *e, char *name) {
 }
 
 int main(int argc, char **argv) {
-    int st[4], i, k, r, n, dt;
+    int st[4], i, k, r, n, dt, pid, ws[2];
     char name[PATHW], **env, **old, **av, *path, *cc, *s;
+    int site;
 
     if (ustat("configure", st) < 0 || st[0] != 2) {
         ufprintf(STDERR, "c4configure: no ./configure here\n");
@@ -119,8 +127,10 @@ int main(int argc, char **argv) {
     env = (char **)ualloc(NENV * sizeof(char *));
     path = "/bin";
     cc = 0;
+    site = 0;
     k = 0;
-    while (old && *old && k < NENV - 6) {
+    while (old && *old && k < NENV - 7) {
+        if (isvar(*old, "CONFIG_SITE")) site = 1;
         if (isvar(*old, "PATH")) path = *old + 5;
         else if (isvar(*old, "CC")) { cc = *old; env[k] = *old; ++k; }
         else if (!isvar(*old, "SHELL") && !isvar(*old, "CONFIG_SHELL")) { env[k] = *old; ++k; }
@@ -130,6 +140,7 @@ int main(int argc, char **argv) {
     env[k] = "CONFIG_SHELL=/bin/ash"; ++k;
     env[k] = "SHELL=/bin/ash"; ++k;
     if (!cc) { env[k] = "CC=c99"; ++k; }
+    if (!site && ustat("/usr/share/misc/config.site", st) == 0) { env[k] = "CONFIG_SITE=/usr/share/misc/config.site"; ++k; }
     env[k] = 0;
 
     // --disable-dependency-tracking, where configure has it and ARG... not
@@ -144,7 +155,18 @@ int main(int argc, char **argv) {
     i = 1;
     while (i < argc) { av[k] = argv[i]; ++k; ++i; }
     av[k] = 0;
-    uexecve("/bin/ash", av, env);
-    ufprintf(STDERR, "c4configure: cannot run /bin/ash (it needs the MMU)\n");
-    return 1;
+    if (ustack(CFG_STACK) < 0 || (pid = vfork()) < 0) {
+        // no bigger stack, or no vfork: ash in this task, with its stack
+        uexecve("/bin/ash", av, env);
+        ufprintf(STDERR, "c4configure: cannot run /bin/ash (it needs the MMU)\n");
+        return 1;
+    }
+    if (pid == 0) {
+        uexecve("/bin/ash", av, env);
+        ufprintf(STDERR, "c4configure: cannot run /bin/ash (it needs the MMU)\n");
+        uexit(127);
+    }
+    ws[0] = 0; ws[1] = 0;
+    if (uwaitpid(pid, ws, 0) < 0) return 1;
+    return ws[1] ? 128 + ws[1] : ws[0];
 }

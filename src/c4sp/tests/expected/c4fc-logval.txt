@@ -1,0 +1,11 @@
+ptr: 1 1 1 1
+int: 1 1 1 0 2
+assign: 1 1
+ret: 1 0 1 1
+const: 1 1 1 0 1 0
+short: 0 1 calls 2
+tests: calls 13
+seek: 4 5 2 7
+ftpd l
+nest: 1 1 2
+loop 3, cond 70 70

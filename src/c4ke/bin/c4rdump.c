@@ -37,6 +37,15 @@ void c4r_dump_code (int *c4r) {
 	}
 }
 
+// The data model (plan-lp64 L3): version 4 is c4lc -mlp64's LP64
+void c4r_dump_model (int *c4r) {
+	int *hdr;
+	hdr = (int *)c4r[C4R_HEADER];
+	if (hdr[C4R_HDR_VERSION] == 4) printf("  Model LP64 (c4lc -mlp64): int 4 bytes, long and pointers 8\n");
+	else if (hdr[C4R_HDR_WORDBITS] == 64) printf("  Model ILP64: int, long and pointers 8 bytes\n");
+	else printf("  Model ILP32: int, long and pointers 4 bytes\n");
+}
+
 // What a program linked against shared libraries (c4rlink -l) needs at
 // run time: each library (a __c4_needed symbol names its path in the
 // data), and how many symbol references are still to be resolved.
@@ -245,7 +254,7 @@ int main (int argc, char **argv) {
 				c4r_free(c4r);
 			} else if (c4r) {
 				if (!mode) mode = MODE_INFO;
-				if (mode & MODE_INFO) { c4r_dump_info(c4r); c4r_dump_dynamic(c4r); }
+				if (mode & MODE_INFO) { c4r_dump_info(c4r); c4r_dump_model(c4r); c4r_dump_dynamic(c4r); }
 				if (mode & MODE_CODE) c4r_dump_code(c4r);
 				if (mode & MODE_DATA) c4r_dump_data(c4r);
 				if (mode & MODE_PATCHES) c4r_dump_patches(c4r);

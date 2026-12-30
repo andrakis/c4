@@ -44,10 +44,10 @@ unsigned long long ulps(unsigned long long a, unsigned long long b) {
     return a > b ? a - b : b - a;
 }
 
-char *names[32];
-int limit[32];
-unsigned long long worst[32];
-int count[32];
+char *names[40];
+int limit[40];
+unsigned long long worst[40];
+int count[40];
 int shown;
 
 int main(int argc, char **argv) {
@@ -61,12 +61,15 @@ int main(int argc, char **argv) {
     names[21] = "sinh"; names[22] = "cosh"; names[23] = "tanh"; names[24] = "pow(x,int)"; names[25] = "pow";
     names[26] = "hypot"; names[27] = "cbrt"; names[28] = "log1p"; names[29] = "expm1";
     names[30] = "lround"; names[31] = "lroundf";
+    names[32] = "rint"; names[33] = "nearbyint"; names[34] = "asinh"; names[35] = "acosh";
+    names[36] = "atanh"; names[37] = "erf"; names[38] = "erfc";
     // limits in ulps: what is measured today, rounded up (docs/c4-float.md)
     i = 1; while (i <= 9) { limit[i] = 0; ++i; }
     limit[30] = 0; limit[31] = 0;
     limit[10] = 1; limit[11] = 1; limit[12] = 1; limit[13] = 1; limit[14] = 1; limit[15] = 1; limit[16] = 2;
     limit[17] = 1; limit[18] = 1; limit[19] = 1; limit[20] = 1; limit[21] = 3; limit[22] = 1; limit[23] = 2;
     limit[24] = 1; limit[25] = 1; limit[26] = 2; limit[27] = 2; limit[28] = 2; limit[29] = 2;
+    limit[32] = 0; limit[33] = 0; limit[34] = 2; limit[35] = 2; limit[36] = 2; limit[37] = 6; limit[38] = 64;
     if (argc < 2) { printf("usage: mathtest FILE\n"); return 2; }
     fd = open(argv[1], 0);
     if (fd < 0) { printf("mathtest: cannot open %s\n", argv[1]); return 2; }
@@ -93,6 +96,9 @@ int main(int argc, char **argv) {
         else if (fn == 26) r = hypot(a, b); else if (fn == 27) r = cbrt(a);
         else if (fn == 28) r = log1p(a); else if (fn == 29) r = expm1(a);
         else if (fn == 30) r = (double)lround(a); else if (fn == 31) r = (double)lroundf((float)a);
+        else if (fn == 32) r = rint(a); else if (fn == 33) r = nearbyint(a); else if (fn == 34) r = asinh(a);
+        else if (fn == 35) r = acosh(a); else if (fn == 36) r = atanh(a); else if (fn == 37) r = erf(a);
+        else if (fn == 38) r = erfc(a);
         if (fn == 7) continue;
         bg = *(unsigned long long *)&r;
         u = ulps(bg, br);
@@ -109,7 +115,7 @@ int main(int argc, char **argv) {
     }
     bad = 0;
     i = 1;
-    while (i <= 31) {
+    while (i <= 38) {
         if (count[i]) {
             printf("  %s: %d cases, worst %d ulps (limit %d)\n", names[i], count[i],
                 worst[i] > 1000000 ? 1000000 : (int)worst[i], limit[i]);
@@ -117,6 +123,16 @@ int main(int argc, char **argv) {
         }
         ++i;
     }
+    // the two-argument long double wrappers: each the double function's
+    // value exactly, with a second argument that is not a whole number
+    // (written once as `long double x, y`, which made y an int)
+    if (copysignl(1.5L, -0.25L) != copysign(1.5, -0.25)) { printf("copysignl wrong\n"); bad = 1; }
+    if (hypotl(3.5L, 0.5L) != hypot(3.5, 0.5)) { printf("hypotl wrong\n"); bad = 1; }
+    if (fmodl(7.0L, 2.5L) != fmod(7.0, 2.5)) { printf("fmodl wrong\n"); bad = 1; }
+    if (fminl(3.0L, 2.5L) != fmin(3.0, 2.5)) { printf("fminl wrong\n"); bad = 1; }
+    if (fmaxl(2.0L, 2.5L) != fmax(2.0, 2.5)) { printf("fmaxl wrong\n"); bad = 1; }
+    if (powl(2.0L, 0.5L) != pow(2.0, 0.5)) { printf("powl wrong\n"); bad = 1; }
+    if (atan2l(0.5L, 0.25L) != atan2(0.5, 0.25)) { printf("atan2l wrong\n"); bad = 1; }
     printf("mathtest: %s\n", bad ? "FAILED" : "OK");
     return bad;
 }

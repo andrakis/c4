@@ -1,6 +1,6 @@
 // sptest -- socketpair (plan-socketpair; vfs.c, "a socketpair"): two ends
 // of AF_UNIX SOCK_STREAM, each the other's peer. Its output is compared
-// with sptest.txt (src/c4pc/test-c4ix-socketpair.sh), which is what it
+// with sptest.txt (src/c4pc/tests/test-c4ix-socketpair.sh), which is what it
 // prints under Linux (gcc -o sptest sptest.c; ./sptest): every line says
 // what it checks.
 //
@@ -262,6 +262,9 @@ static int child(char *fdn) {
 }
 
 int main(int argc, char **argv) {
+    // the EPIPE answers here are a write's with SIGPIPE ignored (since
+    // c4pc-sigdfl its default ends the task, as Linux's; pipetest's sigdfl)
+    signal(SIGPIPE, SIG_IGN);
     // the program's own file, to exec: /proc/self/exe, on Linux and on
     // C4IX, whose shell finds c4ix-sptest.c4r for "sptest"
     memset(self, 0, sizeof(self));

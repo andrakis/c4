@@ -147,6 +147,8 @@ const NEEDS = {
   net: ['curl and nc', 'command -v curl && command -v nc'],
   python: ['Python 3', 'command -v python3'],
   m32: ['gcc -m32', 'echo "int main(){return 0;}" | gcc -m32 -x c - -o /dev/null'],
+  // the ports that choose gcc (plan-gccpkg): the Makefile's C4_GCC
+  c4gcc: ["gcc's C4 target (c4-elf-gcc: ~/opt/c4-gcc, plan-gccpkg)", '[ -x "$HOME/opt/c4-gcc/bin/c4-elf-gcc" ] || command -v c4-elf-gcc'],
   games: ['the games and ports checked out (git submodule update --init)', 'ls games/doom/c4.mk games/quake/c4.mk ports/vim/c4.mk'],
   // (data of this machine's own, outside the tree: through Argus the test runs here
   // and nowhere else; a machine that runs the suite is taken to have it)

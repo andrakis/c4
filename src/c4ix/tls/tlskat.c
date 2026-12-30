@@ -170,7 +170,7 @@ static void vectors(const char *file, int with_c) {
         if (strcmp(w, "rsa") == 0) {
             for (k = 0; k < 4; k++) hexfield(&line, k);
             if (!x) continue;
-            r = cx_rsa_pub(x, (int)raw[2], rawlen[2], (int)raw[0], rawlen[0], (int)raw[1], rawlen[1]);
+            r = cx_rsa_pub(x, (long)raw[2], rawlen[2], (long)raw[0], rawlen[0], (long)raw[1], rawlen[1]);
             check("rsa, line", no, r == (rawlen[3] > 0) && (!r || memcmp(raw[2], raw[3], rawlen[3]) == 0));
         } else if (strcmp(w, "pkcs") == 0) {
             hl = atoi(field(&line));
@@ -189,7 +189,7 @@ static void vectors(const char *file, int with_c) {
             for (k = 0; k < 3; k++) hexfield(&line, k);
             want = atoi(line);
             if (x) {
-                r = cx_ecdsa_vrfy(x, curve, (int)raw[0], rawlen[0], (int)raw[1], (int)raw[2], rawlen[2]);
+                r = cx_ecdsa_vrfy(x, curve, (long)raw[0], rawlen[0], (long)raw[1], (long)raw[2], rawlen[2]);
                 check("ecdsa, line", no, r == want);
             }
             if (rawlen[2] & 1) continue;

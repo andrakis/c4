@@ -22,7 +22,7 @@ for bus in ide ahci virtio nvme; do
     -serial unix:$G/alp.sock,server=on,wait=off "${d[@]}" \
     -drive file=$G/alpine.iso,media=cdrom,if=ide,index=2,readonly=on -boot d 2> $G/logs/alp-q-$bus.err &
   q=$!
-  QSER_T=600 QSER_PROMPT=":~# " python3 src/c4pc/qser.py $G/alp.sock $G/logs/alp-q-$bus.txt "${steps[@]}" > $G/logs/alp-q-$bus.qser
+  QSER_T=600 QSER_PROMPT=":~# " python3 src/c4pc/tests/qser.py $G/alp.sock $G/logs/alp-q-$bus.txt "${steps[@]}" > $G/logs/alp-q-$bus.qser
   kill $q 2> /dev/null; wait $q 2> /dev/null
   echo "== $bus"; tr -d '\r' < $G/logs/alp-q-$bus.txt | grep -a -E "^AL |^DISK"
 done

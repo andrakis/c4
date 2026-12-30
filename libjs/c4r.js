@@ -109,8 +109,12 @@ export function readC4r(bytes) {
   const smap = sm ? readSmap(sm.payload) : null;
   const sv = chunks.find(c => c.tag === 'SVAR');
   const svar = sv ? readSvar(sv.payload) : null;
+  const st = chunks.find(c => c.tag === 'STUB');
+  const stub = st ? readStub(st.payload) : null;
 
-  return { version, wordBits, entry, code, codeHi, data, memsz, patches, cons, des, symbols, chunks, smap, svar,
+  // the data model (plan-lp64 L3): version 4 is c4lc -mlp64's, LP64
+  const model = version === 4 ? 'LP64' : wordBits === 64 ? 'ILP64' : 'ILP32';
+  return { version, wordBits, model, entry, code, codeHi, data, memsz, patches, cons, des, symbols, chunks, smap, svar, stub,
            trailing: bytes.length - p, size: bytes.length };
 }
 
@@ -149,6 +153,24 @@ export function readSvar(b) {
     funcs.push({ start, vars });
   }
   return { version, funcs };
+}
+
+// STUB version 1 (docs/c4-explorer.md 2.7): the calls to functions that do
+// nothing c4rlink left out, by code word: { calls: [{ at, name }] }
+export function readStub(b) {
+  let p = 0;
+  const u = () => { let v = 0, s = 0, c; do { c = b[p++]; v += (c & 127) * 2 ** s; s += 7; } while (c & 128); return v; };
+  const version = b[p++];
+  if (version !== 1) return { version, unknown: true };
+  const calls = [];
+  let at = 0;
+  for (let i = u(); i > 0 && p < b.length; i--) {
+    at += u();
+    const n = u(), name = new TextDecoder('latin1').decode(b.subarray(p, p + n));
+    p += n;
+    calls.push({ at, name });
+  }
+  return { version, calls };
 }
 
 // SMAP version 1 (docs/c4-explorer.md 2.2): files, functions and rows, in
@@ -321,6 +343,13 @@ export function analyse(img) {
     } else if (BP_REL.has(ins.op)) {
       ins.ref = { kind: 'bp', n: ins.arg };
     }
+  }
+
+  // The calls c4rlink left out (a STUB chunk): the ADJ 0 or IMM k a call
+  // to an empty function became gets the name it called, as ins.stub
+  if (img.stub && !img.stub.unknown) for (const c of img.stub.calls) {
+    const k = c.at >= 0 && c.at < code.length ? at[c.at] : -1, ins = k >= 0 ? insns[k] : null;
+    if (ins && !ins.filler && (ins.op === OP.ADJ || ins.op === OP.IMM)) ins.stub = c.name;
   }
 
   // Branch targets inside each function get labels, in order

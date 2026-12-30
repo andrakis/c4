@@ -1,0 +1,5 @@
+f 2 g 10 h 40
+a_calls_f 2 a_table 2 10 b_calls_h 40
+level 200 a_level 200
+nowhere 0 1
+k 60 c_k 60 depth 7 c_nothing 0

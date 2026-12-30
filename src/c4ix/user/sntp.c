@@ -33,8 +33,10 @@
 #include "c4ix_net.h"
 
 enum { NTP_PORT = 123, TRIES = 3, WAIT_MS = 2000, RETRY_MS = 2000, BOOT_MS = 30000, PERIOD_MIN = 10, PERIOD_MAX = 86400 };
-// NTP counts from 1900: 2208988800 s before 1970
-#define NTP_1970 0x83AA7E80
+// NTP counts from 1900: 2208988800 s before 1970. Unsigned, as sec is: the
+// difference ntp_unix takes wraps at 32 bits (a long here would not, and
+// at 64 bits went below 0 from 2036 on)
+#define NTP_1970 0x83AA7E80u
 
 // the Unix time of NTP's seconds SEC (RFC 4330 section 3). The difference,
 // unsigned, counts on through NTP's era 1 (from 2036-02-07, SEC's top bit
@@ -130,7 +132,7 @@ static int once(int t, unsigned given, int set, int quiet) {
             if (usendto(fd, pkt, 48, ip, port) != 48) continue;
             while ((n = urecvfrom(fd, pkt, 48, &rip, &rport, t0 + WAIT_MS)) >= 0) {
                 if (n == 48 && rip == ip && (pkt[0] & 7) == 4 && (pkt[1] & 255) != 0 &&
-                    be32(pkt + 24) == ((unsigned)t0 & 0xffffffff) && (pkt[28] & 255) == tries) break;
+                    be32(pkt + 24) == ((unsigned)t0 & 0xffffffffu) && (pkt[28] & 255) == tries) break;
                 n = 0 - 1;
             }
             if (n == 48) break;

@@ -1,6 +1,6 @@
 // forkrun -- fork() when the heap has no run of memory for a copy of the
 // program's code or stack (docs/c4ix-mmu.md, "fork"). Run by
-// src/c4pc/test-c4ix-forkrun.sh. Every line says what it checks; what is not
+// src/c4pc/tests/test-c4ix-forkrun.sh. Every line says what it checks; what is not
 // as it should be starts with BAD.
 //
 //   forkrun evict         the heap is full of another program's pages, which

@@ -33,13 +33,13 @@ enum { TASK_H = 30, SIGINT = 2, SIGTERM = 15 };
 // window kinds (the kit's icons have the same numbers)
 enum { K_TERM = 1, K_ABOUT = 2, K_FILES = 3, K_TASKS = 4, K_NOTE = 5, K_CALC = 6,
        K_MSG = 7, K_INPUT = 8, K_EDIT = 9, K_SETTINGS = 10, K_CLOCK = 11, K_VMS = 13, K_NETS = 14,
-       K_INST = 15, N_KINDS = 16 };
+       K_INST = 15, K_APP = 16, N_KINDS = 17 };
 // __c4_info's bit for c4pc's hypervisor (Machines; docs/c4pc-hypervisor.md)
 enum { C4I_HV_BIT = 0x400000 };       // the hypervisor's control C4IX (a guest's is 0x800000: c4pc's C4I_HVG)
 
 // dialog results reach the window that asked through its answer hook
 enum { A_NONE = 0, A_DELETE = 1, A_RENAME = 2, A_NEWDIR = 3, A_OPEN = 4, A_SAVEAS = 5,
-       A_RUN = 6, A_ENDPROC = 7 };
+       A_RUN = 6, A_ENDPROC = 7, A_ADMIN = 8 };
 
 #define wm_mods (wk.mods)     // the modifiers held now, for a click
 extern int wm_button;         // the button of the last press: 0 the left, 2 the right (tools.c)
@@ -99,6 +99,9 @@ void tasks_tick(struct win *w);
 void tasks_answer(struct win *w, int action, int yes);
 
 // ---- machines.c: Machines, the hypervisor's machines (c4pc --hv) ----
+char *desk_env(char *name);              // the environment's NAME, or 0 (shell.c)
+void desk_cfg(char *out, char *name);    // a setting's file: /etc's (root) or ~/.config/c4ix's (NR3)
+int  machines_hv_may();                  // the hypervisor's registers are this desktop's to touch
 int machines_before_power(char *cmd);     // Shut Down / Restart with guests running: 1 if Machines took it
 int  machines_open();
 int  machines_games_ok();              // the hypervisor runs 32-bit machines: the Games icon (plan-mixedword)
@@ -124,7 +127,8 @@ void netmgr_tick(struct win *w);
 void netmgr_answer(struct win *w, int action, int yes);
 
 // ---- installer.c: Install C4IX, the graphical installer (c4si does the work) ----
-int  installer_open(int up);              // up: an upgrade first (Go's Upgrade C4IX...)
+int  installer_open(int up);
+void desk_admin_install(int up);        // ... as the administrator: at once for root, else doas (NR5b)              // up: an upgrade first (Go's Upgrade C4IX...)
 int  installer_start(int up, int dry, char *keys);   // desktop --install [-u] [-n] [-k KEYS]
 void installer_repo(char *url, char *ca);           // ... [-r URL] [-c CA]: the repository, as setup's -r and -c
 int  installer_before_power(char *cmd);   // Shut Down / Restart while it installs: 1 if it took it
@@ -138,6 +142,32 @@ int  installer_ask_close(struct win *w);
 void installer_close(struct win *w);
 
 int  note_open(char *path);       // the kit's Notepad, as the Text Editor
+
+// ---- appwin.c: app windows, a program's own (include/wkapp.h) ----
+int  app_adopt(int pid, int fin, int fout, int aux_in, int aux_out, int child);   // term.c's op A
+extern int app_fast_frames;       // presents drawn at once, past the kit's redraw (N3b)
+// shell.c: what the shell has over the windows -- the Go menu, the volume,
+// Alt+Tab, a screen saver, the taskbar -- covers that part of the screen, or
+// the desktop stands aside for a program on the whole display (desk_aside)
+int  desk_covered(int x, int y, int w, int h);
+extern int desk_aside;
+void app_tick();                  // each pass (shell.c): the connections' records
+void app_draw(struct win *w, int ox, int oy, int cw, int ch, int focused);
+void app_mouse(struct win *w, int ev, int x, int y, int cw, int ch);
+void app_key(struct win *w, int code, int ch, int mods);
+void app_keyup(struct win *w, int code, int ch, int mods);
+void app_command(struct win *w, int menu, int item);
+void app_drawn(struct win *w);
+void app_fast(struct win *w);             // its timer: a throbber turning
+void app_answer(struct win *w, int dialog, int result);   // a kit dialog it asked for, answered
+void app_close(struct win *w);
+int  app_ask(struct win *w);
+int  app_pointer(struct win *w, int x, int y, int cw, int ch);
+int  app_lock_ok(struct win *w);  // the mouse may be locked to it (term.c's lock)
+void app_lock_take(struct win *w);
+int  app_locked();                // the window it is locked to, or 0
+void app_unlock(struct win *w);
+void app_lock_ev(struct win *w, int type, int dx, int dy, int button);
 
 int  edit_pointer(struct win *w, int x, int y, int cw, int ch);   // PTR_* for the pointer there
 int  edit_open(char *path);
@@ -174,7 +204,7 @@ int  xp_band(int *x, int line);                  // the band beside LINE, or -1
 void xp_draw(int *x, int ox, int oy, int cw, int ch, int *cols, int modified, int focused);
 int  xp_mouse(int *x, int ev, int px, int py, int cw, int ch);   // 1 used, 0 not, 2 a line (xp_goto), -1, -2
 int  xp_key(int *x, int code, int ch, int mods);                 // 1 used, 0 not, 2 a line (xp_goto)
-int  xp_goto(int *x, char *path);                // the line asked for, its file into PATH (128)
+int  xp_goto(int *x, char *path);                // the line asked for, its file into PATH (C4IX_PATH_MAX bytes)
 
 void about_open();
 void about_draw(struct win *w, int ox, int oy, int cw, int ch, int focused);
@@ -189,6 +219,7 @@ void settings_key(struct win *w, int code, int ch, int mods);
 int  theme_count();
 char *theme_name(int i);
 int  theme_scheme();               // the scheme in use
+int  theme_default();              // the scheme the desktop starts in (Modern, or Hypervisor's)
 int  theme_bg();                   // the desktop's own colour, or -1 for the scheme's
 void theme_set(int scheme, int bg); // the picture off
 void theme_set_wall(int on);        // the picture (wall.c) on or off

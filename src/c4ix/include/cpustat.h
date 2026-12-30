@@ -20,33 +20,33 @@ enum { CPUSTAT_NAME = 16, CPU_MAXT = 128, CPUSTAT_CPUS = 16 };
 
 // the kernel's struct cpustat and struct cpustat_task (c4ix.h)
 struct cpustat {
-    int ntasks;                // records that follow
-    int ms;                    // machine ms when it was taken
-    int napms;                 // ms the idle loop has slept, since boot
-    int idle;                  // the idle task's id
+    long ntasks;                // records that follow
+    long ms;                    // machine ms when it was taken
+    long napms;                 // ms the idle loop has slept, since boot
+    long idle;                  // the idle task's id
     long long gone_user;       // cycles of tasks already reaped
     long long gone_kernel;
-    int heap;                  // the machine's heap in bytes, and how much of it is
-    int heapused;              // in use; both 0 where the host does not say
+    long heap;                  // the machine's heap in bytes, and how much of it is
+    long heapused;              // in use; both 0 where the host does not say
     // Processors (docs/c4ix-smp.md S4): how many, 1 unless SMP; and each
     // one's idle task, the ms it parked or napped, and its cycles, busy
     // (every task but its idle task, with the kernel's work) and idle
-    int ncpu;
-    int idles[CPUSTAT_CPUS];
-    int cnap[CPUSTAT_CPUS];
+    long ncpu;
+    long idles[CPUSTAT_CPUS];
+    long cnap[CPUSTAT_CPUS];
     long long cbusy[CPUSTAT_CPUS];
     long long cidle[CPUSTAT_CPUS];
-    int cpms;                  // cycles in a machine ms, 0 if not measured
-    int total;                 // tasks there are: more than ntasks past CPU_MAXT
+    long cpms;                  // cycles in a machine ms, 0 if not measured
+    long total;                 // tasks there are: more than ntasks past CPU_MAXT
 };
 struct cpustat_task {
-    int id, parent, state, privs, nsyscalls;
+    long id, parent, state, privs, nsyscalls;
     long long user;
     long long kernel;
-    int mem;                   // bytes it holds: image, stack, library data, allocations
-    int cpu;                   // the CPU running it, -1 if none is
-    int start;                 // the machine's ms when it was made
-    int tgid;                  // a thread's leader's id; its own id otherwise
+    long mem;                   // bytes it holds: image, stack, library data, allocations
+    long cpu;                   // the CPU running it, -1 if none is
+    long start;                 // the machine's ms when it was made
+    long tgid;                  // a thread's leader's id; its own id otherwise
     char name[CPUSTAT_NAME];
 };
 

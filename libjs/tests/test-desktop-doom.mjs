@@ -38,7 +38,7 @@ const check = (cond, what, extra = '') => {
 };
 
 const vfs = readFileSync(join(ROOT, 'disk/c4ix.vfs.txt'), 'utf8');
-if (!/^\s*doom: ilink/m.test(vfs)) {
+if (!/^\s*doom: (?:ilink|symlink)/m.test(vfs)) {
   console.log('test-desktop-doom: Doom is not on the disk (games/README.md): skipped');
   process.exit(0);
 }

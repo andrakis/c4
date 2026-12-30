@@ -34,7 +34,7 @@
 //                         internet repository (below, "Sources"): @net lines,
 //                         then the components' sizes from there
 //
-// The engine of both installers (~/gate/plans/plan-installer.md): they
+// The engine of both installers (plan-installer.md): they
 // ask, write an answers file, and run c4si -a FILE --progress, drawing
 // what it says. Everything it does to a disk is here, and only here.
 //
@@ -59,7 +59,9 @@
 //   screen=WxH  timeout=S  hostname=NAME  eject=0|1
 //   source=cd|net|both|copy           where the components come from (below)
 //   repo=URL                          the internet repository (source=net,
-//                                     both): https://pkgs.jaithe.dev/ unless said
+//                                     both): https://pkgs.jaithe.dev/ unless said;
+//                                     http://pkgs.jaithe.dev/ makes the disk's
+//                                     public line plain http (any source)
 //   ca=FILE                           its certificate leads to a root in FILE
 //                                     (a LAN repository with a CA of its own)
 // Components and versions are the system's own lists, in /usr/share/install
@@ -86,7 +88,8 @@
 // c4si -u (docs/c4ix-install.md, "Upgrading"): no partitioning, no
 // mkfs. Every file of the running system is written over the disk's of
 // the same path, but what is the person's: /home's, /root's, /etc/rc,
-// /etc/hostname, /etc/passwd, /etc/shadow and the SSH host key are kept as
+// /etc/hostname, /etc/passwd, /etc/shadow, /etc/pkg.conf (its public line
+// as pkg repo left it) and the SSH host key are kept as
 // they are, only those the disk has not are added. Nothing on the disk is
 // deleted, so what the system does not ship stays as it was -- the games'
 // settings and saved games, the desktop's /etc/desktop.cfg, the Machines'
@@ -103,7 +106,7 @@
 // packages. remove=LIST in an upgrade's answers takes components off the
 // disk, with the packages only.
 //
-// Sources (~/gate/plans/plan-installer.md 2.9). source=cd, the default, is
+// Sources (plan-installer.md 2.9). source=cd, the default, is
 // the CD's packages. source=net is the internet repository's (repo=, its
 // INDEX signed and checked: pkg's https by /bin/fetch, docs/c4ix-tls.md),
 // and source=both the CD's and the repository's, the newer of each
@@ -112,7 +115,7 @@
 // installed. Where the newer kernel package comes from the repository, the
 // /boot files it put there stay (c4pc and the kernel the CD has are older).
 // The disk's /etc/pkg.conf then asks the repository first (@repo URL), the
-// CD's line kept. --probe-source is the check a front end runs first: the
+// CD's line and the public repository's (where repo= is another) kept. --probe-source is the check a front end runs first: the
 // network card and its address (DHCP's), the repository answering, its
 // INDEX's signature good. It says, a line each:
 //   @net card 0|1             a network card, up
@@ -144,10 +147,21 @@
 // its own disk). And as a guest has no CD unless one is given it, the
 // disk's /etc/pkg.conf asks the public repository first
 // (https://pkgs.jaithe.dev/), the CD's line kept only where this machine
-// has the CD; a pkg.conf the person changed (no stock CD line) is left
-// as it is, but for the public repository's http:// line of before
-// 2026-12-23, which is made https:// (the user: "move it over to https";
-// Lodestar still answers http, for the pkgs of before). --progress: @repo URL.
+// has the CD.
+//
+// Every disk's /etc/pkg.conf (since 2026-12-26, the user: "default to the
+// HTTPS source, and allow users to drop it back to HTTP if they need the
+// performance") asks the public repository, https://pkgs.jaithe.dev/,
+// after the CD (a guest's: first, above), so that pkg upgrade finds what
+// is newer over the internet; repo=http://pkgs.jaithe.dev/ in the answers
+// makes it plain http, and pkg repo --http, --https or --off changes it
+// later. A pkg.conf that names an internet repository already, or whose
+// public line pkg repo --off took out, is left as it is, but for the
+// public repository's http:// line c4si wrote before 2026-12-23, which is
+// made https:// unless pkg repo --http chose it (the user: "move it over
+// to https"; Lodestar still answers http, with no redirect). --progress:
+// @repo URL where that line is the first, @repo-after URL where the CD's
+// comes before it.
 //
 // What is on the disk now is ERASED by an install: c4si says so, with
 // the disk's size, and goes on only when "yes" is typed (or the answers
@@ -192,6 +206,7 @@
 // its /boot/grub/c4pc-boot.img and c4pc-core.img (Makefile, c4pc.iso).
 
 #include "c4ix_user.h"
+#include "hvcall.h"
 
 enum { C4I_MMU = 0x80000, C4I_HV = 0x400000, C4I_HVG = 0x800000, C4I_LM = 0x8000000, DISK_COUNT = 0x188, DISK_EJECT = 0x190 };
 enum { SYS_MOUNT = 248, SYS_UMOUNT = 249, SYS_MKFS = 250, SYS_STATFS = 251, SYS_SYNC = 252, SYS_CHMOD = 253, SYS_BLKIO = 255 };
@@ -212,7 +227,7 @@ static char boot_done[2048];           // the /boot files copied: "NAME\n" each
 static int progress, dry, answered;    // --progress, --dry-run, -a
 static int target = 0 - 1;             // the one disk written (blkio)
 static int word;                       // 32 or 64: the running system's
-// two systems on one disk (I6, ~/gate/plans/plan-installer.md): the other
+// two systems on one disk (I6, plan-installer.md): the other
 // word's (OW) beside this one, on partition 3, where versions= names any
 // of its versions. IWORD: the word whose packages the INDEX is read for
 // (the other's while partition 3 is filled); KB_TWO its packages' KB
@@ -398,6 +413,7 @@ static int ncomp, cbase = 0 - 1;
 static char *c_name[MAXC], *c_group[MAXC], *c_summary[MAXC], *c_required[MAXC], *c_default[MAXC];
 static char *c_depends[MAXC], *c_service[MAXC], *c_paths[MAXC], *c_package[MAXC], *c_hidden[MAXC];
 static int c_sel[MAXC], c_kb[MAXC], c_files[MAXC], c_svc[MAXC];
+static int c_nopkg[MAXC];               // hidden by use_packages: the source has not its package
 static int napp;
 static char *app_line[MAXAPP];
 static int app_comp[MAXAPP];
@@ -563,7 +579,8 @@ static int owner(char *path) {
 // on an install
 static int mine(char *path) {
     return pat_is("/home/", 6, path) || pat_is("/root/", 6, path) || !ustrcmp(path, "/etc/rc") ||
-        !ustrcmp(path, "/etc/hostname") || !ustrcmp(path, "/etc/passwd") || !ustrcmp(path, "/etc/shadow") ||
+        !ustrcmp(path, "/etc/hostname") || !ustrcmp(path, "/etc/passwd") || !ustrcmp(path, "/etc/shadow") || !ustrcmp(path, "/etc/pkg.conf") ||
+        !ustrcmp(path, "/etc/group") || !ustrcmp(path, "/etc/doas.conf") || !ustrcmp(path, "/etc/c4ix.conf") ||
         pat_is("/etc/dropbear/", 14, path);
 }
 static int left_out(char *path) {
@@ -588,6 +605,12 @@ static int a_menu = 0 - 1;              // menu=, -m: 0 short, 1 all; -1 not sai
 static int a_net = 0 - 1;               // net=, -n: 0 NAT, 1 bridged; -1 not said (as the control runs)
 static char a_disk[8], a_model[64], a_screen[16], a_hostname[64], a_default[32];
 static char a_comps[1024], a_svcs[256], a_vers[512];
+// the person (plan-nonroot.md NR6): user=, fullname=, pwhash= (a crypt
+// hash, $5$ or $6$: the password itself is never in the answers),
+// autologin=yes|no, admin=password|nopass. No user=: the disk is root's
+// alone, as before
+static char a_user[33], a_full[64], a_hash[160];
+static int a_autologin, a_nopass;
 static char ansbuf[4096];
 // VALUE of line KEY=VALUE at P (to its end) into OUT, MAX bytes
 static void val(char *p, char *out, int max) {
@@ -603,6 +626,7 @@ static int read_answers(char *path) {
     if ((n = uslurp(path, ansbuf, 4095)) < 0) return fail("the answers file cannot be read");
     ansbuf[n] = 0;
     a_screen[0] = 0; a_hostname[0] = 0; a_default[0] = 0; a_comps[0] = 0; a_svcs[0] = 0; a_vers[0] = 0; a_model[0] = 0;
+    a_user[0] = 0; a_full[0] = 0; a_hash[0] = 0; a_autologin = 0; a_nopass = 0;
     ustrcpy(a_disk, "hd0");
     p = ansbuf;
     while (*p) {
@@ -638,6 +662,11 @@ static int read_answers(char *path) {
             else if (!ustrncmp(p, "screen=", 7)) val(p + 7, a_screen, 16);
             else if (!ustrncmp(p, "timeout=", 8)) a_timeout = uatoi(p + 8);
             else if (!ustrncmp(p, "hostname=", 9)) val(p + 9, a_hostname, 64);
+            else if (!ustrncmp(p, "user=", 5)) val(p + 5, a_user, 33);
+            else if (!ustrncmp(p, "fullname=", 9)) val(p + 9, a_full, 64);
+            else if (!ustrncmp(p, "pwhash=", 7)) val(p + 7, a_hash, 160);
+            else if (!ustrncmp(p, "autologin=", 10)) { val(p + 10, v, 32); a_autologin = !ustrcmp(v, "yes"); }
+            else if (!ustrncmp(p, "admin=", 6)) { val(p + 6, v, 32); a_nopass = !ustrcmp(v, "nopass"); }
             else if (!ustrncmp(p, "eject=", 6)) a_eject = uatoi(p + 6);
             else if (!ustrncmp(p, "remove=", 7)) val(p + 7, a_remove, 1024);
             else if (!ustrncmp(p, "source=", 7)) {
@@ -656,8 +685,18 @@ static int read_answers(char *path) {
     }
     return 0;
 }
+// C, asked for, is left out: the source has not its package (use_packages).
+// A line to say so -- @warn for a front end; on stderr where none reads it,
+// but not in a dry run, whose "c4si: " lines setup and the desktop's
+// installer take for its refusal
+static void no_package(int c) {
+    if (progress) uprintf("@warn %s: %s is not among the packages here, so it is left out\n", c_name[c], c_package[c]);
+    else if (!dry) ufprintf(STDERR, "c4si: %s: %s is not among the packages here, so it is left out\n", c_name[c], c_package[c]);
+}
 // the components chosen: LIST's ("all": every one), base's and those
-// required, and what each depends on. 0, or 1 with a name not known
+// required, and what each depends on. 0, or 1 with a name not known. One
+// the source has no package for (c_nopkg) is left out, not refused: an
+// upgrade's install.conf may name it from a source that had it
 static int choose(char *list) {
     char *p, nm[NAMEW];
     int c, k, more;
@@ -671,7 +710,8 @@ static int choose(char *list) {
         nm[k] = 0;
         p = p + k;
         if (!k) continue;
-        if ((c = comp_of(nm)) < 0 || is_yes(c_hidden[c])) { ustrcpy(line, "no such component: "); ustrcat(line, nm); return fail(line); }
+        if ((c = comp_of(nm)) >= 0 && c_nopkg[c]) { no_package(c); continue; }
+        if (c < 0 || is_yes(c_hidden[c])) { ustrcpy(line, "no such component: "); ustrcat(line, nm); return fail(line); }
         c_sel[c] = 1;
     }
     // what they depend on, until nothing more is added
@@ -686,7 +726,7 @@ static int choose(char *list) {
                     while (*p == ' ') ++p;
                     k = 0; while (p[k] && p[k] != ' ' && k < NAMEW - 1) { nm[k] = p[k]; ++k; }
                     nm[k] = 0; p = p + k;
-                    if (k && (k = comp_of(nm)) >= 0 && !c_sel[k]) { c_sel[k] = 1; more = 1; }
+                    if (k && (k = comp_of(nm)) >= 0 && !c_sel[k] && !c_nopkg[k]) { c_sel[k] = 1; more = 1; }
                 }
             }
             ++c;
@@ -764,14 +804,12 @@ static int read_all(char *name, char *to, int max) {
 // the control's network: 1 when it is on the LAN (bridged: GRUB's bridged
 // entry, --control-bridge, or `vm net control bridge`), from the
 // hypervisor's INFO for machine 0 ("netmode bridge ..."), as vm.c asks it
-enum { R_A0 = 0x564, R_A1 = 0x568, R_A2 = 0x56c, R_A3 = 0x570, R_CMD = 0x574, R_RES = 0x578, C_INFO = 10, C_BOOTDEV = 36 };
+enum { C_INFO = 10, C_BOOTDEV = 36 };
 static char info_buf[1024];
 static int ctl_bridged() {
     char *q;
     if (!(__c4_info() & C4I_HV)) return 0;
-    *(int *)R_A0 = 0; *(int *)R_A1 = (int)info_buf; *(int *)R_A2 = sizeof info_buf - 1; *(int *)R_A3 = 0;
-    *(int *)R_CMD = C_INFO;
-    if (*(int *)R_RES < 0) return 0;
+    if (hv_call(C_INFO, 0, (int)info_buf, sizeof info_buf - 1, 0) < 0) return 0;
     info_buf[sizeof info_buf - 1] = 0;
     q = info_buf;
     while (*q) {
@@ -1236,7 +1274,14 @@ static int net_check() {
 
 // do the source's packages (the boot disc's, the repository's) have every
 // component? Then bypkg, and each one's size from them. 0, or (from the
-// repository) 1 and net_why where it cannot be used
+// repository) 1 and net_why where it cannot be used. A component that is
+// not required, whose package the source has not (make: pkgs/make.txt
+// publish: no, so neither the CD nor the public repository has make-32),
+// is left out -- not offered, not installed; where it was asked for,
+// no_package says so -- and the rest still goes in from the packages. Before 2026-12-27 it made a
+// CD install copy the whole system instead (records of base alone, at
+// version 0, none of the kernel: pkg upgrade then had no kernel-32 to
+// upgrade) and a repository unusable
 static int use_packages() {
     int c, k;
     bypkg = 0;
@@ -1245,6 +1290,10 @@ static int use_packages() {
     if (!load_index()) { if (a_src != SRC_CD) { ustrcpy(net_why, "the repository's INDEX could not be read"); return 1; } return 0; }
     c = 0;
     while (c < ncomp) {
+        if (!is_yes(c_hidden[c]) && c_package[c][0] && pkg_of(c_package[c]) < 0 && c != cbase && !is_yes(c_required[c])) {
+            if (c_sel[c]) no_package(c);
+            c_hidden[c] = "yes"; c_sel[c] = 0; c_nopkg[c] = 1;
+        }
         if (!is_yes(c_hidden[c]) && (!c_package[c][0] || pkg_of(c_package[c]) < 0)) {
             if (a_src == SRC_CD) return 0;
             ustrcpy(net_why, "the repository has no package for the component ");
@@ -1488,6 +1537,18 @@ static int put_packages() {
 
 // ---- the other word's system, on partition 3 (two) ----
 static int boot_file(char *name);
+static int fonts_ok, fonts_other;      // c4fonts.tar in this word's /boot, the other's: the menu's screen entries load it
+static int net_kernel(char *name);
+// the display's faces (plan-fonts) into IROOT's /boot: the repository's
+// kernel package's, else the boot disc's. 1 if they are there. (Not
+// boot_file: the two words' /boot have the same name for them)
+static int fonts_file() {
+    char from[PATHW], to[PATHW];
+    if (net_kernel("c4fonts.tar")) return 1;
+    join(to, iroot, "boot"); join(to, to, "c4fonts.tar");
+    join(from, src, "boot"); join(from, from, "c4fonts.tar");
+    return copy_one(from, to) >= 0;
+}
 // The components' packages carry the word (base-32, base-64): ON, the
 // other word's names in c_package and its INDEX read, pkg and /boot's
 // files at /mnt/other; off, this word's again
@@ -1593,6 +1654,7 @@ static int put_other(char *disk, int d) {
         }
         ++k;
     }
+    fonts_other = fonts_file();
     other_word(0);
     if (!upgrade) {
         p = TWO_ETC;
@@ -1742,6 +1804,7 @@ static int make_menu() {
         if (is_yes(v_screen[v])) o = ustpcpy(o, " --gui $c4pc_gui");
         o = ustpcpy(o, " "); o = subst(o, v_args[v], uatoi(v_word[v]) != word ? root3 : root_arg); o = ustpcpy(o, "\n");
         o = ustpcpy(o, "  module "); o = ustpcpy(o, bp); o = ustpcpy(o, v_module[v]); o = ustpcpy(o, " "); o = ustpcpy(o, v_module[v]);
+        if (is_yes(v_screen[v]) && (uatoi(v_word[v]) == word ? fonts_ok : fonts_other)) { o = ustpcpy(o, "\n  module "); o = ustpcpy(o, bp); o = ustpcpy(o, "c4fonts.tar c4fonts.tar fonts"); }
         o = ustpcpy(o, "\n}\n");
         ++k;
     }
@@ -1794,6 +1857,155 @@ static int write_file(char *path, char *s, int n) {
     if ((fd = uopen(path, O_WR + O_CREATE + O_TRUNCATE)) < 0) return 0 - 1;
     if (n && write(fd, s, n) != n) { uclose(fd); return 0 - 1; }
     return uclose(fd);
+}
+
+// ---- the person's account (plan-nonroot.md NR6) ----
+// The system's own users come over (root, the servers', nobody: uids below
+// 1000 and from 65534), the running system's people do not (the live CD's
+// live), and the person is added: uid 1000, a group of their own, in wheel
+// and users; root's password locked (decision 1: the person acts as root by
+// doas); /etc/doas.conf the person's way to root, by their password with
+// persist or with none; /etc/c4ix.conf the console's login, and the
+// automatic one where asked; their home, theirs and 0700.
+static char acct_buf[16384], acct_out[16384], acct_keep[2048];
+static int line_uid(char *l, int field) {
+    int k;
+    k = 0;
+    while (*l && *l != 10 && k < field) { if (*l == ':') ++k; ++l; }
+    if (k < field || *l < '0' || *l > '9') return 0 - 1;
+    return uatoi(l);
+}
+static int kept_name(char *l) {
+    // is L's first field among acct_keep's " NAME " list
+    char nm[40];
+    int k;
+    k = 0;
+    while (l[k] && l[k] != ':' && l[k] != 10 && k < 38) { nm[k + 1] = l[k]; ++k; }
+    nm[0] = ' '; nm[k + 1] = ' '; nm[k + 2] = 0;
+    return has_word(acct_keep, nm + 1, k) != 0;
+}
+// FILE's system lines, then ADD: BYID 1, a uid below 1000 or from 65534 in
+// field 2 (passwd); -1, a name acct_keep has (shadow)
+static int acct_rewrite(char *file, int bygid, char *add) {
+    char *p, *q, *o;
+    int n, id, sys;
+    if ((n = uslurp(file, acct_buf, 16383)) < 0) n = 0;
+    acct_buf[n] = 0;
+    o = acct_out;
+    p = acct_buf;
+    while (*p) {
+        q = p; while (*q && *q != 10) ++q;
+        id = line_uid(p, 2);
+        sys = bygid >= 0 ? (id >= 0 && (id < 1000 || id >= 65534)) : kept_name(p);
+        if (sys && o - acct_out + (q - p) + 2 < 16000) { memcpy(o, p, q - p); o = o + (q - p); *o++ = 10; }
+        p = *q ? q + 1 : q;
+    }
+    o = ustpcpy(o, add);
+    return write_file(file, acct_out, o - acct_out);
+}
+static void acct_names() {
+    // acct_keep: " root www ... nobody " -- the system users kept
+    char *p, *q;
+    int n, id, k;
+    acct_keep[0] = ' '; acct_keep[1] = 0;
+    if ((n = uslurp("/mnt/install/etc/passwd", acct_buf, 16383)) < 0) n = 0;
+    acct_buf[n] = 0;
+    p = acct_buf;
+    while (*p) {
+        q = p; while (*q && *q != 10) ++q;
+        id = line_uid(p, 2);
+        if (id >= 0 && (id < 1000 || id >= 65534)) {
+            k = ustrlen(acct_keep);
+            while (*p != ':' && p < q && k < 2040) acct_keep[k++] = *p++;
+            acct_keep[k++] = ' '; acct_keep[k] = 0;
+        }
+        p = *q ? q + 1 : q;
+    }
+}
+// the group lines, the person added to wheel's and users' members (the
+// running system's people taken out of every list)
+static int acct_groups(char *user) {
+    char *p, *q, *o, *m, nm[40];
+    int n, id, k, any;
+    if ((n = uslurp("/mnt/install/etc/group", acct_buf, 16383)) < 0) n = 0;
+    acct_buf[n] = 0;
+    o = acct_out;
+    p = acct_buf;
+    while (*p) {
+        q = p; while (*q && *q != 10) ++q;
+        id = line_uid(p, 2);
+        if (id >= 0 && (id < 1000 || id >= 65534) && o - acct_out + (q - p) + 80 < 16000) {
+            // NAME:x:GID: then the members, each kept if a system user's
+            m = p; k = 0;
+            while (m < q && k < 3) { if (*m == ':') ++k; ++m; }
+            memcpy(o, p, m - p); o = o + (m - p);
+            any = 0;
+            while (m < q) {
+                k = 0;
+                while (m < q && *m != ',' && k < 38) nm[k++] = *m++;
+                nm[k] = 0;
+                if (m < q) ++m;
+                if (k && has_word(acct_keep, nm, k)) { if (any) *o++ = ','; o = ustpcpy(o, nm); any = 1; }
+            }
+            if (ustarts(p, "wheel:") || ustarts(p, "users:")) { if (any) *o++ = ','; o = ustpcpy(o, user); }
+            *o++ = 10;
+        }
+        p = *q ? q + 1 : q;
+    }
+    o = ustpcpy(o, user); o = ustpcpy(o, ":x:1000:\n");
+    return write_file("/mnt/install/etc/group", acct_out, o - acct_out);
+}
+static int write_account() {
+    char line[400], *o;
+    int k, bad;
+    if (!a_user[0]) return 0;
+    bad = 0;
+    k = 0;
+    while (a_user[k]) { if (!((a_user[k] >= 'a' && a_user[k] <= 'z') || (a_user[k] >= '0' && a_user[k] <= '9') || a_user[k] == '_' || a_user[k] == '-')) bad = 1; ++k; }
+    if (bad || a_user[0] == '-' || !ustrcmp(a_user, "root")) return fail("user= is a name of a-z, 0-9, _ and -, not root's");
+    if (a_hash[0] != '$' || (a_hash[1] != '5' && a_hash[1] != '6') || a_hash[2] != '$') return fail("pwhash= is a crypt hash ($5$... or $6$...)");
+    k = 0;
+    while (a_full[k]) { if (a_full[k] == ':') a_full[k] = ' '; ++k; }
+    step("account", "your account, and root's password locked");
+    acct_names();
+    if (has_word(acct_keep, a_user, ustrlen(a_user))) return fail("user= is one of the system's own users");
+    o = line; o = ustpcpy(o, a_user); o = ustpcpy(o, ":x:1000:1000:"); o = ustpcpy(o, a_full); o = ustpcpy(o, ":/home/");
+    o = ustpcpy(o, a_user); o = ustpcpy(o, ":/bin/sh\n"); *o = 0;
+    if (acct_rewrite("/mnt/install/etc/passwd", 1, line) < 0) return fail("/etc/passwd could not be written");
+    // shadow: the kept users' lines, root's locked, the person's hash
+    o = line; o = ustpcpy(o, a_user); o = ustpcpy(o, ":"); o = ustpcpy(o, a_hash); o = ustpcpy(o, ":::::::\n"); *o = 0;
+    if (acct_rewrite("/mnt/install/etc/shadow", 0 - 1, line) < 0) return fail("/etc/shadow could not be written");
+    // root's password locked on an install; on an upgrade (decision 11) it
+    // stays as it was: the disk's owner may log in as root by it
+    if (!upgrade && (k = uslurp("/mnt/install/etc/shadow", acct_buf, 16383)) > 0) {
+        acct_buf[k] = 0;
+        if (ustarts(acct_buf, "root:")) {
+            o = acct_out; o = ustpcpy(o, "root:*:::::::\n");
+            k = 0; while (acct_buf[k] && acct_buf[k] != 10) ++k;
+            if (acct_buf[k]) o = ustpcpy(o, acct_buf + k + 1);
+            write_file("/mnt/install/etc/shadow", acct_out, o - acct_out);
+        }
+    }
+    uchmod("/mnt/install/etc/shadow", 384);
+    if (acct_groups(a_user) < 0) return fail("/etc/group could not be written");
+    o = line; o = ustpcpy(o, "# /etc/doas.conf (man doas.conf): the wheel group may act as anyone, by\n");
+    o = ustpcpy(o, a_nopass ? "# no password (the installer's choice).\npermit nopass :wheel\n"
+                            : "# their own password, asked again after 5 minutes (persist).\npermit persist :wheel\n");
+    *o = 0;
+    if (write_file("/mnt/install/etc/doas.conf", line, o - line) < 0) return fail("/etc/doas.conf could not be written");
+    uchmod("/mnt/install/etc/doas.conf", 384);
+    o = line; o = ustpcpy(o, "login on\n");
+    if (a_autologin) { o = ustpcpy(o, "autologin "); o = ustpcpy(o, a_user); o = ustpcpy(o, "\n"); }
+    *o = 0;
+    if (write_file("/mnt/install/etc/c4ix.conf", line, o - line) < 0) return fail("/etc/c4ix.conf could not be written");
+    uchmod("/mnt/install/etc/c4ix.conf", 420);
+    umkdir("/mnt/install/home");
+    o = line; o = ustpcpy(o, "/mnt/install/home/"); o = ustpcpy(o, a_user); *o = 0;
+    umkdir2(line, 448 | UMODE_GIVEN);
+    uchown(line, 1000, 1000, 0);
+    uchmod(line, 448);
+    if (progress) uprintf("@account %s%s\n", a_user, a_autologin ? " autologin" : "");
+    return 0;
 }
 // a service's boot script line, and whether it is the line's of service S
 static char *svc_line(char *s) {
@@ -1999,52 +2211,108 @@ static int write_records() {
     return 0;
 }
 
-// a guest's /etc/pkg.conf on the disk (above): the public repository's
-// line before the first repo line, the CD's line kept where CD. Only a
-// stock file is changed: one with the CD's line and not the public one.
-// 1 the public repository is its first now, 0 not
+// the disk's /etc/pkg.conf, on every install and upgrade (since
+// 2026-12-26; the user: "default to the HTTPS source, and allow users to
+// drop it back to HTTP if they need the performance"): the public
+// repository's line, so that pkg upgrade finds what is newer over the
+// internet. It goes after the other repo lines (the CD's: faster, where
+// the CD is in); a guest's goes first, as since 2026-12-21, its CD's line
+// kept only where the machine has the CD (CD). repo=http://pkgs.jaithe.dev/
+// makes it plain http. A pkg.conf that names an internet repository
+// already, or whose public line pkg repo --off took out, is left as it is
+// -- but for the http:// line c4si wrote before 2026-12-23, made https://
+// unless pkg repo --http chose it -- and a repo= of the public
+// repository's puts its line in all the same. base's own pkg.conf has the
+// public line after the CD's (since 2026-12-26), so a PC's is left as base
+// wrote it, and pkg verify finds it so; a guest's, nothing in it but the
+// CD's line, the public one and comments (PLAIN: base's, or c4si's), is
+// put in a guest's order all the same. pkg repo (pkg.c) writes these lines
+// and comments in the same words
 static char *PUBREPO = "repo https://pkgs.jaithe.dev/";
 static char *OLDPUB = "repo http://pkgs.jaithe.dev/";
-static int guest_pkgconf(int cd) {
-    char *p, *q, *o;
-    int n, put, has_cd, has_pub, has_old;
-    if ((n = uslurp("/mnt/install/etc/pkg.conf", text, sizeof text - 1)) <= 0) return 0;
+static char *MARK_PUB = "# the public repository, https (pkg repo --http: plain http, faster; --off: none)";
+static char *MARK_HTTP = "# the public repository, plain http: chosen for speed (pkg repo --https: back to https)";
+// a URL of the public repository's, either way
+static int pub_url(char *u) {
+    char *h;
+    if (!ustrncmp(u, "https://pkgs.jaithe.dev", 23)) h = u + 23;
+    else if (!ustrncmp(u, "http://pkgs.jaithe.dev", 22)) h = u + 22;
+    else return 0;
+    return *h == '/' || *h == ':' || *h == 10 || *h == 13 || !*h;
+}
+static int pub_line(char *p) { return !ustrncmp(p, "repo ", 5) && pub_url(p + 5); }
+// its comment: MARK_PUB, MARK_HTTP, pkg repo --off's, or c4si's of before
+static int pub_mark(char *p) { return !ustrncmp(p, "# the public repository", 23); }
+static int net_line(char *p) { return !ustrncmp(p, "repo http://", 12) || !ustrncmp(p, "repo https://", 13); }
+static char *next_ln(char *p) { while (*p && *p != 10) ++p; return *p ? p + 1 : p; }
+static void pub_pkgconf(int guest, int cd) {
+    char *p, *q, *o, *s, *mark, want[PATHW + 8];
+    int n, k, len, has_net, has_off, has_old, chosen, at, first, last, plain;
+    // the public line: repo='s, where it names the public repository
+    ustrcpy(want, PUBREPO);
+    if (pub_url(a_repo)) { ustrcpy(want, "repo "); cpy_to(want + 5, a_repo, PATHW); }
+    mark = !ustrncmp(want, "repo http://", 12) ? MARK_HTTP : MARK_PUB;
+    if ((n = uslurp("/mnt/install/etc/pkg.conf", text, sizeof text - 1)) < 0) n = 0;
     text[n] = 0;
-    has_cd = 0; has_pub = 0; has_old = 0;
+    has_net = 0; has_off = 0; has_old = 0; chosen = 0; plain = 1;
     p = text;
     while (*p) {
-        if (line_is(p, "repo /mnt/c4pc/pkgs")) has_cd = 1;
-        if (line_is(p, PUBREPO)) has_pub = 1;
+        if (*p != 10 && *p != 13 && *p != '#' && !pub_line(p) && !line_is(p, "repo /mnt/c4pc/pkgs") && !line_is(p, "repo /usr/share/pkgs")) plain = 0;
+        if (net_line(p)) has_net = 1;
         if (line_is(p, OLDPUB)) has_old = 1;
-        while (*p && *p != 10) ++p;
-        if (*p) ++p;
+        if (line_is(p, MARK_HTTP)) chosen = 1;
+        if (pub_mark(p) && !ustrncmp(p + 23, ": off", 5)) has_off = 1;
+        p = next_ln(p);
     }
-    if (has_pub && !has_old) return 1;
-    if (!has_cd && !has_old) return 0;                    // the person's own: as it is
-    o = buf; put = 0; p = text;
+    // the person's choice (or a repository of their own) kept, but where
+    // repo= asks for the public one otherwise
+    if (!ustrcmp(want, PUBREPO) && (has_off || (has_net && !(has_old && !chosen) && !(guest && plain)))) return;
+    // (a guest's plain file whose http line pkg repo --http chose: kept http)
+    if (!ustrcmp(want, PUBREPO) && chosen && has_old) { ustrcpy(want, OLDPUB); mark = MARK_HTTP; }
+    o = buf; at = 0 - 1; first = 0 - 1; last = 0 - 1; p = text;
     while (*p) {
-        q = p; while (*q && *q != 10) ++q;
-        // the old http line: the https one in its place (or none, where
-        // the file has that already)
-        if (line_is(p, OLDPUB)) {
-            if (!has_pub) { o = ustpcpy(o, PUBREPO); *o = 10; ++o; }
-            p = *q ? q + 1 : q;
-            continue;
-        }
-        if (!put && !has_pub && !has_old && !ustrncmp(p, "repo ", 5)) {
-            o = ustpcpy(o, "# the public repository (c4si: this machine is the hypervisor's, with no CD)\n");
-            o = ustpcpy(o, PUBREPO); *o = 10; ++o; put = 1;
-        }
-        if (!cd && line_is(p, "repo /mnt/c4pc/pkgs")) { p = *q ? q + 1 : q; continue; }
+        q = next_ln(p);
+        // the public lines and their comments out: the one wanted goes where the first was
+        if (pub_line(p) || pub_mark(p)) { if (at < 0) at = o - buf; p = q; continue; }
+        if (guest && !cd && line_is(p, "repo /mnt/c4pc/pkgs")) { p = q; continue; }
+        s = o;
         while (p < q) { *o = *p; ++o; ++p; }
-        if (*p) { *o = 10; ++o; ++p; }
+        if (o[0 - 1] != 10) { *o = 10; ++o; }
+        if (!ustrncmp(s, "repo ", 5)) { if (first < 0) first = s - buf; last = o - buf; }
     }
-    *o = 0;
-    if (write_file("/mnt/install/etc/pkg.conf", buf, o - buf) < 0) return 0;
-    // first, as it says, only where its first repo line is the public one
-    p = buf;
-    while (*p && ustrncmp(p, "repo ", 5)) { while (*p && *p != 10) ++p; if (*p) ++p; }
-    return line_is(p, PUBREPO);
+    len = o - buf;
+    // (a guest's goes before its first repository, or where it was if earlier)
+    k = guest && first >= 0 ? (at >= 0 && at < first ? at : first) : at >= 0 ? at : last >= 0 ? last : len;
+    // the lines after K aside (into text), the public line, then them
+    n = 0; while (k + n < len) { text[n] = buf[k + n]; ++n; }
+    o = ustpcpy(buf + k, mark); *o = 10; ++o;
+    o = ustpcpy(o, want); *o = 10; ++o;
+    k = 0; while (k < n) { *o = text[k]; ++o; ++k; }
+    if (write_file("/mnt/install/etc/pkg.conf", buf, o - buf) < 0) warn("/etc/pkg.conf could not be written: pkg upgrade may not find the public repository");
+}
+// what the disk's /etc/pkg.conf asks over the internet (@repo): its first
+// such line's URL into repo_at; 1 the first repo line, 3 after others
+// (the CD's), 0 none
+static char repo_at[PATHW];
+static int pkgconf_says() {
+    char *p, *q;
+    int n, k, nth;
+    if ((n = uslurp("/mnt/install/etc/pkg.conf", text, sizeof text - 1)) <= 0) return 0;
+    text[n] = 0;
+    p = text; nth = 0;
+    while (*p) {
+        if (!ustrncmp(p, "repo ", 5)) {
+            ++nth;
+            if (net_line(p)) {
+                q = p + 5; k = 0;
+                while (*q && *q != 10 && *q != 13 && *q != ' ' && k < PATHW - 1) { repo_at[k] = *q; ++k; ++q; }
+                repo_at[k] = 0;
+                return nth == 1 ? 1 : 3;
+            }
+        }
+        p = next_ln(p);
+    }
+    return 0;
 }
 
 // installed from the repository (source=net, both): the disk's
@@ -2052,10 +2320,14 @@ static int guest_pkgconf(int cd) {
 // pkg upgrade finds it; with ca=, that CA (copied to /etc/pkg/repo-ca.crt)
 // is the one its certificate must lead to. 1 when it is the first now
 static int src_pkgconf() {
-    char *p, *q, *o, want[PATHW + 8], cal[64];
-    int n, put;
+    char *p, *q, *o, *why, want[PATHW + 8], cal[64];
+    int n, put, pub;
     if (a_src == SRC_CD) return 0;
     ustrcpy(want, "repo "); ustrcat(want, a_repo);
+    // the public repository's: its own comment (pkg repo knows it), the
+    // one above where pub_pkgconf put its line taken out
+    pub = pub_url(a_repo);
+    why = pub ? (!ustrncmp(a_repo, "http://", 7) ? MARK_HTTP : MARK_PUB) : "# the repository C4IX was installed from (c4si)";
     if ((n = uslurp("/mnt/install/etc/pkg.conf", text, sizeof text - 1)) < 0) n = 0;
     text[n] = 0;
     cal[0] = 0;
@@ -2069,18 +2341,18 @@ static int src_pkgconf() {
         q = p; while (*q && *q != 10) ++q;
         // the repository's line, and a ca line, go where the first repo line was
         if (!put && (!ustrncmp(p, "repo ", 5) || !ustrncmp(p, "ca ", 3))) {
-            o = ustpcpy(o, "# the repository C4IX was installed from (c4si)\n");
+            o = ustpcpy(o, why); *o = 10; ++o;
             o = ustpcpy(o, want); *o = 10; ++o;
             if (cal[0]) { o = ustpcpy(o, cal); *o = 10; ++o; }
             put = 1;
         }
-        // ... and not again where it had them
-        if (line_is(p, want) || (cal[0] && !ustrncmp(p, "ca ", 3))) { p = *q ? q + 1 : q; continue; }
+        // ... and not again where it had them (nor their comment)
+        if (line_is(p, want) || line_is(p, why) || (pub && pub_mark(p)) || (cal[0] && !ustrncmp(p, "ca ", 3))) { p = *q ? q + 1 : q; continue; }
         while (p < q) { *o = *p; ++o; ++p; }
         if (*p) { *o = 10; ++o; ++p; }
     }
     if (!put) {
-        o = ustpcpy(o, "# the repository C4IX was installed from (c4si)\n");
+        o = ustpcpy(o, why); *o = 10; ++o;
         o = ustpcpy(o, want); *o = 10; ++o;
         if (cal[0]) { o = ustpcpy(o, cal); *o = 10; ++o; }
     }
@@ -2130,6 +2402,9 @@ static int put_system1(char *disk, int d, int p1, char *dev1, int guest) {
             if (uatoi(v_word[v_order[k]]) == word && (boot_file(v_machine[v_order[k]]) < 0 || boot_file(v_module[v_order[k]]) < 0)) return fail("c4pc or the kernel could not be copied into /boot");
             ++k;
         }
+        // the display's faces (plan-fonts), when the boot disc or the
+        // repository has them: without, c4pc draws in its own
+        fonts_ok = fonts_file();
         k = make_menu();
         if (write_file("/mnt/install/boot/grub/grub.cfg", cfg, k) < 0) return fail("/boot/grub/grub.cfg cannot be made");
         // ... and UEFI's GRUB's (partition 4 finds it), multiboot2's
@@ -2153,11 +2428,29 @@ static int put_system1(char *disk, int d, int p1, char *dev1, int guest) {
     if (answered && !upgrade && write_rc() < 0) warn("/etc/rc could not be written");
     if (write_apps() < 0) warn("/etc/desktop.apps could not be written");
     if (a_hostname[0]) { k = ustrlen(a_hostname); a_hostname[k] = 10; write_file("/mnt/install/etc/hostname", a_hostname, k + 1); a_hostname[k] = 0; }
+    // decision 11: an upgrade adds the person only to a disk with nobody but
+    // root and the system's users
+    if (answered && upgrade && a_user[0]) {
+        int pn, pk;
+        pk = 0;
+        if ((pn = uslurp("/mnt/install/etc/passwd", acct_buf, 16383)) > 0) { acct_buf[pn] = 0; pk = count_people(acct_buf); }
+        if (pk > 0) warn("the disk has its people already: user= is not added on an upgrade");
+        else if (write_account() < 0) return 1;
+    } else if (answered && !upgrade && write_account() < 0) return 1;
     if (write_conf(disk) < 0) warn("/etc/install.conf could not be written");
-    repo = guest && guest_pkgconf(boot_disc());
-    if (bypkg && src_pkgconf()) repo = 2;
+    pub_pkgconf(guest, boot_disc());
+    if (bypkg) src_pkgconf();
+    repo = pkgconf_says();
     if (!bypkg) write_records();
     if (two && put_other(disk, d)) return 1;
+    // the other word's faces were put in its /boot just now (put_other): the
+    // menus again, its screen entries loading them
+    if (two && fonts_other && !guest) {
+        k = make_menu();
+        if (write_file("/mnt/install/boot/grub/grub.cfg", cfg, k) < 0) return fail("/boot/grub/grub.cfg cannot be made");
+        if ((k = efi_menu(cfg, k, cfg2, CFGMAX + 4096)) < 0 || write_file("/mnt/install/boot/grub/grub-efi.cfg", cfg2, k) < 0)
+            return fail("/boot/grub/grub-efi.cfg cannot be made");
+    }
     step("finish", "writing everything out");
     ksys(SYS_SYNC, 0, 0, 0);
     if (ksys(SYS_UMOUNT, (int)"/mnt/install", 0, 0) < 0) warn("/mnt/install could not be unmounted: it is written, but shut down before you boot from it");
@@ -2171,12 +2464,10 @@ static int put_system1(char *disk, int d, int p1, char *dev1, int guest) {
     // / on DEV1 (the hypervisor asked: its answer says)
     asked = 0;
     if (guest && !ustrcmp(disk, "hd0")) {
-        *(int *)R_A0 = 1; *(int *)R_A1 = (int)dev1; *(int *)R_A2 = ustrlen(dev1); *(int *)R_A3 = 0;
-        *(int *)R_CMD = C_BOOTDEV;
-        asked = *(int *)R_RES >= 0;
+        asked = hv_call(C_BOOTDEV, 1, (int)dev1, ustrlen(dev1), 0) >= 0;
         if (progress) uprintf("@boots %s\n", asked ? "disk" : "ask");
     } else if (guest && progress) uprintf("@boots other\n");
-    if (repo && progress) uprintf("@repo %s\n", repo == 2 ? a_repo : PUBREPO + 5);
+    if (repo && progress) uprintf("@repo%s %s\n", repo == 3 ? "-after" : "", repo_at);
     if (progress) { uprintf("@done %d %d %s\n", kb_done, n_files, disk); return 0; }
     uprintf("\n");
     if (upgrade) uprintf("  c4si: upgraded: %d files written, %d directories, %d MB; your own files as they were", n_files, n_dirs, kb_done / 1024);
@@ -2196,7 +2487,8 @@ static int put_system1(char *disk, int d, int p1, char *dev1, int guest) {
         uprintf(".\n  C4IX boots from %s now: take the CD out (or boot from the disk first,\n", disk);
         uprintf("  the VM's BIOS settings) and reboot. / is %s's: every change is kept.\n", dev1);
     }
-    if (repo) uprintf("  Packages: pkg asks %s first (/etc/pkg.conf).\n", repo == 2 ? a_repo : PUBREPO + 5);
+    if (repo == 1) uprintf("  Packages: pkg asks %s first (/etc/pkg.conf).\n", repo_at);
+    if (repo == 3) uprintf("  Packages: pkg asks this disk's and the CD's packages first, then %s\n  (/etc/pkg.conf; pkg repo --http makes that plain http, faster).\n", repo_at);
     uprintf("\n");
     return 0;
 }
@@ -2404,6 +2696,20 @@ static int up_main(char *disk, int d, int yes, int guest, int hvdef) {
 }
 
 // a disk's /etc/install.conf, which probe read into text: a line each
+// the people in passwd text P: lines whose uid is 1000 to 65533
+static int count_people(char *p) {
+    int n, k, id;
+    char *q;
+    n = 0;
+    while (*p) {
+        q = p; k = 0;
+        while (*q && *q != 10 && k < 2) { if (*q == ':') ++k; ++q; }
+        if (k == 2 && *q >= '0' && *q <= '9') { id = uatoi(q); if (id >= 1000 && id < 65534) ++n; }
+        while (*p && *p != 10) ++p;
+        if (*p) ++p;
+    }
+    return n;
+}
 static void had_lines(char *nm) {
     char *p, *q;
     int c;
@@ -2419,7 +2725,7 @@ static void had_lines(char *nm) {
 // --probe: the disks, the system, the components and versions (above)
 static int probe() {
     char nm[8], model[64], sys[16], fl[64], t[16];
-    int k, n, ro, sectors, parts, t1, d, st, size, hadn;
+    int k, n, ro, sectors, parts, t1, d, st, size, hadn, people;
     n = ndisks();
     uprintf("@word %d\n@lm %d\n@hv %d\n@bridged %d\n@guest %d\n@cd %d\n", word, (__c4_info() & C4I_LM) != 0,
         (__c4_info() & C4I_HV) != 0, ctl_bridged(), (__c4_info() & C4I_HVG) != 0, boot_disc());
@@ -2434,6 +2740,7 @@ static int probe() {
             ustrcat(fl, ",parts="); ustrcat(fl, uitoa(parts, t));
             ustrcpy(sys, parts ? "other" : "none");
             hadn = 0;
+            people = 0 - 1;
             if (t1 == 0x83 && !disk_busy(nm)) {
                 umkdir("/mnt"); umkdir("/mnt/probe");
                 if (ksys(SYS_MOUNT, 8 + d * 4, (int)"/mnt/probe", 1) >= 0) {
@@ -2444,12 +2751,15 @@ static int probe() {
                             if (menu_is64(buf)) ustrcpy(sys, "c4ix64");
                         }
                         if ((k = uslurp("/mnt/probe/etc/install.conf", text, 16383)) > 0) { text[k] = 0; hadn = k; }
+                        // its people (decision 11: an upgrade offers the account to a disk with none)
+                        if ((k = uslurp("/mnt/probe/etc/passwd", buf, BUFSZ - 1)) > 0) { buf[k] = 0; people = count_people(buf); }
                     }
                     ksys(SYS_UMOUNT, (int)"/mnt/probe", 0, 0);
                 }
             }
             uprintf("@disk %s %d %s %s %s\n", nm, sectors, fl, sys, model);
             if (hadn) had_lines(nm);
+            if (people >= 0) uprintf("@people %s %d\n", nm, people);
         }
         ++d;
     }

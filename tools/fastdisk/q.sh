@@ -27,7 +27,7 @@ timeout 7200 "$Q" -accel kvm -cpu host -smp 2 -m 1024 -machine pc,vmport=off -di
   "${k[@]}" -append "--mmu --no-store -- --no-top" 2> $G/logs/$N-qemu.err &
 q=$!
 mapfile -t steps < $S
-QSER_T=3000 python3 src/c4pc/qser.py $G/$N.sock $G/logs/$N.txt "${steps[@]}" > $G/logs/$N-qser.out
+QSER_T=3000 python3 src/c4pc/tests/qser.py $G/$N.sock $G/logs/$N.txt "${steps[@]}" > $G/logs/$N-qser.out
 echo "qser exit $?" >> $G/logs/$N-qser.out
 kill $q 2> /dev/null; wait $q 2> /dev/null
 du -h --apparent-size $G/fs.img; du -h $G/fs.img $G/raw.img

@@ -47,7 +47,9 @@ enum { C_NAME = 1, C_MB = 2, C_ARGS = 3, C_NEW = 4, C_START = 5, C_STOP = 6, C_A
        C_SCREEN = 38,                   /* a screen's changes as tiles, for hvweb's view (tiles.h) */
        C_SPARSE = 39, C_ALLOC_ASK = 40, C_ALLOC_DONE = 41, C_SPHELD = 42,   /* sparse images (plan-2gb A5) */
        C_SPRESET = 43, C_SPGEN = 44,
-       C_TRIMON = 45, C_PUNCH_ASK = 46, C_PUNCH_DONE = 47 };   /* a sparse image's discards (plan-trim) */
+       C_TRIMON = 45, C_PUNCH_ASK = 46, C_PUNCH_DONE = 47,      /* a sparse image's discards (plan-trim) */
+       C_SETUP = 48,                    /* a machine made from one record (plan-spflush) */
+       C_HOME = 49, C_HOMEGET = 50, C_HOMEGEN = 51 };   /* a C4DOS guest's home drive, B: (home_*) */
 enum { S_FREE, S_MADE, S_RUN, S_HALT, S_PAUSE };
 /* what a machine is: c4m's (K_C4), or Linux on OpenRISC 1000 (K_OR1K, plan
  * B: pc/hvor1k.c's c4or1k; it has no machine, m is 0). One K_OR1K runs at a
@@ -60,6 +62,8 @@ typedef struct vm {
   char host[65];                       /* what it calls itself (SETHOST), or "" */
   u8 *img; u32 img_len; u8 *tar; u32 tar_len;
   machine *m; drive *drives[4];
+  drive *home; u8 *home_tar;           /* its home drive, B: (HOME), and the tar it was given from */
+  volatile u32 home_gen;               /* ... changed: its files written or removed since (HOMEGEN) */
   blkdev *disk;                        /* its hd0, a file of VM 0's (hv_disk) */
   blkdev *swap;                        /* its swap: a file of VM 0's, or 0 */
   struct xmap *cd; u32 cd_blocks;      /* its CD, an ISO file of VM 0's */
@@ -217,6 +221,54 @@ static u8 *ctl_copy(u32 addr, u32 len) {
   return p;
 }
 
+/* ---- a C4DOS guest's home drive, B: (2026-12-27). C4DOS's disk says
+ * DRIVES.SYS HOME=B:, which the page gives it from the browser's store; a
+ * hypervisor guest had A: (its boot archive) and the CD alone, and DOS said
+ * it had no home. Now vm up gives it one (HOME): a drive of files that can
+ * be written, made of /vm/NAME/home.tar, and vm's helper (vm home) takes
+ * its files back as a tar (HOMEGET) whenever they changed (HOMEGEN) and
+ * writes VM 0's file. Its memory: what the guest writes, held until the
+ * machine is taken out (DELETE) ---- */
+enum { HOME_MAX = 64u << 20 };          /* a home's tar, at most */
+static void home_changed(drive *d) { int id = (int)(uintptr_t)d->ctx; if (id > 0 && id < HV_MAX) vms[id].home_gen++; }
+static void home_sink(drive *d, const char *name, blob *b) { (void)name; (void)b; home_changed(d); }
+static void home_remove(drive *d, const char *name) { (void)name; home_changed(d); }
+static void tar_octal(u8 *f, int w, u32 v) {
+  f[w - 1] = 0;
+  for (int k = w - 2; k >= 0; k--) { f[k] = (u8)('0' + (v & 7)); v >>= 3; }
+}
+/* the home drive's files as a ustar, into OUT (0: none, its size alone): its
+ * size, -1 a file's bytes not to be had */
+static i64 home_tar_make(drive *d, u8 *out) {
+  u32 i = 0; const char *k; void *v; i64 n = 0;
+  while (smap_next(d->files, &i, &k, &v)) {
+    blob *b = v;
+    size_t kl = strlen(k);
+    if (!b || kl == 0 || kl > 255) continue;
+    if (!blob_ready(b)) return -1;
+    if (out) {
+      u8 *h = out + n;
+      memset(h, 0, 512);
+      /* a name past 100 bytes: its directories in ustar's prefix */
+      size_t cut = 0;
+      if (kl > 100) { for (size_t j = kl - 100; j < kl && j <= 155; j++) if (k[j - 1] == '/') { cut = j; break; } if (!cut) continue; }
+      memcpy(h, k + cut, kl - cut);
+      if (cut) memcpy(h + 345, k, cut - 1);
+      tar_octal(h + 100, 8, 0644); tar_octal(h + 108, 8, 0); tar_octal(h + 116, 8, 0);
+      tar_octal(h + 124, 12, b->len); tar_octal(h + 136, 12, 0);
+      h[156] = '0'; memcpy(h + 257, "ustar", 6); h[263] = '0'; h[264] = '0';
+      memset(h + 148, ' ', 8);
+      u32 sum = 0; for (int j = 0; j < 512; j++) sum += h[j];
+      tar_octal(h + 148, 7, sum); h[155] = ' ';
+      memcpy(h + 512, b->bytes, b->len);
+      memset(h + 512 + b->len, 0, (512 - (b->len & 511)) & 511);
+    }
+    n += 512 + (((i64)b->len + 511) & ~(i64)511);
+  }
+  if (out) memset(out + n, 0, 1024);
+  return n + 1024;
+}
+
 /* ---- a guest's disk or CD: a file of VM 0's on an IDE disk, as the
  * sectors its ext2 keeps it in (C4IX's SYS_FMAP: `vm` gives them as
  * extents). Read and written on the PC's disk directly, with no turn of
@@ -275,7 +327,9 @@ struct xmap { u32 n, sectors; u32 *e;                 /* e: 4 words an extent */
   u32 gen;                                            /* C_DISK's: a helper of another image's is told no */
   u32 tspb; struct sppunch *pq; int npq;              /* discards (above): VM 0's sectors a block, the punches */
   unsigned long long trimmed;                         /* sectors cut out of the map by discards */
-  u32 ndisc, nfreed, nzeroed; };                      /* discards, held pieces they freed, and zeroed part of */
+  u32 ndisc, nfreed, nzeroed;                         /* discards, held pieces they freed, and zeroed part of */
+  volatile i64 asked_at;                              /* when VM 0's helper last asked (C_ALLOC_ASK, C_PUNCH_ASK): it polls every 10 ms */
+  int silent; };                                      /* its silence said (sp_silent) */
 static struct xmap *sp_map(int id);
 static struct xmap *xmap_new(u32 table, u32 n, u32 sectors) {
   if (n > (1u << 20) || (!n && !sectors)) return 0;   /* none: a sparse image not yet written */
@@ -473,10 +527,28 @@ static int xblk_discard(blkdev *b, u32 lba, u32 n) {
   }
   return 0;
 }
+/* ... and a flush that may say not yet (dev.c BLK_CMD 11: plan-spflush fix
+ * 4): pieces still held, 1, and the guest is NOT paused for it -- its
+ * kernel asks again, and says its sync failed after a while; nothing held
+ * is dropped, and written when VM 0 makes room. Else the disks' flush, as
+ * xblk_flush */
+static int xblk_flush_try(blkdev *b) {
+  struct xmap *x = ((xblk *)b)->x;
+  if (x->held) return 1;
+  u32 done = 0; int r = 0;
+  for (u32 k = 0; k < x->n; k++) {
+    u32 d = x->e[4 * k + 1];
+    if (d >= 32 || (done >> d & 1)) continue;
+    done |= 1u << d;
+    if (ctl->blk[d]->flush && ctl->blk[d]->flush(ctl->blk[d])) r = -1;
+  }
+  return r;
+}
 static blkdev *xmap_blk(struct xmap *x, const char *name) {
   xblk *d = xmalloc(sizeof *d);
   memset(d, 0, sizeof *d);
   d->b.sectors = x->sectors; d->b.flags = 0; d->b.rw = xblk_rw; d->b.flush = xblk_flush; d->b.ctx = x; d->x = x;
+  d->b.flush_try = xblk_flush_try;
   const char *t = "a file of VM 0's: ";
   int k = 0;
   while (*t && k < 47) d->b.what[k++] = *t++;
@@ -921,8 +993,9 @@ static int start(int id) {
   if (v->tar && !v->bootdisk) drive_add_tar(v->drives[0], v->tar, v->tar_len);
   v->drives[0]->kind = "boot";
   int nd = 1;
+  if (v->home) { v->drives[1] = v->home; nd = 2; }   /* B:, its home (HOME) */
   if (v->cd || v->pc_cd) {
-    v->drives[1] = drive_new(0); v->drives[1]->kind = "none";
+    if (!v->home) { v->drives[1] = drive_new(0); v->drives[1]->kind = "none"; }
     v->drives[2] = v->pc_cd ? v->pc_cd : cdrom_image(xmap_cd_rd, v->cd, v->cd_blocks, "an ISO of VM 0's");
     nd = 3;
   }
@@ -1433,7 +1506,7 @@ static i32 sp_call(i32 c, i32 *a) {
   vm *v = &vms[a[0]];
   /* A0's disk is sparse: its holes' writes held (VM 0's vm, at vm up) */
   /* ... its piece's sectors (vm's helper asks VM 0's file for that many at a time) */
-  if (c == C_SPARSE) { if (!x->pend) x->pend = xmalloc(SP_HARD * sizeof *x->pend); return SP_SECT; }
+  if (c == C_SPARSE) { if (!x->pend) x->pend = xmalloc(SP_HARD * sizeof *x->pend); if (!x->asked_at) x->asked_at = plat_now_ms(); return SP_SECT; }
   if (c == C_SPHELD) return x->held + x->npq;     /* (its punches too: vm drains them as well) */
   if (c == C_SPGEN) return (i32)x->gen;
   /* its pieces left asked (a helper gone mid-piece) or full (VM 0's disk
@@ -1466,6 +1539,7 @@ static i32 sp_call(i32 c, i32 *a) {
    * 0 none, -2 another disk's helper */
   if (c == C_PUNCH_ASK) {
     if (a[1] && (u32)a[1] != x->gen) return -2;
+    x->asked_at = plat_now_ms();
     if (!x->npq) return 0;
     word t[2];
     int r = 0;
@@ -1494,6 +1568,7 @@ static i32 sp_call(i32 c, i32 *a) {
   /* the next MB it wants made: its number, or -1 */
   if (c == C_ALLOC_ASK) {
     if (a[1] && (u32)a[1] != x->gen) return -2;   /* another disk's helper: this is not its image */
+    x->asked_at = plat_now_ms();
     if (!x->held) return -1;                      /* nothing held: no lock taken */
     dev_blk_hold(1);
     int r = -1;
@@ -1615,6 +1690,7 @@ static int answer_buf(i32 c, const i32 *a, int me, u32 *addr, u32 *len) {
       at = (u32)a[1]; n = (u32)a[2] * (u32)a[3] * WB; break;
     case C_VIEW: if (!a[1]) return 0; at = (u32)a[1]; n = 4 * WB; break;
     case C_SCREEN: at = (u32)a[2]; n = a[3] < 0 ? 0 : (u32)a[3] > (4u << 20) ? 4u << 20 : (u32)a[3]; break;
+    case C_HOMEGET: at = (u32)a[1]; n = a[2] < 0 ? 0 : (u32)a[2] > HOME_MAX ? HOME_MAX : (u32)a[2]; break;
     case C_BOOTDEV: if (me != 0) return 0; at = (u32)a[0]; n = (u32)a[1] > 64 ? 64 : (u32)a[1]; break;
     case C_VIEWREQ: if (a[1]) return 0; at = (u32)a[0]; n = (u32)a[2] > 64 ? 64 : (u32)a[2]; break;
     default: return 0;
@@ -1622,12 +1698,41 @@ static int answer_buf(i32 c, const i32 *a, int me, u32 *addr, u32 *len) {
   *addr = at; *len = n;
   return n > 0;
 }
-static i32 command(machine *m, i32 c) {
+/* a machine made, in the first free slot: NAME ("guest" if none), its
+ * kernel's ARGS, MB, MMU, CPUS, KIND, its image's ILEN bytes at IMG and its
+ * boot archive's TLEN at TAR in VM 0's memory (C_NEW's, C_SETUP's). The id;
+ * -2 no memory for its files, -3 no free slot */
+static i32 new_machine(const char *name, const char *args, u32 mb, int mmu, int cpus, int kind, u32 img, u32 ilen, u32 tar, u32 tlen) {
+  int id = 1;
+  while (id < HV_MAX && vms[id].state != S_FREE) id++;
+  if (id == HV_MAX) return -3;
+  vm *g = &vms[id];
+  memset(g, 0, sizeof *g);
+  g->kind = kind;
+  if (g->kind != K_OR1K && !(g->img = ctl_copy(img, ilen))) return -2;
+  if (g->kind != K_OR1K) g->e = eng_for(g->img, ilen);   /* its engine: its kernel's word's */
+  if (tlen && !(g->tar = ctl_copy(tar, tlen))) { xfree(g->img); g->img = 0; return -2; }
+  g->img_len = ilen; g->tar_len = tlen;
+  memcpy(g->name, name[0] ? name : "guest", sizeof g->name < sizeof pend_name ? sizeof g->name : sizeof pend_name);
+  g->name[sizeof g->name - 1] = 0;
+  memcpy(g->args, args, sizeof g->args < sizeof pend_args ? sizeof g->args : sizeof pend_args);
+  g->args[sizeof g->args - 1] = 0;
+  g->mb = mb; g->mmu = mmu; g->cpus = cpus;
+  g->state = S_MADE;
+  if (g->kind == K_OR1K) g->cpus = 1;
+  hv_out("c4pc: hv: vm"); outn(id); hv_out(" "); hv_out(g->name); hv_out(" made\n");
+  return id;
+}
+/* command C with ARGS (four words): the window's own (A0-A3), or a call
+ * record's (hv_record) */
+static i32 command_a(machine *m, i32 c, const i32 *args);
+static i32 command(machine *m, i32 c) { return command_a(m, c, win(m)); }
+static i32 command_a(machine *m, i32 c, const i32 *args) {
   int me = vm_of(m);
   cm = m;
   vm *v = &vms[me]; (void)v;
   i32 *a = win_args;
-  memcpy(a, win(m), sizeof win_args);
+  memcpy(a, args, sizeof win_args);
   /* its answer's pages first: a fault now, not after it acted (answer_buf);
    * a buffer that is not memory at all (a plain machine's, past its end:
    * the probe refuses it) is -1, and the command not done */
@@ -1711,25 +1816,39 @@ static i32 command(machine *m, i32 c) {
       return 0;
     }
     case C_NEW: {
-      int id = 1;
-      while (id < HV_MAX && vms[id].state != S_FREE) id++;
-      if (id == HV_MAX) return -1;
-      vm *g = &vms[id];
-      memset(g, 0, sizeof *g);
-      g->kind = pend_kind;
-      if (g->kind != K_OR1K && !(g->img = ctl_copy((u32)a[0], (u32)a[1]))) return -2;
-      if (g->kind != K_OR1K) g->e = eng_for(g->img, (u32)a[1]);   /* its engine: its kernel's word's */
-      if (a[3] && !(g->tar = ctl_copy((u32)a[2], (u32)a[3]))) { xfree(g->img); g->img = 0; return -2; }
-      g->img_len = (u32)a[1]; g->tar_len = (u32)a[3];
-      memcpy(g->name, pend_name[0] ? pend_name : "guest", sizeof g->name);
-      g->name[sizeof g->name - 1] = 0;
-      memcpy(g->args, pend_args, sizeof g->args);
-      g->mb = pend_mb; g->mmu = pend_mmu; g->cpus = pend_cpus;
-      g->state = S_MADE;
-      if (g->kind == K_OR1K) g->cpus = 1;
+      i32 id = new_machine(pend_name, pend_args, pend_mb, pend_mmu, pend_cpus, pend_kind, (u32)a[0], (u32)a[1], (u32)a[2], (u32)a[3]);
       pend_name[0] = 0; pend_args[0] = 0; pend_mb = 64; pend_mmu = 0; pend_cpus = 1; pend_kind = K_C4;
-      hv_out("c4pc: hv: vm"); outn(id); hv_out(" "); hv_out(g->name); hv_out(" made\n");
-      return id;
+      return id == -3 ? -1 : id;
+    }
+    /* A machine made from one record (plan-spflush): C_NAME, C_MB, C_ARGS,
+     * C_HOSTSYS and C_NEW stage it across five calls, and two programs
+     * making machines at once (vm up beside vm autostart, or hvweb's) could
+     * mix them. A0 is the address of 12 of VM 0's words: the name's address,
+     * MB, the MMU (as C_MB's), CPUs, the arguments' address, the kernel's
+     * host system's address (0: none), the image's address and bytes, the
+     * boot archive's address and bytes, 1 if a host system is wanted, and
+     * the boot archive's host system's address (C_HOSTSYS's A1: libjs's;
+     * none here, as C_HOSTSYS reads only A0). All of
+     * it read before anything is made (a page not there is the asker's fault
+     * now). The id; -2 no memory for its files, -3 no free slot, -4 the record
+     * or its host system not to be had. (An older c4pc answers -1: vm then
+     * stages it as before.) The staged C_NAME... of others are left alone */
+    case C_SETUP: {
+      u32 wb = (u32)eng_of(m)->wb;
+      u8 r[12 * 8];
+      u32 w[12];
+      char nm[sizeof pend_name], ag[sizeof pend_args], hs[32];
+      if ((wb != 4 && wb != 8) || dev_dma_read(m, (u32)a[0], 12 * wb, r) != 12 * wb) return -4;
+      for (int k = 0; k < 12; k++) memcpy(&w[k], r + (u32)k * wb, 4);
+      nm[0] = ag[0] = hs[0] = 0;
+      if (w[0]) ctl_string(w[0], nm, sizeof nm);
+      if (w[4]) ctl_string(w[4], ag, sizeof ag);
+      if (w[5]) ctl_string(w[5], hs, sizeof hs);
+      int kind = K_C4;
+      if (w[10]) { if (strcmp(hs, "linux-openrisc1000")) return -4; kind = K_OR1K; }
+      u32 mb = (i32)w[1] < 4 ? 4 : w[1] > 1024 ? 1024 : w[1];
+      int mmu = w[2] == 1 || w[2] == 2 ? (int)w[2] : 0, cpus = (i32)w[3] < 1 ? 1 : w[3] > 8 ? 8 : (int)w[3];
+      return new_machine(nm, ag, mb, mmu, cpus, kind, w[6], w[7], w[8], w[9]);
     }
     case C_START: return a[0] > 0 && a[0] < HV_MAX ? start(a[0]) : -1;
     /* vm rename: guest A0 is called the string at A1 from now on -- its
@@ -2183,10 +2302,48 @@ static i32 command(machine *m, i32 c) {
       if (g->last) { xfree(g->last); g->last = 0; }
       xfree(g->img); xfree(g->tar);
       g->img = g->tar = 0; g->m = 0;     /* (its machine, halted, is not freed: the engine has no free) */
+      /* its home drive: vm took its files first (vm up, vm home); the drive
+       * itself, as a machine's, is not freed (its blobs may be the tar's) */
+      g->home = 0; g->home_gen = 0;      /* (home_tar kept with it: the drive's files may point into it) */
       g->state = S_FREE;
       net_forget(a[0]);                  /* a new machine with its id starts inside (NAT) */
       return 0;
     }
+    /* machine A0's home drive, B: (home_*, VM 0's alone, the machine made
+     * and not started): A2 bytes of a tar at A1 in VM 0's memory, its files
+     * (0 bytes: none yet). 0; -1 not so; -2 no memory, or past HOME_MAX */
+    case C_HOME: {
+      if (me != 0 || a[0] <= 0 || a[0] >= HV_MAX || vms[a[0]].state != S_MADE || vms[a[0]].home) return -1;
+      u32 len = (u32)a[2];
+      if (a[2] < 0 || len > HOME_MAX) return -2;
+      vm *g = &vms[a[0]];
+      u8 *t = 0;
+      if (len && !(t = ctl_copy((u32)a[1], len))) return -2;
+      drive *d = drive_new(1);
+      int n = len ? drive_add_tar(d, t, len) : 0;
+      d->kind = "home"; d->sink = home_sink; d->remove = home_remove; d->ctx = (void *)(uintptr_t)a[0];
+      g->home = d; g->home_tar = t; g->home_gen = 0;
+      hv_out("c4pc: hv: vm"); outn(a[0]); hv_out(" "); hv_out(g->name); hv_out("'s home drive B:, "); outn(n); hv_out(" files\n");
+      return 0;
+    }
+    /* machine A0's home drive as a tar into A1 of VM 0's memory, A2 bytes
+     * there: its size (A2 0: its size alone); -1 no home; -2 more than A2 */
+    case C_HOMEGET: {
+      if (me != 0 || a[0] <= 0 || a[0] >= HV_MAX || !vms[a[0]].home) return -1;
+      i64 n = home_tar_make(vms[a[0]].home, 0);
+      if (n < 0 || n > HOME_MAX) return -2;
+      if (!a[2]) return (i32)n;
+      if (n > a[2]) return -2;
+      u8 *t = xmalloc((size_t)n);
+      home_tar_make(vms[a[0]].home, t);
+      u32 w = dev_dma_write(m, (u32)a[1], t, (u32)n);
+      xfree(t);
+      return w == (u32)n ? (i32)n : -1;
+    }
+    /* how many times machine A0's home files changed (written or removed)
+     * since it was given: vm home writes /vm/NAME/home.tar when it moves.
+     * -1 no home */
+    case C_HOMEGEN: return me == 0 && a[0] > 0 && a[0] < HV_MAX && vms[a[0]].home ? (i32)(vms[a[0]].home_gen & 0x7fffffff) : -1;
     /* machine A0's boot archive, A3 bytes, read here from the disk where
      * VM 0's file keeps it (A1 a table of A2 extents, as C_DISK's): at the
      * disk's pace, the disks' lock taken a chunk at a time, not copied out
@@ -2257,6 +2414,41 @@ static i32 hv_rd(machine *m, u32 a) {
   }
   return 0;
 }
+/* ---- a call in one store (plan-spflush) ----
+ * A command by the window's registers is five stores and a load (A0-A3,
+ * CMD, RES), each a store of its own: a task preempted among them -- every
+ * 0.2 ms on C4IX -- may find another task's call between them on its
+ * processor, or go on on another processor, whose window has another's
+ * arguments, and its command then runs with arguments it never gave (vm's
+ * sparse helper told "not your disk", and gone). So CMD may instead be
+ * given a call record's address, as 0x80000000 | ADDR >> 2: six of the
+ * asker's words { command, A0, A1, A2, A3, result } at ADDR, read here,
+ * the command run with them, its answer put in the record's last word. One
+ * store: nothing comes between. The record is read, and its last word
+ * looked at for writing, before the command acts: a page not there yet is
+ * the task's fault then and the store is run again, and the command once.
+ * The window's A0-A3 and RES are not touched (a task that uses them may be
+ * halfway through). An older c4pc runs no command for such a CMD (-1 in
+ * RES) and writes no answer: callers try a record first (hvcall.h) */
+/* (the asker's words: its engine's, 4 or 8 bytes -- a 32-bit guest beside
+ * 64-bit ones, plan-mixedword -- each the low half the number at 8, as
+ * the extents' tables are) */
+static void hv_record(machine *m, u32 at) {
+  u32 wb = (u32)eng_of(m)->wb;
+  u8 rec[6 * 8];
+  i32 args[4], c;
+  if (wb != 4 && wb != 8) return;
+  if (dev_dma_read(m, at, 6 * wb, rec) != 6 * wb) return;
+  if (!dev_dma_probe(m, at + 5 * wb, wb, 1)) return;
+  memcpy(&c, rec, 4);                   /* (little-endian: a word's low half first) */
+  if (c < 0) return;                    /* (no record of records) */
+  for (int k = 0; k < 4; k++) memcpy(&args[k], rec + (1 + k) * wb, 4);
+  i32 r = command_a(m, c, args);
+  u8 out[8];
+  int64_t r64 = r;                      /* the answer as a word: sign-extended at 8 */
+  memcpy(out, &r64, 8);
+  dev_dma_write(m, at + 5 * wb, out, wb);
+}
 static void hv_wr(machine *m, u32 a, i32 val) {
   i32 *w = win(m);
   switch (a) {
@@ -2264,7 +2456,9 @@ static void hv_wr(machine *m, u32 a, i32 val) {
     case R_A2: w[2] = val; return; case R_A3: w[3] = val; return;
     /* MYNAME and SETHOST are the guest kernel's, which may come between a
      * task's own command and its read of RES: they leave RES as it was */
-    case R_CMD: { i32 r = command(m, val); if (val != C_MYNAME && val != C_SETHOST) w[4] = r; return; }
+    case R_CMD:
+      if (val < 0) { hv_record(m, ((u32)val & 0x7FFFFFFFu) << 2); return; }
+      { i32 r = command(m, val); if (val != C_MYNAME && val != C_SETHOST) w[4] = r; return; }
   }
 }
 
@@ -2469,7 +2663,8 @@ static void sp_tell(int id, vm *v, struct xmap *x) {
   hv_out(" (want "); outn(st[SP_WANT]); hv_out(" asked "); outn(st[SP_ASKED]); hv_out(" full "); outn(st[SP_FULL]);
   hv_out(") all "); outn(sp_all); hv_out("; punches "); outn(x->npq); hv_out(" (queued "); outn(pq[PQ_QUEUED]);
   hv_out(" asked "); outn(pq[PQ_ASKED]); hv_out("); discards "); outn(x->ndisc); hv_out(", pieces freed "); outn(x->nfreed);
-  hv_out(", zeroed "); outn(x->nzeroed); hv_out(", trimmed "); outn((i64)x->trimmed); hv_out(" sectors\n");
+  hv_out(", zeroed "); outn(x->nzeroed); hv_out(", trimmed "); outn((i64)x->trimmed); hv_out(" sectors; its helper last asked ");
+  if (x->asked_at) { outn((now - x->asked_at) / 1000); hv_out(" s ago\n"); } else hv_out("never\n");
   for (int k = 0, said = 0; k < SP_HARD && said < 4; k++)
     if (x->pend[k].st != SP_FREE) {
       hv_out("c4pc: hv:   piece "); outn(x->pend[k].mb); hv_out(" st "); outn(x->pend[k].st);
@@ -2477,7 +2672,30 @@ static void sp_tell(int id, vm *v, struct xmap *x) {
       said++;
     }
 }
+/* a helper that stopped asking (plan-spflush): ID's sparse disk holds what
+ * VM 0 has not made (pieces, punches), and its helper -- polling every 10
+ * ms while it lives -- has not asked for 5 s. Said once, with what waits
+ * and how to start one again, and said again when one asks: a helper gone
+ * leaves its machine paused for good, and that was silent */
+enum { SP_SILENT_MS = 5000 };
+static void sp_silent(int id) {
+  struct xmap *x = sp_map(id);
+  if (!x || !x->pend) return;
+  i64 now = plat_now_ms(), at = x->asked_at;
+  int waits = x->held > 0 || x->npq > 0;
+  if (x->silent && now - at < SP_SILENT_MS) {
+    x->silent = 0;
+    hv_out("vm"); outn(id); hv_out(" "); hv_out(vms[id].name); hv_out(": its sparse disk's helper in VM 0 asks again\n");
+    return;
+  }
+  if (x->silent || !waits || !at || now - at < SP_SILENT_MS) return;
+  x->silent = 1;
+  hv_out("vm"); outn(id); hv_out(" "); hv_out(vms[id].name); hv_out(": VM 0's helper for its sparse disk has not asked for ");
+  outn((now - at) / 1000); hv_out(" s: "); outn(x->held); hv_out(" pieces and "); outn(x->npq);
+  hv_out(" punches wait in the hypervisor (vm helper "); hv_out(vms[id].name); hv_out(" starts one)\n");
+}
 static void sp_tick(void) {
+  for (int id = 1; id < HV_MAX; id++) sp_silent(id);
   for (int id = 1; id < HV_MAX; id++) {
     vm *v = &vms[id];
     struct xmap *x = v->sp_req || v->sp_pause ? sp_map(id) : 0;

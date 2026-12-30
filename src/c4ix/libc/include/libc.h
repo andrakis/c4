@@ -28,19 +28,50 @@
 //
 // Two departures a C programmer will notice. A function pointer is an
 // int here -- c4lc calls any variable -- so qsort and atexit take one.
-// And size_t is int, as every word is. The types that are a signed long on
+// And size_t is int, as every word is (unsigned long under -mlp64, below).
+// The types that are a signed long on
 // LP64 Unix (ssize_t, off_t, time_t ...) are long here too: the same word,
 // but at 64 bits an int less an unsigned int is unsigned, in 32 bits, and a
 // long less one is a long (docs/c4lc-design.md 14.23). tail seeks to
 // `current - off * 65536`, and lost its place while off_t was int.
 //
+// An LP64 program (c4lc -mlp64 at 64 bits, plan-lp64; c4lc defines
+// __c4_lp64__) gets C's forms where they differ: NULL is ((void *)0),
+// offsetof an unsigned long, size_t unsigned long, va_list a long * (the
+// list is words), jmp_buf of longs. Its int is 4 bytes, its long, pointers
+// and the kernel's words 8, and it links against the LP64 copy of this
+// library, /lib/lp64/libc.c4s (README.md, "Two copies").
+//
 
 #ifndef __C4IX_LIBC_H
 #define __C4IX_LIBC_H 1
+#if defined(__cplusplus) && defined(__c4_gcc__)
+extern "C" {
+#endif
 
+#if defined(__c4_gcc__)
+#ifdef __cplusplus
+#define NULL __null
+#else
+#define NULL ((void *)0)
+#endif
+#define offsetof(T, m) __builtin_offsetof(T, m)
+#elif defined(__c4_lp64__)
+#define NULL ((void *)0)
+#define offsetof(T, m) ((unsigned long)&((T *)0)->m)
+#else
 #define NULL 0
 // a member's offset; c4lc and c4fc fold it in constants too (M7 B5)
 #define offsetof(T, m) ((int)&((T *)0)->m)
+#endif
+// a function pointer where libc takes one as a word (qsort's, bsearch's,
+// scandir's and atexit's): an int, the word, but under -mlp64 a long, so
+// all 8 bytes of the address arrive (plan-lp64 L6)
+#ifdef __c4_lp64__
+#define __c4_fnword long
+#else
+#define __c4_fnword int
+#endif
 #define EOF (-1)
 #define BUFSIZ 1024
 #define FILENAME_MAX 1024   // PATH_MAX
@@ -48,6 +79,7 @@
 #define TMP_MAX 10000
 #define PATH_MAX 1024       // a path's longest, its 0 too: the kernel's (c4ix.h; plan-longnames M3)
 #define NAME_MAX 255        // a file name's longest, ext2's and Linux's (the kernel's VN_NAME_MAX, its 0 too)
+#define LINE_MAX 2048       // POSIX's: what a text utility takes as a line; glibc's value
 #define P_tmpdir "/tmp"     // where tmpnam's and mkstemp's names may go
 #define IOV_MAX 1024     // limits.h's: an iovec array's longest, as Linux's
 #define _POSIX_HOST_NAME_MAX 255
@@ -93,13 +125,18 @@
 // __C4IX_UNSIGNED_SIZE_T: a unit that needs it unsigned, as C has it (musl's,
 // whose -1 is "no limit"; glib, PCRE2, vim, mc). A long: the word's width, the
 // same to the library's functions, where an unsigned int wraps at 32 bits on
-// the 64-bit machine too
-#ifndef __C4IX_UNSIGNED_SIZE_T
+// the 64-bit machine too. Under -mlp64 it is always that: C's size_t at LP64
+#if defined(__c4_gcc__)
+// gcc: its own types, as its stddef.h and the C++ ABI have them
+typedef __SIZE_TYPE__ size_t;
+typedef __PTRDIFF_TYPE__ ptrdiff_t;
+#elif !defined(__C4IX_UNSIGNED_SIZE_T) && !defined(__c4_lp64__)
 typedef int size_t;
+typedef long ptrdiff_t;
 #else
 typedef unsigned long size_t;
-#endif
 typedef long ptrdiff_t;
+#endif
 typedef long ssize_t;
 // a file's size and place: 64 bits at either word (plan-2gb A4), two words
 // at 32 bits, so that a disk's file past 2 GB (c4pc's kernels have
@@ -243,6 +280,11 @@ int *__c4ix_errno();
 #define EWOULDBLOCK EAGAIN
 #define ENOTSUP EOPNOTSUPP
 char *strerror(int e);
+// the program's name: the last part of argv[0], set before main
+// (posix.c), as the BSDs' libc has it; err.h's messages begin with it.
+// Its variable, __progname, is libc's, and declared by no header, as in
+// glibc and the BSDs: a program that reads it says extern itself
+const char *getprogname(void);
 int  strerror_r(int e, char *buf, size_t n);     // POSIX's: 0, or ERANGE
 void perror(char *s);
 
@@ -300,8 +342,13 @@ int  open(char *path, int flags, ...);
 int  fcntl(int fd, int cmd, ...);
 int  creat(char *path, int mode);
 int  close(int fd);
+#ifndef __c4_gcc__
 ssize_t read(int fd, char *buf, int n);
 ssize_t write(int fd, char *buf, int n);     // libc4ix's
+#else
+ssize_t read(int fd, void *buf, size_t n);
+ssize_t write(int fd, const void *buf, size_t n);
+#endif
 off_t lseek(int fd, off_t off, int whence);
 ssize_t pread(int fd, void *buf, size_t n, off_t off);     // at OFF, the position kept (lseek and back)
 ssize_t pwrite(int fd, void *buf, size_t n, off_t off);
@@ -332,7 +379,11 @@ int  euidaccess(char *path, int mode);
 unsigned int sleep(unsigned int s);
 int  usleep(int us);
 void _exit(int code);
+#ifndef __c4_gcc__
 int  link(char *path, char *newpath);
+#else
+int  link(const char *path, const char *newpath);
+#endif
 int  truncate(char *path, off_t len);
 int  ftruncate(int fd, off_t len);
 // posix.c's: the task's user and group ids are the kernel's (SYS_CRED,
@@ -450,6 +501,10 @@ int  execl(char *path, char *arg0, ...);  // ... and the arguments listed, up to
 int  execlp(char *file, char *arg0, ...);
 int  execle(char *path, char *arg0, ...); // the environment after the 0
 int  waitpid(int pid, int *status, int options);
+// BSD's: waitpid(-1 or PID), and no usage to give: *RU all 0 (posix.c)
+struct rusage;
+int  wait3(int *status, int options, struct rusage *ru);
+int  wait4(int pid, int *status, int options, struct rusage *ru);
 int  wait(int *status);
 #define WNOHANG      1
 #define WUNTRACED    2
@@ -564,6 +619,7 @@ int  futimens(int fd, struct timespec *times);
 int  utimensat(int dirfd, char *path, struct timespec *times, int flags);
 
 // ---- string ----
+#ifndef __c4_gcc__
 int   strlen(char *s);
 int   strnlen(char *s, int n);
 int   strcmp(char *a, char *b);
@@ -601,6 +657,44 @@ char *strsep(char **sp, char *delim);
 char *strcasestr(char *h, char *n);
 char *memmem(char *h, int hn, char *n, int nn);   // N's NN bytes in H's HN, or 0
 int   strverscmp(char *a, char *b);   // GNU's: digits as numbers, "a9" before "a10" (musl's)
+#else
+size_t strlen(const char *s);
+size_t strnlen(const char *s, size_t n);
+int   strcmp(const char *a, const char *b);
+int   strncmp(const char *a, const char *b, size_t n);
+int   strcasecmp(const char *a, const char *b);
+int   strncasecmp(const char *a, const char *b, size_t n);
+char *strcpy(char *d, const char *s);
+char *strncpy(char *d, const char *s, size_t n);
+char *strcat(char *d, const char *s);
+char *strncat(char *d, const char *s, size_t n);
+char *strchr(const char *s, int c);
+char *strrchr(const char *s, int c);
+char *strstr(const char *h, const char *n);
+char *strdup(const char *s);
+char *strndup(const char *s, size_t n);
+size_t strspn(const char *s, const char *accept);
+size_t strcspn(const char *s, const char *reject);
+char *strpbrk(const char *s, const char *accept);
+char *strsignal(int sig);
+char *strtok(char *s, const char *delim);
+char *strtok_r(char *s, const char *delim, char **save);
+void *memcpy(void *d, const void *s, size_t n);
+void *memmove(void *d, const void *s, size_t n);
+void *memset(void *d, int c, size_t n);
+int   memcmp(const void *a, const void *b, size_t n);
+void *memchr(const void *s, int c, size_t n);
+char *strchrnul(const char *s, int c);
+int   strcoll(const char *a, const char *b);
+size_t strxfrm(char *d, const char *s, size_t n);
+char *stpcpy(char *d, const char *s);
+char *stpncpy(char *d, const char *s, size_t n);
+void *mempcpy(void *d, const void *s, size_t n);
+char *strsep(char **sp, const char *delim);
+char *strcasestr(const char *h, const char *n);
+void *memmem(const void *h, size_t hn, const void *n, size_t nn);
+int   strverscmp(const char *a, const char *b);
+#endif
 
 // ---- ctype ----
 int isalpha(int c); int isdigit(int c); int isalnum(int c); int isspace(int c);
@@ -646,6 +740,33 @@ wctype_t wctype(char *name);
 int iswctype(wint_t c, wctype_t t);
 wctrans_t wctrans(char *name);
 wint_t towctrans(wint_t c, wctrans_t t);
+
+// ---- locale_t (POSIX 2008, wchar.c): the C locale, the only one ----
+// newlocale takes "C", "POSIX", "" and C.UTF-8's names, the categories any;
+// every locale_t is the C one, and each *_l function is its plain one.
+// PostgreSQL's pg_locale.c and its regex code use them (study-mariadb.md, L4)
+typedef struct __c4ix_locale *locale_t;
+#define LC_GLOBAL_LOCALE ((locale_t) -1)
+locale_t newlocale(int mask, char *name, locale_t base);   // 0 and ENOENT for any other
+locale_t duplocale(locale_t l);
+void     freelocale(locale_t l);
+locale_t uselocale(locale_t l);                            // LC_GLOBAL_LOCALE: the C one
+int isalpha_l(int c, locale_t l); int isdigit_l(int c, locale_t l); int isalnum_l(int c, locale_t l);
+int isspace_l(int c, locale_t l); int isupper_l(int c, locale_t l); int islower_l(int c, locale_t l);
+int isxdigit_l(int c, locale_t l); int isprint_l(int c, locale_t l); int ispunct_l(int c, locale_t l);
+int iscntrl_l(int c, locale_t l); int isgraph_l(int c, locale_t l); int isblank_l(int c, locale_t l);
+int toupper_l(int c, locale_t l); int tolower_l(int c, locale_t l);
+int iswalnum_l(wint_t c, locale_t l); int iswalpha_l(wint_t c, locale_t l); int iswblank_l(wint_t c, locale_t l);
+int iswcntrl_l(wint_t c, locale_t l); int iswdigit_l(wint_t c, locale_t l); int iswgraph_l(wint_t c, locale_t l);
+int iswlower_l(wint_t c, locale_t l); int iswprint_l(wint_t c, locale_t l); int iswpunct_l(wint_t c, locale_t l);
+int iswspace_l(wint_t c, locale_t l); int iswupper_l(wint_t c, locale_t l); int iswxdigit_l(wint_t c, locale_t l);
+wint_t towlower_l(wint_t c, locale_t l);
+wint_t towupper_l(wint_t c, locale_t l);
+int strcoll_l(char *a, char *b, locale_t l);
+int strxfrm_l(char *d, char *s, int n, locale_t l);
+int wcscoll_l(wchar_t *a, wchar_t *b, locale_t l);
+int mbstowcs_l(wchar_t *ws, char *s, int n, locale_t l);
+int wcstombs_l(char *s, wchar_t *ws, int n, locale_t l);
 // the columns a character takes on a terminal (musl's, after Unicode's
 // tables): 0 to 255 as this locale has them -- 1 if printable (iswprint),
 // 0 for the 0, else -1, as glibc's C locale says -- and the rest as
@@ -675,30 +796,58 @@ int  mkfifo(char *path, mode_t mode);
 int  getgroups(int n, gid_t *list);
 
 // ---- stdlib ----
+#ifndef __c4_gcc__
 char *malloc(int n);
 char *calloc(int n, int size);
 char *realloc(char *p, int n);
+#else
+void *malloc(size_t n);
+void *calloc(size_t n, size_t size);
+void *realloc(void *p, size_t n);
+#endif
 // blocks on a multiple of ALIGN bytes, a power of two (posix_memalign: of
 // the word too); free and realloc take them, but a realloc that moves one
 // gives a plain block
 int  posix_memalign(void **out, size_t align, size_t n);     // 0, EINVAL or ENOMEM
 void *aligned_alloc(size_t align, size_t n);
 void *memalign(size_t align, size_t n);
+#ifndef __c4_gcc__
 void  free(char *p);
+#else
+void  free(void *p);
+#endif
 void  exit(int code);
-int   atexit(int fn);
+#ifndef __c4_gcc__
+int   atexit(__c4_fnword fn);
+#else
+int   atexit(void (*fn)(void));
+#endif
 void  abort();
 int   abs(int v);
-int   labs(int v);
+long  labs(long v);
+long long llabs(long long v);
+#ifndef __c4_gcc__
 int   atoi(char *s);
-int   atol(char *s);
-int   strtol(char *s, char **end, int base);
+long  atol(char *s);            // long: as int, cut to 32 bits under -mlp64
+long  strtol(char *s, char **end, int base);     // long, as C has it (was int)
 unsigned long strtoul(char *s, char **end, int base);
-void  qsort(char *base, int n, int size, int cmp);
-char *bsearch(char *key, char *base, int n, int size, int cmp);
+void  qsort(char *base, int n, int size, __c4_fnword cmp);
+char *bsearch(char *key, char *base, int n, int size, __c4_fnword cmp);
 char *getenv(char *name);
 int   setenv(char *name, char *value, int overwrite);
 int   unsetenv(char *name);
+#else
+int   atoi(const char *s);
+long  atol(const char *s);
+long  strtol(const char *s, char **end, int base);
+unsigned long strtoul(const char *s, char **end, int base);
+void  qsort(void *base, size_t n, size_t size, int (*cmp)(const void *, const void *));
+void *bsearch(const void *key, const void *base, size_t n, size_t size,
+              int (*cmp)(const void *, const void *));
+char *getenv(const char *name);
+int   setenv(const char *name, const char *value, int overwrite);
+int   unsetenv(const char *name);
+#endif
 int   putenv(char *s);          // NAME=VALUE itself (kept), or NAME alone, out
 int   clearenv();
 // environ: NAME=VALUE each, ending in 0 (stdlib.c), libc's own copy of
@@ -711,6 +860,14 @@ char ***__c4ix_environ();       // &environ, for programs built before it was on
 int   system(char *cmd);
 int   rand();
 void  srand(unsigned int seed);
+// POSIX's random, glibc's generator (stdlib.c): the same numbers as
+// glibc's for the same seed, 0 to 2^31-1; srandom(1) until seeded.
+// initstate and setstate take glibc's 128-byte state; other sizes are
+// that size's start
+long  random(void);
+void  srandom(unsigned int seed);
+char *initstate(unsigned int seed, char *state, size_t n);
+char *setstate(char *state);
 long long strtoll(char *s, char **end, int base);
 unsigned long long strtoull(char *s, char **end, int base);
 long long atoll(char *s);
@@ -722,6 +879,32 @@ int   mkstemps(char *tmpl, int suffixlen);   // its XXXXXX before SUFFIXLEN byte
 char *mktemp(char *tmpl);                // a name nobody has, made nothing: TMPL ("" if none)
 int   mallopt(int param, int value);       // accepted, and nothing done
 
+// ---- varargs, as libc4ix does them (c4ix_user.h) ----
+// c4lc gathers a variadic call's arguments into a list of words, its count
+// first (__c4cc_make_va), and hands the function its address in the slot
+// after its last named argument
+// (the functions' declarations are at the end, where they always were: an
+// object lists what it calls in the order its unit declares them)
+#if !defined(va_start) && !defined(__c4_gcc__)
+#define __C4IX_LIBC_VA 1
+#ifdef __c4_lp64__
+// LP64: the list is still words, a long each; an int's (or a char's, a
+// short's, an unsigned's) is its low four bytes, as c4lc pushed it
+// sign-extended or masked, and nothing is two words
+#define va_list long *
+#define va_arg(AP, TYPE)   (*((TYPE *) (AP = AP + 1, AP - 1)))
+#define va_start(AP, LAST) (AP = *((long **)&LAST - 1), va_arg(AP, long))
+#else
+#define va_list int *
+// a long long or a double on a 32-bit machine is two words of the list, the
+// high one first
+#define va_arg(AP, TYPE)   (*((TYPE *) (sizeof(TYPE) == 2 * sizeof(int) ? __c4ix_vawide(&(AP)) : (AP = AP + 1, AP - 1))))
+#define va_start(AP, LAST) (AP = *((int **)&LAST - 1), va_arg(AP, int))   // (LAST may be a double)
+#endif
+#define va_end(AP)         ((void)0)   // its list goes with the call it was made for (libc4ix.c)
+#define va_copy(D, S)      (D = S)
+#endif
+
 // ---- stdio ----
 typedef struct __c4ix_file {
     int fd;
@@ -730,7 +913,7 @@ typedef struct __c4ix_file {
     int pos;            // read: next byte; write: bytes waiting
     int len;            // read: bytes in buf
     int ungot;          // -1, or the byte ungetc gave back
-    int lk, lkown, lkdep;   // threads: the lock, whose (its block), how deep (stdio.c)
+    long lk, lkown; int lkdep;   // threads: the lock, whose (its block), how deep (stdio.c)
 } FILE;
 // __F_DIRTY: buf holds output not yet written, pos bytes of it. Otherwise it
 // holds what was read ahead, if anything: one or the other, for "r+" and the rest
@@ -750,12 +933,23 @@ FILE **__c4ix_stderr();
 #define stderr (*__c4ix_stderr())
 #endif
 
+#ifndef __c4_gcc__
 FILE *fopen(char *path, char *mode);
 FILE *freopen(char *path, char *mode, FILE *f);   // F on another file, its descriptor kept
 FILE *fdopen(int fd, char *mode);
+#else
+FILE *fopen(const char *path, const char *mode);
+FILE *freopen(const char *path, const char *mode, FILE *f);
+FILE *fdopen(int fd, const char *mode);
+#endif
+FILE *tmpfile();                        // "w+", a file nobody can name, gone at its last close (posix.c)
 // CMD run by /bin/sh -c, its output to read ("r") or its input to write ("w"),
 // and waited for: pclose gives its status as waitpid does (posix.c)
+#ifndef __c4_gcc__
 FILE *popen(char *cmd, char *mode);
+#else
+FILE *popen(const char *cmd, const char *mode);
+#endif
 int  pclose(FILE *f);
 int   fclose(FILE *f);
 int   fflush(FILE *f);
@@ -767,13 +961,23 @@ char *fgets(char *s, int n, FILE *f);
 int   fputc(int c, FILE *f);
 int   putc(int c, FILE *f);
 int   putchar(int c);
+#ifndef __c4_gcc__
 int   fputs(char *s, FILE *f);
 int   puts(char *s);
 int   fread(char *p, int size, int n, FILE *f);
 int   fwrite(char *p, int size, int n, FILE *f);
+#else
+int   fputs(const char *s, FILE *f);
+int   puts(const char *s);
+size_t fread(void *p, size_t size, size_t n, FILE *f);
+size_t fwrite(const void *p, size_t size, size_t n, FILE *f);
+#endif
 int   feof(FILE *f);
 int   ferror(FILE *f);
 void  clearerr(FILE *f);
+// SVID's, a word: an int's bytes (stdio.c); EOF at the end, as glibc's
+int   getw(FILE *f);
+int   putw(int w, FILE *f);
 int   fileno(FILE *f);
 int   setvbuf(FILE *f, char *buf, int mode, int size);
 void  setbuf(FILE *f, char *buf);         // BUF (BUFSIZ bytes) fully buffers it; 0: none
@@ -786,25 +990,51 @@ long  ftell(FILE *f);
 int   fseek(FILE *f, long off, int whence);
 off_t ftello(FILE *f);          // ftell and fseek with an off_t: past 2 GB too (ftell's long says -1 there)
 int   fseeko(FILE *f, off_t off, int whence);
+// C's place in a FILE, and getting there again: ftello's and fseeko's
+// offset (one locale, a byte a character: no conversion state to keep)
+typedef struct __c4ix_fpos { off_t __pos; } fpos_t;
+int   fgetpos(FILE *f, fpos_t *pos);
+int   fsetpos(FILE *f, fpos_t *pos);
 void  rewind(FILE *f);
+#ifndef __c4_gcc__
 int   sscanf(char *s, char *fmt, ...);
 int   fscanf(FILE *f, char *fmt, ...);
 int   scanf(char *fmt, ...);
-int   vsscanf(char *s, char *fmt, int *ap);
-int   vfscanf(FILE *f, char *fmt, int *ap);
-int   vscanf(char *fmt, int *ap);
+int   vsscanf(char *s, char *fmt, va_list ap);
+int   vfscanf(FILE *f, char *fmt, va_list ap);
+int   vscanf(char *fmt, va_list ap);
 
 int printf(char *fmt, ...);
 int fprintf(FILE *f, char *fmt, ...);
 int sprintf(char *s, char *fmt, ...);
 int snprintf(char *s, int n, char *fmt, ...);
-int vprintf(char *fmt, int *ap);
-int vfprintf(FILE *f, char *fmt, int *ap);
-int vsprintf(char *s, char *fmt, int *ap);
-int vsnprintf(char *s, int n, char *fmt, int *ap);
+int vprintf(char *fmt, va_list ap);
+int vfprintf(FILE *f, char *fmt, va_list ap);
+int vsprintf(char *s, char *fmt, va_list ap);
+int vsnprintf(char *s, int n, char *fmt, va_list ap);
 int dprintf(int fd, char *fmt, ...);
-int vasprintf(char **out, char *fmt, int *ap);
+int vasprintf(char **out, char *fmt, va_list ap);
 int asprintf(char **out, char *fmt, ...);
+#else
+int   sscanf(const char *s, const char *fmt, ...);
+int   fscanf(FILE *f, const char *fmt, ...);
+int   scanf(const char *fmt, ...);
+int   vsscanf(const char *s, const char *fmt, __builtin_va_list ap);
+int   vfscanf(FILE *f, const char *fmt, __builtin_va_list ap);
+int   vscanf(const char *fmt, __builtin_va_list ap);
+
+int printf(const char *fmt, ...);
+int fprintf(FILE *f, const char *fmt, ...);
+int sprintf(char *s, const char *fmt, ...);
+int snprintf(char *s, size_t n, const char *fmt, ...);
+int vprintf(const char *fmt, __builtin_va_list ap);
+int vfprintf(FILE *f, const char *fmt, __builtin_va_list ap);
+int vsprintf(char *s, const char *fmt, __builtin_va_list ap);
+int vsnprintf(char *s, size_t n, const char *fmt, __builtin_va_list ap);
+int dprintf(int fd, const char *fmt, ...);
+int vasprintf(char **out, const char *fmt, __builtin_va_list ap);
+int asprintf(char **out, const char *fmt, ...);
+#endif
 
 // ... the _unlocked names, which are the same: a FILE is one task's
 #ifndef getc_unlocked
@@ -830,7 +1060,12 @@ int asprintf(char **out, char *fmt, ...);
 // ---- getopt ----
 extern char *optarg;
 extern int optind, opterr, optopt;
+#ifndef __c4_gcc__
 int getopt(int argc, char **argv, char *opts);
+#else
+// POSIX's prototype, as ports that bring their own getopt declare it
+int getopt(int argc, char * const *argv, const char *opts);
+#endif
 // GNU's: --name, --name=value and --name value, a name shortened as far as
 // it is not ambiguous. optind = 0 starts over, as glibc has it; OPTS may
 // start with + or -, which are taken as read (no arguments are permuted)
@@ -843,7 +1078,11 @@ struct option {
 #define no_argument  0
 #define required_argument 1
 #define optional_argument 2
+#ifndef __c4_gcc__
 int getopt_long(int argc, char **argv, char *opts, struct option *lo, int *idx);
+#else
+int getopt_long(int argc, char * const *argv, const char *opts, const struct option *lo, int *idx);
+#endif
 
 // ---- dirent ----
 // A name whole, up to NAME_MAX (plan-longnames M2), and last, as Linux's,
@@ -891,7 +1130,7 @@ int dirfd(DIR *d);          // a descriptor of the directory (open's, O_DIRECTOR
 DIR *fdopendir(int fd);     // the directory FD is (fchdir's); the DIR has FD now
 // the entries FILTER takes (all, if 0), sorted by CMP, into *LIST, each and
 // the list malloc'd; their count, or -1. alphasort: by name, strcoll's order
-int scandir(char *path, struct dirent ***list, int filter, int cmp);
+int scandir(char *path, struct dirent ***list, __c4_fnword filter, __c4_fnword cmp);
 int alphasort(struct dirent **a, struct dirent **b);
 
 // ---- time ----
@@ -906,6 +1145,7 @@ struct tm *gmtime(time_t *t);
 struct tm *localtime(time_t *t);
 time_t mktime(struct tm *tm);
 time_t timegm(struct tm *tm);     // mktime: the time zone is UTC
+double difftime(time_t a, time_t b);  // a - b, seconds (math.c: a double)
 // the time zone, UTC's: tzset sets nothing, and these say so
 extern char *tzname[2];           // "UTC", "UTC"
 extern long timezone;             // 0
@@ -949,19 +1189,61 @@ ssize_t getrandom(void *buf, size_t len, unsigned flags);
 int getentropy(void *buf, size_t len);
 
 // ---- varargs, as libc4ix does them (c4ix_user.h) ----
-#ifndef va_start
-#define va_list int *
-// a long long or a double on a 32-bit machine is two words of the list, the
-// high one first
-#define va_arg(AP, TYPE)   (*((TYPE *) (sizeof(TYPE) == 2 * sizeof(int) ? __c4ix_vawide(&(AP)) : (AP = AP + 1, AP - 1))))
-#define va_start(AP, LAST) (AP = *((int **)&LAST - 1), va_arg(AP, int))   // (LAST may be a double)
-#define va_end(AP)         ((void)0)   // its list goes with the call it was made for (libc4ix.c)
-#define va_copy(D, S)      (D = S)
+#if defined(__c4_gcc__) && !defined(va_start)
+// gcc: its builtins, the same list as c4lc's (a pointer to __c4cc_make_va's
+// words); gcc's va_arg reads a wider value's words as they are stored
+typedef __builtin_va_list va_list;
+#define va_start(v, ...) __builtin_va_start(v, 0)
+#define va_end(v)        __builtin_va_end(v)
+#define va_arg(v, t)     __builtin_va_arg(v, t)
+#define va_copy(d, s)    __builtin_va_copy(d, s)
+int *__c4cc_make_va(int count);
+#endif
+// ---- varargs: the functions under the macros (stdio, above) ----
+#ifdef __C4IX_LIBC_VA
+#ifdef __c4_lp64__
+long *__c4cc_make_va(long count);
+#else
 int *__c4cc_make_va(int count);
 int *__c4ix_vawide(int **ap);
 #endif
+#endif
 
+// assert: nothing, its argument not evaluated, where NDEBUG is defined
+// (assert.h decides it again each time it is included, as C says)
+#ifdef NDEBUG
+#define assert(e) ((void) 0)
+#else
 #define assert(e) ((e) ? 0 : __assert_fail(#e, "", 0))
+#endif
 int __assert_fail(char *e, char *file, int line);
 
+// The BSDs' names for the integer types, which glibc gives by default (its
+// __USE_MISC, through stdlib.h and sys/types.h): here for a program that
+// asks by _DEFAULT_SOURCE, _BSD_SOURCE or _GNU_SOURCE (bsd-games' configure
+// gives -D_DEFAULT_SOURCE), so that the ports with names of their own
+// (OpenSSH, Dropbear, OpenDoas) see none
+#if defined(_DEFAULT_SOURCE) || defined(_BSD_SOURCE) || defined(_GNU_SOURCE)
+#ifndef __C4IX_BSD_TYPES
+#define __C4IX_BSD_TYPES 1
+#include "stdint.h"
+typedef unsigned char u_char;
+typedef unsigned short u_short;
+typedef unsigned int u_int;
+typedef unsigned long u_long;
+typedef long long quad_t;
+typedef unsigned long long u_quad_t;
+typedef uint8_t u_int8_t;
+typedef uint16_t u_int16_t;
+typedef uint32_t u_int32_t;
+typedef uint64_t u_int64_t;
+typedef char *caddr_t;
+char *index(char *s, int c);
+char *rindex(char *s, int c);
+#endif
+#endif
+
+#if defined(__cplusplus) && defined(__c4_gcc__)
+}
+#endif
 #endif // __C4IX_LIBC_H

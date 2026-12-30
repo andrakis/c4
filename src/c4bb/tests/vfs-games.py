@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 # vfs-games.py IN OUT GAME... -- C4IX's manifest with the games that are
 # on the disk: each one's own block (GAME/c4ix.vfs.txt) where #@games is,
-# at its indent, and its programs' names, an ilink to each, where
+# at its indent, and its programs' names, a symbolic link to each
+# (symlink(), vfsload.c: the one program, not a copy of it), where
 # #@game-names is (/usr/games/bin, on the shell's PATH; games/README.md):
 # every NAME.c4r its block puts in its directory, or else the game's own
-# name. With none, both go.
+# name; and each "#@name NAME PROG" line's NAME, another name for PROG.c4r
+# (games/doom's tdoom, its -term). With none, both go.
 #
 # And what the desktop's Go menu lists: every "#@app LINE" in a block is a
 # line of /etc/desktop.apps (games/README.md). They are written to
@@ -36,6 +38,20 @@ ports = [g for g in given if os.path.basename(os.path.dirname(g.rstrip('/'))) ==
 games = [g for g in given if g not in ports]
 def block(g):
     return open(os.path.join(g, 'c4ix.vfs.txt')).read().rstrip('\n').split('\n')
+def game_progs(g):
+    # (its name in /usr/games/bin, the program it is): every NAME.c4r the block
+    # puts in its directory, or else the game's own name; then each #@name line's
+    n = os.path.basename(g.rstrip('/'))
+    progs = [l.strip().split(':')[0][:-4] for l in block(g)
+             if not l.startswith('#') and l.strip().split(':')[0].endswith('.c4r')] or [n]
+    names = [(p, p) for p in progs]
+    for l in block(g):
+        if l.startswith('#@name '):
+            w = l[len('#@name '):].split()
+            if len(w) != 2 or w[1] not in progs:
+                sys.exit(f'vfs-games: {g}/c4ix.vfs.txt: "{l}": #@name NAME PROG, PROG one of {progs}')
+            names.append((w[0], w[1]))
+    return names
 def sections(g):
     # a port's block by where its lines go: '/bin' first, then each #@in DIR's
     secs, cur = {'/bin': []}, '/bin'
@@ -60,27 +76,45 @@ apps_file = os.path.join(disk, 'c4ix-desktop.apps')
 # one; /etc/passwd: root, its password there ("x"), its home /root, where
 # an SSH login starts and its keys are (.ssh/authorized_keys,
 # docs/c4ix-ssh.md). Busybox's passwd rewrites both lines
-open(os.path.join(disk, 'c4ix-shadow'), 'w').write('root:*:::::::\n')
+# The servers' own users (plan-nonroot.md NR1), each with a group of its own,
+# no shell and no password: www the web server's (httpd, and the code
+# engine's API it runs), cedb the code engine's database server's, ftp the
+# FTP server's anonymous logins'; and greeter the graphical login's box
+# (desktop --greeter, run by session -g: NR4)
+open(os.path.join(disk, 'c4ix-shadow'), 'w').write('root:*:::::::\nwww:*:::::::\ncedb:*:::::::\nftp:*:::::::\ngreeter:*:::::::\n')
 open(os.path.join(disk, 'c4ix-passwd'), 'w').write('root:x:0:0:root:/root:/bin/sh\n'
+                                                    'www:x:80:80:the web server:/nonexistent:/bin/false\n'
+                                                    'cedb:x:81:81:the code engine database:/nonexistent:/bin/false\n'
+                                                    'ftp:x:82:82:anonymous FTP:/nonexistent:/bin/false\n'
+                                                    'greeter:x:83:83:the graphical login:/nonexistent:/bin/false\n'
                                                     'nobody:x:65534:65534:nobody:/nonexistent:/bin/false\n')
 # /etc/group: Linux's numbers (docs/c4ix-users.md, U4); wheel is who doas
 # will let act as root (U5)
 open(os.path.join(disk, 'c4ix-group'), 'w').write(
-    'root:x:0:\nadm:x:4:\ntty:x:5:\nwheel:x:10:root\nusers:x:100:\nnogroup:x:65534:\n')
+    'root:x:0:\nadm:x:4:\ntty:x:5:\nwheel:x:10:root\nwww:x:80:\ncedb:x:81:\nftp:x:82:\ngreeter:x:83:\nusers:x:100:\nnogroup:x:65534:\n')
 # /etc/doas.conf: doas lets the wheel group act as root after they give
 # their own password (plan-users.md U5, OpenDoas)
 open(os.path.join(disk, 'c4ix-doas.conf'), 'w').write(
     '# /etc/doas.conf (man doas.conf): by default the wheel group may\n'
-    '# act as anyone, after giving their own password (U5).\n'
-    'permit :wheel\n')
+    '# act as anyone, after giving their own password (U5), which doas\n'
+    '# then asks again only after 5 minutes in that session (persist,\n'
+    '# plan-nonroot NR5).\n'
+    'permit persist :wheel\n')
 # /etc/pkg.conf: pkg's repositories (docs/c4ix-packages.md), the install
-# CD's packages, which pkg mounts at /mnt/c4pc when it is not
+# CD's packages, which pkg mounts at /mnt/c4pc when it is not, then the
+# public repository over https (since 2026-12-26, the user: "default to
+# the HTTPS source"): base's pkg.conf is this file, so an installed disk's
+# is as base wrote it and pkg verify finds it so. Its comment is c4si's
+# and pkg repo's (MARK_PUB in c4si.c and pkg.c); with no network pkg says
+# one line for it and goes on with the others'
 open(os.path.join(disk, 'c4ix-pkg.conf'), 'w').write(
     '# /etc/pkg.conf: where pkg finds packages, a "repo DIR|URL" line each, in order\n'
     '# (docs/c4ix-packages.md). The boot disk\'s own (the page\'s, cli.js\'s: make disk-pkgs):\n'
     'repo /usr/share/pkgs\n'
     '# the install CD\'s, mounted at /mnt/c4pc when it is not:\n'
     'repo /mnt/c4pc/pkgs\n'
+    '# the public repository, https (pkg repo --http: plain http, faster; --off: none)\n'
+    'repo https://pkgs.jaithe.dev/\n'
     '# a repository over HTTP, as: repo http://HOST:PORT\n')
 # /etc/pkg/keys/c4pkg.pub: the key a repository's INDEX.sig is checked with
 # (src/c4ix/pkg-keys, docs/c4ix-packages.md)
@@ -113,13 +147,11 @@ for line in open(src).read().split('\n'):
         owner = {}
         for g in games:
             n = os.path.basename(g.rstrip('/'))
-            progs = [l.strip().split(':')[0][:-4] for l in block(g)
-                     if not l.startswith('#') and l.strip().split(':')[0].endswith('.c4r')] or [n]
-            for p in progs:
+            for p, prog in game_progs(g):
                 if p in owner:
                     sys.exit(f'vfs-games: {owner[p]} and {n} both have a program named {p}')
                 owner[p] = n
-                lines.append(f'{pad}{p}: ilink(/usr/games/{n}/{p}.c4r)')
+                lines.append(f'{pad}{p}: symlink(/usr/games/{n}/{prog}.c4r)')
     elif mark == '#@ports' or mark.startswith('#@ports-in '):
         where = '/bin' if mark == '#@ports' else mark[len('#@ports-in '):].strip().rstrip('/')
         placed.add(where)
@@ -200,9 +232,7 @@ def bin_names():
 def game_paths(g):
     n = os.path.basename(g.rstrip('/'))
     top = next((l.split('/')[0] for l in block(g) if not l.startswith('#') and re.match(r'^[A-Za-z0-9_.+-]+/', l)), n)
-    progs = [l.strip().split(':')[0][:-4] for l in block(g)
-             if not l.startswith('#') and l.strip().split(':')[0].endswith('.c4r')] or [n]
-    return [f'/usr/games/{top}/'] + [f'/usr/games/bin/{p}' for p in progs]
+    return [f'/usr/games/{top}/'] + [f'/usr/games/bin/{p}' for p, _ in game_progs(g)]
 def port_paths(g):
     # its /bin names, each other section's top entries (a directory's with its
     # /: all under it), and its sources

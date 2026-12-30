@@ -20,8 +20,13 @@
 // /proc/version had said release 1 since 2026-12-17, and the packages are
 // 1-c4.N. 1.1.0 (2026-12-23): #! scripts run (loader.c, loader_shebang).
 // 1.1.0 has socketpair too (2026-12-24, SYS_SOCKPAIR, vfs.c "a socketpair"):
-// it was not published before it came.
-#define C4IX_VERSION "1.1.0"
+// it was not published before it came. The 2026-12-26 set's 1.1.0 had 308
+// calls: SYS_FTRUNC64 to SYS_HALTHOLD (plan-2gb) came without a bump.
+// 1.2.0 (2026-12-27): SYS_FSTRIM, SYS_FPUNCH (plan-trim), SYS_SIGIGN, and
+// SYS_READDIR2 with names up to 255 bytes and paths up to 1023
+// (plan-longnames), so 313 calls; on the 64-bit kernel, 32-bit programs
+// (plan-compat32) and a user window up to 1 GB.
+#define C4IX_VERSION "1.2.0"
 
 // ---- host detection (host.c) ----
 // __c4_info() bit values, mirroring c4m.c's C4I_* enum. boot.c refuses
@@ -376,7 +381,8 @@ enum {
     // a handler does not; setting a handler (C4IX_OP_SIGH: libc's
     // sigaction, sh's trap) ends it. libc's SIG_IGN, sh's trap '' SIG
     SYS_SIGIGN = 310,
-    // (311: kept for SYS_HVCALL, plan-trim)
+    // (311: free; plan-trim had kept it for an hv call, which plan-spflush
+    // made a record in the hv window instead)
     // path, first entry, buffer, its length: PATH's entries from number
     // INDEX, packed into BUF while they fit, each a byte of its kind (0 a
     // file, 1 a directory, 2 a symbolic link), its whole name (up to 255
@@ -473,6 +479,11 @@ enum { C4IX_WNOHANG = 1 };
 // TI_NCPU how many the machine has (docs/c4ix-smp.md S4). At TI_UID and
 // TI_EUID its real and effective user (plan-users.md U1).
 enum { TASKINFO_WORDS = 24, TI_CPU = 20, TI_NCPU = 21, TI_UID = 22, TI_EUID = 23 };
+// ... and at TI_BITS, past the name (16 bytes: words 12 to 19 are free at
+// either word), the task's word: 32 for a 32-bit program on the 64-bit
+// kernel (plan-compat32), else the machine's; an older kernel leaves it
+// as the caller had it
+enum { TI_BITS = 19 };
 enum { FD_STDIN = 0, FD_STDOUT = 1, FD_STDERR = 2, FD_MAX = 64 };
 
 int  sys_dispatch(int num, int *args);   // args[0]=first, args[1]=second...
@@ -975,7 +986,11 @@ struct e2fs;
 struct e2fs *ext2_mount(int dev, int ro);
 int  ext2_umount(struct e2fs *fs);
 int  ext2_sync(struct e2fs *fs);
-int  ext2_commit(struct e2fs *fs);    // the superblock, where its counts changed
+int  ext2_commit(struct e2fs *fs);    // the superblock, where its counts changed; within 250 ms (plan-editors-speed)
+int  ext2_commit_now(struct e2fs *fs); // ... at once
+void ext2_commit_owed();               // the commits that wait, made
+extern int ext2_commit_due;            // the ms by which a commit that waits is made; 0 none
+void vfs_e2_tick();                    // ... made now (sched.c's idle loop, each syscall)
 int  ext2_mkfs(int dev, int bsize, char *label);
 int  ext2_read(struct e2fs *fs, int ino, char *buf, c4off pos, int len);
 int  ext2_read32(struct e2fs *fs, int ino, char *buf, int pos, int len);   // the same at a place under 2 GB, in ints
@@ -1025,6 +1040,7 @@ int  vfs_statfs(char *path, int *out);    // ext2_statfs's, and the device; -1 i
 int  vfs_sync();
 extern int vfs_wb_due;         // the ms by which writes held back (vfs.c's write-behind) must be on the disk; 0 none
 void vfs_wb_tick();            // ... written now, and committed
+void vfs_keep_big(struct vnode *vn, int max);  // a disk's file up to MAX kept in RAM while there is room (plan-editors-speed)
 void vfs_umount_all();                 // at shutdown: every disk written and marked clean
 int  vfs_chmod(char *path, int mode);
 char *host_name();
@@ -1332,6 +1348,12 @@ struct task {
     int  nthreads;
     int  tls;
     int  thread_alone;
+    // plan-compat32: a 32-bit program on the 64-bit kernel, its words 4
+    // bytes (its image's, loader.c mod_read32): user mode is the 32-bit
+    // engine's (MMU_WMODE, mmu_switch), its calls are read in 4-byte words
+    // (sys.c sys_dispatch32)
+    int  w32;
+    int  env32;                // ... and its environment's vector in 4-byte words, made when it asks (SYS_ENVIRON)
     // SYS_FUTEX: the word it waits on (wait_for FX_WAIT)
     int  fx_addr;
     // Its session and process group (console.c, "terminals"): its parent's
@@ -1375,7 +1397,8 @@ enum {
     TF_NOCLDWAIT = 2048,       // SIGCHLD ignored (SYS_NOCLDWAIT): its children leave no zombies
     TF_LENT = 8192,            // memory of its own is lent to another task (SYS_MAPFROM)
     TF_HALTHOLD = 16384,       // holds a shutdown back (SYS_HALTHOLD): no SIGTERM, waited for
-    TF_NODUMP = 4096           // a setuid or setgid program's, until it execs again: no SYS_MAPFROM into it but root's
+    TF_NODUMP = 4096,          // a setuid or setgid program's, until it execs again: no SYS_MAPFROM into it but root's
+    TF_SHED = 32768            // a zombie whose memory is given back already (task_shed): its struct alone waits
 };
 #define TF_SET(t, b) ((t)->tflags = (t)->tflags | (b))
 #define TF_CLR(t, b) ((t)->tflags = (t)->tflags & ~(b))
@@ -1555,7 +1578,7 @@ enum {
 // so this is purely how many the export can describe at once.
 enum { CK_TASK_SLOTS = 128 };
 enum { CK_SIG_MAX = 64 };
-enum { CK_SIGHUP = 1, CK_SIGINT = 2, CK_SIGQUIT = 3, CK_SIGKILL = 9, CK_SIGUSR1 = 10, CK_SIGALRM = 14, CK_SIGTERM = 15, CK_SIGCHLD = 17, CK_SIGWINCH = 28 };
+enum { CK_SIGHUP = 1, CK_SIGINT = 2, CK_SIGQUIT = 3, CK_SIGKILL = 9, CK_SIGUSR1 = 10, CK_SIGPIPE = 13, CK_SIGALRM = 14, CK_SIGTERM = 15, CK_SIGCHLD = 17, CK_SIGWINCH = 28 };
 // The machine's TLEV word (libjs's ROM, at TLEV_ADDR): where a signal
 // handler returns under the MMU, which lets user mode run nothing else
 // of the kernel's
@@ -1695,6 +1718,11 @@ int klock_drop_slow(int *lk);
 #define sched_current() sched_cur
 #define sched_in_trap() sched_intrap
 extern struct task *task_reaplist;  // released while running, to be freed (task.c)
+extern int task_nshed;              // zombies whose memory is to be given back (task.c, task_shed_later)
+void task_shed_later(struct task *t);
+void mmu_lent_expire();                            // lent regions their owners gave up: out of the borrowers' spaces a second on
+extern int mmu_nlent;                              // ... how many wait (mmu.c, mmu_lent_keep)
+void task_lend(struct task *t, int va, int n);   // without the MMU: the owner of VA marked lent (TF_LENT)
 void         task_exit(int code);
 void         task_zombify(struct task *t, int code);  // every death: wakes its waiter
 int          sched_events(struct task *t);  // SYS_EVWAIT: has what it waits for come?
@@ -1732,9 +1760,18 @@ struct c4r_image {
     int libs;                  // malloc'd int[3 * nlibs]: each library's code (0 if shared), data, slot
     int nlibs;
     int bytes;                 // all of the above, as the heap counts it (shared code not)
+    int w32;                   // a 32-bit program's, on the 64-bit kernel (plan-compat32)
 };
 
 int          c4r_load(char *path, struct c4r_image *img);
+// plan-compat32: 32-bit programs on the 64-bit kernel, where the machine can
+// run them (mmu.c mmu_init: MMU_WMODE takes 32); a task of one's first words
+// in its own word (mmu.c mmu_compat_start); its calls (sys.c)
+extern int mmu_compat;
+int          mmu_compat_start(struct task *t);
+void         mmu_wmode(struct task *t);         // its word for this CPU's user mode
+int          sys_dispatch32(int num, int u);
+void         task_env32_drop(struct task *t);   // that vector gone with the environment's (task.c)
 int          loader_shebang(char **path, int *argc, char ***argv, char **blk);   // a #! script's interpreter and arguments (loader.c)
 void         c4r_unload(struct c4r_image *img);   // free all of it
 void         loader_switch(struct task *t);       // point -fpic libraries at t's data
@@ -1752,15 +1789,24 @@ enum {
     MMU_CTL = 0x500, MMU_PTBR = 0x504, MMU_KSP = 0x508, MMU_FADDR = 0x50c,
     MMU_FINFO = 0x510, MMU_FPC = 0x514, MMU_INVLPG = 0x518, MMU_FLUSH = 0x51c,
     MMU_IOPM = 0x520, MMU_MISSES = 0x524, MMU_FAULTS = 0x528, MMU_MEMSIZE = 0x52c,
-    MMU_UWIN = 0x530, MMU_UDIR = 0x534, MMU_TDIR = 0x538
+    MMU_UWIN = 0x530, MMU_UDIR = 0x534, MMU_TDIR = 0x538,
+    MMU_WMODE = 0x53c          // the running task's word, 32 or 0 (c4pcw64.elf, c4pc-host64w: plan-compat32)
 };
+// a directory's pages at 64 bits (c4pc's second MMU window, 0x5c0): 2, the
+// directory is two pages in one run, 1,024 entries of 2 MB, and the two
+// levels reach 2 GB; reads back MMU_DIRMARK | 2 where the machine walks
+// them so (an older c4pc's page 0 is memory there, and reads back what was
+// written: one page, 1 GB). At reset 1 (mmu.c mmu_dir2)
+enum { MMU_DIRPAGES = 0x5c0, MMU_DIRMARK = 0x100 };
 // Where user addresses start: a user page is mapped at its physical
 // address plus this, and kernel mode reaches it at either (libjs's user
 // window). Memory larger than it keeps the identity map.
 enum { MMU_UWIN_BASE = 0x10000000 };   // the window's lowest start
 // The most memory a window fits above (mmu.c mmu_wbase): its end by 2 GB,
 // as addresses are ints, at 32 bits; by 1 GB at 64, where two levels of
-// 512-entry tables reach no further. A sizeof c4lc folds, as MMU_DSHIFT
+// 512-entry tables reach no further -- with one-page directories: two-page
+// ones (MMU_DIRPAGES) reach 2 GB, and then 32 bits' rule holds (mmu.c
+// MMU_WLAST). A sizeof c4lc folds, as MMU_DSHIFT
 #define MMU_UWIN_LAST (0x70000000 - (sizeof(int) >> 3) * 0x40000000)
 // A page table entry's bit the host sets in the kernel's map (UDIR) on a
 // page the kernel or a device has used: it never goes to swap
@@ -1885,6 +1931,7 @@ void mmu_mapprot(struct task *t, int va, int n, int fl);
 // addresses user mode sees (mmu_uva)
 extern int loader_uva;
 extern int loader_check;   // --relocheck: the host's relocation held to the C's (loader.c reloc_run)
+extern int loader_memmax;  // one program's data at most: 256 MB, or half the user window (mmu.c), or --data-max (init.c)
 int  umalloc(int n);
 void ufree(int p);
 // ... T's region at P (where a fork's copies share the address, the one

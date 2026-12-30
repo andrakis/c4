@@ -1,4 +1,4 @@
-# plan-2gb T6 (A5): a sparse guest of 200 GB on an 8 GB VM 0, in VirtualBox on Icarus.
+# plan-2gb T6 (A5): a sparse guest of 200 GB on an 8 GB VM 0, in VirtualBox on a Windows host.
 #   1 install VM 0 from the CD (busybox, hypervisor; the text entry), boot from its disk after
 #   2 first disk boot: the text entry gets --hv (its grub.cfg), then off
 #   3 the hypervisor: vm create sp 128 200000 c4ix-text (sparse: VM 0's df barely moves); a

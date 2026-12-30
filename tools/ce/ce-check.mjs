@@ -122,8 +122,8 @@ for (const b of builds) {
     if (!inRange(r.from, n('funcs')) || !inRange(r.fromsym, n('syms'))) return 'from';
     if ([1, 2, 7, 8].includes(r.kind)) return inRange(r.target, n('funcs')) ? '' : `target ${r.target}`;
     if (r.kind === 3) return r.target < n('syms') ? '' : `target ${r.target}`;
-    if (r.kind === 5 || r.kind === 10) return strOk(r.target) ? '' : `target ${r.target}`;
-    return r.kind >= 1 && r.kind <= 10 ? '' : `kind ${r.kind}`;
+    if (r.kind === 5 || r.kind === 10 || r.kind === 11) return strOk(r.target) ? '' : `target ${r.target}`;
+    return r.kind >= 1 && r.kind <= 11 ? '' : `kind ${r.kind}`;
   });
   ok(!m, `${B}: references' targets`, m);
   m = every(T.names, r => {
@@ -161,9 +161,11 @@ for (const b of builds) {
   console.log(`        files: ${Object.entries(flags).map(([k, v]) => `${v} ${k}`).join(', ')}`);
   ok(!flags.changed && !flags.missing, `${B}: no source changed or missing since it was compiled`);
 
-  // nothing private, no games
-  m = every([...T.images, ...T.files], r => { const p = s.str(r.path); return /^games\//.test(p) || PRIVATE.test(p) ? p : ''; });
-  ok(!m, `${B}: no game's image or source, nothing private`, m);
+  // nothing private; no games, unless build.txt says the build has them
+  // (ce-import --games)
+  const games = s.build.games === 'yes';
+  m = every([...T.images, ...T.files], r => { const p = s.str(r.path); return (!games && /^games\//.test(p)) || PRIVATE.test(p) ? p : ''; });
+  ok(!m, games ? `${B}: games (build.txt: games: yes), nothing private` : `${B}: no game's image or source, nothing private`, m);
   ok(n('locals') === 0, `${B}: locals.rec empty (reserved for D10)`);
 
   // against the images, as the explorer reads them

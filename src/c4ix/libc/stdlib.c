@@ -4,7 +4,7 @@
 // services for a protected task: a trap into the kernel) a chunk at a time,
 // and gives small blocks out of it here; a large one is the VM's own block.
 // One word in front of each block holds its size, which is all realloc and
-// free need. (The VM's own realloc opcode is not one a protected task may use.)
+// free need (a long under -mlp64, below). (The VM's own realloc opcode is not one a protected task may use.)
 
 #include "sys.h"
 #include "libc.h"
@@ -17,14 +17,22 @@
 // end of the last chunk. Chunks grow from 4 KB to 32 as the program asks, and
 // are not given back before it ends. The bytes are on 8-byte boundaries.
 // With threads (docs/c4ix-threads.md) a lock goes round each call.
+// The size word and the link, and so a block's bytes' alignment, are a word:
+// an int, which is the word, but under -mlp64 (plan-lp64), where an int is 4
+// bytes, a long: 8 bytes, and the bytes on 8
+#ifdef __c4_lp64__
+typedef long mal_w;
+#else
+typedef int mal_w;
+#endif
 enum { MAL_SMALL = 1024, MAL_LISTS = 29 };
-static int *mal_free[MAL_LISTS];
+static mal_w *mal_free[MAL_LISTS];
 static char *mal_at, *mal_end;      // what is left of the last chunk
 static int mal_chunk;               // the last one's size
 static int mal_lk;
 int __c4ix_threads();
-void umutex_lock(int *m);
-void umutex_unlock(int *m);
+void umutex_lock(long *m);
+void umutex_unlock(long *m);
 
 // the list of blocks of T bytes, their size word among them, and *T as they are
 static int mal_list(int *t) {
@@ -39,8 +47,8 @@ static int mal_list(int *t) {
     return k + n - 5;
 }
 
-static int *mal_new(int t) {
-    int *w;
+static mal_w *mal_new(int t) {
+    mal_w *w;
     if (mal_end - mal_at < t) {
         if (mal_chunk < 32768) mal_chunk = mal_chunk ? mal_chunk * 2 : 4096;
         // 16 short of the pages it would fill, for what the allocator keeps by it
@@ -51,29 +59,29 @@ static int *mal_new(int t) {
         }
         mal_end = mal_at + mal_chunk - 16;
         // a block's bytes, after its size word, on 8
-        while (((int)mal_at + sizeof(int)) & 7) ++mal_at;
+        while (((mal_w)mal_at + sizeof(mal_w)) & 7) ++mal_at;
         if (mal_end - mal_at < t) return 0;
     }
-    w = (int *)mal_at;
+    w = (mal_w *)mal_at;
     mal_at = mal_at + t;
     return w;
 }
 
 char *malloc(int n) {
-    int *p, k, t, mt;
+    mal_w *p; int k, t, mt;
     if (n < 0) { errno = ENOMEM; return 0; }
-    t = n + sizeof(int);
+    t = n + sizeof(mal_w);
     if (t > MAL_SMALL) {
-        p = (int *)__libc_malloc(t);
+        p = (mal_w *)__libc_malloc(t);
         if (!p) { errno = ENOMEM; return 0; }
         p[0] = n;
         return (char *)(p + 1);
     }
-    if (t < 2 * sizeof(int)) t = 2 * sizeof(int);      // room for a free one's link
+    if (t < 2 * sizeof(mal_w)) t = 2 * sizeof(mal_w);      // room for a free one's link
     if (t <= 128) { t = (t + 7) & ~7; k = t >> 3; }    // (mal_list's answer)
     else k = mal_list(&t);
     if ((mt = __c4ix_threads())) umutex_lock(&mal_lk);
-    if ((p = mal_free[k])) mal_free[k] = (int *)p[1];
+    if ((p = mal_free[k])) mal_free[k] = (mal_w *)p[1];
     else p = mal_new(t);
     if (mt) umutex_unlock(&mal_lk);
     if (!p) { errno = ENOMEM; return 0; }
@@ -82,15 +90,15 @@ char *malloc(int n) {
 }
 
 // W, a block at its size word, given back
-static void mal_give(int *w) {
+static void mal_give(mal_w *w) {
     int t, k, mt;
-    t = w[0] + sizeof(int);
+    t = w[0] + sizeof(mal_w);
     if (t > MAL_SMALL) { __libc_free((char *)w); return; }
-    if (t < 2 * sizeof(int)) t = 2 * sizeof(int);
+    if (t < 2 * sizeof(mal_w)) t = 2 * sizeof(mal_w);
     if (t <= 128) { t = (t + 7) & ~7; k = t >> 3; }
     else k = mal_list(&t);
     if ((mt = __c4ix_threads())) umutex_lock(&mal_lk);
-    w[1] = (int)mal_free[k];
+    w[1] = (mal_w)mal_free[k];
     mal_free[k] = w;
     if (mt) umutex_unlock(&mal_lk);
 }
@@ -98,28 +106,28 @@ static void mal_give(int *w) {
 // An aligned block (posix_memalign) is inside one of malloc's: the word
 // before it is how far back that one is, below 0 as no size is
 void free(char *p) {
-    int *w;
+    mal_w *w;
     if (!p) return;
-    w = (int *)p - 1;
-    if (*w < 0) w = (int *)(p + *w) - 1;
+    w = (mal_w *)p - 1;
+    if (*w < 0) w = (mal_w *)(p + *w) - 1;
     mal_give(w);
 }
 
 int posix_memalign(void **out, size_t align, size_t n) {
     char *p, *q;
-    if (align < (int)sizeof(int) || (align & (align - 1))) return EINVAL;
-    if (n < 0 || n > INT_MAX - align - 64 || !(p = malloc(n + align + 2 * sizeof(int)))) return ENOMEM;
+    if (align < (int)sizeof(mal_w) || (align & (align - 1))) return EINVAL;
+    if (n < 0 || n > INT_MAX - align - 64 || !(p = malloc(n + align + 2 * sizeof(mal_w)))) return ENOMEM;
     // past p, for the two words before it: n, and the way back to p
-    q = (char *)(((int)p + 2 * sizeof(int) + align - 1) & ~(align - 1));
-    ((int *)q)[-2] = n;
-    ((int *)q)[-1] = p - q;
+    q = (char *)(((mal_w)p + 2 * sizeof(mal_w) + align - 1) & ~(align - 1));
+    ((mal_w *)q)[-2] = n;
+    ((mal_w *)q)[-1] = p - q;
     *out = q;
     return 0;
 }
 void *memalign(size_t align, size_t n) {
     void *p;
     int r;
-    if ((r = posix_memalign(&p, align < (int)sizeof(int) ? sizeof(int) : align, n))) { errno = r; return 0; }
+    if ((r = posix_memalign(&p, align < (int)sizeof(mal_w) ? sizeof(mal_w) : align, n))) { errno = r; return 0; }
     return p;
 }
 void *aligned_alloc(size_t align, size_t n) { return memalign(align, n); }
@@ -136,19 +144,19 @@ char *realloc(char *p, int n) {
     int old, t, u;
     if (!p) return malloc(n);
     if (n == 0) { free(p); return 0; }
-    old = ((int *)p)[-1];
-    if (old < 0) old = ((int *)p)[-2];
+    old = ((mal_w *)p)[-1];
+    if (old < 0) old = ((mal_w *)p)[-2];
     if (n <= old) return p;
     // a small block's size is its list's: there may be room where it is
-    if (((int *)p)[-1] >= 0 && n + sizeof(int) <= MAL_SMALL) {
-        t = old + sizeof(int);
-        if (t < 2 * sizeof(int)) t = 2 * sizeof(int);
+    if (((mal_w *)p)[-1] >= 0 && n + sizeof(mal_w) <= MAL_SMALL) {
+        t = old + sizeof(mal_w);
+        if (t < 2 * sizeof(mal_w)) t = 2 * sizeof(mal_w);
         mal_list(&t);
-        if (n + sizeof(int) <= t) {
+        if (n + sizeof(mal_w) <= t) {
             // (the size word may grow only within its list)
-            u = n + sizeof(int);
+            u = n + sizeof(mal_w);
             mal_list(&u);
-            if (u == t) { ((int *)p)[-1] = n; return p; }
+            if (u == t) { ((mal_w *)p)[-1] = n; return p; }
         }
     }
     if (!(q = malloc(n))) return 0;
@@ -159,25 +167,37 @@ char *realloc(char *p, int n) {
 
 // ---- exit ----
 
-static int *atexit_fns;
+static long *atexit_fns;
 static int atexit_n;
 
-int atexit(int fn) {
-    if (!atexit_fns) atexit_fns = (int *)malloc(32 * sizeof(int));
+int atexit(long fn) {
+    if (!atexit_fns) atexit_fns = (long *)malloc(32 * sizeof(long));
     if (!atexit_fns || atexit_n >= 32) return -1;
     atexit_fns[atexit_n++] = fn;
     return 0;
 }
 
 void exit(int code) {
-    int fn;
+    long fn;
     while (atexit_n > 0) { fn = atexit_fns[--atexit_n]; fn(); }
-    fflush(stdout);
-    fflush(stderr);
+    fflush(0);          // every FILE open, as C has it (stdio.c)
     uexit(code);
 }
 
 void _exit(int code) { uexit(code); }
+
+// A program that returns from main never calls exit: its image's
+// destructors run (task_shim; bare.c's under C4DOS), libc's last. So this
+// is exit's work for it, as C has return from main be exit: atexit's
+// functions, then every FILE written out. Before, neither ran, and a file
+// such a program never closed lost its last buffer (Busybox sed's w FILE:
+// gnulib's headers, plan-buildtools.md T1). After exit, whose loop
+// emptied the list, only the flush is left, and nothing is waiting
+void __attribute__((destructor)) __libc_fini() {
+    int fn;
+    while (atexit_n > 0) { fn = atexit_fns[--atexit_n]; fn(); }
+    fflush(0);
+}
 
 void abort() {
     fflush(stdout);
@@ -194,7 +214,8 @@ int __assert_fail(char *e, char *file, int line) {
 // ---- numbers ----
 
 int abs(int v) { return v < 0 ? -v : v; }
-int labs(int v) { return v < 0 ? -v : v; }
+long labs(long v) { return v < 0 ? -v : v; }
+long long llabs(long long v) { return v < 0 ? -v : v; }
 
 static int digit_of(int c) {
     if (c >= '0' && c <= '9') return c - '0';
@@ -229,12 +250,12 @@ static unsigned long parse_num(char *s, char **end, int base, int *neg, int *big
     return v;
 }
 
-int strtol(char *s, char **end, int base) {
+long strtol(char *s, char **end, int base) {
     unsigned long v;
     int neg, big;
     v = parse_num(s, end, base, &neg, &big);
     if (big || v > (unsigned long)LONG_MAX + neg) { errno = ERANGE; return neg ? LONG_MIN : LONG_MAX; }
-    return neg ? -(int)v : (int)v;
+    return neg ? -(long)v : (long)v;
 }
 
 unsigned long strtoul(char *s, char **end, int base) {
@@ -286,7 +307,7 @@ unsigned long long strtoull(char *s, char **end, int base) {
 long long atoll(char *s) { return strtoll(s, 0, 10); }
 
 int atoi(char *s) { return strtol(s, 0, 10); }
-int atol(char *s) { return strtol(s, 0, 10); }
+long atol(char *s) { return strtol(s, 0, 10); }
 
 // ---- sorting ----
 
@@ -301,7 +322,7 @@ static void swap_bytes(char *a, char *b, int n) {
 // up, no recursion; without memory for the merge, an insertion sort, which
 // is stable too. CMP is a function (c4lc calls any variable): cmp(a, b) < 0
 // when a sorts first.
-void qsort(char *base, int n, int size, int cmp) {
+void qsort(char *base, int n, int size, __c4_fnword cmp) {
     int width, lo, mid, hi, i, j, k;
     char *tmp, *src, *dst, *t;
     if (n < 2 || size <= 0) return;
@@ -343,7 +364,7 @@ void qsort(char *base, int n, int size, int cmp) {
     free(tmp);
 }
 
-char *bsearch(char *key, char *base, int n, int size, int cmp) {
+char *bsearch(char *key, char *base, int n, int size, __c4_fnword cmp) {
     int lo, hi, mid, r;
     lo = 0; hi = n - 1;
     while (lo <= hi) {
@@ -389,7 +410,7 @@ static int env_room(int n) {
     have = env_count();
     cap = env_cap * 2;
     if (cap < n + 16) cap = n + 16;
-    if (!(v = (char **)malloc((cap + 1) * sizeof(int)))) { errno = ENOMEM; return 0; }
+    if (!(v = (char **)malloc((cap + 1) * sizeof(char *)))) { errno = ENOMEM; return 0; }
     i = 0;
     while (i < have) { v[i] = environ[i]; ++i; }
     v[have] = 0;
@@ -416,7 +437,7 @@ static int env_keep(char *s) {
     int cap;
     if (env_nmade == env_capmade) {
         cap = env_capmade * 2 + 16;
-        if (!(v = (char **)realloc((char *)env_made, cap * sizeof(int)))) { errno = ENOMEM; return 0; }
+        if (!(v = (char **)realloc((char *)env_made, cap * sizeof(char *)))) { errno = ENOMEM; return 0; }
         env_made = v;
         env_capmade = cap;
     }
@@ -425,7 +446,7 @@ static int env_keep(char *s) {
 }
 
 // libc's copy of what execve gave (the kernel's), before main
-void __attribute__((constructor)) __env_init() {
+void __attribute__((constructor (100))) __env_init() {
     char **e;
     int n, k;
     e = uenviron();
@@ -548,3 +569,56 @@ int rand() {
 }
 
 void srand(unsigned int seed) { rand_next = seed; }
+
+// ---- random: POSIX's, glibc's TYPE_3 generator ----
+//
+// 31 words of state, an additive feedback generator (r[i] = r[i-31] +
+// r[i-3], 32 bits), seeded by the Park-Miller generator and run 310 times
+// first: the numbers glibc's random gives for the same seed, which the BSD
+// games' play can then be held to. 32-bit arithmetic at any word size.
+// initstate and setstate keep this one state (the programs that call them
+// give glibc's 128 bytes); the state lives here, not in the caller's.
+static int rnd_r[31];
+static int rnd_f, rnd_b, rnd_seeded;
+static int rnd_next() {
+    int v;
+    v = (int)(((unsigned)rnd_r[rnd_f] + (unsigned)rnd_r[rnd_b]) & 0xffffffffu);
+    rnd_r[rnd_f] = v;
+    rnd_f = (rnd_f + 1) % 31;
+    rnd_b = (rnd_b + 1) % 31;
+    return (int)(((unsigned)v >> 1) & 0x7fffffff);
+}
+void srandom(unsigned int seed) {
+    int i, k;
+    int w, hi, lo;
+    // the seed as glibc's 32-bit int: past 2^31 it is negative
+    w = (int)(seed & 0xffffffffu);
+    if (w > 2147483647) w = (w - 2147483647) - 2147483647 - 2;
+    if (w == 0) w = 1;
+    rnd_r[0] = w;
+    i = 1;
+    while (i < 31) {
+        // 16807 * w % 2147483647, without overflow (Schrage's), as glibc
+        hi = w / 127773;
+        lo = w % 127773;
+        w = 16807 * lo - 2836 * hi;
+        if (w < 0) w = w + 2147483647;
+        rnd_r[i] = w;
+        ++i;
+    }
+    rnd_f = 3;
+    rnd_b = 0;
+    rnd_seeded = 1;
+    k = 0;
+    while (k < 310) { rnd_next(); ++k; }
+}
+long random(void) {
+    if (!rnd_seeded) srandom(1);
+    return rnd_next();
+}
+static char rnd_none[128];
+char *initstate(unsigned int seed, char *state, size_t n) {
+    srandom(seed);
+    return rnd_none;
+}
+char *setstate(char *state) { return rnd_none; }

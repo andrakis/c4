@@ -35,7 +35,8 @@ function listImages(dir) {
 }
 
 // opts: images (dir), src (the tree the maps' paths are relative to),
-// skipGames (skip, saying so, an image whose map names games/), say (log)
+// skipGames (skip, saying so, an image whose map names games/), games
+// (import such an image; a private game's still skipped, saying so), say (log)
 export function buildTables(opts) {
   const say = opts.say || (() => {});
   const skipped = [];
@@ -43,7 +44,7 @@ export function buildTables(opts) {
   const imgs = [];
   for (const path of listImages(opts.images)) {
     if (PRIVATE.test(path)) {
-      if (!opts.skipGames) throw new Error(`${path}: a private game's image; refused`);
+      if (!opts.skipGames && !opts.games) throw new Error(`${path}: a private game's image; refused`);
       skip(path, 'a private game'); continue;
     }
     const bytes = readFileSync(join(opts.images, path));
@@ -52,7 +53,7 @@ export function buildTables(opts) {
     catch (e) { skip(path, `not read: ${e.message}`); continue; }
     if (!img.smap || !img.smap.files) { skip(path, 'no source map'); continue; }
     const g = img.smap.files.find(f => /^games\//.test(f.path));
-    if (g) {
+    if (g && !opts.games) {
       if (!opts.skipGames) throw new Error(`${path}: its map names ${g.path}; games are refused`);
       skip(path, `a game (its map names ${g.path})`); continue;
     }
@@ -95,6 +96,7 @@ export function buildTables(opts) {
   const externName = r => (r.sym ? r.sym.name : r.name.replace(/\+\d+$/, ''));
   for (const im of imgs) {
     for (const ins of im.a.insns) if (ins.ref && ins.ref.kind === 'extern') strs.add(externName(ins.ref));
+    for (const ins of im.a.insns) if (ins.stub !== undefined) strs.add(ins.stub);
     for (const d of im.a.dataRefs) if (d.target.kind === 'extern') strs.add(d.target.name);
   }
   const strList = [...strs].sort(bytesCmp);
@@ -159,9 +161,11 @@ export function buildTables(opts) {
     const refs = [];
     for (const ins of a.insns) {
       const r = ins.ref;
-      if (!r || ins.filler) continue;
+      if ((!r && ins.stub === undefined) || ins.filler) continue;
       const f = a.funcOf(ins.off), from = f ? funcId.get(f) : NONE;
       const add = (kind, target, delta = 0) => refs.push({ image: id, from, fromsym: NONE, at: ins.off, kind, target: u32(target), delta: u32(delta) });
+      // a call c4rlink left out: what it called, by name (its code is gone)
+      if (ins.stub !== undefined) { add(REF.stub, S(ins.stub)); continue; }
       if (r.kind === 'func') add(ins.op === OP.JSR ? REF.call : REF.taken, funcId.get(r.func));
       else if (r.kind === 'code') add(REF.code, r.func ? funcId.get(r.func) : NONE, r.func ? r.off - r.func.start : r.off);
       else if (r.kind === 'data') {

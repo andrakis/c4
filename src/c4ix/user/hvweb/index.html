@@ -10,40 +10,76 @@
   <button data-tab="logs">Logs</button><button data-tab="host">c4pc</button>
 </nav>
 <main>
-<section id="machines">
-  <table id="mlist"><thead><tr><th>#</th><th>Name</th><th>State</th><th>MB</th><th>CPUs</th><th></th></tr></thead><tbody></tbody></table>
-  <details id="create"><summary>Create a machine</summary>
-    <form id="cform" class="grid">
-      <label>Name <input name="name" required pattern="[A-Za-z0-9_-]{1,31}"></label>
-      <label>System <select name="sys"><option>c4ix</option><option>c4ix-text</option><option>c4ke</option><option>c4dos</option></select></label>
-      <label>Word <select name="bits"><option value="">the hypervisor's</option><option value="64">64-bit</option><option value="32">32-bit (grin and the games)</option></select></label>
-      <label>Memory (MB) <input name="mb" type="number" min="16" max="1024" value="128"></label>
-      <label>Disk (MB, 0 none) <input name="disk" type="number" min="0" placeholder="C4IX: 2048, sparse"></label>
-      <label>CPUs <input name="cpus" type="number" min="1" max="8" value="1"></label>
-      <label>Swap (MB) <input name="swap" type="number" min="0" value="0"></label>
-      <label>Network <input name="net" value="nat"></label>
-      <label><input name="auto" type="checkbox"> start at boot</label>
-      <button>Create</button>
-    </form>
-  </details>
-  <div id="detail" hidden>
-    <h3 id="dname"></h3>
-    <div class="row">
+<!-- Machines, as the desktop's Machines window: the machines down the left,
+     the one chosen on the right (its screen, keys and mouse; its summary,
+     settings and log). /view?id=N is this page with N chosen. -->
+<section id="machines" class="split">
+  <aside id="side">
+    <table id="mlist"><thead><tr><th>Name</th><th>State</th><th>MB</th><th>CPUs</th></tr></thead><tbody></tbody></table>
+    <details id="create"><summary>Create a machine</summary>
+      <form id="cform" class="grid">
+        <label>Name <input name="name" required pattern="[A-Za-z0-9_-]{1,31}"></label>
+        <label>System <select name="sys"><option>c4ix</option><option>c4ix-text</option><option>c4ke</option><option>c4dos</option></select></label>
+        <label>Word <select name="bits"><option value="">the hypervisor's</option><option value="64">64-bit</option><option value="32">32-bit (grin and the games)</option></select></label>
+        <label>Memory (MB) <input name="mb" type="number" min="16" max="1024" value="128"></label>
+        <label>Disk (MB, 0 none) <input name="disk" type="number" min="0" placeholder="C4IX: 2048, sparse"></label>
+        <label>CPUs <input name="cpus" type="number" min="1" max="8" value="1"></label>
+        <label>Swap (MB) <input name="swap" type="number" min="0" value="0"></label>
+        <label>Network <input name="net" value="nat"></label>
+        <label><input name="auto" type="checkbox"> start at boot</label>
+        <button>Create</button>
+      </form>
+    </details>
+  </aside>
+  <div id="pane">
+    <div class="row" id="actions">
+      <h3 id="dname"></h3>
+      <span id="mbtns">
       <button data-v="up">Start</button><button data-v="stop">Shut down</button><button data-v="stop -f">Stop</button>
-      <button data-v="pause">Pause</button><button data-v="resume">Resume</button>
-      <button data-a="view">View</button><button data-a="rename">Rename</button><button data-a="delete" class="danger">Delete</button>
+      <button data-a="restart">Restart</button><button data-v="pause">Pause</button><button data-v="resume">Resume</button>
+      <button data-a="rename">Rename</button><button data-a="delete" class="danger">Delete</button>
+      </span>
     </div>
-    <form id="sform" class="grid">
-      <label>Memory (MB) <input name="mb" type="number" min="16" max="1024"></label>
-      <label>CPUs <input name="cpus" type="number" min="1" max="8"></label>
-      <label>Swap (MB) <input name="swap" type="number" min="0"></label>
-      <label>MMU <select name="mmu"><option>yes</option><option>no</option></select></label>
-      <label>Start at boot <select name="autostart"><option>no</option><option>yes</option></select></label>
-      <label>Network <input name="net" placeholder="nat, lan, none or a network"></label>
-      <button>Apply (from its next start)</button>
-    </form>
-    <div class="row"><input id="line" placeholder="a line for its console" size="40"><button id="send">Send</button><button id="keys">Type as keys</button></div>
-    <pre id="info"></pre>
+    <div class="tabs" id="mtabs">
+      <button data-mtab="display" class="on">Display</button><button data-mtab="summary">Summary</button>
+      <button data-mtab="settings">Hardware and options</button><button data-mtab="mlogs">Log</button>
+    </div>
+    <div id="display" class="view">
+      <div class="viewbar">
+        <span id="name"></span>
+        <span class="sp"></span>
+        <button id="cad" title="Ctrl+Alt+Del">Ctrl+Alt+Del</button>
+        <button id="alttab" title="Alt+Tab">Alt+Tab</button>
+        <button id="ctrlw" title="Ctrl+W">Ctrl+W</button>
+        <button id="esc" title="Esc">Esc</button>
+        <button id="lock" title="for programs that hold the pointer">Lock pointer</button>
+        <label class="scale">Scale <select id="scale" title="Fit and 100% are smoothed, as a web page is; the sharp sizes keep every pixel square and text crisp. Each says the size it draws at">
+          <option value="fit">Fit</option>
+        </select></label>
+        <button id="full">Full screen</button>
+        <button id="again" hidden>Connect again</button>
+        <span id="status"></span>
+      </div>
+      <div id="stage" class="stage"><canvas id="screen" tabindex="0" width="640" height="400"></canvas><div id="text" class="text" tabindex="0" hidden></div></div>
+      <p class="hint">Click the screen to type at it; click another machine on the left to see and control it instead. Paste (Ctrl+V) types the clipboard's text. A text screen comes as text: select it to copy it.</p>
+      <div class="row"><input id="line" placeholder="a line for its console" size="40"><button id="send">Send</button><button id="keys">Type as keys</button></div>
+    </div>
+    <div id="summary" hidden><pre id="info"></pre></div>
+    <div id="settings" hidden>
+      <form id="sform" class="grid">
+        <label>Memory (MB) <input name="mb" type="number" min="16" max="1024"></label>
+        <label>CPUs <input name="cpus" type="number" min="1" max="8"></label>
+        <label>Swap (MB) <input name="swap" type="number" min="0"></label>
+        <label>MMU <select name="mmu"><option>yes</option><option>no</option></select></label>
+        <label>Start at boot <select name="autostart"><option>no</option><option>yes</option></select></label>
+        <label>Network <input name="net" placeholder="nat, lan, none or a network"></label>
+        <button>Apply (from its next start)</button>
+      </form>
+      <form id="dform" class="row">New disk image <input name="mb" type="number" min="1" value="2048" size="7"> MB
+        <label><input name="sparse" type="checkbox" checked> sparse (VM 0's disk gives it what the machine writes)</label>
+        <button>Make it, as its hard disk</button></form>
+    </div>
+    <div id="mlogs" hidden><pre id="mlog" class="log"></pre></div>
   </div>
 </section>
 <section id="networks" hidden>
@@ -63,5 +99,6 @@
 <section id="host" hidden><pre id="hostinfo"></pre></section>
 <p id="out" class="out"></p>
 </main>
+<script src="/view.js"></script>
 <script src="/admin.js"></script>
 </body></html>

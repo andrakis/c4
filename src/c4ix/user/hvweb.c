@@ -71,6 +71,7 @@
 #include <string.h>
 #include <strings.h>
 #include <signal.h>
+#include "../include/logclean.h"   // /api/log: a console's bytes as text to read, as Machines' Log shows it
 #include <grp.h>
 #include <errno.h>
 #include <unistd.h>
@@ -88,7 +89,7 @@
 #ifdef HVWEB_HOST
 // test-hvweb-host: built with gcc on Linux, its files under $HVWEB_ROOT, as
 // the user running it: the window is never there, and the drop to nobody
-// only said (src/c4pc/test-hvweb.py drives it there before QEMU)
+// only said (src/c4pc/tests/test-hvweb.py drives it there before QEMU)
 static int __c4ix_sys(int num, int a, int b, int c) { return -1; }
 #else
 int __c4ix_sys(int num, int a, int b, int c);
@@ -356,8 +357,20 @@ static int plain_password(char *out, int max) {
 #ifndef HVWEB_HOST
 enum { R_A0 = 0x564, R_A1 = 0x568, R_A2 = 0x56c, R_A3 = 0x570, R_CMD = 0x574, R_RES = 0x578,
        C_STATE = 9, C_INFO = 10, C_THUMB = 16, C_LOG = 17, C_HOST = 21, C_INPUT = 33, C_SCREEN = 38 };
-// a command: its arguments, then CMD, then RES (vm.c's way)
+// a command in one store: a record of it, its address to CMD -- nothing
+// comes between, as between the registers' five stores a task preempted
+// may find another's call (c4ix/include/hvcall.h, whose copy this is:
+// hvweb is built on libc's headers); by the registers where the
+// hypervisor takes no records (an older one: the answer word unwritten)
+static int hv_records;                  // 0 not known yet, 1 records, 2 the registers
 static int hv(int c, int a0, int a1, int a2, int a3) {
+    int rec[6];
+    if (hv_records != 2) {
+        rec[0] = c; rec[1] = a0; rec[2] = a1; rec[3] = a2; rec[4] = a3; rec[5] = -1234567890;
+        *(int *)R_CMD = ((int)rec >> 2) | (1 << 31);
+        if (hv_records == 1 || rec[5] != -1234567890) { hv_records = 1; return rec[5]; }
+        hv_records = 2;
+    }
     *(int *)R_A0 = a0; *(int *)R_A1 = a1; *(int *)R_A2 = a2; *(int *)R_A3 = a3;
     *(int *)R_CMD = c;
     return *(int *)R_RES;
@@ -594,7 +607,8 @@ static int vm_ok(int n, char **a) {
         if (n == 4 && !strcmp(a[1], "-d")) return (!strcmp(a[2], "tcp") || !strcmp(a[2], "udp")) && is_num(a[3]);
         return n == 4 && (!strcmp(a[1], "tcp") || !strcmp(a[1], "udp")) && is_num(a[2]) && is_word(a[3]) && strchr(a[3], ':');
     }
-    if (!strcmp(v, "mkdisk") || !strcmp(v, "mkswap")) return n == 3 && is_vmfile(a[1]) && is_num(a[2]);
+    if (!strcmp(v, "mkdisk")) return (n == 3 || (n == 4 && !strcmp(a[3], "--sparse"))) && is_vmfile(a[1]) && is_num(a[2]);
+    if (!strcmp(v, "mkswap")) return n == 3 && is_vmfile(a[1]) && is_num(a[2]);
     if (!strcmp(v, "cdrom")) return n == 3 && is_name(a[1]) && (is_vmfile(a[2]) || !strcmp(a[2], "pc") || !strcmp(a[2], "none"));
     if (!strcmp(v, "place")) return (n == 2 && (!strcmp(a[1], "auto") || !strcmp(a[1], "off"))) || (n == 3 && is_name(a[1]) && is_num(a[2]));
     return 0;
@@ -669,8 +683,10 @@ static void job_watch() {
 static void cfg_write(int sp, int id, char *name, char *key, char *value) {
     char path[96], cfg[4096], out[4400], *p, *q, *o;
     int n, done, kl;
+    // disk: an image under /vm (the page's New disk image makes one first, vm mkdisk)
     if (!is_name(name) || !(((!strcmp(key, "mb") || !strcmp(key, "cpus") || !strcmp(key, "swap")) && is_num(value)) ||
-        ((!strcmp(key, "mmu") || !strcmp(key, "autostart")) && (!strcmp(value, "yes") || !strcmp(value, "no"))))) {
+        ((!strcmp(key, "mmu") || !strcmp(key, "autostart")) && (!strcmp(value, "yes") || !strcmp(value, "no"))) ||
+        (!strcmp(key, "disk") && is_vmfile(value)))) {
         job_answer(sp, id, 400, "not a setting\n", 14); return;
     }
     if (!strcmp(key, "mb") && (atoi(value) < 16 || atoi(value) > 1024)) { job_answer(sp, id, 400, "mb: 16 to 1024\n", 15); return; }
@@ -702,6 +718,7 @@ static void read_window(int sp, int id, char *what, int a, int b) {
     else if (!strcmp(what, "log") && a >= 0 && a <= 9) n = hv(C_LOG, (int)(long)r_text, b > 1 && b <= 32768 ? b + 1 : 8193, a, 0);
     if (n < 0) { job_answer(sp, id, 404, "nothing there\n", 14); return; }
     r_text[32768] = 0;
+    if (!strcmp(what, "log")) logclean(r_text);
     job_answer(sp, id, 0, r_text, strlen(r_text));
 }
 
@@ -772,10 +789,10 @@ static void root_line(int sp, char *l) {
     }
     // W ID NAME KEY VALUE: a vm.cfg setting
     if (l[0] == 'W' && l[1] == ' ') {
-        char nm[40], ky[16], vl[16];
+        char nm[40], ky[16], vl[128];
         a = (int)strtol(l + 2, &p, 10);
         nm[0] = ky[0] = vl[0] = 0;
-        sscanf(p, " %39s %15s %15s", nm, ky, vl);
+        sscanf(p, " %39s %15s %127s", nm, ky, vl);
         cfg_write(sp, a, nm, ky, vl);
         return;
     }
@@ -1549,7 +1566,7 @@ static void api_vm(int k, char *body) {
 }
 // POST /api/set, {"name":"web","key":"mb","value":"128"}: W to the root half
 static void api_set(int k, char *body) {
-    char nm[40], ky[16], vl[16], l[120];
+    char nm[40], ky[16], vl[128], l[220];     // vl: a disk image's path too (New disk image)
     if (!json_get(body, "name", nm, sizeof nm) || !json_get(body, "key", ky, sizeof ky) || !json_get(body, "value", vl, sizeof vl) ||
         strchr(nm, ' ') || strchr(ky, ' ') || strchr(vl, ' ') || !nm[0] || !ky[0] || !vl[0]) {
         answer_json(k, "400 Bad Request", "{\"error\":\"{\\\"name\\\":..., \\\"key\\\":..., \\\"value\\\":...}\"}\n"); return;
@@ -1651,8 +1668,10 @@ static void request(int k) {
     }
     if (starts(path, "/api/")) { answer_json(k, "404 Not Found", "{\"error\":\"no such call\"}\n"); return; }
     if (!get) { answer_text(k, "405 Method Not Allowed", "Allow: GET\r\n", "GET\n"); return; }
-    // /view is view.html's, from /usr/share/hvweb as from the built-in pages
-    if (!strcmp(path, "/view")) strcpy(path, "/view.html");
+    // /view?id=N is the home page with N chosen (2026-12-27: the machines and
+    // the one chosen's screen side by side, as Machines; view.js reads the id),
+    // from /usr/share/hvweb as from the built-in pages
+    if (!strcmp(path, "/view")) strcpy(path, "/index.html");
     if (page_file(k, path)) return;
     if (!strcmp(path, "/")) strcpy(path, "/index.html");
     if (page_www(k, path)) return;
@@ -2069,6 +2088,10 @@ int main(int argc, char **argv) {
     char pw[80], line[64], b[200];
     int pid, k;
     unsigned ip, mask;
+    // a browser that goes before its answer is written is an EPIPE to
+    // drop, never the end of the server (SIGPIPE's default since
+    // c4pc-sigdfl)
+    signal(SIGPIPE, SIG_IGN);
 #ifdef HVWEB_HOST
     host_paths();
 #endif

@@ -2,17 +2,18 @@
 // ahead of its reader waits for room, one with O_NONBLOCK is told EAGAIN,
 // one with no reader left EPIPE, and a write of PIPE_BUF bytes or fewer goes
 // in whole, never mixed with another writer's. Its output is compared with
-// pipetest.txt (src/c4pc/test-c4ix-pipe.sh), which is what it prints under
+// pipetest.txt (src/c4pc/tests/test-c4ix-pipe.sh), which is what it prints under
 // Linux (gcc -o pipetest pipetest.c; ./pipetest /tmp): every line says what
 // it checks.
 //
 //   pipetest DIR          the test, its FIFO in DIR
 //   pipetest DIR nofork   ... the cases that need a child left out (C4IX
 //                         without the MMU has no fork): every line starting
-//                         "slow:", "atomic:" or "wait:"
+//                         "slow:", "atomic:", "wait:" or "sigdfl:"
 //
-// SIGPIPE is ignored, so that Linux's write says EPIPE, as C4IX's does (C4IX
-// sends no SIGPIPE). Writes of 1024 and 10240 fill a Linux pipe's pages exactly, so
+// SIGPIPE is ignored, so that a write says EPIPE; sigdfl's children set
+// their own: SIGPIPE's and SIGALRM's defaults end the task, as POSIX has
+// them (C4IX's since c4pc-sigdfl). Writes of 1024 and 10240 fill a Linux pipe's pages exactly, so
 // its count of bytes is C4IX's. Before each fork stdout is flushed: the
 // child has a copy of its buffer.
 
@@ -27,6 +28,7 @@
 #include <sys/wait.h>
 #include <sys/stat.h>
 #include <sys/ioctl.h>
+#include <sys/socket.h>
 
 enum { CAP = 65536, ATOM = 4096, BIG = 524288, CHUNK = 10240, RECS = 64, PIECE = 1000 };
 static char buf[131072];
@@ -291,6 +293,53 @@ static void waits() {
     close(p[0]);
 }
 
+// SIGPIPE's and SIGALRM's defaults, each in a child of its own: a write
+// with no reader under the default ends it (signal 13); with a handler, the
+// handler runs and the write says EPIPE; ignored (the parent's, inherited),
+// EPIPE alone; a socketpair's send with MSG_NOSIGNAL, EPIPE alone under the
+// default; an alarm nobody handles ends it (signal 14)
+static int sd_hits;
+static void sd_on_pipe(int sig) { ++sd_hits; }
+static void sd_report(char *what, int pid) {
+    int st;
+    while (waitpid(pid, &st, 0) < 0 && errno == EINTR) { }
+    if (WIFSIGNALED(st)) printf("sigdfl: %s: ended by signal %d\n", what, WTERMSIG(st));
+    else printf("sigdfl: %s: exit %d\n", what, WEXITSTATUS(st));
+}
+static void sigdfl() {
+    int p[2], sv[2], pid, r;
+    // 1. the default
+    fflush(stdout);
+    if (!(pid = fork())) { signal(SIGPIPE, SIG_DFL); pipe(p); close(p[0]); write(p[1], "x", 1); _exit(0); }
+    sd_report("a write with no reader, SIGPIPE's default", pid);
+    // 2. a handler: it runs, and the write says EPIPE
+    fflush(stdout);
+    if (!(pid = fork())) {
+        signal(SIGPIPE, sd_on_pipe);
+        pipe(p); close(p[0]);
+        r = write(p[1], "x", 1);
+        _exit(r == -1 && errno == EPIPE ? 10 + sd_hits : 9);
+    }
+    sd_report("with a handler (exit 11: it ran once, and EPIPE)", pid);
+    // 3. ignored, as this task has it
+    fflush(stdout);
+    if (!(pid = fork())) { pipe(p); close(p[0]); r = write(p[1], "x", 1); _exit(r == -1 && errno == EPIPE ? 20 : 9); }
+    sd_report("ignored (exit 20: EPIPE alone)", pid);
+    // 4. MSG_NOSIGNAL, under the default
+    fflush(stdout);
+    if (!(pid = fork())) {
+        signal(SIGPIPE, SIG_DFL);
+        socketpair(AF_UNIX, SOCK_STREAM, 0, sv); close(sv[1]);
+        r = send(sv[0], "x", 1, MSG_NOSIGNAL);
+        _exit(r == -1 && errno == EPIPE ? 30 : 9);
+    }
+    sd_report("a socketpair's send with MSG_NOSIGNAL (exit 30: EPIPE alone)", pid);
+    // 5. an alarm nobody handles
+    fflush(stdout);
+    if (!(pid = fork())) { signal(SIGALRM, SIG_DFL); alarm(1); pause(); _exit(0); }
+    sd_report("an alarm with no handler", pid);
+}
+
 int main(int argc, char **argv) {
     if (argc < 2) { printf("usage: pipetest DIR [nofork]\n"); return 2; }
     tdir = argv[1];
@@ -304,6 +353,7 @@ int main(int argc, char **argv) {
         slow();
         atomic();
         waits();
+        sigdfl();
     }
     printf("pipetest: done\n");
     return 0;

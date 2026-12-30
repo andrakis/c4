@@ -139,6 +139,19 @@ pokes 0x500 otherwise, because on native c4m that address is memory.
     0x524 MISSES  r   translations filled since the last read (statistics)
     0x528 FAULTS  r   faults raised since boot
     0x52C MEMSIZE r   the arena's size, so the kernel knows what it maps
+    0x53C WMODE   r/w the running task's word (plan-compat32): 32, its
+                  words are 4 bytes and user mode is the 32-bit engine's
+                  loop, on this MMU and its 8-byte tables; 0, the machine's
+                  own. Only on a 64-bit machine that has the 32-bit engine
+                  (c4pcw64.elf, c4pc-host64w): elsewhere a write of 32 does
+                  not take, and it reads 0. A write flushes, as PTBR's
+    0x5C0 DIRPAGES r/w the 64-bit tables' directory: 2, it is two pages in
+                  one run, 1,024 entries of 2 MB, and the two levels reach
+                  2 GB (C4IX's mmu_dir2: the window then goes above up to
+                  1.75 GB of memory); else one page, 1 GB, as at reset.
+                  Reads back 0x100 | the pages, a mark plain memory cannot
+                  give. In a second window of its own, 0x5C0-0x5DF, after
+                  the world's; a 64-bit machine's only. A write flushes
 
 ## 5. The TLB: a JS-side cache of translations
 
@@ -436,8 +449,12 @@ and a walk reads them with plain loads.
 
 ## 11. Addresses that are not physical, devices, and swap
 
-**User addresses** (stage 6, 7). User mode's addresses are a window of
-256 MB (UWIN) above memory, and none is physical: from 0x10000000 where
+**User addresses** (stage 6, 7). User mode's addresses are a window
+(UWIN) above memory, and none is physical. It runs from its base to 1 GB,
+256 MB at the least (plan-bigva B1: 768 MB under 256 MB of memory, 512 MB
+under 512 MB; before, always 256 MB), and one program's data may be half
+of it, 256 MB at the least (`--data-max MB` at boot says otherwise). It
+starts at 0x10000000 where
 memory fits below 256 MB, else from the next 256 MB boundary past its end
 (`mmu_wbase`: 512 MB of memory, 0x20000000; 1 GB, 0x40000000), up to
 memory of 1792 MB, the window ending by 0x80000000, since an address is
@@ -466,7 +483,12 @@ constructors, destructors, libraries' data and slots; argv and the
 environment's pointers; the forged frame, which `mmu_adopt` rewrites; the
 entry page; a vfork child's stack; what `umem_alloc` gives. A region is
 found by either (`mmu_rgn`). Memory too big for a window above it keeps
-the identity map, and no swap. (Until c4pc gave C4IX all of a PC's memory
+the identity map, and no swap. On the 64-bit word that is memory past
+768 MB, and there user memory stays below 1 GB, as far as two levels of
+tables reach: a block the heap would give past it is refused (malloc
+then returns 0), the tables are never asked for an address past it, and
+an access there is a SIGSEGV (plan-bigva B1a, until the window always
+sits above memory). (Until c4pc gave C4IX all of a PC's memory
 that was anything over 256 MB, and a VM booted with 512 MB showed no
 swap, and System Monitor asked for the MMU to be enabled.)
 

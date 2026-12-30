@@ -28,6 +28,7 @@
 #include <sys/select.h>
 #include <sys/time.h>
 #include <sys/ioctl.h>
+#include <signal.h>
 
 // the kernel's (c4ix.h): its syscalls, socket kinds and answers
 enum { KS_SOCKET = 258, KS_BIND = 259, KS_SENDTO = 260, KS_RECVFROM = 261, KS_NETCTL = 262,
@@ -43,7 +44,7 @@ enum { KNI_IP = 7, KNI_WORDS = 24, KO_NONBLOCK = 2048, K_UDP_MAX = 1472, K_ICMP_
 // an address in host order, 0 to 2^32 - 1 in a word (-1 at 32 bits): an
 // unsigned made an int takes its sign from bit 31 (c4lc-design 14.27), so
 // ntohl(x) is made an int first and then masked: (int)ntohl(x) & ALL32
-#define ALL32 0xffffffff
+#define ALL32 0xffffffffL
 
 static int fail(int e) { errno = e; return -1; }
 
@@ -108,9 +109,9 @@ static int wrong_way(int fd, int wr) {
     f = __c4ix_sys(KS_FCNTL, fd, 3, 0);
     return f >= 0 && (f & O_ACCMODE) == (wr ? O_RDONLY : O_WRONLY);
 }
-// FD a pipe or FIFO that nobody reads any more: its write is EPIPE, as
-// Linux's (which sends SIGPIPE too; C4IX does not). The kernel says -1 at
-// once, and poll says POLLERR (vfs.c, vfs_pollev)
+// FD a pipe or FIFO that nobody reads any more: its write is EPIPE, and
+// SIGPIPE too, as Linux's (__libc_wr_errno). The kernel says -1 at once,
+// and poll says POLLERR (vfs.c, vfs_pollev)
 static int broken(int fd) {
     struct stat a;
     struct pollfd p;
@@ -152,9 +153,9 @@ int __libc_io_errno(int fd) { return io_errno(fd, 0); }
 // A poll a handler cut short (posix.c's sig_tramp): 1, and the kernel's look
 // at it ended -- a poll with no time to wait gives its slot up, which a
 // later poll would otherwise take on, deadline and all (sys.c, sys_poll)
-static int poll_cut(int *p, int n) {
+static int poll_cut(long *p, int n) {
     if (!__libc_eintr()) return 0;
-    __c4ix_sys(KS_POLL, (int)p, n, 0);
+    __c4ix_sys(KS_POLL, (long)p, n, 0);
     return 1;
 }
 static void set_nonblocking(int fd, int on) {
@@ -164,19 +165,19 @@ static void set_nonblocking(int fd, int on) {
 }
 // FD ready for EV (POLLIN, POLLOUT) within MS: its events, 0 the time passed
 static int wait_fd(int fd, int ev, int ms) {
-    int p[3], r;
+    long p[3]; int r;
     p[0] = fd; p[1] = ev; p[2] = 0;
-    if ((r = __c4ix_sys(KS_POLL, (int)p, 1, ms)) <= 0) { if (r < 0) poll_cut(p, 1); return 0; }
+    if ((r = __c4ix_sys(KS_POLL, (long)p, 1, ms)) <= 0) { if (r < 0) poll_cut(p, 1); return 0; }
     return p[2];
 }
 static int own_ip() {
-    int v[KNI_WORDS];
-    if (__c4ix_sys(KS_NETCTL, 0, (int)v, KNI_WORDS) < KNI_WORDS) return 0;
+    long v[KNI_WORDS];
+    if (__c4ix_sys(KS_NETCTL, 0, (long)v, KNI_WORDS) < KNI_WORDS) return 0;
     return v[KNI_IP] & ALL32;
 }
 static int peer_of(int fd, int *ip, int *port) {
-    int w[2];
-    if (__c4ix_sys(KS_SOCKINFO, fd, 1, (int)w) < 0) return 0 - 1;
+    long w[2];
+    if (__c4ix_sys(KS_SOCKINFO, fd, 1, (long)w) < 0) return 0 - 1;
     *ip = w[0] & ALL32; *port = w[1];
     return 0;
 }
@@ -184,7 +185,18 @@ static int peer_of(int fd, int *ip, int *port) {
 // send no more is not "not yet". Dropbear writes to one that does not wait,
 // and tries again for ever at EAGAIN: a client gone before its key exchange
 // kept a session running flat out until the login time limit
-int __libc_wr_errno(int fd) {
+// A write's EPIPE (a pipe, FIFO or socketpair with no reader, a connection
+// over) is SIGPIPE too, as POSIX has it (c4pc-sigdfl): its handler runs, or
+// its default ends the task; ignored, the write says EPIPE alone. Sent by
+// the task to itself, as raise does. send and sendmsg with MSG_NOSIGNAL
+// set this for the write they make
+int __c4ix_nosigpipe;
+static int wr_epipe() {
+    int e;
+    if (!__c4ix_nosigpipe) { e = errno; kill(getpid(), SIGPIPE); errno = e; }
+    return EPIPE;
+}
+static int wr_errno(int fd) {
     int e, st, ip, port;
     e = io_errno(fd, 1);
     if ((e != EAGAIN && e != EBADF) || __c4ix_sys(KS_SOCKINFO, fd, 2, 0) != KK_TCP) return e;
@@ -195,6 +207,11 @@ int __libc_wr_errno(int fd) {
     // over both ways, never made, or our side shut
     if ((fd < NFD && (o_bits[fd] & OB_SHUTWR)) || peer_of(fd, &ip, &port) < 0) return EPIPE;
     return e;
+}
+int __libc_wr_errno(int fd) {
+    int e;
+    e = wr_errno(fd);
+    return e == EPIPE ? wr_epipe() : e;
 }
 
 // ---- addresses ----
@@ -242,12 +259,12 @@ int socket(int domain, int type, int proto) {
 // The kernel binds a port (an ICMP socket's ident); the address may be any,
 // loopback or this machine's own
 int bind(int fd, struct sockaddr *sa, socklen_t len) {
-    int ip, port, w[2], r, k;
+    int ip, port; long w[2]; int r, k;
     if ((k = kind_of(fd)) < 0) return 0 - 1;
     if (k == KK_PAIR) return fail(EINVAL);         // a pair's ends have no names to take
     if (get_in(sa, len, &ip, &port) < 0) return 0 - 1;
     if (ip && ((ip >> 24) & 255) != 127 && ip != own_ip()) return fail(EADDRNOTAVAIL);
-    if (__c4ix_sys(KS_SOCKINFO, fd, 0, (int)w) >= 0 && w[1]) return fail(EINVAL);   // bound already
+    if (__c4ix_sys(KS_SOCKINFO, fd, 0, (long)w) >= 0 && w[1]) return fail(EINVAL);   // bound already
     // a port below 1024 is root's: EACCES (plan-users' U3)
     if ((r = __c4ix_sys(KS_BIND, fd, port, ip)) < 0) return fail(r < -1 ? 0 - r : port ? EADDRINUSE : EAGAIN);
     return 0;
@@ -266,14 +283,14 @@ int listen(int fd, int backlog) {
 }
 
 int accept4(int fd, struct sockaddr *sa, socklen_t *len, int flags) {
-    int k, w[2], r, nb;
+    int k; long w[2]; int r, nb;
     if ((k = kind_of(fd)) < 0) return 0 - 1;
     if (k != KK_TCP) return fail(EOPNOTSUPP);
     if (flags & ~(SOCK_NONBLOCK | SOCK_CLOEXEC)) return fail(EINVAL);
     nb = nonblocking(fd);
     if (!nb && o_rcvto[fd] && !wait_fd(fd, POLLIN, o_rcvto[fd])) return fail(EAGAIN);
     w[0] = 0; w[1] = 0;
-    r = __c4ix_sys(KS_ACCEPT, fd, (int)w, (flags & SOCK_NONBLOCK) ? KO_NONBLOCK : 0);
+    r = __c4ix_sys(KS_ACCEPT, fd, (long)w, (flags & SOCK_NONBLOCK) ? KO_NONBLOCK : 0);
     // no fd free (the connection left waiting for the next accept), or no file
     if (r == 0 - 24 || r == 0 - 23) return fail(r == 0 - 24 ? EMFILE : ENFILE);
     if (r < 0) return fail(nb ? EAGAIN : EINVAL);
@@ -294,7 +311,7 @@ static int connected(int r) {
 }
 
 int connect(int fd, struct sockaddr *sa, socklen_t len) {
-    int k, ip, port, st, r, w[2];
+    int k, ip, port, st, r; long w[2];
     if ((k = kind_of(fd)) < 0) return 0 - 1;
     if (k == KK_PAIR) return fail(EISCONN);        // connected to its peer from the start
     // AF_UNSPEC: a UDP socket's peer forgotten
@@ -309,7 +326,7 @@ int connect(int fd, struct sockaddr *sa, socklen_t len) {
     if (k == KK_UDP) return __c4ix_sys(KS_CONNECT, fd, ip, port) < 0 ? fail(EINVAL) : 0;
     st = __c4ix_sys(KS_SOCKINFO, fd, 3, 0);
     if (st == KN_INPROGRESS) return fail(EALREADY);
-    if (st == 0 && __c4ix_sys(KS_SOCKINFO, fd, 1, (int)w) >= 0) return fail(EISCONN);
+    if (st == 0 && __c4ix_sys(KS_SOCKINFO, fd, 1, (long)w) >= 0) return fail(EISCONN);
     if (o_bits[fd] & OB_LISTEN) return fail(EINVAL);
     if (st == 0 && o_sndto[fd] && !nonblocking(fd)) {
         // SO_SNDTIMEO: begun without waiting, then waited for that long
@@ -328,7 +345,7 @@ int connect(int fd, struct sockaddr *sa, socklen_t len) {
 // ---- socketpair: AF_UNIX SOCK_STREAM, the kernel's two pipes ----
 
 int socketpair(int domain, int type, int proto, int *sv) {
-    int base, fds[2];
+    int base; long fds[2];
     // AF_INET has no pairs on Linux either: EOPNOTSUPP there too
     if (domain == AF_INET) return fail(EOPNOTSUPP);
     if (domain != AF_UNIX) return fail(EAFNOSUPPORT);
@@ -339,7 +356,7 @@ int socketpair(int domain, int type, int proto, int *sv) {
     if (base != SOCK_STREAM) return fail(ESOCKTNOSUPPORT);
     if (proto != 0) return fail(EPROTONOSUPPORT);
     if (!sv) return fail(EFAULT);
-    if (__c4ix_sys(KS_SOCKPAIR, KSP_MAKE, (int)fds, type & (SOCK_NONBLOCK | SOCK_CLOEXEC)) < 0) return fail(EMFILE);
+    if (__c4ix_sys(KS_SOCKPAIR, KSP_MAKE, (long)fds, type & (SOCK_NONBLOCK | SOCK_CLOEXEC)) < 0) return fail(EMFILE);
     fresh(fds[0], 0);
     fresh(fds[1], 0);
     sv[0] = fds[0];
@@ -363,7 +380,10 @@ static int pair_io(int fd, char *buf, int n, int flags, int wr) {
     ms = wr ? o_sndto[fd] : o_rcvto[fd];
     if (!nb && ms && !wait_fd(fd, wr ? POLLOUT : POLLIN, ms)) return fail(EAGAIN);
     if (nb && !was) set_nonblocking(fd, 1);
+    // MSG_NOSIGNAL: a write with no reader is EPIPE alone (wr_epipe)
+    if (wr) __c4ix_nosigpipe = (flags & MSG_NOSIGNAL) != 0;
     r = wr ? write(fd, buf, n) : read(fd, buf, n);
+    __c4ix_nosigpipe = 0;
     if (nb && !was) set_nonblocking(fd, 0);
     return r;
 }
@@ -387,11 +407,11 @@ int shutdown(int fd, int how) {
 }
 
 int getsockname(int fd, struct sockaddr *sa, socklen_t *len) {
-    int w[2], k;
+    long w[2]; int k;
     if ((k = kind_of(fd)) < 0) return 0 - 1;
     if (!sa || !len || *len < 0) return fail(EINVAL);
     if (k == KK_PAIR) { put_unix(sa, len); return 0; }
-    if (__c4ix_sys(KS_SOCKINFO, fd, 0, (int)w) < 0) return fail(EBADF);
+    if (__c4ix_sys(KS_SOCKINFO, fd, 0, (long)w) < 0) return fail(EBADF);
     put_in(sa, len, w[0] & ALL32, w[1]);
     return 0;
 }
@@ -417,9 +437,17 @@ static int tcp_err(int fd, int nb) {
     return fail(EPIPE);
 }
 
+static int tcp_send2(int fd, char *buf, int n, int flags);
 static int tcp_send(int fd, char *buf, int n, int flags) {
     int nb, r;
     if (n <= 0) return 0;
+    __c4ix_nosigpipe = (flags & MSG_NOSIGNAL) != 0;
+    r = tcp_send2(fd, buf, n, flags);
+    __c4ix_nosigpipe = 0;
+    return r;
+}
+static int tcp_send2(int fd, char *buf, int n, int flags) {
+    int nb, r;
     nb = nonblocking(fd);
     if ((flags & MSG_DONTWAIT) && !nb) {
         set_nonblocking(fd, 1);
@@ -430,7 +458,9 @@ static int tcp_send(int fd, char *buf, int n, int flags) {
         if (!nb && o_sndto[fd] && !(wait_fd(fd, POLLOUT, o_sndto[fd]) & (POLLOUT | POLLERR | POLLHUP))) return fail(EAGAIN);
         r = write(fd, buf, n);
     }
-    if (r <= 0) return tcp_err(fd, nb);
+    // nothing written and no error (the connection over): EPIPE, and SIGPIPE
+    if (r == 0) { r = tcp_err(fd, nb); if (r < 0 && errno == EPIPE) wr_epipe(); return r; }
+    if (r < 0) return tcp_err(fd, nb);
     return r;
 }
 
@@ -468,22 +498,22 @@ static int tcp_recv(int fd, char *buf, int n, int flags) {
 // goes as it is, and the socket, never bound, sees every reply
 static int icmp_send(int fd, char *buf, int n, int ip) {
     char m[K_ICMP_MAX];
-    int w[4], id;
+    long w[4]; int id;
     if (n < 8 || n > K_ICMP_MAX) return fail(n < 8 ? EINVAL : EMSGSIZE);
     memcpy(m, buf, n);
     if (!(o_bits[fd] & OB_RAW)) {
-        if (__c4ix_sys(KS_SOCKINFO, fd, 0, (int)w) < 0) return fail(EBADF);
+        if (__c4ix_sys(KS_SOCKINFO, fd, 0, (long)w) < 0) return fail(EBADF);
         id = w[1];
         if (!id && (id = __c4ix_sys(KS_BIND, fd, 0, 0)) < 0) return fail(EAGAIN);
         m[4] = id >> 8; m[5] = id;
     }
-    w[0] = (int)m; w[1] = n; w[2] = ip; w[3] = 0;
-    if (__c4ix_sys(KS_SENDTO, fd, (int)w, 0) < 0) return fail(ENETUNREACH);
+    w[0] = (long)m; w[1] = n; w[2] = ip; w[3] = 0;
+    if (__c4ix_sys(KS_SENDTO, fd, (long)w, 0) < 0) return fail(ENETUNREACH);
     return n;
 }
 
 ssize_t sendto(int fd, void *buf, size_t n, int flags, struct sockaddr *to, socklen_t tolen) {
-    int k, ip, port, r, w[4];
+    int k, ip, port, r; long w[4];
     if ((k = kind_of(fd)) < 0) return 0 - 1;
     if (flags & MSG_OOB) return fail(EOPNOTSUPP);
     if (k == KK_TCP) return tcp_send(fd, (char *)buf, n, flags);
@@ -495,8 +525,8 @@ ssize_t sendto(int fd, void *buf, size_t n, int flags, struct sockaddr *to, sock
     if (k == KK_ICMP) return icmp_send(fd, (char *)buf, n, ip);
     if (n < 0 || n > K_UDP_MAX) return fail(EMSGSIZE);
     if (!port) return fail(EINVAL);
-    w[0] = (int)buf; w[1] = n; w[2] = ip; w[3] = port;
-    if ((r = __c4ix_sys(KS_SENDTO, fd, (int)w, 0)) < 0) return fail(ENETUNREACH);
+    w[0] = (long)buf; w[1] = n; w[2] = ip; w[3] = port;
+    if ((r = __c4ix_sys(KS_SENDTO, fd, (long)w, 0)) < 0) return fail(ENETUNREACH);
     return r;
 }
 ssize_t send(int fd, void *buf, size_t n, int flags) { return sendto(fd, buf, n, flags, 0, 0); }
@@ -516,7 +546,7 @@ static void ip_header(char *h, int len, int ttl, int src, int dst) {
 }
 
 ssize_t recvfrom(int fd, void *buf, size_t n, int flags, struct sockaddr *from, socklen_t *fromlen) {
-    int k, r, nb, dl, w[5], ip, port, raw;
+    int k, r, nb, dl; long w[5]; int ip, port, raw;
     char m[20 + K_ICMP_MAX];
     if ((k = kind_of(fd)) < 0) return 0 - 1;
     if (flags & (MSG_PEEK | MSG_OOB)) return fail(EOPNOTSUPP);
@@ -536,10 +566,10 @@ ssize_t recvfrom(int fd, void *buf, size_t n, int flags, struct sockaddr *from, 
     if (nb) dl = KN_NOWAIT;
     else if (o_rcvto[fd]) { dl = __time() + o_rcvto[fd]; if (dl == 0 || dl == KN_NOWAIT) dl = 1; }
     raw = k == KK_ICMP && (o_bits[fd] & OB_RAW);
-    if (raw) { w[0] = (int)(m + 20); w[1] = K_ICMP_MAX; }
-    else { w[0] = (int)buf; w[1] = n; }
+    if (raw) { w[0] = (long)(m + 20); w[1] = K_ICMP_MAX; }
+    else { w[0] = (long)buf; w[1] = n; }
     w[2] = 0; w[3] = 0; w[4] = dl;
-    r = __c4ix_sys(KS_RECVFROM, fd, (int)w, 0);
+    r = __c4ix_sys(KS_RECVFROM, fd, (long)w, 0);
     if (r == KN_TIMEDOUT) return fail(EAGAIN);
     if (r < 0) return fail(EBADF);
     ip = w[2] & ALL32;
@@ -719,7 +749,7 @@ int getsockopt(int fd, int level, int opt, void *val, socklen_t *len) {
 // ---- waiting: poll and select, over the kernel's triples ----
 
 int poll(struct pollfd *fds, nfds_t n, int ms) {
-    int p[192], i, r, ev, rev, out;
+    long p[192]; int i, r, ev, rev, out;
     if (n > 64) return fail(EINVAL);
     for (i = 0; i < n; i++) {
         ev = fds[i].events;
@@ -727,7 +757,7 @@ int poll(struct pollfd *fds, nfds_t n, int ms) {
         p[i * 3 + 1] = (ev & (POLLIN | POLLOUT)) | ((ev & POLLRDNORM) ? POLLIN : 0) | ((ev & POLLWRNORM) ? POLLOUT : 0);
         p[i * 3 + 2] = 0;
     }
-    if ((r = __c4ix_sys(KS_POLL, (int)p, n, ms < 0 ? 0 - 1 : ms)) < 0) return fail(poll_cut(p, n) ? EINTR : EINVAL);
+    if ((r = __c4ix_sys(KS_POLL, (long)p, n, ms < 0 ? 0 - 1 : ms)) < 0) return fail(poll_cut(p, n) ? EINTR : EINVAL);
     for (i = 0; i < n; i++) {
         ev = fds[i].events;
         rev = fds[i].fd < 0 ? 0 : p[i * 3 + 2];
@@ -740,7 +770,7 @@ int poll(struct pollfd *fds, nfds_t n, int ms) {
 }
 
 int select(int n, fd_set *rd, fd_set *wr, fd_set *ex, struct timeval *tv) {
-    int p[192], k, i, fd, ev, rev, ms, got;
+    long p[192]; int k, i, fd, ev, rev, ms, got;
     if (n < 0) return fail(EINVAL);
     if (n > FD_SETSIZE) n = FD_SETSIZE;
     ms = 0 - 1;
@@ -753,7 +783,7 @@ int select(int n, fd_set *rd, fd_set *wr, fd_set *ex, struct timeval *tv) {
         if (ex && FD_ISSET(fd, ex) && !ev) ev = POLLIN | POLLOUT;   // only so a bad fd is EBADF
         if (ev) { p[k * 3] = fd; p[k * 3 + 1] = ev; p[k * 3 + 2] = 0; ++k; }
     }
-    if (__c4ix_sys(KS_POLL, (int)p, k, ms) < 0) return fail(poll_cut(p, k) ? EINTR : EINVAL);
+    if (__c4ix_sys(KS_POLL, (long)p, k, ms) < 0) return fail(poll_cut(p, k) ? EINTR : EINVAL);
     for (i = 0; i < k; i++) if (p[i * 3 + 2] & POLLNVAL) return fail(EBADF);
     got = 0;
     for (i = 0; i < k; i++) {
@@ -773,7 +803,7 @@ int select(int n, fd_set *rd, fd_set *wr, fd_set *ex, struct timeval *tv) {
 // fcntl's lock calls over SYS_FCNTL's five words (F7): SEEK_CUR and
 // SEEK_END made a start from the file's beginning
 static int lock_call(int fd, int cmd, struct flock *fl) {
-    int w[5], r, base;
+    long w[5]; int r, base;
     struct stat st;
     if (!fl) return fail(EFAULT);
     base = 0;
@@ -782,7 +812,7 @@ static int lock_call(int fd, int cmd, struct flock *fl) {
     else if (fl->l_whence != SEEK_SET) return fail(EINVAL);
     w[0] = fl->l_type; w[1] = 0; w[2] = base + fl->l_start; w[3] = fl->l_len; w[4] = 0;
     if (w[3] < 0) { w[2] = w[2] + w[3]; w[3] = 0 - w[3]; }
-    while ((r = __c4ix_sys(KS_FCNTL, fd, cmd, (int)w)) == -4) ;   // EINTR's: again
+    while ((r = __c4ix_sys(KS_FCNTL, fd, cmd, (long)w)) == -4) ;   // EINTR's: again
     if (r < 0) return fail(r == -1 ? EBADF : 0 - r);
     if (cmd == F_GETLK) {
         fl->l_type = w[0];
@@ -793,10 +823,10 @@ static int lock_call(int fd, int cmd, struct flock *fl) {
 int fcntl(int fd, int cmd, ...) {
     va_list ap;
     va_list walk;
-    int arg, r;
+    long arg; int r;
     va_start(ap, cmd);
     walk = ap;
-    arg = va_arg(walk, int);
+    arg = va_arg(walk, long);
     va_end(ap);
     if (cmd == F_DUPFD_CLOEXEC) {
         if ((r = __c4ix_sys(KS_FCNTL, fd, F_DUPFD, arg)) < 0) return fail(__c4ix_sys(KS_FCNTL, fd, 3, 0) < 0 ? EBADF : EMFILE);
@@ -901,3 +931,20 @@ char *inet_ntop(int af, void *a, char *out, socklen_t n) {
     strcpy(out, buf);
     return out;
 }
+
+// ---- IPv6's names (netinet/in.h): the constants and IN6_IS_ADDR_* ----
+struct in6_addr in6addr_any = IN6ADDR_ANY_INIT;
+struct in6_addr in6addr_loopback = IN6ADDR_LOOPBACK_INIT;
+// WHAT 0: ::, 1: ::1, 2: ::ffff:a.b.c.d, 3: fe80::/10
+int __c4ix_in6is(const struct in6_addr *a, int what) {
+    int i, z;
+    unsigned char *b;
+    b = (unsigned char *) a->s6_addr;
+    if (what == 3) return b[0] == 0xfe && (b[1] & 0xc0) == 0x80;
+    z = 0;
+    i = 0;
+    while (i < (what == 2 ? 10 : 15)) { z = z | b[i]; ++i; }
+    if (what == 2) return !z && b[10] == 0xff && b[11] == 0xff;
+    return !z && b[15] == (what == 1 ? 1 : 0);
+}
+

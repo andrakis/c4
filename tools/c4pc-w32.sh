@@ -47,10 +47,16 @@ if [ -n "$und" ]; then echo "c4pc-w32.sh: the 32-bit engine reaches the 64-bit o
 # the second's
 if command -v gdb > /dev/null; then
   gcc $(echo "$cflags" | sed 's/-Werror=[a-z-]*//g') -DC4PC_W64 -c "$src/engops.c" -o "$dir/l64.o"
-  gdb -batch -ex "ptype /o struct machine" "$dir/l64.o" 2> /dev/null | grep -v local_pad | sed 's/|.*\*\//|/' > "$dir/l64.txt"
-  gdb -batch -ex "ptype /o struct machine" "$dir/raw/engops.o" 2> /dev/null | grep -v local_pad | sed 's/|.*\*\//|/' > "$dir/l32.txt"
+  # ... and an MMU (plan-compat32: the 32-bit copy runs a 32-bit task on
+  # the 64-bit engine's)
+  for st in machine mmu; do
+    gdb -batch -ex "ptype /o struct $st" "$dir/l64.o" 2> /dev/null | grep -v local_pad | sed 's/|.*\*\//|/'
+  done > "$dir/l64.txt"
+  for st in machine mmu; do
+    gdb -batch -ex "ptype /o struct $st" "$dir/raw/engops.o" 2> /dev/null | grep -v local_pad | sed 's/|.*\*\//|/'
+  done > "$dir/l32.txt"
   if ! cmp -s "$dir/l64.txt" "$dir/l32.txt" || [ ! -s "$dir/l64.txt" ]; then
-    echo "c4pc-w32.sh: the 32-bit engine lays a machine out otherwise than the 64-bit one:" >&2
+    echo "c4pc-w32.sh: the 32-bit engine lays a machine or an MMU out otherwise than the 64-bit one:" >&2
     diff "$dir/l64.txt" "$dir/l32.txt" | head -20 >&2; rm -f "$out"; exit 1
   fi
 fi

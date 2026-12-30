@@ -59,6 +59,9 @@ are the plan.
 | 26 NETDEF | NAT network A0's byte 0 (255 a new one, or the one named) called the string at A2, A1/A0's byte 1, its way out on (A0's byte 2: 1) or host-only; its index, -1 bad, -2 full, -3 overlapping; `vm network add`, `set` | VM 0 |
 | 27 NETDEL | network A0 (2-7, with no machine on it); `vm network del` | VM 0 |
 | 28 NETINFO | a line for every network and every port (their counts) into A0, A1 bytes; `vm network`, Networks | VM 0 |
+| 49 HOME | machine A0's home drive, B: (made, not started): a tar of A2 bytes at A1 (0: empty), a drive of files the guest writes; vm up gives a C4DOS machine /vm/NAME/home.tar | VM 0 |
+| 50 HOMEGET | machine A0's home drive as a tar into A1, A2 bytes there: its size (A2 0: the size alone), -2 more than A2 | VM 0 |
+| 51 HOMEGEN | how many times machine A0's home files changed since HOME: `vm home` writes home.tar when it moves; -1 no home | VM 0 |
 
 - **Every processor**: under `--hv` c4pc starts all the PC's processors.
   VM 0's CPUs have the first (`--cpus N`; 2 of 4 or more when it does
@@ -202,7 +205,10 @@ are the plan.
   Ctrl+Alt+Home is the PC's only while a guest is attached: with none, it
   is a key of VM 0's (Machines lets go of a machine's view with it).
   Ctrl+Alt+F1/F2 and the rest are the PC's keys as before.
-- **Sound (Q6)**: VM 0's alone for now (the guests have no card).
+- **Sound (Q6)**: a guest has a card of its own when VM 0 has one (since
+  2026-11-24), and the card under them plays the attached guest's mix
+  (or that of one whose view holds the keys), VM 0's while none is
+  (hv_snd_fill).
 - **Boot and settings (Q7)**: GRUB's "C4PC hypervisor" entries (on the
   ISO since 2026-12-22 a submenu: any PC, an x86-64 PC, and the 64-bit
   system's, each NAT or bridged; docs/c4ix-install.md, "The CD's menu") -- on the
@@ -212,7 +218,17 @@ are the plan.
   mb N, mmu yes|no (yes if it does not say), disk FILE, cdrom FILE|pc,
   args ... (none: the text console), autostart yes|no, system NAME.
   `vmd` (vm under another name) starts every machine whose vm.cfg says
-  autostart.
+  autostart, in the order its `order N` lines say (1 first; `vm order NAME
+  N`, `-` for none), those with none after them, each lot by name. The
+  order they start in is the order of their slots, so of their ids and
+  their addresses inside (10.4.0.ID+1); before 2026-12-27 it was /vm's
+  directory order, which ext2 does not keep alphabetical, so a new
+  machine with autostart could move the others (Cyron's dos, made later,
+  took vm1 from web). A `forward tcp|udp PORT PORT2` line (`vm forward
+  tcp PORT NAME:PORT2 --keep` writes it) is put back by `vm up` each time
+  the machine starts, to the address it has then: a forward goes to an
+  address, which an id that moved would leave pointing at another
+  machine, or none. `vm forward -d` takes the kept line away too.
 - **The 64-bit hypervisor (2026-12-20)**: GRUB's "64-bit hypervisor, NAT"
   and (since 2026-12-22) "64-bit hypervisor, bridged" entries boot c4pcw64.elf `--hv` with the 64-bit kernel and
   disk (`c4ix64.c4r`, `disk64.tar`). VM 0 is then the 64-bit C4IX, with
@@ -308,9 +324,14 @@ machine's `bits`, and HOST's `words 32 64` says the hypervisor runs both.
   text 978 KB -> 1318 KB) and nothing to a machine.
 - **Games** (X6): where the hypervisor runs 32-bit machines, the control
   C4IX's desktop has a **Games** icon, after Machines: `vm games` makes
-  machine `games` the first time (a 32-bit C4DOS: grin, and the games in
-  \GAMES; `vm create games 0 0 c4dos bits=32`), starts it (or resumes it)
-  if it is not running, and Machines shows it in its view, holding the keys
+  machine `games` the first time (a 32-bit C4IX at its desktop, 384 MB,
+  from its archive with the games in it, no disk of its own; `vm create
+  games 384 0 c4ix bits=32`), starts it (or resumes it) if it is not
+  running, and Machines shows it in its view, holding the keys. `vm games
+  --dos` does the same with machine `games-dos`, the 32-bit C4DOS (grin,
+  and the games in \GAMES; `vm create games-dos 0 0 c4dos bits=32`), which
+  was `games` itself before 2026-12-27 (a machine made then keeps its
+  vm.cfg: `vm delete games -y` and `vm games` make the C4IX one). Either way
   -- play there, or Full Screen. A guest is heard while its view holds the
   keys, as an attached one is (hv.c hv_snd_fill). The games are not VM 0's
   own: a 64-bit C4IX runs 64-bit programs alone, and they are 32-bit.
@@ -343,6 +364,23 @@ default; lan; none; or one of `vm network`'s), as `vm net` would:
 | c4ix-text | C4IX at its text console | c4ix32.c4r, c4ix.tar | 128 MB |
 | c4ke | C4KE, at c4sh | c4ke32.c4r, c4ix.tar | 128 MB |
 | c4dos | C4DOS: grin, and the games in \GAMES | c4dos32.c4r, c4dos.tar | 256 MB |
+
+**C4DOS's home drive, B:** (2026-12-27). C4DOS's disk says `DRIVES.SYS
+HOME=B:`; the page keeps B: in the browser, and a hypervisor guest had A:
+(its archive) and the CD alone, so DOS said `HOME=B: cannot be written` and
+put what it saved on its RAM disk, gone at its next start. vm up gives a
+C4DOS machine `/vm/NAME/home.tar` as B: (HOME: none there yet, an empty
+one; vm.cfg's `home FILE` another file, `home none` none), and starts `vm
+home NAME` beside it, which writes the file again two seconds after its
+files change (HOMEGEN, HOMEGET), as the machine halts, and as VM 0 shuts
+down (which waits for it). The file is written whole as home.tar.new and
+renamed over the old, so a power cut leaves one or the other. vm up takes
+the files once more before it makes a halted machine again. Its memory is
+what the guest writes (64 MB at most), held by c4pc while the machine is
+made. An older c4pc knows no HOME: vm says so, and DOS has no B: there.
+`make test-c4pc-doshome` (QEMU/KVM) boots a C4DOS whose AUTOEXEC types
+B:SEEN.TXT and then writes it: nothing the first time, boot-mark the
+second, and home.tar on VM 0's disk read back holding it.
 
 On the 64-bit hypervisor (c4pcw64.elf), the same systems of 64-bit
 words:
@@ -407,8 +445,8 @@ guests have a kind, and a Linux one has no machine of its own.
   copies `/boot/or1k` to `/vm/images/or1k` too; vm up then gives the
   hypervisor that copy's extents (`C_OR1KMAP`), and the machine starts with
   no CD in the drive.
-- **Its console** is UART 0: `vm send`, `vm log`, the "vm1 NAME: ..." lines
-  on the serial line, and its text screen in Machines.
+- **Its console** is UART 0: `vm send`, `vm log` and `vm log NAME`, the
+  "vm1 NAME: ..." lines on the serial line, and its text screen in Machines.
 - **Its display** is jor1k's framebuffer (OpenCores' ocfb, 640x400, 16 bits)
   and keyboard. Machines shows the framebuffer once Linux has drawn on it
   (X and SDL programs; the kernel has no framebuffer console), its text
@@ -438,7 +476,7 @@ guests have a kind, and a Linux one has no machine of its own.
 - One runs at a time ("one Linux on OpenRISC at a time for now": c4or1k's
   state is its files' globals), a paused one too. It has one CPU.
 
-`make test-c4pc-or1k` (`src/c4pc/test-c4pc-or1k.sh`, QEMU with KVM, about 10
+`make test-c4pc-or1k` (`src/c4pc/tests/test-c4pc-or1k.sh`, QEMU with KVM, about 10
 minutes) checks it: b1 alone with `--or1k`, b2 vm create/up/send/stop, b3
 idle and real time, b4 the network, b5 the framebuffer and keys, b6 the
 full set from the CD and from VM 0's disk, b7 /home kept, b8 vm pause and
@@ -460,6 +498,8 @@ vm attach one             # its screen: Install C4IX onto its hd0, then shut it 
                           # vm.cfg: boot -, args --root hd0p1 --desktop --no-top, autostart yes
 vm up one                 # from its own disk now; and at every boot by vmd
 vm log                    # c4pc's log: its own lines, and the guests' consoles
+vm log one                # one's console alone, its last 16 KB as the hypervisor keeps it (what it printed)
+vm helper one             # its sparse disk's helper started again, if it is not running (vm info one says)
 vm send one ls /          # a line typed at its console; its output is the serial line's
 vm ssh one on -s          # its SSH server on, keys only, this machine's keys given it (docs/c4ix-ssh.md, S4)
 vm stop one               # SIGTERM: it shuts down (-f: at once); vm delete one
@@ -539,6 +579,19 @@ MB written whole); swap images are always whole. A Linux on OpenRISC's /home is 
   delete` stop it and put what is still held on the disk first. VM 0's
   shutdown waits for it (SYS_HALTHOLD, 2 minutes at most): it stops its
   machine as the power button does and ends once nothing is held.
+- The helper takes a session and group of its own (setsid) when it
+  starts, so no hang-up of the terminal `vm up` was typed at (an SSH
+  login's, a desktop terminal's) reaches it. Without its helper, a
+  machine's next write into a hole is held and the machine paused with
+  nothing to say why (2026-12-26, on an installed hypervisor, both helpers
+  gone). `vm info NAME` says `helper task N (vm sparse), its own session`,
+  or `helper none`, and `vm helper NAME` starts another for a running or
+  paused machine; a pause for its disk ends once it has served what is
+  held. `vm resume NAME` starts one too when the machine's disk is sparse
+  and no helper is alive (`vm: NAME's sparse disk had no helper: one
+  started (task N)`), after the resume. sparse.pid's id is stopped only
+  if it is still that machine's helper (its command line, SYS_TASKARGS),
+  never another task given the id.
 - `vm info NAME` gives the image's size, what of it is on VM 0's disk,
   and VM 0's free space; `vm up` maps the image's holes a run at a time
   (SYS_FHOLE). An older c4pc refuses writes into a hole, so `vm create`
@@ -913,6 +966,19 @@ a cap on each machine's; the switch and the way out.
   server's `/relay`; `vm forward` works as on the PC, from the relay's
   side. `vm net NAME bridge` (or `lan`) puts a machine on the relay with
   an address of its own, from its next start.
+- **Sound** (since 2026-12-27; hvhub.js hear): as on the PC, a guest has
+  a sound card of its own when VM 0 has one (the page's `?snd=0` takes
+  them all away), and one machine is heard: the attached guest, else one
+  whose view in Machines holds the keys, else VM 0 (hv.c hv_snd_fill).
+  Each machine's card plays into an AudioContext of its own, made when
+  it is first heard and suspended while another is; one not heard keeps
+  its OPL's registers, its volume and its MIDI set-up, so its music comes
+  back with its instruments, and its samples meanwhile are dropped, as
+  hv.c's mixes not heard are. Before then guests had no card (a game
+  ran silent: snd-demo said "no sound card"). Linux on OpenRISC has none.
+  `libjs/tests/test-hvsound.mjs` checks it under node: worker.js running
+  snd-demo as a guest of the page's hub, with the Web Audio API stubbed.
+  Under `cli.js --hv` guests still have no card.
 - **Linux on OpenRISC 1000** (`vm create NAME 64 0 linux-openrisc1000`): a
   guest of another machine's. It is jor1k's OpenRISC emulator running
   Linux 4.1 (`libjs/or1k.js`, `libjs/or1k/README.md`), not a c4m.
@@ -926,10 +992,11 @@ a cap on each machine's; the switch and the way out.
   - Its console, counters, screen and card fill its slot as other guests do,
     so `vm log`, `vm info`, Machines and attach work.
   - `vm stop` powers Linux off.
-  - Only libjs's hypervisor has it: on a PC, `vm create` refuses it.
+  - It is libjs's own emulator (libjs/or1k.js). On a PC the hypervisor runs
+    c4or1k, compiled into c4pc, instead ("Linux on OpenRISC 1000", above).
 - **Not in the browser (yet)**: CD images and VM 0's CD drive for guests,
-  swap images (taken, not used: libjs's swap is in memory), sound from
-  guests, a suspend kept on the disk.
+  swap images (taken, not used: libjs's swap is in memory),
+  and a suspend kept on the disk.
 - **Under node**: `node libjs/cli.js --hv --hv-disk DIR -d
   src/c4bb/images/disk --mmu src/c4bb/images/c4ix32.c4r` runs the same,
   the guests on threads, their consoles on stderr; `libjs/tests/test-hv.mjs`

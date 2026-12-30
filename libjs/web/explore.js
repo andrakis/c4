@@ -119,7 +119,7 @@ function summary() {
   const n = t => S.a.img.patches.filter(p => p.type === t).length;
   const ext = img.patches.filter(p => p.type > 0).length;
   const bits = [
-    `<b>v${img.version}</b>, ${img.wordBits}-bit`,
+    `<b>v${img.version}</b>, ${img.wordBits}-bit ${img.model}`,
     `<b>${img.code.length.toLocaleString()}</b> code words`,
     `<b>${img.data.length.toLocaleString()}</b> data bytes` + (img.memsz > img.data.length ? ` + ${(img.memsz - img.data.length).toLocaleString()} BSS` : ''),
     `<b>${img.patches.length.toLocaleString()}</b> patches (${n(PATCH.CODE)} code, ${n(PATCH.DATA)} data, ${n(PATCH.DCODE) + n(PATCH.DDATA)} in data${ext ? `, <b>${ext}</b> unresolved` : ''})`,
@@ -291,6 +291,11 @@ function operand(ins, f) {
   if (ins.filler) return `<span class="c">${ins.arg} (not code)</span>`;
   const r = ins.ref, n = ins.arg;
   const c = t => ` <span class="c">; ${t}</span>`;
+  // a call to an empty function c4rlink left out (the image's STUB chunk)
+  if (ins.stub !== undefined) {
+    const who = ins.stub ? `empty ${esc(ins.stub)}` : 'an empty function';
+    return `${n}${c(`call to ${who} removed by c4rlink${ins.op === OP.IMM ? ': this is its result' : ''}`)}`;
+  }
   if (!r) {
     if (ins.op === OP.ENT) return `${n}${c(`${n} local word${n === 1 ? '' : 's'}`)}`;
     if (ins.op === OP.ADJ) return `${n}${c(`drop ${n} argument word${n === 1 ? '' : 's'}`)}`;

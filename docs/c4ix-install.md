@@ -63,6 +63,14 @@ component, from the CD's packages) and an eighth more for ext2's own
 blocks, and 16 MB more: a VM's default disk is far bigger. A swap
 partition, when there is one, is on top of that.
 
+The PC needs 512 MB of memory to boot the ISO's 32-bit system, and so to
+install from it: GRUB loads that system's whole disk archive
+(`/boot/disk.tar`, about 335 MB with NetSurf and the fonts) into memory
+beside c4pc and the machine it runs. 384 MB was enough until the archive
+grew past 330 MB (2026-12-28). The 64-bit system's archive is about 100 MB.
+An installed disk boots from its ext2, with no archive to load, and runs in
+far less ("Booted from the disk", below).
+
 ## The CD's menu
 
 The ISO's GRUB menu has five lines, the first the one it starts:
@@ -234,9 +242,36 @@ answers:
 | The internet repository | `net` | every one from the repository, which must then have one for each component chosen |
 | (none); in a guest, This system, copied | `copy` | no packages: every file copied from the running system (`c4si --copy`; a hypervisor guest with no CD, unless it chose the repository) |
 
+A component the packages there have none of is left out: it is not
+offered and not installed, the rest coming from the packages as ever.
+Where it was asked for (`components=all`, or an upgrade's
+`/etc/install.conf` naming it) c4si says so, as an `@warn` line with
+`--progress` and otherwise on stderr (`c4si: make: make-32 is not among
+the packages here, so it is left out`); a dry run says nothing, since
+setup and the desktop's installer take a `c4si:` line there for a
+refusal. `make` is one: its package is not
+published (`pkgs/make.txt`), so neither the CD nor the public repository
+has it. Only base, and a component the list says is required, stop the
+install where they have no package: from the CD it is then copied, from
+the repository refused. (Until 2026-12-27 any such component made a CD
+install copy the whole system, with records of base alone and none of the
+kernel, and a repository unusable.)
+
 The internet repository is `https://pkgs.jaithe.dev/` unless `repo=`
 (setup's `-r`) says another; `ca=` (`-c`) is a file of CA certificates the
 repository's must lead to, for a LAN repository with a CA of its own.
+
+**Whatever the source, every disk's `/etc/pkg.conf` asks the public
+repository over https** (since 2026-12-26), after the CD's line (a
+hypervisor guest's: first), so that `pkg upgrade` reaches the internet on
+a PC, in Hyper-V and on the hypervisor's own machine as in a guest.
+`repo=http://pkgs.jaithe.dev/` (`setup -r http://pkgs.jaithe.dev/`) makes
+it plain http, which is faster and still has every INDEX's signature
+checked; `pkg repo --http` does the same later, and `pkg repo --https`
+goes back (docs/c4ix-packages.md, "The public repository"). c4si's
+`--progress` says `@repo URL` where that line is pkg.conf's first, and
+`@repo-after URL` where the CD's comes before it; the installers' last
+page says which.
 
 `pkg -R` does the work on the new disk (docs/c4ix-packages.md): it checks
 each INDEX's signature against the CD's keys, fetches over https by
@@ -251,7 +286,7 @@ kernel it puts in `/boot` stay: the CD's older ones are not copied over
 them, and the disk boots the repository's kernel. The disk's
 `/etc/pkg.conf` then asks the repository first, with a `ca` line where
 `ca=` said one (copied to `/etc/pkg/repo-ca.crt`), and keeps the CD's
-line: `pkg upgrade` finds what is newer there.
+line and the public repository's: `pkg upgrade` finds what is newer there.
 
 **The network check** comes first: the installers run it when a choice
 with the repository is made, and c4si again before it writes anything.
@@ -368,7 +403,9 @@ the new files less the ones they replace, and 4 MB more. Otherwise it
 says why and leaves the disk as it was.
 
 - **What is yours stays**: `/home`, `/root`, `/etc/rc`, `/etc/hostname`,
-  `/etc/passwd`, `/etc/shadow`, the SSH host key (`/etc/dropbear`), and any
+  `/etc/passwd`, `/etc/shadow`, `/etc/pkg.conf` (the public repository's line
+  added only where it names no internet repository, and not after
+  `pkg repo --off`), the SSH host key (`/etc/dropbear`), and any
   file under `/etc` that was changed (an account added) are kept, and only
   the ones the disk does not have are added. Whatever the system does not
   ship stays as it was: the games' settings and saved games
@@ -424,7 +461,8 @@ repository alone there. The new disk's
 `/etc/pkg.conf` asks the public repository (`https://pkgs.jaithe.dev/`)
 first, the CD's line kept only where the machine has the CD. A pkg.conf
 of the public repository's `http://` line, from before 2026-12-23, is
-made `https://` (Lodestar still serves http for older machines).
+made `https://` unless `pkg repo --http` chose it (Lodestar still serves
+http).
 docs/c4pc-hypervisor.md has the rest.
 
 ## A persist store, swap, and the disk's size
@@ -472,6 +510,11 @@ it.
 | `screen` | the desktop entries' size, `1024x768` if none |
 | `timeout` | seconds the menu waits |
 | `hostname` | `/etc/hostname` |
+| `user` | the person's login name (plan-nonroot NR6): a-z, 0-9, `_`, `-`, not root's nor a system user's. Without it the disk has root alone, as before. On an upgrade, added only to a disk with nobody of uid 1000 up (`@people DISK 0`), root's password kept |
+| `fullname` | the person's full name, `/etc/passwd`'s fifth field |
+| `pwhash` | the person's password's crypt hash (`$5$...`, or `$6$`), never the password: the installers make it with Busybox's `cryptpw` and write the answers 0600 |
+| `autologin` | `yes`: the person logs in by themselves at boot (`autologin NAME` in `/etc/c4ix.conf`) |
+| `admin` | `password` (the default: `permit persist :wheel` in `/etc/doas.conf`) or `nopass` (`permit nopass :wheel`) |
 | `eject` | 1: the CD comes out at the end |
 | `source` | `cd`, `both`, `net` or `copy` ("Where the packages come from") |
 | `repo` | the internet repository, `https://pkgs.jaithe.dev/` unless said |

@@ -48,7 +48,11 @@ static struct tool tools[N_KINDS] = {
     [K_INST]     = { .draw = installer_draw, .mouse = installer_mouse, .key = installer_key,
                      .answer = installer_answer, .tick = installer_tick, .fast = installer_fast,
                      .ask = installer_ask_close, .close = installer_close },
-    [K_ABOUT]    = { .draw = about_draw }
+    [K_ABOUT]    = { .draw = about_draw },
+    [K_APP]      = { .draw = app_draw, .mouse = app_mouse, .key = app_key, .keyup = app_keyup,
+                     .command = app_command, .drawn = app_drawn, .close = app_close, .ask = app_ask, .fast = app_fast,
+                     .answer = app_answer,
+                     .pointer = app_pointer }
 };
 static struct wk_class classes[N_KINDS];
 static int ready;
@@ -163,8 +167,8 @@ void msgbox(struct win *owner, char *title, char *text, int yesno, int action) {
 static char dtext[WK_PATH];
 char *dialog_text() { return dtext; }
 void inputbox(struct win *owner, char *title, char *prompt, char *initial, int action) {
-    ui_ncpy(dtext, initial, 121);
-    wk_inputbox(owner ? owner->id : 0, action, title, prompt, dtext, 121);   // 120 characters
+    ui_ncpy(dtext, initial, UNAME_BUF);
+    wk_inputbox(owner ? owner->id : 0, action, title, prompt, dtext, UNAME_BUF);   // a name: 255 characters
 }
 
 // ---- starting a program -------------------------------------------------------------
@@ -227,12 +231,12 @@ static int is_windowed(char *cmd) {
 // /usr/games/bin, as is or with .c4r. 1 with its path in path (WK_PATH).
 static char *which_dirs[4] = { "/bin/", "/usr/bin/", "/usr/games/bin/", 0 };
 int desk_which(char *cmd, char *path) {
-    char name[WK_NAME];
+    char name[WK_PATH];
     int k, d, slash, st[8];
     while (*cmd == ' ') ++cmd;
     k = 0; slash = 0;
     while (cmd[k] && cmd[k] != ' ') { if (cmd[k] == '/') slash = 1; ++k; }
-    if (k == 0 || k >= WK_NAME - 4) return 0;
+    if (k == 0 || k >= WK_PATH - 20) return 0;   // room for /usr/games/bin/ and .c4r
     memcpy(name, cmd, k);
     name[k] = 0;
     d = 0;
@@ -266,5 +270,5 @@ void launch(int kind) {
     else if (kind == K_ABOUT) about_open();
     else if (kind == K_VMS) machines_open();
     else if (kind == K_NETS) netmgr_open();
-    else if (kind == K_INST) installer_open(0);
+    else if (kind == K_INST) desk_admin_install(0);
 }

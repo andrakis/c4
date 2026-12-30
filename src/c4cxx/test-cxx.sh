@@ -8,19 +8,22 @@
 # and gcc -m32 confirms the types c4cxx gave the C it wrote (-check-types,
 # as test-types.sh). A program is src/c4cxx/tests/t_*.cpp, or a directory
 # src/c4cxx/tests/m_*/ of units linked in their names' order (which the
-# order their globals are built in follows). The runtime is linked in each
+# order their globals are built in follows); an l_*/ is one with c4cxx
+# -flinkonce (X6), its link-once code weak and one kept by c4rlink. The runtime is linked in each
 # way: tests/rt-gxx.cpp for g++ (new, delete), rt/libc4cxx.c for c4cxx's C.
 # A src/c4cxx/tests/w_*.cpp has Watcom's layouts, as Blood's host build:
 # -fshort-enums -mms-bitfields -funsigned-char for g++, c4cxx and gcc, and
 # no c4lc run (c4lc has -mms-bitfields only, so far). A g_*.cpp uses gcc's
 # builtins, as glibc's headers do, and has no c4lc run either. An r_*.cpp
-# has c4cxx -fargs-rtl: its C says g++'s order of a call's arguments.
+# has c4cxx -fargs-rtl: its C says g++'s order of a call's arguments. A
+# p_*.cpp is only parsed (g++ -fsyntax-only and c4cxx -parse): what c4cxx
+# reads but does not lower yet.
 # From the c4 tree's root, with c4cxx, c4sc-host32, c4m32 and c4rlink32 built.
 LC=${C4CXX_LC:-./c4sc-host32}
 R=src/c4cxx
 T=$(mktemp -d)
 trap 'rm -rf $T' EXIT
-progs=${*:-$(ls -d $R/tests/t_*.cpp $R/tests/w_*.cpp $R/tests/g_*.cpp $R/tests/r_*.cpp $R/tests/m_*/)}
+progs=${*:-$(ls -d $R/tests/t_*.cpp $R/tests/w_*.cpp $R/tests/g_*.cpp $R/tests/r_*.cpp $R/tests/m_*/ $R/tests/l_*/)}
 n=0 bad=0
 mkdir $T/rt
 if ! { g++ -m32 -std=gnu++98 -fno-exceptions -fno-rtti -nostdinc++ -w -c -o $T/rt/rt-gxx.o $R/tests/rt-gxx.cpp &&
@@ -36,7 +39,8 @@ for p in $progs; do
 	mkdir $T/$b
 	ok=1 gxx= cs= c4s=
 	cf=
-	case $b in w_*) xf="-fshort-enums -mms-bitfields -funsigned-char" lc= ;; g_*) xf= lc= ;; r_*) xf= cf=-fargs-rtl lc=1 ;; *) xf= lc=1 ;; esac
+	case $b in w_*) xf="-fshort-enums -mms-bitfields -funsigned-char" lc= ;; g_*) xf= lc= ;; r_*) xf= cf=-fargs-rtl lc=1 ;;
+	l_*) xf= cf=-flinkonce lc=1 ;; *) xf= lc=1 ;; esac
 	for u in $units; do
 		v=$(basename $u .cpp)
 		# linked by gcc: there is no 32-bit libstdc++ here, and no need of one
@@ -90,6 +94,19 @@ if [ -z "$*" ]; then
 		fi
 	done
 	echo "test-cxx.sh: $((m - mbad)) of $m refused as they should be"
+	bad=$((bad + mbad))
+	# what c4cxx parses but does not lower yet (p_*.cpp): g++ and c4cxx
+	# -parse must both take it
+	m=0 mbad=0
+	for f in $R/tests/p_*.cpp; do
+		m=$((m + 1))
+		if ! g++ -m32 -std=gnu++98 -fno-exceptions -fno-rtti -nostdinc++ -w -fsyntax-only $f 2> $T/p.err; then
+			echo "FAIL $(basename $f): g++ rejects it: $(grep -m1 error $T/p.err)"; mbad=$((mbad + 1))
+		elif ! ./c4cxx -parse $f 2> $T/p.err; then
+			echo "FAIL $(basename $f): c4cxx -parse: $(head -1 $T/p.err)"; mbad=$((mbad + 1))
+		fi
+	done
+	echo "test-cxx.sh: $((m - mbad)) of $m parsed by g++ and c4cxx"
 	bad=$((bad + mbad))
 fi
 [ $bad = 0 ]

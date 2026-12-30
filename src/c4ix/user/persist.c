@@ -50,17 +50,18 @@
 //
 // A symbolic link is kept as itself, the path it holds (a tar's typeflag
 // '2'), never what it names: walk finds it by readdir's kinds, and its
-// stamp is its own (ulstat2). A link whose target is longer than ustar's
-// 100 bytes of linkname is not kept, and says so. An older persist reads
-// past such entries, so a drive saved by this one still boots there,
-// without its links.
+// stamp is its own (ulstat2). A name longer than ustar's 100 + 155 bytes,
+// or a link's target past its 100, goes in a pax header before its entry
+// (path=, linkpath=; plan-longnames M5), up to PATHMAX. An older persist
+// passes over pax headers, so a drive saved by this one still boots there,
+// with those entries under what of their names ustar holds.
 //
 // The unpacked system, kept. Inflating the root archive is seconds of
 // interpreted work at every boot, and the archive is megabytes to fetch.
 // So where there is a drive, the tar it inflates to is kept there too,
 // 1:c4ix-base.tar, and 1:c4ix-base.id names the archive it came from:
 // the contents of NAME.id, a digest build-images.sh writes beside the
-// archive, or else its size. A boot whose archive has that id untars the
+// archive (with the tar's CRC-32 and size), or else its size. A boot whose archive has that id untars the
 // kept copy, and neither fetches nor inflates the archive. A new archive
 // has another id and is unpacked again; Reset Files on the page empties
 // the drive, and so does the same. Only for one archive, the root's.
@@ -99,6 +100,7 @@
 // under it looks like one, and then every program on it fails.
 
 #include "c4ix_user.h"
+#include "c4ix_net.h"
 #include "archive.h"
 
 enum {
@@ -106,7 +108,7 @@ enum {
     DISK_FD = 0x124, DISK_WNAME = 0x178, DISK_WADDR = 0x17c, DISK_WLEN = 0x180,
     DISK_WCLOSE = 0x184, DISK_COUNT = 0x188, DISK_DRIVE = 0x13c, DISK_RO = 0x18c,
     HEAP_BASE = 0x144, HEAP_END = 0x148,
-    PATHMAX = 256, NAMEMAX = 64, CHUNK = 65536, BLOCK = 512,
+    PATHMAX = C4IX_PATH_MAX, NAMEMAX = UNAME_BUF, CHUNK = 65536, BLOCK = 512,
     NOMEM = 3,             // boot's exit status when memory ran out
     DAMAGED = 4            // ... and when the root archive could not be read
 };
@@ -432,7 +434,7 @@ static void walk(char *dir) {
     int i, kind, len, st[ST_WORDS];
     path = (char *)malloc(PATHMAX);
     i = 0;
-    while ((kind = ureaddir(dir[0] ? dir : "/", i | UREADDIR_KINDS, name)) >= 0) {
+    while ((kind = udirent(dir[0] ? dir : "/", i | UREADDIR_KINDS, name)) >= 0) {
         ++i;
         len = ustrlen(dir) + 1 + ustrlen(name);
         if (len >= PATHMAX) continue;
@@ -548,18 +550,44 @@ static int restore() {
 
 // The archive's id: its NAME.id's first line, else "size N"; 0 if neither.
 //
-// The line is "DIGEST TARSIZE" since 2026-12-24 (build-images.sh): the
-// digest of the archive, and the size of the tar it inflates to, which
-// id_tar gets (-1 where the line has none: an older disk's). The page's
+// The line is "DIGEST CRC TARSIZE" since 2026-12-28 (build-images.sh):
+// the digest of the archive, the CRC-32 of the tar it inflates to (8 hex
+// digits), and that tar's size. id_tar gets the size (-1 where the line
+// has none), id_crc the CRC (id_hascrc 0 where the line has none: an older
+// disk's "DIGEST TARSIZE" of 2026-12-24, or just "DIGEST"). The page's
 // host lets a browser keep a file ten minutes without asking again, and
 // the disk's files are fetched one at a time, so a boot just after a
-// publish can read the new NAME.id beside the old archive it kept; the
-// size the archive inflates to tells them apart (unpack_keep), where the
-// archive's own size is not known before it is read (arc_readfile).
+// publish can read the new NAME.id beside the old archive it kept; what
+// the archive inflates to tells them apart (id_fits), where the archive's
+// own size is not known before it is read (arc_readfile). The size first,
+// then the CRC, which libarc works out as it inflates (arc_crc): tar pads
+// to 10 KB, so two systems a few files apart often inflate to the same
+// size (test-pgup's stale copy did, at c4pc 61c30014). The size stays
+// last on the line, where a persist before the CRC looks for it.
 static int id_tar;
+static int id_crc;
+static int id_hascrc;
+
+// Is P 8 hex digits? Their value, to id_crc
+static int crc_field(char *p) {
+    int i, c, v;
+    i = 0;
+    v = 0;
+    while (i < 8) {
+        c = p[i];
+        if (c >= '0' && c <= '9') c = c - '0';
+        else if (c >= 'a' && c <= 'f') c = c - 'a' + 10;
+        else if (c >= 'A' && c <= 'F') c = c - 'A' + 10;
+        else return 0;
+        v = v * 16 + c;
+        ++i;
+    }
+    id_crc = v;
+    return 1;
+}
 
 static char *archive_id(char *name) {
-    char *idname, *id, *s;
+    char *idname, *id, *s, *t;
     int n, len, st[4];
     n = ustrlen(name);
     idname = (char *)ualloc(n + 4);
@@ -568,6 +596,7 @@ static char *archive_id(char *name) {
     id = arc_readfile(idname, &len);
     free(idname);
     id_tar = 0 - 1;
+    id_hascrc = 0;
     if (id) {
         n = 0;
         while (n < len && id[n] != '\n' && id[n] != '\r') ++n;
@@ -576,7 +605,13 @@ static char *archive_id(char *name) {
             // the tar's size: what follows the last space, all digits
             s = id + n;
             while (s > id && s[-1] >= '0' && s[-1] <= '9') --s;
-            if (s > id && s[-1] == ' ' && *s) { id_tar = 0; while (*s) { id_tar = id_tar * 10 + *s - '0'; ++s; } }
+            if (s > id && s[-1] == ' ' && *s) {
+                t = s - 1;
+                id_tar = 0;
+                while (*s) { id_tar = id_tar * 10 + *s - '0'; ++s; }
+                // and the CRC before it, a word of 8 hex digits after the digest
+                if (t - id >= 10 && t[-9] == ' ' && crc_field(t - 8)) id_hascrc = 1;
+            }
             return id;
         }
         free(id);
@@ -642,12 +677,42 @@ static int span_read(char *tar, int pos, int len, char *buf) {
 // in its order, and its directories made: the files, or -1 (nomem says
 // whether memory ran out). A tar this does not read (not ustar) is -1
 // before anything is made.
+// a pax header's records (N bytes at P): its path and linkpath into PATH
+// and LINK (PATHMAX each), as persist's header writes them; -1 for one
+// that will not parse or will not fit
+static int pax_take(char *p, int n, char *path, char *link) {
+    int at, l, k, v, e;
+    char *o;
+    at = 0;
+    while (at < n && p[at]) {
+        l = 0; k = at;
+        while (k < n && p[k] >= '0' && p[k] <= '9') { l = l * 10 + (p[k] - '0'); ++k; }
+        if (k >= n || p[k] != ' ' || l <= 0 || at + l > n) return 0 - 1;
+        ++k;
+        e = at + l - 1;
+        v = k; while (v < e && p[v] != '=') ++v;
+        if (v >= e) return 0 - 1;
+        o = 0;
+        if (v - k == 4 && !ustrncmp(p + k, "path", 4)) o = path;
+        else if (v - k == 8 && !ustrncmp(p + k, "linkpath", 8)) o = link;
+        if (o) {
+            ++v;
+            if (e - v >= PATHMAX) return 0 - 1;
+            memcpy(o, p + v, e - v);
+            o[e - v] = 0;
+        }
+        at = at + l;
+    }
+    return 0;
+}
+
 static int lazy_tar(char *tar) {
-    char name[PATHMAX], path[PATHMAX], dir[PATHMAX], host[PATHMAX], target[101];
+    char name[PATHMAX], path[PATHMAX], dir[PATHMAX], host[PATHMAX], target[PATHMAX], xname[PATHMAX], xlink[PATHMAX];
     int st[4], tv[4], mt, md, ow, gr;
-    char *e;
+    char *e, *xb;
     int pos, size, type, files, i, n, o, slash;
     pos = 0; files = 0; dir[0] = 0;
+    xname[0] = 0; xlink[0] = 0;
     while (span_read(tar, pos, BLOCK, hdr) == BLOCK && hdr[0]) {
         if (hdr[257] != 'u' || hdr[258] != 's' || hdr[259] != 't') return 0 - 1;
         // ustar: PREFIX "/" NAME, where there is a prefix
@@ -658,6 +723,17 @@ static int lazy_tar(char *tar) {
         size = oct(hdr + 124, 12);
         type = hdr[156];
         pos = pos + BLOCK;
+        // a pax header (M5): the next entry's whole name, or link target
+        if (type == 'x' || type == 'g') {
+            if (type == 'x') {
+                if (size <= 0 || size > 2 * PATHMAX + 64 || !(xb = malloc(size))) { nomem = 1; return 0 - 1; }
+                if (span_read(tar, pos, size, xb) != size || pax_take(xb, size, xname, xlink) < 0) { free(xb); return 0 - 1; }
+                free(xb);
+            }
+            pos = pos + (size + BLOCK - 1) / BLOCK * BLOCK;
+            continue;
+        }
+        if (xname[0]) { ustrcpy(name, xname); xname[0] = 0; }
         // "/" NAME, without "./" before it or "/" after it
         e = name;
         while (e[0] == '.' && e[1] == '/') e = e + 2;
@@ -708,6 +784,7 @@ static int lazy_tar(char *tar) {
             // a symbolic link, its target in the linkname; what was there goes
             i = 0; while (i < 100 && hdr[157 + i]) { target[i] = hdr[157 + i]; ++i; }
             target[i] = 0;
+            if (xlink[0]) ustrcpy(target, xlink);
             slash = o - 1;
             while (slash > 0 && path[slash] != '/') --slash;
             path[slash] = 0;
@@ -717,7 +794,8 @@ static int lazy_tar(char *tar) {
             if (target[0]) ov_note(path, 0);
             if (target[0] && usymlink(target, path) == 0) ++files;
         }
-        // hard links, devices and pax headers have nothing C4IX can hold
+        // hard links and devices have nothing C4IX can hold
+        xlink[0] = 0;
         pos = pos + (size + BLOCK - 1) / BLOCK * BLOCK;
     }
     return files;
@@ -750,14 +828,34 @@ static int arc_nomem() {
 
 static int heap_bytes();
 
-// Is a tar of LEN bytes the one the archive's id names (id_tar)? Not: it
-// is read this boot, as it is, but not kept as that id, so the next boot
-// unpacks the archive again, and it is not taken for the new system's
-// (boot's notice, the stamp's base)
+// CRC V as 8 hex digits, in BUF (9 bytes)
+static char *hex8(int v, char *buf) {
+    int i, c;
+    i = 8;
+    buf[8] = 0;
+    while (i > 0) {
+        --i;
+        c = v & 15;
+        buf[i] = c < 10 ? '0' + c : 'a' + c - 10;
+        v = v >> 4;
+    }
+    return buf;
+}
+static char hexa[9];
+static char hexb[9];
+
+// Is a tar of LEN bytes, CRC-32 CRC, the one the archive's id names
+// (id_tar, id_crc)? Not: it is read this boot, as it is, but not kept as
+// that id, so the next boot unpacks the archive again, and it is not
+// taken for the new system's (boot's notice, the stamp's base)
 static int id_stale;
-static int id_fits(int len) {
-    if (id_tar < 0 || len == id_tar) return 1;
-    ufprintf(STDERR, "persist: the root archive inflates to %d bytes, and its .id says %d: an older copy of it, kept by the browser?\n", len, id_tar);
+static int id_fits(int len, int crc) {
+    if (id_tar >= 0 && len != id_tar)
+        ufprintf(STDERR, "persist: the root archive inflates to %d bytes, and its .id says %d: an older copy of it, kept by the browser?\n", len, id_tar);
+    else if (id_hascrc && ((crc ^ id_crc) & 0xFFFFFFFF))
+        ufprintf(STDERR, "persist: the root archive inflates to a tar of CRC %s, and its .id says %s: an older copy of it, kept by the browser?\n",
+            hex8(crc, hexa), hex8(id_crc, hexb));
+    else return 1;
     ufprintf(STDERR, "persist: it is read as it is, and unpacked again at the next boot: reload the page in ten minutes\n");
     id_stale = 1;
     return 0;
@@ -779,7 +877,7 @@ static int id_fits(int len) {
 // still not fit; then the unpack finds out (NOMEM) as before.
 static int unpack_ram(char *raw, int rawlen, char *id) {
     char *tar;
-    int len, n, room;
+    int len, n, room, crc;
     room = heap_bytes();
     room = room - room / 16;
     if (room > 0 && rawlen >= 18 && (raw[0] & 255) == 0x1F && (raw[1] & 255) == 0x8B) {
@@ -797,14 +895,17 @@ static int unpack_ram(char *raw, int rawlen, char *id) {
     if (rawlen >= 2 && (raw[0] & 255) == 0x1F && (raw[1] & 255) == 0x8B) {
         if (arc_gunzip(raw, rawlen, &tar, &len) < 0) { free(raw); nomem = arc_nomem(); return 0 - 1; }
         free(raw);
+        crc = arc_crc;
     } else {
         tar = raw;
         len = rawlen;
+        // a plain tar: its CRC worked out here, where its id has one to hold it to
+        crc = id_hascrc ? arc_crc32(0, tar, len) : 0;
     }
     n = arc_untar(tar, len, "/", ARC_EXTRACT, 0);
     // a file that could not be written: there is nothing else it can be
     if (n < 0 && !arc_error) { nomem = 1; arc_error = "out of memory for its files"; }
-    if (n >= 0 && id && id_fits(len) && w_open(KID) >= 0 && w_close() >= 0 && w_open(KTAR) >= 0) {
+    if (n >= 0 && id && id_fits(len, crc) && w_open(KID) >= 0 && w_close() >= 0 && w_open(KTAR) >= 0) {
         w_put(tar, len);
         if (w_close() >= 0 && w_open(KID) >= 0) { w_put(id, ustrlen(id)); w_close(); }
     }
@@ -837,7 +938,7 @@ static int unpack_keep(char *name, char *id) {
         return unpack_ram(raw, rawlen, id);
     }
     if (n < 0) { nomem = arc_nomem(); return 0 - 1; }
-    if (id_fits(n) && w_open(KID) >= 0) { w_put(id, ustrlen(id)); w_close(); }
+    if (id_fits(n, arc_crc) && w_open(KID) >= 0) { w_put(id, ustrlen(id)); w_close(); }
     if ((n = lazy_tar(KTAR)) >= 0) uprintf("persist: %s: %d files, unpacked onto drive 1 and read from there\n", name, n);
     return n;
 }
@@ -1089,26 +1190,74 @@ static void octal(char *at, int width, int v) {
     while (i > 0) { --i; at[i] = '0' + (v & 7); v = (v >> 3) & 0x1fffffff; }
 }
 
+static void fix_sum();
+static void pad(int size);
+// a pax record, "LEN KEY=VALUE\n" (LEN counting its own digits), at OUT:
+// its length
+static int pax_rec(char *out, char *key, char *v) {
+    int n, d, t, k;
+    char num[12];
+    n = 1 + ustrlen(key) + 1 + ustrlen(v) + 1;
+    d = 1;
+    while (1) { t = n + d; k = 0; while (t) { ++k; t = t / 10; } if (k == d) break; ++d; }
+    t = n + d;
+    k = d; num[k] = 0;
+    while (k > 0) { --k; num[k] = '0' + t % 10; t = t / 10; }
+    ustrcpy(ustrcpy(ustrcpy(ustrcpy(ustrcpy(out, num) - 1, " ") - 1, key) - 1, "=") - 1, v);
+    out[n + d - 1] = 10;
+    return n + d;
+}
+
 // A ustar header for PATH (absolute; stored without its leading slash).
-// 0 if the name will not fit ustar's 100 + 155.
+// A name past ustar's 100 + 155 bytes, or a link's target (HDR_LINK) past
+// its 100, has a pax header ('x') written first, its path= and linkpath=
+// whole (plan-longnames M5); the ustar header then has what of them fits,
+// for a reader that knows no pax. So a caller writes HDR right after,
+// whatever it does: nothing may come between. 0 if PATH is longer than
+// PATHMAX.
+static char *hdr_link;    // the next header's link target (link_header), 0 none
+static char paxbuf[2 * PATHMAX + 64];
 static int hdr_mtime;     // the next header's mtime (header's caller sets it; 0 none)
 static int hdr_mode = 0 - 1;  // ... its mode's twelve bits (F3), -1 the default; its owner and group
 static int hdr_uid, hdr_gid;
 static int header(char *path, int size, int dir) {
     char *name;
-    int n, cut, i, sum;
+    int n, cut, i, sum, fits, pn;
     name = path + 1;
     n = ustrlen(name);
-    memset(hdr, 0, BLOCK);
-    if (n <= 100) memcpy(hdr, name, n);
-    else {
-        // the prefix ends at a slash, and what follows fits in 100
+    if (n >= PATHMAX) return 0;
+    // the prefix ends at a slash, and what follows fits in 100
+    cut = 0; fits = 1;
+    if (n > 100) {
         cut = n - 101;
         while (cut < n && name[cut] != '/') ++cut;
-        if (cut >= n || cut > 155) return 0;
+        if (cut >= n || cut > 155) fits = 0;
+    }
+    pn = 0;
+    if (!fits) pn = pax_rec(paxbuf, "path", name);
+    if (hdr_link && ustrlen(hdr_link) > 100) pn = pn + pax_rec(paxbuf + pn, "linkpath", hdr_link);
+    if (pn) {
+        memset(hdr, 0, BLOCK);
+        memcpy(hdr, "PaxHeaders/x", 12);
+        octal(hdr + 100, 8, 420);
+        octal(hdr + 108, 8, 0);
+        octal(hdr + 116, 8, 0);
+        octal(hdr + 124, 12, pn);
+        octal(hdr + 136, 12, 0);
+        hdr[156] = 'x';
+        memcpy(hdr + 257, "ustar", 6);
+        hdr[263] = '0'; hdr[264] = '0';
+        fix_sum();
+        w_put(hdr, BLOCK);
+        w_put(paxbuf, pn);
+        pad(pn);
+    }
+    memset(hdr, 0, BLOCK);
+    if (n <= 100) memcpy(hdr, name, n);
+    else if (fits) {
         memcpy(hdr + 345, name, cut);
         memcpy(hdr, name + cut + 1, n - cut - 1);
-    }
+    } else memcpy(hdr, name + n - 100, 100);    // its last 100 bytes: the pax header has it whole
     octal(hdr + 100, 8, hdr_mode >= 0 ? hdr_mode : dir ? 493 : 420);   // its own (F3), or 0755, 0644
     octal(hdr + 108, 8, hdr_uid);
     octal(hdr + 116, 8, hdr_gid);
@@ -1141,12 +1290,16 @@ static void fix_sum() {
     hdr[155] = ' ';
 }
 static int link_header(char *path, char *target) {
-    int n, i, sum;
+    int n, i, sum, ok;
     n = ustrlen(target);
-    if (n < 1 || n > 100 || !header(path, 0, 0)) return 0;
+    if (n < 1 || n >= PATHMAX) return 0;
+    hdr_link = target;
+    ok = header(path, 0, 0);
+    hdr_link = 0;
+    if (!ok) return 0;
     octal(hdr + 100, 8, 511);                   // 0777
     hdr[156] = '2';
-    memcpy(hdr + 157, target, n);
+    memcpy(hdr + 157, target, n < 100 ? n : 100);
     memset(hdr + 148, ' ', 8);
     sum = 0;
     i = 0;
@@ -1174,8 +1327,8 @@ static int put_file(int k) {
     size = st[1];
     hdr_mtime = st[ST_WTIME];
     hdr_mode = st[ST_MODE] & 4095; hdr_uid = st[ST_UID]; hdr_gid = st[ST_GID];
-    if (!header(path, size, 0)) { ufprintf(STDERR, "persist: %s: name too long to keep\n", path); return 0; }
     if ((fd = uopen(path, O_RD)) < 0) return 0;
+    if (!header(path, size, 0)) { uclose(fd); ufprintf(STDERR, "persist: %s: name too long to keep\n", path); return 0; }
     w_put(hdr, BLOCK);
     soff[k] = wtotal;
     ssize[k] = size;
@@ -1385,8 +1538,8 @@ static int dl_open(char *name) {
 // the file ABS into the tar as REL ("/NAME/...", as header wants), SIZE bytes
 static int dl_file(char *abs, char *rel, int size) {
     int fd, n, got;
-    if (!header(rel, size, 0)) { ufprintf(STDERR, "download: %s: name too long for a tar\n", abs); return 0; }
     if ((fd = uopen(abs, O_RD)) < 0) { ufprintf(STDERR, "download: cannot read %s\n", abs); return 0; }
+    if (!header(rel, size, 0)) { uclose(fd); ufprintf(STDERR, "download: %s: name too long for a tar\n", abs); return 0; }
     w_put(hdr, BLOCK);
     n = 0;
     while (n < size) {
@@ -1417,7 +1570,7 @@ static int dl_tree(char *abs, char *rel) {
         if (header(r, 0, 1)) w_put(hdr, BLOCK);
     }
     i = 0;
-    while ((kind = ureaddir(abs, i, name)) >= 0) {
+    while ((kind = udirent(abs, i, name)) >= 0) {
         ++i;
         if (ustrlen(abs) + 2 + ustrlen(name) >= PATHMAX || ustrlen(rel) + 2 + ustrlen(name) >= PATHMAX) continue;
         ustrcpy(ustrcpy(ustrcpy(a, abs[1] ? abs : "") - 1, "/") - 1, name);
@@ -1485,9 +1638,139 @@ static int usage() {
     return 2;
 }
 
+// ---- a user's save (plan-nonroot.md NR3) -------------------------------------
+// Saving is root's (drive 1's registers, the host's files), but the person
+// at the desktop is not root: the daemon (persist -d, root's, which init or
+// the desktop boot's shell starts) takes a request from anyone. REQ is a
+// FIFO, 0622 root's, anyone's to write a line into; the daemon saves, at
+// most once a second, and writes DONE, "COUNT RESULT" (0644 root's), which
+// the one who asked waits to see change. PIDF says which task the daemon is.
+// Anyone may ask: the daemon saves the whole tree as it does each minute.
+enum { P_NONBLOCK = 2048, P_FIFO_MODE = 402, P_DONE_MODE = 420 };
+static char *REQ = "/var/run/persist";
+static char *DONE = "/var/run/persist.done";
+static char *PIDF = "/var/run/persist.pid";
+static int done_n, done_rc;
+// DONE's count and result, if root wrote it (a file, not a link, none but
+// root's to write): its count, or 0
+static int done_read() {
+    char buf[32], *p;
+    int fd, n, st[ST_WORDS];
+    done_rc = 0;
+    if ((fd = uopen(DONE, O_RD | O_NOFOLLOW)) < 0) return 0;
+    if (ufstat(fd, st, ST_WORDS) < 0 || st[ST_TYPE] != 2 || st[ST_UID] != 0 || (st[ST_MODE] & 18)) { uclose(fd); return 0; }
+    n = uread(fd, buf, 31);
+    uclose(fd);
+    if (n <= 0) return 0;
+    buf[n] = 0;
+    p = buf;
+    n = uatoi(p);
+    while (*p >= '0' && *p <= '9') ++p;
+    while (*p == ' ') ++p;
+    done_rc = uatoi(p);
+    return n;
+}
+static void done_write(int rc) {
+    char buf[32], *o;
+    int fd;
+    ++done_n;
+    o = buf;
+    uitoa(done_n, o); while (*o) ++o;
+    *o++ = ' ';
+    uitoa(rc, o); while (*o) ++o;
+    *o++ = 10;
+    uunlink(DONE);
+    if ((fd = uopen3(DONE, O_WR | O_CREATE | O_NOFOLLOW, P_DONE_MODE | UMODE_GIVEN)) < 0) return;
+    write(fd, buf, o - buf);
+    uclose(fd);
+}
+// the daemon there, and running: its pid file root's, naming a task called
+// persist that is root's
+static int daemon_up() {
+    char buf[32];
+    int fd, n, st[ST_WORDS], info[TASKINFO_WORDS], i, pid;
+    char *nm, *b;
+    if ((fd = uopen(PIDF, O_RD | O_NOFOLLOW)) < 0) return 0;
+    if (ufstat(fd, st, ST_WORDS) < 0 || st[ST_TYPE] != 2 || st[ST_UID] != 0 || (st[ST_MODE] & 18)) { uclose(fd); return 0; }
+    n = uread(fd, buf, 31);
+    uclose(fd);
+    if (n <= 0) return 0;
+    buf[n] = 0;
+    if ((pid = uatoi(buf)) <= 1) return 0;
+    i = 0;
+    while (utaskinfo(i, info)) {
+        if (info[0] == pid) {
+            if (info[2] == TS_ZOMBIE || info[TI_UID] != 0) return 0;
+            nm = (char *)(info + 8); b = nm;
+            while (*nm) { if (*nm == '/') b = nm + 1; ++nm; }
+            return ustarts(b, "persist");
+        }
+        ++i;
+    }
+    return 0;
+}
+// a user's persist save: the daemon asked, and its answer waited for (60 s)
+static int ask_save() {
+    int fd, n0, k;
+    if (!daemon_up()) {
+        ufprintf(STDERR, "persist: nothing keeps the changes here (no persist -d), and only root may save them\n");
+        return 1;
+    }
+    n0 = done_read();
+    if ((fd = uopen(REQ, O_WR | P_NONBLOCK | O_NOFOLLOW)) < 0) { ufprintf(STDERR, "persist: cannot ask the daemon (%s)\n", REQ); return 1; }
+    write(fd, "save\n", 5);
+    uclose(fd);
+    k = 0;
+    while (k < 600) {
+        umsleep(100);
+        if (done_read() != n0) {
+            if (done_rc) { ufprintf(STDERR, "persist: the daemon's save failed\n"); return 1; }
+            uprintf("persist: saved\n");
+            return 0;
+        }
+        ++k;
+    }
+    ufprintf(STDERR, "persist: asked the daemon, but no save came in 60 s\n");
+    return 1;
+}
+// the daemon's half: REQ made afresh (a FIFO, 0622), read without waiting,
+// and a writer of its own on it so that a reader's poll does not see the
+// end each time the last writer leaves; PIDF its task id. The fd, or -1
+static int req_open() {
+    char pt[16];
+    int fd, w, k;
+    umkdir("/var");
+    umkdir2("/var/run", 493 | UMODE_GIVEN);
+    uunlink(REQ);
+    if (umkfifo(REQ, P_FIFO_MODE) < 0) return 0 - 1;
+    uchmod(REQ, P_FIFO_MODE);
+    if ((fd = uopen(REQ, O_RD | P_NONBLOCK | O_NOFOLLOW)) < 0) return 0 - 1;
+    if ((w = uopen(REQ, O_WR | P_NONBLOCK | O_NOFOLLOW)) < 0) { uclose(fd); return 0 - 1; }
+    done_n = done_read();
+    uunlink(PIDF);
+    if ((k = uopen3(PIDF, O_WR | O_CREATE | O_NOFOLLOW, P_DONE_MODE | UMODE_GIVEN)) >= 0) {
+        uitoa(getpid(), pt);
+        write(k, pt, ustrlen(pt));
+        write(k, "\n", 1);
+        uclose(k);
+    }
+    return fd;
+}
+// up to MS for a request on FD: 1 if one came (all of it read), else 0
+static int req_wait(int fd, int ms) {
+    int p[3], n, any;
+    char buf[64];
+    if (fd < 0) { umsleep(ms); return 0; }
+    p[0] = fd; p[1] = POLL_IN; p[2] = 0;
+    if (upoll(p, 1, ms) <= 0 || !(p[2] & POLL_IN)) return 0;
+    any = 0;
+    while ((n = uread(fd, buf, 64)) > 0) any = 1;
+    return any;
+}
+
 int main(int argc, char **argv) {
     char *me, *to;
-    int i, secs, last, rc;
+    int i, secs, last, rc, rq, asked;
 
     hdr = (char *)malloc(BLOCK);
     chunk = (char *)malloc(CHUNK);
@@ -1504,6 +1787,8 @@ int main(int argc, char **argv) {
         __c4_opcode(0, 0, 0, 252);
         if (ustarts(me, "sync") && ugeteuid()) return 0;
     }
+    // a user's save: the daemon's to do (above)
+    if (ugeteuid() && argc > 1 && same(argv[1], "save")) return ask_save();
     if (!uroot("persist", "save the changes")) return 1;
     if (__c4_info() & C4I_MMU) uioperm(UIOPERM_DEV);
     if (argc > 1 && same(argv[1], "boot")) return boot(argc, argv);
@@ -1520,7 +1805,7 @@ int main(int argc, char **argv) {
     }
     // drive 1 read-only (no store on this machine): nothing could be kept.
     // Said once -- the daemon ends here, where each minute's save said it
-    // could not write (Cyron's Hyper-V, 2026-12-25) -- and sync stays quiet.
+    // could not write (a Hyper-V host, 2026-12-25) -- and sync stays quiet.
     // A drive 1 that can be written and then fails still says so each time
     if (have_drive() && drive_ro()) {
         if (ustarts(me, "sync")) return 0;
@@ -1575,17 +1860,22 @@ int main(int argc, char **argv) {
         survey();
         last = sig;
         freewalk();
+        // users' saves asked for (NR3, above); without the FIFO, each minute's alone
+        rq = req_open();
         for (;;) {
-            umsleep(secs * 1000);
-            // a save already running: this one next time
-            if (!lock_take(0)) continue;
+            asked = req_wait(rq, secs * 1000);
+            // a save already running: this one next time (an asker is told
+            // once it has run)
+            if (!lock_take(asked)) continue;
             survey();
+            rc = 0;
             if (sig != last) {
                 rc = save(1);
                 if (rc == 0) last = sig;
             }
             freewalk();
             lock_drop();
+            if (asked) { done_write(rc); umsleep(1000); }
         }
     }
     return usage();

@@ -92,6 +92,10 @@ the wheel as 64 up and 65 down; with 8 added for Alt and 16 for Ctrl. With
 Shift held, the mouse selects text as it does when nothing asked for it.
 The page and c4pc read the sequences and drop them.
 
+With `CSI ? 1016 h` as well as `1006` (SGR pixels, as xterm has it), the
+Terminal reports the pointer in pixels from 1 instead of cells, a move at
+every pixel. `doom -term` asks for it (plan-termgame), to turn finely.
+
 ### Where each emulator differs
 
 - **Scrollback.** The page and the Terminal keep one. A line scrolls into it
@@ -143,6 +147,33 @@ c4pc's PS/2 keyboard sent only the arrows, Home, End and Delete until E0, and
 Backspace was `^H`. It now sends the whole table. The keypad's `-` and `+` are
 characters again.
 
+### The kitty keyboard protocol (the Terminal)
+
+A program in raw mode may ask the Terminal for the kitty keyboard protocol's
+keys, which say when a key is let go, as a game needs (plan-termgame T5;
+`doom -term`). The grid keeps the protocol's flags: `CSI > F u` pushes them
+(eight deep), `CSI < N u` pops N, `CSI = F ; M u` sets them (M 1 to F, 2 or-ed
+in, 3 taken out), and `CSI ? u` asks, answered `CSI ? F u`. Of the flags,
+1 tells keys apart, 2 adds repeats and releases, and 8 makes every key an
+escape. `term.c` sends keys through `tg_kitty_key` (textgrid.c):
+
+| key | sends |
+|---|---|
+| a key that types, with 8 (or with 1, Esc and any held with Ctrl or Alt) | `CSI CP ; MODS : EV u`, CP its code point unshifted (`w` 119, Enter 13, Tab 9, Backspace 127, Esc 27) |
+| Shift, Ctrl, Alt alone, with 8 only | `CSI 57441 u`, `57442`, `57443` |
+| the cursor keys, Home, End, F1–F4 | `CSI 1 ; MODS : EV A` ... `D`, `H`, `F`, `P` ... `S` |
+| Insert, Delete, PgUp, PgDn, F5–F12 | `CSI N ; MODS : EV ~`, N as above |
+
+MODS is 1, plus 1 for Shift, 2 for Alt and 4 for Ctrl. EV is 1 for a press, 2 for a
+repeat and 3 for a release; 2 and 3 come only with flag 2. Both are left out when
+they are 1. Without 8, a key that types goes as above (its release not at all),
+and so does a key with no character pressed with nothing held. Ctrl-C goes as
+`CSI 99 ; 5 u` once the program has turned `ISIG` off (`ESC _ T k`). The flags
+are the program's: the shell's prompt coming back clears them, and the shell's
+line editor (`ESC _ T e`) never hears kitty keys. The page and c4pc don't
+know the protocol: they ignore the requests and don't answer `CSI ? u`, so a
+program that waits for the answer behind a `CSI c` sees that.
+
 ## Sizes
 
 - **The page:** 25 by 80, fixed.
@@ -179,9 +210,11 @@ C4IX's init starts with `TERM=c4ix` in its environment (`task.c`,
 console inherits it.
 An ssh login gets its client's `TERM` from Dropbear.
 
-The desktop sets `TERM=c4ix` itself before its first Terminal starts a
-program (`term.c`, `term_type`), so its Terminals say `c4ix` even when the
-desktop was started from an ssh login. It sets its own environment, the
+The desktop sets `TERM=c4ix-256color` itself before its first Terminal
+starts a program (`term.c`, `term_type`), so its Terminals say so even when
+the desktop was started from an ssh login, and it drops any `COLORTERM` it
+was given (the Terminal draws 24-bit colours as the nearest of its 256, so
+it claims none). It sets its own environment, the
 kernel's copy that `spawn` hands on, with `SYS_ENVIRON`'s set form (`args[0]`
 1, `libc4ix`'s `uenviron_set`): the kernel copies the vector as `execve`
 copies one, maps the copy into the task's space under the MMU
@@ -191,7 +224,8 @@ own copy, which `execv` passes and `spawn` does not.
 The entry's source is `src/c4ix/terminfo/c4ix.ti`, written for C4IX from the
 table above. test-vt checks it with the host's `tic -c`. The compiled database
 is `/usr/share/terminfo`, from the ncurses port (`ports/ncurses`,
-`make ncurses-terminfo`: the build host's `tic`): `c4ix`, and for ssh logins
+`make ncurses-terminfo`: the build host's `tic`): `c4ix` and
+`c4ix-256color`, and for ssh logins
 `ansi`, `dumb`, `linux`, `putty`, `putty-256color`, `screen`,
 `screen-256color`, `tmux`, `tmux-256color`, `vt100`, `vt102`, `vt220`,
 `xterm`, `xterm-256color` and `xterm-color`, from that ncurses's
@@ -200,6 +234,29 @@ every entry there with ncurses's `demo_terminfo`.
 
 The entry claims 8 colours (`setaf`/`setab` with `CSI 3n m`/`CSI 4n m`).
 The emulators do more, but 8 is what every one of them draws the same way.
+
+`c4ix-256color` is `c4ix` with xterm's 256 colours (`colors#256`,
+`pairs#32767`, `setaf`/`setab` as `xterm-256color` has them: `CSI 3n m`,
+`CSI 9n m`, `CSI 38;5;N m`), what the desktop's Terminal draws; the
+desktop's Terminals have it. Until 2026-12-27 they said `c4ix`, and vim,
+nano and mc there kept to 8 colours.
+
+**`ttyname` and btop's tty mode.** libc names a terminal that is no pty
+`/dev/tty`: the console, and also the Terminal's pipes (`less`'s keys,
+Busybox patch `0030`, count on that). Upstream btop takes `/dev/tty...`
+for Linux's text console and draws in its tty mode there: 16 colours, ASCII
+graphs and no braille. btop's port (`ports/btop`, `real_tty` in
+`c4/src/btop.c`) now takes only the console for one, a character device, and
+not a pipe, so in a Terminal it draws as over ssh: braille graphs, rounded
+boxes and its theme's colours, which the Terminal draws as the nearest of
+its 256. On the console it still runs in tty mode, as c4pc's needs.
+
+The Terminal also answers DECRQM (`CSI ? N $ p`, answered `CSI ? N ; S $ y`, S
+1 set, 2 reset, 0 not known) for modes 1, 7, 25, 47/1047/1049, 1000, 1002,
+1003, 1006, 1016 and 2026. It also keeps synchronized output: after `CSI ?
+2026 h`, the window is drawn again only at `CSI ? 2026 l`, or after 200 ms,
+so a frame is never shown half written. None of these is in the entry: a
+program asks for them itself.
 
 **Not yet:** the mouse on the page and c4pc, insert mode (`CSI 4 h`),
 settable tab stops, characters underlined on c4pc.
@@ -225,5 +282,8 @@ a release and the wheel in both forms, and none once the program says
 c4pc-host, when this tree's images are built, where `echo $TERM` must say
 `c4ix` and `stty size` `25 80`; checks libjs's keys with `ESC O` on and off;
 and checks the terminfo entry with `tic -c`. test-desktop checks that a
-Terminal's programs see `TERM=c4ix`.
+Terminal's programs see `TERM=c4ix-256color` and no `COLORTERM`;
+test-desktop-termcap, that a Terminal draws its cursor and hides it for
+`CSI ? 25 l`, that vim shows its cursor there, and that btop draws there
+with braille and more than 16 colours.
 `src/tests/vt/README.md` describes the screen format.

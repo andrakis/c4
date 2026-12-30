@@ -24,7 +24,9 @@
 // word unsigned, with no unsigned type. %p is glibc's, as c4m's PRTF prints
 // it: %#x of the pointer, or (nil). An unrecognised conversion prints
 // verbatim and CONSUMES NOTHING, so the arguments after it still land where
-// they should. A width or a precision is FMT_WIDE at most.
+// they should. A width or a precision is FMT_WIDE at most. Under -mlp64
+// (plan-lp64; libc4ix's LP64 copy) an int is 32 bits: a conversion without
+// l or z takes its word's low 32, %d's signed, %u's and %x's not.
 
 enum { FMT_WIDE = 4096 };
 
@@ -53,20 +55,20 @@ static int fmt_wide(char **pf, char *fe) {
 // with its top bit set gives its last digit first: (v >> 1, top bit
 // cleared) / 5 is its unsigned value / 10, which is positive, and
 // v - q * 10 wraps back to the digit.
-static int fmt_digits(char *buf, int v, int base) {
+static int fmt_digits(char *buf, long v, int base) {
     char tmp[24];
     char *ds;
-    int n, i, q;
+    int n, i; long q;
 
     ds = "0123456789abcdef";
     n = 0;
     if (!v) { tmp[0] = '0'; n = 1; }
     if (base == 16) {
-        q = ~(15 << (sizeof(int) * 8 - 4));
+        q = ~(15L << (sizeof(long) * 8 - 4));
         while (v) { tmp[n] = ds[v & 15]; ++n; v = (v >> 4) & q; }
     } else {
         if (v < 0) {
-            q = ((v >> 1) & ~(1 << (sizeof(int) * 8 - 1))) / 5;
+            q = ((v >> 1) & ~(1L << (sizeof(long) * 8 - 1))) / 5;
             tmp[n] = ds[v - q * 10]; ++n;
             v = q;
         }
@@ -79,10 +81,13 @@ static int fmt_digits(char *buf, int v, int base) {
 
 // FMT, up to FE, out to TO, its conversions taking ARGC words from ARGV in
 // turn (0 past them); returns the characters written
-static int fmt_format(int to, char *fmt, char *fe, int *argv, int argc) {
+static int fmt_format(int to, char *fmt, char *fe, long *argv, int argc) {
     char num[24];
     char *s;
-    int n, c, v, used, width, prec, left, zero, len, neg, pre, i, base, lead;
+    int n, c; long v; int used, width, prec, left, zero, len, neg, pre, i, base, lead;
+#ifdef __c4_lp64__
+    int lw;
+#endif
 
     n = 0;
     used = 0;
@@ -124,7 +129,12 @@ static int fmt_format(int to, char *fmt, char *fe, int *argv, int argc) {
         }
 
         // length modifiers: every integer here is one word
+#ifdef __c4_lp64__
+        lw = 0;
+        while (fmt < fe && (*fmt == 'l' || *fmt == 'h' || *fmt == 'z')) { if (*fmt != 'h') lw = 1; ++fmt; }
+#else
         while (fmt < fe && (*fmt == 'l' || *fmt == 'h' || *fmt == 'z')) ++fmt;
+#endif
 
         if (fmt >= fe) { fmt_put(to, '%'); ++n; break; }
         c = *fmt; ++fmt;
@@ -142,6 +152,9 @@ static int fmt_format(int to, char *fmt, char *fe, int *argv, int argc) {
         }
 
         v = (used < argc) ? argv[used] : 0; ++used;
+#ifdef __c4_lp64__
+        if (!lw && c != 's' && c != 'p') v = (c == 'd' || c == 'i' || c == 'c') ? (long)(int)v : (long)(unsigned int)v;
+#endif
 
         if (c == 'c') {
             n = n + fmt_pad(to, ' ', left ? 0 : width - 1);

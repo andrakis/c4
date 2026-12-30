@@ -1,8 +1,11 @@
 // ce-page.mjs - the code engine's page (src/c4ix/ce/www) checked in Node,
 // for test-ce-lisp (docs/codeengine.md, M1.6): its HTML from answers shaped
 // as cedb's, with every kind of operand, a listing in pages, source, and
-// references; and that ce.js uses only what ce-lib.js exports and the
-// elements index.html has. A look in a browser is by hand.
+// references; the image picker's tree of a build's folders, and the picker
+// itself on elements of a stand-in (clicks in and outside it, a filter
+// typed, its keys on folders and images); and
+// that ce.js uses only what ce-lib.js exports and the elements index.html
+// has. A look in a browser is by hand.
 //
 //   node tools/ce/ce-page.mjs [--label L]
 
@@ -34,6 +37,13 @@ const insns = [
   { off: 122, op: 'LEV', text: 'LEV' },
   { off: 123, op: '.word', text: '.word 7' },
 ];
+// calls c4rlink left out (kind 11): the ADJ 0 and the IMM k they became
+const stubs = [
+  { off: 200, op: 'ADJ', text: 'ADJ  0', kind: 11, target: 310, delta: 0, name: 'I_StartFrame' },
+  { off: 202, op: 'IMM', text: 'IMM  1', kind: 11, target: 320, delta: 0, name: 'is_<on>' },
+  { off: 204, op: 'ADJ', text: 'ADJ  0', kind: 11, target: 0, delta: 0, name: '' },
+  { off: 206, op: 'ADJ', text: 'ADJ  0' },
+];
 const rows = [{ off: 100, file: 3, line: 10 }, { off: 106, file: 3, line: 11 }, { off: 118, file: 3, line: 12 }, { off: 122, file: null, line: 0 }];
 const funcs = new Map([[7, { start: 500 }], [9, { start: 600 }]]);
 const ctx = (labels, src) => ({
@@ -57,6 +67,14 @@ check(whole.includes('argument 1 from the last') && whole.includes('2 local word
 check(whole.includes('class="ins band word"') && whole.includes('(not code)'), '.word not code');
 check((whole.match(/class="fnhead"/g) || []).length === 3 && whole.includes('src/&lt;x&gt;/hello.c:10'), 'a heading for each source row, its path escaped');
 check(!/data-line="null/.test(whole), 'compiler-made code no source line');
+const sl = L.listingHtml(stubs, ctx(new Map()));
+const sline = off => text(sl.slice(sl.indexOf(`data-off="${off}"`), sl.indexOf('</div>', sl.indexOf(`data-off="${off}"`))));
+check(sline(200).includes('ADJ0 ; call to empty I_StartFrame removed by c4rlink') && !sline(200).includes('argument word'),
+  'a call c4rlink left out said to be one, by name, not "drop 0 argument words"');
+check(sline(202).includes('call to empty is_<on> removed by c4rlink: this is its result') && sl.includes('is_&lt;on&gt;'),
+  'one that became IMM k said to be its result, the name escaped');
+check(sline(204).includes('call to an empty function removed by c4rlink'), 'one with no name still said to be a call left out');
+check(sline(206).includes('drop 0 argument words') && !sline(206).includes('c4rlink'), 'a plain ADJ 0 as before');
 // in two pages, as the page fetches a large function: the same listing
 const st = { prev: null }, lab2 = L.labelsOf(insns.slice(0, 6));
 L.labelsOf(insns.slice(6), lab2);
@@ -85,11 +103,14 @@ const refs = {
        { image: 0, from: 44, fromsym: null, at: 900, kind: 2, target: 5, delta: 0 }, { image: 0, from: null, fromsym: 12, at: 64, kind: 8, target: 5, delta: 0 }],
   out: [{ image: 0, from: 5, fromsym: null, at: 106, kind: 1, target: 7, delta: 0 }, { image: 0, from: 5, fromsym: null, at: 107, kind: 1, target: 7, delta: 0 },
         { image: 0, from: 5, fromsym: null, at: 108, kind: 3, target: 12, delta: 4 }, { image: 0, from: 5, fromsym: null, at: 104, kind: 4, target: 40, delta: 0 },
-        { image: 0, from: 5, fromsym: null, at: 114, kind: 5, target: 300, delta: 0 }],
+        { image: 0, from: 5, fromsym: null, at: 114, kind: 5, target: 300, delta: 0 },
+        { image: 0, from: 5, fromsym: null, at: 200, kind: 11, target: 310, delta: 0 }],
 };
-const at = new Map(insns.map(i => [i.off, i]));
+const at = new Map([...insns, ...stubs].map(i => [i.off, i]));
 const rh = L.refsHtml(refs, { name: id => ({ 7: 'printf<', 44: 'qsort' })[id], gname: id => (id === 12 ? 'counter' : undefined),
-  text: off => (at.has(off) ? L.operandText(at.get(off)) : undefined) });
+  text: off => (at.has(off) ? L.operandText(at.get(off)) : undefined), stub: off => (at.has(off) ? at.get(off).name : undefined) });
+check(/calls left out by c4rlink \(empty functions\) \(1\)[^]*data-fn="5" data-at="200">I_StartFrame<\/a>/.test(rh),
+  'the calls c4rlink left out listed, each a link to where it was');
 check(/called or taken by \(2\)/.test(rh), 'callers, each once');
 check(rh.includes('call at 0x1fe') && rh.includes('call at 0x208') && rh.includes('address at 0x384'), 'each call\'s place');
 check(rh.includes('printf&lt;') && !rh.includes('printf<'), 'names escaped');
@@ -104,6 +125,111 @@ const h = L.makeHash({ b: 2, i: 3, f: 40, at: 7 });
 check(h === '#b=2&i=3&f=40&at=7' && JSON.stringify(L.parseHash(h)) === JSON.stringify({ b: 2, i: 3, f: 40, at: 7, g: undefined }), 'the hash, both ways');
 check(L.parseHash('#f=abc&g=5').f === undefined && L.parseHash('#f=abc&g=5').g === 5, 'a hash\'s number that is not one ignored');
 
+// the image picker: the tree of a build's folders (ce-stage.mjs's layout), its HTML
+const ims = [
+  { id: 0, path: 'games/duke3d/c4ix-duke3d.c4r', bits: 32, funcs: 900 }, { id: 1, path: 'games/duke3d/duke3d.c4r', bits: 32, funcs: 880 },
+  { id: 2, path: 'games/bsdgames/c4ix-bsdgames-pig.c4r', bits: 32, funcs: 20 }, { id: 3, path: 'src/c4ix/c4ix-sh.c4r', bits: 32, funcs: 300 },
+  { id: 4, path: 'lib/c4ix-libc.c4s', bits: 32, funcs: 400 }, { id: 5, path: 'flat.c4r', bits: 64, funcs: 3 },
+  { id: 6, path: 'games/<x>&/a"b.c4r', bits: 32, funcs: 1 },
+];
+const tree = L.imageTree(ims);
+check(tree.n === 7 && tree.dirs.get('games').n === 4 && tree.dirs.get('games').dirs.get('duke3d').n === 2 && tree.files.length === 1, 'the tree: folders counted, a flat path at the top');
+const dirs = h => [...h.matchAll(/data-dir="([^"]*)"/g)].map(m => m[1]);
+const shut = L.treeHtml(tree, {}).html;
+check(dirs(shut).join() === 'games,lib,src' && shut.includes('data-img="5"') && !/data-img="[0-4]"/.test(shut), 'shut: the top folders (sorted) and the flat image, nothing inside them');
+check(/data-dir="games"[^>]*>.*?games\/ <span class="m">4<\/span>/.test(shut), "a folder's count of images");
+const g = L.treeHtml(tree, { open: new Set(['games']) }).html;
+check(dirs(g).join() === 'games,games/&lt;x&gt;&amp;,games/bsdgames,games/duke3d,lib,src' && !/data-img="[0-26]"/.test(g), 'games opened: its folders (a name escaped), their images still shut');
+const d = L.treeHtml(tree, { open: new Set(['games', 'games/duke3d']), sel: 1, hi: 0 });
+check(d.html.indexOf('data-img="0"') < d.html.indexOf('data-img="1"') && /class="timg sel" data-img="1"/.test(d.html) && /class="timg hi" data-img="0"/.test(d.html),
+  'an open folder: its images by name, the chosen one and the one the keys are on marked');
+check(d.shown.join() === '0,1,5', 'the images shown, in order');
+const f = L.treeHtml(tree, { q: 'DUKE' });
+check(f.shown.join() === '0,1' && dirs(f.html).join() === 'games,games/duke3d', 'a filter: its matches (any case), their folders opened, the rest left out');
+check(L.imageMatch('sw.c4r')({ path: 'games/x/SW.C4R' }) && L.imageMatch('Doom C4R')({ path: 'games/doom/c4ix-doom.c4r' }), 'a filter matches a path of any case');
+check(L.treeHtml(tree, { q: 'c4ix duke' }).shown.join() === '0' && L.treeHtml(tree, { q: 'zzz' }).html.includes('none'), "a filter's words each in the path; none: said");
+check(L.treeHtml(tree, { q: 'a"b' }).html.includes('a&quot;b.c4r') && !L.treeHtml(tree, { q: 'x' }).html.includes('<x>'), 'names escaped');
+check(L.dirsOf('games/duke3d/x.c4r').join() === 'games,games/duke3d' && !L.dirsOf('flat.c4r').length, 'the folders a path is in');
+
+// the picker on elements of a stand-in (no browser): a click's target
+// answers closest() as the tree's HTML would, and a click goes as a
+// browser sends it: down through the picker's root (its capture
+// listeners), to the element clicked, then up to the document. A folder's
+// row clicked is made again by the tree's listener before the document
+// hears of it, so the panel must stay open without asking the page where
+// that row is (2026-12-26: it shut, as ce.js asked root.contains())
+const elem = () => ({ textContent: '', title: '', innerHTML: '', hidden: true, value: '', on: {},
+  addEventListener(t, fn, cap) { const k = cap ? 'cap:' + t : t; (this.on[k] = this.on[k] || []).push(fn); },
+  fire(t, ev = {}) { for (const fn of this.on[t] || []) fn(ev); } });
+const pe = { root: elem(), doc: elem(), button: elem(), panel: elem(), q: elem(), tree: elem(), count: elem() };
+const picked = [];
+const pk = L.imagePicker(pe, id => picked.push(id));
+const hit = (attr, v) => ({ target: { closest: sel => (sel === `[data-${attr}]` ? { dataset: { [attr]: String(v) } } : null) } });
+// a click on WHERE (tree, button, q; out: somewhere else in the page)
+const click = (where, ev = {}) => { if (where !== 'out') { pe.root.fire('cap:click', ev); pe[where].fire('click', ev); } pe.doc.fire('click', ev); };
+// a key at the filter: whether the picker took it (preventDefault)
+const key = k => { let took = false; pe.q.fire('keydown', { key: k, preventDefault() { took = true; } }); return took; };
+const rowHi = () => (pe.tree.innerHTML.match(/class="t(?:dir|img)[^"]* hi" data-(?:dir|img)="([^"]*)"/) || [])[1];
+pk.set(ims);
+check(pe.button.textContent === 'no image' && pe.panel.hidden, 'set: no image chosen yet, the panel shut');
+pk.select(1);
+check(pe.button.textContent === 'games/duke3d/duke3d.c4r' && pk.state.open.has('games') && pk.state.open.has('games/duke3d'), "select: the button says the image, its folders opened");
+click('button');
+check(!pe.panel.hidden && /class="timg sel hi" data-img="1"/.test(pe.tree.innerHTML) && pe.count.textContent === '3 shown of 7 images',
+  'the button: the panel open (the document not shutting it), the chosen image shown and the keys on it');
+click('tree', hit('dir', 'lib'));
+check(!pe.panel.hidden && pe.tree.innerHTML.includes('data-img="4"') && pk.state.open.has('lib') && rowHi() === 'lib',
+  'a folder clicked: opened, the panel still open, the keys on it');
+click('tree', hit('dir', 'lib'));
+check(!pe.panel.hidden && !pe.tree.innerHTML.includes('data-img="4"'), '... and clicked again: shut, the panel still open');
+click('tree', hit('dir', 'games'));
+check(!pe.panel.hidden && !pe.tree.innerHTML.includes('data-img="1"') && pk.state.open.has('games/duke3d'), '... a folder with an open one in it shut: the panel open');
+click('tree', hit('dir', 'games'));
+check(!pe.panel.hidden && pe.tree.innerHTML.includes('data-img="1"'), '... opened again, what was open in it still open');
+click('tree', hit('img', 1));
+check(!picked.length && pe.panel.hidden, 'the chosen image clicked again: nothing asked, the panel shut');
+click('button');
+click('out');
+check(pe.panel.hidden && !picked.length, 'a click outside the picker: the panel shut, nothing picked');
+click('button'); click('button');
+check(pe.panel.hidden, 'the button again: shut');
+click('button');
+click('q');
+check(!pe.panel.hidden, 'a click in the filter: the panel still open');
+pe.q.value = 'pig'; pe.q.fire('input');
+check(pe.tree.innerHTML.includes('data-img="2"') && pk.state.shown.join() === '2' && pe.count.textContent === '1 shown of 7 images', 'typed: the matches only');
+key('Enter');
+check(picked.join() === '2' && pe.panel.hidden, 'Enter on no row: the first match picked, the panel shut');
+click('button');
+pe.q.value = 'duke'; pe.q.fire('input');
+check(pk.state.rows.join() === 'games,games/duke3d,0,1', "the rows the keys go along: a filter's folders and matches");
+key('ArrowDown');
+check(rowHi() === 'games' && /class="tdir open hi" data-dir="games"/.test(pe.tree.innerHTML), 'Down: on the first row, a folder');
+check(key(' ') && !pe.panel.hidden && !pe.tree.innerHTML.includes('data-img="0"') && pk.state.rows.join() === 'games',
+  'Space on a folder: shut (under a filter too), the panel still open');
+check(key(' ') && pk.state.rows.join() === 'games,games/duke3d,0,1', '... Space again: open');
+key('ArrowDown');
+check(key('Enter') && !pe.panel.hidden && !picked.slice(1).length && pk.state.rows.join() === 'games,games/duke3d',
+  'Enter on a folder: shut, nothing picked, the panel still open');
+check(key('ArrowRight') && pk.state.rows.join() === 'games,games/duke3d,0,1', '... Right: opened');
+check(!key('ArrowRight'), '... Right on an open folder: left to the filter (its caret)');
+check(key('ArrowLeft') && pk.state.rows.join() === 'games,games/duke3d', '... Left: shut');
+key('Enter');
+key('ArrowDown');
+check(rowHi() === '0' && !key(' ') && !key('ArrowLeft') && !pe.panel.hidden, 'Down onto an image: Space and Left left to the filter');
+key('ArrowDown'); key('ArrowDown');
+check(pk.state.hi === 'games', 'Down past the last: round to the first');
+key('ArrowUp'); key('ArrowUp');
+check(pk.state.hi === 0, 'Up: back along the rows');
+pe.q.value = 'duke '; pe.q.fire('input');
+check(!pk.state.closed.size && pk.state.hi === null, 'typed again: the folders shut by hand open again, the keys on no row');
+key('ArrowDown'); key('ArrowDown'); key('ArrowDown');
+check(key('Enter') && picked.join() === '2,0' && pe.panel.hidden, 'Enter on an image: that one picked, the panel shut');
+click('button'); key('Escape');
+check(pe.panel.hidden && picked.length === 2, 'Escape: shut, nothing picked');
+pe.q.value = ''; pk.set(ims.slice(0, 2));
+check(pe.button.textContent === 'no image' && !pk.state.open.size && pe.count.textContent === '0 shown of 2 images', "another build's images: the tree again, its folders shut");
+
 // ce.js against ce-lib.js and index.html
 const js = readFileSync(join(WWW, 'ce.js'), 'utf8'), html = readFileSync(join(WWW, 'index.html'), 'utf8');
 const used = new Set([...js.matchAll(/\bL\.(\w+)/g)].map(m => m[1]));
@@ -113,6 +239,7 @@ const ids = new Set([...js.matchAll(/\$\('([\w-]+)'\)/g)].map(m => m[1]));
 const noel = [...ids].filter(id => !html.includes(`id="${id}"`) && !js.includes(`id="${id}"`));
 check(!noel.length, `ce.js wants elements index.html has not: ${noel.join(' ')}`);
 check(/<script type="module" src="ce.js">/.test(html) && /href="ce.css"/.test(html), 'index.html loads ce.js and ce.css');
+check(/root: \$\('imgpick'\), doc: document/.test(js) && !/\.contains\(e\.target\)/.test(js), "ce.js gives the picker its root and the document, and asks no contains() of a click's target");
 
 if (!fail) console.log(`  ok    ${label}the page (src/c4ix/ce/www): ${n} checks of its HTML from cedb's answers, and ce.js against ce-lib.js and index.html`);
 process.exit(fail);

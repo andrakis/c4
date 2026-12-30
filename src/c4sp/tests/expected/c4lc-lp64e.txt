@@ -1,0 +1,5 @@
+p set by the constructor: 1
+q set by the constructor: 1
+r and s set by the constructor: 1 1
+t null: 1
+d a quarter: 1, n 3

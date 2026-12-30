@@ -3,7 +3,9 @@
 // A folder tree beside a file list, over C4IX's VFS. Double-click opens:
 // a folder shows its contents, a program (a .c4r, or anything C4R
 // inside, which is how /bin's are named) runs in a new
-// Terminal, a source file opens in the Editor, anything else in the Text Editor.
+// Terminal, a web page (.html, .htm) in NetSurf when it is there (its
+// source is Open in IDE's), a source file opens in the Editor, anything else
+// in the Text Editor.
 // Object files and libraries (.c4o, .c4l, .c4s) are C4R inside too, but
 // only c4rlink and the loader use them, so they open in the IDE's Code
 // tab, which shows their code; File > Show Code does that for a program.
@@ -46,10 +48,15 @@
 
 #include "desktop.h"
 
-// NAMEW is the kernel's VN_NAME_MAX, TPW a tree path. Sized for the root
-// archive's tree (some 70 folders, 80 files in the largest), and to fit
-// ST_BYTES with room to spare.
-enum { MAXE = 400, NAMEW = 64, MAXT = 256, TPW = 128, MAXDEPTH = 10, TREE_W = 180, ROW_H = 17, TOOL_H = 30, STATUS_H = 20 };
+// The list's names and the tree's paths are kept in pools, each a string
+// after the last, by where each starts: a name may be 255 bytes
+// (UNAME_BUF, NAME_MAX) and a path 1023 (C4IX_PATH_MAX), but most are
+// short. Sized for the root archive's tree (some 70 folders, 80 files in
+// the largest) with room to spare; a folder past MAXE entries or NPOOL
+// bytes of names lists what fits, as a tree past MAXT folders or TPOOL
+// bytes shows what fits. PATHW is a path's buffer.
+enum { MAXE = 400, NPOOL = 32768, MAXT = 256, TPOOL = 32768, PATHW = C4IX_PATH_MAX,
+       MAXDEPTH = 10, TREE_W = 180, ROW_H = 17, TOOL_H = 30, STATUS_H = 20 };
 // the splitter between the tree and the list: its width; the narrowest
 // the tree and the list may be made
 enum { SPW = 6, TREE_MIN = 100, LIST_MIN = 280 };
@@ -57,14 +64,16 @@ enum { SPW = 6, TREE_MIN = 100, LIST_MIN = 280 };
 enum { T_KIDS = 1, T_COLL = 2, MAXOPEN = 64 };
 
 struct files {
-    char path[128];
+    char path[PATHW];
     int n, sel, top;                   // the list: entries, selection, first row shown
-    char name[MAXE * NAMEW];
+    char names[NPOOL]; int nused;      // the names, and how much of the pool they take
+    int noff[MAXE];                    // where entry i's name starts in names
     int isdir[MAXE], size[MAXE], prog[MAXE];
     int mtime[MAXE];                   // ST_MTIME: the order things changed in
     char islink[MAXE];                 // 1 a symbolic link: an arrow on its icon, and deleted as itself; 2 a FIFO (F6)
     int nt, tsel, ttop;                // the tree: folders, their depth, the one shown
-    char tpath[MAXT * TPW];
+    char tpool[TPOOL]; int tused;      // the tree's paths, and how much of the pool they take
+    int toff[MAXT];                    // where node i's path starts in tpool
     int tdepth[MAXT];
     char tflag[MAXT];                  // T_KIDS, T_COLL
     int tfollow;                       // scroll the tree to tsel at the next draw
@@ -77,7 +86,8 @@ struct files {
 
 static struct files *F(struct win *w) { return (struct files *)w->st; }
 static void mark_only(struct files *f, int i);
-static char tbuf[256];
+// a path, or a line of the window's text with one in it ("Files - " and the path)
+static char tbuf[PATHW + 64];
 
 static struct wk_menu menus[3];
 static char *file_items[9];
@@ -90,12 +100,31 @@ enum { VCHK_W = 16 };
 static char vchk[6 * VCHK_W];
 static char *vlabel[6] = { "Sort by Name", "Sort by Type", "Sort by Size", "Sort by Date", "Ascending", "Descending" };
 
-static char *ename(struct files *f, int i) { return f->name + i * NAMEW; }
+static char *ename(struct files *f, int i) { return f->names + f->noff[i]; }
+static char *tpath(struct files *f, int i) { return f->tpool + f->toff[i]; }
 
-static void join(char *out, char *dir, char *name) {
-    ui_cpy(out, dir);
-    if (!(out[0] == '/' && out[1] == 0)) ui_cat(out, "/");
-    ui_cat(out, name);
+// Name S into entry I's place, at the pool's end: 0 if the pool is full
+static int e_name(struct files *f, int i, char *s) {
+    int n;
+    n = ui_len(s) + 1;
+    if (f->nused + n > NPOOL) return 0;
+    f->noff[i] = f->nused;
+    memcpy(f->names + f->nused, s, n);
+    f->nused = f->nused + n;
+    return 1;
+}
+
+// DIR and NAME joined, into OUT (PATHW bytes): 0 if that is too long a
+// path, and OUT is "" then, which names nothing
+static int join(char *out, char *dir, char *name) {
+    int a, b, s;
+    a = ui_len(dir); b = ui_len(name);
+    s = !(dir[0] == '/' && dir[1] == 0);
+    if (a + s + b >= PATHW) { out[0] = 0; return 0; }
+    if (out != dir) memcpy(out, dir, a);
+    if (s) out[a] = '/';
+    memcpy(out + a + s, name, b + 1);
+    return 1;
 }
 // a name with a '/' in it is a path: Rename's is a name, in this folder
 static int has_slash(char *s) { while (*s) { if (*s == '/') return 1; ++s; } return 0; }
@@ -137,9 +166,10 @@ static int cmp(struct files *f, int i, int j) {
     return theme_sort() & 1 ? 0 - r : r;
 }
 
-// entry SRC's name and facts into slot DST
+// entry SRC's name and facts into slot DST: its name stays where it is
+// in the pool, and DST points at it
 static void e_move(struct files *f, int dst, int src) {
-    ui_cpy(ename(f, dst), ename(f, src));
+    f->noff[dst] = f->noff[src];
     f->isdir[dst] = f->isdir[src]; f->size[dst] = f->size[src];
     f->prog[dst] = f->prog[src]; f->mtime[dst] = f->mtime[src];
     f->islink[dst] = f->islink[src];
@@ -147,7 +177,7 @@ static void e_move(struct files *f, int dst, int src) {
 
 // Sort the list: an insertion sort of the entries' numbers, then each
 // entry moved once into place, a cycle of the permutation at a time, so
-// a name is copied once rather than at every step. The spare slot is
+// an entry is copied once rather than at every step. The spare slot is
 // the one past the last, kept free for it.
 static int ord[MAXE];
 static void sort_list(struct files *f) {
@@ -191,7 +221,7 @@ static void sort_marks() {
 
 // the list sorted again, the focus kept on the same item
 static void resort(struct files *f) {
-    char nm[NAMEW];
+    char nm[UNAME_BUF];
     int i;
     nm[0] = 0;
     if (f->sel >= 0 && f->sel < f->n) ui_cpy(nm, ename(f, f->sel));
@@ -221,16 +251,20 @@ static int is_linkable(char *p) {
 }
 
 // Read a directory, in the order in use. Slot MAXE - 1 is sort_list's.
+// A name too long to be joined to the folder's path is left out, as it
+// could be neither opened nor deleted from here.
 static void load(struct files *f) {
     int i, r, st[ST_MODE + 1];
-    char nm[NAMEW];
+    char nm[UNAME_BUF];
     f->n = 0;
+    f->nused = 0;
     i = 0;
     while (f->n < MAXE - 1) {
-        r = ureaddir(f->path, i | UREADDIR_KINDS, nm);
+        r = udirent(f->path, i | UREADDIR_KINDS, nm);
         if (r < 0) break;
-        ui_cpy(ename(f, f->n), nm);
-        join(tbuf, f->path, nm);
+        ++i;
+        if (!join(tbuf, f->path, nm)) continue;
+        if (!e_name(f, f->n, nm)) break;
         st[ST_TYPE] = 0; st[ST_SIZE] = 0; st[ST_PROG] = 0; st[ST_MTIME] = 0; st[ST_MODE] = 0;
         ustat2(tbuf, st, ST_MODE + 1);
         // a symbolic link: as what it names, a folder or a file (a file if
@@ -242,7 +276,6 @@ static void load(struct files *f) {
         f->mtime[f->n] = st[ST_MTIME];
         f->prog[f->n] = !r && !is_linkable(nm) && (st[ST_PROG] || ui_ends(nm, ".c4r"));
         ++f->n;
-        ++i;
     }
     sort_list(f);
     if (f->sel >= f->n) f->sel = f->n - 1;
@@ -287,20 +320,32 @@ static void move_to(struct files *f, int i, int mods) {
 }
 
 // A folder and all in it: files first, then the folders as they empty.
-// How many could not be removed.
-static int del_tree(char *dir) {
-    char name[NAMEW], sub[256];
-    int i, r, bad, n;
+// How many could not be removed. The folder is del_path's first LEN
+// bytes; each level adds its name there and takes it off again, so the
+// walk keeps one path however deep it goes, not one at every level.
+static char del_path[PATHW], del_name[UNAME_BUF];
+static int del_walk(int len) {
+    int i, r, bad, n, k;
     bad = 0;
     i = 0;
-    while ((r = ureaddir(dir, i, name)) >= 0) {
-        if (ui_len(dir) + ui_len(name) + 2 > 256) { ++bad; ++i; continue; }
-        join(sub, dir, name);
-        n = r == 1 ? del_tree(sub) : uunlink(sub) < 0;
+    while ((r = udirent(del_path, i, del_name)) >= 0) {
+        k = ui_len(del_name);
+        if (len + 1 + k >= PATHW) { ++bad; ++i; continue; }
+        del_path[len] = '/';
+        memcpy(del_path + len + 1, del_name, k + 1);
+        n = r == 1 ? del_walk(len + 1 + k) : uunlink(del_path) < 0;
+        del_path[len] = 0;
         if (n) { bad = bad + n; ++i; }      // what stayed keeps index i
     }
-    if (uunlink(dir) < 0) ++bad;
+    if (uunlink(del_path) < 0) ++bad;
     return bad;
+}
+static int del_tree(char *dir) {
+    int n;
+    n = ui_len(dir);
+    if (n >= PATHW || (n == 1 && dir[0] == '/')) return 1;
+    memcpy(del_path, dir, n + 1);
+    return del_walk(n);
 }
 
 // The folders open in the tree, by the hash of the path, while it is
@@ -322,10 +367,10 @@ static int t_above(struct files *f, char *dir) {
 // look would make its entries.
 static int t_haskids(char *dir) {
     int i, r, st[ST_WORDS];
-    char nm[NAMEW];
+    char nm[UNAME_BUF];
     if (ustat2(dir, st, ST_WORDS) >= 0 && st[ST_DEV] == 3) return 1;
     i = 0;
-    while ((r = ureaddir(dir, i, nm)) >= 0) { if (r == 1) return 1; ++i; }
+    while ((r = udirent(dir, i, nm)) >= 0) { if (r == 1) return 1; ++i; }
     return 0;
 }
 
@@ -337,13 +382,22 @@ static int t_haskids(char *dir) {
 // DIR is copied in first thing, so a caller may pass a buffer the
 // recursion will reuse. A folder's folders are taken smallest first, a
 // pass over it for each -- the next name after the last one taken --
-// rather than with a list of them at every level of the recursion.
+// rather than with a list of them at every level of the recursion. Only
+// LAST is each level's own: the name read and the next one taken are
+// done with before the level below begins, so they are shared. A folder
+// whose path is too long to join a name to, or one past the pool's
+// room, is not taken.
+static char tw_nm[UNAME_BUF], tw_next[UNAME_BUF];
 static void tree_walk(struct files *f, char *dir, int depth) {
-    int i, r, me, took, found, h;
-    char nm[NAMEW], last[NAMEW], next[NAMEW];
+    int i, r, me, took, found, h, n;
+    char last[UNAME_BUF];
     if (f->nt >= MAXT || depth > MAXDEPTH) return;
+    n = ui_len(dir) + 1;
+    if (f->tused + n > TPOOL) return;
     me = f->nt;
-    ui_cpy(f->tpath + me * TPW, dir);
+    f->toff[me] = f->tused;
+    memcpy(f->tpool + f->tused, dir, n);
+    f->tused = f->tused + n;
     f->tdepth[me] = depth;
     f->tflag[me] = 0;
     ++f->nt;
@@ -360,15 +414,14 @@ static void tree_walk(struct files *f, char *dir, int depth) {
     while (f->nt < MAXT) {
         found = 0;
         i = 0;
-        while ((r = ureaddir(f->tpath + me * TPW, i, nm)) >= 0) {
-            if (r == 1 && (!took || namecmp(nm, last) > 0) && (!found || namecmp(nm, next) < 0)) { ui_cpy(next, nm); found = 1; }
+        while ((r = udirent(tpath(f, me), i, tw_nm)) >= 0) {
+            if (r == 1 && (!took || namecmp(tw_nm, last) > 0) && (!found || namecmp(tw_nm, tw_next) < 0)) { ui_cpy(tw_next, tw_nm); found = 1; }
             ++i;
         }
         if (!found) break;
-        ui_cpy(last, next);
+        ui_cpy(last, tw_next);
         took = 1;
-        join(tbuf, f->tpath + me * TPW, next);
-        tree_walk(f, tbuf, depth + 1);
+        if (join(tbuf, tpath(f, me), tw_next)) tree_walk(f, tbuf, depth + 1);
     }
     // a box only where a folder below was taken: not past MAXDEPTH or MAXT
     if (f->nt > me + 1) f->tflag[me] = T_KIDS;
@@ -390,15 +443,16 @@ static void tree_load(struct files *f) {
     t_nopen = 0;
     i = 0;
     while (i < f->nt) {
-        if ((f->tflag[i] & T_KIDS) && !(f->tflag[i] & T_COLL) && t_nopen < MAXOPEN) { t_open[t_nopen] = phash(f->tpath + i * TPW); ++t_nopen; }
+        if ((f->tflag[i] & T_KIDS) && !(f->tflag[i] & T_COLL) && t_nopen < MAXOPEN) { t_open[t_nopen] = phash(tpath(f, i)); ++t_nopen; }
         ++i;
     }
     f->nt = 0;
+    f->tused = 0;
     tree_walk(f, "/", 0);
     i = 0;
     while (i < f->nt) {
         if ((f->tflag[i] & T_KIDS) && !(first && i == 0)) {
-            h = phash(f->tpath + i * TPW);
+            h = phash(tpath(f, i));
             j = 0;
             while (j < t_nopen && t_open[j] != h) ++j;
             if (j == t_nopen) f->tflag[i] = f->tflag[i] | T_COLL;
@@ -406,7 +460,7 @@ static void tree_load(struct files *f) {
         ++i;
     }
     f->tsel = 0;
-    while (f->tsel < f->nt && !ui_eq(f->tpath + f->tsel * TPW, f->path)) ++f->tsel;
+    while (f->tsel < f->nt && !ui_eq(tpath(f, f->tsel), f->path)) ++f->tsel;
     if (f->tsel >= f->nt) f->tsel = 0;
     d = f->tdepth[f->tsel];
     i = f->tsel - 1;
@@ -458,9 +512,9 @@ static int t_maxw(struct files *f) {
     while (i < f->nt) {
         if (i == 0) k = 8;
         else {
-            k = ui_len(f->tpath + i * TPW);
+            k = ui_len(tpath(f, i));
             w = k;
-            while (w > 0 && f->tpath[i * TPW + w - 1] != '/') --w;
+            while (w > 0 && tpath(f, i)[w - 1] != '/') --w;
             k = k - w;
         }
         w = (18 + f->tdepth[i] * 14 + 26) / 6 + k + 1;
@@ -503,7 +557,8 @@ static int t_width(struct files *f, int cw) {
 static void go(struct win *w, char *path) {
     struct files *f;
     f = F(w);
-    if (path != f->path) ui_cpy(f->path, path);
+    // a path too long to be one is the root's place
+    if (path != f->path && !ui_ncpy(f->path, path, PATHW)) ui_cpy(f->path, "/");
     f->sel = 0; f->top = 0;
     load(f);
     tree_load(f);
@@ -527,7 +582,7 @@ static void t_select(struct win *w, int node) {
     struct files *f;
     f = F(w);
     if (node < 0 || node >= f->nt) return;
-    ui_cpy(tbuf, f->tpath + node * TPW);
+    ui_cpy(tbuf, tpath(f, node));
     go(w, tbuf);
     f->pane = 1;
 }
@@ -564,6 +619,7 @@ static char *type_of(char *name, int dir, int prog) {
     if (ui_ends(name, ".c")) return "C Source";
     if (ui_ends(name, ".h")) return "C Header";
     if (ui_ends(name, ".txt")) return "Text";
+    if (ui_ends(name, ".html") || ui_ends(name, ".htm")) return "Web Page";
     if (ui_ends(name, ".sh")) return "Shell Script";
     if (ui_ends(name, ".lisp")) return "Lisp Source";
     if (ui_ends(name, ".f")) return "Forth Source";
@@ -581,15 +637,40 @@ static int is_source(char *p) {
            ui_ends(p, "Makefile") || ui_ends(p, ".lst");
 }
 
+// a web page, which NetSurf shows when it is there
+static int is_page(char *p) {
+    return ui_ends(p, ".html") || ui_ends(p, ".htm") || ui_ends(p, ".HTML") || ui_ends(p, ".HTM");
+}
+// NetSurf on file://PATH, its spaces and percents escaped: the command is
+// split at its spaces (term_run)
+static char page_cmd[WK_PATH * 3 + 32];
+static int open_page(char *path) {
+    char where[WK_PATH];
+    char *d, *s;
+    if (!desk_which("netsurf", where)) return 0;
+    ui_cpy(page_cmd, "netsurf file://");
+    d = page_cmd + ui_len(page_cmd);
+    s = path;
+    while (*s) {
+        if (*s == ' ' || *s == '%') { *d = '%'; ++d; *d = '2'; ++d; *d = *s == ' ' ? '0' : '5'; ++d; }
+        else { *d = *s; ++d; }
+        ++s;
+    }
+    *d = 0;
+    run_command(page_cmd);
+    return 1;
+}
+
 static void open_sel(struct win *w) {
     struct files *f;
     f = F(w);
     if (f->sel < 0 || f->sel >= f->n) return;
-    join(tbuf, f->path, ename(f, f->sel));
+    if (!join(tbuf, f->path, ename(f, f->sel))) return;
     if (f->islink[f->sel] == 2) return;            // a FIFO: opening it would wait for a writer
     if (f->isdir[f->sel]) go(w, tbuf);
     else if (f->prog[f->sel]) run_command(tbuf);
     else if (is_linkable(tbuf)) edit_open(tbuf);
+    else if (is_page(tbuf) && open_page(tbuf)) return;
     else if (is_source(tbuf)) edit_open(tbuf);
     else note_open(tbuf);
 }
@@ -711,9 +792,9 @@ void files_draw(struct win *w, int ox, int oy, int cw, int ch, int focused) {
         tbuf[0] = 0;
         if (i == 0) ui_cpy(tbuf, "C4IX (/)");
         else {
-            lw = ui_len(f->tpath + i * TPW);
-            while (lw > 0 && f->tpath[i * TPW + lw - 1] != '/') --lw;
-            ui_cpy(tbuf, f->tpath + i * TPW + lw);
+            lw = ui_len(tpath(f, i));
+            while (lw > 0 && tpath(f, i)[lw - 1] != '/') --lw;
+            ui_cpy(tbuf, tpath(f, i) + lw);
         }
         sel_bg = i == f->tsel;
         if (sel_bg) d_rect(lx + 17, y, ui_len(tbuf) * 6 + 6, ROW_H - 1, f->pane == 1 && focused ? C_SEL : C_FACE);
@@ -993,7 +1074,7 @@ void files_key(struct win *w, int code, int ch, int mods) {
 
 void files_command(struct win *w, int menu, int item) {
     struct files *f;
-    char path[256], name[NAMEW];
+    char path[PATHW], name[UNAME_BUF];
     char *av[3];
     int n, i, dirs, pid;
     f = F(w);
@@ -1019,7 +1100,7 @@ void files_command(struct win *w, int menu, int item) {
                 ui_cat(tbuf, ename(f, i));
                 // a folder with something in it goes with all of it: say so
                 join(path, f->path, ename(f, i));
-                ui_cat(tbuf, f->isdir[i] && !f->islink[i] && ureaddir(path, 0, name) >= 0 ? "' and all in it?" : "'?");
+                ui_cat(tbuf, f->isdir[i] && !f->islink[i] && udirent(path, 0, name) >= 0 ? "' and all in it?" : "'?");
                 msgbox(w, f->islink[i] ? "Delete Link" : f->isdir[i] ? "Delete Folder" : "Delete File", tbuf, 1, A_DELETE);
             }
         }
@@ -1049,7 +1130,7 @@ void files_command(struct win *w, int menu, int item) {
 
 void files_answer(struct win *w, int action, int yes) {
     struct files *f;
-    char path[256];
+    char path[PATHW];
     int i, bad, st[4];
     f = F(w);
     if (!yes) return;
@@ -1076,13 +1157,11 @@ void files_answer(struct win *w, int action, int yes) {
         join(path, f->path, ename(f, f->sel));
         // a bare name: the same folder (urename); one taken is refused here,
         // as the kernel would replace it
-        join(tbuf, f->path, dialog_text());
-        if (!dialog_text()[0] || has_slash(dialog_text()) || ustat(tbuf, st) == 0 || urename(path, dialog_text()) < 0)
+        if (!dialog_text()[0] || has_slash(dialog_text()) || !join(tbuf, f->path, dialog_text()) || ustat(tbuf, st) == 0 || urename(path, dialog_text()) < 0)
             msgbox(w, "Error Renaming", "Cannot rename: that name is taken or not allowed.", 0, A_NONE);
         load(f); tree_load(f);
     } else if (action == A_NEWDIR) {
-        join(path, f->path, dialog_text());
-        if (umkdir(path) < 0) msgbox(w, "Error", "Cannot create that folder.", 0, A_NONE);
+        if (!join(path, f->path, dialog_text()) || umkdir(path) < 0) msgbox(w, "Error", "Cannot create that folder.", 0, A_NONE);
         load(f); tree_load(f);
     }
 }

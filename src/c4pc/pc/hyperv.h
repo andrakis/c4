@@ -1,11 +1,11 @@
 /* hyperv.h -- c4pc as a guest of Microsoft's Hyper-V (plan-hvweb W9,
- * ~/gate/plans/plan-hvweb-w9.md): the hypervisor found, its hypercall page,
+ * plan-hvweb-w9.md): the hypervisor found, its hypercall page,
  * the synthetic interrupt controller's message page, the two hypercalls
  * VMBus needs. vmbus.c and netvsc.c stand on it.
  *
  * Everything that touches the CPU goes through hv_cpuid, hv_rdmsr, hv_wrmsr
  * and hv_hcall: the bare PC's own (hyperv.c), or, built with HV_PLAYED on
- * Linux, a played hypervisor's (src/c4pc/test-vmbus.c). Addresses given to
+ * Linux, a played hypervisor's (src/c4pc/tests/test-vmbus.c). Addresses given to
  * the hypervisor are the pages' own (identity-mapped, below 4 GB, as
  * tulip.c's rings are). */
 #ifndef C4PC_HYPERV_H

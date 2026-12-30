@@ -18,7 +18,7 @@
 #      accelerators, refused; /UNDO, 1.1 again, the serial kept.
 #      C4DOS_UPDATE_BITS="32 64" which; C4DOS_UPDATE_NO_NET=1 leg 1 alone.
 # Leg 2 needs openssl, python3, nc and qemu-system-x86_64
-# (~/opt/pctools/env.sh on helios).
+# (on PATH).
 set -u
 cd "$(dirname "$0")/../../.."
 T=$(mktemp -d "${TMPDIR:-/tmp}/c4dosupd.XXXXXX")
@@ -92,7 +92,7 @@ out=$(boot older 0 1.0)
 # URL, /r/, serves what the test points it at between boots, as a mirror
 # would: a good 1.2, then an older serial (a replay), then none.
 if [ -n "${C4DOS_UPDATE_NO_NET:-}" ]; then echo "  ---   UPDATE: skipped (C4DOS_UPDATE_NO_NET)"; else
-. src/c4pc/ports.sh
+. src/c4pc/tests/ports.sh
 for t in openssl python3 qemu-system-x86_64 nc ss; do
   command -v $t > /dev/null || { echo "test-c4dos-update: no $t (QEMU: . ~/opt/pctools/env.sh)"; exit 1; }
 done

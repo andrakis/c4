@@ -67,7 +67,10 @@
 // palette in the program's own memory, which GUI_BLIT8 has the host read
 // and scale to the canvas. Once a frame with one has been drawn the
 // program hears 'f' back, and may draw the next; and it hears keys let
-// go ('K') as well as pressed, which a game needs.
+// go ('K') as well as pressed, which a game needs. A program in raw mode
+// may ask for the kitty keyboard protocol instead (CSI > 11 u: the grid
+// keeps its flags), and hears its keys as CSI ... u with their repeats and
+// releases (raw_key, term_keyup); the shell's prompt coming back clears it.
 //
 // A Terminal is any size: its window is resized, and once it has held
 // still at a size its grid takes it in whole characters (regrid; textgrid.c
@@ -101,18 +104,20 @@ struct term {
     int bare;                     // the program's own window: no shell (term_run)
     int adopted;                  // ... and the program a Terminal's job (term_adopt): not ours to wait for
     struct tgrid *g;              // the text
-    char pending[128];            // a command to type at the first prompt
+    char pending[WK_PATH + 2];    // a command to type at the first prompt (and its newline)
     int gfx, buttons;             // a canvas now; mouse buttons held on it
     int raw;                      // keys go to the program as typed (ESC _ T r: 1), Ctrl-C too (k: 2), to the shell's editor (e: 3)
     int pend_at;                  // the prompt has come and pending waits for ESC _ T e (1), a tick more (2)
     int noecho, npw;              // a line typed unseen (ESC _ T n); its length so far
     char pw[TG_LINE + 2];         // ... and the line
     int fpend;                    // a frame with a framebuffer presented, not yet drawn
+    char kdown[256];              // keys down, for the kitty protocol's repeats and releases (tg_kitty_key)
     int fit, gw, gh;              // the canvas follows the window (z); its size
     int lock, mx, my;             // the mouse is to be locked to the canvas (L 1); the pointer in it
     int nw, nh, nat;              // the size the window last had, and since when
     int gc, gr, gat, gbad;        // the grid size it last came to, since when (0: none waiting); one there was no memory for
     char title[48];               // the window's own title, while a program's shows
+    int ho_pid, ho_in, ho_out;    // a program asked for a connection of its own (op A): done after the feed
     int ncur, nshow;
     int gcur[GLIST];              // [len, op, numbers..., text]
     int gshow[GLIST];
@@ -336,6 +341,25 @@ static void regrid(struct term *t, struct win *w) {
 
 static void term_adopt(int pid, char *title);
 
+// PID is task UP or a task under it (its parent's parent's ...): a window
+// gives its pipes only to its own processes -- its program, or what its
+// shell runs -- and not to any task a writer on its pipe names
+static int in_tree(int pid, int up) {
+    int ti[TASKINFO_WORDS];
+    int i, steps, cur, found;
+    cur = pid;
+    steps = 0;
+    while (cur > 0 && up > 0 && steps < 32) {
+        if (cur == up) return 1;
+        found = 0;
+        i = 0;
+        while (utaskinfo(i, ti)) { if (ti[0] == cur) { cur = ti[1]; found = 1; break; } ++i; }
+        if (!found) return 0;
+        ++steps;
+    }
+    return 0;
+}
+
 // The command waiting for the shell's first prompt, typed down its stdin:
 // shown here, unless the shell's own line editor reads it (SILENT), which
 // echoes what it reads
@@ -403,6 +427,7 @@ static void apc(char *ctx, char *abuf, int alen) {
     s = 0;
     if (i < alen && abuf[i] == ';') s = abuf + i + 1;
     if (op == 'o') {
+        term_pwpid = 0;                          // a new canvas: its palette's words asked again
         gfx_mode(t, 1);
         if (s && *s) { if (ui_len(s) > 44) s[44] = 0; wk_title(t->win, s); }
         event(t, 's', t->gw, t->gh, 0);
@@ -410,7 +435,10 @@ static void apc(char *ctx, char *abuf, int alen) {
     }
     if (op == 'q') { gfx_mode(t, 0); return; }
     // a program in the background wants a window of its own (window.c)
-    if (op == 'O') { if (n && nums[0] > 0) term_adopt(nums[0], s); return; }
+    // (only for a task of this window's own: its program, or under its shell)
+    if (op == 'O') { if (n && nums[0] > 0 && !t->ended && in_tree(nums[0], t->pid)) term_adopt(nums[0], s); return; }
+    // ... or a connection, for app windows (wkapp.c): made once the feed is done
+    if (op == 'A') { if (n >= 3 && nums[0] > 0 && !t->ho_pid) { t->ho_pid = nums[0]; t->ho_in = nums[1]; t->ho_out = nums[2]; } return; }
     if (!t->gfx) return;
     // a menu bar: a program's own window's only (a Terminal has its own)
     if (op == 'M' || op == 'I') { if (t->bare) prog_menu(t, op, n ? nums[0] : 0, s); return; }
@@ -446,8 +474,44 @@ static void apc(char *ctx, char *abuf, int alen) {
     t->ncur = t->ncur + len;
 }
 
+// The words of PID's palette: 4 for a 32-bit program on the 64-bit kernel
+// (plan-compat32: TASKINFO's TI_BITS), else the desktop's own. PID is a
+// window's own program, or a Terminal's shell, whose canvas is its
+// foreground job's: then a 32-bit task under it says 4. Asked again for
+// each new canvas (term_pwpid, dropped by op o), else the last kept.
+enum { PW_MAX = 256 };
+static int term_pwpid, term_pwval;
+static int pw_id[PW_MAX], pw_up[PW_MAX], pw_bits[PW_MAX];
+static int term_pw(int pid) {
+    int info[TASKINFO_WORDS];
+    int i, n, k, up, steps;
+    if (pid <= 0 || sizeof(int) == 4) return sizeof(int);
+    if (pid == term_pwpid) return term_pwval;
+    term_pwpid = pid;
+    term_pwval = sizeof(int);
+    n = 0;
+    while (n < PW_MAX && utaskinfo(n, info)) { pw_id[n] = info[0]; pw_up[n] = info[1]; pw_bits[n] = info[TI_BITS]; ++n; }
+    i = 0;
+    while (i < n) {
+        // a 32-bit task that is PID, or under it
+        if (pw_bits[i] == 32) {
+            up = pw_id[i];
+            steps = 0;
+            while (up > 0 && up != pid && steps < 16) {
+                k = 0;
+                while (k < n && pw_id[k] != up) ++k;
+                up = k < n ? pw_up[k] : 0;
+                ++steps;
+            }
+            if (up == pid) { term_pwval = 4; break; }
+        }
+        ++i;
+    }
+    return term_pwval;
+}
+
 static void gfx_draw(struct term *t, int ox, int oy) {
-    int i, *g, n, op, fb, clip;
+    int i, *g, n, op, fb, clip, pw;
     // The last framebuffer covers the whole canvas, and what came before
     // it: drawn from there, with no black under it, and what follows it
     // kept to the canvas (only the canvas is drawn again after a frame)
@@ -476,9 +540,12 @@ static void gfx_draw(struct term *t, int ox, int oy) {
         else if (op == 'f' && n >= 5) {
             // the program's memory, which the display reads at the
             // desktop's word: lent to the desktop first (under the MMU
-            // each task's is its own); a frame it will not lend is not drawn
-            if (umapfrom(g[2], g[5] * g[4]) == 0 && umapfrom(g[6], 1024) == 0)
-                d_blit8(ox, oy, g[3], g[4], (char *)g[2], g[5], (int *)g[6], t->gw, t->gh);
+            // each task's is its own); a frame it will not lend is not drawn.
+            // Its palette's words are its own: as it says (a sixth field), or
+            // a window's own program's, by its pid (plan-compat32)
+            pw = n >= 6 && (g[7] == 4 || g[7] == 8) ? g[7] : term_pw(t->pid);
+            if (umapfrom(g[2], g[5] * g[4]) == 0 && umapfrom(g[6], 256 * pw) == 0)
+                d_blit8(ox, oy, g[3], g[4], (char *)g[2], g[5], (int *)(g[6] | (pw == 4 && sizeof(int) == 8 ? 1 : 0)), t->gw, t->gh);
             else d_rect(ox, oy, t->gw, t->gh, 0);
         }
         if (g[0] < 2) break;
@@ -489,10 +556,17 @@ static void gfx_draw(struct term *t, int ox, int oy) {
 
 // ---- the shell --------------------------------------------------------------------
 
-// What a Terminal runs is told its terminal type, TERM=c4ix (docs/c4ix-
-// terminal.md), whatever the desktop was given (an ssh login's TERM, say):
-// the desktop's own environment, the kernel's copy that spawn hands on, is
-// set so once, before the first program a Terminal starts.
+// What a Terminal runs is told its terminal type, TERM=c4ix-256color
+// (docs/c4ix-terminal.md): the c4ix entry with the 256 colours textgrid.c
+// draws. Whatever the desktop was given (an ssh login's TERM, say) goes,
+// and so does a COLORTERM: the Terminal draws 24-bit colours as the nearest
+// of its 256, so it claims none. The desktop's own environment, the
+// kernel's copy that spawn hands on, is set so once, before the first
+// program a Terminal starts.
+static int named(char *e, char *name) {
+    while (*name && *e == *name) { ++e; ++name; }
+    return !*name && *e == '=';
+}
 static int term_typed;
 static void term_type() {
     char **e, **v;
@@ -505,10 +579,10 @@ static void term_type() {
     if (!(v = (char **)wk_alloc((n + 2) * sizeof(char *)))) return;
     k = 0; j = 0;
     while (k < n) {
-        if (e[k][0] != 'T' || e[k][1] != 'E' || e[k][2] != 'R' || e[k][3] != 'M' || e[k][4] != '=') { v[j] = e[k]; ++j; }
+        if (!named(e[k], "TERM") && !named(e[k], "COLORTERM")) { v[j] = e[k]; ++j; }
         ++k;
     }
-    v[j] = "TERM=c4ix"; v[j + 1] = 0;
+    v[j] = "TERM=c4ix-256color"; v[j + 1] = 0;
     uenviron_set(v);
     wk_free((char *)v);
 }
@@ -572,7 +646,7 @@ int term_open(char *cmd) {
     t->win = i;
     if (!(t->g = tg_new(i))) { t->ended = 1; win_close(i); return 0 - 1; }   // no memory left for it
     t->g->apc = apc; t->g->ctx = (char *)t; t->g->reply = term_answer;
-    if (cmd) ui_ncpy(t->pending, cmd, 128);
+    if (cmd) ui_ncpy(t->pending, cmd, WK_PATH);
     // its size on its pipes (start), for what runs in it to ask (regrid)
     if (!start(t, "c4ix-sh.c4r", 2, sh_argv)) { tg_say(t->g, "desktop: could not start a shell\n"); t->ended = 1; t->pid = 0 - 1; return i; }
     // "Terminal - task N": the id ps shows for this window's shell; then the
@@ -598,9 +672,9 @@ int term_run(char *cmd) {
     int i, n;
     struct win *w;
     struct term *t;
-    char path[WK_PATH], line[128], *argv[RUN_ARGS + 1], *s;
+    char path[WK_PATH], line[WK_PATH], *argv[RUN_ARGS + 1], *s;
     if (!desk_which(cmd, path)) return 0 - 1;
-    ui_ncpy(line, cmd, 128);
+    ui_ncpy(line, cmd, WK_PATH);
     n = 0; s = line;
     while (*s && n < RUN_ARGS) {
         while (*s == ' ') { *s = 0; ++s; }
@@ -630,7 +704,8 @@ int term_run(char *cmd) {
 }
 
 // A program a Terminal ran in the background asks for a window of its
-// own (the O op: its task id, and its title): one as term_run's, whose
+// own (the O op: its task id, and its title, taken only for a task under
+// the window's own program or shell: in_tree): one as term_run's, whose
 // pipes are given to that task as its stdin and stdout (SYS_FDGIVE, which
 // gives only to a task the desktop's own tasks started). Its stdout goes
 // first: once its stdin is live (win_open waits for that) it is drawing
@@ -704,6 +779,28 @@ static int shell_waits(int pid) {
     return 0;
 }
 
+// A program asked on this window's pipe for a connection of its own (op
+// A): if it is this window's program or a task under it -- a program at
+// the far end of an ssh asks with a number that is not one of ours -- it
+// gets one (appwin.c). A window of a program's own that shows nothing yet
+// is done with: its pipes go to the connection, kept open and drained, and
+// the window closes, the program's app windows in its place.
+static void handoff(struct term *t) {
+    int pid, ok;
+    pid = t->ho_pid;
+    t->ho_pid = 0;
+    if (t->ended || !in_tree(pid, t->pid)) return;
+    if (t->bare && !t->gfx) {
+        if (!app_adopt(pid, t->ho_in, t->ho_out, t->in_w, t->out_r, !t->adopted && pid == t->pid)) return;
+        q_free(t);
+        t->ended = 1;
+        win_close(t->win);
+        return;
+    }
+    ok = app_adopt(pid, t->ho_in, t->ho_out, 0 - 1, 0 - 1, 0);
+    (void)ok;
+}
+
 // Output waiting in the pipe; never blocks.
 void term_tick(struct win *w) {
     struct term *t;
@@ -735,7 +832,12 @@ void term_tick(struct win *w) {
         // ack, a key let go -- goes with it, as on a Ctrl-C: the shell
         // would read it next.
         if (t->gfx && prompt) { gfx_mode(t, 0); discard(t); }
-        if (prompt) { t->raw = edit ? 3 : 0; t->noecho = 0; t->npw = 0; }
+        if (prompt) {
+            t->raw = edit ? 3 : 0; t->noecho = 0; t->npw = 0;
+            // the kitty protocol a program left on is not the shell's
+            t->g->kflags = 0; t->g->kdepth = 0;
+            k = 0; while (k < 256) { t->kdown[k] = 0; ++k; }
+        }
         // ... and time to type a waiting command: to the shell's editor
         // now, or once a tick has passed with no ESC _ T e (below)
         if (t->pending[0] && prompt) {
@@ -744,6 +846,7 @@ void term_tick(struct win *w) {
         }
         n = uavail(t->out_r);
     }
+    if (t->ho_pid) { handoff(t); if (t->ended) return; }
     // a prompt with no line editor after it: the command typed here
     if (t->pend_at == 2 && t->pending[0]) type_pending(t, 0);
     else if (t->pend_at == 1 && !got) t->pend_at = 2;
@@ -761,11 +864,21 @@ void term_tick(struct win *w) {
     }
 }
 
-// A key let go: only a canvas hears it.
+// A key let go: a canvas hears it, and a program that asked for the kitty
+// protocol's releases (tg_kitty_key, flag 2).
 void term_keyup(struct win *w, int code, int ch, int mods) {
     struct term *t;
+    char b[24];
+    int k;
     t = T(w);
-    if (t->ended || !t->gfx) return;
+    if (t->ended) return;
+    if (!t->gfx) {
+        if (t->raw && t->raw != 3 && code >= 0 && code < 256 && t->kdown[code]) {
+            t->kdown[code] = 0;
+            if ((t->g->kflags & 2) && (k = tg_kitty_key(t->g, code, ch, mods, 3, b)) > 0) put(t, b, k);
+        }
+        return;
+    }
     event(t, 'K', code, ch, mods);
 }
 
@@ -861,10 +974,18 @@ static char *raw_tail(int code, int app) {
 // code, and with [ \ ] ^ _ as theirs (and as an xterm has them, / as _'s
 // and 6 as ^'s), Alt with ESC in front
 static void raw_key(struct term *t, int code, int ch, int mods) {
-    char b[8];
+    char b[24];
     char *s;
-    int n, c;
+    int n, c, k;
     n = 0;
+    // the kitty protocol, when the program asked for it (not the shell's editor):
+    // a press, or a repeat of a key still down
+    if (t->raw != 3 && t->g->kflags) {
+        k = tg_kitty_key(t->g, code, ch, mods, code >= 0 && code < 256 && t->kdown[code] ? 2 : 1, b);
+        if (code >= 0 && code < 256) t->kdown[code] = 1;
+        if (k > 0) { put(t, b, k); return; }
+        if (k < 0) return;
+    }
     if (!ch && (s = raw_tail(code, t->g->appcur))) {
         b[0] = 27; n = 1;
         while (*s && n < 7) { b[n] = *s; ++n; ++s; }
@@ -900,7 +1021,11 @@ void term_key(struct win *w, int code, int ch, int mods) {
     if (t->g && (ctrl_shift(code, ch, mods, 'V') || ((mods & M_SHIFT) && code == KEY_INS))) { term_command(w, 0, T_PASTE); return; }
     if (t->ended) return;
     // the modifiers alone are a canvas's business; anything else typed drops a selection
-    if (code == 16 || code == 17 || code == 18) { if (t->gfx) event(t, 'k', code, ch, mods); return; }
+    if (code == 16 || code == 17 || code == 18) {
+        if (t->gfx) event(t, 'k', code, ch, mods);
+        else if (t->raw && t->raw != 3 && (t->g->kflags & 8)) raw_key(t, code, ch, mods);
+        return;
+    }
     tg_unselect(t->g);
     // a program's own window: Ctrl-C ends the program, and with it the window
     if (t->bare && (mods & M_CTRL) && (ch == 'c' || ch == 'C' || code == 'C')) { ukill(t->pid, SIGINT); return; }
@@ -1020,6 +1145,17 @@ int term_lock_event(int *ev) {
     // keys (Ctrl+Alt+Home), or Machines loses the focus
     if (ev[0] == GUI_EV_REL && !lk_win && (f = wk_focus()) && (w = win_get(f)) && w->kind == K_VMS && machines_lock_ok(w) && !wk_modal() && !wk_menu_open())
         lk_win = f;
+    // an app window that asked for the lock (appwin.c): the same, the motion its program's
+    if (ev[0] == GUI_EV_REL && !lk_win && !app_locked() && (f = wk_focus()) && (w = win_get(f)) && app_lock_ok(w))
+        app_lock_take(w);
+    if (app_locked() && (w = win_get(app_locked()))) {
+        if (ev[0] == GUI_EV_MOVE) { app_unlock(w); wk_repoint(); return 0; }
+        if (ev[0] == GUI_EV_FOCUS && !ev[1]) { app_unlock(w); return 0; }
+        if (ev[0] == GUI_EV_REL) { app_lock_ev(w, GUI_EV_REL, ev[1], ev[2], 0); return 1; }
+        if (ev[0] == GUI_EV_DOWN || ev[0] == GUI_EV_UP) { app_lock_ev(w, ev[0], 0, 0, ev[3] & 7); return 1; }
+        if (ev[0] == GUI_EV_WHEEL) return 1;
+        return 0;
+    }
     if (lk_win && (w = win_get(lk_win)) && w->kind == K_VMS) {
         if (ev[0] == GUI_EV_MOVE) { machines_lock_ev(w, 0, 0, 0, 0); lk_win = 0; wk_repoint(); return 0; }
         if (ev[0] == GUI_EV_FOCUS && !ev[1]) { machines_lock_ev(w, 0, 0, 0, 0); lk_win = 0; desk_unlock(); return 0; }
@@ -1064,6 +1200,9 @@ int term_lock_event(int *ev) {
 void term_lock_tick() {
     struct term *t;
     struct win *w;
+    if (app_locked() && (!(w = win_get(app_locked())) || !app_lock_ok(w) || wk_focus() != app_locked())) {
+        if (w) app_unlock(w); else desk_unlock();
+    }
     if (!lk_win) return;
     if ((w = win_get(lk_win)) && w->kind == K_VMS) {
         if (!machines_lock_ok(w) || wk_focus() != lk_win || wk_modal() || wk_menu_open()) { machines_lock_ev(w, 0, 0, 0, 0); lk_win = 0; desk_unlock(); }

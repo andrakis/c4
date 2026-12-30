@@ -48,6 +48,14 @@ Ty *ref_to (Ty *t)
 	return p;
 }
 
+Ty *memptr_to (Ty *t, Ty *rec)
+{
+	Ty *p = new_ty (T_MEMPTR, t->kind == T_FUNC ? 8 : 4, 4);
+	p->base = t;
+	p->mrec = rec;
+	return p;
+}
+
 Ty *array_of (Ty *t, int len)
 {
 	Ty *a = new_ty (T_ARRAY, len < 0 || t->size < 0 ? -1 : t->size * len, t->align);
@@ -148,6 +156,8 @@ int same_type (Ty *a, Ty *b)
 		return 1;
 	case T_STRUCT: case T_UNION: case T_ENUM:
 		return a->def == b->def;
+	case T_MEMPTR:
+		return a->mrec->def == b->mrec->def && same_type (a->base, b->base);
 	}
 	return 1;
 }
@@ -324,11 +334,14 @@ Field *find_field (Ty *rec, Token *name, int *offset)
 	Field *f;
 	if (!rec->def)
 		return 0;
-	for (f = rec->def->fields; f; f = f->next) {
+	// the struct's own member first, then those of its anonymous members (a
+	// class's base members, _b and _bN, are looked through as they are: X2)
+	for (f = rec->def->fields; f; f = f->next)
 		if (f->name && f->name->len == name->len && !memcmp (f->name->loc, name->loc, name->len)) {
 			if (offset) *offset += f->offset;
 			return f;
 		}
+	for (f = rec->def->fields; f; f = f->next) {
 		if ((!f->name || f->anon) && (f->ty->kind == T_STRUCT || f->ty->kind == T_UNION)) {
 			int o = f->offset;
 			Field *g = find_field (f->ty, name, &o);
@@ -405,6 +418,9 @@ char *ty_str (Ty *t, const char *inner)
 			s = xformat ("(%s)", s);
 		return ty_str (t->base, s);
 	}
+	case T_MEMPTR:
+		// as C has it (X2)
+		return xformat ("%s%s%s", quals (t, t->base->kind == T_FUNC ? "struct __c4x_pmf" : "int"), sp, inner);
 	case T_ARRAY:
 		if (t->len < 0)
 			return ty_str (t->base, xformat ("%s[]", inner));

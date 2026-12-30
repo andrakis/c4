@@ -71,7 +71,7 @@ const LJIMAGES = (SITE.ljimages || '../images').replace(/\/+$/, '');
 // opcode it did not have, plan-pgup). Here, the tree's, as they are built.
 const KERNEL = (tree, onDisk) => SITE.images ? `${DISKS}/disk/${onDisk}` : `${IMAGES}/${tree}`;
 // the network's relay, by default: the site's (site.js), else c4's own,
-// relay.jaithe.dev (websockproxy on helios, behind Cloudflare); '/relay'
+// relay.jaithe.dev (websockproxy on a home server, behind Cloudflare); '/relay'
 // is the page's own server's (serve.mjs passes it to a websockproxy)
 const RELAY_DEFAULT = SITE.relay || 'wss://relay.jaithe.dev/';
 // `persist` names the system's store: drive 1 (B:), kept in this browser's
@@ -80,7 +80,7 @@ const RELAY_DEFAULT = SITE.relay || 'wss://relay.jaithe.dev/';
 // the ladder system has `ladder` -- so Reset Files and
 // ?persist= touch the current system's alone (docs/grin-plan.md 3.8).
 const SYSTEMS = {
-  c4ix: { label: 'C4IX', image: KERNEL('c4ix32.c4r', 'c4ix.c4r'), disk: `${DISKS}/disk`, argv: ['c4ix32.c4r', '--desktop'], persist: 'c4ix', mmu: true },
+  c4ix: { label: 'C4IX', image: KERNEL('c4ix32.c4r', 'c4ix.c4r'), disk: `${DISKS}/disk`, argv: ['c4ix32.c4r', '--desktop', '--live'], persist: 'c4ix', mmu: true },
   c4ke: { label: 'C4KE', image: KERNEL('c4ke32.c4r', 'c4ke.c4r'), disk: `${DISKS}/disk`, argv: ['c4ke32.c4r'] },
   // C4DOS on the page's own disk (build-images.sh, libjs/images/dos):
   // its AUTOEXEC.BAT starts grin, the graphical shell (docs/grin-plan.md),

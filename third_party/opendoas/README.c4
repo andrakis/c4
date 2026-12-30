@@ -14,12 +14,22 @@ Upstream release
   https://github.com/Duncaen/OpenDoas/releases/download/v6.8.2/opendoas-6.8.2.tar.gz
 - sha256 28dca29adec5f4336465812d9e2243f599e62a78903de71c24f0cd6fe667edac
 
-Configured as `--without-pam --with-shadow --without-timestamp`: shadow
-authentication (c4ix libc's getspnam + crypt), no PAM, and no timestamp
-files -- doas never caches a login, because OpenDoas's timestamps need the
-/proc/self/stat session fields C4IX does not keep. So pam.c and
-timestamp.c are not vendored, nor libopenbsd/bsd-setres_id.c (c4ix libc
-already has setresuid/setresgid, plan-users.md U1).
+Configured as `--without-pam --with-shadow --with-timestamp`: shadow
+authentication (c4ix libc's getspnam + crypt), no PAM, and timestamp files
+(plan-nonroot.md NR5): a rule with `persist` asks once, then not again
+for 5 minutes in that login session. pam.c is not vendored, nor
+libopenbsd/bsd-setres_id.c (c4ix libc already has setresuid/setresgid,
+plan-users.md U1). timestamp.c is upstream's, from the same tarball
+(sha256 below), with four changes marked `__c4__`: no <sys/vfs.h> (only
+upstream's tmpfs check wants it), /proc/N/stat read as Linux's (its
+fields are), the session taken from the parent's /proc/N/stat and not
+getsid(0) (a C4IX task in no session, as a console shell is, is its own
+leader to getsid, so every doas would have a session of its own), and
+the directory checked with lstat, not stat, because it
+is in /tmp (TIMESTAMP_DIR "/tmp/.doas", config.h): /tmp is RAM on every
+C4IX, so a boot starts with no timestamps, and the kernel makes the
+directory, root's and 0700, at boot (src/c4ix/vfs.c), before any user
+could put something of theirs there.
 
 parse.c is generated from parse.y once, with byacc, and committed (as
 Dropbear commits its generated sources):
@@ -46,12 +56,16 @@ What is C4IX's here
 - /etc/doas.conf ships `permit :wheel` at mode 0600
   (src/c4bb/tests/vfs-games.py).
 
-One edit to the vendored C
---------------------------
+Two edits to the vendored C
+---------------------------
+- doas.c (plan-nonroot.md NR5): `doas -n` takes a timestamp that
+  `persist` left in this session, as `sudo -n` does; upstream 6.8.2
+  refuses -n before it looks. Marked `C4IX` there.
 - env.c: `RB_HEAD(envtree, envnode);` is predeclared and the member
   written `struct envtree root;` -- c4lc will not take an inline struct
-  definition as a member's type.  Everything else (doas.c, shadow.c,
-  parse.y, env.c's logic, libopenbsd) is upstream.  In particular doas
+  definition as a member's type.  Everything else (doas.c but the -n
+  edit above, shadow.c, parse.y, env.c's logic, libopenbsd; timestamp.c
+  but its four marked changes) is upstream.  In particular doas
   reads the password only from the terminal (readpassphrase with
   RPP_REQUIRE_TTY): /dev/tty works on a C4IX console and over a pty, so a
   script cannot pipe a password in.

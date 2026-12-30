@@ -28,6 +28,8 @@
 #include "c4ix_accel.h"
 
 char *arc_error;
+// the CRC-32 of what the last gunzip inflated (archive.h)
+int arc_crc;
 
 enum {
     MAXBITS = 15,           // longest code deflate allows
@@ -56,11 +58,11 @@ static void crc_init() {
         while (k < 8) {
             // c >> 1 as an unsigned shift: mask off what an arithmetic
             // shift would have copied down from the sign bit
-            if (c & 1) c = 0xEDB88320 ^ ((c >> 1) & 0x7FFFFFFF);
+            if (c & 1) c = 0xEDB88320L ^ ((c >> 1) & 0x7FFFFFFF);
             else c = (c >> 1) & 0x7FFFFFFF;
             ++k;
         }
-        crc_table[n] = c & 0xFFFFFFFF;
+        crc_table[n] = c & 0xFFFFFFFFL;
         ++n;
     }
 }
@@ -90,9 +92,9 @@ int arc_crc32(int crc, char *buf, int len) {
     if (!crc_table) crc_init();
     t = crc_table;
     e = buf + len;
-    crc = (crc ^ 0xFFFFFFFF) & 0xFFFFFFFF;
+    crc = (crc ^ 0xFFFFFFFFL) & 0xFFFFFFFFL;
     while (buf < e) crc = t[(crc ^ *buf++) & 255] ^ ((crc >> 8) & 0x00FFFFFF);
-    return (crc ^ 0xFFFFFFFF) & 0xFFFFFFFF;
+    return (crc ^ 0xFFFFFFFFL) & 0xFFFFFFFFL;
 }
 
 // ---- the inflater's state ----
@@ -107,7 +109,7 @@ int in_short;              // set when the input ran out mid-stream
 int in_fd; int in_cap;
 // Streaming (arc_gunzip_to): OUT_BUF is a window, and what goes out of it
 // goes to OUT_SINK, a function; OUT_DONE bytes have, their CRC OUT_CRC
-int out_sink; int out_done; int out_crc;
+long out_sink; int out_done; int out_crc;
 
 // The lengths and distances: base values and extra bits, RFC 1951 3.2.5.
 int lbase[29] = { 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31,
@@ -126,9 +128,9 @@ int clorder[19] = { 16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1
 // in canonical order, FAST[the next 9 stream bits] = symbol * 16 + its
 // length for every code of 9 bits or fewer (0 where none fits).
 struct huff {
-    int *count;
-    int *symbol;
-    int *fast;
+    long *count;
+    long *symbol;
+    long *fast;
 };
 
 struct huff *lencode;
@@ -140,9 +142,9 @@ int *lengths;              // scratch: code lengths being read
 static struct huff *huff_new(int nsym) {
     struct huff *h;
     h = (struct huff *)ualloc(sizeof(struct huff));
-    h->count = (int *)ualloc((MAXBITS + 1) * sizeof(int));
-    h->symbol = (int *)ualloc(nsym * sizeof(int));
-    h->fast = (int *)ualloc(FASTSIZE * sizeof(int));
+    h->count = (long *)ualloc((MAXBITS + 1) * sizeof(long));
+    h->symbol = (long *)ualloc(nsym * sizeof(long));
+    h->fast = (long *)ualloc(FASTSIZE * sizeof(long));
     return h;
 }
 
@@ -181,7 +183,7 @@ static int in_need(int n) {
 // The window is full: all but the last 32 KB, which a match may still
 // reach back into, go to the sink, and those 32 KB to the window's start
 static int out_flush() {
-    int n, put;
+    int n; long put;
     if (!(put = out_sink)) return arc_fail("output overflows its size");
     n = out_pos - WINDOW;
     out_crc = arc_crc32(out_crc, out_buf, n);
@@ -311,11 +313,11 @@ static int decode(struct huff *h) {
 // the state in CX_ST and back into it; then a turn of the C here, which
 // sees to the edge, and the host again. A bad code stops it before the
 // turn that has it, so the C finds it and says so as it always did.
-static int cx_st[14];
+static long cx_st[14];
 
 static int codes(struct huff *lc, struct huff *dc) {
     int sym, len, dist, e, l, bb, bc, ip, il, op, oc, cxb;
-    int *lfast, *dfast, *st;
+    long *lfast, *dfast, *st;
     char *ib, *ob, *from;
 
     lfast = lc->fast; dfast = dc->fast;
@@ -326,8 +328,8 @@ static int codes(struct huff *lc, struct huff *dc) {
     while (1) {
         if (cxb && op + 258 <= oc && il - ip >= 16) {
             st[0] = bb; st[1] = bc; st[2] = ip; st[3] = il; st[4] = op; st[5] = oc;
-            st[6] = (int)ib; st[7] = (int)ob; st[8] = (int)lfast; st[9] = (int)dfast;
-            st[10] = (int)lc->count; st[11] = (int)lc->symbol; st[12] = (int)dc->count; st[13] = (int)dc->symbol;
+            st[6] = (long)ib; st[7] = (long)ob; st[8] = (long)lfast; st[9] = (long)dfast;
+            st[10] = (long)lc->count; st[11] = (long)lc->symbol; st[12] = (long)dc->count; st[13] = (long)dc->symbol;
             e = cx_inflate(cxb, st);
             bb = st[0]; bc = st[1]; ip = st[2]; op = st[4];
             if (e == 1) break;              // the end of the block
@@ -526,7 +528,7 @@ static int inflate_from(char *out, int outcap, int *used) {
 // ---- gzip, RFC 1952 ----
 
 static int le32(char *p) {
-    return ((p[0] & 255) | ((p[1] & 255) << 8) | ((p[2] & 255) << 16) | ((p[3] & 255) << 24)) & 0xFFFFFFFF;
+    return ((p[0] & 255) | ((p[1] & 255) << 8) | ((p[2] & 255) << 16) | ((p[3] & 255) << 24)) & 0xFFFFFFFFL;
 }
 
 // Where a gzip member's deflate data starts, or -1
@@ -559,12 +561,13 @@ int arc_gunzip(char *in, int inlen, char **out, int *outlen) {
     if (n != size) { free(buf); return arc_fail("inflated size differs from the trailer"); }
     crc = arc_crc32(0, buf, n);
     if (crc != le32(in + inlen - 8)) { free(buf); return arc_fail("CRC mismatch: the archive is damaged"); }
+    arc_crc = crc;
     *out = buf;
     *outlen = n;
     return 0;
 }
 
-int arc_gunzip_to(char *in, int inlen, int put) {
+int arc_gunzip_to(char *in, int inlen, long put) {
     int pos, n, used;
     char *buf;
 
@@ -583,6 +586,7 @@ int arc_gunzip_to(char *in, int inlen, int put) {
     n = out_done + n;
     if (n != le32(in + inlen - 4)) return arc_fail("inflated size differs from the trailer");
     if (out_crc != le32(in + inlen - 8)) return arc_fail("CRC mismatch: the archive is damaged");
+    arc_crc = out_crc;
     return n;
 }
 
@@ -590,7 +594,7 @@ int arc_gunzip_to(char *in, int inlen, int put) {
 // bytes at a time, instead of all of it into memory first: a first boot
 // without the MMU held the 4.3 MB root archive and the desktop at once.
 // ARC_NOTGZ if PATH is not gzip, and nothing went to PUT.
-int arc_gunzip_file(char *path, int put) {
+int arc_gunzip_file(char *path, long put) {
     int fd, pos, n, used, crc, size;
     char *buf, *in;
 
@@ -626,6 +630,7 @@ int arc_gunzip_file(char *path, int put) {
                     size = le32(in_buf + in_pos + 4);
                     if (n != size) n = arc_fail("inflated size differs from the trailer");
                     else if (out_crc != crc) n = arc_fail("CRC mismatch: the archive is damaged");
+                    else arc_crc = crc;
                 }
             }
         }
@@ -660,7 +665,7 @@ static int arc_count(char *path) {
 // buffer with the 4 MB one still held to copy from, 12 MB at once, and a
 // first boot without the MMU needed 20 MB where 12 had done.
 char *arc_readfile(char *path, int *plen) {
-    int st[4], fd, got, n;
+    long st[4]; int fd, got, n;
     char *buf;
     if (ustat(path, st) < 0 || st[0] != 2) {
         // not in the VFS: the host may still have it (uopen falls back)
@@ -696,10 +701,10 @@ char *arc_readfile(char *path, int *plen) {
 }
 
 int arc_mkdirs(char *path) {
-    char part[256];
-    int i, st[4];
+    char part[C4IX_PATH_MAX];
+    int i; long st[4];
     i = 0;
-    while (path[i] && i < 255) {
+    while (path[i] && i < C4IX_PATH_MAX - 1) {
         part[i] = path[i];
         if (path[i] == '/' && i > 0) {
             part[i] = 0;
@@ -721,26 +726,31 @@ static int octal(char *p, int n) {
     return v;
 }
 
-// DEST + "/" + NAME, with any "./" in front of NAME dropped
-static void dest_path(char *out, char *dest, char *name) {
-    int o, i;
+// DEST + "/" + NAME into OUT (C4IX_PATH_MAX), with any "./" in front of
+// NAME dropped: 0, or -1 (and a word) where the whole is longer than a
+// path may be -- never a path cut short, which would be another file's
+static int dest_path(char *out, char *dest, char *name) {
+    int o, i, over;
     o = 0;
     i = 0;
-    while (dest[i] && o < 250) out[o++] = dest[i++];
+    while (dest[i] && o < C4IX_PATH_MAX - 2) out[o++] = dest[i++];
+    over = dest[i] != 0;
     if (o > 0 && out[o - 1] == '/') --o;
     while (name[0] == '.' && name[1] == '/') name = name + 2;
     while (name[0] == '/') ++name;
     out[o++] = '/';
     i = 0;
-    while (name[i] && o < 255) out[o++] = name[i++];
+    while (name[i] && o < C4IX_PATH_MAX - 1) out[o++] = name[i++];
+    if (over || name[i]) { out[0] = 0; ufprintf(STDERR, "tar: %s: its path is longer than %d bytes\n", name, C4IX_PATH_MAX - 1); return 0 - 1; }
     // a directory entry ends in '/'; mkdir does not want it
     while (o > 1 && out[o - 1] == '/') --o;
     out[o] = 0;
+    return 0;
 }
 
 static int put_file(char *path, char *data, int len) {
     int fd, n, slash, i;
-    char dir[256];
+    char dir[C4IX_PATH_MAX];
     slash = 0 - 1;
     i = 0;
     while (path[i]) { if (path[i] == '/') slash = i; ++i; }
@@ -758,9 +768,9 @@ static int put_file(char *path, char *data, int len) {
 
 // one entry: list it, or write it out
 static int entry(char *dest, char *name, int isdir, char *data, int size, int mode, int verbose, int mtime, int fmode) {
-    char path[256];
-    int tv[4];
-    dest_path(path, dest, name);
+    char path[C4IX_PATH_MAX];
+    long tv[4];
+    if (mode != ARC_LIST && dest_path(path, dest, name) < 0) return 0 - 1;
     if (mode == ARC_LIST) {
         uprintf("%s%s %d\n", name, isdir ? "/" : "", size);
         return 0;
@@ -786,9 +796,9 @@ static int entry(char *dest, char *name, int isdir, char *data, int size, int mo
 // a symbolic link entry (typeflag '2'): listed, or made at its path,
 // holding TARGET; what was there (a file, a link) goes first
 static int link_entry(char *dest, char *name, char *target, int mode, int verbose) {
-    char path[256], dir[256];
-    int slash, i, st[4];
-    dest_path(path, dest, name);
+    char path[C4IX_PATH_MAX], dir[C4IX_PATH_MAX];
+    int slash, i; long st[4];
+    if (mode != ARC_LIST && dest_path(path, dest, name) < 0) return 0 - 1;
     if (mode == ARC_LIST) {
         uprintf("%s -> %s\n", name, target);
         return 0;
@@ -818,7 +828,7 @@ static int is_c4tar(char *buf, int len) {
 // C4TAR1 (Makefile c4tar_build): "C4TAR1\n", then "NAME LEN\n" and LEN bytes, repeated
 static int untar_c4(char *buf, int len, char *dest, int mode, int verbose) {
     int pos, start, sp, size, files;
-    char name[256];
+    char name[C4IX_PATH_MAX];
     pos = 7; files = 0;
     while (pos < len) {
         start = pos;
@@ -826,7 +836,7 @@ static int untar_c4(char *buf, int len, char *dest, int mode, int verbose) {
         if (pos >= len) break;
         sp = pos - 1;
         while (sp > start && buf[sp] != ' ') --sp;
-        if (sp <= start || sp - start > 255) return arc_fail("bad C4TAR1 header line");
+        if (sp <= start || sp - start > C4IX_PATH_MAX - 1) return arc_fail("bad C4TAR1 header line");
         memcpy(name, buf + start, sp - start);
         name[sp - start] = 0;
         size = 0;
@@ -841,9 +851,55 @@ static int untar_c4(char *buf, int len, char *dest, int mode, int verbose) {
     return files;
 }
 
+// a long name's or link's record: N bytes at P, as a GNU 'L' or 'K'
+// entry's data has it (its 0 may be in it), into OUT (C4IX_PATH_MAX): 0,
+// or -1 where it does not fit
+static int long_rec(char *out, char *p, int n) {
+    int i;
+    i = 0;
+    while (i < n && p[i]) { if (i >= C4IX_PATH_MAX - 1) return 0 - 1; out[i] = p[i]; ++i; }
+    out[i] = 0;
+    return i ? 0 : 0 - 1;
+}
+static int same_n(char *a, char *b, int n) { while (n > 0) { if (*a != *b) return 0; ++a; ++b; --n; } return 1; }
+// a pax extended header's records, N bytes at P ("LEN KEY=VALUE\n" each):
+// its path and linkpath into PATH and LINK (C4IX_PATH_MAX each, "" if it
+// has none). -1 for a record that will not parse or a value that does not
+// fit; the others it has (times, sizes C4IX does not keep) are passed over
+static int pax_recs(char *p, int n, char *path, char *link) {
+    int at, l, k, v, e;
+    char *o;
+    at = 0;
+    while (at < n && p[at]) {
+        l = 0; k = at;
+        while (k < n && p[k] >= '0' && p[k] <= '9') { l = l * 10 + (p[k] - '0'); ++k; }
+        if (k >= n || p[k] != ' ' || l <= 0 || at + l > n) return 0 - 1;
+        ++k;
+        e = at + l - 1;                      // its newline
+        v = k; while (v < e && p[v] != '=') ++v;
+        if (v >= e) return 0 - 1;
+        o = 0;
+        if (v - k == 4 && same_n(p + k, "path", 4)) o = path;
+        else if (v - k == 8 && same_n(p + k, "linkpath", 8)) o = link;
+        if (o) {
+            ++v;
+            if (e - v > C4IX_PATH_MAX - 1) return 0 - 1;
+            memcpy(o, p + v, e - v);
+            o[e - v] = 0;
+        }
+        at = at + l;
+    }
+    return 0;
+}
+
+// A ustar archive. A name longer than its 100 bytes (and 155 of prefix)
+// comes as GNU tar's 'L' entry before it, or a pax 'x' header's path=, and
+// a link's target past 100 bytes as 'K' or linkpath= (plan-longnames M5):
+// the next entry has those, up to C4IX_PATH_MAX. A global pax header ('g')
+// is passed over.
 int arc_untar(char *buf, int len, char *dest, int mode, int verbose) {
     int pos, size, files, type, n, i;
-    char name[256], target[256];
+    char name[C4IX_PATH_MAX], target[C4IX_PATH_MAX], lname[C4IX_PATH_MAX], llink[C4IX_PATH_MAX];
     char *h;
 
     arc_error = 0;
@@ -851,6 +907,7 @@ int arc_untar(char *buf, int len, char *dest, int mode, int verbose) {
     if (len < TARBLOCK || buf[257] != 'u' || buf[258] != 's' || buf[259] != 't') return arc_fail("not a tar archive");
 
     pos = 0; files = 0;
+    lname[0] = 0; llink[0] = 0;
     while (pos + TARBLOCK <= len) {
         h = buf + pos;
         if (h[0] == 0) break;                         // the zero blocks at the end
@@ -868,6 +925,15 @@ int arc_untar(char *buf, int len, char *dest, int mode, int verbose) {
         type = h[156];
         pos = pos + TARBLOCK;
         if (pos + size > len) return arc_fail("tar entry runs off the end");
+        // the next entry's whole name or link target
+        if (type == 'L' || type == 'K' || type == 'x') {
+            if (type == 'L' && long_rec(lname, buf + pos, size) < 0) return arc_fail("a long name longer than a path may be");
+            if (type == 'K' && long_rec(llink, buf + pos, size) < 0) return arc_fail("a long link longer than a path may be");
+            if (type == 'x' && pax_recs(buf + pos, size, lname, llink) < 0) return arc_fail("a pax header C4IX cannot read");
+            pos = pos + ((size + TARBLOCK - 1) / TARBLOCK) * TARBLOCK;
+            continue;
+        }
+        if (lname[0]) { memcpy(name, lname, ustrlen(lname) + 1); lname[0] = 0; }
         if (type == '0' || type == 0 || type == '7') {
             if (entry(dest, name, 0, buf + pos, size, mode, verbose, octal(h + 136, 12), octal(h + 100, 8) & 4095) < 0) return 0 - 1;
             ++files;
@@ -877,7 +943,7 @@ int arc_untar(char *buf, int len, char *dest, int mode, int verbose) {
             // a FIFO (F6): made, with its mode
             if (mode == ARC_LIST) uprintf("%s|\n", name);
             else {
-                dest_path(target, dest, name);
+                if (dest_path(target, dest, name) < 0) return 0 - 1;
                 uunlink(target);
                 if (umkfifo(target, octal(h + 100, 8) & 4095) < 0) ufprintf(STDERR, "tar: cannot make the FIFO %s\n", target);
                 else if (verbose) uprintf("%s|\n", target);
@@ -887,10 +953,12 @@ int arc_untar(char *buf, int len, char *dest, int mode, int verbose) {
             i = 0;
             while (i < 100 && h[157 + i]) { target[i] = h[157 + i]; ++i; }
             target[i] = 0;
+            if (llink[0]) memcpy(target, llink, ustrlen(llink) + 1);
             if (link_entry(dest, name, target, mode, verbose) < 0) return 0 - 1;
             ++files;
         }
-        // hard links, devices and pax headers have nothing C4IX can hold
+        // hard links, devices and global pax headers have nothing C4IX can hold
+        llink[0] = 0;
         pos = pos + ((size + TARBLOCK - 1) / TARBLOCK) * TARBLOCK;
     }
     return files;

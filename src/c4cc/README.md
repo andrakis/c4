@@ -12,7 +12,11 @@ On top of the c4 language it adds `for`, `continue`, `switch`/`case`/`default`/
 `break` (a jump table in the data segment, dispatched with c4m's `JMPA`),
 variadic functions (with `include/stdarg.h`), comma expressions, global and
 local arrays, `extern`, `static`, and `__attribute__((constructor))` /
-`((destructor))`. It is small and fast: compiling the whole C4KE kernel as a
+`((destructor))`. Its types are `int` (the machine's word), `char`, `void` and
+pointers to them; `long` and `long int` are `int`, the same type, wherever a
+type goes (plan-lp64 L8b, `make test-c4cc-long`), so headers that say `long`
+for a word (C4IX's window.h, libgui's gui.h) compile as they do with c4lc. A
+program without `long` compiles exactly as before. It is small and fast: compiling the whole C4KE kernel as a
 32-bit image costs about 124 million VM instructions (see
 [compiler-on-the-board.md](../../docs/compiler-on-the-board.md)), which is why
 it is the C compiler carried on the build floppies.
@@ -106,7 +110,7 @@ Header (W = one machine word, so 8 bytes in a 64-bit image, 4 in a 32-bit one):
 | field | size | meaning |
 |---|---|---|
 | `"C4R"` | 3 bytes | signature |
-| Version | 1 byte | 2 or 3 |
+| Version | 1 byte | 2 or 3; 4 for c4lc `-mlp64`'s LP64 (v3's layout) |
 | WordBits | 1 byte | 64 or 32 |
 | MEMSZ / padding | 8 bytes | v3: the first word is the total in-memory data size, the part past DataLen being zero-filled BSS. At 32 bits the next four bytes say how much of that, at its end, is uninitialized globals (0 for unknown); c4rlink lays them out after all the data. v2: `p` filler |
 | Entry | W | code offset of `main`, or -1 for an object with none |
@@ -151,6 +155,17 @@ Then the segments in this order, each preceded by a one-word marker
 c4cc writes version 2. c4lc, c4fc and `c4rlink` write version 3, which puts
 uninitialized globals in BSS. The loader accepts both.
 
+Version 4 is version 3's layout in the **LP64 data model**: c4lc `-mlp64`
+writes it at 64 bits for an object or an image whose `int` is 4 bytes and
+whose `long` and pointers are a word (plan-lp64, docs/c4lc-design.md
+14.45-14.46). The version byte is the model's only mark. Any other image is
+ILP64 at 64 bits (`int`, `long` and pointers all a word) and ILP32 at 32
+bits; `-mlp64` at 32 bits writes version 3. The format and the calling
+convention are the same in both models (arguments and results are words),
+so every loader maps a version-4 image as a version-3 one; a 32-bit machine
+refuses it. One program is one model: c4rlink refuses to link the two, and
+C4IX's loader refuses a library of the other model (src/c4ix/loader.c).
+
 ### c4rlink
 
 ```
@@ -164,7 +179,7 @@ c4rlink [-dvrs] [-g0] [-l lib.c4s] [-o outfile] [--] file1.c4r [...fileN.c4r]
 | `-r` | library mode: unresolved symbols are allowed (writes a `.c4l`) |
 | `-s` | strip: write no symbol table and no source map |
 | `-g0` | write no source map, but keep the symbols |
-| `-l lib.c4s` | link against a shared library: references to what it defines stay for C4IX's loader to resolve at spawn, and the image records that it needs `/lib/` + the library's base name |
+| `-l lib.c4s` | link against a shared library: references to what it defines stay for C4IX's loader to resolve at spawn, and the image records that it needs `/lib/` + the library's base name (`/lib/lp64/` + it for an LP64 program) |
 | `--start-lib` | the inputs after it are library members: each is linked only if it defines a symbol still undefined |
 | `--end-lib` | the inputs after it are linked whole again |
 | `--no-gc` | keep the functions nothing reaches (dropped by default) |
@@ -185,12 +200,36 @@ definition"). Two definitions of a function keep the first and warn.
 Anything still unresolved is an error unless `-r` is given. The entry point
 is taken from the first module that has one.
 
+The inputs are all one data model: version-4 (LP64) objects, members and
+`-l` libraries link only with each other, and the others only with each
+other. A mix stops the link before anything is written, naming the first
+input and the first of the other model:
+
+```
+c4rlink: hello.c4o is LP64 (-mlp64) and stub.c4o is ILP64: a program's objects and libraries are all one model
+```
+
+The image (or the `-r` library) is the inputs' model, version 4 for LP64.
+
 A shared library is an ordinary `-r` library (named `.c4s` by convention).
 What `-l` records is a static global named `__c4_needed` whose value is the
 data offset of the library's run-time path. It is a symbol rather than a new
 section because every reader of `.c4r` already skips symbols it has no use
 for. So a program linked with `-l` keeps its symbol table, and `-s` is
 ignored for one. `c4rdump` lists what an image needs.
+
+**LP64's libraries are in `lp64/` beside the ILP64 ones** while programs
+move from one model to the other (plan-lp64 Q9: two copies of each
+library). An LP64 program linked with `-l libc.c4s` needs
+`/lib/lp64/libc.c4s` at run time; an ILP64 one needs `/lib/libc.c4s`, as
+before. C4IX's `c99 -mlp64` (src/c4ix/user/cc.c) looks for `-lNAME` in
+`/usr/local/lib/lp64`, `/usr/lib/lp64` and `/lib/lp64` before
+`/usr/local/lib`, `/usr/lib` and `/lib` (after `-L`'s directories, as gcc
+puts its multilib directories), and links `/lib/lp64/libc.c4s`; `cc
+-mlp64 -l NAME` takes `/usr/lib/lp64/libNAME.c4l`. The 64-bit disk has
+those copies of libc, libc4ix and libarc (plan-lp64 L5,
+src/c4ix/libc/README.md, "Two copies"). A link's default model
+searches exactly as before.
 
 Objects come from `c4lc -c`, c4fc's `-c`, or plain c4cc (a prototype with
 no body becomes a symbol reference). The multi-module images (C4IX, c4or1k,
@@ -220,7 +259,8 @@ Builds: `make c4rstrip`, `make c4rstrip32`, `make c4rstrip.c4r` (a copy of
 c4rdump [-aicdpsl] [--] file1.c4r [...fileN.c4r]
 ```
 
-`-i` header info (the default), `-c` disassembly, `-d` data, `-p` patches,
+`-i` header info (the default, with the data model: ILP32, ILP64 or LP64),
+`-c` disassembly, `-d` data, `-p` patches,
 `-s` symbols, `-l` the source map (files, functions, rows), `-a` all of them.
 `make c4rdump` builds it natively; it includes
 `c4cc.c` for the instruction-name table.
@@ -241,8 +281,10 @@ c4rdump [-aicdpsl] [--] file1.c4r [...fileN.c4r]
 
 ## Limits and known issues
 
-- No preprocessor, `struct`, `union`, `typedef`, `unsigned`, `short`, `long`,
-  or `do`/`while`. Use c4lc for those.
+- No preprocessor, `struct`, `union`, `typedef`, `unsigned`, `short`,
+  `long long`, or `do`/`while`. Use c4lc for those. `long` is `int` (above),
+  as in c4lc's ILP64 and ILP32, not LP64's 8-byte long beside a 4-byte int:
+  c4cc has the one word.
 - `switch` is limited to 256 cases and a value range under 4096 (it is always
   a jump table).
 - A bare function name used as a value (without `&`) emits a wrong load; write

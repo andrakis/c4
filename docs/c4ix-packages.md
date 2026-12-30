@@ -348,7 +348,9 @@ either.
 
 **32-bit packages on the 64-bit system.** Where a name has no ix64
 package and the kernel says `compat32`, pkg installs the ix32 one. Its
-dependencies are found at ix32 too. It brings `lib32-32` with it, the
+dependencies are found at ix32 too (each package's at its own arch: a 64-bit
+one it brings in has its own found at ix64, one of arch `all` at its
+caller's). It brings `lib32-32` with it, the
 32-bit base's shared libraries, in place of base. Any path under `/lib/`
 in a 32-bit package goes to `/lib32/`, in the files it installs and in
 its records. A 32-bit program's loader looks for its libraries there.

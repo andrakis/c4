@@ -30,7 +30,9 @@
 #                                  runguard): OUT/plain/ (lib32-32 1-c4.5 as before the
 #                                  guard), guarded/ (lib32-32 depending on
 #                                  lib32-needs-new-pkg, the empty lib32-guard-32 that
-#                                  provides it and depends on lib32, and n32-32)
+#                                  provides it and depends on lib32, and n32-32), arch/
+#                                  (those, app-32 depending on tool, and tool-32 and
+#                                  tool-64 providing it: an ix32 package's depends at ix32)
 #   pkgcheck.py has IMG PKG        every file PKG's +FILES names is in the ext2
 #                                  image IMG with those bytes; its links too;
 #                                  its records in /usr/lib/pkg/records are its members
@@ -283,14 +285,21 @@ elif cmd == 'lib32guard':
         was = open(idx).read().rstrip('\n') + '\n\n' if os.path.exists(idx) else ''
         open(idx, 'w').write(was + man + f'kb: {(size + 1023) // 1024}\ncontent: {hashlib.sha256(same.encode()).hexdigest()}\n'
                              f'file: {arch}/{os.path.basename(fn)}\nsha256: {hashlib.sha256(open(fn, "rb").read()).hexdigest()}\n')
-    for d in ('plain', 'guarded'):
+    for d in ('plain', 'guarded', 'arch'):
         shutil.rmtree(os.path.join(out, d), ignore_errors=True)
     lib = {'/lib/l32test.txt': b'lib32 five\n'}
     make('plain', 'lib32-32', 'ix32', '1-c4.5', lib, 'provides: lib32\n')
     make('guarded', 'lib32-32', 'ix32', '1-c4.5', lib, 'depends: lib32-needs-new-pkg\nprovides: lib32\n')
     make('guarded', 'lib32-guard-32', 'ix32', '1-c4.5', {}, 'depends: lib32\nprovides: lib32-needs-new-pkg lib32-guard\n')
     make('guarded', 'n32-32', 'ix32', '1-c4.5', {'/usr/share/l32test/n32.txt': b'n32 five\n'}, 'provides: n32\n')
-    print('pkgcheck: plain/ and guarded/ in', out)
+    # an ix32 package whose depends a 32-bit and a 64-bit package both provide:
+    # lib32-32 comes in first (lib32_for), and tool must still be found at ix32
+    make('arch', 'lib32-32', 'ix32', '1-c4.5', lib, 'depends: lib32-needs-new-pkg\nprovides: lib32\n')
+    make('arch', 'lib32-guard-32', 'ix32', '1-c4.5', {}, 'depends: lib32\nprovides: lib32-needs-new-pkg lib32-guard\n')
+    make('arch', 'tool-32', 'ix32', '1-c4.5', {'/usr/share/l32test/tool.txt': b'tool 32\n'}, 'provides: tool\n')
+    make('arch', 'tool-64', 'ix64', '1-c4.5', {'/usr/share/l32test/tool.txt': b'tool 64\n'}, 'provides: tool\n')
+    make('arch', 'app-32', 'ix32', '1-c4.5', {'/usr/share/l32test/app.txt': b'app 32\n'}, 'depends: tool\nprovides: app\n')
+    print('pkgcheck: plain/, guarded/ and arch/ in', out)
 elif cmd in ('has', 'gone'):
     img, pkg = sys.argv[2], sys.argv[3]
     t, ms = members(pkg)

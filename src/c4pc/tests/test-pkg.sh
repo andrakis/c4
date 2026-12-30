@@ -29,7 +29,8 @@
 # lib32-guard-32 provides (mkpkg.py): today's pkg installs both; the pkg of
 # 2026-12-25 (OLDREV64, built from git as disk64.sh builds pkg, finding a
 # name as every pkg before compat32 C6 does) puts an unguarded lib32-32 at
-# /lib, and refuses a guarded one, and the guard alone, naming what it lacks.
+# /lib, and refuses a guarded one, and the guard alone, naming what it lacks;
+# app-32, whose depends tool-32 and tool-64 both provide, takes tool-32.
 set -u
 WHICH=${1:-all}
 IMAGES=${PKG_IMAGES:-${C4PC_IMAGES:-src/c4bb/images}}
@@ -240,13 +241,14 @@ runguard () {
     && ok "the INDEX: lib32-32 depends on lib32-needs-new-pkg, which lib32-guard-32 provides" || bad "the INDEX has no lib32 guard"
   [ -f $W/repo/pkg64.c4r ] || { bad "no .c4pc/disk64/c4ix-pkg.c4r"; return; }
   [ $old64 = yes ] || echo "  skip  the pkg of 2026-12-25: not built ($(tail -2 $W/old64/log.txt 2> /dev/null | tr '\n' ' '))"
-  local g=/mnt/r/l32g i n want=2
-  for i in a b c d; do mke2fs -q -t ext2 -b 1024 $W/tg$i.img 8M; done
+  local g=/mnt/r/l32g i n want=3
+  for i in a b c d e; do mke2fs -q -t ext2 -b 1024 $W/tg$i.img 8M; done
   # one target at a time at /mnt/t: the kernel mounts four ext2 disks at most
   {
     printf '%s\n' 'mount hd0 /mnt/r' 'cp /mnt/r/pkg64.c4r /bin/pkg' \
       'mount hd1 /mnt/t' 'echo ==new1' "pkg -R /mnt/t --repo $g/guarded install lib32-32" 'pkg -R /mnt/t list' 'umount /mnt/t' \
-      'mount hd2 /mnt/t' 'echo ==new2' "pkg -R /mnt/t --repo $g/guarded install n32" 'pkg -R /mnt/t list' 'umount /mnt/t'
+      'mount hd2 /mnt/t' 'echo ==new2' "pkg -R /mnt/t --repo $g/guarded install n32" 'pkg -R /mnt/t list' 'umount /mnt/t' \
+      'mount hd5 /mnt/t' 'echo ==arch' "pkg -R /mnt/t --repo $g/arch install app" 'pkg -R /mnt/t list' 'umount /mnt/t'
     [ $old64 = yes ] && printf '%s\n' 'cp /mnt/r/old64.c4r /tmp/old' \
       'mount hd3 /mnt/t' 'echo ==old1' "/tmp/old -R /mnt/t --repo $g/plain install lib32-32" 'umount /mnt/t' \
       'mount hd4 /mnt/t' 'echo ==old2' "/tmp/old -R /mnt/t --repo $g/guarded install lib32-32" "/tmp/old -R /mnt/t --repo $g/guarded install lib32-32:ix32" \
@@ -254,7 +256,7 @@ runguard () {
     printf '%s\n' 'echo ==end' 'cd /' 'umount /mnt/r' 'exit'
   } > $W/ing.txt
   timeout 900 ./c4pc-host64w --mmu -m 192 -d .c4pc/disk64 --disk $W/repo.img --disk $W/tga.img --disk $W/tgb.img \
-    --disk $W/tgc.img --disk $W/tgd.img .c4pc/disk64/c4ix.c4r < $W/ing.txt > $W/outg.txt 2>&1
+    --disk $W/tgc.img --disk $W/tgd.img --disk $W/tge.img .c4pc/disk64/c4ix.c4r < $W/ing.txt > $W/outg.txt 2>&1
   local o=$W/outg.txt
   tr -d '\r' < $o > $o.t && mv $o.t $o
   [ $old64 = yes ] && want=$((want + 2))
@@ -267,6 +269,11 @@ runguard () {
     && ok "this pkg: a guarded lib32-32 with lib32-guard-32, its file at /lib32" || bad "this pkg, lib32-32: $(sec new1 | grep -v '^$' | tail -4 | tr '\n' ' ')"
   sec new2 | grep -qE "^i n32-32:ix32 " && sec new2 | grep -qE "^i lib32-32:ix32 " && sec new2 | grep -qE "^i lib32-guard-32:ix32 " \
     && ok "... and n32-32 with lib32-32 and the guard" || bad "this pkg, n32: $(sec new2 | grep -v '^$' | tail -4 | tr '\n' ' ')"
+  # app into a blank target, so that lib32-32 comes in with it: the case of
+  # 2026-12-31 (lib32_for's add_plan reset dep_arch, and tool was tool-64)
+  sec arch | grep -qE "^i tool-32:ix32 1-c4.5 " && ! sec arch | grep -qE "^i tool-64:" && sec arch | grep -qE "^i app-32:ix32 " &&
+    python3 -I $HERE/pkgcheck.py cat $W/tge.img /usr/share/l32test/tool.txt 2> /dev/null | grep -qx "tool 32" \
+    && ok "app-32's depends, tool, at ix32: tool-32, not tool-64, after lib32-32 came in" || bad "app-32's depends: $(sec arch | grep -E '^i |installing' | tr '\n' ' ')"
   [ $old64 = yes ] || return
   sec old1 | grep -qF "installing lib32-32" && python3 -I $HERE/pkgcheck.py cat $W/tgc.img /lib/l32test.txt 2> /dev/null | grep -qx "lib32 five" \
     && ok "the pkg of 2026-12-25: an unguarded lib32-32 goes to /lib, over the system's own (why the guard is there)" \

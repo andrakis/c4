@@ -1814,7 +1814,7 @@ static int lib32_for(char *st) {
 }
 
 static int add_plan(char *st, char *file, int top) {
-    char name[256], deps[LINEW], w[256], v[256], *p, *inst;
+    char name[256], deps[LINEW], w[256], v[256], was[8], a[16], *p, *inst;
     field(st, "name", name, 256);
     if (planned(name)) return 0;
     if (top && (inst = installed(name))) {
@@ -1830,20 +1830,28 @@ static int add_plan(char *st, char *file, int top) {
     visit_st[nvisit++] = st;
     field(st, "depends", deps, LINEW);
     p = deps;
-    // an ix32 package on the 64-bit system: its depends at ix32, and lib32
-    // (not the 32-bit system's base: its libraries alone, at /lib32)
+    // each package's depends at its own arch: an ix32 package's on the
+    // 64-bit system at ix32, another's at the system's, one of arch all's at
+    // its caller's. The caller's is put back on the way out, whatever was
+    // planned in between (lib32_for's lib32-32, a depends's own depends):
+    // before 2026-12-31 that set the system's, and the rest of an ix32
+    // package's depends were found at ix64
+    ustrcpy(was, dep_arch);
+    field(st, "arch", a, 16);
+    if (is32on64(st)) ustrcpy(dep_arch, "ix32");
+    else if (ustrcmp(a, "all")) dep_arch[0] = 0;
+    // an ix32 package on the 64-bit system: lib32 (not the 32-bit system's
+    // base: its libraries alone, at /lib32)
     if (is32on64(st)) {
-        ustrcpy(dep_arch, "ix32");
         field(st, "provides", v, 256);
-        if (!in_list(v, "lib32") && lib32_for(st) < 0) { dep_arch[0] = 0; --nvisit; return 0 - 1; }
+        if (!in_list(v, "lib32") && lib32_for(st) < 0) { ustrcpy(dep_arch, was); --nvisit; return 0 - 1; }
     }
     while (word(&p, w, 256)) {
         if (is32on64(st) && !ustrcmp(w, "base")) continue;   // lib32 is its base here
-        if (want(w, 0, 0) < 0) { dep_arch[0] = 0; --nvisit; return 0 - 1; }
+        if (want(w, 0, 0) < 0) { ustrcpy(dep_arch, was); --nvisit; return 0 - 1; }
     }
-    dep_arch[0] = 0;
     --nvisit;
-    if (nplan >= MAXPKG) return fail(name, "too many packages at once", 0);
+    if (nplan >= MAXPKG) { ustrcpy(dep_arch, was); return fail(name, "too many packages at once", 0); }
     plan_st[nplan] = st;
     plan_file[nplan] = file;
     ++nplan;
@@ -1854,6 +1862,7 @@ static int add_plan(char *st, char *file, int top) {
         p = deps;
         while (word(&p, w, 256)) want(w, 0, 1);
     }
+    ustrcpy(dep_arch, was);
     return 0;
 }
 

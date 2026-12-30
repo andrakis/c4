@@ -119,8 +119,8 @@ struct term {
     char title[48];               // the window's own title, while a program's shows
     int ho_pid, ho_in, ho_out;    // a program asked for a connection of its own (op A): done after the feed
     int ncur, nshow;
-    int gcur[GLIST];              // [len, op, numbers..., text]
-    int gshow[GLIST];
+    long gcur[GLIST];             // [len, op, numbers..., text]: words, its numbers addresses too
+    long gshow[GLIST];
     // the menu bar a program gave its own window (prog_menu)
     int nmenus, mlen, mcount[MENUS];
     struct wk_menu menus[MENUS];
@@ -147,7 +147,7 @@ static struct term *T(struct win *w) { return (struct term *)w->st; }
 // term_queued); past TQ_MAX it is let go, as keys typed at a terminal nobody
 // reads are.
 enum { TQ_MAX = 1048576, T_FCNTL = 269, T_GETFL = 3, T_SETFL = 4, T_NONBLOCK = 2048 };
-int __c4ix_sys(int num, int a, int b, int c);
+long __c4ix_sys(int num, long a, long b, long c);
 int term_queued;                  // bytes waiting in every Terminal's queue
 
 static void nonblock(int fd) {
@@ -345,7 +345,7 @@ static void term_adopt(int pid, char *title);
 // gives its pipes only to its own processes -- its program, or what its
 // shell runs -- and not to any task a writer on its pipe names
 static int in_tree(int pid, int up) {
-    int ti[TASKINFO_WORDS];
+    long ti[TASKINFO_WORDS];
     int i, steps, cur, found;
     cur = pid;
     steps = 0;
@@ -397,7 +397,12 @@ static void term_answer(char *ctx, char *s, int n) {
 // separated by commas, and for text a ';' and the string.
 static void apc(char *ctx, char *abuf, int alen) {
     struct term *t;
-    int i, n, v, neg, op, len, *g, k, nums[8];
+    int i, n;
+    long v;
+    int neg, op, len;
+    long *g;
+    int k;
+    long nums[8];
     char *s;
     t = (struct term *)ctx;
     // T: raw keys (r; k, Ctrl-C with them; e, the shell's editor), lines (c),
@@ -446,7 +451,7 @@ static void apc(char *ctx, char *abuf, int alen) {
     // the mouse locked to the canvas at a click, or not: the pointer says which
     if (op == 'L') { t->lock = n ? nums[0] != 0 : 1; if (!t->lock) lk_drop(t); wk_repoint(); return; }
     if (op == 'p') {
-        memcpy(t->gshow, t->gcur, t->ncur * sizeof(int));
+        memcpy(t->gshow, t->gcur, t->ncur * sizeof(long));
         t->nshow = t->ncur;
         t->ncur = 0;
         // a framebuffer in it: tell the program once it has been drawn
@@ -483,12 +488,12 @@ enum { PW_MAX = 256 };
 static int term_pwpid, term_pwval;
 static int pw_id[PW_MAX], pw_up[PW_MAX], pw_bits[PW_MAX];
 static int term_pw(int pid) {
-    int info[TASKINFO_WORDS];
+    long info[TASKINFO_WORDS];
     int i, n, k, up, steps;
-    if (pid <= 0 || sizeof(int) == 4) return sizeof(int);
+    if (pid <= 0 || sizeof(long) == 4) return sizeof(long);
     if (pid == term_pwpid) return term_pwval;
     term_pwpid = pid;
-    term_pwval = sizeof(int);
+    term_pwval = sizeof(long);
     n = 0;
     while (n < PW_MAX && utaskinfo(n, info)) { pw_id[n] = info[0]; pw_up[n] = info[1]; pw_bits[n] = info[TI_BITS]; ++n; }
     i = 0;
@@ -511,7 +516,9 @@ static int term_pw(int pid) {
 }
 
 static void gfx_draw(struct term *t, int ox, int oy) {
-    int i, *g, n, op, fb, clip, pw;
+    int i;
+    long *g;
+    int n, op, fb, clip, pw;
     // The last framebuffer covers the whole canvas, and what came before
     // it: drawn from there, with no black under it, and what follows it
     // kept to the canvas (only the canvas is drawn again after a frame)
@@ -545,7 +552,7 @@ static void gfx_draw(struct term *t, int ox, int oy) {
             // a window's own program's, by its pid (plan-compat32)
             pw = n >= 6 && (g[7] == 4 || g[7] == 8) ? g[7] : term_pw(t->pid);
             if (umapfrom(g[2], g[5] * g[4]) == 0 && umapfrom(g[6], 256 * pw) == 0)
-                d_blit8(ox, oy, g[3], g[4], (char *)g[2], g[5], (int *)(g[6] | (pw == 4 && sizeof(int) == 8 ? 1 : 0)), t->gw, t->gh);
+                d_blit8(ox, oy, g[3], g[4], (char *)g[2], g[5], (int *)(g[6] | (pw == 4 && sizeof(long) == 8 ? 1 : 0)), t->gw, t->gh);
             else d_rect(ox, oy, t->gw, t->gh, 0);
         }
         if (g[0] < 2) break;
@@ -604,7 +611,8 @@ static void term_type() {
 // without is not, so from its first instruction it sees a terminal.
 static char *sh_argv[3] = { "c4ix-sh.c4r", "-p", 0 };   // -p: the prompt on the input line
 static int start(struct term *t, char *path, int argc, char **argv) {
-    int pin[2], pout[2], s0, s1, s2;
+    long pin[2], pout[2];
+    int s0, s1, s2;
     t->pid = 0 - 1;
     term_type();
     if (upipe(pin) < 0) return 0;
@@ -712,7 +720,8 @@ int term_run(char *cmd) {
 // here. It is the shell's job, not the desktop's child, so the window
 // knows it has ended by the pipe, and closing the window ends it.
 static void term_adopt(int pid, char *title) {
-    int i, ok, pin[2], pout[2];
+    int i, ok;
+    long pin[2], pout[2];
     struct win *w;
     struct term *t;
     char name[48];
@@ -769,7 +778,7 @@ void term_close(struct win *w) {
 // Is the shell waiting for a program it ran? Then a prompt is that program's:
 // the shell mc keeps under its panels, or one at the far end of an ssh
 static int shell_waits(int pid) {
-    int ti[TASKINFO_WORDS];
+    long ti[TASKINFO_WORDS];
     int i;
     i = 0;
     while (utaskinfo(i, ti)) {

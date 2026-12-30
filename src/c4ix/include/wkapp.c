@@ -25,7 +25,7 @@ int wa_get32(char *p) {
     return v;
 }
 // an address's halves
-int wa_lo(char *p) { return (int)p; }
+int wa_lo(char *p) { return (int)(long)p; }
 int wa_hi(char *p) { if (sizeof(long) == 8) return ((long)p >> 16) >> 16; return 0; }
 
 void wkapp_flush() {

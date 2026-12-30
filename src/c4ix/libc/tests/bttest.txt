@@ -45,4 +45,13 @@ slash link: f nf/ 2 l2f/ nf 20 f l2f 17
 slash symlink: a nl/ 2 a l2f/ 17 a d/ 17
 slash readlink: l2f/ 20 l2d/ 22 l2f 0
 slash mkfifo: np/ 2 f/ 17 d/ 17
+setjmp: r = setjmp(b): 3
+setjmp: switch, longjmp(b, 0) comes back as 1, k 1
+setjmp: a member, from 51 calls deep: 9, 51 calls, pad 77
+setjmp: inside ?: 20
+setjmp: !setjmp in an assignment: 0
+setjmp: a comma's last: 8, k 6
+setjmp: sigsetjmp(b, 1): 4, SIGUSR1 blocked 0
+setjmp: sigsetjmp(b, 0): 2, SIGUSR1 blocked 1
+setjmp: sigsetjmp as a condition, back
 bttest: done

@@ -3422,3 +3422,57 @@ test-c4lc: `c4lc_lp64e.c` (Lisp and lc64, `-mlp64`, plain, `-O`,
 `-minline`): globals given `((void *)0)`, `(void *)0` and a macro of it, set
 by a constructor before main, keep what it set; a `(char *)0` and a float
 quotient, still start-up initializers, have their values.
+
+### 14.52 setjmp anywhere a statement may have it (plan-perl P1, 2026-12-30)
+
+C4IX's setjmp (libc's `__c4ix_setjmp`, src/c4ix/libc/posix.c) keeps its
+caller's frame link and return address. longjmp comes back through them,
+with sp where the call left it. So anything the statement had on the VM's
+stack when it called setjmp is gone by then: an assignment's address, an
+operand already pushed. A setjmp is safe only where its statement's stack
+holds nothing. That means the whole condition of an `if` or a `switch`, or a
+whole expression statement: the call itself, its `!` or cast, a comparison
+of it with a constant, or a comma ending in one of those. sigsetjmp is such
+a comma: `(__c4ix_sjmask(&b, s), __c4ix_setjmp(&b))`.
+
+Anywhere else (`r = setjmp(b)`, `env.ret = sigsetjmp(b, 1)`,
+`n = setjmp(b) == 0 ? 10 : 20`), the parser (p:sjfix, run on each
+statement) makes the statement a block. The setjmp is hoisted into an if of
+its own first:
+
+    if (__c4ix_setjmp(B)) $sjN = __c4ix_jmpval(B); else $sjN = 0;
+
+Then comes the statement, with `$sjN` where the call was. `$sjN` is an int
+the block declares first, so its frame slot is taken where the statement
+is, as a block's own declaration would be. c4fc numbers its locals in the
+order it reads them, so it gives the same slot (c4fc's rewrite, P1b). A comma whose last operand holds the setjmp has its other operands
+turned into statements before it. libc's longjmp keeps its value in word 3
+of the jmp_buf, and `__c4ix_jmpval` reads it back.
+
+The rest of the statement runs after the setjmp, which C leaves undefined
+for these uses anyway (C11 7.13.1.1).
+
+Refused, with a message:
+- a setjmp that isn't the whole condition of a loop;
+- a setjmp in a declaration's initializer;
+- two setjmps in one statement;
+- a jmp_buf named with side effects (it is read twice).
+
+Unchanged: a setjmp that was already safe compiles to the same code. Old and
+new compilers give the same bytes on every unit of the 64-bit disk and the
+32-bit images (see the commit). The generator's `g:sjcall?`, which keeps S
+around a setjmp in a function with alloca's words, also sees sigsetjmp's
+comma.
+
+sigsetjmp(b, 1) keeps the signal mask in words 5 and 6, with word 4 marking
+it, and siglongjmp puts it back. jmp_buf is eight longs at every size: at 32
+bits and at ILP64 that is the same size it was, and gcc's is one of the same
+struct.
+
+Tests are in bttest (src/c4ix/libc/tests): the assignment, a switch with
+longjmp(b, 0), a member set from a longjmp 51 calls deep, setjmp inside
+`?:`, `!setjmp` in an assignment, a comma's last operand, and sigsetjmp
+with and without the mask. Each is held to glibc's output, at 32 bits (MMU
+on and off) and at 64 bits (test-c4ix-libc64). perl 5.40 doesn't need this:
+its JMPENV_PUSH is `switch (setjmp(...))`. flex's `x = setjmp()`, which its
+fork rewrote, would compile unchanged now.

@@ -258,7 +258,8 @@ test-ce-importc      full   needs=python,e2fsprogs with=ports   ceimport in 64-b
 test-ce-db           full   needs=net,python,e2fsprogs,qemu with=ports   cedb and ceapi in 64-bit C4IX beside tools/ce/ce-oracle.mjs
 test-ce-lisp         quick  c4sp's string escapes and io:, net:, json:; ceapi's routes; the page (docs/codeengine.md)
 test-gcc-maps        full   needs=c4gcc  gcc's C4 target's source maps: a probe at -O0, -O2, -Os, -g against -g0, through the link and the importer (plan-cegcc C0)
-test-ce-pg           full   needs=c4gcc,e2fsprogs,m32 with=ports  cedb load and drop against a real PostgreSQL in 32-bit C4IX: three builds, every table checked against the store, a drop and a reload (plan-cepg P2)
+test-ce-pg           full   needs=c4gcc,e2fsprogs,m32 with=ports  cedb load and drop against a real PostgreSQL in 32-bit C4IX: three builds, every table checked against the store, a drop and a reload (plan-cepg P2); cedb -b pg answering, every answer the oracle's (P3)
+test-ce-pg64         full   needs=c4gcc,e2fsprogs with=ports  the same in 64-bit C4IX: the 32-bit PostgreSQL through compat32, a 64-bit cedb (plan-cepg P3)
 test-pgwire          quick  pgwire.c, cedb's PostgreSQL client, against tools/ce/fake-pg.mjs built three ways (32-bit, 64-bit, int a word); compiled by c4lc at 64 and 32 bits (plan-cepg P1)
 test-ce-stub         quick  the calls c4rlink leaves out (STUB) through c4r.js, the host importer, cedb's answers and the page (docs/codeengine.md)
 test-c4ix-apidispatch full  needs=net,python,e2fsprogs,qemu with=ports   httpd's -A upstreams, pipe and TCP (docs/codeengine.md)

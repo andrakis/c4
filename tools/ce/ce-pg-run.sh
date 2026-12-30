@@ -7,6 +7,9 @@
 #   check1: every build loaded;  a load of a build there refused;
 #   check2: build DROP (/mnt/a/drop.txt) dropped;  a drop of a build not there refused;
 #   check3: DROP loaded again (check1's lines again)
+# then (plan-cepg P3) /mnt/a/req.txt's requests (ce-dbtest.mjs --requests) answered by
+# cedb -1 - twice, from PostgreSQL (-b pg) into /mnt/a/ans-pg.txt and from the store
+# (ces1) into /mnt/a/ans-ces1.txt, each timed; the host compares both with the oracle.
 # Every line for the host starts PG, CE or CHK.
 B=/mnt/a/pg/bin
 ulimit -s 4096
@@ -44,6 +47,13 @@ echo "CE drop99 rc=$? $(grep -c 'is not in the database' /mnt/a/pglog/drop99.out
 /mnt/a/cedb.c4r load $d -D /mnt/a/db > /mnt/a/pglog/reload.out 2>&1
 echo "CE reload $d rc=$?"
 check 3
+for be in pg ces1; do
+  t0=$(date +%s)
+  if [ $be = pg ]; then /mnt/a/cedb.c4r -1 -b pg - < /mnt/a/req.txt > /mnt/a/ans-pg.txt 2> /mnt/a/pglog/serve-pg.err
+  else /mnt/a/cedb.c4r -1 -D /mnt/a/db - < /mnt/a/req.txt > /mnt/a/ans-ces1.txt 2> /mnt/a/pglog/serve-ces1.err; fi
+  echo "CE serve $be rc=$? $(( $(date +%s) - t0 )) s"
+  head -3 /mnt/a/pglog/serve-$be.err | sed "s/^/CE serve $be: /"
+done
 P "psql -h 127.0.0.1 -U cedb -d ce -X -At -c \"select pg_database_size('ce')\"" | sed 's/^/CE size /'
 du -s /mnt/a/pgdata | sed 's/^/CE du /'
 free | sed 's/^/CE free /' | head -3

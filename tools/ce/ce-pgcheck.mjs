@@ -63,6 +63,9 @@ for (const b of builds) {
   sql.push(`SELECT 'CHK patchblob ${b} ' || count(*) || ' ' || coalesce(md5(string_agg(md5(x.bytes), ',' ORDER BY i.id)), '-') FROM ce_images i JOIN ce_blobs x ON x.id = i.patches WHERE i.build = ${b};`);
   sql.push(`SELECT 'CHK texts ${b} ' || count(*) || ' ' || coalesce(md5(string_agg(md5(t.body) || ':' || array_to_string(t.lines, ' '), ',' ORDER BY f.id)), '-') FROM ce_files f JOIN ce_texts t ON t.id = f.textid WHERE f.build = ${b};`);
   sql.push(`SELECT 'CHK build ${b} ' || count(*) || ' ' || coalesce(md5(string_agg(info, '')), '-') FROM ce_builds WHERE id = ${b};`);
+  // the strings references name by handle (external names, stubs: kinds 5, 10, 11), each once
+  sql.push(`SELECT 'CHK strs ${b} ' || count(*) || ' ' || coalesce(md5(string_agg(s || ',' || name, E'\\n' ORDER BY s)), '-') FROM ce_strs WHERE build = ${b};`);
+  const hs = [...new Set(T.refs.filter(r => r.kind === 5 || r.kind === 10 || r.kind === 11).map(r => r.target | 0))].sort((x, y) => x - y);
   const imgs = T.images.map(im => readFileSync(join(s.dir, 'img', `${String(im.id).padStart(4, '0')}.c4r`)));
   const patches = T.images.map(im => {
     const p = Buffer.alloc(12 * im.npatch);
@@ -75,12 +78,13 @@ for (const b of builds) {
     return { f, body, lines };
   });
   if (out) {
-    want.push(line('imgblob', b, 0, ''), line('patchblob', b, 0, ''), line('texts', b, 0, ''), line('build', b, 0, ''));
+    want.push(line('imgblob', b, 0, ''), line('patchblob', b, 0, ''), line('texts', b, 0, ''), line('build', b, 0, ''), line('strs', b, 0, ''));
   } else {
     want.push(line('imgblob', b, imgs.length, md5(imgs.map(x => md5(x)).join(','))));
     want.push(line('patchblob', b, patches.length, md5(patches.map(x => md5(x)).join(','))));
     want.push(line('texts', b, texts.length, md5(texts.map(t => md5(t.body) + ':' + t.lines.join(' ')).join(','))));
     want.push(line('build', b, 1, md5(readFileSync(join(s.dir, 'build.txt')))));
+    want.push(line('strs', b, hs.length, md5(Buffer.from(hs.map(h => `${h},${s.str(h >>> 0)}`).join('\n'), 'latin1'))));
     T.images.forEach((im, k) => { usedBlobs.add(`0 ${im.crc | 0} ${im.size | 0}`); usedBlobs.add(`1 ${md5(patches[k])} ${patches[k].length}`); });
     for (const t of texts) usedTexts.add(`${t.f.crc | 0} ${t.f.textlen}`);
   }

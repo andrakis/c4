@@ -345,7 +345,10 @@ cedb off               stop, and not at boot
 cedb                   whether it is on, and running
 cedb -d|-f [OPTIONS]   serve in the background, or the foreground
 cedb -1 [OPTIONS] REQUEST...   each request answered on standard output
-OPTIONS: -p PORT (7070)  -D DIR (the store, /var/ce/db)  -b BACKEND (ces1)  -c KB (block cache, 4096)
+cedb -1 [OPTIONS] -            each line of standard input a request, answered so
+cedb load N, cedb drop N       a build copied into PostgreSQL, taken out (below, "PostgreSQL")
+OPTIONS: -p PORT (7070)  -D DIR (the store, /var/ce/db)  -b ces1|pg (ces1)  -c KB (block cache, 4096)
+         PostgreSQL's (-b pg, load, drop): -P HOST:PORT (127.0.0.1:5432)  -U USER (cedb)  -B DATABASE (ce)
 ```
 
 It is off until turned on, as c4exporter and sshd are. It serves anyone
@@ -981,6 +984,45 @@ The defaults are 127.0.0.1:5432, user `cedb` and database `ce`. The database sho
 Measured in test-ce-pg (32-bit C4IX under c4pc-host at its default speed), loads took
 175 s for 16 images of c4lc's tests (388 rows, 327 patches) and 477 s for four 64-bit
 programs (5,205 rows, 6,043 refs, 10,610 patches).
+
+**Answering from PostgreSQL** (`cedb -b pg`, P3):
+
+```
+cedb -f -b pg [-P HOST:PORT] [-U USER] [-B DATABASE] [-c KB]     serve the builds cedb load put there
+cedb on -b pg ...                                                 ... now and at every boot
+```
+
+Every request answers with the same bytes as from CES1, so ceapi, the page and the
+oracle are the same for both. One connection is kept, and made again when it is lost: a
+request asked while PostgreSQL is not there answers 500 with its reason.
+- **In SQL** (cedb.c, `pg_` requests): those that search a whole build, IMAGES, FILES,
+  FUNCS, SOURCE, LINE, AT, REFS, XREF and SEARCH, in a query or two each. CES1's index
+  orders are ORDER BY's. A u32 field that may be NONE is ordered as a u32. A filter
+  (`q=`) is a LIKE pattern, escaped. A page's total is `count(*) OVER ()`, or a count of
+  its own when the page is past the end.
+- **Over the backend interface** (`ce_pgx`, cepg.c): the requests that decode code (FUNC,
+  STATS, OPS, CMP, MATCH) run CES1's own code, over records fetched by one query first.
+  The decoded function's references and the listed span's rows come as a window. A
+  position before it reads as a record that sorts before what is asked for, one after it
+  as one that sorts after, so cedb's and c4rx's binary searches find the window and stop
+  at its end (`c4rx_prep`, the one hook c4rx has for this). Records are kept by build,
+  table and id between requests, up to 60,000 of them.
+- **Images and patch tables** are fetched whole and kept, by blob across builds, in an LRU
+  cache of `-c` KB.
+- **`ce_strs`** holds the CES1 strings that are still handles: a reference's target to an
+  external name (from code or data) or a stub's, kinds 5, 10 and 11. `cedb load` writes it.
+- **A build dropped and loaded again** with the same id is found by its `loaded` time:
+  what cedb keeps for it, CMP's sides too, is worked out again.
+
+**On a host** (`tools/ce/cedb-host.sh`, `tools/ce/ce-host.h`: POSIX under C4IX's names),
+cedb builds natively, as is, three ways (64-bit, `CE_M32=1` 32-bit, `CE_ILP64=1` int a
+word as in 64-bit C4IX). It serves on 127.0.0.1 only. Against a PostgreSQL of the host's,
+ce-dbtest.mjs asks it the whole list in seconds, every answer the oracle's. It is for
+working on cedb; the tests run it in C4IX.
+
+First numbers, from test-ce-pg (cedb and PostgreSQL in the same 32-bit machine under
+c4pc-host, the machine's seconds): the quick list of 725 requests took 345 s from
+PostgreSQL and 58 s from CES1. The comparison proper is ce-bench's, on Cyron (plan-cepg P5).
 ## The backend interface
 
 cedb's requests are written once, over a store's tables (`struct ce_be`,
@@ -1025,6 +1067,6 @@ stores them (`ce-write-ces1.mjs`; `ces1_write.c`).
 | test-ce-remote | full | `tools/ce/ce-remote-check.mjs` ("Deploying", step 6) against `tools/ce/ce-serve.mjs` on this host: the page and ceapi (the native c4sp) over a store of the 64-bit disk's programs. Given the store as a folder, every check and request ok; as a tar, unpacked under `--work` and removed after. What it must catch: another store's build (its `rev`), `/api/builds` FAILED even with `--every 25`; a page file not the tree's, that file FAILED; nothing at the address, FAILED at once; no store named, or a folder that is no store, exit 2 |
 | test-ce-lisp | quick | `tools/ce/probe-ce.lisp` with the native c4sp, talking CE1 to `tools/ce/fake-cedb.mjs`, prints `probe-ce.txt` exactly: every escape, `io:`, `net:` and `json:`. Its written form (`c4sp -p`) is a fixed point and runs the same. ceapi's routes: each request of `tools/ce/api-cases.txt` to `fake-cedb.mjs --echo`, the request it made of cedb or the status it answered itself, and 502 with no cedb (`tools/ce/ce-apitest.mjs`). The page: its HTML from answers shaped as cedb's, every kind of operand, a listing in pages, source and references; comparing (plan-cegcc C3): builds' labels and the order offered, base names, library code, CMP's rows (clones summed, only in A or B), their filters, orders and totals, the table, opcodes, the diff, B's rows on A's files, B's links, two counts a source line, `&c=`; the image picker's tree of a build's folders, and the picker driven on stand-in elements (folders opened and shut, a filter typed, Up, Down, Enter and Escape); and ce.js against ce-lib.js and index.html (`tools/ce/ce-page.mjs`) |
 | test-gcc-maps | full | gcc's C4 target's source maps (plan-cegcc C0): `tools/ce/gccmap-probe.c` at -O0, -O2 and -Os, with `-g` and `-g0`, as objects and linked images, read by libjs/c4r.js (`tools/ce/gccmap-check.mjs`): `-g` changes no code, data, patch or symbol, only the trailer; the probe in the map's files with its size and CRC-32; its functions (gcc's clones by their names, `kept.constprop.0`); every row's line in the file and rows in order; every line marked `r` with a row at -O0; an inlined static's code with rows, at its own line or the call's; the map through the link. Then the -O2 image imported and ce-check'd. Needs C4_GCC |
-| test-ce-pg | full | `cedb load` and `drop` against a real PostgreSQL 17 (the postgres port's tree) in 32-bit C4IX under c4pc-host, started as test-postgres starts it (`tools/ce/ce-pg-run.sh`), with a 32-bit cedb. Builds 1 and 2 (c4lc's tests two ways, a set) and 3 (four 64-bit programs) loaded and timed. Every table of every build checked row for row against the CES1 store, a count and an MD5 each, the images', patch tables' and sources' bytes too (`tools/ce/ce-pgcheck.mjs`). A second load refused. Build 2 dropped: its rows gone, the blobs and texts only it used gone, the 16 sources it shares with build 1 kept. A drop of a build not there refused. Build 2 loaded again, every check as before |
+| test-ce-pg | full | `cedb load` and `drop` against a real PostgreSQL 17 (the postgres port's tree) in 32-bit C4IX under c4pc-host, started as test-postgres starts it (`tools/ce/ce-pg-run.sh`), with a 32-bit cedb. Builds 1 and 2 (c4lc's tests two ways, a set) and 3 (four 64-bit programs) loaded and timed. Every table of every build checked row for row against the CES1 store, a count and an MD5 each, the images', patch tables' and sources' bytes too (`tools/ce/ce-pgcheck.mjs`). A second load refused. Build 2 dropped: its rows gone, the blobs and texts only it used gone, the 16 sources it shares with build 1 kept. A drop of a build not there refused. Build 2 loaded again, every check as before. Then ce-dbtest.mjs's quick list (725 requests of these builds; `CE_ALL=1` the whole list) answered in the machine by `cedb -1 -b pg -` from PostgreSQL and `cedb -1 -` from the store, each timed, and every answer of both compared with the oracle's on the host (`ce-dbtest.mjs --answers`) |
 | test-pgwire | quick | pgwire.c built on this host with `tools/ce/pgw-host.h` (POSIX under C4IX's names) three ways (32-bit, 64-bit, and int a word as in 64-bit C4IX), each driver (`tools/ce/pgw-test.c`) against `tools/ce/fake-pg.mjs`, 37 steps: trust, MD5 (right and wrong password), cleartext, SCRAM refused, a refused port, no such host; rows with NULLs and bytea, 20,000 rows, a 300,000-byte value, two results in one query, a notice, an empty query, an error and the next query, COPY of 70 KB read back, COPY refused both ways, the server cutting the connection, answers a few bytes at a time, and two answers not well made; quoting, bytea and MD5's test vectors (`tools/ce/pgwire-test.mjs`). Then pgwire.c compiled by c4lc for 64- and 32-bit C4IX |
 | test-ce-stub | quick | The calls c4rlink leaves out (docs/c4-explorer.md 2.7): `tools/ce/stub-probe.c` and `stub-probe-b.c` (two empty functions, one returning 1) compiled `-g -c` and linked as c4rlink links by default, `--no-gc`, `--no-stubs` and `-g0`; the default image runs. Its STUB chunk names the three calls by address, each on main's ADJ 0 or IMM 1 in c4r.js's analyse, before SMAP; the callees and an uncalled function gone; `--no-gc` four calls, `--no-stubs` none and the JSRs, `-g0` no chunk and the same code. Imported by the host importer (ce-check passes); the oracle's FUNC gives kind 11 with the names, REFS and XREF kind=11 the calls; the page says "call to empty I_StartFrame removed by c4rlink" there (`tools/ce/ce-stub-check.mjs`) |

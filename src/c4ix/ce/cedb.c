@@ -11,8 +11,12 @@
 //                        a copy started, its task id in /tmp/cedb.pid
 //   cedb -f [OPTIONS]    serve, in the foreground
 //   cedb -1 [OPTIONS] REQUEST...   each request answered on standard output
-// OPTIONS: -p PORT (7070), -D DIR (the store, /var/ce/db), -b BACKEND (ces1),
-// -c KB (the block cache, 4096)
+//   cedb -1 [OPTIONS] -  each line of standard input a request, answered
+//   cedb load N, drop N  a build copied into PostgreSQL, taken out (plan-cepg)
+// OPTIONS: -p PORT (7070), -D DIR (the store, /var/ce/db), -b BACKEND (ces1,
+// or pg: PostgreSQL's, as cedb load puts builds there), -c KB (the block
+// cache, 4096; pg's cache of images), and PostgreSQL's -P HOST:PORT
+// (127.0.0.1:5432), -U USER (cedb), -B DATABASE (ce)
 //
 // CE1 (docs/codeengine.md): a request is a line, "VERB key=value ...", the
 // values %-escaped; the answer is "STATUS LENGTH" and a newline, then LENGTH
@@ -32,11 +36,27 @@
 // network you trust.
 
 #include "ce_backend.h"
+#ifndef CE_HOST
 #include "c4ix_net.h"
+#endif
 #include "pgwire.h"
-// cepg.c (plan-cepg): the store in PostgreSQL
+// cepg.c (plan-cepg): the store in PostgreSQL, and the backend over it (ce_pgx)
 int cepg_load(struct ce_be *be, struct pgw *c, int build, int quiet);
 int cepg_drop(struct pgw *c, int build, int quiet);
+int pgx_connect(struct pgw *c, char *host, int port, char *user, char *db);
+int pgx_query(char *sql);
+int pgx_int(int row, int field);
+void pq_start();
+void pq_s(char *s);
+void pq_n(int v);
+void pq_q(char *s);
+void pq_like(char *q);
+char *pq_sql();
+int pgx_names(struct c4rx *x);
+int pgx_rows(int *im, int from, int to);
+int pgx_rowsupto(int *im, int off0, int last);
+int pgx_imgfuncs(int *im);
+int pgx_imagebypath(char *path);
 
 enum {
     PORT = 7070, O_NONBLOCK = 2048, SIGTERM = 15, SIGKILL = 9,
@@ -46,6 +66,7 @@ enum {
 
 char ce_err[256];
 int ce_cache_kb = 4096;
+int ce_gen;
 
 static char *me = "cedb";
 static char *RC = "/etc/rc";
@@ -53,6 +74,9 @@ static char *PIDF = "/tmp/cedb.pid";
 static char *BIN = "/bin/cedb";
 static char *DB = "/var/ce/db";
 static struct ce_be *be;
+static int pgmode;                        // -b pg: PostgreSQL's, the pg_ requests below
+static struct pgw *pc;
+static int pgerr();
 
 int ce_ucmp(int a, int b) {
     if ((a < 0) != (b < 0)) return a < 0 ? 1 : -1;
@@ -60,11 +84,11 @@ int ce_ucmp(int a, int b) {
 }
 
 static int usage() {
-    ufprintf(STDERR, "usage: cedb on [-p PORT] [-D DIR] [-b BACKEND] [-c KB]   serve now and at every boot (port %d, %s)\n", PORT, DB);
+    ufprintf(STDERR, "usage: cedb on [-p PORT] [-D DIR] [-b ces1|pg] [-c KB] [PG]   serve now and at every boot (port %d, %s)\n", PORT, DB);
     ufprintf(STDERR, "       cedb off              stop, and not at boot\n");
     ufprintf(STDERR, "       cedb                  whether it is on\n");
     ufprintf(STDERR, "       cedb -d|-f [OPTIONS]  serve, in the background or the foreground\n");
-    ufprintf(STDERR, "       cedb -1 [OPTIONS] REQUEST...   the answers on standard output\n");
+    ufprintf(STDERR, "       cedb -1 [OPTIONS] REQUEST...   the answers on standard output (REQUEST -: each line of standard input)\n");
     ufprintf(STDERR, "       cedb load N [-D DIR] [PG]      build N of the store copied into PostgreSQL (plan-cepg)\n");
     ufprintf(STDERR, "       cedb drop N [PG]               build N taken out of PostgreSQL\n");
     ufprintf(STDERR, "       PG: -P HOST:PORT (127.0.0.1:5432) -U USER (cedb) -B DATABASE (ce)\n");
@@ -480,6 +504,8 @@ static int v_func() {
     if (done()) return perr;
     if (id >= be->count(CE_FUNCS)) return fail(404, "no function", 0);
     if (c4rx_decode(be, id, &x, 1) < 0) { c4rx_free(&x); return fail(500, "its code cannot be read", 0); }
+    // PostgreSQL's: what the operands name, in one query
+    if (pgmode && pgx_names(&x) < 0) { c4rx_free(&x); return pgerr(); }
     end = x.fr[FN_START] + x.fr[FN_WORDS];
     first = 0; last = x.n; from = x.fr[FN_START]; to = end;
     if (paged) {
@@ -507,6 +533,7 @@ static int v_func() {
     }
     oc(']');
     okey("rows"); oc('[');
+    if (pgmode && pgx_rows(x.im, from, to) < 0) { c4rx_free(&x); return pgerr(); }
     lo = lowerf(CE_ROWS, x.im[IM_ROW0], x.im[IM_ROW0] + x.im[IM_NROW], RW_OFF, from);
     hi = x.im[IM_ROW0] + x.im[IM_NROW];
     while (lo < hi) {
@@ -703,6 +730,7 @@ static int v_stats() {
     if (a2) {
         if ((s = getimage("image"))) return s;
         if (done()) return perr;
+        if (pgmode && pgx_imgfuncs(im) < 0) return pgerr();
         oc('{'); kn("build", build); kn("image", im[IM_ID]);
         okey("funcs"); oc('[');
         k = 0;
@@ -719,6 +747,7 @@ static int v_stats() {
     if (done()) return perr;
     if (id >= be->count(CE_FUNCS) || be->rec(CE_FUNCS, id, f) < 0) return fail(404, "no function", 0);
     if (c4rx_decode(be, id, &x, 0) < 0) { c4rx_free(&x); return fail(500, "its code cannot be read", 0); }
+    if (pgmode && x.n && pgx_rowsupto(x.im, x.off[0], x.off[x.n - 1]) < 0) { c4rx_free(&x); return pgerr(); }
     // each instruction's row: the image's last at or before it
     pf = (int *)malloc((x.n + 1) * sizeof(int));
     pl = (int *)malloc((x.n + 1) * sizeof(int));
@@ -777,6 +806,7 @@ static int livebuild(int b) {
 static char pb[1024];
 static int image_by_path(char *path) {
     int lo, hi, m, c, r[IM_N];
+    if (pgmode) return pgx_imagebypath(path);
     lo = 0; hi = be->count(CE_IMAGES);
     while (lo < hi) {
         m = lo + (hi - lo) / 2;
@@ -808,7 +838,7 @@ struct side {
 static struct side ca, cb, cm;
 // the sides of the last CMP, kept for its next page: (build, image, other) of
 // them, or cbuild -1. Builds are never rewritten, so they stay right.
-static int cbuild = -1, cimage, cother;
+static int cbuild = -1, cimage, cother, cgen;
 static int spool(struct side *s, char *t, int n) {
     char *p;
     int at, c;
@@ -845,6 +875,7 @@ static int side_load(struct side *s, int *imr, int decode) {
     struct c4rx x;
     int k, n, b, i, j, gap, t, f[FN_N], fi[FI_N];
     side_free(s);
+    if (pgmode && pgx_imgfuncs(imr) < 0) return pgerr();
     n = imr[IM_NFUNC];
     s->image = imr[IM_ID]; s->code = imr[IM_CODE]; s->data = imr[IM_DATA]; s->memsz = imr[IM_MEMSZ];
     s->total = 0; s->n = n;
@@ -914,7 +945,7 @@ static int v_cmp() {
     page();
     if (done()) return perr;
     if (!livebuild(other)) return fail(404, "no such build", 0);
-    if (cbuild != build || cimage != im[IM_ID] || cother != other) {
+    if (cbuild != build || cimage != im[IM_ID] || cother != other || cgen != ce_gen) {
         cbuild = -1;
         be->str(im[IM_PATH], kb, 1024);
         t = malloc(1100);
@@ -926,7 +957,7 @@ static int v_cmp() {
         free(t);
         be->rec(CE_IMAGES, i, r);
         if ((s = side_load(&cb, r, 1))) { side_free(&ca); side_free(&cb); return s; }
-        cbuild = build; cimage = im[IM_ID]; cother = other;
+        cbuild = build; cimage = im[IM_ID]; cother = other; cgen = ce_gen;
     }
     // the keys of both, merged in order: counted, then the page written
     oc('{'); kn("build", build); kn("image", ca.image); kn("other", other); kn("oimage", cb.image);
@@ -1096,6 +1127,312 @@ static int v_builds() {
     return 200;
 }
 
+// ---- the requests asked of PostgreSQL in SQL (cedb -b pg, plan-cepg P3) ------
+// Each is its CES1 twin's above in a query or two: the same checks in the
+// same order, the same JSON, the same order of items (CES1's indexes' order
+// as ORDER BY; a u32 field that may be NONE ordered as a u32). What decodes
+// code (FUNC, STATS, OPS, CMP, MATCH) runs the twins themselves, over ce_pgx,
+// which their one query fills first (the pgx_ calls in them).
+
+static int pgerr() { return fail(500, "the database: ", ce_err); }
+static int pi(int r, int f) { return pgx_int(r, f); }
+static char *pv(int r, int f) { char *s; s = pgw_val(pc, r, f); return s ? s : ""; }
+static int pgrun() { return pgx_query(pq_sql()); }
+// a page's total: the first row's count(*) OVER (), or (no row on the page) a count of its own
+static int pgtotal(char *from) {
+    if (pc->nr) return pi(0, 0);
+    pq_start(); pq_s("SELECT count(*) "); pq_s(from);
+    if (pgrun() < 0) return -1;
+    return pi(0, 0);
+}
+// the FROM and WHERE of a request, kept for its total
+static char pgw_[9000];
+static void pgwhere() { char *q; q = pq_sql(); if (ustrlen(q) < 8990) ustrcpy(pgw_, q); else pgw_[0] = 0; }
+
+static int pg_images() {
+    char *q;
+    int k, total;
+    q = arg("q");
+    page();
+    if (done()) return perr;
+    pq_start(); pq_s("FROM ce_images WHERE build = "); pq_n(build);
+    if (q && *q) { pq_s(" AND path LIKE "); pq_like(q); }
+    pgwhere();
+    pq_start(); pq_s("SELECT count(*) OVER (), id, path, size, crc, bits, code, data, memsz, entry, nfunc, nrow, nsym, nref, npatch, nfiles ");
+    pq_s(pgw_); pq_s(" ORDER BY id OFFSET "); pq_n(pstart); pq_s(" LIMIT "); pq_n(pcount);
+    if (pgrun() < 0) return pgerr();
+    oc('{'); kn("build", build);
+    okey("items"); oc('[');
+    k = 0;
+    while (k < pc->nr) {
+        osep(); oc('{');
+        kn("id", pi(k, 1)); ks("path", pv(k, 2)); kn("size", pi(k, 3)); kn("crc", pi(k, 4)); kn("bits", pi(k, 5));
+        kn("code", pi(k, 6)); kn("data", pi(k, 7)); kn("memsz", pi(k, 8)); kn("entry", pi(k, 9));
+        kn("funcs", pi(k, 10)); kn("rows", pi(k, 11)); kn("syms", pi(k, 12)); kn("refs", pi(k, 13));
+        kn("patches", pi(k, 14)); kn("files", pi(k, 15));
+        oc('}');
+        ++k;
+    }
+    oc(']');
+    if ((total = pgtotal(pgw_)) < 0) return pgerr();
+    kn("total", total); kn("start", pstart); oc('}');
+    return 200;
+}
+
+static int pg_files() {
+    int s, k;
+    if ((s = getimage("image"))) return s;
+    if (done()) return perr;
+    pq_start(); pq_s("SELECT f.id, f.path, f.size, f.crc, f.flags, f.nlines FROM ce_imgfiles i JOIN ce_files f ON f.build = i.build AND f.id = i.file WHERE i.build = ");
+    pq_n(build); pq_s(" AND i.image = "); pq_n(im[IM_ID]); pq_s(" ORDER BY i.file");
+    if (pgrun() < 0) return pgerr();
+    oc('{'); kn("build", build); kn("image", im[IM_ID]);
+    okey("items"); oc('[');
+    k = 0;
+    while (k < pc->nr) {
+        osep(); oc('{');
+        kn("id", pi(k, 0)); ks("path", pv(k, 1)); kn("size", pi(k, 2)); kn("crc", pi(k, 3)); kn("flags", pi(k, 4)); kn("lines", pi(k, 5));
+        oc('}');
+        ++k;
+    }
+    oc(']'); oc('}');
+    return 200;
+}
+
+// a function's fields from row K's column F on (id, name, start, words, file, line, endline, flags, nth), as ofunc writes them
+static void pgfunc(int k, int f) {
+    kn("id", pi(k, f)); ks("name", pv(k, f + 1)); kn("start", pi(k, f + 2)); kn("words", pi(k, f + 3));
+    kx("file", pi(k, f + 4)); kn("line", pi(k, f + 5)); kn("endline", pi(k, f + 6)); kn("flags", pi(k, f + 7)); kn("nth", pi(k, f + 8));
+}
+static int pg_funcs() {
+    char *q, *sort;
+    int s, k, total, rows;
+    if ((s = getimage("image"))) return s;
+    q = arg("q");
+    sort = arg("sort");
+    page();
+    if (done()) return perr;
+    sortby = 0;
+    if (sort && !ustrcmp(sort, "name")) sortby = 1;
+    else if (sort && !ustrcmp(sort, "size")) sortby = 2;
+    else if (sort && ustrcmp(sort, "addr")) { perror_("sort is addr, name or size", 0, 0); return perr; }
+    pq_start(); pq_s("FROM ce_funcs WHERE build = "); pq_n(build);
+    pq_s(" AND id >= "); pq_n(im[IM_FUNC0]); pq_s(" AND id < "); pq_n(im[IM_FUNC0] + im[IM_NFUNC]);
+    if (q && *q) { pq_s(" AND name LIKE "); pq_like(q); }
+    pgwhere();
+    pq_start(); pq_s("SELECT count(*) OVER (), id, name, start, words, file, line, endline, flags, nth "); pq_s(pgw_);
+    pq_s(sortby == 1 ? " ORDER BY name, id" : sortby == 2 ? " ORDER BY words DESC, id" : " ORDER BY id");
+    pq_s(" OFFSET "); pq_n(pstart); pq_s(" LIMIT "); pq_n(pcount);
+    if (pgrun() < 0) return pgerr();
+    // (no row on the page: the total asked for on its own, and nothing to list)
+    rows = pc->nr;
+    if ((total = pgtotal(pgw_)) < 0) return pgerr();
+    oc('{'); kn("build", build); kn("image", im[IM_ID]); kn("total", total); kn("start", pstart);
+    okey("items"); oc('[');
+    k = 0;
+    while (k < rows) { osep(); oc('{'); pgfunc(k, 1); oc('}'); ++k; }
+    oc(']'); oc('}');
+    return 200;
+}
+
+// an int[]'s text ("{0,15,30}") into OUT, at most MAX: how many
+static int pgints(char *s, int *out, int max) {
+    int n, v, neg;
+    n = 0;
+    if (*s == '{') ++s;
+    while (*s && *s != '}' && n < max) {
+        neg = *s == '-'; if (neg) ++s;
+        v = 0;
+        while (*s >= '0' && *s <= '9') { v = v * 10 + (*s - '0'); ++s; }
+        out[n++] = neg ? 0 - v : v;
+        if (*s == ',') ++s;
+    }
+    return n;
+}
+static int pgls[504];
+static int pg_source() {
+    int id, first, count, n, a, b, len, N, L, nl, tl, base, blen, nls, want;
+    char *body;
+    id = num("file", NODEF);
+    first = num("start", 1);
+    count = num("count", MAXCOUNT);
+    if (count > MAXCOUNT) perror_("count is at most 500", 0, 0);
+    if (done()) return perr;
+    if (id >= be->count(CE_FILES)) return fail(404, "no file", 0);
+    // lines N..L, each one's start and the one after it, and their text in one piece
+    N = first < 1 ? 1 : first;
+    L = first > 2147483646 - count ? 2147483646 : first + count - 1;
+    want = N <= L;
+    pq_start(); pq_s("SELECT f.path, f.flags, f.nlines, f.textlen, ");
+    if (want) {
+        pq_s("t.lines["); pq_n(N); pq_s(":"); pq_n(L + 1); pq_s("], substr(t.body, t.lines["); pq_n(N);
+        pq_s("] + 1, coalesce(t.lines["); pq_n(L + 1); pq_s("], f.textlen) - t.lines["); pq_n(N); pq_s("])");
+    } else pq_s("NULL, NULL");
+    pq_s(" FROM ce_files f LEFT JOIN ce_texts t ON t.id = f.textid WHERE f.build = "); pq_n(build); pq_s(" AND f.id = "); pq_n(id);
+    if (pgrun() < 0) return pgerr();
+    if (pc->nr != 1) return fail(404, "no file", 0);
+    if (!(pi(0, 1) & FF_TEXT)) return fail(404, "no text stored for the file", 0);
+    nl = pi(0, 2); tl = pi(0, 3);
+    nls = pgw_val(pc, 0, 4) ? pgints(pv(0, 4), pgls, MAXCOUNT + 2) : 0;
+    body = pv(0, 5); blen = pgw_len(pc, 0, 5);
+    base = nls ? pgls[0] : 0;
+    oc('{'); kn("build", build); kn("file", id); ks("path", pv(0, 0)); kn("lines", nl); kn("start", first);
+    okey("text"); oc('[');
+    n = N;
+    while (want && n <= L && n <= nl && n - N < nls) {
+        a = pgls[n - N];
+        b = n < nl ? (n - N + 1 < nls ? pgls[n - N + 1] : tl) : tl;
+        len = b - a;
+        if (len < 0) len = 0;
+        if (a - base + len > blen) len = blen - (a - base);
+        if (len < 0) len = 0;
+        if (len > 0 && body[a - base + len - 1] == 10) --len;
+        osep(); oqn(body + (a - base), len);
+        ++n;
+    }
+    oc(']'); oc('}');
+    return 200;
+}
+
+static int pg_line() {
+    int file, line, img, k;
+    file = num("file", NODEF);
+    line = num("line", NODEF);
+    img = num("image", -1);
+    if (done()) return perr;
+    if (file >= be->count(CE_FILES)) return fail(404, "no file", 0);
+    if (img >= be->count(CE_IMAGES)) return fail(404, "no image", 0);
+    // each row of the line: its image, the function there, and its span (to the
+    // image's next row, or its code's end)
+    pq_start();
+    pq_s("SELECT r.image, r.off, coalesce((SELECT n.off FROM ce_rows n WHERE n.build = r.build AND n.image = r.image AND (n.off, n.pos) > (r.off, r.pos)"
+         " ORDER BY n.off, n.pos LIMIT 1), i.code), CASE WHEN r.off >= i.code THEN NULL ELSE (SELECT f.id FROM ce_funcs f"
+         " WHERE f.build = r.build AND f.image = r.image AND f.start <= r.off ORDER BY f.start DESC, f.id DESC LIMIT 1) END"
+         " FROM ce_rows r JOIN ce_images i ON i.build = r.build AND i.id = r.image WHERE r.build = ");
+    pq_n(build); pq_s(" AND r.file = "); pq_n(file); pq_s(" AND r.line = "); pq_n(line);
+    if (img >= 0) { pq_s(" AND r.image = "); pq_n(img); }
+    pq_s(" ORDER BY r.image, r.off, r.pos");
+    if (pgrun() < 0) return pgerr();
+    oc('{'); kn("build", build); kn("file", file); kn("line", line);
+    okey("items"); oc('[');
+    k = 0;
+    while (k < pc->nr) {
+        osep(); oc('{');
+        kn("image", pi(k, 0)); kx("func", pi(k, 3)); kn("from", pi(k, 1)); kn("to", pi(k, 2));
+        oc('}');
+        ++k;
+    }
+    oc(']'); oc('}');
+    return 200;
+}
+
+static int pg_at() {
+    int s, off, fn;
+    if ((s = getimage("image"))) return s;
+    off = num("off", NODEF);
+    if (done()) return perr;
+    pq_start();
+    pq_s("SELECT (SELECT id FROM ce_funcs WHERE build = "); pq_n(build); pq_s(" AND image = "); pq_n(im[IM_ID]);
+    pq_s(" AND start <= "); pq_n(off); pq_s(" ORDER BY start DESC, id DESC LIMIT 1), r.off, r.file, r.line FROM (SELECT 1) d LEFT JOIN LATERAL"
+         " (SELECT off, file, line FROM ce_rows WHERE build = "); pq_n(build); pq_s(" AND image = "); pq_n(im[IM_ID]);
+    pq_s(" AND off <= "); pq_n(off); pq_s(" ORDER BY off DESC, pos DESC LIMIT 1) r ON true");
+    if (pgrun() < 0) return pgerr();
+    fn = off >= im[IM_CODE] || !im[IM_NFUNC] ? CE_NONE : pi(0, 0);
+    oc('{'); kn("build", build); kn("image", im[IM_ID]); kn("off", off); kx("func", fn);
+    okey("row");
+    if (off >= im[IM_CODE] || !pgw_val(pc, 0, 1)) os("null");
+    else { oc('{'); kn("off", pi(0, 1)); kx("file", pi(0, 2)); kn("line", pi(0, 3)); oc('}'); }
+    oc('}');
+    return 200;
+}
+
+// a reference from row K (image, fromfunc, fromsym, at, kind, target, delta from column F), as oref writes one
+static void pgref(int k, int f) {
+    osep(); oc('{');
+    kn("image", pi(k, f)); kx("from", pi(k, f + 1)); kx("fromsym", pi(k, f + 2)); kn("at", pi(k, f + 3));
+    kn("kind", pi(k, f + 4)); kx("target", pi(k, f + 5)); kd("delta", pi(k, f + 6));
+    oc('}');
+}
+static char *refcols = "image, fromfunc, fromsym, at, kind, target, delta";
+// refs-to.idx's order for one (kind, target): the u32 fields, which may be NONE, as u32s
+static char *refsort = "image, (fromfunc::int8 & 4294967295), (fromsym::int8 & 4294967295), (at::int8 & 4294967295), pos";
+static int pg_refs() {
+    int id, k, f[FN_N];
+    id = num("func", NODEF);
+    if (done()) return perr;
+    if (id >= be->count(CE_FUNCS) || be->rec(CE_FUNCS, id, f) < 0) return fail(404, "no function", 0);
+    pq_start(); pq_s("SELECT "); pq_s(refcols); pq_s(" FROM ce_refs WHERE build = "); pq_n(build);
+    pq_s(" AND image = "); pq_n(f[FN_IMAGE]); pq_s(" AND fromfunc = "); pq_n(id); pq_s(" ORDER BY pos");
+    if (pgrun() < 0) return pgerr();
+    oc('{'); kn("build", build); kn("func", id);
+    okey("out"); oc('[');
+    k = 0; while (k < pc->nr) { pgref(k, 0); ++k; }
+    oc(']');
+    // calls, addresses taken, code addresses, data's function pointers: in that order
+    pq_start(); pq_s("SELECT "); pq_s(refcols); pq_s(" FROM ce_refs WHERE build = "); pq_n(build);
+    pq_s(" AND kind IN (1, 2, 7, 8) AND target = "); pq_n(id);
+    pq_s(" ORDER BY kind, "); pq_s(refsort);
+    if (pgrun() < 0) return pgerr();
+    okey("in"); oc('[');
+    k = 0; while (k < pc->nr) { pgref(k, 0); ++k; }
+    oc(']'); oc('}');
+    return 200;
+}
+
+static int pg_xref() {
+    int kind, target, k, total, rows;
+    kind = num("kind", NODEF);
+    target = num("target", NODEF);
+    page();
+    if (done()) return perr;
+    pq_start(); pq_s("FROM ce_refs WHERE build = "); pq_n(build); pq_s(" AND kind = "); pq_n(kind); pq_s(" AND target = "); pq_n(target);
+    pgwhere();
+    pq_start(); pq_s("SELECT count(*) OVER (), "); pq_s(refcols); pq_s(" "); pq_s(pgw_); pq_s(" ORDER BY "); pq_s(refsort);
+    pq_s(" OFFSET "); pq_n(pstart); pq_s(" LIMIT "); pq_n(pcount);
+    if (pgrun() < 0) return pgerr();
+    rows = pc->nr;
+    if ((total = pgtotal(pgw_)) < 0) return pgerr();
+    oc('{'); kn("build", build); kn("kind", kind); kn("target", target); kn("total", total); kn("start", pstart);
+    okey("items"); oc('[');
+    k = 0; while (k < rows) { pgref(k, 1); ++k; }
+    oc(']'); oc('}');
+    return 200;
+}
+
+static int pg_search() {
+    char *q, *kind;
+    int kn_, k, w, total;
+    q = arg("q");
+    kind = arg("kind");
+    page();
+    if (done()) return perr;
+    kn_ = 0;
+    if (kind && *kind) {
+        k = 1;
+        while (k <= 4 && ustrcmp(kind, nkind[k])) ++k;
+        if (k > 4) { perror_("kind is image, file, func or global", 0, 0); return perr; }
+        kn_ = k;
+    }
+    pq_start(); pq_s("FROM ce_names WHERE build = "); pq_n(build);
+    if (q && *q) { pq_s(" AND name LIKE "); pq_like(q); }
+    if (kn_) { pq_s(" AND (what >> 28) & 15 = "); pq_n(kn_); }
+    pgwhere();
+    pq_start(); pq_s("SELECT count(*) OVER (), name, what "); pq_s(pgw_); pq_s(" ORDER BY pos OFFSET "); pq_n(pstart); pq_s(" LIMIT "); pq_n(pcount);
+    if (pgrun() < 0) return pgerr();
+    oc('{'); kn("build", build);
+    okey("items"); oc('[');
+    k = 0;
+    while (k < pc->nr) {
+        w = pi(k, 2);
+        osep(); oc('{'); ks("kind", ((w >> 28) & 15) <= 4 ? nkind[(w >> 28) & 15] : ""); kn("id", w & 268435455); ks("name", pv(k, 1)); oc('}');
+        ++k;
+    }
+    oc(']');
+    if ((total = pgtotal(pgw_)) < 0) return pgerr();
+    kn("total", total); kn("start", pstart); oc('}');
+    return 200;
+}
+
 // LINE answered into ob (from OHEAD): its status
 static int answer(char *line) {
     int k, st;
@@ -1122,16 +1459,16 @@ static int answer(char *line) {
     while (k < nbuild && bid[k] != build) ++k;
     if (k == nbuild) return fail(404, "no such build", 0);
     if (be->use(build) < 0) return fail(500, "the build cannot be read: ", ce_err);
-    if (!ustrcmp(verb, "IMAGES")) st = v_images();
-    else if (!ustrcmp(verb, "FILES")) st = v_files();
-    else if (!ustrcmp(verb, "FUNCS")) st = v_funcs();
+    if (!ustrcmp(verb, "IMAGES")) st = pgmode ? pg_images() : v_images();
+    else if (!ustrcmp(verb, "FILES")) st = pgmode ? pg_files() : v_files();
+    else if (!ustrcmp(verb, "FUNCS")) st = pgmode ? pg_funcs() : v_funcs();
     else if (!ustrcmp(verb, "FUNC")) st = v_func();
-    else if (!ustrcmp(verb, "SOURCE")) st = v_source();
-    else if (!ustrcmp(verb, "LINE")) st = v_line();
-    else if (!ustrcmp(verb, "AT")) st = v_at();
-    else if (!ustrcmp(verb, "REFS")) st = v_refs();
-    else if (!ustrcmp(verb, "XREF")) st = v_xref();
-    else if (!ustrcmp(verb, "SEARCH")) st = v_search();
+    else if (!ustrcmp(verb, "SOURCE")) st = pgmode ? pg_source() : v_source();
+    else if (!ustrcmp(verb, "LINE")) st = pgmode ? pg_line() : v_line();
+    else if (!ustrcmp(verb, "AT")) st = pgmode ? pg_at() : v_at();
+    else if (!ustrcmp(verb, "REFS")) st = pgmode ? pg_refs() : v_refs();
+    else if (!ustrcmp(verb, "XREF")) st = pgmode ? pg_xref() : v_xref();
+    else if (!ustrcmp(verb, "SEARCH")) st = pgmode ? pg_search() : v_search();
     else if (!ustrcmp(verb, "MATCH")) st = v_match();
     else if (!ustrcmp(verb, "CMP")) st = v_cmp();
     else if (!ustrcmp(verb, "OPS")) st = v_ops();
@@ -1281,9 +1618,9 @@ static int running() {
     return pid > 0 && alive(pid) ? pid : 0;
 }
 static int nopt;
-static char *opts[8];
+static char *opts[16];
 static int start() {
-    char *av[10], pt[12];
+    char *av[20], pt[12];
     int pid, fd, k;
     av[0] = "cedb"; av[1] = "-f";
     k = 0;
@@ -1388,25 +1725,65 @@ static int status() {
     return 0;
 }
 
+static int pgopen();
+static struct pgw pgc;
+static char *pghost = "127.0.0.1", *pguser = "cedb", *pgdb = "ce";
+static int pgport = 5432;
 static int openstore(char *db, char *bename) {
-    if (ustrcmp(bename, ce_ces1.name)) { ufprintf(STDERR, "%s: no backend %s (there is ces1)\n", me, bename); return -1; }
-    be = &ce_ces1;
-    if (be->open(db) < 0) { ufprintf(STDERR, "%s: %s: %s\n", me, db, ce_err); return -1; }
+    if (!ustrcmp(bename, ce_pgx.name)) {
+        // PostgreSQL's: one connection, kept (made again when lost)
+        if (pgopen() < 0) return -1;
+        pgx_connect(&pgc, pghost, pgport, pguser, pgdb);
+        be = &ce_pgx; pgmode = 1; pc = &pgc;
+        if (be->open(db) < 0) { ufprintf(STDERR, "%s: PostgreSQL at %s:%d: %s\n", me, pghost, pgport, ce_err); return -1; }
+    } else if (!ustrcmp(bename, ce_ces1.name)) {
+        be = &ce_ces1;
+        if (be->open(db) < 0) { ufprintf(STDERR, "%s: %s: %s\n", me, db, ce_err); return -1; }
+    } else { ufprintf(STDERR, "%s: no backend %s (there are ces1 and pg)\n", me, bename); return -1; }
     ocap = OB0;
     if (!(ob = (char *)malloc(ocap))) { ufprintf(STDERR, "%s: no memory\n", me); return -1; }
     return 0;
 }
 
-// PostgreSQL's address, user and database (cedb load, drop; -b pg)
-static char *pghost = "127.0.0.1", *pguser = "cedb", *pgdb = "ce";
-static int pgport = 5432;
-static struct pgw pgc;
+// PostgreSQL's address, user and database (cedb load, drop; -b pg): above
 static int pgopen() {
     pgw_init(&pgc);
     if (pgw_open(&pgc, pghost, pgport, pguser, pgdb, "") < 0) {
         ufprintf(STDERR, "%s: PostgreSQL at %s:%d (user %s, database %s): %s\n", me, pghost, pgport, pguser, pgdb, pgc.err);
         return -1;
     }
+    return 0;
+}
+
+// cedb -1 -: each line of standard input a request, its answer on standard
+// output as -1 writes one (head, JSON, a newline)
+static int fromstdin() {
+    char *b, *nb, *p, *q;
+    int n, cap, got, st, s;
+    cap = 65536; n = 0;
+    if (!(b = (char *)malloc(cap + 1))) return 1;
+    while ((got = uread(STDIN, b + n, cap - n)) > 0) {
+        n = n + got;
+        if (n == cap) {
+            if (!(nb = (char *)malloc(cap * 2 + 1))) return 1;
+            memcpy(nb, b, n); free(b); b = nb; cap = cap * 2;
+        }
+    }
+    b[n] = 0;
+    p = b;
+    while (*p) {
+        q = p;
+        while (*q && *q != 10) ++q;
+        if (*q) *q++ = 0;
+        n = ustrlen(p);
+        if (n && p[n - 1] == 13) p[n - 1] = 0;
+        st = answer(p);
+        s = head(st);
+        write(STDOUT, ob + s, on_ - s);
+        write(STDOUT, "\n", 1);
+        p = q;
+    }
+    free(b);
     return 0;
 }
 
@@ -1430,8 +1807,9 @@ int main(int argc, char **argv) {
         k = 3;
     }
     nopt = 0;
-    while (k < argc && argv[k][0] == '-') {
-        if (k + 1 >= argc || nopt > 6) return usage();
+    // (a lone "-" is -1's standard input, not an option)
+    while (k < argc && argv[k][0] == '-' && argv[k][1]) {
+        if (k + 1 >= argc || nopt > 14) return usage();
         if (!ustrcmp(argv[k], "-p")) port = uatoi(argv[k + 1]);
         else if (!ustrcmp(argv[k], "-D")) db = argv[k + 1];
         else if (!ustrcmp(argv[k], "-b")) bename = argv[k + 1];
@@ -1464,6 +1842,7 @@ int main(int argc, char **argv) {
     if (mode == '1') {
         if (k == argc) return usage();
         if (openstore(db, bename) < 0) return 1;
+        if (k + 1 == argc && !ustrcmp(argv[k], "-")) return fromstdin();
         while (k < argc) {
             st = answer(argv[k]);
             s = head(st);

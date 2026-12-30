@@ -4828,10 +4828,16 @@ PHONY += test-pgwire
 # plan-cepg P2: `cedb load` and `cedb drop` against a real PostgreSQL (the postgres
 # port's tree, PG_TREE) in 32-bit C4IX under c4pc-host, as test-postgres runs it:
 # three builds loaded, every table of each checked row for row against the CES1
-# store (tools/ce/ce-pgcheck.mjs), a drop and a reload. CE_PGSQL= another tree
+# store (tools/ce/ce-pgcheck.mjs), a drop and a reload; P3: cedb -b pg answering
+# ce-dbtest's quick list there, every answer the oracle's, and cedb from the store
+# the same, both timed. CE_PGSQL= another tree
 test-ce-pg: postgres-built c4bb-images c4pc-host .c4pc/disk64.tar $(LC32_BIN)
 	CE_PGSQL=$${CE_PGSQL:-$(PG_TREE)} bash tools/ce/test-ce-pg.sh
 PHONY += test-ce-pg
+# ... in 64-bit C4IX: the 32-bit PostgreSQL through compat32, a 64-bit cedb (Cyron's db)
+test-ce-pg64: postgres-built c4bb-images c4pc-host64w c4ix.c4r .c4pc/disk64.tar $(LC64_BIN) $(C4RLINK)
+	CE_PG64=1 CE_PGSQL=$${CE_PGSQL:-$(PG_TREE)} bash tools/ce/test-ce-pg.sh
+PHONY += test-ce-pg64
 # plan-cegcc C0: gcc's C4 target writes source maps (c4-gcc c4-maps): the probe
 # tools/ce/gccmap-probe.c at -O0, -O2, -Os with -g and -g0, objects and images,
 # read by libjs/c4r.js; -g changing only the trailer; the -O2 image imported

@@ -4683,6 +4683,12 @@ PHONY += test-c4pc
 test-par-posted: c4pc-host c4sc-host32
 	bash $(C4PC_TESTS)/test-par-posted.sh
 PHONY += test-par-posted
+# a device's access to a task's page C4IX is moving (mmu_move: out of the
+# task's space while it is copied) run again, as a CPU's is, and not for ever
+# (src/c4ix/mmu.c mmu_dmaagain; c4pc-host --dma-transit; minutes)
+test-c4pc-dmamove: c4pc-host c4pc-host64w .c4pc/disk.tar .c4pc/kernel/c4ix32.c4r .c4pc/disk64.tar $(C4PC_IMAGES_DEP)
+	bash $(C4PC_TESTS)/test-c4pc-dmamove.sh < /dev/null
+PHONY += test-c4pc-dmamove
 # PRTF's widths, precisions and flags on both words (fmt.c; seconds)
 test-c4pc-printf: c4pc-host c4pc-host64w c4cc c4cc32 $(C4PC_TESTS)/printf-widths.c
 	bash $(C4PC_TESTS)/test-c4pc-printf.sh

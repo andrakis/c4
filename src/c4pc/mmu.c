@@ -496,9 +496,38 @@ static void refuse(mmu *u, word va, int kind) {
 
 /* A device, reached by this task's load or store, about to use [addr,
  * addr + len): the task's own memory, or the fault it would have taken */
+/* (c4pc-host --dma-transit N, for tests: every Nth check that would pass
+ * refused all the same, its first page not mapped -- what a device finds
+ * while C4IX moves the page, out of the task's space as it is copied
+ * (src/c4ix/mmu.c mmu_move), and the kernel, which waited for the move,
+ * finds it there again. C4IX runs the access again. A page is refused once
+ * at most, as a move is over once it is done: one access may be many checks
+ * (a flip's, a row at a time), every one made again when it runs again, and
+ * refused every Nth time it would never be done. With N 1 every check is
+ * refused, every time, and C4IX's tries must run out (test-c4pc-dmamove.sh).) */
+#ifndef C4PC_WSECOND
+int mmu_dma_transit;
+u32 mmu_dma_refused;
+static u32 dma_checks;
+static u8 dma_moved[1u << 17];          /* a bit a page of 4 GB: refused once */
+static int dma_transit(u32 addr) {
+  u32 pg = addr >> 12;
+  if (mmu_dma_transit == 1) return 1;
+  if (__atomic_load_n(&dma_moved[pg >> 3], __ATOMIC_RELAXED) & (1u << (pg & 7))) return 0;
+  if (__atomic_add_fetch(&dma_checks, 1, __ATOMIC_RELAXED) % (u32)mmu_dma_transit) return 0;
+  return !(__atomic_fetch_or(&dma_moved[pg >> 3], (u8)(1u << (pg & 7)), __ATOMIC_RELAXED) & (1u << (pg & 7)));
+}
+#endif
 i64 mmu_dma_check(mmu *u, u32 addr, i32 len, int write, int pin) {
   machine *m = u->m;
   i64 pa = dma_phys(m, (uword)u->ptbr, addr, len, write, pin ? m->udir : 0);
+#ifndef C4PC_WSECOND
+  if (pa >= 0 && mmu_dma_transit > 0 && dma_transit(addr)) {
+    __atomic_add_fetch(&mmu_dma_refused, 1, __ATOMIC_RELAXED);
+    refuse(u, (word)addr, (write ? FK_WRITE : FK_READ) | FK_DMA);
+    fault(u);
+  }
+#endif
   if (pa >= 0) return pa;
   refuse(u, (word)dma_bad, dma_kind(write));
   fault(u);

@@ -681,6 +681,8 @@ void plat_kick(int k, volatile int *kick);
 
 machine *machine_new(u32 arena_bytes, drive **drives, int ndrives, double mhz);
 extern int mmu_all_memory;          /* --all-memory: a 64-bit machine keeps memory past 768 MB, with no window (mmu.c) */
+extern int mmu_dma_transit;         /* --dma-transit N: every Nth device check of a task's memory refused, as if its page moved (mmu.c) */
+extern u32 mmu_dma_refused;         /* ... how many were */
 /* the image, its arguments: the trampoline set up, the heap laid out (boot.js) */
 int machine_boot(machine *m, const u8 *image, u32 len, int argc, char **argv);
 int machine_run(machine *m, i64 max_cycles);

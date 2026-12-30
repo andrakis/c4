@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # test-c4ix-packages.py 32|64 -- the desktop's Packages window (plan-pkggui
-# P3, P4): make test-c4ix-packages, which runs both at once.
+# P3, P4, P5): make test-c4ix-packages, which runs both at once.
 #
 # Two repositories, in /etc/pkg.conf in this order:
 #   /usr/share/pkgs        a folder (the disk's own repository, its hostdir):
@@ -23,12 +23,19 @@
 #   (P4) nano and make marked (Space) and applied: the plan, her password
 #   asked (alice is in wheel; doas.conf's persist), a wrong one refused and
 #   said, hers installing both; make marked for removal and applied with no
-#   password asked (persist's five minutes), Installed going 0, 2, 1.
+#   password asked (persist's five minutes), Installed going 0, 2, 1;
+#   (P5) httpd, of the repository not reached, marked: About says it needs
+#   the network, and the plan refuses it, saying so.
 # Phase 3 boots bob's desktop (not in wheel): the window says only an
 # administrator may change packages, and a mark is refused, saying so.
 # Phase 4 boots root's desktop (no autologin): no kept copy is root's, so
 # the second repository is "no package list", and the folder's packages
-# alone; nano installed with no password box.
+# alone. (P5) Its records, planted: nano at its version, make held (as pkg
+# revert leaves /usr/lib/pkg/held), and the folder has nano a version on
+# (pkgcheck.py bump): Updates (1); make's Files from the records; Upgrade
+# all plans and makes nano's upgrade, Updates (0); Lift the hold on make
+# (pkg revert --undo), make held no more. Then ftpd installed with no
+# password box.
 import json, os, re, shutil, subprocess, sys, threading, time, hashlib, datetime
 
 what = sys.argv[1]
@@ -181,13 +188,17 @@ for n in local:
 open(ld + '/pkgs/INDEX', 'w').write(idx)
 # a hostdir's folders list themselves (.c4ix-dir: "d NAME", "SIZE NAME"),
 # and its files are in c4ix.sizes, as the disk's own were
-for dp, dn, fn in os.walk(ld + '/pkgs'):
-    fn = [f for f in fn if f != '.c4ix-dir']
-    open(dp + '/.c4ix-dir', 'w').write(''.join('d %s\n' % d for d in sorted(dn)) +
-                                       ''.join('%d %s\n' % (os.path.getsize(dp + '/' + f), f) for f in sorted(fn)))
-    for f in fn + ['.c4ix-dir']:
-        rel = os.path.relpath(dp + '/' + f, ld)
-        nz[rel] = os.path.getsize(dp + '/' + f)
+def listed_dir(top):
+    for dp, dn, fn in os.walk(ld + '/' + top):
+        fn = [f for f in fn if f != '.c4ix-dir']
+        try: os.unlink(dp + '/.c4ix-dir')      # (a hard link to the images' own)
+        except OSError: pass
+        open(dp + '/.c4ix-dir', 'w').write(''.join('d %s\n' % d for d in sorted(dn)) +
+                                           ''.join('%d %s\n' % (os.path.getsize(dp + '/' + f), f) for f in sorted(fn)))
+        for f in fn + ['.c4ix-dir']:
+            rel = os.path.relpath(dp + '/' + f, ld)
+            nz[rel] = os.path.getsize(dp + '/' + f)
+listed_dir('pkgs')
 sizes()
 nano = stanzas['nano' + S]
 nano_list = REPO + '/' + key(nano, 'file')[:-4] + '.files'
@@ -235,11 +246,18 @@ ev = ['mouse', 'wait Go', 'clicktext Go', 'wait Packages', 'clicktext Packages',
       # ... one removed: persist's timestamp, no password asked
       'clicktext make' + S, 'key 32 32 0', 'wait Apply (1)', 'clicktext Apply (1)', 'wait To remove', 'clicktext Apply',
       'wait Done: ', 'clicktext Close', 'wait Installed (1)',
+      # P5: the unreachable repository's httpd needs the network: the plan refuses it
+      'clicktext Services (2)', 'wait 2 shown of', 'clicktext httpd' + S, 'clicktext About', 'wait Needs the network',
+      'key 32 32 0', 'wait Apply (1)', 'clicktext Apply (1)', 'wait These changes cannot be made', 'shot %s/alice-offline.png' % W,
+      'clicktext Back', 'clicktext Undo marks',
       'shot %s/alice.png' % W, 'quit']
 events(W + '/alice-events.txt', ev)
 
-def desktop(evf, texts, extra):
+def desktop(evf, texts, extra, console=()):
     p, st = boot(['--gui', '1024x768', '--events', evf, '--texts', texts, '-d', ld] + extra, ['--desktop', '--no-top', '--home', 'hd0'])
+    # commands at the console's shell (root's desktop's), as soon as it has a prompt
+    if console and waitfor(st, PROMPT.pattern, 120):
+        for c in console: run(p, st, c)
     t = time.time()
     while p.poll() is None and time.time() - t < 400: time.sleep(0.5)
     if p.poll() is None: p.kill()
@@ -284,6 +302,9 @@ check(drew('Done: 2 packages changed.'), "... hers: both installed through doas"
 check(drew('Installed (2)'), '... and pkg\'s list says so: Installed (2)', [l for l in lines if l.startswith('Installed (')][-3:])
 check(drew('To remove') and drew('Done: 1 package changed.') and drew('Installed (1)'),
       'make removed, no password asked again (persist), Installed (1)', [l for l in lines if l.startswith('Done') or l.startswith('Installed (')][-4:])
+check(drew_re(r'^Needs the network: ' + re.escape(NET)), "P5: httpd's About: it needs the network", [l for l in lines if 'network' in l][-3:])
+check(drew('These changes cannot be made as they are:') and drew_re(r'^httpd' + re.escape(S) + ': needs the network: '),
+      '... marked and applied: the plan refuses it, saying why', [l for l in lines if 'network' in l or 'cannot make' in l][-3:])
 check(not re.search(r'page fault|illegal|panic', con), 'nothing faulted (alice)', re.findall(r'.*(?:page fault|illegal|panic).*', con)[:3])
 
 # ---- phase 3: bob's desktop: bob is not in wheel ----
@@ -303,14 +324,59 @@ check(drew_re(r'has no rule for you') and not drew('Apply (1)'), '... a mark ref
 
 # ---- phase 4: root's desktop (no autologin): no kept copy of root's ----
 put('c4ix-c4ix.conf', '\n')
+# P5: nano a version on in the folder, in place of its own
+bdir = W + '/bump'
+r = subprocess.run(['python3', '-I', 'src/c4pc/tests/pkgcheck.py', 'bump', REPO, bdir, 'nano' + S, '/usr/share/nano/BUMP.txt', 'a version on'],
+                   capture_output=True, text=True)
+nver = r.stdout.strip()
+bst = open(bdir + '/INDEX').read().strip('\n') + '\n'
+brel = key(bst, 'file')
+os.makedirs(os.path.dirname(ld + '/pkgs/' + brel), exist_ok=True)
+shutil.copyfile(bdir + '/' + brel, ld + '/pkgs/' + brel)
+idx = ''.join((bst if n == 'nano' + S else stanzas[n]) + '\n' for n in local)
+os.unlink(ld + '/pkgs/INDEX'); open(ld + '/pkgs/INDEX', 'w').write(idx)
+# ... and the records of nano at its version and of make, make held (/usr/lib/pkg/held:
+# "SET REPO", then a name a line, as pkg revert leaves it)
+import gzip, io, tarfile
+rec = ld + '/usr/lib/pkg/records'
+os.makedirs(rec, exist_ok=True)
+for n in ('nano' + S, 'make' + S):
+    t = tarfile.open(fileobj=io.BytesIO(gzip.decompress(open(REPO + '/' + key(stanzas[n], 'file'), 'rb').read())))
+    ms = {m.name: m for m in t.getmembers()}
+    for mem, ext in (('+PKG', 'pkg'), ('+FILES', 'files'), ('+LINKS', 'links'), ('+APPS', 'apps')):
+        open('%s/%s.%s' % (rec, n, ext), 'wb').write(t.extractfile(ms[mem]).read() if mem in ms else b'')
+# (the hold itself is written at the console once the machine is up: a
+# file under a hostdir cannot be taken away inside C4IX, which pkg revert
+# --undo must do, as it can on a real disk)
+HOLD = "echo '20261227T000000Z /usr/share/pkgs' > /usr/lib/pkg/held; echo make%s >> /usr/lib/pkg/held" % S
+listed_dir('pkgs')
+listed_dir('usr/lib')
+# /usr's own listing, lib in it
+# (the 64-bit disk's /usr has nothing in it: its listing is made)
+ul = open(ld + '/usr/.c4ix-dir').read() if os.path.exists(ld + '/usr/.c4ix-dir') else ''
+if 'd lib\n' not in ul:
+    if os.path.exists(ld + '/usr/.c4ix-dir'): os.unlink(ld + '/usr/.c4ix-dir')
+    open(ld + '/usr/.c4ix-dir', 'w').write('d lib\n' + ul)
+nz['usr/.c4ix-dir'] = os.path.getsize(ld + '/usr/.c4ix-dir')
 sizes()
 ev = ['mouse', 'wait Go', 'clicktext Go', 'wait Packages', 'clicktext Packages',
-      'wait No package list from ' + NET, 'wait All packages (%d)' % len(local), 'clicktext make' + S, 'clicktext Files',
-      'wait From the repository',
-      'clicktext nano' + S, 'key 32 32 0', 'wait Apply (1)', 'clicktext Apply (1)', 'wait These changes will be made', 'clicktext Apply',
-      'wait Done: ', 'clicktext Close', 'wait Installed (1)', 'shot %s/root.png' % W, 'quit']
+      'wait No package list from ' + NET, 'wait All packages (%d)' % len(local), 'wait Updates (1)',
+      # (Refresh: the list read again, with the hold the console wrote)
+      'clicktext Refresh', 'wait Looking for a newer package list', 'wait No package list from',
+      'clicktext make' + S, 'clicktext Files', 'wait As installed on this machine',
+      'clicktext About', 'wait Held at its version',
+      # P5: Upgrade all: nano a version on
+      'clicktext Updates (1)', 'wait 1 shown of', 'clicktext Upgrade all', 'wait These changes will be made', 'shot %s/root-upgrade.png' % W,
+      'clicktext Apply', 'wait Done: ', 'clicktext Close', 'wait Updates (0)',
+      # ... and make's hold lifted
+      'clicktext Installed (2)', 'wait 2 shown of', 'clicktext make' + S, 'clicktext About', 'wait Lift the hold', 'clicktext Lift the hold',
+      'wait The hold pkg revert put', 'clicktext Apply', 'wait Done: ', 'clicktext Close', 'clicktext make' + S, 'wait Installed: ',
+      # P4: ftpd installed, no box
+      'clicktext All packages (%d)' % len(local), 'clicktext ftpd' + S, 'key 32 32 0', 'wait Apply (1)', 'clicktext Apply (1)',
+      'wait These changes will be made', 'clicktext Apply',
+      'wait Done: ', 'clicktext Close', 'wait Installed (3)', 'shot %s/root.png' % W, 'quit']
 events(W + '/root-events.txt', ev)
-con = desktop(W + '/root-events.txt', W + '/root-texts.txt', ['--disk', img])
+con = desktop(W + '/root-events.txt', W + '/root-texts.txt', ['--disk', img], [HOLD])
 open(W + '/root-console.txt', 'w').write(con)
 tx = open(W + '/root-texts.txt').read() if os.path.exists(W + '/root-texts.txt') else ''
 lines = [l.split(' ', 2)[2] if l.count(' ') >= 2 else '' for l in tx.split('\n')]
@@ -318,8 +384,18 @@ lines = [l.split(' ', 2)[2] if l.count(' ') >= 2 else '' for l in tx.split('\n')
 check('desktop: running on the display. Go > Exit Desktop' in con, "phase 4: root's desktop", re.findall(r'desktop: running.*', con)[:2])
 check(drew('No package list from ' + NET), "root: the unreachable repository has no list (no kept copy of root's)", [l for l in lines if 'list' in l][-3:])
 check(drew('All packages (%d)' % len(local)) and not drew('httpd' + S), "... the folder's %d packages alone" % len(local), [l for l in lines if 'packages (' in l][-2:])
-check(drew('From the repository\'s file list for the package'), "... a package's Files as root", '')
-check(drew('Done: 1 package changed.') and drew('Installed (1)') and not drew_re(r'^Changing packages is the administrator'), '... nano installed, no password box', '')
+check(nver != '' and drew('Updates (1)'), 'P5: nano a version on (%s) in the folder: Updates (1)' % nver, r.stderr[-200:])
+check(drew('As installed on this machine'), "... make's Files from its record", '')
+check(drew_re(r'^Held at its version by pkg revert'), "... make held, as /usr/lib/pkg/held says", '')
+check(drew('To upgrade') and drew_re(r'^nano%s %s \(%s\)$' % (re.escape(S), re.escape(nver), A)), 'Upgrade all: the plan, nano to %s' % nver,
+      [l for l in lines if l.startswith('nano')][-3:])
+check(drew('Updates (0)'), '... done: Updates (0)', [l for l in lines if l.startswith('Updates (')][-3:])
+lift = max([k for k, l in enumerate(lines) if 'The hold is lifted' in l] or [-1])
+check(lift >= 0 and drew('The hold pkg revert put on the packages is lifted (pkg revert --undo)'), 'Lift the hold: planned and done (pkg revert --undo)',
+      [l for l in lines if 'hold' in l][-3:])
+check(lift >= 0 and not any(l.startswith('Held at its version') for l in lines[lift:]), '... make held no more', '')
+check(drew('Installed (3)') and not drew_re(r'^Changing packages is the administrator'), 'P4: ftpd installed, no password box, Installed (3)',
+      [l for l in lines if l.startswith('Installed (')][-3:])
 check(not re.search(r'page fault|illegal|panic', con), 'nothing faulted (root)', re.findall(r'.*(?:page fault|illegal|panic).*', con)[:3])
 if fail:
     print('  (the runs: %s)' % W)

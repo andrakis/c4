@@ -210,7 +210,11 @@ static void fill(struct pq_pkg *k, char *st) {
     if (pq_field(st, "repo", v, PQ_LINE) && !ui_eq(v, "-")) {
         j = 0;
         while (j < pq->nrepo && !ui_eq(pq->repo[j].url, v)) ++j;
-        if (j < pq->nrepo) k->repo = j;
+        if (j < pq->nrepo) {
+            k->repo = j;
+            // its list is a kept one, the repository not answering (or none): to install it needs the network
+            if (ui_eq(pq->repo[j].state, "old") || ui_eq(pq->repo[j].state, "none")) k->flags = k->flags | PF_OFFLINE;
+        }
     } else k->flags = k->flags | PF_LOCAL;
     if (pq_field(st, "fits", v, PQ_LINE)) {
         if (ui_eq(v, "compat32")) k->flags = k->flags | PF_COMPAT;
@@ -231,11 +235,42 @@ static void fill(struct pq_pkg *k, char *st) {
         k->flags = k->flags | PF_SYS;
 }
 
+// A repository that did not answer stays so for a list read again from the
+// kept copies (-C, after changes: state "kept"), until a fetch from it works
+// (Refresh's pkg update, or a show that fetched): P5, its packages need the
+// network
+static struct pq_repo was[PQ_REPOS];
+static int nwas;
+static void unreached_keep() {
+    int k, j;
+    k = 0;
+    while (k < pq->nrepo) {
+        j = 0;
+        while (j < nwas && !ui_eq(was[j].url, pq->repo[k].url)) ++j;
+        if (j < nwas && ui_eq(pq->repo[k].state, "kept") && ui_eq(was[j].state, "old")) {
+            ui_cpy(pq->repo[k].state, "old");
+            ui_cpy(pq->repo[k].why, was[j].why);
+        }
+        ++k;
+    }
+}
+static int forget_next;           // a fetch worked: the next list's repositories are as they say
+static void unreached_forget() { nwas = 0; forget_next = 1; }
+
 // pkg show's output, T, read into the tables (its stanzas cut apart in T,
 // which the tables then point into)
 static void parse(char *t) {
     char *p, *e, w[PQ_LINE], v[PQ_LINE];
     struct pq_repo *r;
+    int k, inrepos;
+    // the last list's repositories, for unreached_keep
+    k = 0;
+    if (forget_next) { forget_next = 0; nwas = 0; }
+    else {
+        while (k < pq->nrepo) { memcpy((char *)&was[k], (char *)&pq->repo[k], sizeof(struct pq_repo)); ++k; }
+        if (pq->nrepo) nwas = pq->nrepo;
+    }
+    inrepos = 1;
     pq->n = 0; pq->nrepo = 0; pq->msg[0] = 0;
     p = t;
     while (*p) {
@@ -262,6 +297,8 @@ static void parse(char *t) {
         }
         // not a stanza: something pkg said (pkg: URL: why ...)
         if (memcmp(p, "name:", 5) != 0) { say(p); while (*p && *p != 10) ++p; continue; }
+        // the @index lines are over: the repositories as they are, before their packages are
+        if (inrepos) { inrepos = 0; unreached_keep(); }
         // a stanza: from its "name:" line to the blank line after it
         e = p;
         while (*e && !(*e == 10 && (e[1] == 10 || !e[1]))) ++e;
@@ -288,6 +325,7 @@ void pq_open() {
 }
 
 // Refresh: pkg update (each repository's INDEX fetched now), then the list again
+// as pkg show has it (a user's fresh copy now; another fetch where update failed)
 void pq_refresh() {
     init();
     if (show_job.pid > 0 || upd_job.pid > 0) return;
@@ -344,6 +382,9 @@ int pq_tick() {
         }
     }
     if (upd_job.pid > 0 && job_poll(&upd_job)) {
+        // the list then fetched as pkg show fetches it, so each repository is as it is now
+        // (pkg update says 0 with one of several not answering): none kept as unreached
+        unreached_forget();
         // what update said, where it failed: its first line that is pkg's
         if (upd_job.st != 0) {
             p = upd_job.buf;
@@ -353,7 +394,7 @@ int pq_tick() {
             if (!pq->refresh_err[0]) ui_cpy(pq->refresh_err, "pkg update failed");
         }
         show_next = 0;
-        pq->busy = job_start(&show_job, show_c_av, 4) < 0 ? PB_NONE : PB_READ;
+        pq->busy = job_start(&show_job, show_av, 3) < 0 ? PB_NONE : PB_FETCH;
         ch = 1;
     }
     if (pq_ap_tick()) ch = 1;
@@ -471,7 +512,7 @@ static void ap_log(char *s, int n) {
     ++ap_line_n;
 }
 
-static char *cmd_of(int op) { return op == MK_REMOVE ? "remove" : op == MK_UPGRADE ? "upgrade" : "install"; }
+static char *cmd_of(int op) { return op == MK_REMOVE ? "remove" : op == MK_UPGRADE ? "upgrade" : op == MK_UNHOLD ? "revert" : "install"; }
 
 // step K's command line into ap_av: [doas [-n]] pkg [-n] -P [-y] [-f] CMD NAMES
 static int step_av(int k, int dry, int doas) {
@@ -485,6 +526,8 @@ static int step_av(int k, int dry, int doas) {
     if (!dry) ap_av[n++] = "-y";
     if (op == MK_REINSTALL) ap_av[n++] = "-f";
     ap_av[n++] = cmd_of(op);
+    // pkg revert --undo: the hold lifted, then pkg upgrade of everything
+    if (op == MK_UNHOLD) { ap_av[n++] = "--undo"; ap_av[n] = 0; return n; }
     j = 0;
     while (j < nmk) { if (mk_op[j] == op) ap_av[n++] = mk_name + j * 48; ++j; }
     ap_av[n] = 0;
@@ -557,7 +600,7 @@ static void ap_line(char *p, int n) {
     if (!l[0]) return;
     e = l;
     word(&e, w, PQ_LINE);
-    if (ui_eq(w, "@need")) chg_add(e, st_op[cur] == MK_REMOVE ? MK_INSTALL : st_op[cur]);
+    if (ui_eq(w, "@need")) chg_add(e, st_op[cur] == MK_REMOVE ? MK_INSTALL : st_op[cur] == MK_UNHOLD ? MK_UPGRADE : st_op[cur]);
     else if (ui_eq(w, "@remove")) chg_add(e, MK_REMOVE);
     else if (ui_eq(w, "@total")) { word(&e, v, PQ_LINE); pq->total_kb = pq->total_kb + num(v); }
     else if (ui_eq(w, "@progress")) {
@@ -610,7 +653,7 @@ static void ap_lines() {
     }
 }
 
-static void ap_begin(int dry) {
+static void ap_begin(int dry, int unhold) {
     int k, j;
     init();
     if (!pq->aplog) pq->aplog = wk_alloc(PQ_LOG);
@@ -619,8 +662,10 @@ static void ap_begin(int dry) {
     pq->ap_said = AP_NONE;
     if (dry) { pq->nchg = 0; pq->total_kb = 0; pq->restart = 0; }
     ap_dry = dry;
-    // the steps: removals, installs, upgrades, reinstalls
+    // the steps: removals, installs, upgrades, reinstalls; or pkg revert --undo alone
     nst = 0;
+    pq->unhold = unhold;
+    if (unhold) { st_op[nst++] = MK_UNHOLD; pq->napstep = nst; return; }
     k = MK_REMOVE;
     while (1) {
         j = 0; while (j < nmk && mk_op[j] != k) ++j;
@@ -642,7 +687,15 @@ static void ap_next(int from) {
 // the plan of the marks, as the user (pkg -n -P)
 void pq_plan() {
     if (pq_running()) return;
-    ap_begin(1);
+    ap_begin(1, 0);
+    pq->ap = AP_PLANNING;
+    ap_next(0);
+}
+
+// pkg revert --undo's plan: what lifting the hold brings (P5, decision 7)
+void pq_plan_unhold() {
+    if (pq_running()) return;
+    ap_begin(1, 1);
     pq->ap = AP_PLANNING;
     ap_next(0);
 }
@@ -651,7 +704,7 @@ void pq_plan() {
 void pq_apply(char *pw) {
     if (pq_running()) return;
     ui_ncpy(apw, pw, 130);
-    ap_begin(0);
+    ap_begin(0, pq->unhold);
     pq->ap = AP_RUNNING;
     ap_next(0);
 }
@@ -696,6 +749,6 @@ int pq_ap_tick() {
         return 1;
     }
     ap_next(cur + 1);
-    if (pq->ap == AP_DONE) { memset(apw, 0, 130); nmk = 0; start_reread(); }
+    if (pq->ap == AP_DONE) { memset(apw, 0, 130); if (!pq->unhold) nmk = 0; start_reread(); }
     return 1;
 }

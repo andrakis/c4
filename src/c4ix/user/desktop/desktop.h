@@ -151,11 +151,13 @@ enum { PQ_MAX = 512, PQ_REPOS = 8, PQ_LINE = 240 };
 // a package's flags: installed (from the system's own disk: DISK), a newer
 // one in a repository, held by pkg revert, a 32-bit one on a 64-bit system,
 // not for this system, in no repository, the system's own
-enum { PF_INST = 1, PF_UPD = 2, PF_HELD = 4, PF_DISK = 8, PF_COMPAT = 16, PF_NOFIT = 32, PF_LOCAL = 64, PF_SYS = 128 };
+enum { PF_INST = 1, PF_UPD = 2, PF_HELD = 4, PF_DISK = 8, PF_COMPAT = 16, PF_NOFIT = 32, PF_LOCAL = 64, PF_SYS = 128,
+       PF_OFFLINE = 256 };       // P5: its repository could not be reached (its list a kept one): it needs the network
 enum { PB_NONE = 0, PB_READ = 1, PB_FETCH = 2, PB_REFRESH = 3 };   // what pkg is doing
 // P4: a package's mark, and where the changes are: planned (pkg -n), run,
 // ended, or stopped by doas (a wrong password, one needed, not allowed)
-enum { MK_NONE = 0, MK_INSTALL = 1, MK_REMOVE = 2, MK_UPGRADE = 3, MK_REINSTALL = 4 };
+enum { MK_NONE = 0, MK_INSTALL = 1, MK_REMOVE = 2, MK_UPGRADE = 3, MK_REINSTALL = 4,
+       MK_UNHOLD = 5 };          // P5: not a mark, a step: pkg revert --undo (the hold lifted, then the upgrades)
 enum { AP_NONE = 0, AP_PLANNING = 1, AP_PLANNED = 2, AP_RUNNING = 3, AP_DONE = 4, AP_FAILED = 5,
        AP_BADPW = 6, AP_NEEDPW = 7, AP_DENIED = 8 };
 enum { PQ_MARKS = 64, PQ_CHG = 128, PQ_LOG = 8192 };
@@ -191,6 +193,7 @@ struct pq_state {
     int pdone, pall;              // ... @progress, of the package now
     char pcur[48], ppath[160];
     int restart;                  // @restart: a new kernel is in
+    int unhold;                   // P5: these changes are pkg revert --undo's
 };
 extern struct pq_state *pq;
 void pq_open();                   // the kept list, then a fetch of whatever is stale
@@ -208,6 +211,7 @@ void pq_set_mark(char *name, int op);
 int  pq_nmarks();
 void pq_unmark_all();
 void pq_plan();                   // the marks' plan, pkg -n -P as the user
+void pq_plan_unhold();            // P5: pkg revert --undo's plan (the hold lifted, then the upgrades)
 void pq_apply(char *pw);          // the marks applied, through doas (PW typed when it asks; "" none)
 void pq_apply_again(char *pw);    // ... again from the step doas stopped
 void pq_ap_reset();

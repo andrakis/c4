@@ -49,7 +49,7 @@ function load(search) {
   const mbv = ['up', 'stop', 'stop -f', 'pause', 'resume'].map((v) => { const b = el('', 'button'); b.dataset.v = v; return b; });
   const nav = ['machines', 'networks', 'logs', 'host'].map((t) => { const b = el('', 'button'); b.dataset.tab = t; return b; });
   const sections = ['machines', 'networks', 'logs', 'host'].map((t) => g(t, 'section'));
-  const all = { 'nav button': nav, 'main section': sections, '#mtabs button': mtabs, '#mbtns button[data-v]': mbv };
+  const all = { 'nav button[data-tab]': nav, 'main section': sections, '#mtabs button': mtabs, '#mbtns button[data-v]': mbv };
   doc = {
     activeElement: null, fullscreenElement: null, pointerLockElement: null,
     getElementById: (id) => g(id),
@@ -122,6 +122,20 @@ const keyOf = (s) => s.filter((m) => m[0] === 1);   // HV.key's messages
   await settle();
   ok(sockets.length === 1 && sockets[0].url === 'ws://h:8080/ws?id=2&text=1', `/view?id=2: db's screen at once (${sockets.map((s) => s.url)})`);
   ok(rows()[2].className === 'sel' && els.dname.textContent === 'db', `... db chosen in the list (${els.dname.textContent})`);
+  // the page's layout (index.html as text, 2026-12-30): the machine chosen and its
+  // tabs in the page's tab row, its power and the screen's keys in one bar, the
+  // console's line in Summary rather than under the screen; hidden stays hidden
+  const fs = require('fs');
+  const html = fs.readFileSync(path.join(DIR, 'index.html'), 'utf8'), css = fs.readFileSync(path.join(DIR, 'hvweb.css'), 'utf8');
+  const nav = (html.match(/<nav>[\s\S]*?<\/nav>/) || [''])[0];
+  ok(/id="mtabs"/.test(nav) && /id="name"/.test(nav) && /id="status"/.test(nav), "the machine's name, its tabs and the view's rates in the page's tab row");
+  const bar = (html.match(/<div class="viewbar" id="bar">[\s\S]*?\n    <\/div>/) || [''])[0];
+  ok(/id="mbtns"/.test(bar) && /id="cad"/.test(bar) && /id="scale"/.test(bar) && /id="full"/.test(bar) && (html.match(/class="viewbar"/g) || []).length === 1,
+     'the power buttons and the screen\'s keys in one bar, the only one');
+  const disp = (html.match(/<div id="display"[\s\S]*?<div id="summary"/) || [''])[0], summ = (html.match(/<div id="summary"[\s\S]*?<div id="settings"/) || [''])[0];
+  ok(!/id="line"/.test(disp) && /id="line"/.test(summ), "the console's line in Summary, not under the screen");
+  ok(/\[hidden\]\s*\{\s*display:\s*none\s*!important/.test(css), 'hidden stays hidden (the Machines section under Networks)');
+  ok(/button \{ padding: 1px 6px; font-size: 11px/.test(css), 'the buttons small: 11 px, 1 px by 6 px padding');
   console.log(fail ? 'test-hvweb-split: FAILED' : 'test-hvweb-split: passed');
   process.exit(fail);
 })();

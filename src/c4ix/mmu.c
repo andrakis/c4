@@ -41,11 +41,8 @@ static int mmu_wmodes[CPU_MAX];   // each CPU's MMU_WMODE as last written
 int mmu_uoff;                  // where user addresses start
 int mmu_short;                 // memory is short: allocations take the kernel lock (sched_light)
 static int *mmu_kdir;          // the kernel's map of every user address (UDIR)
-static int *mmu_vpg;           // a user page's region, by its page in the window (a fork's copies: one of them)
 static int mmu_nalias;         // rings of a fork's copies (mmu_fork): pages marked PTE_ALIAS somewhere
 static int mmu_tdirs[CPU_MAX]; // each CPU's MMU_TDIR as last written
-static int *mmu_vbits;         // the window's pages handed out, a bit each
-static int mmu_vnext;          // where the next search for free ones starts
 static int mmu_gen;            // bumped when a page leaves a space no CPU is running
 static int mmu_seen[CPU_MAX];  // ... as each CPU last loaded its space
 // The TLB's shootdown by IPI (mmu_shootdown): each CPU's loaded space,
@@ -56,7 +53,6 @@ int mmu_inkernel[CPU_MAX], mmu_shoot[CPU_MAX];
 static int mmu_shootdowns, mmu_shootlater;
 static int *mmu_fc;            // a page of memory's frame block (stage 9), by page number
 static int *mmu_fva;           // ... and the user address using it, 0 for none (a frame block freed whole, mmu_reclaim)
-static int mmu_hand;           // swap's clock: the window's page it looks at next (mmu_clock)
 static int mmu_flock[2];       // the frame blocks and swap's slots (klock: SMP's light path frees too)
 enum { SWAP_AHEAD = 16 };      // pages a fault brings back: its own, and those after it that went out
 enum { PTE_ZERO = 0x800 };     // the kernel's map: a page out that was never in, its slot never written (mmu_lazy)
@@ -80,6 +76,27 @@ static void mmu_fvaset(int pa, int va, int np);
 // and where there is no window, as it always was (the limits that use it)
 int mmu_winpages = 65536;
 #define MMU_WINPAGES mmu_winpages
+// ---- a space's books (plan-procspace P1) ----
+// What a space of user addresses keeps: each of its pages' region (vpg; at
+// a fork's copies, one of them: mmu_mine finds a task's own), which pages
+// are handed out (vbits, a bit each), where the next search for free ones
+// starts (vnext), swap's clock (hand, the page it looks at next: mmu_clock),
+// and how many pages it has (npages). Every space starts at mmu_uoff, its
+// first page never handed out, so that no user address is the base. So far
+// there is one, mmu_win, the window every task shares: MMU_VS(t) is T's space
+// (T 0: nobody's, an object's), mmu_win for every T, and each region keeps
+// the one its addresses are in (urgn.vs). A space per process later (P4)
+struct vspace {
+    int *vpg;
+    int *vbits;
+    int vnext;
+    int hand;
+    int npages;
+};
+struct vspace mmu_win;
+#define MMU_VS(t) (&mmu_win)
+// the region at user address VA of space VS, by its books (VA in it)
+#define MMU_VRGN(vs, va) ((struct urgn *)(vs)->vpg[((va) - mmu_uoff) >> 12])
 enum { MMU_UWIN_END = 1073741824, MMU_WINMIN = 65536 };
 // 1: the machine walks this kernel's 64-bit directories as two pages, and
 // the two levels reach 2 GB (MMU_DIRPAGES, mmu_init; MMU_DENTS below)
@@ -363,16 +380,18 @@ int mmu_map(int *dir, int va, int pa, int n, int flags) {
 //
 // The window's pages, a bit each; its first page is never handed out, so
 // that no user address is the window's base
-static int mmu_valloc(int np) {
+static int mmu_valloc(struct vspace *vs, int np) {
     int i, run, start, n;
-    i = mmu_vnext; run = 0; start = i; n = 0;
-    while (n < MMU_WINPAGES + np) {
-        if (i >= MMU_WINPAGES) { i = 0; run = 0; start = 0; }
-        if (mmu_vbits[i >> 5] & (1 << (i & 31))) { run = 0; start = i + 1; }
+    int *b;
+    b = vs->vbits;
+    i = vs->vnext; run = 0; start = i; n = 0;
+    while (n < vs->npages + np) {
+        if (i >= vs->npages) { i = 0; run = 0; start = 0; }
+        if (b[i >> 5] & (1 << (i & 31))) { run = 0; start = i + 1; }
         else if (++run == np) {
             i = start;
-            while (i < start + np) { mmu_vbits[i >> 5] = mmu_vbits[i >> 5] | (1 << (i & 31)); ++i; }
-            mmu_vnext = start + np;
+            while (i < start + np) { b[i >> 5] = b[i >> 5] | (1 << (i & 31)); ++i; }
+            vs->vnext = start + np;
             return mmu_uoff + start * MMU_PAGE;
         }
         ++i;
@@ -388,17 +407,19 @@ static int mmu_valloc(int np) {
 // region next-fit, a program started after a big map was made sat past it,
 // and once the map went the window's room was in two pieces: after a 128 MB
 // map, a 380 MB one no longer fitted a 512 MB window
-static int mmu_valloc_top(int np) {
+static int mmu_valloc_top(struct vspace *vs, int np) {
     int i, run, k, all;
+    int *b;
+    b = vs->vbits;
     all = (1 << 31) | ((1 << 31) - 1);   // a word's 32 bits all set, at either word size
-    i = MMU_WINPAGES - 1; run = 0;
+    i = vs->npages - 1; run = 0;
     while (i >= 1) {
         // (a word of pages all taken, at once)
-        if ((i & 31) == 31 && (mmu_vbits[i >> 5] & all) == all) { run = 0; i = i - 32; continue; }
-        if (mmu_vbits[i >> 5] & (1 << (i & 31))) run = 0;
+        if ((i & 31) == 31 && (b[i >> 5] & all) == all) { run = 0; i = i - 32; continue; }
+        if (b[i >> 5] & (1 << (i & 31))) run = 0;
         else if (++run == np) {
             k = i;
-            while (k < i + np) { mmu_vbits[k >> 5] = mmu_vbits[k >> 5] | (1 << (k & 31)); ++k; }
+            while (k < i + np) { b[k >> 5] = b[k >> 5] | (1 << (k & 31)); ++k; }
             return mmu_uoff + i * MMU_PAGE;
         }
         --i;
@@ -407,21 +428,25 @@ static int mmu_valloc_top(int np) {
 }
 
 // ... the NP pages from VA, if every one of them is free: taken, 1; else 0
-static int mmu_vtake(int va, int np) {
+static int mmu_vtake(struct vspace *vs, int va, int np) {
     int i, k;
+    int *b;
+    b = vs->vbits;
     i = (va - mmu_uoff) >> 12;
-    if (va < mmu_uoff + MMU_PAGE || (va & (MMU_PAGE - 1)) || np < 1 || i + np > MMU_WINPAGES) return 0;
+    if (va < mmu_uoff + MMU_PAGE || (va & (MMU_PAGE - 1)) || np < 1 || i + np > vs->npages) return 0;
     k = 0;
-    while (k < np) { if (mmu_vbits[(i + k) >> 5] & (1 << ((i + k) & 31))) return 0; ++k; }
+    while (k < np) { if (b[(i + k) >> 5] & (1 << ((i + k) & 31))) return 0; ++k; }
     k = 0;
-    while (k < np) { mmu_vbits[(i + k) >> 5] = mmu_vbits[(i + k) >> 5] | (1 << ((i + k) & 31)); ++k; }
+    while (k < np) { b[(i + k) >> 5] = b[(i + k) >> 5] | (1 << ((i + k) & 31)); ++k; }
     return 1;
 }
 
-static void mmu_vfree(int va, int np) {
+static void mmu_vfree(struct vspace *vs, int va, int np) {
     int i;
+    int *b;
+    b = vs->vbits;
     i = (va - mmu_uoff) >> 12;
-    while (np > 0) { mmu_vbits[i >> 5] = mmu_vbits[i >> 5] & ~(1 << (i & 31)); ++i; --np; }
+    while (np > 0) { b[i >> 5] = b[i >> 5] & ~(1 << (i & 31)); ++i; --np; }
 }
 
 // ---- user memory ----
@@ -467,6 +492,7 @@ struct urgn {
     int *peer[2];              // spaces it is lent to, read-only (SYS_MAPFROM)
     struct urgn *alias;        // the next of a fork's copies at its addresses, in a ring; 0: none (mmu_fork)
     int *kd;                   // where its pages are, if not the kernel's map: a copy that map has not (MMU_KD)
+    struct vspace *vs;         // the space its user addresses are in (plan-procspace; mmu_win so far)
     struct urgn *next;         // the owner's regions
     // UR_SLAB
     int size;                  // its blocks' size
@@ -550,10 +576,10 @@ static void mmu_unsetpg(struct urgn *r) {
     }
 }
 
-static void mmu_setvpg(int va, int n, struct urgn *v) {
+static void mmu_setvpg(struct vspace *vs, int va, int n, struct urgn *v) {
     int k;
     k = 0;
-    while (k < n) { mmu_vpg[((va - mmu_uoff) >> 12) + k] = (int)v; ++k; }
+    while (k < n) { vs->vpg[((va - mmu_uoff) >> 12) + k] = (int)v; ++k; }
 }
 
 // Is user address VA a page a fork has copies of (PTE_ALIAS)?
@@ -570,8 +596,8 @@ static struct urgn *mmu_mine(int va, struct task *t, struct urgn *r);
 static struct urgn *mmu_rgn_in(int p, struct task *t) {
     struct urgn *r;
     if (mmu_uoff && p >= mmu_uoff) {
-        if (p - mmu_uoff >= MMU_WINPAGES * MMU_PAGE) return 0;
-        r = (struct urgn *)mmu_vpg[(p - mmu_uoff) >> 12];
+        if (p - mmu_uoff >= MMU_VS(t)->npages * MMU_PAGE) return 0;
+        r = MMU_VRGN(MMU_VS(t), p);
         if (mmu_nalias && mmu_aliased(p)) r = mmu_mine(p, t, r);
         return r;
     }
@@ -907,22 +933,24 @@ static struct urgn *mmu_region(int n, int kind) {
         return 0;
     }
     klock_take(mmu_ulock);
-    if (mmu_uoff && !(r->va = mmu_valloc(np))) {
+    // (made for a task, not yet its: the space it will be adopted into)
+    r->vs = MMU_VS(0);
+    if (mmu_uoff && !(r->va = mmu_valloc(r->vs, np))) {
         klock_drop(mmu_ulock);
         free((char *)raw);
         sl4b_free(mmu_rcache, (char *)r);
         return 0;
     }
     mmu_setpg(r, r->base, np, r);
-    if (mmu_uoff) mmu_setvpg(r->va, np, r);
+    if (mmu_uoff) mmu_setvpg(r->vs, r->va, np, r);
     klock_drop(mmu_ulock);
     // its frames, the block's record counting them (stage 9: swap moves
     // them a page at a time)
     if (mmu_uoff && !mmu_cnew(raw, r->base, np, 1)) {
         klock_take(mmu_ulock);
         mmu_setpg(r, r->base, np, 0);
-        mmu_setvpg(r->va, np, 0);
-        mmu_vfree(r->va, np);
+        mmu_setvpg(r->vs, r->va, np, 0);
+        mmu_vfree(r->vs, r->va, np);
         klock_drop(mmu_ulock);
         free((char *)raw);
         sl4b_free(mmu_rcache, (char *)r);
@@ -958,8 +986,9 @@ static struct urgn *mmu_lazy(int n) {
     r->npages = np;
     r->lazy = 1;
     klock_take(mmu_ulock);
-    if (!(r->va = mmu_valloc(np))) { klock_drop(mmu_ulock); sl4b_free(mmu_rcache, (char *)r); return 0; }
-    mmu_setvpg(r->va, np, r);
+    r->vs = MMU_VS(0);
+    if (!(r->va = mmu_valloc(r->vs, np))) { klock_drop(mmu_ulock); sl4b_free(mmu_rcache, (char *)r); return 0; }
+    mmu_setvpg(r->vs, r->va, np, r);
     klock_drop(mmu_ulock);
     k = 0;
     while (k < np) {
@@ -1106,7 +1135,7 @@ static void mmu_release(struct urgn *r) {
         own = (struct fchunk *)mmu_fc[r->base >> 12];
     if (r->kind != UR_SLAB) {
         if (!r->lazy) mmu_unsetpg(r);
-        if (mmu_uoff && !al) mmu_setvpg(r->va, r->npages, 0);
+        if (mmu_uoff && !al) mmu_setvpg(r->vs, r->va, r->npages, 0);
     }
     klock_drop(mmu_ulock);
     // its frames back to their blocks (a block goes to the heap when none
@@ -1124,7 +1153,7 @@ static void mmu_release(struct urgn *r) {
     // first page, 512 pages with slots and the first with none.
     if (r->kind != UR_SLAB && mmu_uoff && !al) {
         klock_take(mmu_ulock);
-        mmu_vfree(r->va, r->npages);
+        mmu_vfree(r->vs, r->va, r->npages);
         klock_drop(mmu_ulock);
     }
     // its block, still the heap's for frames lent to other pages, is a
@@ -1322,6 +1351,7 @@ static struct urgn *mmu_newslab(struct task *t, int k) {
     if (!(s = (struct urgn *)sl4b_alloc(mmu_rcache))) return 0;
     s->kind = UR_SLAB;
     s->heap = 1;
+    s->vs = c->vs;
     s->va = c->va + pg * MMU_PAGE;
     // Its frame is the chunk's page -- unless that page has moved (a
     // chunk's pages may: mmu_move), when it is wherever the page is now,
@@ -1346,7 +1376,7 @@ static struct urgn *mmu_newslab(struct task *t, int k) {
     if (!moved) mmu_pg[s->base >> 12] = (int)s;
     // (where a fork's copies share the page, each finds its own by its list:
     // mmu_mine, and mmu_vpgset when they are one again)
-    if (mmu_uoff && !mmu_aliased(s->va)) mmu_vpg[(s->va - mmu_uoff) >> 12] = (int)s;
+    if (mmu_uoff && !mmu_aliased(s->va)) s->vs->vpg[(s->va - mmu_uoff) >> 12] = (int)s;
     s->next = (struct urgn *)t->urgns;
     t->urgns = (int)s;
     s->snext = (struct urgn *)t->uslab[k];
@@ -1883,8 +1913,9 @@ void mmu_init() {
         if (n < MMU_CHUNK) n = MMU_CHUNK;
         if (n > MMU_WINPAGES / MMU_PTES) n = MMU_WINPAGES / MMU_PTES;
         n = n + 1;
-        if (!(mmu_vpg = (int *)malloc(MMU_WINPAGES * sizeof(int))) ||
-            !(mmu_vbits = (int *)malloc(MMU_WINPAGES / 32 * sizeof(int))) ||
+        mmu_win.npages = MMU_WINPAGES;
+        if (!(mmu_win.vpg = (int *)malloc(MMU_WINPAGES * sizeof(int))) ||
+            !(mmu_win.vbits = (int *)malloc(MMU_WINPAGES / 32 * sizeof(int))) ||
             !(mmu_kdir = (int *)mmu_dirpage()) || !mmu_kfill(n)) {
             klog("mmu: no memory for its tables; left off\n");
             return;
@@ -1896,10 +1927,10 @@ void mmu_init() {
         }
         memset((char *)mmu_fc, 0, mmu_npages * sizeof(int));
         memset((char *)mmu_fva, 0, mmu_npages * sizeof(int));
-        memset((char *)mmu_vpg, 0, MMU_WINPAGES * sizeof(int));
-        memset((char *)mmu_vbits, 0, MMU_WINPAGES / 32 * sizeof(int));
-        mmu_vbits[0] = 1;
-        mmu_vnext = 1;
+        memset((char *)mmu_win.vpg, 0, MMU_WINPAGES * sizeof(int));
+        memset((char *)mmu_win.vbits, 0, MMU_WINPAGES / 32 * sizeof(int));
+        mmu_win.vbits[0] = 1;
+        mmu_win.vnext = 1;
         mmu_uoff = base;
     }
     mmu_on = 1;
@@ -2676,12 +2707,13 @@ static int mmu_mapnew(struct task *t, int n, int at) {
     r->npages = np;
     r->lazy = 1;
     r->map = t ? 1 : 2;
+    r->vs = MMU_VS(t);
     klock_take(mmu_ulock);
-    if (at) r->va = mmu_vtake(at, np) ? at : 0;
-    else if (t && np >= MMU_BIGMAP) r->va = mmu_valloc_top(np);
-    else if ((r->va = mmu_valloc(np)) && !t && mmu_vnext + MMU_OBJGAP < MMU_WINPAGES) mmu_vnext = mmu_vnext + MMU_OBJGAP;
+    if (at) r->va = mmu_vtake(r->vs, at, np) ? at : 0;
+    else if (t && np >= MMU_BIGMAP) r->va = mmu_valloc_top(r->vs, np);
+    else if ((r->va = mmu_valloc(r->vs, np)) && !t && r->vs->vnext + MMU_OBJGAP < r->vs->npages) r->vs->vnext = r->vs->vnext + MMU_OBJGAP;
     if (!r->va) { klock_drop(mmu_ulock); sl4b_free(mmu_rcache, (char *)r); return 0; }
-    mmu_setvpg(r->va, np, r);
+    mmu_setvpg(r->vs, r->va, np, r);
     klock_drop(mmu_ulock);
     // a task's: what it asked for, its pages may go out, and it goes with its heap
     if (t) { r->heap = 1; mmu_give(r, mmu_root(t), PTE_P | PTE_U | PTE_W); }
@@ -2700,8 +2732,8 @@ int mmu_objgrow(int va, int np) {
     if (np <= r->npages) return 1;
     k = np - r->npages;
     klock_take(mmu_ulock);
-    if (!mmu_vtake(r->va + r->npages * MMU_PAGE, k)) { klock_drop(mmu_ulock); return 0; }
-    mmu_setvpg(r->va + r->npages * MMU_PAGE, k, r);
+    if (!mmu_vtake(r->vs, r->va + r->npages * MMU_PAGE, k)) { klock_drop(mmu_ulock); return 0; }
+    mmu_setvpg(r->vs, r->va + r->npages * MMU_PAGE, k, r);
     r->npages = np;
     klock_drop(mmu_ulock);
     return 1;
@@ -2732,7 +2764,7 @@ int mmu_mapsplit(struct task *t, int va) {
     r->swapped = r->swapped - out;
     n->next = r->next;
     r->next = n;
-    mmu_setvpg(n->va, n->npages, n);
+    mmu_setvpg(n->vs, n->va, n->npages, n);
     klock_drop(mmu_ulock);
     MMU_RCAN(n);
     return 1;
@@ -3121,6 +3153,7 @@ static int mmu_out(struct urgn *r, int va) {
 // one a device has used (PTE_PIN). Two turns round the window find one
 // if any can go: the first clears what the second finds.
 static int mmu_clock(int keep, int want) {
+    struct vspace *vs;
     struct urgn *r;
     int *e, *u, *kt, *ut;
     int i, k, n, seen, va, end;
@@ -3128,18 +3161,20 @@ static int mmu_clock(int keep, int want) {
     // (allocation takes the kernel lock from the first page out: said before it,
     // and whoever is on the light path off it)
     if (!mmu_short && mmu_still()) { mmu_short = 1; mmu_unstill(); }
+    // the one space there is (plan-procspace P3 walks frames instead)
+    vs = MMU_VS(0);
     n = 0; seen = 0;
-    while (n < want && seen < 2 * MMU_WINPAGES) {
-        if (mmu_hand < 1 || mmu_hand >= MMU_WINPAGES) mmu_hand = 1;
-        i = mmu_hand;
-        r = (struct urgn *)mmu_vpg[i];
+    while (n < want && seen < 2 * vs->npages) {
+        if (vs->hand < 1 || vs->hand >= vs->npages) vs->hand = 1;
+        i = vs->hand;
+        r = (struct urgn *)vs->vpg[i];
         va = mmu_uoff + i * MMU_PAGE;
         if (!mmu_canout(r)) {
-            // the rest of the region, or of the window's 32 pages not handed out
+            // the rest of the region, or of the space's 32 pages not handed out
             if (r) k = (r->va + r->npages * MMU_PAGE - va) / MMU_PAGE;
-            else k = mmu_vbits[i >> 5] ? 1 : 32 - (i & 31);
+            else k = vs->vbits[i >> 5] ? 1 : 32 - (i & 31);
             if (k < 1) k = 1;
-            mmu_hand = i + k;
+            vs->hand = i + k;
             seen = seen + k;
             continue;
         }
@@ -3147,12 +3182,12 @@ static int mmu_clock(int keep, int want) {
         // up once per 1,024 pages: when memory is short this is most of
         // what the machine does
         end = i + (r->va + r->npages * MMU_PAGE - va) / MMU_PAGE;
-        if (end > MMU_WINPAGES) end = MMU_WINPAGES;
+        if (end > vs->npages) end = vs->npages;
         kt = 0;
         while (i < end && n < want) {
             k = (va >> 12) & (MMU_PTES - 1);
             if (!kt || !k) { kt = MMU_TBL(mmu_kdir, va); ut = r->dir ? MMU_TBL(r->dir, va) : 0; }
-            mmu_hand = ++i;
+            vs->hand = ++i;
             ++seen;
             if (kt && !(va >= keep && va < keep + SWAP_AHEAD * MMU_PAGE)) {
                 e = kt + k;
@@ -3248,7 +3283,7 @@ static int mmu_movable(struct fchunk *c, int keep) {
     while (ok && k < c->npages) {
         if (!(c->bits[k >> 5] & (1 << (k & 31)))) {
             va = mmu_fva[(c->base >> 12) + k];
-            r = va ? (struct urgn *)mmu_vpg[(va - mmu_uoff) >> 12] : 0;
+            r = va ? MMU_VRGN(MMU_VS(0), va) : 0;
             ok = mmu_canmove(r) && !(va >= keep && va < keep + SWAP_AHEAD * MMU_PAGE) &&
                 (e = MMU_PTE0(mmu_kdir, va)) && (*e & PTE_P) && !(*e & (PTE_PIN | PTE_ALIAS));
         }
@@ -3324,7 +3359,7 @@ static struct urgn *mmu_wholeof(struct fchunk *c) {
     int *e;
     int k, va;
     va = mmu_fva[c->base >> 12];
-    r = va ? (struct urgn *)mmu_vpg[(va - mmu_uoff) >> 12] : 0;
+    r = va ? MMU_VRGN(MMU_VS(0), va) : 0;
     if (!r || r->kind != UR_BLOCK || !MMU_WHOLE(r) || r->shared || !r->dir || !r->owner || !TF_PAGEOK(r->owner) ||
         r->peer[0] || r->peer[1] || r->base != c->base || r->npages != c->npages || c->nused != c->npages) return 0;
     k = 0;
@@ -3731,7 +3766,7 @@ int mmu_rmove(char *from, char *to) {
         k = (o->va - mmu_uoff) >> 12;
         i = 0;
         while (i < o->npages) {
-            if (mmu_vpg[k + i] == (int)o) mmu_vpg[k + i] = (int)n;
+            if (o->vs->vpg[k + i] == (int)o) o->vs->vpg[k + i] = (int)n;
             ++i;
         }
     }
@@ -4003,6 +4038,7 @@ static struct urgn *mmu_copy(struct urgn *r, struct task *c, int *d) {
     }
     if (!raw && whole) { sl4b_free(mmu_rcache, (char *)n); return 0; }
     memcpy((char *)n, (char *)r, sizeof(struct urgn));
+    n->vs = MMU_VS(c);
     n->raw = raw;
     n->base = base;
     n->lazy = !raw;
@@ -4097,6 +4133,7 @@ static struct urgn *mmu_slabcopy(struct urgn *s, struct task *c, int *d) {
     if (!(n = (struct urgn *)sl4b_alloc(mmu_rcache))) return 0;
     memcpy((char *)n, (char *)s, sizeof(struct urgn));
     n->owner = c;
+    n->vs = MMU_VS(c);
     n->alias = 0;
     n->kd = 0;
     n->next = 0;
@@ -4130,7 +4167,7 @@ int mmu_fork(struct task *p, struct task *c) {
             i = 0;
             while (i < MMU_PTES) {
                 va = (k << MMU_DSHIFT) + i * MMU_PAGE;
-                if ((tb[i] & PTE_P) && (x = (struct urgn *)mmu_vpg[(va - mmu_uoff) >> 12]) && x->shared &&
+                if ((tb[i] & PTE_P) && (x = MMU_VRGN(MMU_VS(p), va)) && x->shared &&
                     !mmu_map(d, va, tb[i] & ~(MMU_PAGE - 1), MMU_PAGE, tb[i] & (PTE_P | PTE_U | PTE_X))) return 0;
                 ++i;
             }
@@ -4257,12 +4294,12 @@ static void mmu_vpgset(struct urgn *r) {
     struct urgn *s;
     if (!mmu_uoff) return;
     klock_take(mmu_ulock);
-    mmu_setvpg(r->va, r->npages, r);
+    mmu_setvpg(r->vs, r->va, r->npages, r);
     if (r->kind == UR_CHUNK && r->owner) {
         s = (struct urgn *)r->owner->urgns;
         while (s) {
             if (s->kind == UR_SLAB && s->va >= r->va && s->va < r->va + r->npages * MMU_PAGE)
-                mmu_vpg[(s->va - mmu_uoff) >> 12] = (int)s;
+                s->vs->vpg[(s->va - mmu_uoff) >> 12] = (int)s;
             s = s->next;
         }
     }

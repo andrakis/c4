@@ -11,6 +11,9 @@
 
 #ifndef __C4IX_MATH_H
 #define __C4IX_MATH_H 1
+#if defined(__cplusplus) && defined(__c4_gcc__)
+extern "C" {
+#endif
 #include "libc.h"
 
 #define EDOM 33
@@ -18,6 +21,22 @@
 #define HUGE_VALF ((float)(1.0 / 0.0))
 #define INFINITY HUGE_VALF
 #define NAN ((float)(0.0 / 0.0))
+#define HUGE_VALL ((long double)(1.0 / 0.0))
+// fpclassify's answers, as glibc numbers them, and ilogb's for 0 and NaN
+#define FP_NAN 0
+#define FP_INFINITE 1
+#define FP_ZERO 2
+#define FP_SUBNORMAL 3
+#define FP_NORMAL 4
+#define FP_ILOGB0 (-2147483647 - 1)
+#define FP_ILOGBNAN (-2147483647 - 1)
+// errors go to errno; there are no floating-point exception flags
+#define MATH_ERRNO 1
+#define MATH_ERREXCEPT 2
+#define math_errhandling MATH_ERRNO
+// arithmetic is in each type's own precision (FLT_EVAL_METHOD 0)
+typedef float float_t;
+typedef double double_t;
 #define M_E        2.71828182845904523536
 #define M_LOG2E    1.44269504088896340736
 #define M_LOG10E   0.434294481903251827651
@@ -32,9 +51,9 @@
 #define M_SQRT2    1.41421356237309504880
 #define M_SQRT1_2  0.707106781186547524401
 
-double strtod(char *s, char **end);
-float  strtof(char *s, char **end);
-double atof(char *s);
+double strtod(const char *s, char **end);
+float  strtof(const char *s, char **end);
+double atof(const char *s);
 
 double fabs(double x);
 double copysign(double x, double y);
@@ -103,10 +122,63 @@ double acosh(double x);
 double atanh(double x);
 double erf(double x);
 double erfc(double x);
+// C99's rest (math.c): exact but for exp2 (pow's ulp), fma (within an
+// ulp, not always the rounded one) and the gammas (about 1e-15 relative)
+double exp2(double x);
+int    ilogb(double x);
+double logb(double x);
+double scalbln(double x, long n);
+long   lrint(double x);
+long long llrint(double x);
+double remainder(double x, double y);
+double remquo(double x, double y, int *quo);
+double nan(const char *tag);
+double nextafter(double x, double y);
+double nexttoward(double x, long double y);
+double fdim(double x, double y);
+double fma(double x, double y, double z);
+double tgamma(double x);
+double lgamma(double x);
+double lgamma_r(double x, int *sign);
+extern int signgam;                    // lgamma's sign of Gamma(x)
+float acoshf(float x);
+float asinhf(float x);
+float atanhf(float x);
+float coshf(float x);
+float sinhf(float x);
+float tanhf(float x);
+float exp2f(float x);
+float expm1f(float x);
+float log1pf(float x);
+float log2f(float x);
+float logbf(float x);
+int   ilogbf(float x);
+float frexpf(float x, int *e);
+float ldexpf(float x, int n);
+float scalbnf(float x, int n);
+float scalblnf(float x, long n);
+float modff(float x, float *ip);
+float cbrtf(float x);
+float erff(float x);
+float erfcf(float x);
+float lgammaf(float x);
+float tgammaf(float x);
+long  lrintf(float x);
+long long llrintf(float x);
+float remainderf(float x, float y);
+float remquof(float x, float y, int *quo);
+float copysignf(float x, float y);
+float nanf(const char *tag);
+float fdimf(float x, float y);
+float fmaxf(float x, float y);
+float fminf(float x, float y);
+float fmaf(float x, float y, float z);
+float nextafterf(float x, float y);
+float nexttowardf(float x, long double y);
 
 // long double is double to c4lc: the *l calls are the double ones (math.c),
 // so that a program, or gnulib, that asks for them finds them
-long double strtold(char *s, char **end);
+long double strtold(const char *s, char **end);
 long double fabsl(long double x);
 long double sqrtl(long double x);
 long double cbrtl(long double x);
@@ -149,6 +221,21 @@ long double ldexpl(long double x, int n);
 long double scalbnl(long double x, int n);
 long lroundl(long double x);
 long long llroundl(long double x);
+long double exp2l(long double x);
+int ilogbl(long double x);
+long double logbl(long double x);
+long double scalblnl(long double x, long n);
+long double lgammal(long double x);
+long double tgammal(long double x);
+long lrintl(long double x);
+long long llrintl(long double x);
+long double remainderl(long double x, long double y);
+long double remquol(long double x, long double y, int *quo);
+long double nanl(const char *tag);
+long double nextafterl(long double x, long double y);
+long double nexttowardl(long double x, long double y);
+long double fdiml(long double x, long double y);
+long double fmal(long double x, long double y, long double z);
 
 int __c4ix_isnan(double x);
 int __c4ix_isinf(double x);
@@ -157,5 +244,19 @@ int __c4ix_isfinite(double x);
 #define isinf(x) __c4ix_isinf(x)
 #define isfinite(x) __c4ix_isfinite(x)
 #define signbit(x) (copysign(1.0, (x)) < 0)
+int __c4ix_fpclassify(double x);
+#define fpclassify(x) __c4ix_fpclassify(x)
+#define isnormal(x) (__c4ix_fpclassify(x) == FP_NORMAL)
+// the comparisons that are false, not an error, for a NaN: each argument
+// is read twice
+#define isunordered(a, b) (isnan(a) || isnan(b))
+#define isgreater(a, b) (!isunordered(a, b) && (a) > (b))
+#define isgreaterequal(a, b) (!isunordered(a, b) && (a) >= (b))
+#define isless(a, b) (!isunordered(a, b) && (a) < (b))
+#define islessequal(a, b) (!isunordered(a, b) && (a) <= (b))
+#define islessgreater(a, b) (!isunordered(a, b) && (a) != (b))
 
+#if defined(__cplusplus) && defined(__c4_gcc__)
+}
+#endif
 #endif // __C4IX_MATH_H

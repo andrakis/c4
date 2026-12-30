@@ -4,6 +4,9 @@
 
 #ifndef __C4IX_PWD_H
 #define __C4IX_PWD_H 1
+#if defined(__cplusplus) && defined(__c4_gcc__)
+extern "C" {
+#endif
 #include "libc.h"
 
 struct passwd {
@@ -16,12 +19,15 @@ struct passwd {
     char *pw_shell;
 };
 
-struct passwd *getpwnam(char *name);
+struct passwd *getpwnam(const char *name);
 struct passwd *getpwuid(uid_t uid);
-int getpwnam_r(char *name, struct passwd *pw, char *buf, size_t n, struct passwd **res);
+int getpwnam_r(const char *name, struct passwd *pw, char *buf, size_t n, struct passwd **res);
 int getpwuid_r(uid_t uid, struct passwd *pw, char *buf, size_t n, struct passwd **res);
 struct passwd *getpwent();
 void setpwent();
 void endpwent();
 
+#if defined(__cplusplus) && defined(__c4_gcc__)
+}
+#endif
 #endif

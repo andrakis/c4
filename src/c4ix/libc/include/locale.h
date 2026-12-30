@@ -7,6 +7,9 @@
 
 #ifndef __C4IX_LOCALE_H
 #define __C4IX_LOCALE_H 1
+#if defined(__cplusplus) && defined(__c4_gcc__)
+extern "C" {
+#endif
 #include "libc.h"
 
 // glibc's numbers
@@ -28,7 +31,7 @@
 
 // "C", or 0 for a locale there is not (or a category there is not: EINVAL).
 // LOCALE 0 asks which it is: "C"
-char *setlocale(int category, char *locale);
+char *setlocale(int category, const char *locale);
 
 // the C locale's numbers and money: "." and the rest empty, CHAR_MAX
 // for the counts (none given), as glibc's struct lconv has them
@@ -60,4 +63,7 @@ struct lconv {
 };
 struct lconv *localeconv();
 
+#if defined(__cplusplus) && defined(__c4_gcc__)
+}
+#endif
 #endif

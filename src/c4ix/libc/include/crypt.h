@@ -3,6 +3,9 @@
 
 #ifndef __C4IX_CRYPT_H
 #define __C4IX_CRYPT_H 1
+#if defined(__cplusplus) && defined(__c4_gcc__)
+extern "C" {
+#endif
 #include "libc.h"
 
 struct crypt_data {
@@ -15,4 +18,7 @@ char *crypt_r(const char *key, const char *salt, struct crypt_data *data);
 void setkey(const char *key);
 void encrypt(char *block, int edflag);
 
+#if defined(__cplusplus) && defined(__c4_gcc__)
+}
+#endif
 #endif

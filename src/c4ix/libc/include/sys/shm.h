@@ -7,6 +7,9 @@
 // interlock segment (study-mariadb.md, gap K2).
 #ifndef __C4IX_SYS_SHM_H
 #define __C4IX_SYS_SHM_H 1
+#if defined(__cplusplus) && defined(__c4_gcc__)
+extern "C" {
+#endif
 #include <sys/ipc.h>
 #include <time.h>
 #define SHM_RDONLY 010000
@@ -24,4 +27,7 @@ int   shmget(key_t key, size_t size, int flag);
 void *shmat(int id, const void *addr, int flag);
 int   shmdt(const void *addr);
 int   shmctl(int id, int cmd, struct shmid_ds *buf);
+#if defined(__cplusplus) && defined(__c4_gcc__)
+}
+#endif
 #endif

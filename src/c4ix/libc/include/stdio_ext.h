@@ -5,6 +5,9 @@
 // lists none of them
 #ifndef __C4IX_STDIO_EXT_H
 #define __C4IX_STDIO_EXT_H 1
+#if defined(__cplusplus) && defined(__c4_gcc__)
+extern "C" {
+#endif
 #include "libc.h"
 
 enum { FSETLOCKING_QUERY = 0, FSETLOCKING_INTERNAL = 1, FSETLOCKING_BYCALLER = 2 };
@@ -30,4 +33,7 @@ size_t __freadahead(FILE *f);
 char  *__freadptr(FILE *f, size_t *sizep);
 void   __freadptrinc(FILE *f, size_t inc);
 
+#if defined(__cplusplus) && defined(__c4_gcc__)
+}
+#endif
 #endif // __C4IX_STDIO_EXT_H

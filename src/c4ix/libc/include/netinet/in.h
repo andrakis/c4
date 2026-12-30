@@ -6,6 +6,9 @@
 
 #ifndef __C4IX_NETINET_IN_H
 #define __C4IX_NETINET_IN_H 1
+#if defined(__cplusplus) && defined(__c4_gcc__)
+extern "C" {
+#endif
 #include "../sys/socket.h"
 
 typedef unsigned short in_port_t;
@@ -59,4 +62,7 @@ unsigned int ntohl(unsigned int v);
 unsigned short htons(unsigned int v);
 unsigned short ntohs(unsigned int v);
 
+#if defined(__cplusplus) && defined(__c4_gcc__)
+}
+#endif
 #endif

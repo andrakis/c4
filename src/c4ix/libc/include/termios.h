@@ -8,6 +8,9 @@
 
 #ifndef __C4IX_TERMIOS_H
 #define __C4IX_TERMIOS_H 1
+#if defined(__cplusplus) && defined(__c4_gcc__)
+extern "C" {
+#endif
 #include "libc.h"
 
 typedef unsigned int tcflag_t;
@@ -120,14 +123,17 @@ enum { TCSANOW = 0, TCSADRAIN = 1, TCSAFLUSH = 2 };
 enum { TCIFLUSH = 0, TCOFLUSH = 1, TCIOFLUSH = 2 };
 
 int tcgetattr(int fd, struct termios *t);
-int tcsetattr(int fd, int how, struct termios *t);
+int tcsetattr(int fd, int how, const struct termios *t);
 void cfmakeraw(struct termios *t);
-speed_t cfgetispeed(struct termios *t);
-speed_t cfgetospeed(struct termios *t);
+speed_t cfgetispeed(const struct termios *t);
+speed_t cfgetospeed(const struct termios *t);
 int cfsetispeed(struct termios *t, speed_t s);
 int cfsetospeed(struct termios *t, speed_t s);
 int tcflush(int fd, int q);
 int tcdrain(int fd);
 int tcgetsid(int fd);
 
+#if defined(__cplusplus) && defined(__c4_gcc__)
+}
+#endif
 #endif

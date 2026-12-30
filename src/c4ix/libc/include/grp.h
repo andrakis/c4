@@ -3,6 +3,9 @@
 
 #ifndef __C4IX_GRP_H
 #define __C4IX_GRP_H 1
+#if defined(__cplusplus) && defined(__c4_gcc__)
+extern "C" {
+#endif
 #include "libc.h"
 
 struct group {
@@ -12,11 +15,14 @@ struct group {
     char **gr_mem;
 };
 
-struct group *getgrnam(char *name);
+struct group *getgrnam(const char *name);
 struct group *getgrgid(gid_t gid);
 struct group *getgrent();
 void setgrent();
 void endgrent();
-int getgrouplist(char *user, gid_t group, gid_t *groups, int *ngroups);
+int getgrouplist(const char *user, gid_t group, gid_t *groups, int *ngroups);
 
+#if defined(__cplusplus) && defined(__c4_gcc__)
+}
+#endif
 #endif

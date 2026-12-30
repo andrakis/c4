@@ -199,6 +199,7 @@ Two new units in `src/c4ix/libc`, in `/lib/libc.c4s`:
   - Within an ulp or two of glibc: `exp log log10 log2 log1p expm1 pow sin cos tan asin acos atan atan2 sinh cosh tanh cbrt hypot`.
   - `pow` is e_pow.c. `sin`/`cos`/`tan` reduce past 2^20 pi/2 by Payne-Hanek, with the bits of 2/pi. `exp` uses a 32-entry table of 2^(j/32) as double pairs, and agrees with glibc in all but about one case in 200.
   - The float versions (`sinf`, ...) are the double ones, rounded.
+  - The rest of C99's (plan-gccpkg G3, for libstdc++'s `<cmath>`, which takes none of a group when one call is missing). Exact: `ilogb logb scalbln remainder remquo nextafter nexttoward fdim lrint llrint nan`, and `fpclassify isnormal isgreater isless ...` as macros. `exp2` is within pow's ulp, `fma` within an ulp (the product exact as two doubles, Dekker's, but not always the correctly rounded sum), `tgamma` within 48 ulps (Stirling's series from 10 up, Lanczos's below, the reflection below 1/2) and `lgamma` within 4 from 1/2 up; below 1/2, near its zeros, the reflection cancels to about 1e-15 absolute (1024 ulps). Their float and long double versions too.
 
 **Headers.** `math.h` declares all of it, and `strtod`/`strtof`/`atof` too, which C puts in `stdlib.h`. A unit that says `float` or `double` gets c4lc's float helpers spliced in, which costs every compile half a second on the host and far more inside C4IX. So `libc.h`, and with it `stdlib.h`, says neither. `float.h` has the IEEE limits. stdio.c hands the double to fp.c as its two words, so it doesn't say `double` either.
 

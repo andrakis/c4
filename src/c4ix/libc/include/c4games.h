@@ -21,6 +21,9 @@
 // on the way failing.
 #ifndef C4GAMES_H
 #define C4GAMES_H
+#if defined(__cplusplus) && defined(__c4_gcc__)
+extern "C" {
+#endif
 
 #include <stdlib.h>
 #include <string.h>
@@ -120,4 +123,7 @@ static const char *c4_gamedir(const char *name) {
     c4g_fill(sys, c4g_dir, 1);
     return c4g_dir;
 }
+#if defined(__cplusplus) && defined(__c4_gcc__)
+}
+#endif
 #endif

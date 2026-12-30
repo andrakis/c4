@@ -97,5 +97,40 @@ int main(int argc, char **argv) {
             out(32, a, 0, rint(a)); out(34, a, 0, asinh(a)); out(37, a, 0, erf(a)); out(38, a, 0, erfc(a));
         }
     }
+    // C99's rest (plan-gccpkg G3), after every other draw again; 51 is lgamma
+    // below 1/2, near whose zeros the reflection cancels. fma's third
+    // argument is not in a line: 48 is fma(a, b, -(a * b)), the product's
+    // exact error, and 49 fma(a, b, a). ilogb, lrint and remquo's quotient
+    // bits are doubles in the line
+    for (i = 0; i < n; i++) {
+        int q;
+        a = uni(-1070, 1030); out(39, a, 0, exp2(a));
+        a = (double)((int)(rnd() % 2200) - 1100); out(39, a, 0, exp2(a));
+        a = any(); out(40, a, 0, (double)ilogb(a)); out(41, a, 0, logb(a));
+        a = uni(2.5, 1e4); out(42, a, 0, lgamma(a));
+        a = uni(-60, 0.4); out(51, a, 0, lgamma(a));
+        a = uni(0.01, 171); out(43, a, 0, tgamma(a));
+        a = uni(-60, 0.4); out(43, a, 0, tgamma(a));
+        a = any(); b = any(); out(44, a, b, remainder(a, b));
+        a = uni(-1e6, 1e6); b = uni(-100, 100); out(44, a, b, remainder(a, b));
+        remquo(a, b, &q); out(45, a, b, (double)q);
+        a = any(); b = any(); remquo(a, b, &q); out(45, a, b, (double)q);
+        a = any(); b = any(); out(46, a, b, nextafter(a, b));
+        a = any(); b = any(); out(47, a, b, fdim(a, b));
+        a = uni(-1e6, 1e6); b = uni(-1e6, 1e6); out(48, a, b, fma(a, b, -(a * b))); out(49, a, b, fma(a, b, a));
+        a = any(); b = any(); out(49, a, b, fma(a, b, a));
+        a = uni(-2e9, 2e9); out(50, a, 0, (double)lrint(a));
+        a = (double)((long long)(rnd() % 2000) - 1000) / 2; out(50, a, 0, (double)lrint(a));
+    }
+    {
+        static const double sc[] = { 0.0, -0.0, 1.0, -1.0, 0.5, -0.5, 2.0, 1e-310, -1e-310, 1e308,
+            INFINITY, -INFINITY, NAN, 3.0, 0.1, -2.5 };
+        for (i = 0; i < (int)(sizeof sc / sizeof sc[0]); i++) {
+            a = sc[i];
+            out(39, a, 0, exp2(a)); out(40, a, 0, (double)ilogb(a)); out(41, a, 0, logb(a));
+            out(43, a, 0, tgamma(a)); out(46, a, 1.0, nextafter(a, 1.0)); out(46, a, -INFINITY, nextafter(a, -INFINITY));
+            out(44, a, 0.75, remainder(a, 0.75)); out(47, a, 1.0, fdim(a, 1.0));
+        }
+    }
     return 0;
 }

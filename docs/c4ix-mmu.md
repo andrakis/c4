@@ -486,7 +486,12 @@ an int and the kernel tells a user address by its being at or above the
 window (on the 64-bit word, 768 MB, the end at 1 GB, which two levels of
 tables cover). An allocator of its own hands them out a run of pages
 at a time (`mmu_valloc`), so a region keeps its user address while its
-memory moves. Every task's pages are at their own user addresses in the
+memory moves. Its books are a space's (`struct vspace`, plan-procspace
+P1): each page's region (`vpg`), the pages handed out (`vbits`), where
+the next search starts (`vnext`), swap's clock (`hand`) and the space's
+pages (`npages`). There is one so far, `mmu_win`, every task's; a region
+keeps the space its addresses are in (`urgn.vs`), and `MMU_VS(t)` names
+a task's. plan-procspace gives each process one of its own. Every task's pages are at their own user addresses in the
 task's space, and at the same ones in **the kernel's map** (`mmu_kdir`,
 UDIR), which maps every user address there is: kernel mode, which runs
 untranslated, reaches a user address through it (libjs's user window,
@@ -853,7 +858,7 @@ has nothing to swap against. Now:
     objects can move (`c->moves`, so far `urgn`), a live object is copied to a free
     one lower down, the arena's first, and `mmu_rmove` tells everything that names
     it: the owner's region list and cached pointers (`t->urgns`, `t->uchunk`,
-    `t->uslab`), `mmu_vpg`, `mmu_pg`, `mmu_lastin` and `mmu_runr`. At most 256 are
+    `t->uslab`), its space's `vpg` (`struct vspace`), `mmu_pg`, `mmu_lastin` and `mmu_runr`. At most 256 are
     moved at a time, and enough stay free that the next allocations do not take a
     slab straight back. The free list is rebuilt lowest first, so what comes next
     is low too. Nothing here costs `sl4b_alloc` or `sl4b_free` anything.

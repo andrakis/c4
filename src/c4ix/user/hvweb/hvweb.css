@@ -61,3 +61,33 @@ button.danger { background: #bf616a; }
 .stage { display: flex; justify-content: center; align-items: flex-start; overflow: auto; }
 .stage:fullscreen { background: #000; align-items: center; padding: 0; }
 .stage:fullscreen canvas, .stage:fullscreen .text { outline: none; }
+/* smaller controls (2026-12-30): the bars take a row each, not three or four */
+button { padding: 1px 6px; font-size: 11px; line-height: 1.5; border-radius: 3px; }
+nav { align-items: center; padding: 4px 12px; flex-wrap: wrap; row-gap: 4px; }
+nav button { padding: 2px 9px; font-size: 12px; }
+header { padding: 3px 12px; }
+header b { font-size: 13px; }
+/* the machine chosen and its tabs, in the page's tab row: over the right pane */
+#mhead { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; margin-left: 16px; padding-left: 12px; border-left: 1px solid #3b4252; }
+#mhead #status { margin-left: auto; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#mhead[hidden] { display: none; }
+.mname { font-weight: bold; color: #eceff4; white-space: nowrap; }
+#mtabs { margin: 0; gap: 2px; }
+#mtabs button.on { background: #5e81ac; }
+main { padding: 8px 12px; }
+.split { gap: 10px; }
+#side { width: 270px; }
+#side th, #side td { padding: 2px 10px 2px 0; font-size: 13px; }
+/* the one bar over the screen: the power, the keys, the scale, the rates */
+#bar { gap: 4px; padding: 0 0 4px; }
+#bar .grp { display: inline-flex; gap: 2px; flex-wrap: wrap; align-items: center; }
+#bar .grp + .grp { margin-left: 8px; padding-left: 8px; border-left: 1px solid #3b4252; }
+#bar .grp[hidden] { display: none; }
+#bar .grp[hidden] + .grp { margin-left: 0; padding-left: 0; border-left: none; }
+label.scale { font-size: 11px; }
+label.scale select { font-size: 11px; padding: 0 1px; max-width: 8.5em; }
+#status { min-width: 0; font-size: 11px; }
+.hint { font-size: 11px; margin: 4px 0 0; }
+/* a hidden section stays hidden: .split's display: flex would show it (the
+   Machines tab under Networks, Logs and c4pc, 2026-12-30) */
+[hidden] { display: none !important; }

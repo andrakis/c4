@@ -1763,7 +1763,7 @@
 			(define loc (p:line))
 			(list 'line loc (p:stmt/0)))
 	(p:stmt/0))))
-;; ---- setjmp anywhere (plan-perl P1, c4lc-design 14.51) ----
+;; ---- setjmp anywhere (plan-perl P1, c4lc-design 14.52) ----
 ;;
 ;; C4IX's setjmp (libc's __c4ix_setjmp) keeps its caller's frame, and
 ;; longjmp comes back through it with sp where the call left it: whatever

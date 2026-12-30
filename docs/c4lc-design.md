@@ -3399,7 +3399,7 @@ test-c4lc-vla: the error, with the names, for `long double f(long double
 x, y)` and for a name before a typed one, and K&R's `int f(a, b) char *a;`
 as before.
 
-### 14.51 setjmp anywhere a statement may have it (plan-perl P1, 2026-12-30)
+### 14.52 setjmp anywhere a statement may have it (plan-perl P1, 2026-12-30)
 
 C4IX's setjmp (libc's `__c4ix_setjmp`, src/c4ix/libc/posix.c) keeps its
 caller's frame link and return address. longjmp comes back through them,

@@ -9,7 +9,7 @@
 // callers give them (plan-gccpkg P4).
 //
 // c4lc takes setjmp anywhere a statement may have it (plan-perl P1,
-// c4lc-design 14.51): where it is not the whole condition of an if or a
+// c4lc-design 14.52): where it is not the whole condition of an if or a
 // switch, nor a whole expression statement (`r = setjmp(b)`, perl's
 // JMPENV_PUSH), c4lc hoists it into an if of its own, and the value comes
 // from __c4ix_jmpval, which reads what longjmp kept in the jmp_buf: the

@@ -175,11 +175,11 @@ void d_textn(int x, int y, int rgb, int size, int font, int advance, char *s, in
     else if (font == F_BOLD && wk.fbold) { font = wk.fbold; size = size + wk.fsize; }
     gui_text2(x + ox, y + oy, rgb, size, font, advance, s, n);
 }
-void d_imgdef(int id, int w, int h, int *px) { gui_imgdef(id, w, h, px); }
+void d_imgdef(int id, int w, int h, long *px) { gui_imgdef(id, w, h, px); }
 void d_image(int id, int x, int y) { gui_image(id, x + ox, y + oy); }
 void d_guest(int id, int x, int y, int w, int h) { gui_guest(id, x + ox, y + oy, w, h); }
 void d_blit8(int x, int y, int w, int h, char *src, int pitch, int *pal, int dw, int dh) {
-    gui_blit8(x + ox, y + oy, w, h, src, pitch, pal, dw, dh);
+    gui_blit8(x + ox, y + oy, w, h, src, pitch, (long *)pal, dw, dh);
 }
 void d_blit32(int x, int y, int w, int h, char *src, int pitch, int dw, int dh) {
     gui_blit32(x + ox, y + oy, w, h, src, pitch, dw, dh);

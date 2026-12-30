@@ -36,7 +36,8 @@
 enum {
     WKAPP_VERSION = 1,
     // the program's records
-    WA_HELLO = 1,      // version, word bits, 0
+    WA_HELLO = 1,      // version, word bits, int bits where the int is narrower than the word, else 0:
+                       // 32 64 32 an LP64 program (c4lc -mlp64), whose palettes are ints (plan-lp64 L8d)
     WA_OPEN = 2,       // win, client w, h, flags (WF_*), 0; title
     WA_CLOSE = 3,      // win
     WA_TITLE = 4,      // win; title

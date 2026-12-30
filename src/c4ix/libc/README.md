@@ -50,14 +50,18 @@ An LP64 program names `/lib/lp64/...` (c4rlink writes it), and `cc
 -mlp64` looks in the `lp64/` directories first. A port's library is there
 twice the same way: ncurses's (plan-lp64 L8a, ports/ncurses's
 `c4-images.sh`), `/lib/libncurses.c4s` and `/lib/lp64/libncurses.c4s`. The
-static libraries a port links whole, zlib's, PCRE2's and glib's (L8c), are
-built twice too, `.zlib/64` and `.zlib/lp64` and so on, and kept for the
+static libraries a port links whole, zlib's, PCRE2's and glib's (L8c) and
+libcurl (L8d), are built twice too, `.zlib/64` and `.zlib/lp64` and so on, and kept for the
 links in the 64-bit disk's build (`.c4pc/d64/lib` and `.c4pc/d64/lib/lp64`),
 as is libc's `libiconv.c4l`, whose LP64 copy (L8c) glib's users link; none
 of these is on the disk itself. With `PORTS_LP64=1` the disk's Busybox,
 Dropbear, fetch (L6), ncurses's tests, vim and btop (L8a), nano and mc (L8c)
-are LP64 programs; NetSurf (32-bit only so far) and the other ports are
-ILP64 still. libgui (`libjs/guest`) has its LP64 copy since
+are LP64 programs, and so is the desktop with its window kit and apps
+(L8d: their words `long`, the device's, the kernel's records and the
+hypervisor's; an LP64 window program's WA_HELLO says its int is 32 bits,
+its palettes being ints, docs/c4ix-desktop.md); test-tls's curlget is
+then LP64 too (libcurl's LP64 copy). NetSurf (32-bit only so far) and the
+other ports are ILP64 still. libgui (`libjs/guest`) has its LP64 copy since
 plan-lp64 L8b, when c4cc, which builds its sources too, learnt `long`.
 The 32-bit system has one copy, ILP32, which `-mlp64` does not
 change. Building an LP64 program by hand:

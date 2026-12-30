@@ -190,8 +190,9 @@ struct machines {
 static struct machines *S(struct win *w) { return (struct machines *)w->st; }
 static char buf[200], info_buf[2048], host_buf[2048], cfg[2048], path[128], vmpath[96], browse[WK_PATH];
 static char nic0[64];                    // INFO 0's nic line: the PC's own address (hvweb's Web line)
-static int thumb[SW_MAX * SH_MAX];
-static int vinfo[4], kbuf[KEEP_MAX];
+// the hypervisor writes words (THUMB's pixels, VIEW's four), as the display reads them
+static long thumb[SW_MAX * SH_MAX];
+static long vinfo[4], kbuf[KEEP_MAX];
 static char ppm[KEEP_MAX * 3 + 64];
 static char *tabs[N_TABS];
 static char *ltabs[N_LTABS];
@@ -242,13 +243,13 @@ static int line_get(char *text, char *key, char *out, int w);
 // the hypervisor runs 32-bit machines beside its 64-bit ones
 static int hv_mixed() {
     char w[40];
-    if (sizeof(int) != 8 || !line_get(host_buf, "words", w, 40)) return 0;
+    if (sizeof(long) != 8 || !line_get(host_buf, "words", w, 40)) return 0;
     return w[0] == '3' && w[1] == '2';
 }
 static void sys_pick() {
     sysv_bits = 0;
     if (hv_mixed()) { sysv_items = sys_itemsmx; sysv_names = sys_namesmx; sysv_mb = sys_mbmx; sysv_n = N_SYSIMX; sysv_iso = 4; sysv_bits = sys_bitsmx; }
-    else if (sizeof(int) == 8) { sysv_items = sys_items64; sysv_names = sys_names64; sysv_mb = sys_mb64; sysv_n = N_SYSI64; sysv_iso = N_SYSI64 - 1; }
+    else if (sizeof(long) == 8) { sysv_items = sys_items64; sysv_names = sys_names64; sysv_mb = sys_mb64; sysv_n = N_SYSI64; sysv_iso = N_SYSI64 - 1; }
     else { sysv_items = sys_items; sysv_names = sys_names; sysv_mb = sys_mb; sysv_n = N_SYSI; sysv_iso = SYS_ISO; }
 }
 // KERNEL (a machine's vm.cfg's) is a 32-bit system's (c4ix32.c4r ...)
@@ -277,7 +278,7 @@ int machines_hv_may() {
     }
     return hv_may;
 }
-static int hv(int c, int a0, int a1, int a2, int a3) { return machines_hv_may() ? hv_call(c, a0, a1, a2, a3) : 0 - 1; }
+static int hv(int c, long a0, long a1, long a2, long a3) { return machines_hv_may() ? hv_call(c, a0, a1, a2, a3) : 0 - 1; }
 
 static int same(char *a, char *b) { while (*a && *a == *b) { ++a; ++b; } return *a == *b; }
 static char *fv(struct machines *t, int k) { return t->fv + k * 128; }
@@ -627,11 +628,11 @@ static void refresh(struct machines *t) {
         }
         ++i;
     }
-    n = *(int *)R_COUNT;
+    n = *(long *)R_COUNT;
     id = 1;
     while (id < n) {
         st = hv(C_STATE, id, 0, 0, 0);
-        if (st > 0 && hv(C_INFO, id, (int)info_buf, sizeof info_buf, 0) >= 0) {
+        if (st > 0 && hv(C_INFO, id, (long)info_buf, sizeof info_buf, 0) >= 0) {
             line_get(info_buf, "name", nm, NAMEW);
             if ((k = row_of(t, nm)) > CTL) {
                 t->id[k] = id; t->state[k] = st;
@@ -646,7 +647,7 @@ static void refresh(struct machines *t) {
         ++id;
     }
     // the control C4IX: its CPUs
-    if (hv(C_INFO, 0, (int)info_buf, sizeof info_buf, 0) >= 0) {
+    if (hv(C_INFO, 0, (long)info_buf, sizeof info_buf, 0) >= 0) {
         t->mb[CTL] = (int)info_num("mb");
         cpus_from_info(t, CTL, dt);
         extras_from_info(t, CTL, dt);
@@ -658,7 +659,7 @@ static void refresh(struct machines *t) {
         t->cyc[CTL] = c;
     }
     // c4pc's CPU 0: the share of the time it was busy
-    if (hv(C_HOST, (int)host_buf, sizeof host_buf, 0, 0) >= 0) {
+    if (hv(C_HOST, (long)host_buf, sizeof host_buf, 0, 0) >= 0) {
         line_get(host_buf, "uptime", buf, 30); up0 = num_of(buf);
         line_get(host_buf, "idle", buf, 30); idle0 = num_of(buf);
         i = cpus_slot(t, 0);
@@ -706,7 +707,7 @@ static void grab(struct machines *t) {
     if (t->sel < CTL || (t->view ? t->vpage != 0 : t->tab > T_CON) || t->sw < 32 || t->sh < STRIP) return;
     if (t->sel > CTL && (!up(t, t->sel) || has_guest())) return;
     id = t->sel == CTL ? 0 : t->id[t->sel];
-    if (hv(C_THUMB, id, (int)thumb, t->sw, t->sh) < 0) return;
+    if (hv(C_THUMB, id, (long)thumb, t->sw, t->sh) < 0) return;
     s = 0; k = 0;
     while (s < t->sh) { d_imgdef(IMG_ID + k, t->sw, STRIP, thumb + s * t->sw); s = s + STRIP; ++k; }
     t->shown = t->sel;
@@ -776,7 +777,7 @@ static void pause_one(struct machines *t, int k) {
 // pointer (VIEW's flag 4) gets the mouse locked to the view (term.c's lock,
 // machines_lock_ev). A machine that has stopped shows the screen c4pc kept
 // of it (THUMB), which is saved in /vm/NAME/screen.ppm for after a restart ----
-static int has_guest() { return (*(int *)GUI_CAPS & GUI_CAP_GUEST) != 0; }
+static int has_guest() { return (*(long *)GUI_CAPS & GUI_CAP_GUEST) != 0; }
 static void pane_release(struct machines *t, char *why) {
     if (t->grab && t->gid) hv(C_INPUT, t->gid, 6, 0, 0);
     t->grab = 0; t->gid = 0; t->vbtn = 0; t->locked = 0;
@@ -815,9 +816,9 @@ static void kept_path(struct machines *t, int k) { upathjoin(path, 128, "/vm", m
 // c4pc's (it stopped since c4pc started), else /vm/NAME/screen.ppm's
 static int kept_get(struct machines *t, int k) {
     int w, h, n, p, i;
-    if (t->id[k] && hv(C_VIEW, t->id[k], (int)vinfo, 0, 0) < 0 && (vinfo[2] & 2)) {
+    if (t->id[k] && hv(C_VIEW, t->id[k], (long)vinfo, 0, 0) < 0 && (vinfo[2] & 2)) {
         w = vinfo[0]; h = vinfo[1];
-        if (w > 0 && h > 0 && w * h <= KEEP_MAX && hv(C_THUMB, t->id[k], (int)kbuf, w, h) == 1) return w | h << 16;
+        if (w > 0 && h > 0 && w * h <= KEEP_MAX && hv(C_THUMB, t->id[k], (long)kbuf, w, h) == 1) return w | h << 16;
     }
     kept_path(t, k);
     n = uslurp(path, ppm, KEEP_MAX * 3 + 64);
@@ -832,9 +833,9 @@ static int kept_get(struct machines *t, int k) {
 // row K's machine has stopped: c4pc's kept screen of it into /vm/NAME/screen.ppm
 static void kept_save(struct machines *t, int k) {
     int w, h, n, i, fd;
-    if (!t->id[k] || hv(C_VIEW, t->id[k], (int)vinfo, 0, 0) >= 0 || !(vinfo[2] & 2)) return;
+    if (!t->id[k] || hv(C_VIEW, t->id[k], (long)vinfo, 0, 0) >= 0 || !(vinfo[2] & 2)) return;
     w = vinfo[0]; h = vinfo[1];
-    if (w <= 0 || h <= 0 || w * h > KEEP_MAX || hv(C_THUMB, t->id[k], (int)kbuf, w, h) != 1) return;
+    if (w <= 0 || h <= 0 || w * h > KEEP_MAX || hv(C_THUMB, t->id[k], (long)kbuf, w, h) != 1) return;
     ui_cpy(ppm, "P6\n"); ui_num(buf, w); ui_cat(ppm, buf); ui_cat(ppm, " "); ui_num(buf, h); ui_cat(ppm, buf); ui_cat(ppm, "\n255\n");
     n = ui_len(ppm); i = 0;
     while (i < w * h) { ppm[n] = kbuf[i] >> 16; ppm[n + 1] = kbuf[i] >> 8; ppm[n + 2] = kbuf[i]; n = n + 3; ++i; }
@@ -894,7 +895,7 @@ static int net_list(char *name) {
     char *p;
     int n, k;
     n = 0;
-    if (!(__c4_info() & C4I_HV_BIT) || hv(C_NETINFO, (int)net_info, sizeof net_info, 0, 0) < 0) net_info[0] = 0;
+    if (!(__c4_info() & C4I_HV_BIT) || hv(C_NETINFO, (long)net_info, sizeof net_info, 0, 0) < 0) net_info[0] = 0;
     p = net_info;
     while (*p && n < N_NET - 2) {
         if (p[0] == 'n' && p[1] == 'e' && p[2] == 't' && p[3] == 'w' && p[4] == 'o') {
@@ -968,7 +969,7 @@ static int good_name(char *s) {
 // does field F hold what it may: the memory a number from 16 to 1024; a
 // file named, one there (pc and none for the CD)
 static int field_ok(struct machines *t, int f) {
-    int st[4];
+    long st[4];
     char *v;
     v = fv(t, f);
     if (f == F_MB) return ui_num_ok(v, 16, 1024);
@@ -1021,7 +1022,7 @@ static void bootfrom_args(struct machines *t, int disk) {
         line_get(cfg, "system", sys, 40);
         if (keep[0]) ui_cpy(fv(t, F_ARCH), keep);
         else if (!memcmp(fv(t, F_KERNEL), "host:", 5)) ui_cpy(fv(t, F_ARCH), same(sys, "c4dos") ? "host:c4dos" : "host:c4ix");
-        else if (sizeof(int) == 8 && !kernel32(fv(t, F_KERNEL)))
+        else if (sizeof(long) == 8 && !kernel32(fv(t, F_KERNEL)))
             ui_cpy(fv(t, F_ARCH), same(sys, "c4dos") ? "/vm/images/c4dos64.tar" : same(sys, "c4ke") ? "/vm/images/c4ke64.tar" : "/vm/images/c4ix64.tar");
         else ui_cpy(fv(t, F_ARCH), same(sys, "c4dos") ? "/vm/images/c4dos.tar" : "/vm/images/c4ix.tar");
     }
@@ -1108,7 +1109,7 @@ static int name_taken(struct machines *t, char *s) {
     k = CTL + 1;
     while (k < t->n) { if (same(mname(t, k), s)) return 1; ++k; }
     upathjoin(path, 128, "/vm", s);
-    return ureaddir(path, 0, buf) >= 0 || ustat(path, (int *)buf) >= 0;
+    return ureaddir(path, 0, buf) >= 0 || ustat(path, (long *)buf) >= 0;
 }
 static void create_open(struct machines *t) {
     int i;
@@ -1122,7 +1123,7 @@ static void create_open(struct machines *t) {
     i = 0; while (i < N_CF) { t->ccaret[i] = ui_len(cv(t, i)); ++i; }
 }
 static int cfield_ok(struct machines *t, int f) {
-    int st[4];
+    long st[4];
     if (f == CF_NAME) {
         // letters and digits, not a digit first (vm reads that as a
         // machine's number), and no machine of that name already
@@ -1168,7 +1169,7 @@ int machines_before_power(char *cmd) {
     struct machines *t;
     if (!machines_hv_may()) return 0;
     n = 0; id = 1;
-    while (id < *(int *)R_COUNT) {
+    while (id < *(long *)R_COUNT) {
         st = hv(C_STATE, id, 0, 0, 0);
         if (st == S_RUN || st == S_PAUSE) ++n;
         ++id;
@@ -1181,7 +1182,7 @@ int machines_before_power(char *cmd) {
     t->power = now_ms();
     if (!t->power) t->power = 1;
     id = 1;
-    while (id < *(int *)R_COUNT) {
+    while (id < *(long *)R_COUNT) {
         st = hv(C_STATE, id, 0, 0, 0);
         if (st == S_PAUSE) { hv(C_RESUME, id, 0, 0, 0); st = S_RUN; }
         if (st == S_RUN) hv(C_STOP, id, 0, 0, 0);
@@ -1205,9 +1206,9 @@ static int n_running(struct machines *t) {
 int machines_games_ok() {
     char w[40];
     if (!(__c4_info() & C4I_HV_BIT)) return 0;
-    if (sizeof(int) == 4) return 1;
+    if (sizeof(long) == 4) return 1;
     if (!machines_hv_may()) return 0;
-    if (hv(C_HOST, (int)host_buf, sizeof host_buf, 0, 0) < 0) return 0;
+    if (hv(C_HOST, (long)host_buf, sizeof host_buf, 0, 0) < 0) return 0;
     return line_get(host_buf, "words", w, 40) && w[0] == '3' && w[1] == '2';
 }
 // ... its click: `vm games` in the background (it makes, starts and asks
@@ -1250,7 +1251,7 @@ static int log_which(struct machines *t, int k) { return k == 0 ? 0 : k == CTL ?
 static void log_fetch(struct machines *t) {
     int w;
     logbuf[0] = 0;
-    if ((w = log_which(t, t->sel)) < 0 || hv(C_LOG, (int)logbuf, LOGW + 1, w, 0) < 0) logbuf[0] = 0;
+    if ((w = log_which(t, t->sel)) < 0 || hv(C_LOG, (long)logbuf, LOGW + 1, w, 0) < 0) logbuf[0] = 0;
     logbuf[LOGW] = 0;
     logclean(logbuf);                  // its control codes, a program's own screen, UTF-8 (logclean.h)
 }
@@ -1312,7 +1313,7 @@ static void watch(struct win *w, struct machines *t) {
     // a machine's own ask to boot from its disk (BOOTDEV: c4si at its
     // install's end, vm boot in it): `vm boots` puts it in its vm.cfg, for
     // its starts from here (its restart has it already); said
-    if (hv(C_BOOTDEV, (int)buf, 48, 1, 0) > 0) {
+    if (hv(C_BOOTDEV, (long)buf, 48, 1, 0) > 0) {
         if ((k = run_vm(t, "boots", 0)) >= 0) uwait(k);
         k = 0; while (buf[k] && buf[k] != ' ') ++k;
         if (buf[k]) {
@@ -1321,7 +1322,7 @@ static void watch(struct win *w, struct machines *t) {
             t->form_row = 0 - 1;
         }
     }
-    if (hv(C_VIEWREQ, (int)buf, 0, 32, 0) > 0) {
+    if (hv(C_VIEWREQ, (long)buf, 0, 32, 0) > 0) {
         k = CTL + 1;
         while (k < t->n && !same(mname(t, k), buf)) ++k;
         if (k >= t->n && buf[0] >= '0' && buf[0] <= '9') k = row_by_id(t, (int)num_of(buf));
@@ -1336,7 +1337,8 @@ static void watch(struct win *w, struct machines *t) {
 
 void machines_tick(struct win *w) {
     struct machines *t;
-    int st[2], r, k;
+    long st[2];
+    int r, k;
     t = S(w);
     if (!(__c4_info() & C4I_HV_BIT)) return;
     // shutting the machines down before C4IX: when none runs, C4IX's turn
@@ -1385,7 +1387,7 @@ void machines_fast(struct win *w) {
     t = S(w);
     if (t->grab && wk_focus() != w->id) { pane_release(t, "Machines lost the keys: click the machine's screen to type to it again."); mark_win_dirty(w); }
     if (!t->vid) return;
-    seq = hv(C_VIEW, t->vid, (int)vinfo, 0, 0);
+    seq = hv(C_VIEW, t->vid, (long)vinfo, 0, 0);
     if (seq < 0 || vinfo[0] != t->gw || vinfo[1] != t->gh || vinfo[2] != t->gflags) {
         if ((vinfo[2] & 4) != (t->gflags & 4)) wk_repoint();
         t->gw = vinfo[0]; t->gh = vinfo[1]; t->gflags = vinfo[2]; t->vseq = seq;
@@ -1420,18 +1422,20 @@ static void icon(int x, int y, int st) {
 
 // ---- a disk image's use (plan-2gb A5): what vm info says ----
 enum { MS_FMAP = 257, MS_FHOLE = 306, MS_STATFS = 251, MS_FMAP_RUN = 0x40000000 };
-static int msys(int num, int a, int b, int c) { return __c4_opcode(c, b, a, num); }
+static int msys(int num, long a, long b, long c) { return __c4_opcode(c, b, a, num); }
 // IMAGE's MB, the MB of it on VM 0's disk (its blocks), and VM 0's free MB
 // there, as "16 of 16 MB on VM 0's disk, 939 MB free" into OUT (where no disk
 // of VM 0's holds it, "16 MB, not on a disk of VM 0's"); 0, or -1 (no file)
 static int disk_use(char *image, char *out) {
-    int fd, r, lbn, nb, spb, run, st[16], fs[8], used, k;
+    int fd, r, lbn, nb, spb, run;
+    long st[16], fs[8];
+    int used, k;
     long long size;
     if (ustat2(image, st, 15) < 0) return 0 - 1;
-    size = sizeof(int) == 4 ? ((long long)st[9] << 32) | ((long long)st[8] & 0xFFFFFFFFll) : (long long)st[1];
+    size = sizeof(long) == 4 ? ((long long)st[9] << 32) | ((long long)st[8] & 0xFFFFFFFFll) : (long long)st[1];
     if ((fd = uopen(image, 0)) < 0) return 0 - 1;
     // a file no disk of VM 0's holds (the browser's hypervisor keeps /vm in memory): its size alone
-    if (msys(MS_FMAP, fd, 0, (int)fs) < 0 || (spb = fs[2]) < 1) {
+    if (msys(MS_FMAP, fd, 0, (long)fs) < 0 || (spb = fs[2]) < 1) {
         uclose(fd);
         ui_num(out, (int)((size + 1048575) / 1048576)); ui_cat(out, " MB, not on a disk of VM 0's");
         return 0;
@@ -1439,7 +1443,7 @@ static int disk_use(char *image, char *out) {
     nb = (int)((size / 512 + spb - 1) / spb);
     used = 0; lbn = 0;
     while (lbn < nb) {
-        if ((r = msys(MS_FMAP, fd, lbn | MS_FMAP_RUN, (int)fs)) < 0) break;
+        if ((r = msys(MS_FMAP, fd, lbn | MS_FMAP_RUN, (long)fs)) < 0) break;
         run = r > 0 ? r : 1;
         if (!r && (k = msys(MS_FHOLE, fd, lbn, nb - lbn)) > 0) run = k;   // a hole, at once (an older kernel: a block a call)
         if (run > nb - lbn) run = nb - lbn;
@@ -1450,7 +1454,7 @@ static int disk_use(char *image, char *out) {
     // blocks to MB: SPB sectors a block, 2048 an MB
     ui_num(out, (int)(((long long)used * spb + 2047) / 2048)); ui_cat(out, " of ");
     ui_num(out + ui_len(out), (int)((size + 1048575) / 1048576)); ui_cat(out, " MB on VM 0's disk");
-    if (msys(MS_STATFS, (int)image, (int)fs, 0) >= 0 && fs[0] > 0 && fs[0] <= 1048576) {
+    if (msys(MS_STATFS, (long)image, (long)fs, 0) >= 0 && fs[0] > 0 && fs[0] <= 1048576) {
         ui_cat(out, ", "); ui_num(out + ui_len(out), fs[2] / (1048576 / fs[0])); ui_cat(out, " MB free");
     }
     return 0;
@@ -1586,7 +1590,7 @@ static void screen_box(struct machines *t, int x, int y, int w, int h) {
     // whole-number scale where one fits (Sharp), letterboxed
     if (guest(t, k) && up(t, k) && t->id[k] && has_guest()) {
         id = t->id[k];
-        t->vseq = hv(C_VIEW, id, (int)vinfo, 0, 0);
+        t->vseq = hv(C_VIEW, id, (long)vinfo, 0, 0);
         t->gw = vinfo[0]; t->gh = vinfo[1]; t->gflags = vinfo[2];
         if (t->vseq >= 0 && t->gw > 0 && t->gh > 0) {
             sw = w; sh = w * t->gh / t->gw;
@@ -2834,7 +2838,7 @@ static int cdisk_default(struct machines *t) {
     if (ustrcmp(s, "c4ix") && ustrcmp(s, "c4ix-text") && ustrcmp(s, "iso")) return 0;
     if (hv(C_SPARSE, 0, 0, 0, 0) != 0 - 2) return 0;
     // at most HOST's diskcap (the browser's: 2047, its kernel's files under 2 GB)
-    cap = hv(C_HOST, (int)host_buf, sizeof host_buf, 0, 0) >= 0 && line_get(host_buf, "diskcap", buf, 30) ? uatoi(buf) : 0;
+    cap = hv(C_HOST, (long)host_buf, sizeof host_buf, 0, 0) >= 0 && line_get(host_buf, "diskcap", buf, 30) ? uatoi(buf) : 0;
     return cap > 0 && cap < 2048 ? cap : 2048;
 }
 // Create VM's System chosen: its memory and its disk, unless one was typed.

@@ -173,7 +173,8 @@ int win_aconnect() {
     while (n + k < win_arlen) { win_ar[k] = win_ar[n + k]; k = k + 1; }
     win_arlen = k;
     win_app = 1;
-    win_rbegin(1); win_rw(1); win_rw(sizeof(int) * 8); win_rw(0); win_rend();   // WA_HELLO
+    // WA_HELLO: our word, and our int where it is narrower (LP64: a palette is ints)
+    win_rbegin(1); win_rw(1); win_rw(sizeof(long) * 8); win_rw(sizeof(int) < sizeof(long) ? sizeof(int) * 8 : 0); win_rend();
     win_rbegin(5); win_rw(15); win_rend();                                       // WA_EVENTS: as window.h's
     return 1;
 }

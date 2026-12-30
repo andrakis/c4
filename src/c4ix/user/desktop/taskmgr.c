@@ -64,10 +64,12 @@ struct tasks {
     // the card's bytes in and out then and when, the rates since, their
     // history; the sockets (NETCTL 3's, read while the tab shows) and the
     // list's top row
-    int net[NI_WORDS], nethas;
+    long net[NI_WORDS];
+    int nethas;
     int nrxb, ntxb, nms, rxps, txps;
     int nrhist[HIST], nthist[HIST], nnhist;
-    int nsock, stop, socks[MAXSOCK * NS_WORDS];
+    int nsock, stop;
+    long socks[MAXSOCK * NS_WORDS];
 };
 
 static struct tasks *S(struct win *w) { return (struct tasks *)w->st; }
@@ -259,7 +261,8 @@ static void net_sample(struct tasks *t) {
 }
 
 int tasks_open() {
-    int i, k, info[TASKINFO_WORDS];
+    int i, k;
+    long info[TASKINFO_WORDS];
     struct win *w;
     // one System Monitor at a time: another request brings it forward
     w = win_first();

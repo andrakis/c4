@@ -169,8 +169,10 @@ static char *xp_str(char *b, int n) {
     up = up + n;
     return s;
 }
-static int *xp_ints(int n) { return (int *)ualloc((n + 1) * sizeof(int)); }
-static int *xp_zeros(int n) { int *p; p = xp_ints(n); memset((char *)p, 0, (n + 1) * sizeof(int)); return p; }
+// N + 1 words: room for an int or a pointer each (fpath, sname and the like are
+// char **: 8 bytes an element under -mlp64, plan-lp64 L8d)
+static int *xp_ints(int n) { return (int *)ualloc((n + 1) * sizeof(long)); }
+static int *xp_zeros(int n) { int *p; p = xp_ints(n); memset((char *)p, 0, (n + 1) * sizeof(long)); return p; }
 
 static void xm_free(struct xmod *m) {
     int i;
@@ -283,7 +285,8 @@ static int xm_own(struct xmod *m, int f) { return f < 0 || f >= m->nfile || m->f
 // The object at PATH, as libjs/c4r.js's readC4r reads it, into a new
 // module; 0 and a message in MSG if it is not one
 static struct xmod *xm_read(char *path, char *msg) {
-    int st[4], fd, n, p, W, clen, dlen, plen, slen, conl, desl, i, t, a, v, len, tag, u;
+    long st[4];
+    int fd, n, p, W, clen, dlen, plen, slen, conl, desl, i, t, a, v, len, tag, u;
     char *b;
     struct xmod *m;
     if (ustat(path, st) < 0 || st[0] != 2) { ui_cpy(msg, "Cannot find "); ui_ncat(msg, path, 96); return 0; }
@@ -372,7 +375,7 @@ static struct xmod *xm_read(char *path, char *msg) {
 
 // ---- the sources ------------------------------------------------------------------------------
 
-static int xp_isfile(char *p) { int st[4]; return ustat(p, st) == 0 && st[0] == 2; }
+static int xp_isfile(char *p) { long st[4]; return ustat(p, st) == 0 && st[0] == 2; }
 static void xp_dirof(char *path, char *out) {
     int k;
     ui_ncpy(out, path, XPATH);
@@ -444,7 +447,8 @@ static int xp_where(struct xp *x, struct xmod *m, int i, char *out) {
 // module M's map file I's source, read the first time it is asked for
 static void xp_source(struct xp *x, struct xmod *m, int i) {
     char p[XPATH];
-    int st[4], fd, n, k, nl, j;
+    long st[4];
+    int fd, n, k, nl, j;
     char *t, *mk;
     int *ls;
     if (!m || i < 0 || i >= m->nfile || m->sst[i]) return;
@@ -563,14 +567,15 @@ void xp_free(int *xi) {
 int xp_compile(int *xi, char *path, char *dir) {
     struct xp *x;
     char **argv;
-    int pin[2], pout[2], s0, s1, s2, k;
+    long pin[2], pout[2];
+    int s0, s1, s2, k;
     x = X(xi);
     xp_stop(x);
     if (x->objmode) { xp_drop(x); x->objmode = 0; x->byname = 0; x->filt[0] = 0; x->filtc = 0; }
     ui_ncpy(x->path, path, XPATH);
     ui_ncpy(x->dir, dir, XPATH);
     if (!ui_ends(path, ".c")) { ui_cpy(x->msg, "Only a C file (.c) has code to show"); return 0; }
-    argv = (char **)ualloc(12 * sizeof(int));
+    argv = (char **)ualloc(12 * sizeof(char *));
     k = 0;
     argv[k] = "cc"; ++k; argv[k] = "-g"; ++k; argv[k] = "-c"; ++k;
     if (x->opt) { argv[k] = "-O"; ++k; }

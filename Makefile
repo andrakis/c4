@@ -2992,6 +2992,14 @@ C4_GCC ?= $(firstword $(wildcard $(HOME)/opt/c4-gcc/bin/c4-elf-gcc) $(shell comm
 # (plan-gccpkg: "debug maps later"), so test-libjs's map check passes over
 # these alone; exported for it
 GCC_IMAGES :=
+# A port's own .c is never remade from its .y or .l here: GNU make's
+# built-in rules would run the host's yacc or lex over it whenever a
+# prerequisite list names the .c (.c4pc/disk64.tar's ports/*/*.[ch]), and
+# perl's perly.c, older than perly.y in its release, was so rewritten with
+# the host's bison output (plan-perl P3). Nothing here relies on them.
+%.c: %.y
+%.c: %.l
+
 include $(wildcard ports/*/c4.mk)
 export GCC_IMAGES
 ifdef WINDOWS

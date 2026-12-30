@@ -4589,6 +4589,16 @@ OR1K_USER_FILES := $(filter-out %/README.md %/remove.txt,$(wildcard $(C4PC_SRC)/
 	bash $(C4PC_SRC)/or1k/userland/user.sh $(OR1K_DL) .c4pc/or1kgcc $(C4OR1K_SYSROOT) .c4pc/or1kuser
 or1k-user: .c4pc/or1kuser/root.stamp
 PHONY += or1k-user
+# PostgreSQL 17.12 for the guests (src/c4pc/or1k/pg/README.md), cross-built by or1k-gcc's
+# cross gcc, cached like the rest (pg.sh; about 2 minutes when not in the cache): for the
+# package postgres-or1k (plan-or1kpkg) and plan-or1kpg's comparison, not the guests' set.
+# OR1K_PG_OPT: -Os (C4IX's PostgreSQL's level) or -O2
+OR1K_PG_OPT ?= -Os
+OR1K_PG_FILES := $(filter-out %/README.md,$(wildcard $(C4PC_SRC)/or1k/pg/*))
+.c4pc/or1kpg/root.stamp: $(OR1K_PG_FILES) .c4pc/or1kgcc/root.stamp
+	bash $(C4PC_SRC)/or1k/pg/pg.sh $(OR1K_DL) .c4pc/or1kgcc $(OR1K_PG_OPT) .c4pc/or1kpg
+or1k-pg: .c4pc/or1kpg/root.stamp
+PHONY += or1k-pg
 c4pc.iso: $(wildcard .c4pc/efi/efiboot.img) c4pc.elf c4pc64.elf .c4pc/diskz.tar .c4pc/kernel/c4ix32.c4r $(C4PC_IMAGES_DEP) $(C4PC_SRC)/pc/grub.cfg tools/mkpkg.py $(wildcard pkgs/*.txt) \
           .c4pc/grub/c4pc-core.img $(C4PC_SRC)/pc/grub-disk.cfg $(C4PC_ISO64) .c4pc/c4dos.tar \
           c4ke.c4r c4dos-clock.c4r .c4pc/c4ke64.tar .c4pc/c4dos64.tar $(C4PC_OR1K_DEP) $(C4PC_FONTS_DEP) | c4ix-pkgs

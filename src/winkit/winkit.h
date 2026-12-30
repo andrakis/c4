@@ -124,7 +124,8 @@ enum { ICON_TERM = 1, ICON_INFO = 2, ICON_FILES = 3, ICON_TASKS = 4, ICON_NOTE =
        ICON_CLOCK = 11, ICON_FILEBOX = 12,            // (the dialogs are drawn with none)
        ICON_VMS = 13,                                 // Machines (c4pc's hypervisor)
        ICON_NETS = 14,                                // Networks (its networks)
-       ICON_INSTALL = 15 };                           // Install C4IX (the desktop's installer)
+       ICON_INSTALL = 15,                             // Install C4IX (the desktop's installer)
+       ICON_PKGS = 17 };                              // Packages (16 is a program's own window)
 
 // ---- classes ----------------------------------------------------------------
 //

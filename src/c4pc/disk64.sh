@@ -118,7 +118,7 @@ $LINK -r $T/lp64/iconv.c4o -o $T/lib/lp64/libiconv.c4l > /dev/null
 # (and the 32-bit disk's C4PC_IX_NEW, the Makefile's). The hypervisor's vm,
 # vmd (vm under another name) and detach too: c4pcw64.elf --hv makes the
 # 64-bit system the control, its guests 64-bit (test-c4pc-ce)
-C4IX_USER="hello uhello echo wc cat sh ps bench cycles ls mkdir top spin pin nice fmt gui b4ke cc dmesg free mount umount df cp mkfs chmod shutdown reboot c4si setup eject hostcp ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd c4exporter ln touch sntp mkfifo fstrim c4configure vm detach console sudo session"
+C4IX_USER="hello uhello echo wc cat sh ps bench cycles ls mkdir top spin pin nice fmt gui b4ke cc dmesg free mount umount df cp mkfs chmod shutdown reboot c4si setup eject hostcp ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd c4exporter ln touch sntp mkfifo fstrim c4configure vm detach console sudo session packages"
 C4IX_ARC_USER="tar gunzip crc32 splash persist pkg"
 say "programs: $C4IX_USER $C4IX_ARC_USER"
 par "-c -D C4IX_SHARED -I src/c4ix/include" u_ src/c4ix/user $C4IX_USER $(echo $C4IX_ARC_USER | sed 's/splash//')
@@ -181,7 +181,7 @@ $LINK $T/u_vfsload.c4o $T/libc4ix.c4l -o "$OUT/c4ix-vfsload.c4r" > /dev/null
 # PORTS_LP64=1 (plan-lp64 L8d): LP64 too (c4lc -mlp64, its words long),
 # against the LP64 copies of libgui, libarc and libc4ix (/lib/lp64), its
 # objects in $T/lp64
-DESKTOP="shell tools host term files taskmgr apps edit hl explore wall machines netmgr installer appwin"
+DESKTOP="shell tools host term files taskmgr apps edit hl explore wall machines netmgr installer pkgq pkggui appwin"
 WINKIT="draw ui wmcore dialog look95 look31 textgrid savers calc notepad clock"
 DL=; DO=d_; DLIB=$T/lib
 [ "${PORTS_LP64:-}" = 1 ] && { DL="-mlp64 "; DO=lp64/d_; DLIB=$T/lib/lp64; }

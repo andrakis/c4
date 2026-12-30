@@ -444,6 +444,8 @@ static void apc(char *ctx, char *abuf, int alen) {
     if (op == 'O') { if (n && nums[0] > 0 && !t->ended && in_tree(nums[0], t->pid)) term_adopt(nums[0], s); return; }
     // ... or a connection, for app windows (wkapp.c): made once the feed is done
     if (op == 'A') { if (n >= 3 && nums[0] > 0 && !t->ho_pid) { t->ho_pid = nums[0]; t->ho_in = nums[1]; t->ho_out = nums[2]; } return; }
+    // ... or one of the desktop's own windows: `packages` asks for Packages (pkggui.c)
+    if (op == 'W') { if (s && ui_eq(s, "packages")) pkgs_open(); return; }
     if (!t->gfx) return;
     // a menu bar: a program's own window's only (a Terminal has its own)
     if (op == 'M' || op == 'I') { if (t->bare) prog_menu(t, op, n ? nums[0] : 0, s); return; }

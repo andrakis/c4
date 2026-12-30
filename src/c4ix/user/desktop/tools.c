@@ -48,6 +48,9 @@ static struct tool tools[N_KINDS] = {
     [K_INST]     = { .draw = installer_draw, .mouse = installer_mouse, .key = installer_key,
                      .answer = installer_answer, .tick = installer_tick, .fast = installer_fast,
                      .ask = installer_ask_close, .close = installer_close },
+    [K_PKGS]     = { .draw = pkgs_draw, .mouse = pkgs_mouse, .key = pkgs_key, .fast = pkgs_fast,
+                     .close = pkgs_close, .ask = pkgs_ask, .command = pkgs_command, .answer = pkgs_answer,
+                     .pointer = pkgs_pointer },
     [K_ABOUT]    = { .draw = about_draw },
     [K_APP]      = { .draw = app_draw, .mouse = app_mouse, .key = app_key, .keyup = app_keyup,
                      .command = app_command, .drawn = app_drawn, .close = app_close, .ask = app_ask, .fast = app_fast,
@@ -272,4 +275,5 @@ void launch(int kind) {
     else if (kind == K_VMS) machines_open();
     else if (kind == K_NETS) netmgr_open();
     else if (kind == K_INST) desk_admin_install(0);
+    else if (kind == K_PKGS) pkgs_open();
 }

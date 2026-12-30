@@ -151,13 +151,12 @@ static int da_has(char *s, char *w) {
     }
     return 0;
 }
-// /bin/doas with AV (N words, AV[0] "doas", AV[N] 0) on a pty of its own; PW
-// (or 0) typed there once it asks ("... password:"). Its status, or -1
-static int doas_run(char **av, int n, char *pw) {
-    char pts[24], buf[128], seen[64];
-    int m, s, pid;
-    long st[2];
-    int k, i, ns, sent, t0, done;
+// /bin/doas with AV (N words, AV[0] "doas", AV[N] 0) started on a pty of its
+// own, its controlling terminal: its pid, the pty's master (non-blocking)
+// in *MFD; -1 if it could not be
+static int da_spawn(char **av, int *mfd) {
+    char pts[24];
+    int m, s, pid, k, i;
     // the pty: /dev/ptmx, unlocked, its slave /dev/pts/N
     if ((m = uopen("/dev/ptmx", O_RDWR | DA_NONBLOCK)) < 0) return 0 - 1;
     if (__c4ix_sys(DA_TTY, DA_LOCK, m, 0) < 0 || (k = __c4ix_sys(DA_TTY, DA_PTN, m, 0)) < 0) { uclose(m); return 0 - 1; }
@@ -181,7 +180,26 @@ static int doas_run(char **av, int n, char *pw) {
         uexit(127);
     }
     if (pid < 0) { uclose(m); return 0 - 1; }
-    ns = 0; sent = 0; done = 0; st[0] = 0 - 1; st[1] = 0;
+    *mfd = m;
+    return pid;
+}
+// ... for the Packages window (pkgq.c, plan-pkggui P4): doas, and the
+// program it runs, on a pty, read as they write; the password typed by
+// the caller when doas asks for it
+int desk_admin_spawn(char **av, int *mfd) { return da_spawn(av, mfd); }
+
+// the last bytes doas_run's doas wrote (its complaint, where it had one)
+static char da_said[64];
+// /bin/doas with AV (N words, AV[0] "doas", AV[N] 0) on a pty of its own; PW
+// (or 0) typed there once it asks ("... password:"). Its status, or -1
+static int doas_run(char **av, int n, char *pw) {
+    char buf[128], seen[64];
+    int m, s, pid;
+    long st[2];
+    int k, i, ns, sent, t0, done;
+    da_said[0] = 0;
+    if ((pid = da_spawn(av, &m)) < 0) return 0 - 1;
+    ns = 0; sent = 0; done = 0; st[0] = 0 - 1; st[1] = 0; seen[0] = 0;
     t0 = wk_now();
     while (!done) {
         if (uwaitpid(pid, st, UWNOHANG) == pid) done = 1;
@@ -202,6 +220,7 @@ static int doas_run(char **av, int n, char *pw) {
         if (!done && wk_now() - t0 > DA_SECS * 1000) { ukill(pid, DA_KILL); uwaitpid(pid, st, 0); st[0] = 0 - 1; done = 1; }
         if (!done) umsleep(20);
     }
+    if (!pw) ui_cpy(da_said, seen);
     memset(buf, 0, 128);
     memset(seen, 0, 64);
     uclose(m);
@@ -213,6 +232,16 @@ int desk_admin_now() {
     if (!ugeteuid()) return 1;
     av[0] = "doas"; av[1] = "-n"; av[2] = "/bin/sh"; av[3] = "-c"; av[4] = ":"; av[5] = 0;
     return doas_run(av, 5, 0) == 0;
+}
+// what this desktop's user may do as the administrator, asked of doas
+// quietly (-n): 2 now (root's desktop, a nopass rule, or persist's
+// timestamp), 1 with a password, 0 never (doas.conf has no rule for them)
+int desk_admin_may() {
+    char *av[6];
+    if (!ugeteuid()) return 2;
+    av[0] = "doas"; av[1] = "-n"; av[2] = "/bin/sh"; av[3] = "-c"; av[4] = ":"; av[5] = 0;
+    if (doas_run(av, 5, 0) == 0) return 2;
+    return da_has(da_said, "not permitted") ? 0 : 1;
 }
 static char admin_pw[130];
 static int admin_then;                 // what to do once the administrator has answered
@@ -659,7 +688,7 @@ enum { M_GO, M_GAMES, M_ACC, M_GROUPS, N_MENUS = 32, N_GAMES = 192, APPS_MAX = 8
 struct go_item { char *label; int kind; int opens; char *cmd; int menu; };
 static struct go_item start_items[] = {
     { "Terminal", K_TERM }, { "Files", K_FILES }, { "Text Editor", K_NOTE }, { "IDE", K_EDIT },
-    { "Calculator", K_CALC }, { "System Monitor", K_TASKS }, { "Machines", K_VMS }, { "Networks", K_NETS }, { "Settings", K_SETTINGS },
+    { "Calculator", K_CALC }, { "System Monitor", K_TASKS }, { "Packages", K_PKGS }, { "Machines", K_VMS }, { "Networks", K_NETS }, { "Settings", K_SETTINGS },
     { "About C4IX", K_ABOUT }, { "-", 0 },
     { "Accessories", 0, M_ACC }, { "Games", 0, M_GAMES }, { "Install C4IX...", GO_CMD, 0, "setup" }, { "Upgrade C4IX...", GO_CMD, 0, "setup -u" },
     { "Run...", GO_RUN }, { "-", 0 },
@@ -1054,6 +1083,13 @@ static void start_pick(struct go_item *it) {
         if (ui_eq(it->cmd, "setup") || ui_eq(it->cmd, "setup -u")) { desk_admin_install(it->cmd[5] != 0); return; }
         run_command(it->cmd);
     }
+}
+
+// Shut Down or Restart (CMD "shutdown", "reboot") asked for by a window (the
+// Packages window's new kernel): as Go's rows do it
+void desk_power(char *cmd) {
+    if (installer_before_power(cmd) || machines_before_power(cmd)) return;
+    run_command(cmd);
 }
 
 // A press: as a move first (a touch has none before it), then a row that

@@ -19,6 +19,8 @@
 //               compiled file's, with its source
 //   wall.c      the desktop's picture
 //   installer.c Install C4IX: the graphical installer, a wizard over install
+//   pkggui.c    Packages: the package manager's window, over pkg
+//   pkgq.c      ... its pkg half: pkg run in the background, its answers read
 //
 // Only the kit and shell.c touch the display. Everything else draws
 // through the kit's d_* functions, which draw from the window's corner
@@ -33,13 +35,14 @@ enum { TASK_H = 30, SIGINT = 2, SIGTERM = 15 };
 // window kinds (the kit's icons have the same numbers)
 enum { K_TERM = 1, K_ABOUT = 2, K_FILES = 3, K_TASKS = 4, K_NOTE = 5, K_CALC = 6,
        K_MSG = 7, K_INPUT = 8, K_EDIT = 9, K_SETTINGS = 10, K_CLOCK = 11, K_VMS = 13, K_NETS = 14,
-       K_INST = 15, K_APP = 16, N_KINDS = 17 };
+       K_INST = 15, K_APP = 16, K_PKGS = 17, N_KINDS = 18 };
 // __c4_info's bit for c4pc's hypervisor (Machines; docs/c4pc-hypervisor.md)
 enum { C4I_HV_BIT = 0x400000 };       // the hypervisor's control C4IX (a guest's is 0x800000: c4pc's C4I_HVG)
 
 // dialog results reach the window that asked through its answer hook
 enum { A_NONE = 0, A_DELETE = 1, A_RENAME = 2, A_NEWDIR = 3, A_OPEN = 4, A_SAVEAS = 5,
-       A_RUN = 6, A_ENDPROC = 7, A_ADMIN = 8 };
+       A_RUN = 6, A_ENDPROC = 7, A_ADMIN = 8,
+       A_PKGPW = 9, A_PKGBOOT = 10, A_PKGSAID = 11 };     // the Packages window's: its password, its restart, a word said
 
 #define wm_mods (wk.mods)     // the modifiers held now, for a click
 extern int wm_button;         // the button of the last press: 0 the left, 2 the right (tools.c)
@@ -142,6 +145,88 @@ int  installer_ask_close(struct win *w);
 void installer_close(struct win *w);
 
 int  note_open(char *path);       // the kit's Notepad, as the Text Editor
+
+// ---- pkgq.c and pkggui.c: Packages, the package manager's window (plan-pkggui) ----
+enum { PQ_MAX = 512, PQ_REPOS = 8, PQ_LINE = 240 };
+// a package's flags: installed (from the system's own disk: DISK), a newer
+// one in a repository, held by pkg revert, a 32-bit one on a 64-bit system,
+// not for this system, in no repository, the system's own
+enum { PF_INST = 1, PF_UPD = 2, PF_HELD = 4, PF_DISK = 8, PF_COMPAT = 16, PF_NOFIT = 32, PF_LOCAL = 64, PF_SYS = 128 };
+enum { PB_NONE = 0, PB_READ = 1, PB_FETCH = 2, PB_REFRESH = 3 };   // what pkg is doing
+// P4: a package's mark, and where the changes are: planned (pkg -n), run,
+// ended, or stopped by doas (a wrong password, one needed, not allowed)
+enum { MK_NONE = 0, MK_INSTALL = 1, MK_REMOVE = 2, MK_UPGRADE = 3, MK_REINSTALL = 4 };
+enum { AP_NONE = 0, AP_PLANNING = 1, AP_PLANNED = 2, AP_RUNNING = 3, AP_DONE = 4, AP_FAILED = 5,
+       AP_BADPW = 6, AP_NEEDPW = 7, AP_DENIED = 8 };
+enum { PQ_MARKS = 64, PQ_CHG = 128, PQ_LOG = 8192 };
+struct pq_chg { char name[48], ver[40], arch[8]; int kb, op; };   // a change of the plan
+struct pq_job { int pid, fd, eof, done, st, len, cap; char *buf; };
+struct pq_pkg {
+    char *st;                     // its stanza, as pkg show gave it
+    char name[48], ver[40], inst[40], arch[8], group[32], summary[100];
+    int size, kb, flags, repo;    // installed bytes, download KB, PF_*, its repository (or -1)
+};
+struct pq_repo { char url[160], state[12], serial[40], why[160]; int age; };   // pkg show's @index
+struct pq_state {
+    struct pq_pkg *pk;            // the packages
+    int n;
+    struct pq_repo repo[PQ_REPOS];
+    int nrepo;
+    char arch[16];                // @system's: this system's arch,
+    int compat32, uid;            // ... whether it runs 32-bit programs, who asked
+    char msg[PQ_LINE];            // what pkg said that was not a package
+    int have, busy;               // a list has been read; PB_*
+    char refresh_err[PQ_LINE];    // Refresh's pkg update, where it failed
+    char fname[64];               // whose file list (pkg files NAME) ...
+    char *ftext;                  // ... pkg's answer
+    int fdone;
+    // P4: the changes. AP_*, what doas said, the step (one pkg command
+    // each: removals, installs, upgrades, reinstalls) and its MK_*
+    int ap, ap_said, apstep, napstep, apop;
+    struct pq_chg chg[PQ_CHG];    // the plan: @need and @remove
+    int nchg, total_kb;
+    char *aplog;                  // what pkg and doas said, a line each (errors, @done)
+    int aplen;
+    int pn, ndone, nerr;          // the run: packages begun, done, errors
+    int pdone, pall;              // ... @progress, of the package now
+    char pcur[48], ppath[160];
+    int restart;                  // @restart: a new kernel is in
+};
+extern struct pq_state *pq;
+void pq_open();                   // the kept list, then a fetch of whatever is stale
+void pq_refresh();                // pkg update, then the list again
+void pq_files(char *name);        // NAME's files (pq->ftext once pq->fdone)
+int  pq_tick();                   // what pkg said read in: 1 if anything changed
+int  pq_running();
+void pq_close();
+int  pq_find(char *name);         // the package of that name, or providing it: its index, or -1
+int  pq_field(char *st, char *key, char *v, int vn);
+int  pq_vercmp(char *a, char *b);
+int  pq_inlist(char *list, char *w);
+int  pq_mark(char *name);         // P4: NAME's mark (MK_*)
+void pq_set_mark(char *name, int op);
+int  pq_nmarks();
+void pq_unmark_all();
+void pq_plan();                   // the marks' plan, pkg -n -P as the user
+void pq_apply(char *pw);          // the marks applied, through doas (PW typed when it asks; "" none)
+void pq_apply_again(char *pw);    // ... again from the step doas stopped
+void pq_ap_reset();
+int  pq_ap_tick();
+int  pq_changing();               // the changes are running: the window waits for them
+// shell.c, for the Packages window (plan-pkggui P4)
+int  desk_admin_spawn(char **av, int *mfd);   // doas AV on a pty of its own: its pid, the pty in *MFD
+int  desk_admin_may();            // 2 now, 1 with a password, 0 never (doas -n asked)
+void desk_power(char *cmd);       // "reboot" or "shutdown", as Go's rows do it
+int  pkgs_open();
+void pkgs_draw(struct win *w, int ox, int oy, int cw, int ch, int focused);
+void pkgs_mouse(struct win *w, int ev, int x, int y, int cw, int ch);
+void pkgs_key(struct win *w, int code, int ch, int mods);
+void pkgs_fast(struct win *w);
+void pkgs_close(struct win *w);
+int  pkgs_ask(struct win *w);     // asked to close: not while packages are changing
+void pkgs_command(struct win *w, int menu, int item);   // its right-click menu
+void pkgs_answer(struct win *w, int action, int yes);
+int  pkgs_pointer(struct win *w, int x, int y, int cw, int ch);
 
 // ---- appwin.c: app windows, a program's own (include/wkapp.h) ----
 int  app_adopt(int pid, int fin, int fout, int aux_in, int aux_out, int child);   // term.c's op A

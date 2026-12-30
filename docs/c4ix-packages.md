@@ -358,9 +358,30 @@ and pkg says so (`pkg: lib32-32 1-c4.2500 first: doom-32 needs lib32
 enough, pkg refuses and names both. `-f` installs anyway, with a warning,
 and `pkg verify` names the package that needs a newer lib32.
 
-**The Packages window** (plan-pkggui P3): the desktop's Go > Packages, or
+**The Packages window** (plan-pkggui P3-P6): the desktop's Go > Packages, or
 `packages` in its Terminal, shows what `pkg show` says, by category, with each
-package's About, Dependencies and Files (`pkg files`); docs/c4ix-desktop.md.
+package's About, Dependencies and Files (`pkg files`), and changes packages
+through pkg alone; docs/c4ix-desktop.md says how it looks and its keys. What
+it runs (`pkgq.c`), each read through a pipe while the desktop goes on:
+
+| when | the command | as |
+|---|---|---|
+| it opens | `pkg -C -P show`, then `pkg -P show` | the user |
+| Refresh | `pkg -P update`, then `pkg -P show` | the user |
+| a package's Files | `pkg -P files NAME` (installed: its record; else its list) | the user |
+| Apply, Upgrade all | `pkg -n -P remove/install/upgrade NAMES`, `pkg -n -P -f install` for a reinstall | the user |
+| Lift the hold | `pkg -n -P revert --undo` | the user |
+| OK on the plan | the same without `-n`, with `-y`: removals, installs, upgrades, reinstalls | root: `doas [-n] /bin/pkg ...` on a pty |
+
+The user's runs need nothing of root's (P1: kept copies, `~/.cache/pkg`).
+The real ones are root's: root's desktop runs pkg itself; anyone else's runs
+doas on a pty of the desktop's own (`desk_admin_spawn`, shell.c), where doas
+asks for the password and the window types the one its box took, kept only
+while the changes run. The window reads the `-P` lines: `@index` for its
+banner and which packages need the network, the stanzas for its list,
+`@need`, `@remove` and `@total` for the plan, `@fetch`, `@pkg`,
+`@progress`, `@done`, `@error` and `@restart` for the run. Install C4IX's
+`c4si` goes through doas on a pty the same way (docs/c4ix-users.md).
 
 **Looking without root** (plan-pkggui P1, 2026-12-30). Anyone may look:
 `list`, `search`, `info`, `show`, `files`, `owner`, `verify`, `revert`

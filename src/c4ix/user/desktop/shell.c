@@ -135,8 +135,12 @@ static int cfg_num(char *s, int *v) {
 // it at `doas /bin/sh -c :` on a pty of doas's own, its controlling terminal:
 // doas reads a password from /dev/tty alone, which no pipe can be. Persist
 // (doas.conf's) then lets the real `doas -n PROG` through without asking
-// (its timestamp is the desktop's: doas's parent's). The password is in the
-// desktop's memory only while it is typed.
+// (its timestamp is the desktop's: doas's parent's). The real runs are on a
+// pty of their own too (desk_admin_spawn: the Packages window's changes,
+// the installer's c4si), where the password is typed again when doas asks:
+// without persist, the installer keeps it while its window is open; the
+// Packages window while its changes run. Otherwise it is in the desktop's
+// memory only while it is typed.
 long __c4ix_sys(int num, long a, long b, long c);
 enum { DA_TTY = 281, DA_PTN = 5, DA_LOCK = 6, DA_SETSID = 13, DA_NONBLOCK = 2048, DA_KILL = 9, DA_SECS = 30 };
 // 1 if S has W in it
@@ -263,10 +267,17 @@ static void admin_answer(int yes) {
     if (!yes) { memset(admin_pw, 0, 130); return; }
     av[0] = "doas"; av[1] = "/bin/sh"; av[2] = "-c"; av[3] = ":"; av[4] = 0;
     rc = doas_run(av, 4, admin_pw);
+    if (rc != 0) {
+        memset(admin_pw, 0, 130);
+        wk_msgbox(0, 0, "Administrator", "Wrong password, or you may not act as the administrator (/etc/doas.conf: the wheel group).", WK_OK);
+        return;
+    }
+    // persist's timestamp lets the installer's doas -n through; where doas
+    // asks each time (no persist in /etc/doas.conf), the installer types
+    // the password on its pty, kept while its window is open (installer.c)
+    if (!desk_admin_now()) installer_pw(admin_pw);
     memset(admin_pw, 0, 130);
-    if (rc == 0 && desk_admin_now()) { admin_do(admin_then); return; }
-    if (rc == 0) wk_msgbox(0, 0, "Administrator", "The password was right, but doas asks for it each time here (no persist in /etc/doas.conf): run it from a Terminal with doas.", WK_OK);
-    else wk_msgbox(0, 0, "Administrator", "Wrong password, or you may not act as the administrator (/etc/doas.conf: the wheel group).", WK_OK);
+    admin_do(admin_then);
 }
 // Install C4IX (UP: Upgrade), wherever it is asked for: as the administrator
 void desk_admin_install(int up) {

@@ -26,7 +26,7 @@ enum { TOOL_H = 32, BAN_H = 22, STAT_H = 22, SPW = 6, CAT_MIN = 110, CAT_W = 170
        ROW_H = 16, HDR_H = 18, TAB_H = 22, SB = 16, FIND_X = 436, FIND_W = 180, MAXCAT = 48,
        APPLY_X = 92, UNDO_X = 188, UPALL_X = 284, BTN_W = 90, FIND_L = 386,
        DLINES = 8192, DBUF = 524288, CHW = 6 };
-enum { FO_LIST = 0, FO_CATS = 1, FO_FIND = 2 };
+enum { FO_LIST = 0, FO_CATS = 1, FO_FIND = 2, FO_DETAILS = 3, FIND_MIN = 60, KEY_APPS = 93, KEY_F10 = 121 };
 enum { T_ABOUT = 0, T_DEPS = 1, T_FILES = 2, NTABS = 3 };
 enum { S_NAME = 0, S_INST = 1, S_NEW = 2, S_SIZE = 3, S_SUM = 4, NCOLS = 6 };
 enum { CK_ALL = 0, CK_INST = 1, CK_UPD = 2, CK_SEP = 3, CK_GAMES = 4, CK_GROUP = 5, CK_OTHER = 6, CK_MARK = 7 };
@@ -57,7 +57,15 @@ struct pkgs {
     int dtab, dwidth, dgen;       // ... for that tab, that width, those answers
     char selname[48];             // the chosen package's name, kept across a new list
     int gen;                      // the answers' generation this window last listed
+    int cw, ch;                   // the client area last drawn (the keys' layout)
 };
+// the search field's width: less where the window is narrow (640x480)
+static int find_w(int cw) {
+    int w;
+    w = cw - FIND_X - 8;
+    if (w > FIND_W) w = FIND_W;
+    return w < FIND_MIN ? FIND_MIN : w;
+}
 
 static struct pkgs *S(struct win *w) { return (struct pkgs *)w->st; }
 static int win_id;                // the window, or 0 (one at a time, as System Monitor)
@@ -759,6 +767,8 @@ static void draw_details(struct pkgs *s, struct lay *L) {
         ++k;
     }
     if (dn > rows) ui_scrollbar(L->lx + L->lw - 2 - SB, L->dy + TAB_H + 1, L->dh - 3, dn, rows, s->dtop);
+    // the keys' pane (Tab): its edge in the selection's colour
+    if (s->focus == FO_DETAILS) d_recto(L->lx + 2, L->dy + TAB_H + 1, L->lw - 4, L->dh - 3, C_SEL);
     if (s->tab == T_ABOUT && chosen(s) && (chosen(s)->flags & PF_HELD) && s->may)
         ui_button(L->lx + L->lw - 130 - (dn > rows ? SB : 0), L->dy + TAB_H + L->dh - 32, 116, 24, "Lift the hold", 0, 0);
 }
@@ -941,6 +951,7 @@ void pkgs_draw(struct win *w, int ox, int oy, int cw, int ch, int focused) {
     }
     b = banner(btext);
     layout(s, cw, ch, b, &L);
+    s->cw = cw; s->ch = ch;
     d_rect(0, 0, cw, ch, C_FACE);
     // the toolbar: Refresh, the search field
     ui_button(6, 5, 80, 22, "Refresh", pq->busy != PB_NONE, 0);
@@ -951,7 +962,7 @@ void pkgs_draw(struct win *w, int ox, int oy, int cw, int ch, int focused) {
     if (s->mode != MD_LIST || !s->may || !updates()) { d_rect(UPALL_X + 2, 7, BTN_W - 4, 18, ui_mix(C_LIGHT, C_FACE, 1, 2)); d_text(UPALL_X + (BTN_W - 66) / 2, 10, C_GREY, F_SANS, "Upgrade all"); }
     if (s->mode != MD_LIST || !pq_nmarks() || !s->may) { d_rect(APPLY_X + 2, 7, BTN_W - 4, 18, ui_mix(C_LIGHT, C_FACE, 1, 2)); d_text(APPLY_X + (BTN_W - ui_len(buf) * 6) / 2, 10, C_GREY, F_SANS, buf); }
     d_text(FIND_L, 10, C_DARK, F_SANS, "Search:");
-    ui_field(FIND_X, 5, FIND_W, s->find, s->caret, focused && s->focus == FO_FIND);
+    ui_field(FIND_X, 5, find_w(cw), s->find, s->caret, focused && s->focus == FO_FIND);
     if (b) {
         d_rect(4, TOOL_H, cw - 8, BAN_H - 2, C_BAN);
         d_recto(4, TOOL_H, cw - 8, BAN_H - 2, C_BANLINE);
@@ -981,7 +992,14 @@ void pkgs_draw(struct win *w, int ox, int oy, int cw, int ch, int focused) {
     d_text(8, ch - STAT_H + 6, C_DARK, F_SANS, buf);
     list_state(st);
     if (!s->may) ui_cpy(st, "Only an administrator can change packages (/etc/doas.conf)");
-    d_text(cw - 10 - ui_len(st) * CHW, ch - STAT_H + 6, C_DARK, F_SANS, st);
+    // a narrow window (640x480): the shorter words, then cut at the counts
+    k = 8 + ui_len(buf) * CHW + 16;
+    if (!s->may && cw - 10 - ui_len(st) * CHW < k) ui_cpy(st, "Only an administrator can change packages");
+    n = cw - 10 - ui_len(st) * CHW;
+    if (n < k) n = k;
+    d_clip(n, ch - STAT_H + 4, cw - 8 - n, STAT_H - 8);
+    d_text(n, ch - STAT_H + 6, C_DARK, F_SANS, st);
+    d_clip_end();
 }
 
 // ---- input ----
@@ -1064,13 +1082,9 @@ static void popup(struct win *w, int x, int y) {
         ++j;
     }
     pop[5] = 0;
+    // a held package's: Lift the hold (pkg revert --undo), as in About
+    if ((k->flags & PF_HELD) && S(w)->may) { pop[5] = "Lift the hold"; pop[6] = 0; }
     wk_popup(w->id, x, y, pop);
-}
-void pkgs_command(struct win *w, int menu, int item) {
-    struct pq_pkg *k;
-    if (menu != WK_POPUP || !(k = chosen(S(w)))) return;
-    set_mark(w, k, item == 4 ? MK_NONE : item + 1);
-    mark_win_dirty(w);
 }
 
 // Apply: the plan first, as the user
@@ -1106,6 +1120,14 @@ static void unhold(struct win *w) {
     off_said = 0;
     pq_plan_unhold();
     poll(w);
+}
+// the pop-up menu's choice (popup)
+void pkgs_command(struct win *w, int menu, int item) {
+    struct pq_pkg *k;
+    if (menu != WK_POPUP || !(k = chosen(S(w)))) return;
+    if (item == 5) { unhold(w); mark_win_dirty(w); return; }
+    set_mark(w, k, item == 4 ? MK_NONE : item + 1);
+    mark_win_dirty(w);
 }
 
 // the plan's Apply: as the administrator
@@ -1183,7 +1205,7 @@ int pkgs_pointer(struct win *w, int x, int y, int cw, int ch) {
     s = S(w);
     layout(s, cw, ch, banner(btext), &L);
     if (x >= 4 + s->catw && x < 4 + s->catw + SPW && y >= L.by && y < L.by + L.bh) return PTR_COLS;
-    if (ui_hit(x, y, FIND_X, 5, FIND_W, 22)) return PTR_TEXT;
+    if (ui_hit(x, y, FIND_X, 5, find_w(cw), 22)) return PTR_TEXT;
     return PTR_ARROW;
 }
 
@@ -1223,9 +1245,9 @@ void pkgs_mouse(struct win *w, int ev, int x, int y, int cw, int ch) {
         else if (s->mode == MD_RUN && pq->ap != AP_RUNNING && ui_hit(x, y, L.lx + L.lw - 100, r, 90, 24)) page_close(w);
         return;
     }
-    if (ui_hit(x, y, FIND_X, 5, FIND_W, 22)) {
+    if (ui_hit(x, y, FIND_X, 5, find_w(cw), 22)) {
         s->focus = FO_FIND;
-        s->caret = ui_field_hit(x, FIND_X, FIND_W, s->find, s->caret);
+        s->caret = ui_field_hit(x, FIND_X, find_w(cw), s->find, s->caret);
         return;
     }
     if (ev == E_DOWN && wm_button == 0 && ui_split_click(x, y, 4 + s->catw, L.by, SPW, L.bh, s->catw)) { s->drag = 1; return; }
@@ -1265,6 +1287,7 @@ void pkgs_mouse(struct win *w, int ev, int x, int y, int cw, int ch) {
     if (s->tab == T_ABOUT && chosen(s) && (chosen(s)->flags & PF_HELD) && ev == E_DOWN &&
         ui_hit(x, y, L.lx + L.lw - 130 - (dn > detail_rows(&L) ? SB : 0), L.dy + TAB_H + L.dh - 32, 116, 24)) { unhold(w); return; }
     if (ui_hit(x, y, L.lx, L.dy + TAB_H, L.lw, L.dh)) {
+        s->focus = FO_DETAILS;
         r = ui_scroll_click(x, y, L.lx + L.lw - 2 - SB, L.dy + TAB_H + 1, L.dh - 3, dn, detail_rows(&L), s->dtop);
         if (r >= 0) s->dtop = r;
     }
@@ -1272,16 +1295,31 @@ void pkgs_mouse(struct win *w, int ev, int x, int y, int cw, int ch) {
 
 void pkgs_key(struct win *w, int code, int ch, int mods) {
     struct pkgs *s;
+    struct lay L;
     int rows, k, n;
     s = S(w);
     rows = 10;
-    if (code == KEY_F5) { refresh(w); return; }
+    // the toolbar's: F5 or Ctrl-R Refresh, Ctrl-G Upgrade all, Ctrl-Z Undo marks
+    // (Synaptic's keys), Ctrl-F the search
+    if (code == KEY_F5 || ((mods & M_CTRL) && (code == 'R' || code == 'r'))) { if (s->mode == MD_LIST) refresh(w); return; }
+    if ((mods & M_CTRL) && (code == 'G' || code == 'g')) { upgrade_all(w); return; }
+    if ((mods & M_CTRL) && (code == 'Z' || code == 'z')) { if (s->mode == MD_LIST) { pq_unmark_all(); ++gen; } return; }
     if ((mods & M_CTRL) && (code == 'F' || code == 'f')) { s->focus = FO_FIND; s->caret = ui_len(s->find); return; }
     if ((mods & M_CTRL) && code == KEY_TAB) { tab_choose(w, (s->tab + ((mods & M_SHIFT) ? NTABS - 1 : 1)) % NTABS); return; }
+    // Tab: the panes in turn, categories, list, details, search (Shift back)
     if (code == KEY_TAB) {
-        s->focus = (mods & M_SHIFT) ? (s->focus == FO_LIST ? FO_CATS : s->focus == FO_FIND ? FO_LIST : FO_FIND)
-                                    : (s->focus == FO_CATS ? FO_LIST : s->focus == FO_LIST ? FO_FIND : FO_CATS);
+        s->focus = (mods & M_SHIFT) ? (s->focus == FO_LIST ? FO_CATS : s->focus == FO_DETAILS ? FO_LIST : s->focus == FO_FIND ? FO_DETAILS : FO_FIND)
+                                    : (s->focus == FO_CATS ? FO_LIST : s->focus == FO_LIST ? FO_DETAILS : s->focus == FO_DETAILS ? FO_FIND : FO_CATS);
         if (s->focus == FO_FIND) s->caret = ui_len(s->find);
+        return;
+    }
+    // the page over the list (the plan, the run): its keys, wherever the focus was
+    if (s->mode != MD_LIST) {
+        if (code == KEY_ENTER && s->mode == MD_CHANGES) apply_now(w);
+        else if (code == KEY_ESC && s->mode == MD_CHANGES) { s->mode = MD_LIST; pq_ap_reset(); ++gen; }
+        else if ((code == KEY_ENTER || code == KEY_ESC) && s->mode == MD_RUN && pq->ap != AP_RUNNING) page_close(w);
+        else if (code == KEY_UP && s->ptop > 0) --s->ptop;
+        else if (code == KEY_DOWN) ++s->ptop;
         return;
     }
     if (s->focus == FO_FIND) {
@@ -1304,16 +1342,33 @@ void pkgs_key(struct win *w, int code, int ch, int mods) {
         else if (code == KEY_RIGHT || code == KEY_ENTER) s->focus = FO_LIST;
         return;
     }
-    if (s->mode != MD_LIST) {
-        if (code == KEY_ENTER && s->mode == MD_CHANGES) apply_now(w);
-        else if (code == KEY_ESC && s->mode == MD_CHANGES) { s->mode = MD_LIST; pq_ap_reset(); ++gen; }
-        else if ((code == KEY_ENTER || code == KEY_ESC) && s->mode == MD_RUN && pq->ap != AP_RUNNING) page_close(w);
-        else if (code == KEY_UP && s->ptop > 0) --s->ptop;
-        else if (code == KEY_DOWN) ++s->ptop;
+    if (s->focus == FO_DETAILS && s->mode == MD_LIST) {
+        // the details: scrolled; Left and Right the tabs; Enter a held
+        // package's Lift the hold (About's button)
+        layout(s, s->cw, s->ch, banner(btext), &L);
+        rows = detail_rows(&L);
+        if (code == KEY_UP) --s->dtop;
+        else if (code == KEY_DOWN) ++s->dtop;
+        else if (code == KEY_PGUP) s->dtop = s->dtop - rows;
+        else if (code == KEY_PGDN) s->dtop = s->dtop + rows;
+        else if (code == KEY_HOME) s->dtop = 0;
+        else if (code == KEY_END) s->dtop = dn;
+        else if (code == KEY_LEFT) tab_choose(w, (s->tab + NTABS - 1) % NTABS);
+        else if (code == KEY_RIGHT) tab_choose(w, (s->tab + 1) % NTABS);
+        else if (code == KEY_ESC) s->focus = FO_LIST;
+        else if (code == KEY_ENTER && s->tab == T_ABOUT && chosen(s) && (chosen(s)->flags & PF_HELD)) unhold(w);
+        if (s->dtop < 0) s->dtop = 0;      // (draw_details keeps it short of the end)
         return;
     }
     // the list
     if (code == ' ' && !(mods & (M_CTRL | M_ALT))) { toggle_mark(w); return; }
+    // Shift-F10 or the menu key: the chosen row's pop-up menu, at the row
+    if (((code == KEY_F10 && (mods & M_SHIFT)) || code == KEY_APPS) && chosen(s)) {
+        layout(s, s->cw, s->ch, banner(btext), &L);
+        k = s->sel - s->top; if (k < 0) k = 0;
+        popup(w, L.lx + 60, L.by + 3 + HDR_H + (k + 1) * ROW_H);
+        return;
+    }
     if (code == KEY_DEL && chosen(s)) { if (may_mark(chosen(s), MK_REMOVE)) set_mark(w, chosen(s), pq_mark(chosen(s)->name) == MK_REMOVE ? MK_NONE : MK_REMOVE); return; }
     if (code == KEY_UP) choose(w, s->sel - 1);
     else if (code == KEY_DOWN) choose(w, s->sel + 1);

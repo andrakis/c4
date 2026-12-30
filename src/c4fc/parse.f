@@ -908,6 +908,149 @@ DEFER CADDR ( nd -- n )
    AGAIN ;
 : VLA-REFUSE ( -- )
    ." c4fc: a variable-length array: c4fc takes constant sizes only (c4lc has VLAs)" .AT CR ABORT ;
+\ -- setjmp anywhere (plan-perl P1b, c4lc-design 14.52) ---------------
+\ c4lc-parse's p:sjfix, node for node, so that the two give one image. A
+\ setjmp that is not the whole condition of an if or a switch, nor a
+\ whole expression statement (its !, its cast, == or != a constant, or a
+\ comma ending in one of those), is hoisted into an if of its own ahead
+\ of its statement,
+\    if (__c4ix_setjmp(B)) $sj = __c4ix_jmpval(B); else $sj = 0;
+\ and the statement reads $sj, a local taken where the statement is: the
+\ slot c4lc's block declaration takes. A comma ending in the setjmp has
+\ its other operands made statements first. c4fc has no typedef, so
+\ setjmp.h is not for it: a source declares __c4ix_setjmp and
+\ __c4ix_jmpval itself (src/tests/c4lc_sjany.c). The recursive words take
+\ no locals: c4th's locals stack is not checked (EFFECTS?).
+
+\ a call of __c4ix_setjmp
+: SJCALL? ( n -- f )
+   DUP 0= IF EXIT THEN
+   DUP >TAG n_call <> IF DROP 0 EXIT THEN
+   >fn @ DUP y.nlen @ 13 <> IF DROP 0 EXIT THEN
+   y.name @ S" __c4ix_setjmp" BYTES= ;
+\ a setjmp anywhere in it (c4lc's p:hassj?)
+: HASSJ? ( n -- f )
+   DUP 0= IF EXIT THEN
+   DUP SJCALL? IF DROP -1 EXIT THEN
+   DUP >TAG
+   DUP n_bin = OVER n_index = OR OVER n_lor = OR OVER n_land = OR
+   OVER n_asgn = OR OVER n_opasgn = OR IF
+      DROP DUP >lhs @ RECURSE IF DROP -1 EXIT THEN  >rhs @ RECURSE EXIT THEN
+   DUP n_member = IF DROP >lhs @ RECURSE EXIT THEN
+   DUP n_cast = IF DROP >expr @ RECURSE EXIT THEN
+   DUP n_not = OVER n_bnot = OR OVER n_neg = OR OVER n_deref = OR OVER n_addr = OR
+   OVER n_preinc = OR OVER n_predec = OR OVER n_postinc = OR OVER n_postdec = OR IF
+      DROP >opnd @ RECURSE EXIT THEN
+   DUP n_cond = IF
+      DROP DUP >cond @ RECURSE IF DROP -1 EXIT THEN
+      DUP >body @ RECURSE IF DROP -1 EXIT THEN
+      >else @ RECURSE EXIT THEN
+   DUP n_icall = IF DROP DUP >fn @ RECURSE IF DROP -1 EXIT THEN n_call THEN
+   DUP n_call = SWAP n_comma = OR IF
+      0 SWAP DUP >argn @ 0 ?DO DUP >args @ I CELLS + @ RECURSE ROT OR SWAP LOOP
+      DROP EXIT THEN
+   DROP 0 ;
+\ a shape the setjmp may keep, as a whole condition or statement
+: SJSAFE? ( n -- f )
+   DUP SJCALL? IF
+      0 SWAP DUP >argn @ 0 ?DO DUP >args @ I CELLS + @ HASSJ? ROT OR SWAP LOOP
+      DROP 0= EXIT THEN
+   DUP 0= IF EXIT THEN
+   DUP >TAG
+   DUP n_not = IF DROP >opnd @ RECURSE EXIT THEN
+   DUP n_cast = IF DROP >expr @ RECURSE EXIT THEN
+   DUP n_bin = IF
+      DROP DUP >op @ DUP oEQ = SWAP oNE = OR 0= IF DROP 0 EXIT THEN
+      DUP >lhs @ RECURSE 0= IF DROP 0 EXIT THEN
+      >rhs @ >TAG n_num = EXIT THEN
+   n_comma = IF
+      DUP >argn @ 1- 0 ?DO DUP >args @ I CELLS + @ HASSJ? IF DROP 0 UNLOOP EXIT THEN LOOP
+      DUP >args @ OVER >argn @ 1- CELLS + @ RECURSE NIP EXIT THEN
+   DROP 0 ;
+
+\ the statements hoisted ahead of the one in hand
+64 CONSTANT SJMAX
+CREATE SJPRE SJMAX CELLS ALLOT   VARIABLE SJN   0 SJN !
+VARIABLE SJK   0 SJK !                \ a child of this node held one
+: SJ+ ( stmt -- )
+   SJN @ SJMAX < 0= IF ." c4fc: too much ahead of a setjmp" .AT CR ABORT THEN
+   SJPRE SJN @ CELLS + !  1 SJN +! ;
+: SJNAME ( -- a u )  S" $sj" ;
+\ the setjmp C: its if ahead, and $sj in its place
+: SJONE ( c -- v ) {: c | a y f nd t e -- v :}
+   c >args @ @ TO a
+   a EFFECTS? IF ." c4fc: setjmp of a jmp_buf named with side effects (it is read twice)" .AT CR ABORT THEN
+   a HASSJ? IF ." c4fc: a setjmp inside setjmp's argument" .AT CR ABORT THEN
+   S" __c4ix_jmpval" ST-FIND TO f
+   f 0= IF ." c4fc: setjmp where it is no whole condition needs __c4ix_jmpval declared" .AT CR ABORT THEN
+   1 NLOC +!
+   SJNAME c_loc NLOC @ NEGATE t_int 0 0 ST,   ST-LAST TO y
+   1 CELLS ALLOT: TO t   a t !
+   n_call 4 CELLS NEW TO nd   f nd >fn !  t nd >args !  1 nd >argn !
+   y n_var N1  nd n_asgn N2  n_expst N1 TO t
+   y n_var N1  0 t_int NUM-OF n_asgn N2  n_expst N1 TO e
+   n_if 4 CELLS NEW TO nd   c nd >cond !  t nd >body !  e nd >else !
+   nd SJ+
+   y n_var N1 ;
+DEFER SJHOIST ( n -- n' )
+\ a child cell: hoisted in place if it holds the setjmp
+: SJCELL ( addr -- )
+   DUP @ HASSJ? IF
+      SJK @ IF ." c4fc: two setjmps in one statement" .AT CR ABORT THEN
+      -1 SJK !  DUP @ SJHOIST SWAP !
+   ELSE DROP THEN ;
+: SJARGS ( n -- )  DUP >argn @ 0 ?DO DUP >args @ I CELLS + SJCELL LOOP DROP ;
+\ any other node: the child that holds it (c4lc's p:sjnode)
+: SJNODE ( n -- n )
+   SJK @ >R  0 SJK !
+   DUP >TAG
+   DUP n_bin = OVER n_index = OR OVER n_lor = OR OVER n_land = OR
+   OVER n_asgn = OR OVER n_opasgn = OR IF DROP DUP >lhs SJCELL DUP >rhs SJCELL ELSE
+   DUP n_member = IF DROP DUP >lhs SJCELL ELSE
+   DUP n_cast = IF DROP DUP >expr SJCELL ELSE
+   DUP n_not = OVER n_bnot = OR OVER n_neg = OR OVER n_deref = OR OVER n_addr = OR
+   OVER n_preinc = OR OVER n_predec = OR OVER n_postinc = OR OVER n_postdec = OR IF
+      DROP DUP >opnd SJCELL ELSE
+   DUP n_cond = IF DROP DUP >cond SJCELL DUP >body SJCELL DUP >else SJCELL ELSE
+   DUP n_icall = IF DROP DUP >fn SJCELL DUP SJARGS ELSE
+   DUP n_call = SWAP n_comma = OR IF DUP SJARGS THEN
+   THEN THEN THEN THEN THEN THEN
+   R> SJK ! ;
+\ a comma whose last operand holds it: the others first, as statements
+: SJCOMMA ( n -- n' )
+   DUP >argn @ 1- 0 ?DO DUP >args @ I CELLS + @ HASSJ? IF SJNODE UNLOOP EXIT THEN LOOP
+   DUP >argn @ 1- 0 ?DO DUP >args @ I CELLS + @ n_expst N1 SJ+ LOOP
+   DUP >args @ SWAP >argn @ 1- CELLS + @ SJHOIST ;
+: (SJHOIST) ( n -- n' )
+   DUP SJCALL? IF SJONE EXIT THEN
+   DUP >TAG n_comma = IF SJCOMMA EXIT THEN
+   SJNODE ;
+' (SJHOIST) IS SJHOIST
+\ what was hoisted, kept: its count, then the statements
+: SJ-PACK ( -- pre ) {: | p -- p :}
+   SJN @ 1+ CELLS ALLOT: TO p   SJN @ p !
+   SJN @ 0 ?DO SJPRE I CELLS + @  p I 1+ CELLS + ! LOOP
+   0 SJN !  p ;
+\ an if's, a switch's or a return's expression, or an expression
+\ statement's: PRE is 0, or what goes ahead of the statement
+: SJ-COND ( c -- pre c' )
+   DUP HASSJ? 0= IF 0 SWAP EXIT THEN
+   DUP SJSAFE? IF 0 SWAP EXIT THEN
+   0 SJN !  SJHOIST  SJ-PACK SWAP ;
+\ the statement after what was hoisted, the two a block
+: SJ-WRAP ( nd pre -- nd' ) {: nd p | n a -- r :}
+   p 0= IF nd EXIT THEN
+   p @ TO n   n 1+ CELLS ALLOT: TO a
+   n 0 ?DO p I 1+ CELLS + @  a I CELLS + ! LOOP
+   nd a n CELLS + !
+   a n 1+ n_blk N2 ;
+\ a loop's own parts, and initializers, take a setjmp only whole
+: SJ-LOOP ( c -- c )
+   DUP HASSJ? IF DUP SJSAFE? 0= IF
+      ." c4fc: setjmp in a loop's condition: only as the whole condition" .AT CR ABORT THEN THEN ;
+: SJ-INIT ( e -- e )
+   DUP HASSJ? IF ." c4fc: setjmp in an initializer: assign it in a statement of its own" .AT CR ABORT THEN ;
+
 : LOCAL-DECLS ( v -- ) {: v | ct dt t a u sz ag na iv ivn y nd nn bq q fn ai -- :}
    BEGIN TYPE? TK Static = OR TK Extern = OR WHILE
       TK Static = IF STATIC-DECL ELSE
@@ -956,9 +1099,9 @@ DEFER CADDR ( nd -- n )
                THEN
             ELSE
                TK Lbrace = IF
-                  TNEXT  1 EXPR TO nd
+                  TNEXT  1 EXPR SJ-INIT TO nd
                   TK Comma = IF TNEXT THEN  Rbrace WANT
-               ELSE 1 EXPR TO nd THEN
+               ELSE 1 EXPR SJ-INIT TO nd THEN
             THEN THEN
          THEN
          ag IF  na 1 < IF 1 TO na THEN  na dt T-SIZE * TO sz  THEN
@@ -1034,34 +1177,34 @@ CREATE CVAL CVMAX CELLS ALLOT   VARIABLE CVN   0 CVN !
    TK Semi   = IF TNEXT n_empty 1 CELLS NEW EXIT THEN
    TK Lbrace = IF COMPOUND EXIT THEN
    TK If = IF
-      TNEXT Lparen WANT FULLEXPR TO c Rparen WANT
+      TNEXT Lparen WANT FULLEXPR SJ-COND TO c TO a Rparen WANT
       STATEMENT TO b   0 TO e
       TK Else = IF TNEXT STATEMENT TO e THEN
       n_if 4 CELLS NEW TO nd
-      c nd >cond !  b nd >body !  e nd >else !  nd EXIT
+      c nd >cond !  b nd >body !  e nd >else !  nd a SJ-WRAP EXIT
    THEN
    TK While = IF
-      TNEXT Lparen WANT FULLEXPR TO c Rparen WANT  STATEMENT TO b
+      TNEXT Lparen WANT FULLEXPR SJ-LOOP TO c Rparen WANT  STATEMENT TO b
       n_while 3 CELLS NEW TO nd
       c nd >cond !  b nd >body !  nd EXIT
    THEN
    TK Do = IF
       TNEXT STATEMENT TO b
-      While WANT Lparen WANT FULLEXPR TO c Rparen WANT Semi WANT
+      While WANT Lparen WANT FULLEXPR SJ-LOOP TO c Rparen WANT Semi WANT
       n_do 3 CELLS NEW TO nd
       c nd >cond !  b nd >body !  nd EXIT
    THEN
    TK For = IF
       TNEXT Lparen WANT
-      0 TO i   TK Semi   <> IF FULLEXPR TO i THEN  Semi WANT
-      0 TO c   TK Semi   <> IF FULLEXPR TO c THEN  Semi WANT
-      0 TO s   TK Rparen <> IF FULLEXPR TO s THEN  Rparen WANT
+      0 TO i   TK Semi   <> IF FULLEXPR SJ-LOOP TO i THEN  Semi WANT
+      0 TO c   TK Semi   <> IF FULLEXPR SJ-LOOP TO c THEN  Semi WANT
+      0 TO s   TK Rparen <> IF FULLEXPR SJ-LOOP TO s THEN  Rparen WANT
       STATEMENT TO b
       n_for 5 CELLS NEW TO nd
       c nd >cond !  b nd >body !  i nd >init !  s nd >step !  nd EXIT
    THEN
    TK Switch = IF
-      TNEXT Lparen WANT FULLEXPR TO c Rparen WANT
+      TNEXT Lparen WANT FULLEXPR SJ-COND TO c TO a Rparen WANT
       CVN @ TO i
       STATEMENT TO b
       CVN @ i = IF ." c4fc: a switch with no cases" .AT CR ABORT THEN
@@ -1074,7 +1217,7 @@ CREATE CVAL CVMAX CELLS ALLOT   VARIABLE CVN   0 CVN !
       n_switch 5 CELLS NEW TO nd
       c nd >cond !  b nd >body !  lo nd >lo !  hi nd >hi !
       i CVN !
-      nd EXIT
+      nd a SJ-WRAP EXIT
    THEN
    TK Case = IF
       TNEXT CASE-VALUE TO c Colon WANT
@@ -1087,7 +1230,8 @@ CREATE CVAL CVMAX CELLS ALLOT   VARIABLE CVN   0 CVN !
    \ `return;` with no value is a void function leaving, and is a LEV
    \ with nothing computed before it.
    TK Return   = IF
-      TNEXT  TK Semi = IF 0 ELSE FULLEXPR THEN  Semi WANT n_ret N1 EXIT THEN
+      TNEXT  0 TO a  TK Semi = IF 0 ELSE FULLEXPR SJ-COND SWAP TO a THEN
+      Semi WANT n_ret N1  a SJ-WRAP EXIT THEN
    \ goto and labels (M7b). `goto` is no keyword, here or in c4lc, so
    \ the statement is known by its shape: goto NAME ;  and  NAME :
    \ A label just before the closing brace labels an empty statement.
@@ -1104,7 +1248,7 @@ CREATE CVAL CVMAX CELLS ALLOT   VARIABLE CVN   0 CVN !
          a nd >lname !  b nd >body !  u nd >llen !  nd EXIT
       THEN
    THEN
-   FULLEXPR Semi WANT n_expst N1 ;
+   FULLEXPR SJ-COND TO c TO a  Semi WANT  c n_expst N1  a SJ-WRAP ;
 ' (STATEMENT) IS STATEMENT
 
 

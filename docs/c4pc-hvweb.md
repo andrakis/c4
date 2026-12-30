@@ -208,18 +208,22 @@ The home page has four tabs:
 - **Machines**, laid out as the desktop's Machines window (2026-12-27): the
   machines down the left (name, state, memory and CPUs from INFO, each 2 s;
   the one chosen highlighted), and on the right the one chosen: its screen,
-  live, with the view's bar above it (Ctrl+Alt+Del, Alt+Tab, Ctrl+W, Esc,
-  Lock pointer, Scale, Full screen, its frames and KB a second), its keys and
-  mouse; Start (`vm up`), Shut down (`vm stop`), Stop (`vm stop -f`),
-  Restart (stop, then up), Pause, Resume, Rename and Delete (asked first; its
-  vm.cfg and disk images go too); and its tabs: **Display**, **Summary** (its
-  INFO), **Hardware and options** (memory 16-1024 MB, CPUs, swap, MMU, start
+  live, its keys and mouse. Its name, state and tabs sit in the page's own
+  tab row, beside Machines, Networks, Logs and c4pc, with the view's frames
+  and KB a second at the row's end (2026-12-30: the screen keeps the rows a
+  stack of bars took). Over the screen, one bar of small buttons: Start (`vm
+  up`), Shut down (`vm stop`), Stop (`vm stop -f`), Restart (stop, then up),
+  Pause, Resume, Rename and Delete (asked first; its vm.cfg and disk images
+  go too), then Ctrl+Alt+Del, Alt+Tab, Ctrl+W, Esc, Lock (the pointer),
+  Scale and Full (screen). It wraps to a second row in a narrow window. The
+  tabs: **Display**, **Summary** (its INFO, and a line sent to its console
+  or typed as keys), **Hardware** (memory 16-1024 MB, CPUs, swap, MMU, start
   at boot, written into its vm.cfg as Machines' Hardware and Options write
   them, from its next start; its network through `vm net`) and **Log** (its
   console, cleaned). A click on another machine shows it instead, with no
   page load: the stream of the one shown is closed and one opened for the
   new one, so one is open at a time, and the keys and mouse go to it from
-  then on. A line can be sent to its console or typed as keys. The control
+  then on. The control
   machine (VM 0's own display) has no buttons: its are its GRUB entry's.
   **Create a machine**, below the list: name, system, memory, disk, CPUs,
   swap, network, start at boot (`vm create`). `/view?id=N` is this page with

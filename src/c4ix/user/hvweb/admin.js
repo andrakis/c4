@@ -41,9 +41,11 @@ typeof document === 'undefined' || (function () {
   }
   function infoKV(text) { var o = {}; text.split('\n').forEach(function (l) { var i = l.indexOf(' '); if (i > 0) o[l.slice(0, i)] = l.slice(i + 1); }); return o; }
   // tabs
-  document.querySelectorAll('nav button').forEach(function (b) {
+  // (the page's own tabs: data-tab; the machine's, beside them in the row, are #mtabs)
+  document.querySelectorAll('nav button[data-tab]').forEach(function (b) {
     b.onclick = function () {
-      document.querySelectorAll('nav button').forEach(function (x) { x.classList.toggle('on', x === b); });
+      document.querySelectorAll('nav button[data-tab]').forEach(function (x) { x.classList.toggle('on', x === b); });
+      $('#mhead').hidden = b.dataset.tab !== 'machines';
       document.querySelectorAll('main section').forEach(function (s) { s.hidden = s.id !== b.dataset.tab; });
       if (b.dataset.tab === 'networks') networks();
       if (b.dataset.tab === 'host') host();

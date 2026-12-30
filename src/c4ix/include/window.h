@@ -108,14 +108,14 @@ enum {
 };
 
 // the functions (window.c)
-int win_sys(int num, int a, int b, int c);
+long win_sys(int num, long a, long b, long c);
 void win_flush();
 void win_ch(int c);
 void win_str(char *s);
-void win_num(int v);
+void win_num(long v);
 void win_begin(int op);
 void win_end();
-void win_arg(int v, int more);
+void win_arg(long v, int more);
 int win_here();
 int win_open(char *title);
 void win_close();

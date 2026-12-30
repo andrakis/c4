@@ -27,6 +27,7 @@
 #include <poll.h>
 #include <sys/wait.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 
@@ -297,7 +298,8 @@ static void waits() {
 // with no reader under the default ends it (signal 13); with a handler, the
 // handler runs and the write says EPIPE; ignored (the parent's, inherited),
 // EPIPE alone; a socketpair's send with MSG_NOSIGNAL, EPIPE alone under the
-// default; an alarm nobody handles ends it (signal 14)
+// default; an alarm nobody handles ends it (signal 14), and so does one that
+// comes between a child's sleeps (sd_between)
 static int sd_hits;
 static void sd_on_pipe(int sig) { ++sd_hits; }
 static void sd_report(char *what, int pid) {
@@ -305,6 +307,43 @@ static void sd_report(char *what, int pid) {
     while (waitpid(pid, &st, 0) < 0 && errno == EINTR) { }
     if (WIFSIGNALED(st)) printf("sigdfl: %s: ended by signal %d\n", what, WTERMSIG(st));
     else printf("sigdfl: %s: exit %d\n", what, WEXITSTATUS(st));
+}
+
+// 6. Alarms nobody handles, each in a child that works a little and sleeps
+// 1 ms, over and over, so that a tick of the clock comes in the middle of its
+// call to sleep. C4IX's tick sends the signal there, in the child's own trap,
+// and its default ended the child; the sleep the trap then went on to serve
+// put it back to sleep, a zombie no longer, and its parent waited for ever
+// (sched.c, sched_trap; test-c4ix-pipe32 at -m 64 at plan-lp64 L8d's tip).
+// The work differs a child to the next, as does the alarm's ms. Each child
+// is waited for 4 s at most, and one that has not ended is said, not waited for.
+enum { SD_KIDS = 16 };
+static int sd_spun;
+static void sd_spin(int n) { int i; i = 0; while (i < n) { sd_spun = sd_spun + i; ++i; } }
+static void sd_between() {
+    struct itimerval it;
+    int k, pid, w, st, tries, killed, other, hung;
+    killed = 0; other = 0; hung = 0;
+    k = 0;
+    while (k < SD_KIDS) {
+        fflush(stdout);
+        if (!(pid = fork())) {
+            signal(SIGALRM, SIG_DFL);
+            memset((char *)&it, 0, sizeof(it));
+            it.it_value.tv_usec = (20 + 3 * k) * 1000;
+            setitimer(ITIMER_REAL, &it, 0);
+            while (1) { sd_spin(400 + 600 * k); usleep(1000); }
+        }
+        tries = 0;
+        st = 0;
+        while ((w = waitpid(pid, &st, WNOHANG)) == 0 && tries < 400) { usleep(10000); ++tries; }
+        if (w == pid && WIFSIGNALED(st) && WTERMSIG(st) == SIGALRM) ++killed;
+        else if (w == pid) ++other;
+        else ++hung;
+        ++k;
+    }
+    printf("sigdfl: %d alarms between a child's sleeps: %d ended by signal 14, %d otherwise, %d not ended\n",
+        SD_KIDS, killed, other, hung);
 }
 static void sigdfl() {
     int p[2], sv[2], pid, r;
@@ -338,6 +377,7 @@ static void sigdfl() {
     fflush(stdout);
     if (!(pid = fork())) { signal(SIGALRM, SIG_DFL); alarm(1); pause(); _exit(0); }
     sd_report("an alarm with no handler", pid);
+    sd_between();
 }
 
 int main(int argc, char **argv) {

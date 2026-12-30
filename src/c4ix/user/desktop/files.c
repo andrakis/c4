@@ -254,7 +254,8 @@ static int is_linkable(char *p) {
 // A name too long to be joined to the folder's path is left out, as it
 // could be neither opened nor deleted from here.
 static void load(struct files *f) {
-    int i, r, st[ST_MODE + 1];
+    int i, r;
+    long st[ST_MODE + 1];
     char nm[UNAME_BUF];
     f->n = 0;
     f->nused = 0;
@@ -366,7 +367,8 @@ static int t_above(struct files *f, char *dir) {
 // device 3: vfs.c, vfs_lazydir) is taken to have, as the games' do: to
 // look would make its entries.
 static int t_haskids(char *dir) {
-    int i, r, st[ST_WORDS];
+    int i, r;
+    long st[ST_WORDS];
     char nm[UNAME_BUF];
     if (ustat2(dir, st, ST_WORDS) >= 0 && st[ST_DEV] == 3) return 1;
     i = 0;
@@ -1131,7 +1133,8 @@ void files_command(struct win *w, int menu, int item) {
 void files_answer(struct win *w, int action, int yes) {
     struct files *f;
     char path[PATHW];
-    int i, bad, st[4];
+    int i, bad;
+    long st[4];
     f = F(w);
     if (!yes) return;
     if (action == A_DELETE && f->n) {

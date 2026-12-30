@@ -26,19 +26,19 @@ char *win_ar;             // records read, not yet whole
 int   win_arlen;
 int  *win_dl;             // the drawing ops since the last present, as records' words
 int   win_dln, win_dlhad;
-int *win_sp;             // the surfaces lent: pixels, w, h, pitch, palette (5 words each, 4 of them)
+long *win_sp;             // the surfaces lent: pixels, w, h, pitch, palette (5 words each, 4 of them)
 int   win_snext, win_sid, win_fbset;
 int  *win_ev;             // a record's numbers (8)
-int *win_st;             // SYS_FSTAT's answer
+long *win_st;             // SYS_FSTAT's answer
 
 // The C4IX system call gate (c4ix_user.h's SYS_* numbers).
-int win_sys(int num, int a, int b, int c) { return __c4_opcode(c, b, a, num); }
+long win_sys(int num, long a, long b, long c) { return __c4_opcode(c, b, a, num); }
 
 void win_aflush() {
     int k, r;
     k = 0;
     while (k < win_alen) {
-        r = win_sys(200, win_afout, (int)(win_ab + k), win_alen - k);       // SYS_WRITE
+        r = win_sys(200, win_afout, (long)(win_ab + k), win_alen - k);       // SYS_WRITE
         if (r <= 0) break;
         k = k + r;
     }
@@ -46,7 +46,7 @@ void win_aflush() {
 }
 
 void win_flush() {
-    if (win_olen > 0) win_sys(200, 1, (int)win_out, win_olen);      // SYS_WRITE to stdout
+    if (win_olen > 0) win_sys(200, 1, (long)win_out, win_olen);      // SYS_WRITE to stdout
     win_olen = 0;
     if (win_app) win_aflush();
 }
@@ -59,7 +59,7 @@ void win_ch(int c) {
 
 void win_str(char *s) { while (*s) { win_ch(*s); s = s + 1; } }
 
-void win_num(int v) {
+void win_num(long v) {
     if (v < 0) { win_ch('-'); v = 0 - v; }
     if (v >= 10) win_num(v / 10);
     win_ch('0' + v % 10);
@@ -67,7 +67,7 @@ void win_num(int v) {
 
 void win_begin(int op) { win_ch(27); win_ch('_'); win_ch('G'); win_ch(op); }
 void win_end() { win_ch(27); win_ch('\\'); }
-void win_arg(int v, int more) { win_num(v); if (more) win_ch(','); }
+void win_arg(long v, int more) { win_num(v); if (more) win_ch(','); }
 
 // a 4-byte little-endian word, the same in either word size (wkapp.h)
 void win_p32(char *p, int v) { p[0] = v; p[1] = v >> 8; p[2] = v >> 16; p[3] = v >> 24; }
@@ -79,7 +79,7 @@ int win_g32(char *p) {
     if (sizeof(int) == 8) { if (v & 2147483648) v = v - 2147483648 - 2147483648; }
     return v;
 }
-int win_hi(int a) { if (sizeof(int) == 8) return (a >> 16) >> 16; return 0; }
+int win_hi(long a) { if (sizeof(long) == 8) return (a >> 16) >> 16; return 0; }
 
 // a record: its kind, then words, then text and its 0 to a whole word
 void win_rbegin(int op) {
@@ -100,7 +100,7 @@ void win_rend() { win_p32(win_ab + win_arec, win_alen - win_arec); }
 
 // a pipe? SYS_FSTAT's ST_MODE (word 6): a pipe is S_IFIFO|0666
 int win_fifo(int fd) {
-    if (win_sys(236, fd, (int)win_st, 8) < 0) return 0;
+    if (win_sys(236, fd, (long)win_st, 8) < 0) return 0;
     return win_st[6] == 4534;
 }
 
@@ -109,12 +109,12 @@ int win_fifo(int fd) {
 // SYS_FSTAT's ST_MODE (c4ix_user.h): a pipe is S_IFIFO|0666, the console
 // S_IFCHR|0666.
 int win_here() {
-    int *st; int k, r;
-    st = (int *)malloc(8 * sizeof(int));
+    long *st; int k, r;
+    st = (long *)malloc(8 * sizeof(long));
     if (!st) return 0;
     r = 1; k = 0;
     while (k < 2) {
-        if (win_sys(236, k, (int)st, 8) < 0 || st[6] != 4534) r = 0;
+        if (win_sys(236, k, (long)st, 8) < 0 || st[6] != 4534) r = 0;
         k = k + 1;
     }
     free((char *)st);
@@ -123,9 +123,9 @@ int win_here() {
 
 // WIN_CANVAS=1 in the environment (SYS_ENVIRON): the Terminal's canvas, as before
 int win_want_canvas() {
-    int *e; int k, j;
+    long *e; int k, j;
     char *s, *t;
-    e = (int *)win_sys(239, 0, 0, 0);
+    e = (long *)win_sys(239, 0, 0, 0);
     if (!e) return 0;
     t = "WIN_CANVAS=1";
     k = 0;
@@ -148,11 +148,11 @@ int win_aconnect() {
     win_ab = (char *)malloc(16384 + 64);
     win_ar = (char *)malloc(32768 + 64);
     win_dl = (int *)malloc(6000 * sizeof(int));
-    win_sp = (int *)malloc(20 * sizeof(int));
+    win_sp = (long *)malloc(20 * sizeof(long));
     win_ev = (int *)malloc(8 * sizeof(int));
     if (!win_ab || !win_ar || !win_dl || !win_sp || !win_ev) return 0;
-    win_afin = win_sys(202, (int)"/dev/null", 0, 0);                  // SYS_OPEN
-    win_afout = win_sys(202, (int)"/dev/null", 0, 0);
+    win_afin = win_sys(202, (long)"/dev/null", 0, 0);                  // SYS_OPEN
+    win_afout = win_sys(202, (long)"/dev/null", 0, 0);
     if (win_afin < 0 || win_afout < 0) return 0;
     win_begin('A'); win_arg(win_sys(209, 0, 0, 0), 1); win_arg(win_afin, 1); win_arg(win_afout, 0); win_end();   // SYS_GETPID
     win_flush();
@@ -163,7 +163,7 @@ int win_aconnect() {
     k = 0;
     while (k < 250 && !(win_arlen >= 8 && win_arlen >= win_g32(win_ar))) {
         n = win_sys(221, win_afin, 0, 0);
-        if (n > 0) { n = win_sys(201, win_afin, (int)(win_ar + win_arlen), n < 1024 ? n : 1024); if (n > 0) win_arlen = win_arlen + n; }
+        if (n > 0) { n = win_sys(201, win_afin, (long)(win_ar + win_arlen), n < 1024 ? n : 1024); if (n > 0) win_arlen = win_arlen + n; }
         else win_sys(220, 20, 0, 0);
         k = k + 1;
     }
@@ -173,7 +173,8 @@ int win_aconnect() {
     while (n + k < win_arlen) { win_ar[k] = win_ar[n + k]; k = k + 1; }
     win_arlen = k;
     win_app = 1;
-    win_rbegin(1); win_rw(1); win_rw(sizeof(int) * 8); win_rw(0); win_rend();   // WA_HELLO
+    // WA_HELLO: our word, and our int where it is narrower (LP64: a palette is ints)
+    win_rbegin(1); win_rw(1); win_rw(sizeof(long) * 8); win_rw(sizeof(int) < sizeof(long) ? sizeof(int) * 8 : 0); win_rend();
     win_rbegin(5); win_rw(15); win_rend();                                       // WA_EVENTS: as window.h's
     return 1;
 }
@@ -193,7 +194,7 @@ int win_open(char *title) {
     if (!win_out) {
         win_out = (char *)malloc(WIN_OUTCAP + 16);
         win_in = (char *)malloc(WIN_INCAP + 16);
-        win_st = (int *)malloc(8 * sizeof(int));
+        win_st = (long *)malloc(8 * sizeof(long));
         if (!win_out || !win_in || !win_st) return 0;
     }
     win_olen = 0; win_ilen = 0;
@@ -346,24 +347,24 @@ void win_fb(char *pixels, int w, int h, int pitch, int *pal) {
         s = 0 - 1;
         k = 0;
         while (k < win_snext) {
-            if (win_sp[5 * k] == (int)pixels && win_sp[5 * k + 1] == w && win_sp[5 * k + 2] == h &&
-                win_sp[5 * k + 3] == pitch && win_sp[5 * k + 4] == (int)pal) s = k;
+            if (win_sp[5 * k] == (long)pixels && win_sp[5 * k + 1] == w && win_sp[5 * k + 2] == h &&
+                win_sp[5 * k + 3] == pitch && win_sp[5 * k + 4] == (long)pal) s = k;
             k = k + 1;
         }
         if (s < 0) {
             if (win_snext < 4) { s = win_snext; win_snext = win_snext + 1; }
             else s = (win_sid + 1) & 3;
-            win_sp[5 * s] = (int)pixels; win_sp[5 * s + 1] = w; win_sp[5 * s + 2] = h;
-            win_sp[5 * s + 3] = pitch; win_sp[5 * s + 4] = (int)pal;
-            win_rbegin(6); win_rw(win_awin); win_rw(s); win_rw((int)pixels); win_rw(win_hi((int)pixels));   // WA_SURFACE
-            win_rw(w); win_rw(h); win_rw(pitch); win_rw(8); win_rw((int)pal); win_rw(win_hi((int)pal)); win_rend();
+            win_sp[5 * s] = (long)pixels; win_sp[5 * s + 1] = w; win_sp[5 * s + 2] = h;
+            win_sp[5 * s + 3] = pitch; win_sp[5 * s + 4] = (long)pal;
+            win_rbegin(6); win_rw(win_awin); win_rw(s); win_rw((int)pixels); win_rw(win_hi((long)pixels));   // WA_SURFACE
+            win_rw(w); win_rw(h); win_rw(pitch); win_rw(8); win_rw((int)pal); win_rw(win_hi((long)pal)); win_rend();
         }
         win_sid = s;
         win_fbset = 1;
         return;
     }
-    win_begin('f'); win_arg((int)pixels, 1); win_arg(w, 1); win_arg(h, 1);
-    win_arg(pitch, 1); win_arg((int)pal, 1);
+    win_begin('f'); win_arg((long)pixels, 1); win_arg(w, 1); win_arg(h, 1);
+    win_arg(pitch, 1); win_arg((long)pal, 1);
     win_arg(sizeof(int), 0);             // the palette's words (plan-compat32: a 32-bit program's are 4)
     win_end();
 }
@@ -380,7 +381,7 @@ int win_apoll(int *ev) {
             n = win_sys(221, win_afin, 0, 0);
             if (n < 0 && win_arlen < 8) return 0 - 1;
             if (n > 32768 - win_arlen) n = 32768 - win_arlen;
-            if (n > 0) { n = win_sys(201, win_afin, (int)(win_ar + win_arlen), n); if (n > 0) win_arlen = win_arlen + n; }
+            if (n > 0) { n = win_sys(201, win_afin, (long)(win_ar + win_arlen), n); if (n > 0) win_arlen = win_arlen + n; }
         }
         if (win_arlen < 8) return WIN_NONE;
         n = win_g32(win_ar);
@@ -429,7 +430,7 @@ int win_poll(int *ev) {
     if (n < 0 && win_ilen == 0) return 0 - 1;
     if (n > WIN_INCAP - win_ilen) n = WIN_INCAP - win_ilen;
     if (n > 0) {
-        n = win_sys(201, 0, (int)(win_in + win_ilen), n);            // SYS_READ
+        n = win_sys(201, 0, (long)(win_in + win_ilen), n);            // SYS_READ
         if (n > 0) win_ilen = win_ilen + n;
     }
     // one whole line, if there is one

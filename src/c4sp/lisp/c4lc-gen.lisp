@@ -3803,10 +3803,15 @@
 			(if (= h 'call) (= (g:second e) "__c4ix_setjmp")
 			(if (= h 'lognot) (g:sjcall? (g:second e))
 			(if (= h 'cast) (g:sjcall? (g:third e))
+			;; sigsetjmp: the mask kept, then setjmp
+			(if (= h 'comma) (g:sjcall? (g:sjlast (tail e)))
 			(if (if (= h 'eq) true (= h 'ne))
 				(if (g:sjcall? (g:second e)) true (g:sjcall? (g:third e)))
-			false))))))
+			false)))))))
 	false)))
+(define g:sjlast (lambda (l)
+	(if (empty? (tail l)) (head l)
+	(next g:sjlast (tail l)))))
 (define g:sjkeep (lambda (t)
 	(begin
 		(g:emit (list 'LEA t)) (g:emit '(PSH))

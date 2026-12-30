@@ -1763,7 +1763,144 @@
 			(define loc (p:line))
 			(list 'line loc (p:stmt/0)))
 	(p:stmt/0))))
-(define p:stmt/0 (lambda ()
+;; ---- setjmp anywhere (plan-perl P1, c4lc-design 14.52) ----
+;;
+;; C4IX's setjmp (libc's __c4ix_setjmp) keeps its caller's frame, and
+;; longjmp comes back through it with sp where the call left it: whatever
+;; the expression had on the stack when it made the call (an assignment's
+;; address, an operand) has been written over since. So a setjmp is called
+;; only where the stack holds nothing of its statement: as the whole
+;; condition of an if or a switch, or a whole expression statement -- its
+;; ! or cast, a comparison of it with a constant, or a comma ending in one
+;; of those (sigsetjmp's mask first). Anywhere else (`r = setjmp(b)`,
+;; perl's JMPENV_PUSH) the statement becomes a block: the setjmp hoisted
+;; into an if of its own first,
+;;   if (__c4ix_setjmp(B)) $sjN = __c4ix_jmpval(B); else $sjN = 0;
+;; and then the statement with $sjN in its place: a local the block itself
+;; declares first, so its frame slot is where the statement is (c4fc,
+;; which numbers locals in the order it reads them, gives the same). libc's
+;; longjmp keeps its value in B for __c4ix_jmpval. The setjmp, and a comma
+;; it ends, are evaluated before the rest of the statement, which C leaves
+;; undefined for such uses anyway (C11 7.13.1.1). In a loop's condition or
+;; an initializer it is refused, and B must name its jmp_buf without side
+;; effects (it is read twice).
+(define p:nsj 0)
+(define p:sjcall? (lambda (e)
+	(if (= 'list (typeof e))
+		(if (empty? e) false
+		(if (= (head e) 'call) (= (p:second e) "__c4ix_setjmp") false))
+	false)))
+(define p:hassj? (lambda (e)
+	(if (= 'list (typeof e))
+		(if (empty? e) false
+		(if (p:sjcall? e) true (p:hassj?/l (tail e))))
+	false)))
+(define p:hassj?/l (lambda (l)
+	(if (empty? l) false
+	(if (p:hassj? (head l)) true
+	(next p:hassj?/l (tail l))))))
+;; a shape the setjmp may keep, as a whole condition or statement
+(define p:sjsafe? (lambda (e)
+	(if (p:sjcall? e) (not (p:hassj?/l (tail (tail e))))
+	(if (= 'list (typeof e))
+		(if (empty? e) false
+		(begin
+			(define h (head e))
+			(if (= h 'lognot) (p:sjsafe? (p:second e))
+			(if (= h 'cast) (p:sjsafe? (p:third e))
+			(if (if (= h 'eq) true (= h 'ne))
+				(if (p:sjsafe? (p:second e)) (= (head (p:third e)) 'num) false)
+			(if (= h 'comma) (p:sjsafe?/c (tail e))
+			false))))))
+	false))))
+(define p:sjsafe?/c (lambda (l)
+	(if (empty? (tail l)) (p:sjsafe? (head l))
+	(if (p:hassj? (head l)) false
+	(next p:sjsafe?/c (tail l))))))
+;; E -> (STMTS E2): STMTS first, then E2, which has E's value
+(define p:sjhoist (lambda (e)
+	(if (p:sjcall? e) (p:sjone e)
+	(if (= 'list (typeof e))
+		(if (empty? e) (list (list) e)
+		(if (= (head e) 'comma) (p:sjcomma (tail e))
+		(p:sjnode e)))
+	(list (list) e)))))
+(define p:sjnode (lambda (e)
+	(begin
+		(define r (p:sjmap (tail e) (list) (list)))
+		(list (head r) (p:cons (head e) (p:second r))))))
+(define p:sjmap (lambda (l pre acc)
+	(if (empty? l) (list pre (p:reverse acc))
+	(begin
+		(define x (head l))
+		(if (p:hassj? x)
+			(begin
+				(if (empty? pre) nil (p:die "two setjmps in one statement"))
+				(define h (p:sjhoist x))
+				(next p:sjmap (tail l) (head h) (p:cons (p:second h) acc)))
+		(next p:sjmap (tail l) pre (p:cons x acc)))))))
+;; a comma whose last operand holds the setjmp: the others first, as
+;; statements, then the last's
+(define p:sjcomma (lambda (es)
+	(begin
+		(define rs (p:reverse es))
+		(define front (p:reverse (tail rs)))
+		(if (p:hassj?/l front) (p:sjnode (p:cons 'comma es))
+		(begin
+			(define h (p:sjhoist (head rs)))
+			(list (+ (p:sjexprs front (list)) (head h)) (p:second h)))))))
+(define p:sjexprs (lambda (l acc)
+	(if (empty? l) (p:reverse acc)
+	(next p:sjexprs (tail l) (p:cons (list 'expr (head l)) acc)))))
+(define p:sjone (lambda (e)
+	(begin
+		(define a (p:third e))
+		(if (p:effects? a) (p:die "setjmp of a jmp_buf named with side effects (it is read twice)") nil)
+		(if (p:hassj? a) (p:die "a setjmp inside setjmp's argument") nil)
+		(define t (+ "$sj" (+ "" p:nsj)))
+		(set! p:nsj (+ p:nsj 1))
+		(list
+			(list (list 'declstmt (list 'local p:INT t nil nil))
+				(list 'if e
+				(list 'expr (list 'assign (list 'var t) (list 'call "__c4ix_jmpval" a)))
+				(list 'expr (list 'assign (list 'var t) (list 'num 0)))))
+			(list 'var t)))))
+;; a statement, its setjmp hoisted if it must be
+(define p:sjfix (lambda (s)
+	(begin
+		(define h (head s))
+		(if (= h 'expr)
+			(if (if (p:hassj? (p:second s)) (not (p:sjsafe? (p:second s))) false)
+				(begin
+					(define r (p:sjhoist (p:second s)))
+					(p:cons 'block (+ (head r) (list (list 'expr (p:second r))))))
+			s)
+		(if (if (= h 'if) true (if (= h 'switch) true (= h 'return)))
+			(if (if (p:second s) (if (p:hassj? (p:second s)) (not (p:sjsafe? (p:second s))) false) false)
+				(begin
+					(define r (p:sjhoist (p:second s)))
+					(p:cons 'block (+ (head r) (list (p:cons h (p:cons (p:second r) (tail (tail s))))))))
+			s)
+		(if (if (= h 'while) true (if (= h 'dowhile) true (= h 'for)))
+			(if (p:sjloop? s) (p:die "setjmp in a loop's condition: only as the whole condition") s)
+		(if (= h 'declstmt)
+			(if (p:hassj?/l (tail s)) (p:die "setjmp in an initializer: assign it in a statement of its own") s)
+		s)))))))
+;; a loop whose own parts (not its body) hold a setjmp that is not whole
+(define p:sjloop? (lambda (s)
+	(begin
+		(define h (head s))
+		(if (= h 'while) (p:sjpart? (p:second s))
+		(if (= h 'dowhile) (p:sjpart? (p:third s))
+		(p:sjparts? (tail s) (- (length s) 2)))))))
+(define p:sjpart? (lambda (e)
+	(if (p:hassj? e) (not (p:sjsafe? e)) false)))
+(define p:sjparts? (lambda (l n)
+	(if (if (empty? l) true (= n 0)) false
+	(if (p:sjpart? (head l)) true
+	(next p:sjparts? (tail l) (- n 1))))))
+(define p:stmt/0 (lambda () (p:sjfix (p:stmt/00))))
+(define p:stmt/00 (lambda ()
 	(begin
 		(define k (p:kind))
 		(if (= k 'If) (p:ifstmt)
@@ -3313,11 +3450,42 @@
 ;; no constant up to the next , or ; (a sizeof's operand aside: c4lc-
 ;; parse's p:constsizeof answers sizeof of a global)
 (define p:endtok? (lambda (k) (if (= k 'Comma) true (= k 'Semi))))
+;; Under -mlp64 libc's NULL is ((void *)0) (libc.h), which p:init takes as
+;; 0, as it always has in braces: so `static T *p = NULL;` is no start-up
+;; initializer there, but a zero in the data, as `= 0` is. Set by
+;; __c4lc_init instead, it was set after a constructor of a unit before it
+;; had stored the global (glib's quark table, NULL again after glib_init:
+;; plan-lp64 L8c). Only under -mlp64, where NULL has that form; the other
+;; models' objects are the bytes they were.
+(define p:lpnull? (lambda ()
+	(if (p:lp?)
+		(begin
+			(define r (p:nullcast p:toks))
+			(if r (p:endtok? (head (head r))) false))
+		false)))
+;; the tokens after `(void *)0` or `((void *)0)` at TS, or false
+(define p:nullcast (lambda (ts)
+	(if (= (head (head ts)) 'Lparen)
+		(if (= (head (head (tail ts))) 'Void)
+			(if (= (head (index ts 2)) 'Mul)
+				(if (= (head (index ts 3)) 'Rparen)
+					(if (= (head (index ts 4)) 'Num)
+						(if (= (p:second (index ts 4)) 0) (tail (tail (tail (tail (tail ts))))) false)
+					false)
+				false)
+			false)
+		(if (= (head (head (tail ts))) 'Lparen)
+			(begin
+				(define r (p:nullcast (tail ts)))
+				(if r (if (= (head (head r)) 'Rparen) (tail r) false) false))
+			false))
+	false)))
 (define p:dyninit? (lambda ()
 	(begin
 		(define k (p:kind))
 		(define k2 (head (head (tail p:toks))))
 		(if (p:strtok? k) false
+		(if (p:lpnull?) false
 		;; &a[k] is a + k, set at start-up (Doom's `boolean *mousebuttons =
 		;; &mousearray[1];`)
 		(if (= k 'And) (if (= k2 'Id) (if (p:endtok? (head (head (tail (tail p:toks))))) false true) true)
@@ -3325,7 +3493,7 @@
 		(if (if (= k 'Id) (p:endtok? k2) false) false
 		(if (if (p:fptok? k) (p:endtok? k2) false) false
 		(if (if (= k 'Sub) (if (p:fptok? k2) (p:endtok? (head (head (tail (tail p:toks))))) false) false) false
-		(p:dynscan p:toks 0))))))))))
+		(p:dynscan p:toks 0)))))))))))
 (define p:dynscan (lambda (ts d)
 	(begin
 		(define t (head ts))

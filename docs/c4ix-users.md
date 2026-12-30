@@ -493,9 +493,14 @@ Where an older `/etc/passwd` (kept by an upgrade) has no such user, each is `nob
   `nopass` rule, or `persist`'s 5 minutes) it goes on; otherwise a password box ("Installing C4IX
   is the administrator's"), its text as stars and wiped once typed, whose answer the desktop types
   at `doas` on a pty of doas's own, its controlling terminal: doas reads a password from `/dev/tty`
-  alone, which no pipe can be. Persist then lets `doas -n /bin/c4si ...` through, which the
-  installer runs in place of `/bin/c4si` (the timestamp is the desktop's, doas's parent's). A wrong
-  password, or a user not in wheel, is told so. (winkit's `wk_passbox`.)
+  alone, which no pipe can be. The installer then runs each `c4si` as `doas /bin/c4si ...` on a
+  pty of its own too (`desk_admin_spawn`, the Packages window's call): with persist, `doas -n`,
+  which the timestamp lets through (it is the desktop's, doas's parent's); where doas asks each time
+  (no `persist` in /etc/doas.conf), the password the box took, kept while the installer's window is
+  open and wiped when it closes, typed when doas asks. Persist's 5 minutes over part-way, the
+  installer's own box asks again and runs that c4si again. A wrong password, or a user not in
+  wheel, is told so. (winkit's `wk_passbox`; until 2026-12-31 a rule without persist sent the user
+  to a Terminal.)
 - Machines and Networks drive the hypervisor's registers, which are root's: on a user's desktop
   they say so (`doas vm ...` works in a Terminal). The VMware clipboard is root's the same way, and
   a user's desktop goes without it.

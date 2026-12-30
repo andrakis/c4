@@ -245,7 +245,7 @@ test-c4ix-times      in     of=test-c4pc
 test-c4ix-users      in     of=test-c4pc
 test-c4ix-nonroot    in     of=test-c4pc
 test-c4ix-session    in     of=test-c4pc
-test-c4ix-packages   full   needs=e2fsprogs,openssl,python  the desktop's Packages window (plan-pkggui P3-P5): alice, bob and root; a folder and a kept list offline; marks through doas; Upgrade all, a hold lifted; 32 and 64, about 9 minutes
+test-c4ix-packages   full   needs=e2fsprogs,openssl,python  the desktop's Packages window (plan-pkggui P3-P6): alice, bob and root (root at 640x480, partly by keys); a folder and a kept list offline; marks through doas; Upgrade all, a hold lifted; 32 and 64, about 9 minutes
 test-c4ix-diskload   full   needs=e2fsprogs
 test-c4ix-libc64     full   libc's own tests, at 64 bits
 test-tls             in     of=test-c4pc

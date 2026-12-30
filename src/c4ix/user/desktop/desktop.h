@@ -134,6 +134,7 @@ int  installer_open(int up);
 void desk_admin_install(int up);        // ... as the administrator: at once for root, else doas (NR5b)              // up: an upgrade first (Go's Upgrade C4IX...)
 int  installer_start(int up, int dry, char *keys);   // desktop --install [-u] [-n] [-k KEYS]
 void installer_repo(char *url, char *ca);           // ... [-r URL] [-c CA]: the repository, as setup's -r and -c
+void installer_pw(char *pw);             // doas's password, where it asks each time (no persist): kept while open
 int  installer_before_power(char *cmd);   // Shut Down / Restart while it installs: 1 if it took it
 void installer_draw(struct win *w, int ox, int oy, int cw, int ch, int focused);
 void installer_mouse(struct win *w, int ev, int x, int y, int cw, int ch);

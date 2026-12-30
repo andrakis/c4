@@ -10,7 +10,11 @@
 # the console asks for a login (login -S). Root logs in there and finds:
 # the desktop alice's, persist root's, the seat still alice's, her desktop's
 # settings folder made in her home; her `persist save` done by the daemon,
-# bob's shutdown refused, alice's own taking the machine down.
+# bob's shutdown refused, alice's own taking the machine down. Her desktop's
+# Install C4IX asks for the administrator: a wrong password refused, hers
+# taken, and the installer's c4si run through doas on a pty with it typed
+# there (plan-pkggui P6), /etc/doas.conf without persist for this boot, so
+# doas asks each time (until 2026-12-31 the desktop sent her to a Terminal).
 import os, re, subprocess, sys, threading, time
 
 what = sys.argv[1]
@@ -82,7 +86,7 @@ if 'alice' not in passwd:
 import json
 ld = W + '/ld'
 subprocess.run(['cp', '-al', D, ld], check=True)
-for f in ('c4ix.vfs.txt', 'c4ix-passwd', 'c4ix-group', 'c4ix-shadow', 'c4ix.sizes', 'index.json'):
+for f in ('c4ix.vfs.txt', 'c4ix-passwd', 'c4ix-group', 'c4ix-shadow', 'c4ix.sizes', 'index.json', 'c4ix-doas.conf'):
     try: os.unlink(ld + '/' + f)
     except OSError: pass
 man = open(D + '/c4ix.vfs.txt').read()
@@ -94,7 +98,10 @@ open(ld + '/c4ix-c4ix.conf', 'w').write('autologin alice\n')
 open(ld + '/c4ix-passwd', 'w').write(passwd + '\n')
 open(ld + '/c4ix-group', 'w').write(group + '\n')
 open(ld + '/c4ix-shadow', 'w').write(shadow + '\n')
-nz = {f: os.path.getsize(ld + '/' + f) for f in ('c4ix-passwd', 'c4ix-group', 'c4ix-shadow', 'c4ix-c4ix.conf')}
+# phase 2's doas.conf: wheel, no persist (doas asks each time); phase 3 on, the image's again
+doas_conf = open(D + '/c4ix-doas.conf').read()
+open(ld + '/c4ix-doas.conf', 'w').write('permit :wheel\n')
+nz = {f: os.path.getsize(ld + '/' + f) for f in ('c4ix-passwd', 'c4ix-group', 'c4ix-shadow', 'c4ix-c4ix.conf', 'c4ix-doas.conf')}
 outl, seen = [], set()
 for line in open(D + '/c4ix.sizes').read().splitlines():
     pp = line.split(None, 1)
@@ -132,7 +139,7 @@ open(ev2, 'w').write('\n'.join([
     '100 mouse', '150 wait Go', '200 clicktext Go', '250 wait Install C4IX...', '300 clicktext Install C4IX...', "400 wait Installing C4IX is the administrator's",
     '500 type wrongpw', '600 key 13 13 0', '700 wait Wrong password, or you may not', '800 key 13 13 0',
     '1000 wait Go', '1050 clicktext Go', '1080 wait Install C4IX...', '1100 clicktext Install C4IX...', "1200 wait Installing C4IX is the administrator's",
-    '1300 type Wonder1', '1400 key 13 13 0', '1500 wait Welcome']) + '\n')
+    '1300 type Wonder1', '1400 key 13 13 0', '1500 wait This PC:']) + '\n')
 
 # ---- phase 2: a desktop boot, alice's ----
 p, st = boot(['--gui', '1024x768', '--events', ev2, '--texts', W + '/admin-texts.txt', '-d', ld, '-w', W + '/store', '-d', W + '/cd', '--disk', img],
@@ -157,15 +164,16 @@ if got:
         check(re.match(r'prw--w--w- +\d+ root +root ', r) is not None, "persist's request FIFO: root's, anyone's to write", r)
         r = run(p, st, 'su alice -c "echo mine > /home/alice/saved.txt; persist save; echo rc=$?"'.replace('"', "'"))
         check('persist: saved' in r and 'rc=0' in r, "alice's persist save: done by the daemon", r)
-        # NR5b: her desktop asked for the administrator, and doas let her in
-        # (persist's timestamp for her, uid 1000, in /tmp/.doas)
+        # NR5b: her desktop asked for the administrator, and doas let her in;
+        # with no persist there is no timestamp for her (uid 1000, /tmp/.doas),
+        # and the installer's c4si ran with her password typed on its pty (P6)
         t = time.time()
-        r = ''
         while time.time() - t < 150 and not st['gone']:
-            r = run(p, st, 'busybox ls /tmp/.doas')
-            if re.search(r'-1000\b', r): break
+            tx = open(W + '/admin-texts.txt').read() if os.path.exists(W + '/admin-texts.txt') else ''
+            if 'This PC:' in tx: break
             time.sleep(4)
-        check(re.search(r'-1000\b', r) is not None, "Install C4IX on her desktop: doas let her act as the administrator (her timestamp)", r)
+        r = run(p, st, 'busybox ls /tmp/.doas')
+        check(re.search(r'-1000\b', r) is None, "doas.conf without persist: no timestamp of hers", r)
         r = run(p, st, 'su bob -c "shutdown; echo rc=$?"'.replace('"', "'"))
         check('may stop it' in r and 'rc=1' in r, "bob's shutdown: refused (not the seat's)", r)
         check(not re.search(r'page fault|illegal|panic', st['s']), 'nothing faulted', re.findall(r'.*(?:page fault|illegal|panic).*', st['s'])[:3])
@@ -177,7 +185,12 @@ if got:
         texts = open(W + '/admin-texts.txt').read() if os.path.exists(W + '/admin-texts.txt') else ''
         check("Installing C4IX is the administrator's" in texts, "... the desktop's box asked for her password", '')
         check('Wrong password, or you may not' in texts, '... a wrong one: refused, and said', '')
-        check('Welcome' in texts and 'only root may install' not in texts, '... hers: the installer, c4si run through doas', '')
+        check('Welcome' in texts and 'only root may install' not in texts and 'doas asks for it each time' not in texts,
+              '... hers: the installer, though doas asks each time', '')
+        bad = [s for s in ('c4si --probe failed', 'could not be started', 'doas says you may not', 'password was not given', 'asks for your password again')
+               if s in texts]
+        check(not bad and re.search(r'^\d+ \d+ [1-9]\d* found$', texts, re.M) is not None,
+              "... its c4si --probe run through doas on a pty, her password typed there, asked for once: the disks found", bad)
     else:
         check(False, 'root logs in at the console', st['s'][-300:])
 if p.poll() is None:
@@ -188,6 +201,8 @@ open(W + '/console.txt', 'w').write(st['s'])
 # keys typed at the greeter (c4pc-host --events): a wrong password, then hers
 open(ld + '/c4ix-c4ix.conf', 'w').write('login on\n')
 nz['c4ix-c4ix.conf'] = os.path.getsize(ld + '/c4ix-c4ix.conf')
+open(ld + '/c4ix-doas.conf', 'w').write(doas_conf)
+nz['c4ix-doas.conf'] = os.path.getsize(ld + '/c4ix-doas.conf')
 outl = [('%d %s' % (nz[l.split(None, 1)[1]], l.split(None, 1)[1]) if len(l.split(None, 1)) == 2 and l.split(None, 1)[1] in nz else l)
         for l in open(ld + '/c4ix.sizes').read().splitlines()]
 os.unlink(ld + '/c4ix.sizes')

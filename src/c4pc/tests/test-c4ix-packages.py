@@ -161,10 +161,12 @@ a2 = '\t\t\t\tc4pkg.pub: c4ix-c4pkg.pub\n'
 for a in (a1, a2):
     if a not in man:
         check(False, 'the manifest has %r' % a.strip(), D); sys.exit(1)
-man = man.replace(a1, a1 + '\t\tc4ix.conf: c4ix-c4ix.conf\n', 1).replace(a2, a2 + '\t\t\t\ttest.pub: c4ix-testkey.pub\n', 1)
+man = man.replace(a1, a1 + '\t\tc4ix.conf: c4ix-c4ix.conf\n\t\tdesktop.cfg: c4ix-desktop.cfg\n', 1).replace(a2, a2 + '\t\t\t\ttest.pub: c4ix-testkey.pub\n', 1)
 put('c4ix.vfs.txt', man)
 put('c4ix-passwd', passwd + '\n'); put('c4ix-group', group + '\n'); put('c4ix-shadow', shadow + '\n')
 put('c4ix-c4ix.conf', 'autologin alice\n')
+# root's desktop settings (/etc/desktop.cfg): none, the defaults, until phase 4's 640x480
+put('c4ix-desktop.cfg', '')
 put('c4ix-pkg.conf', '# plan-pkggui P3\'s test: a folder, then a repository this machine cannot reach\nrepo /usr/share/pkgs\nrepo %s\n' % NET)
 
 # the test key (as test-pkg-user's), and the kept INDEX signed by it
@@ -325,6 +327,8 @@ check(drew_re(r'has no rule for you') and not drew('Apply (1)'), '... a mark ref
 
 # ---- phase 4: root's desktop (no autologin): no kept copy of root's ----
 put('c4ix-c4ix.conf', '\n')
+# P6: root's desktop at 640x480 (Settings' size, which the desktop takes; the host's display fits it)
+put('c4ix-desktop.cfg', 'res 640 480\n')
 # P5: nano a version on in the folder, in place of its own
 bdir = W + '/bump'
 r = subprocess.run(['python3', '-I', 'src/c4pc/tests/pkgcheck.py', 'bump', REPO, bdir, 'nano' + S, '/usr/share/nano/BUMP.txt', 'a version on'],
@@ -365,7 +369,8 @@ ev = ['mouse', 'wait Go', 'clicktext Go', 'wait Packages', 'clicktext Packages',
       # (Refresh: the list read again, with the hold the console wrote)
       'clicktext Refresh', 'wait Looking for a newer package list', 'wait No package list from',
       'clicktext make' + S, 'clicktext Files', 'wait As installed on this machine',
-      'clicktext About', 'wait Held at its version', 'shot %s/root-640.png' % W,
+      # (at 640x480 its Held line is below the pane: Tab to the details, End, Esc back)
+      'clicktext About', 'key 9 9 0', 'key 35 35 0', 'wait Held at its version', 'shot %s/root-640.png' % W, 'key 27 27 0',
       # P5: Upgrade all: nano a version on (P6: by keys, Ctrl+G, then Enter for OK
       # and to close)
       'clicktext Updates (1)', 'wait 1 shown of', 'key 71 103 2', 'wait These changes will be made', 'shot %s/root-upgrade.png' % W,

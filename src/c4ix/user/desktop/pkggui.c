@@ -737,6 +737,14 @@ static void draw_list(struct pkgs *s, struct lay *L) {
     ui_scrollbar(L->lx + L->lw - 2 - SB, L->by + 2 + HDR_H, L->listh - HDR_H - 4, s->nvis, rows, s->top);
 }
 
+// the details' rows shown: less the Lift the hold button's room under them
+static int hold_btn(struct pkgs *s) { return s->tab == T_ABOUT && chosen(s) && (chosen(s)->flags & PF_HELD) && s->may; }
+static int drows(struct pkgs *s, struct lay *L) {
+    int r;
+    r = detail_rows(L);
+    if (hold_btn(s)) { r = r - 2; if (r < 1) r = 1; }
+    return r;
+}
 static void draw_details(struct pkgs *s, struct lay *L) {
     int k, y, rows, st, x, rx, n, fg, font;
     char *t, *r;
@@ -745,7 +753,7 @@ static void draw_details(struct pkgs *s, struct lay *L) {
     d_bevel(L->lx, L->dy + TAB_H - 1, L->lw, L->dh + 1, B_RAISED);
     ui_tabs(L->lx + 4, L->dy, tabs, NTABS, s->tab);
     d_rect(L->lx + 2, L->dy + TAB_H + 1, L->lw - 4, L->dh - 3, C_WHITE);
-    rows = detail_rows(L);
+    rows = drows(s, L);
     if (s->dtop > dn - rows) s->dtop = dn - rows;
     if (s->dtop < 0) s->dtop = 0;
     y = L->dy + TAB_H + 4;
@@ -769,7 +777,7 @@ static void draw_details(struct pkgs *s, struct lay *L) {
     if (dn > rows) ui_scrollbar(L->lx + L->lw - 2 - SB, L->dy + TAB_H + 1, L->dh - 3, dn, rows, s->dtop);
     // the keys' pane (Tab): its edge in the selection's colour
     if (s->focus == FO_DETAILS) d_recto(L->lx + 2, L->dy + TAB_H + 1, L->lw - 4, L->dh - 3, C_SEL);
-    if (s->tab == T_ABOUT && chosen(s) && (chosen(s)->flags & PF_HELD) && s->may)
+    if (hold_btn(s))
         ui_button(L->lx + L->lw - 130 - (dn > rows ? SB : 0), L->dy + TAB_H + L->dh - 32, 116, 24, "Lift the hold", 0, 0);
 }
 
@@ -1285,10 +1293,10 @@ void pkgs_mouse(struct win *w, int ev, int x, int y, int cw, int ch) {
     if (k >= 0) { tab_choose(w, k); return; }
     // a held package's Lift the hold (draw_details puts it there)
     if (s->tab == T_ABOUT && chosen(s) && (chosen(s)->flags & PF_HELD) && ev == E_DOWN &&
-        ui_hit(x, y, L.lx + L.lw - 130 - (dn > detail_rows(&L) ? SB : 0), L.dy + TAB_H + L.dh - 32, 116, 24)) { unhold(w); return; }
+        ui_hit(x, y, L.lx + L.lw - 130 - (dn > drows(s, &L) ? SB : 0), L.dy + TAB_H + L.dh - 32, 116, 24)) { unhold(w); return; }
     if (ui_hit(x, y, L.lx, L.dy + TAB_H, L.lw, L.dh)) {
         s->focus = FO_DETAILS;
-        r = ui_scroll_click(x, y, L.lx + L.lw - 2 - SB, L.dy + TAB_H + 1, L.dh - 3, dn, detail_rows(&L), s->dtop);
+        r = ui_scroll_click(x, y, L.lx + L.lw - 2 - SB, L.dy + TAB_H + 1, L.dh - 3, dn, drows(s, &L), s->dtop);
         if (r >= 0) s->dtop = r;
     }
 }
@@ -1346,7 +1354,7 @@ void pkgs_key(struct win *w, int code, int ch, int mods) {
         // the details: scrolled; Left and Right the tabs; Enter a held
         // package's Lift the hold (About's button)
         layout(s, s->cw, s->ch, banner(btext), &L);
-        rows = detail_rows(&L);
+        rows = drows(s, &L);
         if (code == KEY_UP) --s->dtop;
         else if (code == KEY_DOWN) ++s->dtop;
         else if (code == KEY_PGUP) s->dtop = s->dtop - rows;

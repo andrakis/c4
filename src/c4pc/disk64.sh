@@ -178,15 +178,20 @@ $LC -c -I src/c4ix/include src/c4ix/user/vfsload.c $T/u_vfsload.c4o > /dev/null
 $LINK $T/u_vfsload.c4o $T/libc4ix.c4l -o "$OUT/c4ix-vfsload.c4r" > /dev/null
 
 # ---- the desktop: its modules and the window kit's, linked together ----
+# PORTS_LP64=1 (plan-lp64 L8d): LP64 too (c4lc -mlp64, its words long),
+# against the LP64 copies of libgui, libarc and libc4ix (/lib/lp64), its
+# objects in $T/lp64
 DESKTOP="shell tools host term files taskmgr apps edit hl explore wall machines netmgr installer appwin"
 WINKIT="draw ui wmcore dialog look95 look31 textgrid savers calc notepad clock"
-say "the desktop"
-DFLAGS="-c -D C4IX_SHARED -I src/c4ix/include -I src/c4ix/user/desktop -I src/winkit"
-par "$DFLAGS" d_ src/c4ix/user/desktop $DESKTOP
-par "$DFLAGS" d_ src/winkit $WINKIT
-$LC -c src/c4ix/libc/fp.c $T/d_fp.c4o > /dev/null
-$LINK $(for m in $DESKTOP $WINKIT fp; do echo $T/d_$m.c4o; done) \
-    -l $T/lib/libgui.c4s -l $T/lib/libarc.c4s -l $T/lib/libc4ix.c4s -o "$OUT/c4ix-desktop.c4r" > /dev/null
+DL=; DO=d_; DLIB=$T/lib
+[ "${PORTS_LP64:-}" = 1 ] && { DL="-mlp64 "; DO=lp64/d_; DLIB=$T/lib/lp64; }
+say "the desktop${DL:+ (LP64)}"
+DFLAGS="$DL-c -D C4IX_SHARED -I src/c4ix/include -I src/c4ix/user/desktop -I src/winkit"
+par "$DFLAGS" $DO src/c4ix/user/desktop $DESKTOP
+par "$DFLAGS" $DO src/winkit $WINKIT
+$LC $DL-c src/c4ix/libc/fp.c $T/${DO}fp.c4o > /dev/null
+$LINK $(for m in $DESKTOP $WINKIT fp; do echo $T/$DO$m.c4o; done) \
+    -l $DLIB/libgui.c4s -l $DLIB/libarc.c4s -l $DLIB/libc4ix.c4s -o "$OUT/c4ix-desktop.c4r" > /dev/null
 
 # ---- Busybox's network applets (docs/busybox-port.md), at 64 bits:
 # compiled again only when they changed (tools/bb-build.sh), so their

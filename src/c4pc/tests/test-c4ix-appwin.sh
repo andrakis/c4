@@ -14,6 +14,11 @@
 # Only the records
 # cross between the words: they are 4-byte words either way. test-desktop-appwin.mjs
 # is the 32-bit desktop's test, in full. AW_KEEP=1 keeps .c4pc/appwin64.
+# appdemo a third time, built -mlp64 (plan-lp64 L8d): an LP64 program, its
+# int 4 bytes and its word 8, which its WA_HELLO says. Each one's 8-bit
+# surface too, through its palette (ints: 4 bytes an entry in the 32-bit and
+# the LP64 program, 8 in the ILP64 one). PORTS_LP64=1: the desktop itself
+# LP64 (disk64.sh's), against the LP64 libgui, libarc and libc4ix (/lib/lp64).
 set -u
 D64=${AW_D64:-.c4pc/disk64}
 IMAGES=${AW_IMAGES:-src/c4bb/images}
@@ -24,51 +29,63 @@ bad () { echo "  FAIL  $*"; fail=1; }
 for f in ./c4pc-host64w ./c4sc-host ./c4rlink ./c4sc-host32 ./c4rlink32 $D64/c4ix.c4r $D64/c4ix-libarc.c4s $IMAGES/disk/c4ix-libc4ix.c4s; do
   [ -e $f ] || { echo "  skip  app windows at 64 bits (no $f)"; exit 0; }
 done
-rm -rf $W && mkdir -p $W/o
+rm -rf $W && mkdir -p $W/o/lp64
 CC="./c4sc-host -c 400000 compile -O"
 CC32="./c4sc-host32 -c 400000 compile -O"
+DLP=; [ "${PORTS_LP64:-}" = 1 ] && DLP=1
+for f in $D64/c4ix-lp64-libarc.c4s; do [ -e $f ] || { echo "  skip  app windows at 64 bits (no $f)"; exit 0; }; done
 build() {
-  # the 64-bit libraries and desktop, as disk64.sh builds them
-  for m in lib/libc4ix include/window include/wkapp include/cpustat; do
-    $CC -fpic -c -D C4IX_SHARED -I src/c4ix/include src/c4ix/$m.c $W/o/s_${m#*/}.c4o > $W/cc.log 2>&1 || return 1
+  # the 64-bit libraries and desktop, as disk64.sh builds them: the
+  # libraries in both models (lp64/: the LP64 copies, named as /lib/lp64's)
+  local lp o
+  for lp in "" -mlp64; do
+    o=$W/o; [ -n "$lp" ] && o=$W/o/lp64
+    for m in lib/libc4ix include/window include/wkapp include/cpustat; do
+      $CC $lp -fpic -c -D C4IX_SHARED -I src/c4ix/include src/c4ix/$m.c $o/s_${m#*/}.c4o > $W/cc.log 2>&1 || return 1
+    done
+    ./c4rlink -r $o/s_libc4ix.c4o $o/s_window.c4o $o/s_wkapp.c4o $o/s_cpustat.c4o -o $o/libc4ix.c4s > /dev/null || return 1
+    for m in gui snd; do $CC $lp -fpic -c -D C4IX_SHARED -I src/c4ix/include -I libjs/guest libjs/guest/$m.c $o/s_$m.c4o > $W/cc.log 2>&1 || return 1; done
+    ./c4rlink -r $o/s_gui.c4o $o/s_snd.c4o -o $o/libgui.c4s > /dev/null || return 1
   done
-  ./c4rlink -r $W/o/s_libc4ix.c4o $W/o/s_window.c4o $W/o/s_wkapp.c4o $W/o/s_cpustat.c4o -o $W/o/libc4ix.c4s > /dev/null || return 1
-  for m in gui snd; do $CC -fpic -c -D C4IX_SHARED -I src/c4ix/include -I libjs/guest libjs/guest/$m.c $W/o/s_$m.c4o > $W/cc.log 2>&1 || return 1; done
-  ./c4rlink -r $W/o/s_gui.c4o $W/o/s_snd.c4o -o $W/o/libgui.c4s > /dev/null || return 1
+  cp $D64/c4ix-libarc.c4s $W/o/libarc.c4s; cp $D64/c4ix-lp64-libarc.c4s $W/o/lp64/libarc.c4s
   local mods="shell tools host term files taskmgr apps edit hl explore wall machines netmgr installer appwin draw ui wmcore dialog look95 look31 textgrid savers calc notepad clock" m src
+  lp=; o=$W/o; [ -n "$DLP" ] && { lp=-mlp64; o=$W/o/lp64; }
   for m in $mods; do
     src=src/c4ix/user/desktop/$m.c; [ -f $src ] || src=src/winkit/$m.c
-    $CC -c -D C4IX_SHARED -I src/c4ix/include -I src/c4ix/user/desktop -I src/winkit $src $W/o/d_$m.c4o > $W/cc.log 2>&1 || { echo "$m" >> $W/cc.log; return 1; }
+    $CC $lp -c -D C4IX_SHARED -I src/c4ix/include -I src/c4ix/user/desktop -I src/winkit $src $W/o/d_$m.c4o > $W/cc.log 2>&1 || { echo "$m" >> $W/cc.log; return 1; }
   done
-  $CC -c src/c4ix/libc/fp.c $W/o/d_fp.c4o > /dev/null || return 1
-  ./c4rlink $(for m in $mods fp; do echo $W/o/d_$m.c4o; done) -l $W/o/libgui.c4s -l $D64/c4ix-libarc.c4s -l $W/o/libc4ix.c4s -o $W/o/c4ix-desktop.c4r > $W/ld.log 2>&1 || return 1
-  # appdemo, 64-bit and 32-bit
+  $CC $lp -c src/c4ix/libc/fp.c $W/o/d_fp.c4o > /dev/null || return 1
+  ./c4rlink $(for m in $mods fp; do echo $W/o/d_$m.c4o; done) -l $o/libgui.c4s -l $o/libarc.c4s -l $o/libc4ix.c4s -o $W/o/c4ix-desktop.c4r > $W/ld.log 2>&1 || return 1
+  # appdemo, 64-bit (ILP64 and LP64) and 32-bit
   $CC -c -I src/c4ix/include src/c4ix/examples/appdemo.c $W/o/ad64.c4o > $W/cc.log 2>&1 || return 1
   ./c4rlink $W/o/ad64.c4o -l $W/o/libc4ix.c4s -o $W/o/appdemo64.c4r > /dev/null || return 1
+  $CC -mlp64 -c -I src/c4ix/include src/c4ix/examples/appdemo.c $W/o/adlp.c4o > $W/cc.log 2>&1 || return 1
+  ./c4rlink $W/o/adlp.c4o -l $W/o/lp64/libc4ix.c4s -o $W/o/appdemolp.c4r > /dev/null || return 1
   $CC32 -c -I src/c4ix/include src/c4ix/examples/appdemo.c $W/o/ad32.c4o > $W/cc.log 2>&1 || return 1
   ./c4rlink32 $W/o/ad32.c4o -l $IMAGES/disk/c4ix-libc4ix.c4s -o $W/o/appdemo32.c4r > /dev/null || return 1
 }
-echo "  ---   app windows on the 64-bit desktop: a 64-bit program, and a 32-bit one"
+echo "  ---   app windows on the 64-bit desktop$([ -n "$DLP" ] && echo ", LP64"): a 64-bit program (ILP64, LP64), and a 32-bit one"
 build || { bad "building the 64-bit desktop or appdemo ($W/cc.log, $W/ld.log)"; tail -3 $W/cc.log; exit 1; }
 # the disk: the 64-bit one's files, links, with this tree's desktop and
 # libraries in place of its own (taken out first: the links are the disk's),
 # their sizes as the VFS reads them; appdemo in /awtest; the 32-bit libc4ix in /lib32
 cp -rs "$(realpath $D64)" $W/disk
-for f in c4ix-desktop.c4r c4ix-libc4ix.c4s c4ix-libgui.c4s c4ix.sizes; do rm -f $W/disk/$f; done
-cp $W/o/c4ix-desktop.c4r $W/o/libc4ix.c4s $W/o/libgui.c4s $W/disk/
-mv $W/disk/libc4ix.c4s $W/disk/c4ix-libc4ix.c4s; mv $W/disk/libgui.c4s $W/disk/c4ix-libgui.c4s
+for f in c4ix-desktop.c4r c4ix-libc4ix.c4s c4ix-libgui.c4s c4ix-lp64-libc4ix.c4s c4ix-lp64-libgui.c4s c4ix.sizes; do rm -f $W/disk/$f; done
+cp $W/o/c4ix-desktop.c4r $W/disk/
+cp $W/o/libc4ix.c4s $W/disk/c4ix-libc4ix.c4s; cp $W/o/libgui.c4s $W/disk/c4ix-libgui.c4s
+cp $W/o/lp64/libc4ix.c4s $W/disk/c4ix-lp64-libc4ix.c4s; cp $W/o/lp64/libgui.c4s $W/disk/c4ix-lp64-libgui.c4s
 python3 -I - "$(realpath $D64)/c4ix.sizes" $W/disk << 'PY'
 import sys, os
 src, d = sys.argv[1], sys.argv[2]
 ls = open(src).read().split("\n")
-for n in ("c4ix-desktop.c4r", "c4ix-libc4ix.c4s", "c4ix-libgui.c4s"):
+for n in ("c4ix-desktop.c4r", "c4ix-libc4ix.c4s", "c4ix-libgui.c4s", "c4ix-lp64-libc4ix.c4s", "c4ix-lp64-libgui.c4s"):
     for i, l in enumerate(ls):
         if l.endswith(" " + n):
             ls[i] = "%d %s" % (os.path.getsize(os.path.join(d, n)), n)
 open(os.path.join(d, "c4ix.sizes"), "w").write("\n".join(ls))
 PY
 mkdir -p $W/disk/awtest $W/disk/lib32
-cp $W/o/appdemo64.c4r $W/o/appdemo32.c4r $W/disk/awtest/
+cp $W/o/appdemo64.c4r $W/o/appdemolp.c4r $W/o/appdemo32.c4r $W/disk/awtest/
 # the 32-bit system's shared libraries, under both their names
 for l in $IMAGES/disk/c4ix-*.c4s; do n=$(basename $l); cp $l $W/disk/lib32/$n; cp $l $W/disk/lib32/${n#c4ix-}; done
 run() {   # run NAME PROGRAM WHAT
@@ -78,9 +95,13 @@ run() {   # run NAME PROGRAM WHAT
     echo "3000 type $p|"
     for k in 1 2 3; do echo "4000 wait read 1 0"; done
     echo "6000 shot $W/$n.png"
-    echo "6100 key 81 113 0"
-    for k in 1 2; do echo "6200 wait done"; done
-    echo "8000 quit"
+    # its 8-bit surface, scaled to the window, through its palette
+    echo "6100 key 56 56 0"
+    for k in 1 2 3; do echo "6200 wait read 1 1"; done
+    echo "7000 shot $W/$n-8.png"
+    echo "7100 key 81 113 0"
+    for k in 1 2; do echo "7200 wait done"; done
+    echo "9000 quit"
   } > $W/$n.ev
   timeout 900 ./c4pc-host64w -s --mmu -hz 200 -m 256 --gui 800x600 --events $W/$n.ev --texts $W/$n.texts \
     -d $W/disk $D64/c4ix.c4r --desktop --no-top < /dev/null > $W/$n.out 2> $W/$n.err
@@ -89,9 +110,11 @@ run() {   # run NAME PROGRAM WHAT
   grep -aqE "appdemo: [0-9]+ size 1 320 200" $T && grep -aqE "appdemo: [0-9]+ read 1 0" $T && ok "($what) its window: its size, and its frame read" || bad "($what) no size or read ($T)"
   grep -aqE "appdemo: [0-9]+ key 81 113" $T && grep -aqE "appdemo: [0-9]+ done" $T && ok "($what) a key reaches it, and q ends it" || bad "($what) no key, or it did not end ($T)"
   if r=$(python3 -I src/c4pc/tests/appwincheck.py $W/$n.png 2>&1); then ok "($what) $r"; else bad "($what) its picture: $r ($W/$n.png)"; fi
+  if r=$(python3 -I src/c4pc/tests/appwincheck.py --pal $W/$n-8.png 2>&1); then ok "($what) $r"; else bad "($what) its 8-bit picture: $r ($W/$n-8.png)"; fi
   grep -aqE "killed|page fault|panic" $W/$n.out && { bad "($what) a kill or a fault:"; grep -aE "killed|page fault|panic" $W/$n.out | head -3; }
 }
 run p64 /awtest/appdemo64.c4r "a 64-bit program"
+run plp /awtest/appdemolp.c4r "a 64-bit LP64 program"
 run p32 /awtest/appdemo32.c4r "a 32-bit program, compat32"
 # A second window over the first (n), then a square of the first's, under
 # the second's edge, presented (d): the second must stay on top. appdemo is
@@ -115,6 +138,7 @@ zrun() {   # zrun NAME PROGRAM WHAT
   if r=$(python3 -I src/c4pc/tests/appwincheck.py --under $W/$n.png 2>&1); then ok "($what) $r"; else bad "($what) under another window: $r ($W/$n.png)"; fi
 }
 zrun z64 /awtest/appdemo64.c4r "a 64-bit program"
+zrun zlp /awtest/appdemolp.c4r "a 64-bit LP64 program"
 zrun z32 /awtest/appdemo32.c4r "a 32-bit program, compat32"
 # NetSurf in /nsweb, named in the manifest (a folder it does not name can be
 # opened by path but not stat'd, and NetSurf finds its resources by stat):

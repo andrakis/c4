@@ -67,3 +67,13 @@ flags), so the objects are the ones C4IX's `c99 -c` would write. C4IX's
 make finds them up to date, then links and does everything else. For
 perl that's minutes rather than the two hours its core units take to
 compile in the machine. A package's build never uses it.
+
+`BUILT_RECORD=1` then `BUILT_REUSE=1 BUILT_REPLAY=1` (plan-perl P4, for
+development builds): for a port whose compiles need its own programs run
+first, as perl's extensions need miniperl's xsubpp. The first session runs
+with `c99-record` as `c99`: each compile is written down in
+`/c4record.txt` and leaves an empty object, and its make fails at the first
+link (so `BUILT_K=1` with it). `replay.py` then runs those compiles on the
+host with `c99-host` in a copy of the disk's tree, and writes the objects
+onto the disk newer than everything the session made. The second session
+finds them up to date, links and goes on. A package's build never uses it.

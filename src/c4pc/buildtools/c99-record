@@ -1,0 +1,32 @@
+#!/bin/ash
+# c99-record -- C4IX's c99 for a BUILT_RECORD session (built.sh): a compile
+# (-c) is written down, its command line and folder, in /mnt/a/c4record.txt,
+# and an empty object left where it goes; anything else (a link, a probe
+# that compiles and links at once, -E) is /bin/c99's. built.sh's
+# BUILT_REPLAY then runs each compile on the host with c99-host, the same
+# compiler, and puts the objects on the disk for the next session's make.
+# For development builds only.
+# the tree's own top folder's compiles (BUILT_RECORD_TOP) are made: miniperl
+# must link and run, and their objects come from BUILT_PRECOMPILE
+[ "$(pwd)" = "${BUILT_RECORD_TOP:-}" ] && exec /bin/c99 "$@"
+case " $* " in
+  *" -c "*) ;;
+  *) exec /bin/c99 "$@" ;;
+esac
+out= src= prev=
+for a in "$@"; do
+  [ "$prev" = -o ] && out=$a
+  case $a in
+    -o?*) out=${a#-o} ;;
+    *.c) src=$a ;;
+  esac
+  prev=$a
+done
+[ -n "$src" ] || exec /bin/c99 "$@"
+[ -n "$out" ] || { out=${src##*/}; out=${out%.c}.o; }
+{
+  echo "C $(pwd)"
+  for a in "$@"; do echo "A $a"; done
+  echo "E $out"
+} >> /mnt/a/c4record.txt
+: > "$out"

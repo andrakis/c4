@@ -53,7 +53,8 @@
 #   TLS_KEEP=1         leave everything in .c4pc/tls
 #   TLS_NETSURF=FILE   a NetSurf to run in place of the disk's
 #   PORTS_LP64=1       the 64-bit programs LP64 (c4lc -mlp64, /lib/lp64/libc.c4s;
-#                      plan-lp64 L6), as disk64.sh's fetch then is; no curlget
+#                      plan-lp64 L6), as disk64.sh's fetch then is; curlget too,
+#                      with libcurl's and libz's LP64 copies (.curl/lp64, L8d)
 # Each check's seconds are in .c4pc/tls/NAME.secs.
 set -u
 IMAGES=${IMAGES:-src/c4bb/images}
@@ -99,12 +100,14 @@ build () {
     $ln $W/asuser$b.c4o -l $libc -o $W/out$b/c4ix-asuser.c4r >> $W/asuser$b.log 2>&1 || return 1
   # the objects are the disks' (.c4pc/bin's 32-bit fetch, disk64.sh's with -g)
   [ -z "$P" ] || BR_LINK=$P G=$([ $b = 64 ] && echo "${IMG_G--g}") tools/br-build.sh $b $libc $W/out$b .c4pc/bearssl/obj$ob > $W/build$b.log 2>&1 || return 1
-  # ports/curl's curlget, with libcurl and libz, over libtls
-  if [ -n "${CURL_CFLAGS:-}" ] && [ -f .curl/$b/libcurl.c4l ] && [ -z "$m" ]; then
-    $cc compile -O -conforming -fno-builtin -c -D __C4IX_UNSIGNED_SIZE_T=2 $CURL_CFLAGS -I third_party/bearssl/inc -I src/c4ix/libc/include \
+  # ports/curl's curlget, with libcurl and libz, over libtls (LP64: their
+  # -mlp64 copies, .curl/lp64 and .zlib/lp64, and BearSSL's objects fetch's)
+  local cb=$b; [ -n "$m" ] && cb=lp64
+  if [ -n "${CURL_CFLAGS:-}" ] && [ -f .curl/$cb/libcurl.c4l ]; then
+    $cc compile -O -conforming -fno-builtin $m -c -D __C4IX_UNSIGNED_SIZE_T=2 $CURL_CFLAGS -I third_party/bearssl/inc -I src/c4ix/libc/include \
       ports/curl/c4/tests/curlget.c $W/curlget$b.c4o > $W/curlget$b.log 2>&1 &&
-      BR_LINK=curlget BR_CURLGET="$W/curlget$b.c4o .curl/$b/libcurl.c4l .zlib/$b/libz.c4l" G=$([ $b = 64 ] && echo "${IMG_G--g}") \
-        tools/br-build.sh $b $libc $W/out$b .c4pc/bearssl/obj$b >> $W/curlget$b.log 2>&1 || { tail -5 $W/curlget$b.log; return 1; }
+      BR_LINK=curlget BR_CURLGET="$W/curlget$b.c4o .curl/$cb/libcurl.c4l .zlib/$cb/libz.c4l" G=$([ $b = 64 ] && echo "${IMG_G--g}") \
+        tools/br-build.sh $b $libc $W/out$b .c4pc/bearssl/obj$ob >> $W/curlget$b.log 2>&1 || { tail -5 $W/curlget$b.log; return 1; }
   fi
 }
 build 32 $IMAGES/build/lib/libc.c4s && ok "32 bits: $(ls $W/out32 | tr '\n' ' ')" || { bad "the 32-bit build"; tail -5 $W/asuser32.log $W/build32.log; }
@@ -400,8 +403,6 @@ check () {     # check BITS
     expect $r curl_untrusted 3 "certificate refused: unknown-issuer"
     expect $r curl_insecure 0 "hello from the test server"
     expect $r curl_tls11 1 "error 35"
-  elif [ $1 = 64 ] && [ "${PORTS_LP64:-}" = 1 ]; then
-    echo "  ---   no curl checks at 64 bits: PORTS_LP64, and libcurl has no LP64 build yet"
   else
     echo "  ---   no curl checks: ports/curl is not here"
   fi

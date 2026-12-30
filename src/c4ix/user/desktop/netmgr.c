@@ -70,7 +70,7 @@ static int nmove;
 static int pal[8] = { 0x4e9be0, 0xe0904e, 0x5cc05c, 0xd05c8c, 0xb08ce0, 0xd0c04c, 0x4cc0c0, 0xc06040 };
 
 // in one store (hvcall.h: nothing comes between, plan-spflush)
-static int hv(int c, int a0, int a1, int a2, int a3) { return machines_hv_may() ? hv_call(c, a0, a1, a2, a3) : 0 - 1; }
+static int hv(int c, long a0, long a1, long a2, long a3) { return machines_hv_may() ? hv_call(c, a0, a1, a2, a3) : 0 - 1; }
 static int same(char *a, char *b) { while (*a && *a == *b) { ++a; ++b; } return *a == *b; }
 static char *nname(struct netmgr *t, int k) { return t->nname + k * 16; }
 static char *pname(struct netmgr *t, int k) { return t->pname + k * NAMEW; }
@@ -142,7 +142,7 @@ static void refresh(struct netmgr *t) {
     char *p, w[24];
     int k, now, dt, id, seen[MAXP], sample;
     t->nn = 0; t->np = 0;
-    if (hv(C_NETINFO, (int)ni, NIW, 0, 0) < 0) { ni[0] = 0; return; }
+    if (hv(C_NETINFO, (long)ni, NIW, 0, 0) < 0) { ni[0] = 0; return; }
     now = now_ms();
     dt = t->at_ms ? now - t->at_ms : 0;
     // the rates from looks half a second apart at least
@@ -348,7 +348,8 @@ int netmgr_open() {
 
 void netmgr_tick(struct win *w) {
     struct netmgr *t;
-    int st[2], r, k;
+    long st[2];
+    int r, k;
     t = S(w);
     if (!(__c4_info() & C4I_HV_BIT)) return;
     if (t->job && (r = uwaitpid(t->job, st, UWNOHANG)) != 0) {

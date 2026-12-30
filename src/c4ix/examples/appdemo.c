@@ -60,7 +60,7 @@ static void surface0(int w, int h) {
 }
 
 // machine milliseconds
-static int now_ms() { int t[2]; uclock(1, t); return t[0] * 1000 + t[1] / 1000000; }
+static int now_ms() { long t[2]; uclock(1, t); return t[0] * 1000 + t[1] / 1000000; }
 
 int main(int argc, char **argv) {
     int k, r[4], i, done;

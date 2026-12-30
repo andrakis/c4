@@ -38,9 +38,10 @@ static int wall_short;                   // some tile the ring refused: send the
 
 static int wall_ok;                      // the tiles are on the display
 static int wall_tw, wall_th;             // a tile's size on the desktop
-static int *wall_tile, wall_tile_n;      // a tile's pixels, as large as the screen's tiles are
-                                         // (SVGA II's modes go past WK_MAX_W: 1920x1080 overran
-                                         // a buffer of WK_MAX_W x WK_MAX_H's tiles)
+static long *wall_tile;                  // a tile's pixels, as large as the screen's tiles are
+static int wall_tile_n;                  // (SVGA II's modes go past WK_MAX_W: 1920x1080 overran
+                                         // a buffer of WK_MAX_W x WK_MAX_H's tiles), a word
+                                         // each, as the display reads them (gui_imgdef)
 static char *wall_pix;                   // the picture, kept to stretch again
 static char *wall_d;                     // ... its inflated file, freed for another
 static int wall_wide;                    // the picture loaded is the 16:9 one
@@ -50,11 +51,11 @@ static int wall_w, wall_h, wall_lut[256];
 // as it is now (nearest pixel: the logo is made at 800x600, so it is 1:1
 // there). A new screen size needs nothing new from memory.
 // One tile to the display: 0 if the ring would not take it
-static int wall_def(int id, int w, int h, int *px) {
-    int *p;
+static int wall_def(int id, int w, int h, long *px) {
+    long *p;
     if (!(p = gui_frame(GUI_IMGDEF, 3 + w * h))) return 0;
     p[0] = id; p[1] = w; p[2] = h;
-    memcpy((char *)(p + 3), (char *)px, w * h * sizeof(int));
+    memcpy((char *)(p + 3), (char *)px, w * h * sizeof(long));
     gui_commit();
     return 1;
 }
@@ -78,7 +79,7 @@ static void wall_tiles() {
     offx = (dw - wk.sw) / 2; offy = (dh - wk.sh) / 2;
     if (wall_tw * wall_th > wall_tile_n) {
         if (wall_tile) free(wall_tile);
-        if (!(wall_tile = (int *)malloc(wall_tw * wall_th * sizeof(int)))) { wall_tile_n = 0; wall_ok = 0; return; }
+        if (!(wall_tile = (long *)malloc(wall_tw * wall_th * sizeof(long)))) { wall_tile_n = 0; wall_ok = 0; return; }
         wall_tile_n = wall_tw * wall_th;
     }
     ty = 0;

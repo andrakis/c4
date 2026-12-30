@@ -49,6 +49,7 @@ test-link            quick
 test-respfile        quick
 test-c4rstrip        quick
 test-c4cc-for        quick
+test-c4cc-long       quick
 test-fuse            quick
 test-dosload         quick
 test-oisc4           quick

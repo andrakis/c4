@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
-# appwincheck.py [--under] SHOT.png -- appdemo's surface on the display (test-c4ix-appwin.sh):
+# appwincheck.py [--under | --pal] SHOT.png -- appdemo's surface on the display (test-c4ix-appwin.sh):
 # 320x200 pixels, (x, y) = red x, green y, blue 0x40 (its fill32, seed 0),
 # somewhere in the picture, exactly (but its corner, under the resize grip). Prints where; exit 1 if it is not there.
+# --pal: its 8-bit surface (key 8) instead, 160x100 scaled to 320x200, pixel (x, y) colour
+# (x + y) & 255 of its palette, V -> (V, 255 - V, 0x80): the palette read at the program's own
+# word (WA_HELLO: 4 bytes a 32-bit or an LP64 program's entry, 8 an ILP64 one's)
 import sys, zlib, struct
 
 def png(path):
@@ -34,10 +37,22 @@ def png(path):
     return w, h, lambda x, y: tuple(rows[y][x * bpp:x * bpp + 3])
 
 under = len(sys.argv) > 2 and sys.argv[1] == '--under'
+pal = len(sys.argv) > 2 and sys.argv[1] == '--pal'
 try:
     w, h, px = png(sys.argv[-1])
 except Exception as e:
     print(f"no picture ({e})"); sys.exit(1)
+if pal:
+    col = lambda v: (v & 255, 255 - (v & 255), 0x80)
+    for y0 in range(h - 200):
+        for x0 in range(w - 320):
+            if px(x0, y0) == col(0) and px(x0 + 4, y0) == col(2) and px(x0, y0 + 4) == col(2):
+                bad = sum(1 for y in range(0, 100, 3) for x in range(0, 160, 3) if not (x >= 150 and y >= 90) and px(x0 + 2 * x, y0 + 2 * y) != col(x + y))
+                if bad == 0:
+                    print(f"its 8-bit surface is on the display at {x0},{y0}, in its palette's colours")
+                    sys.exit(0)
+                print(f"its 8-bit surface at {x0},{y0} has {bad} wrong colours"); sys.exit(1)
+    print("its 8-bit surface is nowhere on the display, in its palette's colours"); sys.exit(1)
 if under:
     # --under: appdemo's d square (blue 255, green 40, red 0) at (20, 20) of its
     # surface, which appdemo's second window covers: not on the display there

@@ -1,0 +1,9 @@
+twice 42
+add 23
+cell 20 2
+deref 20
+cast o
+sizes 1 1 1 1
+neg -3
+mixed 36
+static 6

@@ -30,19 +30,20 @@ enum { CONNS = 16, AW_SURF = 4, AW_MENUS = 8, AW_ITEMS = 64, AW_MTEXT = 8192,
        AW_POP = 64, AW_POPTEXT = 2048, RBUF = 2 * WKAPP_REC_MAX, AQ_MAX = 262144,
        AW_FOLLOW_MS = 100 };
 enum { T_FCNTL = 269, T_GETFL = 3, T_SETFL = 4, T_NONBLOCK = 2048 };
-int __c4ix_sys(int num, int a, int b, int c);
+long __c4ix_sys(int num, long a, long b, long c);
 
 struct aconn {
     int used, pid, ev_w, rec_r;   // its process; our ends: the events we write, the records we read
     int aux_in, aux_out;          // the pipes it had from a window of its own: kept, its output dropped
     int child;                    // the desktop started it: reaped here
-    int mask, bits;               // the events it asked for; its word (32 or 64)
+    int mask, bits, pbits;        // the events it asked for; its word (32 or 64); its palettes' words
+                                  // (its int: 32 in an LP64 program, plan-lp64 L8d)
     char *rb; int rlen;           // its records read, not yet whole
     char *q; int qh, nq, qcap;    // ours, with no room in its pipe yet
 };
 static struct aconn conns[CONNS];
 
-struct asurf { int addr, w, h, pitch, fmt, pal, ok; };
+struct asurf { long addr; int w, h, pitch, fmt; long pal; int ok; };
 struct appw {
     int c, wid, win;              // its connection (1 up, 0 gone), the program's number for it, the kit's
     int byprog;                   // the program closed it
@@ -89,8 +90,8 @@ static int get32(char *p) {
     return v;
 }
 // an address from its two halves; 0 for one this desktop's word cannot hold
-static int addr2(int lo, int hi) {
-    if (sizeof(int) == 8) return (lo & 0xffffffffL) | ((hi << 16) << 16);
+static long addr2(int lo, int hi) {
+    if (sizeof(long) == 8) return (lo & 0xffffffffL) | (((long)hi << 16) << 16);
     return hi ? 0 : lo;
 }
 
@@ -364,7 +365,7 @@ void app_unlock(struct win *w);
 // its pages readable in the desktop's space, at the same address, since user
 // addresses are the machine's. plan-procspace changes that: the desktop's
 // address for them will be what this answers. 0: not lent.
-static int app_lend(int pid, int addr, int n) {
+static long app_lend(int pid, long addr, int n) {
     if (!addr || n <= 0) return 0;
     return umapfrom(addr, n) == 0 ? addr : 0;
 }
@@ -436,7 +437,9 @@ static void rec_popup(struct win *w, int x, int y, char *s) {
 static void rec_surface(struct aconn *k, struct win *w, int *v) {
     struct appw *a;
     struct asurf *s;
-    int sid, addr, pal, bpp, n;
+    int sid;
+    long addr, pal;
+    int bpp, n;
     a = A(w);
     sid = v[1];
     if (sid < 0 || sid >= AW_SURF) return;
@@ -448,15 +451,16 @@ static void rec_surface(struct aconn *k, struct win *w, int *v) {
     bpp = s->fmt == 32 ? 4 : 1;
     if ((s->fmt != 8 && s->fmt != 32) || s->w <= 0 || s->h <= 0 || s->w > 4096 || s->h > 4096 || s->pitch < s->w * bpp) return;
     if (s->fmt == 32 && ((addr & 3) || (s->pitch & 3))) return;
-    if (s->fmt == 32 && !(*(int *)GUI_CAPS & GUI_CAP_BLIT32)) return;
+    if (s->fmt == 32 && !(*(long *)GUI_CAPS & GUI_CAP_BLIT32)) return;
     n = s->pitch * (s->h - 1) + s->w * bpp;
     if (!(s->addr = app_lend(k->pid, addr, n))) return;
     s->pal = 0;
     if (s->fmt == 8) {
-        // its palette's words are its own: 4 bytes a 32-bit program's
-        if (!(s->pal = app_lend(k->pid, pal, 256 * (k->bits / 8)))) return;
-        if (k->bits == 32 && sizeof(int) == 8) s->pal = s->pal | 1;   // BLIT8's flag (plan-compat32)
-        if ((s->pal & ~1) & (k->bits / 8 - 1)) return;
+        // its palette's words are its own: 4 bytes a 32-bit program's, and
+        // an LP64 one's (its int's, WA_HELLO)
+        if (!(s->pal = app_lend(k->pid, pal, 256 * (k->pbits / 8)))) return;
+        if (k->pbits == 32 && sizeof(long) == 8) s->pal = s->pal | 1;   // BLIT8's flag (plan-compat32)
+        if ((s->pal & ~1) & (k->pbits / 8 - 1)) return;
     }
     s->ok = 1;
     if (a->shown == sid) wk_invalidate(a->win, 0, 0, 0, 0);
@@ -491,7 +495,7 @@ static void fast_present(struct win *w, struct appw *a, struct asurf *s, struct 
     gui_clip(sx, sy, L->pw, L->ph);
     if (a->how == WP_SCALED) {
         if (s->fmt == 32) gui_blit32(sx, sy, s->w, s->h, (char *)s->addr, s->pitch, L->pw, L->ph);
-        else gui_blit8(sx, sy, s->w, s->h, (char *)s->addr, s->pitch, (int *)s->pal, L->pw, L->ph);
+        else gui_blit8(sx, sy, s->w, s->h, (char *)s->addr, s->pitch, (long *)s->pal, L->pw, L->ph);
     } else {
         i = 0;
         while (i < (n ? n : 1)) {
@@ -505,7 +509,7 @@ static void fast_present(struct win *w, struct appw *a, struct asurf *s, struct 
             if (y + rh > L->ph) rh = L->ph - y;
             if (rw > 0 && rh > 0) {
                 if (s->fmt == 32) gui_blit32(sx + x, sy + y, rw, rh, (char *)(s->addr + y * s->pitch + x * 4), s->pitch, 0, 0);
-                else gui_blit8(sx + x, sy + y, rw, rh, (char *)(s->addr + y * s->pitch + x), s->pitch, (int *)s->pal, rw, rh);
+                else gui_blit8(sx + x, sy + y, rw, rh, (char *)(s->addr + y * s->pitch + x), s->pitch, (long *)s->pal, rw, rh);
             }
             ++i;
         }
@@ -1047,7 +1051,11 @@ static void record(int c, char *r, int len) {
     else if (op == WA_COPY) text = r + 8;
     if (text && text >= r + len) text = "";
     if (text) r[len - 1] = 0;                    // ended, whatever it sent
-    if (op == WA_HELLO) { k->bits = v[1] == 32 ? 32 : v[1] == 64 ? 64 : sizeof(int) * 8; return; }
+    if (op == WA_HELLO) {
+        k->bits = v[1] == 32 ? 32 : v[1] == 64 ? 64 : sizeof(long) * 8;
+        k->pbits = v[2] == 32 && k->bits == 64 ? 32 : k->bits;   // an int narrower than its word
+        return;
+    }
     if (op == WA_EVENTS) { k->mask = v[0]; return; }
     if (op == WA_OPEN) { rec_open(c, v, text); return; }
     if (op == WA_COPY) { wk_clip_set(text, len - 8 - 1 > 0 ? ui_len(text) : 0); return; }
@@ -1116,7 +1124,9 @@ static void records(int c) {
 // open and what comes on AUX_OUT dropped. CHILD: the desktop started it.
 int app_adopt(int pid, int fin, int fout, int aux_in, int aux_out, int child) {
     struct aconn *k;
-    int c, e[2], r[2], ok, v[4];
+    int c;
+    long e[2], r[2];
+    int ok, v[4];
     c = 0;
     while (c < CONNS && conns[c].used) ++c;
     if (c >= CONNS || pid <= 0 || fin < 0 || fout < 0 || fin == fout) return 0;
@@ -1129,11 +1139,11 @@ int app_adopt(int pid, int fin, int fout, int aux_in, int aux_out, int child) {
     if (!ok || !(k->rb = wk_alloc(RBUF + 16))) { uclose(e[1]); uclose(r[0]); return 0; }
     k->used = 1; k->pid = pid; k->ev_w = e[1]; k->rec_r = r[0];
     k->aux_in = aux_in; k->aux_out = aux_out; k->child = child;
-    k->mask = WM_DEFAULT; k->bits = sizeof(int) * 8;
+    k->mask = WM_DEFAULT; k->bits = sizeof(long) * 8; k->pbits = k->bits;
     k->rlen = 0; k->q = 0; k->qh = 0; k->nq = 0; k->qcap = 0;
     nonblock(k->ev_w);
     v[0] = WKAPP_VERSION;
-    v[1] = *(int *)GUI_CAPS & GUI_CAP_BLIT32 ? WC_BLIT32 : 0;
+    v[1] = *(long *)GUI_CAPS & GUI_CAP_BLIT32 ? WC_BLIT32 : 0;
     v[2] = wk.sw; v[3] = wk.sh;
     csend(k, WE_WELCOME, v, 4, 0, 0);
     return 1;

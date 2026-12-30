@@ -6159,7 +6159,7 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	for f in src/tests/*.c; do \
 		case $$f in \
 		*/genfloat.c|*/test_illins.c) continue;; \
-		*/c4lc_pp.c|*/srcmap_probe.c|*/srcmap_link.c|*/c4lc_bfl.c|*/c4lc_typedef_paren.c|*/c4lc_edgaps.c|*/c4lc_where.c|*/c4lc_i32.c|*/c4lc_cnum.c|*/c4lc_vwide_?.c|*/c4lc_vaptr.c|*/c4lc_ppnum.c|*/c4lc_inclnext*.c|*/c4lc_w32op.c|*/c4lc_lp64.c|*/c4lc_lp64b.c|*/c4lc_lp64c.c|*/c4lc_lp64d.c|*/lp64_hello.c|*/lp64_stub.c|*/c4lc_szbare.c) continue;; \
+		*/c4lc_pp.c|*/srcmap_probe.c|*/srcmap_link.c|*/c4lc_bfl.c|*/c4lc_typedef_paren.c|*/c4lc_edgaps.c|*/c4lc_where.c|*/c4lc_i32.c|*/c4lc_cnum.c|*/c4lc_vwide_?.c|*/c4lc_vaptr.c|*/c4lc_ppnum.c|*/c4lc_inclnext*.c|*/c4lc_w32op.c|*/c4lc_lp64.c|*/c4lc_lp64b.c|*/c4lc_lp64c.c|*/c4lc_lp64d.c|*/c4lc_lp64e.c|*/lp64_hello.c|*/lp64_stub.c|*/c4lc_szbare.c) continue;; \
 		*/oldtest_vararg*.c|*/oldvararg3.c|*/test_vprintf.c|*/vararg*.c) \
 			$(PREPROC) $$f > .c4lc_pp.c 2>/dev/null; \
 			./c4sp src/c4sp/lisp/c4lc-ast.lisp -check .c4lc_pp.c | grep -q "^parse ok" || exit 1;; \
@@ -6430,6 +6430,18 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	   $(call lc32,) -P -mlp64 $$fl $(TESTS)/c4lc_lp64d.c .c4lc_b.c4r > /dev/null || exit 1; \
 	   ./c4m32 load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-lp64d.txt || exit 1; \
 	   echo "  lp64d ok, -mlp64's local int arrays 4 bytes an element, their neighbours kept, as gcc's: c4lc $$fl"; \
+	 done
+	# -mlp64's NULL initializers (c4lc-design 14.51, plan-lp64 L8c): a global
+	# given ((void *)0) is data, not set at start-up after a constructor has
+	# set it. gcc -m64's answers, by the Lisp and by lc64 under -mlp64 (the
+	# other models keep their objects: there such a global is still set by
+	# __c4lc_init)
+	@for fl in "" "-O" "-minline"; do \
+	   ./c4sp src/c4sp/lisp/c4lc.lisp -P -mlp64 $$fl $(TESTS)/c4lc_lp64e.c .c4lc_b.c4r > /dev/null || exit 1; \
+	   ./c4m load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-lp64e.txt || exit 1; \
+	   $(call lc64,) -P -mlp64 $$fl $(TESTS)/c4lc_lp64e.c .c4lc_b.c4r > /dev/null || exit 1; \
+	   ./c4m load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-lp64e.txt || exit 1; \
+	   echo "  lp64e ok, -mlp64's NULL globals are data, a constructor's stores kept, as gcc's: c4lc $$fl"; \
 	 done
 	@rm -f .c4lc_w.txt
 	# ... and the batteries of M4 to 14.27 under -mlp64 at 64 bits, where gcc

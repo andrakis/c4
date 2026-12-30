@@ -40,6 +40,17 @@ for l in open(R + '/record.txt', errors='replace').read().split('\n'):
         recs.append((cur[0], cur[1], l[2:]))
         cur = None
 
+# an archive the session made (ar) holds the empty objects: every *.a in
+# the tree made after the first of them (its time read here, before the
+# compiles below write over the copy's) goes, and make archives the real
+# ones (perl's lib/auto/X/X.a depend on miniperl, not on their objects)
+first = None
+fakes = [c[len('/mnt/a/'):] + '/' + o for c, _, o in recs if c.startswith('/mnt/a/' + N)]
+for f in fakes:
+    p = os.path.normpath(R + '/' + f)
+    if os.path.exists(p):
+        t = os.stat(p).st_mtime
+        first = t if first is None or t < first else first
 pre = '/mnt/a/'
 cmds, ok, bad, seen = [], 0, 0, set()
 log = open(W + '/replay.log', 'w')
@@ -61,6 +72,14 @@ for cwd, args, out in recs:
     ok += 1
     cmds += ['rm ' + gp, 'write ' + os.path.normpath(hd + '/' + out) + ' ' + gp,
              'sif %s mtime @%d' % (gp, stamp + 2)]
+narch = 0
+if first is not None:
+    for dp, dn, fn in os.walk(R + '/' + N):
+        for f in fn:
+            p = dp + '/' + f
+            if f.endswith('.a') and not os.path.islink(p) and os.stat(p).st_mtime >= first:
+                cmds.append('rm /' + os.path.relpath(p, R))
+                narch += 1
 # all or nothing: with a compile failed the disk is left as it was, the
 # record kept, to replay again once the cause is fixed
 if not bad:
@@ -70,6 +89,6 @@ if not bad:
 else:
     ok = 0
 shutil.rmtree(R, ignore_errors=True)
-print('replay: %d compiles on the host, %d objects written to the disk, %d failed (%s)'
-      % (len(recs), ok, bad, W + '/replay.log'))
+print('replay: %d compiles on the host, %d objects written to the disk, %d archives of empty objects removed, %d failed (%s)'
+      % (len(recs), ok, narch if not bad else 0, bad, W + '/replay.log'))
 sys.exit(1 if bad else 0)

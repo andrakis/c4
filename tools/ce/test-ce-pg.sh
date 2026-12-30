@@ -13,25 +13,30 @@
 # machine. The machine runs tools/ce/ce-pg-run.sh.
 # test-ce-pg64 (CE_PG64=1): the same in 64-bit C4IX (c4pc-host64w, c4ix.c4r, the 64-bit
 # disk), the 32-bit PostgreSQL through compat32 with the images' 32-bit libraries at
-# /lib32, and a 64-bit cedb: Cyron's db's shape.
+# /lib32, and a 64-bit cedb: Cyron's db's shape. Then (P4, tools/ce/ce-pg-ce.sh) ce's own
+# way to it, with this build's ce: ce pg init (a cluster of its own, owned by postgres, 700),
+# ce pg load, ce on --backend pg answering on 7070, ce stop taking PostgreSQL down with it.
 #   CE_PGSQL=DIR   the postgres install tree (bin, share, lib: the port's build.py --stage)
 #   CE_KEEP=1      keep the work folder (.c4pc/cepg, .c4pc/cepg64)
+#   CE_LIB32=DIR   test-ce-pg64's /lib32 from DIR (libc.c4s, libc4ix.c4s, libarc.c4s, libgui.c4s:
+#                  the lib32-32 package's lib/), not from the images' disk
 set -u
 cd "$(dirname "$0")/../.."
 I=${PG_IMAGES:-src/c4bb/images}
 if [ -n "${CE_PG64:-}" ]; then
   T=test-ce-pg64; W=.c4pc/cepg64; HOST=./c4pc-host64w; KERNEL=c4ix.c4r; MEM=${CE_PG_MEM:-768}
   LC=./c4sc-host; LINK=./c4rlink; NEED="./c4pc-host64w c4ix.c4r ./c4sc-host ./c4rlink .c4pc/d64/lib/libc4ix.c4s"
+  L32=${CE_LIB32:-}; [ -n "$L32" ] && NEED="$NEED $L32/libc4ix.c4s" || NEED="$NEED $I/disk/c4ix-libc4ix.c4s"
 else
   T=test-ce-pg; W=.c4pc/cepg; HOST=./c4pc-host; KERNEL=$I/c4ix32.c4r; MEM=${CE_PG_MEM:-512}
-  LC=./c4sc-host32; LINK=./c4rlink32; NEED="./c4pc-host ./c4sc-host32 ./c4rlink32 $I/c4ix32.c4r"
+  LC=./c4sc-host32; LINK=./c4rlink32; NEED="./c4pc-host ./c4sc-host32 ./c4rlink32 $I/c4ix32.c4r $I/disk/c4ix-libc4ix.c4s"
 fi
 fail=0
 ok()  { echo "  ok    $*"; }
 bad() { echo "  FAIL  $*"; fail=1; }
 PGSQL=${CE_PGSQL:-}
 [ -n "$PGSQL" ] && [ -x "$PGSQL/bin/postgres" ] || { echo "$T: CE_PGSQL must name a postgres install tree (bin/postgres; make postgres-built)"; exit 1; }
-for f in $NEED $I/disk/c4ix-libc4ix.c4s .c4pc/disk64/c4ix-cat.c4r; do
+for f in $NEED .c4pc/disk64/c4ix-cat.c4r; do
   [ -e $f ] || { echo "$T: no $f"; exit 1; }
 done
 command -v mke2fs > /dev/null || { echo "$T: no mke2fs"; exit 1; }
@@ -51,6 +56,11 @@ for m in ce_ces1 c4rx pgwire cepg cedb; do
   $LC compile -O -g -c -D C4IX_SHARED -I src/c4ix/include src/c4ix/ce/$m.c $W/$m.c4o > $W/cc-$m.log 2>&1 < /dev/null || { bad "cedb's $m.c ($LC)"; grep -v '^;;' $W/cc-$m.log | tail -5; exit 1; }
 done
 $LINK $W/ce_ces1.c4o $W/c4rx.c4o $W/pgwire.c4o $W/cepg.c4o $W/cedb.c4o -l $LIB -o $W/disk/cedb.c4r > $W/link.log 2>&1 || { bad "cedb linked"; cat $W/link.log; exit 1; }
+if [ -n "${CE_PG64:-}" ]; then
+  $LC compile -O -g -c -D C4IX_SHARED -I src/c4ix/include src/c4ix/ce/ce.c $W/ce.c4o > $W/cc-ce.log 2>&1 < /dev/null || { bad "ce.c ($LC)"; grep -v '^;;' $W/cc-ce.log | tail -5; exit 1; }
+  $LINK $W/ce.c4o -l $LIB -o $W/disk/ce.c4r > $W/link-ce.log 2>&1 || { bad "ce linked"; cat $W/link-ce.log; exit 1; }
+  cp tools/ce/ce-pg-ce.sh $W/disk/run-ce.sh
+fi
 # the machine's own disk: the images' (32-bit), or the 64-bit disk with the 32-bit
 # libraries at /lib32, as lib32-32 puts them (links to the disk's files, and copies)
 ROOT=$I/disk
@@ -58,7 +68,9 @@ if [ -n "${CE_PG64:-}" ]; then
   ROOT=$W/root
   cp -rs "$(realpath .c4pc/disk64)" $ROOT
   mkdir -p $ROOT/lib32
-  for l in libc libc4ix libarc libgui; do cp $I/disk/c4ix-$l.c4s $ROOT/lib32/$l.c4s; done
+  for l in libc libc4ix libarc libgui; do
+    if [ -n "$L32" ]; then cp $L32/$l.c4s $ROOT/lib32/$l.c4s; else cp $I/disk/c4ix-$l.c4s $ROOT/lib32/$l.c4s; fi
+  done
 fi
 # the checks: every build loaded, build 2 out, every build again
 node tools/ce/ce-pgcheck.mjs $W/disk/db --sql $W/disk/check.sql --want $W/want13.txt 1 2 3 > /dev/null || { bad "ce-pgcheck"; exit 1; }
@@ -72,7 +84,8 @@ cp -a $PGSQL/bin $PGSQL/share $PGSQL/lib $W/disk/pg/
 cp tools/ce/ce-pg-run.sh $W/disk/run.sh
 mke2fs -q -t ext2 -b 4096 -N 200000 -d $W/disk $W/disk.img 1024M || exit 1
 rm -rf $W/disk/pg
-printf "wait 4\nmount hd0 /mnt/a\ncd /mnt/a\nash /mnt/a/run.sh < /dev/null 2>&1\necho \"== end\"\nsync\nexit\n" > $W/cmds.txt
+RUNCE=; [ -n "${CE_PG64:-}" ] && RUNCE="ash /mnt/a/run-ce.sh < /dev/null 2>&1\n"
+printf "wait 4\nmount hd0 /mnt/a\ncd /mnt/a\nash /mnt/a/run.sh < /dev/null 2>&1\n${RUNCE}echo \"== end\"\nsync\nexit\n" > $W/cmds.txt
 t0=$(date +%s)
 timeout -k 5 ${CE_PG_TIMEOUT:-3600} $HOST --mmu -m $MEM -d $ROOT --disk $W/disk.img $KERNEL < $W/cmds.txt 2>&1 | tr -d '\r' > $W/out.txt
 echo "  ---   $HOST ${PIPESTATUS[0]}, $(( $(date +%s) - t0 )) s"
@@ -97,6 +110,25 @@ for be in pg ces1; do
   else bad "cedb -1 -b $be -: $(grep "^CE serve $be" $W/out.txt | head -3)"; fi
 done
 grep -q '^PG stop rc=0' $W/out.txt || bad "postgres: stop"
+if [ -n "${CE_PG64:-}" ]; then
+  grep '^CEP ' $W/out.txt | grep -v '^CEP \(ls\|pginit\|reinit\|on\|stop\): ' | sed 's/^/        /'
+  cep() { if grep -q "$2" $W/out.txt; then ok "$1"; else bad "$1: $(grep "^CEP $3" $W/out.txt | head -3)"; fi; }
+  cep "ce init" '^CEP init rc=0' init
+  cep "ce pg, before: not made here" '^CEP state0: .*not made here' state0
+  cep "ce pg init: a cluster in /var/ce/pg ($(grep '^CEP pginit rc=0' $W/out.txt | sed 's/.* rc=0 //'))" '^CEP pginit rc=0' pginit
+  cep "... owned by postgres, 700" '^CEP ls: drwx------ .* postgres .* pg$' ls
+  cep "... left as it was found: stopped" '^CEP state1: .*, stopped' state1
+  cep "ce pg load 1 ($(grep '^CEP load rc=0' $W/out.txt | sed 's/.* rc=0 //'))" '^CEP load rc=0' load
+  cep "ce pg load 1 again: refused" '^CEP again rc=1 1$' again
+  cep "ce pg init on a cluster there, running: fine" '^CEP reinit rc=0' reinit
+  cep "ce on --roles db --backend pg" '^CEP on rc=0' on
+  cep "... cedb on 7070 answering from PostgreSQL" '^CEP ping: {"cedb":1,"backend":"pg","build":1}' ping
+  cep "... a build's images from it" '^CEP images: {"build":1,"items":\[{"id":0,' images
+  cep "... ce.conf: backend = pg" '^CEP conf: backend = pg' conf
+  cep "ce stop: PostgreSQL stopped with cedb" '^CEP stop: ce: stopped PostgreSQL' stop
+  cep "... and stays stopped" '^CEP state3: .*, stopped' state3
+  cep "ce off" '^CEP off rc=0' off
+fi
 grep -n 'c4ix: task.*\(fault\|killed\)\|panic' $W/out.txt | head -5
 [ -z "${CE_KEEP:-}" ] && [ $fail = 0 ] && rm -rf $W
 [ $fail = 0 ] && echo "$T: OK" || { echo "$T: FAILED (the machine's console: $W/out.txt)"; exit 1; }

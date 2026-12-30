@@ -9,6 +9,7 @@
 //   cedb                 whether it is on, and running
 //   cedb -d [OPTIONS]    serve in the background (the boot script's line):
 //                        a copy started, its task id in /tmp/cedb.pid
+//                        (/tmp/cedb-PORT.pid on a port not 7070)
 //   cedb -f [OPTIONS]    serve, in the foreground
 //   cedb -1 [OPTIONS] REQUEST...   each request answered on standard output
 //   cedb -1 [OPTIONS] -  each line of standard input a request, answered
@@ -71,6 +72,7 @@ int ce_gen;
 static char *me = "cedb";
 static char *RC = "/etc/rc";
 static char *PIDF = "/tmp/cedb.pid";
+static char pidb[32];
 static char *BIN = "/bin/cedb";
 static char *DB = "/var/ce/db";
 static struct ce_be *be;
@@ -1826,6 +1828,8 @@ int main(int argc, char **argv) {
         k = k + 2;
     }
     if (port <= 0 || port > 65535 || ce_cache_kb < 64 || pgport <= 0 || pgport > 65535) return usage();
+    // a cedb on another port (a second one beside 7070's) has a pid file of its own
+    if (port != PORT) { ustrcpy(pidb, "/tmp/cedb-"); uitoa(port, pidb + 10); ustrcat(pidb, ".pid"); PIDF = pidb; }
     if ((mode == 'L' || mode == 'X') && k != argc) return usage();
     if (mode == 'L') {
         if (openstore(db, "ces1") < 0 || pgopen() < 0) return 1;

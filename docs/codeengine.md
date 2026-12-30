@@ -512,11 +512,15 @@ httpd -Q N                               N requests waiting for each PREFIX at m
 ```
 ce                         whether it is on and running, and the store's builds
 ce init                    /var/ce's directories, ce.conf, an empty store, /var/www/ce -> /var/ce/www
-ce on [--disk hdN] [-p PORT] [--roles db,api,web] [--cedb HOST:PORT]
+ce on [--disk hdN] [-p PORT] [--roles db,api,web] [--cedb HOST:PORT] [--backend ces1|pg] [--pg HOST:PORT]
                            started now and at every boot
 ce off                     stopped, and not at boot
 ce start | stop            now only (ce start is /etc/rc's line)
 ce import ARGS             ceimport --db /var/ce/db ARGS (above)
+ce pg                      PostgreSQL's state (below, "PostgreSQL")
+ce pg init                 this machine's PostgreSQL made ready for the code engine
+ce pg start | stop         PostgreSQL now
+ce pg load [N...]          the store's builds into PostgreSQL (cedb load)
 ```
 
 `/bin/ce` (`src/c4ix/ce/ce.c`, on the 64-bit disk) runs the code engine
@@ -562,8 +566,10 @@ again at the next request once cedb is back.
 `/var/ce/ce.conf` is `key = value` lines: `port` (httpd's, 80), `cache`
 (cedb's block cache in KB, 4096), `disk` (`hdN`, or empty for the store
 on `/`'s own disk), `httpd` (the line ce on took out), `roles`
-(`db,api,web`) and `cedb` (`HOST:PORT`, or empty for this machine's). cedb's pid is
-`/tmp/cedb.pid`, its own; ce's httpd's is `/tmp/ce-httpd.pid`.
+(`db,api,web`), `cedb` (`HOST:PORT`, or empty for this machine's), `backend`
+(`ces1`, or `pg`: cedb answers from PostgreSQL) and `pg` (PostgreSQL's
+`HOST:PORT`, 127.0.0.1:5432). cedb's pid is `/tmp/cedb.pid`, its own
+(`/tmp/cedb-PORT.pid` for one on another port); ce's httpd's is `/tmp/ce-httpd.pid`.
 
 **Installed.** `ce` is a component of the 64-bit installer (`group:
 services`, `word: 64`, `paths: /bin/ce /bin/ceimport /var/ce/`, depending on `httpd`
@@ -1020,6 +1026,47 @@ word as in 64-bit C4IX). It serves on 127.0.0.1 only. Against a PostgreSQL of th
 ce-dbtest.mjs asks it the whole list in seconds, every answer the oracle's. It is for
 working on cedb; the tests run it in C4IX.
 
+**ce's way to it** (P4):
+- **`ce pg init`** (root) makes this machine's PostgreSQL, the postgres package's
+  `/usr/pgsql`, ready for the code engine:
+  - a user `postgres` if there is none (uid 70, no password, shell `/bin/false`,
+    BusyBox's adduser);
+  - its data in `/var/ce/pg` (700, postgres's) and its log in `/var/log/postgres`;
+  - initdb (shared_buffers 16 MB, 12 connections), listening on 127.0.0.1 only at ce.conf's
+    `pg` port, with no Unix sockets;
+  - the role `cedb` and the database `ce` (SQL_ASCII, C).
+
+  It is left as it was found, running or stopped. On a cluster already there it only adds
+  what is missing. PostgreSQL's commands run as postgres in ash with a 4 MB stack (it will
+  not run as root), so it needs BusyBox's su and ash.
+- **`ce pg start | stop`**, and `ce pg load [N...]`: the store's builds (all, or N...) by
+  `cedb load`. A build there is refused.
+- **`ce on --backend pg`** (ce.conf's `backend`, and `pg` for its address): ce start passes
+  `-b pg -P HOST:PORT` to cedb. With PostgreSQL on this machine, ce start starts it first and
+  ce stop stops it too. With `ces1`, nothing starts PostgreSQL.
+
+**ce-bench** (`tools/ce/ce-bench.mjs`), for plan-cepg's comparison:
+
+```
+node tools/ce/ce-bench.mjs DB --ces1 HOST:PORT[,...] --pg HOST:PORT[,...] [--quick] [--rounds R]
+     [--clients N,...] [--only ces1|pg] [--label L] [--json FILE] [--md FILE]
+node tools/ce/ce-bench.mjs --compare A.json B.json [--md FILE]
+```
+
+- **The latency rounds.** ce-requests.mjs's list (and cmpRequests') is asked R times of one
+  cedb of each backend, in turn request by request, with which goes first changing, so
+  that both see the same machine. Round 1 is the cold one, the rest warm. Per request
+  kind: the median, p95 and slowest, and pg/ces1.
+- **Clients at once.** N clients on each backend in turn, each asking the whole list from
+  its own place in it, spread over the cedbs given: throughput, median and p95. One cedb
+  answers a request at a time over one PostgreSQL connection, so several cedbs (`-p` and
+  `/tmp/cedb-PORT.pid` of their own) are what lets PostgreSQL use more than one backend
+  and processor.
+- **Checked.** Every answer is compared with the oracle's on DB, a copy of the store the
+  cedbs serve. The exit is 1 if any is not.
+- **The phases' wall-clock times** (UTC) are kept, to lay samples taken in the machine beside
+  them. `--compare` puts two runs (one processor against two) side by side.
+
 First numbers, from test-ce-pg (cedb and PostgreSQL in the same 32-bit machine under
 c4pc-host, the machine's seconds): the quick list of 725 requests took 345 s from
 PostgreSQL and 58 s from CES1. The comparison proper is ce-bench's, on Cyron (plan-cepg P5).
@@ -1068,5 +1115,6 @@ stores them (`ce-write-ces1.mjs`; `ces1_write.c`).
 | test-ce-lisp | quick | `tools/ce/probe-ce.lisp` with the native c4sp, talking CE1 to `tools/ce/fake-cedb.mjs`, prints `probe-ce.txt` exactly: every escape, `io:`, `net:` and `json:`. Its written form (`c4sp -p`) is a fixed point and runs the same. ceapi's routes: each request of `tools/ce/api-cases.txt` to `fake-cedb.mjs --echo`, the request it made of cedb or the status it answered itself, and 502 with no cedb (`tools/ce/ce-apitest.mjs`). The page: its HTML from answers shaped as cedb's, every kind of operand, a listing in pages, source and references; comparing (plan-cegcc C3): builds' labels and the order offered, base names, library code, CMP's rows (clones summed, only in A or B), their filters, orders and totals, the table, opcodes, the diff, B's rows on A's files, B's links, two counts a source line, `&c=`; the image picker's tree of a build's folders, and the picker driven on stand-in elements (folders opened and shut, a filter typed, Up, Down, Enter and Escape); and ce.js against ce-lib.js and index.html (`tools/ce/ce-page.mjs`) |
 | test-gcc-maps | full | gcc's C4 target's source maps (plan-cegcc C0): `tools/ce/gccmap-probe.c` at -O0, -O2 and -Os, with `-g` and `-g0`, as objects and linked images, read by libjs/c4r.js (`tools/ce/gccmap-check.mjs`): `-g` changes no code, data, patch or symbol, only the trailer; the probe in the map's files with its size and CRC-32; its functions (gcc's clones by their names, `kept.constprop.0`); every row's line in the file and rows in order; every line marked `r` with a row at -O0; an inlined static's code with rows, at its own line or the call's; the map through the link. Then the -O2 image imported and ce-check'd. Needs C4_GCC |
 | test-ce-pg | full | `cedb load` and `drop` against a real PostgreSQL 17 (the postgres port's tree) in 32-bit C4IX under c4pc-host, started as test-postgres starts it (`tools/ce/ce-pg-run.sh`), with a 32-bit cedb. Builds 1 and 2 (c4lc's tests two ways, a set) and 3 (four 64-bit programs) loaded and timed. Every table of every build checked row for row against the CES1 store, a count and an MD5 each, the images', patch tables' and sources' bytes too (`tools/ce/ce-pgcheck.mjs`). A second load refused. Build 2 dropped: its rows gone, the blobs and texts only it used gone, the 16 sources it shares with build 1 kept. A drop of a build not there refused. Build 2 loaded again, every check as before. Then ce-dbtest.mjs's quick list (725 requests of these builds; `CE_ALL=1` the whole list) answered in the machine by `cedb -1 -b pg -` from PostgreSQL and `cedb -1 -` from the store, each timed, and every answer of both compared with the oracle's on the host (`ce-dbtest.mjs --answers`) |
+| test-ce-pg64 | full | test-ce-pg in 64-bit C4IX (c4pc-host64w, c4ix.c4r, the 64-bit disk): the 32-bit PostgreSQL through compat32, with the images' 32-bit libraries at /lib32, and a 64-bit cedb, the shape of the lasting hypervisor's db. Then ce's way (`tools/ce/ce-pg-ce.sh`, this build's ce): `ce pg init` making a cluster of its own (700, postgres's) and leaving it stopped, `ce pg load 1` and a second refused, `ce pg init` again on it running, `ce on --roles db --backend pg` with cedb on 7070 answering from PostgreSQL (asked with nc), `ce stop` taking PostgreSQL down too, `ce off` |
 | test-pgwire | quick | pgwire.c built on this host with `tools/ce/pgw-host.h` (POSIX under C4IX's names) three ways (32-bit, 64-bit, and int a word as in 64-bit C4IX), each driver (`tools/ce/pgw-test.c`) against `tools/ce/fake-pg.mjs`, 37 steps: trust, MD5 (right and wrong password), cleartext, SCRAM refused, a refused port, no such host; rows with NULLs and bytea, 20,000 rows, a 300,000-byte value, two results in one query, a notice, an empty query, an error and the next query, COPY of 70 KB read back, COPY refused both ways, the server cutting the connection, answers a few bytes at a time, and two answers not well made; quoting, bytea and MD5's test vectors (`tools/ce/pgwire-test.mjs`). Then pgwire.c compiled by c4lc for 64- and 32-bit C4IX |
 | test-ce-stub | quick | The calls c4rlink leaves out (docs/c4-explorer.md 2.7): `tools/ce/stub-probe.c` and `stub-probe-b.c` (two empty functions, one returning 1) compiled `-g -c` and linked as c4rlink links by default, `--no-gc`, `--no-stubs` and `-g0`; the default image runs. Its STUB chunk names the three calls by address, each on main's ADJ 0 or IMM 1 in c4r.js's analyse, before SMAP; the callees and an uncalled function gone; `--no-gc` four calls, `--no-stubs` none and the JSRs, `-g0` no chunk and the same code. Imported by the host importer (ce-check passes); the oracle's FUNC gives kind 11 with the names, REFS and XREF kind=11 the calls; the page says "call to empty I_StartFrame removed by c4rlink" there (`tools/ce/ce-stub-check.mjs`) |

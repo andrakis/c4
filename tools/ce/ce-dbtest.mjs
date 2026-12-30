@@ -17,11 +17,12 @@
 // What is asked is tools/ce/ce-requests.mjs's list: each answered on one
 // kept connection, then a request too long, which ends its own.
 
-import net from 'node:net';
 import fs from 'node:fs';
+import { Conn as C1 } from './ce1.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { Oracle } from './ce-oracle.mjs';
 import { requests, cmpRequests } from './ce-requests.mjs';
+const Conn = { open: () => C1.open(host, port) };
 
 const offline = ['--requests', '--answers'].includes(process.argv[2]) ? process.argv[2] : null;
 const [host, port, db] = offline ? [null, null, process.argv[4]] : process.argv.slice(2, 5);
@@ -34,44 +35,6 @@ const all = process.env.CE_ALL === '1';
 let fail = 0;
 const ok = m => console.log(`  ok    ${label}${m}`);
 const bad = m => { fail = 1; console.log(`  FAIL  ${label}${m}`); };
-
-// ---- a CE1 connection: requests one after another, each answer read whole ----
-class Conn {
-  constructor(sock) {
-    this.sock = sock; this.buf = Buffer.alloc(0); this.waiting = null; this.closed = false;
-    sock.on('data', d => { this.buf = Buffer.concat([this.buf, d]); this.pump(); });
-    sock.on('close', () => { this.closed = true; this.pump(); });
-    sock.on('error', () => { this.closed = true; this.pump(); });
-  }
-  static open() {
-    return new Promise((res, rej) => {
-      const s = net.connect(+port, host, () => res(new Conn(s)));
-      s.once('error', rej);
-      s.setTimeout(120000, () => s.destroy(new Error('no answer in 120 s')));
-    });
-  }
-  pump() {
-    if (!this.waiting) return;
-    const nl = this.buf.indexOf(10);
-    if (nl >= 0) {
-      const m = /^(\d{3}) (\d+)( \S+)?$/.exec(this.buf.toString('latin1', 0, nl));
-      if (!m) { const w = this.waiting; this.waiting = null; w.rej(new Error(`not a CE1 head: ${JSON.stringify(this.buf.toString('latin1', 0, Math.min(nl, 80)))}`)); return; }
-      const len = +m[2];
-      if (this.buf.length >= nl + 1 + len) {
-        const body = this.buf.toString('latin1', nl + 1, nl + 1 + len);
-        this.buf = this.buf.subarray(nl + 1 + len);
-        const w = this.waiting; this.waiting = null;
-        w.res({ status: +m[1], body });
-        return;
-      }
-    }
-    if (this.closed) { const w = this.waiting; this.waiting = null; w.rej(new Error('the connection closed')); }
-  }
-  ask(line) {
-    return new Promise((res, rej) => { this.waiting = { res, rej }; this.sock.write(line + '\n', 'latin1'); this.pump(); });
-  }
-  end() { this.sock.end(); }
-}
 
 const o = new Oracle(db);
 

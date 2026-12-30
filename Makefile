@@ -4835,7 +4835,7 @@ test-ce-pg: postgres-built c4bb-images c4pc-host .c4pc/disk64.tar $(LC32_BIN)
 	CE_PGSQL=$${CE_PGSQL:-$(PG_TREE)} bash tools/ce/test-ce-pg.sh
 PHONY += test-ce-pg
 # ... in 64-bit C4IX: the 32-bit PostgreSQL through compat32, a 64-bit cedb (Cyron's db)
-test-ce-pg64: postgres-built c4bb-images c4pc-host64w c4ix.c4r .c4pc/disk64.tar $(LC64_BIN) $(C4RLINK)
+test-ce-pg64: postgres-built c4bb-images c4pc-host64w c4ix.c4r .c4pc/disk64.tar $(LC64_BIN) $(C4RLINK) $(LC32_BIN)
 	CE_PG64=1 CE_PGSQL=$${CE_PGSQL:-$(PG_TREE)} bash tools/ce/test-ce-pg.sh
 PHONY += test-ce-pg64
 # plan-cegcc C0: gcc's C4 target writes source maps (c4-gcc c4-maps): the probe

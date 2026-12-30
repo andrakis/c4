@@ -6433,6 +6433,18 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	   ./c4m32 load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-lp64b-32.txt || exit 1; \
 	   echo "  lp64b ok, gcc -m64's int, literals, ?: and sizeof at 64 bits, gcc -m32's at 32: c4lc $$fl"; \
 	 done
+	# a main with three parameters (c4lc-design 14.55): warned of by the Lisp,
+	# lc64 and lc32, as main is called with argc and argv only; a two-argument
+	# main (lp64b's) is not
+	@./c4sp src/c4sp/lisp/c4lc.lisp -P $(TESTS)/c4lc_main3.c .c4lc_b.c4r > .c4lc_w.txt || exit 1; \
+	 grep -q "warning: main has more than two parameters" .c4lc_w.txt || exit 1; \
+	 $(call lc64,) -P $(TESTS)/c4lc_main3.c .c4lc_b.c4r > .c4lc_w.txt || exit 1; \
+	 grep -q "warning: main has more than two parameters" .c4lc_w.txt || exit 1; \
+	 $(call lc32,) -P $(TESTS)/c4lc_main3.c .c4lc_b.c4r > .c4lc_w.txt || exit 1; \
+	 grep -q "warning: main has more than two parameters" .c4lc_w.txt || exit 1; \
+	 $(call lc32,) -P $(TESTS)/c4lc_lp64b.c .c4lc_b.c4r > .c4lc_w.txt || exit 1; \
+	 ! grep -q "main has" .c4lc_w.txt || exit 1; \
+	 echo "  main3 ok, a three-parameter main warned of: c4lc, lc64, lc32"
 	# -mlp64's builtins (plan-lp64 L6): malloc, realloc, memset, memcpy and
 	# __builtin_alloca give a whole pointer, typed as one, and __c4_opcode a
 	# long: sizeof and arithmetic on the result as gcc's, and no warning for

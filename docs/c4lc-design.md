@@ -3476,3 +3476,18 @@ with and without the mask. Each is held to glibc's output, at 32 bits (MMU
 on and off) and at 64 bits (test-c4ix-libc64). perl 5.40 doesn't need this:
 its JMPENV_PUSH is `switch (setjmp(...))`. flex's `x = setjmp()`, which its
 fork rewrote, would compile unchanged now.
+
+### 14.55 A main with more than two parameters is warned of (plan-perl P3, 2026-12-30)
+
+C4IX's start-up calls main with argc and argv, as c4's loaders do. A c4
+function finds its parameters from the last one it declares (the first is
+the deepest of the words its caller pushed), so a
+`main(int argc, char **argv, char **env)` takes argc as argv, and its own
+caller's word as argc. Nothing failed at compile time or at the call:
+miniperl read address 3, its argc, as `argv[0]` (perl's
+NO_ENV_ARRAY_IN_MAIN is the port's fix). g:function now prints
+`warning: main has more than two parameters: ...` for one. It's a
+warning, not an error: the object is unchanged, and a main that reads
+none of its parameters still works.
+c4fc gives no warnings, and is unchanged. c4lc_main3.c (test-c4lc)
+holds the Lisp, lc64 and lc32 to it.

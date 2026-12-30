@@ -26,6 +26,11 @@
 #                                  on the 64-bit system (test-pkg.sh runlib32): OUT/old/
 #                                  (lib32-32 1-c4.1), new/ (lib32-32 and n32-32 1-c4.5,
 #                                  n32 needing base 1-c4.5), app/ (n32-32 alone)
+#   pkgcheck.py lib32guard OUT    small repositories for lib32-32's guard (test-pkg.sh
+#                                  runguard): OUT/plain/ (lib32-32 1-c4.5 as before the
+#                                  guard), guarded/ (lib32-32 depending on
+#                                  lib32-needs-new-pkg, the empty lib32-guard-32 that
+#                                  provides it and depends on lib32, and n32-32)
 #   pkgcheck.py has IMG PKG        every file PKG's +FILES names is in the ext2
 #                                  image IMG with those bytes; its links too;
 #                                  its records in /usr/lib/pkg/records are its members
@@ -260,6 +265,32 @@ elif cmd == 'lib32req':
     for d in ('new', 'app'):
         make(d, 'n32', '1-c4.5', {'/usr/share/l32test/n32.txt': b'n32 five\n'}, 'needs-base: 1-c4.5\nprovides: n32\n')
     print('pkgcheck: old/, new/ and app/ in', out)
+elif cmd == 'lib32guard':
+    # repositories for lib32-32's guard (mkpkg.py LIB32_GUARD): a pkg from
+    # before compat32 C6 puts lib32-32's files at /lib; guarded, it finds
+    # neither lib32-needs-new-pkg nor lib32 at ix64 and refuses
+    out = sys.argv[2]
+    def make(d, name, arch, ver, files, extra=''):
+        os.makedirs(os.path.join(out, d, arch), exist_ok=True)
+        size = sum(len(b) for b in files.values())
+        man = f'name: {name}\nversion: {ver}\narch: {arch}\nsummary: {name} for the lib32 guard test\n{extra}size: {size}\n'
+        lst = ''.join(f'{p} {len(b)} {hashlib.sha256(b).hexdigest()}\n' for p, b in sorted(files.items()))
+        fn = os.path.join(out, d, arch, f'{name}_{ver}_{arch}.pkg')
+        pack(fn, [('+PKG', man.encode()), ('+FILES', lst.encode()), ('+LINKS', b''), ('+APPS', b'')] +
+             [(p.lstrip('/'), b) for p, b in sorted(files.items())])
+        same = ''.join(l for l in man.splitlines(True) if not l.startswith('version: ')) + lst
+        idx = os.path.join(out, d, 'INDEX')
+        was = open(idx).read().rstrip('\n') + '\n\n' if os.path.exists(idx) else ''
+        open(idx, 'w').write(was + man + f'kb: {(size + 1023) // 1024}\ncontent: {hashlib.sha256(same.encode()).hexdigest()}\n'
+                             f'file: {arch}/{os.path.basename(fn)}\nsha256: {hashlib.sha256(open(fn, "rb").read()).hexdigest()}\n')
+    for d in ('plain', 'guarded'):
+        shutil.rmtree(os.path.join(out, d), ignore_errors=True)
+    lib = {'/lib/l32test.txt': b'lib32 five\n'}
+    make('plain', 'lib32-32', 'ix32', '1-c4.5', lib, 'provides: lib32\n')
+    make('guarded', 'lib32-32', 'ix32', '1-c4.5', lib, 'depends: lib32-needs-new-pkg\nprovides: lib32\n')
+    make('guarded', 'lib32-guard-32', 'ix32', '1-c4.5', {}, 'depends: lib32\nprovides: lib32-needs-new-pkg lib32-guard\n')
+    make('guarded', 'n32-32', 'ix32', '1-c4.5', {'/usr/share/l32test/n32.txt': b'n32 five\n'}, 'provides: n32\n')
+    print('pkgcheck: plain/ and guarded/ in', out)
 elif cmd in ('has', 'gone'):
     img, pkg = sys.argv[2], sys.argv[3]
     t, ms = members(pkg)

@@ -1,5 +1,5 @@
 #!/bin/bash
-# test-pkg.sh [32|64|base|cd|qemu|desk|all] -- pkg, C4IX's packages (docs/c4ix-packages.md),
+# test-pkg.sh [32|64|base|lib32|guard|cd|qemu|desk|all] -- pkg, C4IX's packages (docs/c4ix-packages.md),
 # in C4IX on c4pc-host: the 32-bit system (c4pc-host) and the 64-bit one
 # (c4pc-host64w). make test-pkg.
 #
@@ -25,6 +25,11 @@
 # which has no doom-64, the 32-bit doom-32 with lib32 (the 32-bit system's
 # libraries, at /lib32), as this system runs 32-bit programs (plan-compat32
 # C6); doom-shareware (arch all) taken.
+# guard: lib32-32 depends on lib32-needs-new-pkg, which only the empty
+# lib32-guard-32 provides (mkpkg.py): today's pkg installs both; the pkg of
+# 2026-12-25 (OLDREV64, built from git as disk64.sh builds pkg, finding a
+# name as every pkg before compat32 C6 does) puts an unguarded lib32-32 at
+# /lib, and refuses a guarded one, and the guard alone, naming what it lacks.
 set -u
 WHICH=${1:-all}
 IMAGES=${PKG_IMAGES:-${C4PC_IMAGES:-src/c4bb/images}}
@@ -45,6 +50,19 @@ for b in 32 64; do
   python3 -I $HERE/pkgcheck.py basereq $W/repo/nb$b $b > /dev/null || { echo "test-pkg: pkgcheck basereq failed"; exit 1; }
 done
 python3 -I $HERE/pkgcheck.py lib32req $W/repo/l32 > /dev/null || { echo "test-pkg: pkgcheck lib32req failed"; exit 1; }
+python3 -I $HERE/pkgcheck.py lib32guard $W/repo/l32g > /dev/null || { echo "test-pkg: pkgcheck lib32guard failed"; exit 1; }
+# the 64-bit pkg of 2026-12-25 (the CD c4pc-18e2ed59's): its name lookup is
+# every pkg's before compat32 C6 (6a5060d3). Built as disk64.sh builds pkg,
+# against the disk's libraries under their /lib names
+OLDREV64=${OLDREV64:-18e2ed59}
+old64=no
+if [ -f .c4pc/disk64/c4ix-libarc.c4s ] && git cat-file -e $OLDREV64:src/c4ix/user/pkg.c 2> /dev/null; then
+  mkdir -p $W/old64/lib
+  cp .c4pc/disk64/c4ix-libarc.c4s $W/old64/lib/libarc.c4s; cp .c4pc/disk64/c4ix-libc4ix.c4s $W/old64/lib/libc4ix.c4s
+  git show $OLDREV64:src/c4ix/user/pkg.c > $W/old64/pkg.c
+  ./c4sc-host compile -O -c -D C4IX_SHARED -I src/c4ix/include $W/old64/pkg.c $W/old64/pkg.c4o > $W/old64/log.txt 2>&1 &&
+    ./c4rlink $W/old64/pkg.c4o -l $W/old64/lib/libarc.c4s -l $W/old64/lib/libc4ix.c4s -o $W/repo/old64.c4r >> $W/old64/log.txt 2>&1 && old64=yes
+fi
 cp .c4pc/bin/c4ix-pkg.c4r $W/repo/pkg32.c4r
 # the key the packages' INDEX may be signed with (PKG_SIGN), for /etc/pkg/keys
 cp src/c4ix/pkg-keys/c4pkg.pub $W/repo/c4pkg.pub
@@ -160,6 +178,7 @@ run64 () {
   grep -qx "@done vi-64" $o && grep -qx "@done btop-64" $o && ok "vi and btop: vi-64 and btop-64" || bad "vi and btop at 64 bits"
   grepo $o "doom: no 64-bit package; the 32-bit one" && grepo $o "installing doom-32" && ok "doom: the 32-bit doom-32, as this system runs 32-bit programs" || bad "doom at 64 bits"
   grepo $o "installing lib32-32" && ok "... with lib32-32, the 32-bit system's libraries" || bad "no lib32-32 with doom-32"
+  grepo $o "installing lib32-guard-32" && ok "... and lib32-guard-32, which keeps lib32-32 from a pkg before compat32" || bad "no lib32-guard-32 with doom-32"
   grep -aq "^/lib32/libc4ix.c4s" $o && ! grep -aq "^/lib/libc4ix.c4s" $o && ok "lib32-32's records: its libraries at /lib32" || bad "lib32-32's files ($(grep -a "lib.*libc4ix" $o | head -2 | tr '\n' ' '))"
   python3 -I $HERE/pkgcheck.py cat $W/t64.img /lib32/libc4ix.c4s 2> /dev/null | head -c 3 | grep -q C4R && ok "/lib32/libc4ix.c4s on the target, a 32-bit library" || bad "no /lib32/libc4ix.c4s on the target"
   grepo $o "i doom-shareware:all" && ok "doom-shareware, arch all: installed" || bad "doom-shareware at 64 bits"
@@ -206,6 +225,59 @@ runlib32 () {
   sec 5 6 | grep -qF "pkg: warning: n32-32 needs lib32 1-c4.5 or newer, and this system has lib32-32 1-c4.1: installed anyway (-f)" \
     && sec 5 6 | grep -qE "^i n32-32:ix32 1-c4.5 " && sec 5 6 | grep -qE "^i lib32-32:ix32 1-c4.1 " \
     && ok "-f: installed with the old lib32, with a warning naming the gap" || bad "-f: $(sec 5 6 | grep -v '^$' | head -4 | tr '\n' ' ')"
+}
+
+# lib32-32's guard (mkpkg.py LIB32_GUARD), with pkgcheck.py lib32guard's
+# small repositories: the real INDEX's lib32-32 depends on it; this pkg
+# installs a guarded lib32-32 with lib32-guard-32, and n32-32 with both; the
+# pkg of 2026-12-25 puts an unguarded lib32-32 at /lib (what the guard is
+# for), refuses a guarded one (by name, and as lib32-32:ix32) naming
+# lib32-needs-new-pkg, and the guard alone naming lib32, leaving the target empty
+runguard () {
+  echo "  ---   lib32-32's guard against a pkg from before compat32, 64 bits (c4pc-host64w)"
+  awk 'BEGIN{RS=""} /^name: lib32-32\n/' $REPO/INDEX | grep -qE "^depends: (.* )?lib32-needs-new-pkg( |$)" &&
+    awk 'BEGIN{RS=""} /^name: lib32-guard-32\n/' $REPO/INDEX | grep -q "^provides: lib32-needs-new-pkg" \
+    && ok "the INDEX: lib32-32 depends on lib32-needs-new-pkg, which lib32-guard-32 provides" || bad "the INDEX has no lib32 guard"
+  [ -f $W/repo/pkg64.c4r ] || { bad "no .c4pc/disk64/c4ix-pkg.c4r"; return; }
+  [ $old64 = yes ] || echo "  skip  the pkg of 2026-12-25: not built ($(tail -2 $W/old64/log.txt 2> /dev/null | tr '\n' ' '))"
+  local g=/mnt/r/l32g i n want=2
+  for i in a b c d; do mke2fs -q -t ext2 -b 1024 $W/tg$i.img 8M; done
+  # one target at a time at /mnt/t: the kernel mounts four ext2 disks at most
+  {
+    printf '%s\n' 'mount hd0 /mnt/r' 'cp /mnt/r/pkg64.c4r /bin/pkg' \
+      'mount hd1 /mnt/t' 'echo ==new1' "pkg -R /mnt/t --repo $g/guarded install lib32-32" 'pkg -R /mnt/t list' 'umount /mnt/t' \
+      'mount hd2 /mnt/t' 'echo ==new2' "pkg -R /mnt/t --repo $g/guarded install n32" 'pkg -R /mnt/t list' 'umount /mnt/t'
+    [ $old64 = yes ] && printf '%s\n' 'cp /mnt/r/old64.c4r /tmp/old' \
+      'mount hd3 /mnt/t' 'echo ==old1' "/tmp/old -R /mnt/t --repo $g/plain install lib32-32" 'umount /mnt/t' \
+      'mount hd4 /mnt/t' 'echo ==old2' "/tmp/old -R /mnt/t --repo $g/guarded install lib32-32" "/tmp/old -R /mnt/t --repo $g/guarded install lib32-32:ix32" \
+      'echo ==old3' "/tmp/old -R /mnt/t --repo $g/guarded install lib32-guard-32" 'umount /mnt/t'
+    printf '%s\n' 'echo ==end' 'cd /' 'umount /mnt/r' 'exit'
+  } > $W/ing.txt
+  timeout 900 ./c4pc-host64w --mmu -m 192 -d .c4pc/disk64 --disk $W/repo.img --disk $W/tga.img --disk $W/tgb.img \
+    --disk $W/tgc.img --disk $W/tgd.img .c4pc/disk64/c4ix.c4r < $W/ing.txt > $W/outg.txt 2>&1
+  local o=$W/outg.txt
+  tr -d '\r' < $o > $o.t && mv $o.t $o
+  [ $old64 = yes ] && want=$((want + 2))
+  n=$(grep -cE '^mount: hd[1-9] on /mnt/t, nosuid$' $o)
+  [ "$n" = $want ] && ok "the $want targets, each mounted in turn at /mnt/t" || bad "the targets: $n of $want mounted at /mnt/t"
+  # the lines after ==NAME, up to the next ==
+  sec () { awk -v m="==$1" '/^==[a-z0-9]+$/ { if (on) exit; on = ($0 == m); next } on' $o; }
+  sec new1 | grep -qE "^i lib32-guard-32:ix32 1-c4.5 " && sec new1 | grep -qE "^i lib32-32:ix32 1-c4.5 " &&
+    python3 -I $HERE/pkgcheck.py cat $W/tga.img /lib32/l32test.txt 2> /dev/null | grep -qx "lib32 five" \
+    && ok "this pkg: a guarded lib32-32 with lib32-guard-32, its file at /lib32" || bad "this pkg, lib32-32: $(sec new1 | grep -v '^$' | tail -4 | tr '\n' ' ')"
+  sec new2 | grep -qE "^i n32-32:ix32 " && sec new2 | grep -qE "^i lib32-32:ix32 " && sec new2 | grep -qE "^i lib32-guard-32:ix32 " \
+    && ok "... and n32-32 with lib32-32 and the guard" || bad "this pkg, n32: $(sec new2 | grep -v '^$' | tail -4 | tr '\n' ' ')"
+  [ $old64 = yes ] || return
+  sec old1 | grep -qF "installing lib32-32" && python3 -I $HERE/pkgcheck.py cat $W/tgc.img /lib/l32test.txt 2> /dev/null | grep -qx "lib32 five" \
+    && ok "the pkg of 2026-12-25: an unguarded lib32-32 goes to /lib, over the system's own (why the guard is there)" \
+    || bad "the old pkg, unguarded: $(sec old1 | grep -v '^$' | tail -3 | tr '\n' ' ')"
+  [ "$(sec old2 | grep -cxF "pkg: lib32-needs-new-pkg: no repository has it")" = 2 ] && ! sec old2 | grep -q "installing" \
+    && ok "... a guarded one refused, by name and as lib32-32:ix32: \"pkg: lib32-needs-new-pkg: no repository has it\"" \
+    || bad "the old pkg, guarded: $(sec old2 | grep -v '^$' | tail -4 | tr '\n' ' ')"
+  sec old3 | grep -qxF "pkg: lib32: no repository has it" && ! sec old3 | grep -q "installing" \
+    && ok "... and the guard alone: \"pkg: lib32: no repository has it\"" || bad "the old pkg, the guard alone: $(sec old3 | grep -v '^$' | tail -3 | tr '\n' ' ')"
+  { python3 -I $HERE/pkgcheck.py cat $W/tgd.img /lib/l32test.txt; python3 -I $HERE/pkgcheck.py cat $W/tgd.img /lib32/l32test.txt; } 2> /dev/null | grep -q "lib32 five" \
+    && bad "the old pkg put a file of lib32-32's on the guarded target" || ok "... the guarded target left without lib32-32's file"
 }
 
 # The base a package needs (needs-base:, pkg.c's base_first), at 32 and at
@@ -389,7 +461,7 @@ rundesk () {
     || ok "Go > Accessories after pkg remove vi-32, the desktop still running: btop, no vi"
 }
 
-case $WHICH in 32) run32 ;; 64) run64 ;; base) runbase 32; runbase 64 ;; lib32) runlib32 ;; cd) runcd ;; qemu) runqemu ;; desk) rundesk ;;
-  *) run32; run64; runbase 32; runbase 64; runlib32; runcd; runqemu; rundesk ;; esac
+case $WHICH in 32) run32 ;; 64) run64 ;; base) runbase 32; runbase 64 ;; lib32) runlib32 ;; guard) runguard ;; cd) runcd ;; qemu) runqemu ;; desk) rundesk ;;
+  *) run32; run64; runbase 32; runbase 64; runlib32; runguard; runcd; runqemu; rundesk ;; esac
 [ $fail = 0 ] && [ -z "${C4_KEEP_SCRATCH:-}" ] && rm -rf "$W"   # passed: its scratch goes (failed, or C4_KEEP_SCRATCH=1: kept, for a look)
 [ $fail = 0 ] && echo "test-pkg: OK" || { echo "test-pkg: FAILED (logs in $W)"; exit 1; }

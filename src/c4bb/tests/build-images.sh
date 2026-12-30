@@ -39,24 +39,44 @@ if [ ! -x ./$LC32_BIN ]; then
     echo "c4bb: ./$LC32_BIN is required (make $LC32_BIN, or C4LC32=interp)" >&2
     exit 1
 fi
+# c4lc writes its errors on stdout, with its chatter, and the callers send that to
+# /dev/null: so lc32 keeps it, and where the compile fails, says why on stderr
+# (without the ";;" chatter) before the build stops (set -e: the compile runs in an
+# if, which set -e lets fail, so that lc32 can say so first); where it works, its
+# stdout goes on as before
 lc32 () {
-    local r= c=
+    local r= c= log st
     [ "$1" = -R ] && { r=-R; shift; }
     [ "$1" = -c ] && { c="-c $2"; shift 2; }
+    log=$(mktemp "${TMPDIR:-/tmp}/c4bb-lc.XXXXXX") || return 1
     if [ $C4LC32 = interp ]; then
-        ./c4sp32 $r $c src/c4sp/lisp/c4lc.lisp "$@"
+        if ./c4sp32 $r $c src/c4sp/lisp/c4lc.lisp "$@" > "$log"; then st=0; else st=$?; fi
     else
-        ./c4sc-host32 $c compile "$@"
+        if ./c4sc-host32 $c compile "$@" > "$log"; then st=0; else st=$?; fi
     fi
+    if [ $st != 0 ]; then
+        echo "c4bb: c4lc did not compile ${@: -2:1}:" >&2
+        grep -v '^;;' "$log" | tail -8 >&2
+        rm -f "$log"; return $st
+    fi
+    cat "$log"; rm -f "$log"
 }
 # ... and c4opt-run.lisp, or its twin, c4sc-host32's opt mode:
 #   c4opt32 [-mfuse] in.c4r out.c4r
 c4opt32 () {
+    local log st
+    log=$(mktemp "${TMPDIR:-/tmp}/c4bb-opt.XXXXXX") || return 1
     if [ $C4LC32 = interp ]; then
-        ./c4sp32 src/c4sp/lisp/c4opt-run.lisp "$@"
+        if ./c4sp32 src/c4sp/lisp/c4opt-run.lisp "$@" > "$log"; then st=0; else st=$?; fi
     else
-        ./c4sc-host32 opt "$@"
+        if ./c4sc-host32 opt "$@" > "$log"; then st=0; else st=$?; fi
     fi
+    if [ $st != 0 ]; then
+        echo "c4bb: c4opt did not take ${@: -2:1}:" >&2
+        grep -v '^;;' "$log" | tail -8 >&2
+        rm -f "$log"; return $st
+    fi
+    cat "$log"; rm -f "$log"
 }
 # Progress: a line a stage, so a build says what it is doing. A long
 # loop's stage is one line, with each item named as it is done.

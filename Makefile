@@ -4749,6 +4749,15 @@ PHONY += test-sshd
 test-c4exporter: c4pc-host c4pc-host64w .c4pc/disk64.tar
 	bash $(C4PC_TESTS)/test-c4exporter.sh
 PHONY += test-c4exporter
+# plan-cegcc C1 (docs/codeengine.md, "Comparing compilers"): a corpus
+# compiled once per compiler configuration into a code engine store, one
+# build each, of one set. gcc's configurations need gcc to write source maps.
+CE_CONFIGS ?= lc gO0 gO2 gOs
+CE_DB      ?= .c4pc/ce-corpus/db
+CE_ID      ?= 1
+ce-corpus: $(LC32_BIN)
+	bash tools/ce/ce-corpus.sh --out .c4pc/ce-corpus/out --db $(CE_DB) --id $(CE_ID) $(CE_CONFIGS)
+PHONY += ce-corpus
 # The code engine (docs/codeengine.md), M1.1: the 64-bit disk's C4IX
 # programs into a CES1 store by the host importer, twice and byte-identical,
 # checked against the format's rules and every image against libjs/c4r.js;

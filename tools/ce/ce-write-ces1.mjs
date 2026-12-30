@@ -7,7 +7,7 @@
 //
 // The same tables always give the same bytes: nothing here reads a clock.
 
-import { openSync, writeSync, fsyncSync, closeSync, mkdirSync, renameSync, rmSync, existsSync, unlinkSync } from 'node:fs';
+import { openSync, writeSync, fsyncSync, closeSync, mkdirSync, renameSync, rmSync, existsSync, unlinkSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { TABLES, BLOBS, HEADER, header, readManifest, MAGIC } from './ces1.mjs';
 
@@ -53,15 +53,56 @@ export function writeCes1(result, db, id, build) {
     fsyncDir(join(tmp, 'img')); fsyncDir(tmp);
     renameSync(tmp, fin);
     fsyncDir(join(db, 'snap'));
-    const man = [MAGIC, ...[...live, { id, dir: `snap/${id}` }].sort((x, y) => x.id - y.id).map(b => `build ${b.id} ${b.dir}`)].join('\n') + '\n';
-    writeFileSynced(join(db, 'MANIFEST.tmp'), Buffer.from(man, 'latin1'));
-    renameSync(join(db, 'MANIFEST.tmp'), join(db, 'MANIFEST'));
-    fsyncDir(db);
+    writeManifest(db, [...live, { id, dir: `snap/${id}` }]);
     return fin;
   } finally {
     closeSync(lfd);
     if (existsSync(lock)) unlinkSync(lock);
   }
+}
+
+// MANIFEST rewritten through MANIFEST.tmp: the live builds by id
+function writeManifest(db, live) {
+  const man = [MAGIC, ...[...live].sort((x, y) => x.id - y.id).map(b => `build ${b.id} ${b.dir}`)].join('\n') + '\n';
+  writeFileSynced(join(db, 'MANIFEST.tmp'), Buffer.from(man, 'latin1'));
+  renameSync(join(db, 'MANIFEST.tmp'), join(db, 'MANIFEST'));
+  fsyncDir(db);
+}
+
+// FN with the store's host lock held
+function locked(db, fn) {
+  const lock = join(db, 'LOCK.host');
+  let lfd;
+  try { lfd = openSync(lock, 'wx'); } catch { throw new Error(`${lock}: another writer has the store`); }
+  try { return fn(); } finally { closeSync(lfd); if (existsSync(lock)) unlinkSync(lock); }
+}
+
+// build ID out of the manifest (its directory stays until gcStore); its id is
+// never used again by convention, as every id
+export function dropBuild(db, id) {
+  if (!existsSync(join(db, 'MANIFEST'))) throw new Error(`${db}: no MANIFEST`);
+  locked(db, () => {
+    const live = readManifest(db);
+    if (!live.some(b => b.id === id)) throw new Error(`build ${id} is not in ${db}/MANIFEST`);
+    writeManifest(db, live.filter(b => b.id !== id));
+  });
+}
+
+// the build directories under DB/snap that no manifest line names, removed
+// (ceimport --gc's rule): SAY each
+export function gcStore(db, say) {
+  locked(db, () => {
+    const keep = new Set(readManifest(db).map(b => b.dir));
+    const snap = join(db, 'snap');
+    let n = 0;
+    for (const name of existsSync(snap) ? readdirSync(snap).sort() : []) {
+      const p = join(snap, name);
+      if (!statSync(p).isDirectory() || keep.has(`snap/${name}`)) continue;
+      rmSync(p, { recursive: true, force: true });
+      say(`removed ${p} (no manifest line names it)`); n++;
+    }
+    if (!n) say(`nothing to remove in ${snap}`);
+  });
 }
 
 export { HEADER };

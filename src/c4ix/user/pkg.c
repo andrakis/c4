@@ -1848,6 +1848,19 @@ static int is32on64(char *st) {
 
 static int add_plan(char *st, char *file, int top);
 
+// 1 where this system can run ST's package: its arch is the one pkg installs
+// for (want_arch: the system's, or --arch), all, or ix32 where the 64-bit
+// kernel runs 32-bit programs; as pkg info's "fits:" says (plan-or1kpkg K3b,
+// 2026-12-31). find() takes a name at any arch first, and until then nothing
+// stopped another machine's package (an or1k one, from a --repo pointed at
+// another arch's repository) going in by its name
+static int arch_fits(char *st) {
+    char a[16];
+    field(st, "arch", a, 16);
+    if (!ustrcmp(a, want_arch) || !ustrcmp(a, "all")) return 1;
+    return sizeof(int) == 8 && !ustrcmp(a, "ix32") && compat32();
+}
+
 // NAME's depends and recommends into the plan first, then NAME
 static int want(char *name, int top, int optional) {
     char arch[16];
@@ -1933,6 +1946,12 @@ static int add_plan(char *st, char *file, int top) {
     char name[256], deps[LINEW], w[256], v[256], *p, *inst;
     field(st, "name", name, 256);
     if (planned(name)) return 0;
+    if (!arch_fits(st)) {
+        field(st, "arch", w, 256);
+        ustpcpy(ustpcpy(ustpcpy(v, "is for "), w), ", which this system cannot run (it installs ");
+        ustrcat(v, want_arch);
+        return fail(name, v, ")");
+    }
     if (top && (inst = installed(name))) {
         field(inst, "version", v, 256);
         field(st, "version", w, 256);
@@ -3144,7 +3163,7 @@ static void show_stanza(char *st, char *repo) {
     field(st, "arch", a, 16);
     uprintf("repo: %s\n", repo);
     if (!ustrcmp(a, want_arch) || !ustrcmp(a, "all")) out("fits: yes\n");
-    else if (sizeof(int) == 8 && !ustrcmp(a, "ix32") && compat32()) out("fits: compat32\n");
+    else if (arch_fits(st)) out("fits: compat32\n");
     else out("fits: no\n");
     if ((s = installed(n))) { field(s, "version", v, 256); uprintf("installed: %s\n", v); free(s); }
     else if (provided(n)) out("installed: disk\n");

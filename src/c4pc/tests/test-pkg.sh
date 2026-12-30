@@ -76,6 +76,7 @@ run32 () {
     'pkg -R /mnt/t install /mnt/r/extra/conflict.pkg' \
     'pkg -R /mnt/t --repo /mnt/r/extra/bad install doom-shareware' \
     'pkg -R /mnt/t remove advent-32' 'pkg -R /mnt/t install /mnt/r/extra/damaged.pkg' \
+    'pkg -R /mnt/t install /mnt/r/extra/otherarch.pkg' \
     'pkg -R /mnt/t --repo /mnt/r install advent' \
     'echo changed > /mnt/t/usr/games/advent/advent.c4r' \
     'pkg -R /mnt/t verify' 'pkg -R /mnt/t remove advent-32' \
@@ -111,6 +112,8 @@ run32 () {
   grepo $o "/usr/games/frotz/frotz.c4r belongs to frotz-32" && ok "a package claiming frotz-32's file: refused" || bad "the conflicting package"
   grepo $o "is not the package INDEX names" && ok "a package whose SHA-256 is not INDEX's: refused" || bad "INDEX's SHA-256"
   grepo $o "the package is damaged" && ok "a damaged package: refused" || bad "the damaged package"
+  grepo $o "otherarch-or1k: is for or1k, which this system cannot run (it installs ix32)" && ! grep -q "^i otherarch" $o \
+    && ok "a package for another machine (or1k): refused" || bad "the or1k package (K3b)"
   grepo $o "/usr/games/advent/advent.c4r has changed" && ok "verify: a changed file found" || bad "verify: the changed file"
   grepo $o "kept /usr/games/advent/advent.c4r: changed since it was installed" && ok "remove: the changed file kept" || bad "remove: the changed file"
   sec () { awk -v a="==$1" -v b="==$2" '$0==a{on=1;next} $0==b{on=0} on' $o; }

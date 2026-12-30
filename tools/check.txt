@@ -363,3 +363,5 @@ test-mc              full   needs=games,here
 test-pdpmake         full   needs=games,e2fsprogs,m32
 test-sqlite          full   needs=games,e2fsprogs,m32,c4gcc
 test-sqlite-c4lc     full   needs=games,e2fsprogs,m32,c4gcc  the 32-bit sqlite3 by c4lc (SQ_COMPILER=c4lc), kept tested while gcc's ships (plan-gccpkg)
+test-postgres        full   needs=games,e2fsprogs,m32,c4gcc  the postgres package's tree (make postgres-built: gcc -Os, 1.5 minutes) in 32-bit C4IX from the test's disk: initdb, a server, psql, regression batch A, pgbench (6.5 minutes)
+test-postgres-c4lc   full   needs=games,e2fsprogs,m32  the same built by c4lc (PG_COMPILER=c4lc: 10 minutes, 1 GB for gram.c; its run 9.5), kept tested while gcc's is packaged (plan-gccpkg)

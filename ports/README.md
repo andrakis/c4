@@ -18,6 +18,7 @@ its own, a fork of its upstream with c4's port on top as commits on a branch
 | `ports/netsurf` | [andrakis/c4-netsurf](https://github.com/andrakis/c4-netsurf) | [netsurf-browser/netsurf](https://github.com/netsurf-browser/netsurf) 3.11 (GPL-2.0), the web browser with a front end of C4IX's (app windows: the desktop's menus, toolbar and scroll bars, the page drawn by the framebuffer front end's plotters), with the libraries netsurf-all-3.11 bundles (MIT) vendored under `libs/` and what their build would generate committed; fetching with `ports/curl` (`c4/README.md`). 32-bit only so far | `/bin/netsurf`, its resources in `/usr/share/netsurf`; Go > Accessories > Web Browser (NetSurf), in a window of its own |
 | `ports/pdpmake` | [andrakis/c4-pdpmake](https://github.com/andrakis/c4-pdpmake) | [rmyorston/pdpmake](https://github.com/rmyorston/pdpmake) 2.0.4 and after (its head of 2026-08-28, 02f03e2), Ron Yorston's POSIX make (Unlicense), with its extensions on: upstream's units as they are, the two things it called that libc lacked (`confstr`, `ar.h`) added to libc | `/bin/make` and `/bin/pdpmake` |
 | `ports/pcre2` | [andrakis/c4-pcre2](https://github.com/andrakis/c4-pcre2) | [PCRE2Project/pcre2](https://github.com/PCRE2Project/pcre2) 10.50 (BSD-3-Clause with the PCRE2 exception), 8-bit characters, Unicode, no JIT | no program: a static library, for `ports/glib`'s `GRegex` |
+| `ports/postgres` | [andrakis/c4-postgres](https://github.com/andrakis/c4-postgres) | PostgreSQL 17.12 (PostgreSQL licence) as postgresql.org releases it, `postgresql-17.12.tar.bz2`, not a fork of a repository: its own build replayed with C4IX's configure answers and the files a host build generates (`c4/README.md`), built by gcc's C4 target (`PG_COMPILER=c4lc`: c4lc). 32-bit only | not on the disk or the CD: the package `postgres` (`make postgres-built`), `/usr/pgsql`, installed with `pkg install postgres` |
 | `ports/sqlite` | [andrakis/c4-sqlite](https://github.com/andrakis/c4-sqlite) | SQLite 3.55.0 (public domain) as sqlite.org releases it for building elsewhere, `sqlite-autoconf-3550000.tar.gz`, not a fork of a repository: the amalgamation and the shell, with SQLite's switches for C4IX and, for the 64-bit system, four places in the amalgamation that took a u32 for 4 bytes (`c4/README.md`) | `/bin/sqlite3`, and `sqlite3.h` for c99 |
 | `ports/zlib` | [andrakis/c4-zlib](https://github.com/andrakis/c4-zlib) | [madler/zlib](https://github.com/madler/zlib) 1.4, Jean-loup Gailly and Mark Adler's compression library (zlib licence), with the switches its `./configure` gives a Unix (`c4/README.md`) | no program: a static library, for NetSurf |
 
@@ -38,6 +39,7 @@ git submodule update --init --checkout ports/mc
 git submodule update --init --checkout ports/btop
 git submodule update --init --checkout ports/pdpmake
 git submodule update --init --checkout ports/sqlite
+git submodule update --init --checkout ports/postgres
 make c4bb-images
 ```
 

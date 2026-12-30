@@ -3014,7 +3014,7 @@ BSD_HOST_CC := $(subst -m32 , ,$(BSD_HOST_CC))
 PDC_HOST_CC := $(subst -m32 , ,$(PDC_HOST_CC))
 endif
 GAMES_ALL  :=wolf3d doom tyrian rott quake duke3d sw blood frotz advent puzzles ace sbk pdcurses bsdgames
-PORTS_ALL  :=neatvi nano vim glib mc zlib netsurf pdpmake sqlite
+PORTS_ALL  :=neatvi nano vim glib mc zlib netsurf pdpmake sqlite postgres
 c4bb-images: libc-bare-objs grin-objs grin-apps grin-netapps dosnet32 $(GAME_OBJS) $(PORT_OBJS)
 $(filter-out $(GAME_TESTS),$(GAMES_ALL:%=test-%)):
 	@echo "$@: skipped, games/$(@:test-%=%) is not here (games/README.md)"
@@ -3983,7 +3983,8 @@ test-pi: c4pc-host c4pc-host-pi .c4pc/c4ix-pi.tgz
 # C4IX's packages (docs/c4ix-packages.md, pkgs/README.md): each game's and
 # port's, cut by tools/mkpkg.py from the built disks as pkgs/*.txt say, into
 # .c4pc/pkgs/{ix32,ix64,all} with their INDEX; .c4pc/pkgs-public is the
-# publish: yes ones (the CD's, and any public repository's); .c4pc/pkgs-lists
+# publish: yes ones (any public repository's), .c4pc/pkgs-cd those of them
+# that do not say cd: no (the CD's: PostgreSQL is not on it); .c4pc/pkgs-lists
 # each one's paths. PKG_DENY: lists of the SHA-256 of private files, which no
 # package may hold (on the publishing host ~/.config/c4pkg/private.sha256, hashes only)
 PKG_DENY ?= $(wildcard $(HOME)/.config/c4pkg/private.sha256)
@@ -3999,7 +4000,7 @@ PKG_SERIAL ?=
 # brings new ones (pkg.c's menu_fonts puts them in GRUB's menu)
 PKG_BOOT32 = c4pc.elf c4pc64.elf .c4pc/kernel/c4ix32.c4r $(C4PC_FONTS_DEP)
 PKG_BOOT64 = c4pcw64.elf .c4pc/disk64/c4ix.c4r=c4ix64.c4r $(C4PC_FONTS_DEP)
-PKG_ARGS = --disk32 $(C4PC_IMAGES)/disk --disk64 .c4pc/disk64 --out .c4pc/pkgs --public .c4pc/pkgs-public \
+PKG_ARGS = --disk32 $(C4PC_IMAGES)/disk --disk64 .c4pc/disk64 --out .c4pc/pkgs --public .c4pc/pkgs-public --cd .c4pc/pkgs-cd \
 	$(PKG_BOOT32:%=--boot32 %) $(PKG_BOOT64:%=--boot64 %) \
 	--list .c4pc/pkgs-lists --disk-repo .c4pc/pkgs-disk \
 	--deny-names pkgs/deny-names.txt $(PKG_DENY:%=--deny-hashes %) $(PKG_SIGN:%=--sign %) $(PKG_SERIAL:%=--serial %) $(sort $(wildcard pkgs/*.txt))
@@ -4597,7 +4598,7 @@ c4pc.iso: $(wildcard .c4pc/efi/efiboot.img) c4pc.elf c4pc64.elf .c4pc/diskz.tar 
 	@# no -o down) and so ran build-images.sh again, while the first make's own
 	@# c4ix-pkgs, for test-pkg, read the disk it was rewriting and wrote the same
 	@# .c4pc/pkgs (make check-full from an empty tree, 2026-12-18)
-	cp -a .c4pc/pkgs-public .c4pc/iso/pkgs
+	cp -a .c4pc/pkgs-cd .c4pc/iso/pkgs
 	@# the 64-bit system (docs/c4pc-64.md): its machine, kernel and disk
 	cp c4pcw64.elf .c4pc/disk64.tar .c4pc/iso/boot/ && cp .c4pc/disk64/c4ix.c4r .c4pc/iso/boot/c4ix64.c4r
 	@# ... and the menu c4si writes for it where the word is 64 bits (c4si.c)

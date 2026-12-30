@@ -18,12 +18,14 @@ A line that starts with a space continues the key before it.
 | `apps` | any | `yes`: the block's `#@app` lines go in this package (the first stanza's by default) |
 | `version` | any | the upstream version; mkpkg adds `-c4.N`, N the commits on the block's repository |
 | `group`, `summary`, `description`, `licence`, `publish`, `depends`, `recommends`, `provides` | any | copied into the package's +PKG |
+| `cd` | any | `no`: published (with `publish: yes`), but not on the CD: in `pkgs-public`, not `pkgs-cd` (postgres: installed from a repository when asked for) |
 | `source` | the first | `no`: no NAME-source package of the repository's files (made by default) |
 | `omit` | the first | `yes`: no package at all from this block (sbk) |
 | `tree` | the first | a staged tree instead of a block: a port built inside C4IX by its own configure and make, installed with `DESTDIR` and brought out to `TREE/ix32` (and `TREE/ix64`) from the c4 tree's root. `files` and `skip` then name paths in it without the leading `/` (`usr/bin/*`, `usr/share/info/dir`); a symbolic link or a second name of a file is a `+LINKS` line; an arch whose tree isn't there is left out, saying so (`make NAME-built` makes it, by hand). No `NAME-source`: the fork is the source (helios `~/gate/plans/plan-buildtools.md`, B4) |
 
-`publish: no` keeps a package out of `pkgs-public`, the set the CD and any
-public repository get. Registered or private game data is never described
+`publish: no` keeps a package out of `pkgs-public`, the set any public
+repository gets, and so out of `pkgs-cd`, the CD's, which is that set less
+the packages that say `cd: no`. Registered or private game data is never described
 here: `skip` it. `deny-names.txt` lists names that must never be in any
 package, and mkpkg refuses one that is (section 7 of plan-packages.md).
 

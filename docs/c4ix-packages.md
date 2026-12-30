@@ -115,7 +115,10 @@ tree instead (`tree:` in pkgs/README.md): `make install DESTDIR=...` in
 the machine, the tree brought out to the host, its paths C4IX's.
 `tools/test-mkpkg-tree.py` (`make test-mkpkg-tree`) checks that on a
 made-up port; such a port has no `NAME-source` package, as its fork is
-its source. Every other game and port has one, arch `all`, group
+its source. PostgreSQL (ports/postgres) comes the same way, from a tree
+`make postgres-built` stages on the host (gcc's build, `/usr/pgsql`): it is
+no part of the disk or the CD, and installed when asked for (`pkg install
+postgres`). Every other game and port has one, arch `all`, group
 `sources`: the repository's files at /usr/games/NAME or /usr/ports/NAME,
 where the IDE's Code tab finds them. Super Blit Kart has no package at
 all (`omit: yes`): the licence on its art is not settled, so it stays on
@@ -236,8 +239,9 @@ bytes.
 (installed KB), `file:` and `sha256:`. A blank line ends each stanza.
 Reading it needs no unpacking, which is what the installer's lists and
 `pkg search` read. **`.c4pc/pkgs-public`** is the same for the `publish:
-yes` packages only. That set goes on the CD, and into any repository
-outside the LAN. **`.c4pc/pkgs-lists/NAME.list`** holds each
+yes` packages only. That set goes into any repository outside the LAN,
+and on the CD as **`.c4pc/pkgs-cd`**, less the packages that say `cd: no`
+(PostgreSQL's: installed from a repository when asked for). **`.c4pc/pkgs-lists/NAME.list`** holds each
 package's paths.
 
 **test-pkgs-build** checks:
@@ -732,7 +736,7 @@ that.
 progress, docs/c4ix-install.md "Where the packages come from".)
 
 **The install CD.** `c4pc.iso` carries the public packages
-(`.c4pc/pkgs-public`, made as its recipe runs) as `/pkgs`, beside the
+(`.c4pc/pkgs-cd`, made as its recipe runs) as `/pkgs`, beside the
 live disk, which keeps its games as before. Every disk's `/etc/pkg.conf`
 names it:
 ```

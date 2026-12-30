@@ -5378,6 +5378,10 @@ PHONY += test-c4pc-spflush
 test-c4pc-tasks: c4pc.elf c4pc.iso c4sc-host32 c4rlink32
 	bash $(C4PC_TESTS)/test-c4pc-tasks.sh
 PHONY += test-c4pc-tasks
+# guests' kernels report their tasks to VM 0, `vm tasks` shows them: 32- and 64-bit guests, an older kernel's (plan-vmtop V2)
+test-c4pc-vmtasks: c4pcw64.elf c4ix.c4r .c4pc/kernel/c4ix32.c4r c4pc.iso .c4pc/disk64.tar c4sc-host32 c4rlink32
+	bash $(C4PC_TESTS)/test-c4pc-vmtasks.sh
+PHONY += test-c4pc-vmtasks
 # the PC's SATA disks (pc/ahci.c; plan-fastdisk D2): copies, an install, q35 booting it
 test-c4pc-ahci: c4pc.elf c4pcw64.elf c4pc.iso .c4pc/lib/libc4ix.c4s libc4ix.c4s
 	bash $(C4PC_TESTS)/test-c4pc-ahci.sh

@@ -28,6 +28,9 @@
 // deadline -- but no longer than IDLE_NAP_LONG, so a Ctrl-C, or a host
 // whose sleep does not end early for one, is still seen promptly.
 enum { IDLE_NAP_MIN = 100, IDLE_NAP_MAX = 20000, IDLE_NAP_LONG = 100000 };
+// a guest's tasks (tr_tick): the record's sizes, its call, the hypervisor's window
+enum { TR_HEAD = 64, TR_ENTRY = 128, TR_MAXT = 128, TR_EVERY = 1000, TR_C_TASKS = 52, TR_I_HVG = 0x800000,
+       TR_HV_CMD = 0x574, TR_UNSET = 0 - 1234567890 };
 
 // The context the machine booted in, which waits for the end once the
 // scheduler runs (sched_run), and the task that runs when nothing else
@@ -545,6 +548,9 @@ static void sched_loadcalc(int now) {
     if (now - sched_loadms >= LOAD_EVERY) sched_loadms = now;
 }
 
+static void tr_tick(int now);
+static int tr_on, tr_lastms;
+
 // Each ms of the machine's clock, by whoever has the lock first
 static void sched_tick(int now) {
     struct task *n, *x;
@@ -568,6 +574,8 @@ static void sched_tick(int now) {
     }
     // Alt+Tab, while a game has the display over the desktop (sys.c)
     if (disp_armed) sys_display_tick();
+    // a guest's tasks for VM 0's vmtop, once a second while it asks (below)
+    if (tr_on != 2 && now - tr_lastms >= TR_EVERY) tr_tick(now);
     // the watch: a walk of the whole table, for what should never be
     if (now - sched_watchms < SCHED_WATCH_MS) return;
     sched_watchms = now;
@@ -895,6 +903,106 @@ int sched_cpustat(struct cpustat *h, struct cpustat_task *r, int max) {
     h->total = n;
     while (t) { ++h->total; t = t->next; }
     return n;
+}
+
+// ---- a guest's tasks for VM 0 (docs/c4pc-vmtop.md, plan-vmtop V2) ----
+//
+// Under c4pc's hypervisor (or libjs's), a guest's kernel puts a record of
+// its tasks into its own slot of the hypervisor's (C_TASKS 52) while VM
+// 0's vmtop or `vm tasks` asks for them, so that they are seen however
+// stuck its programs are. Once a second (sched_tick): while not wanted, one
+// call asks whether VM 0 wants them; while wanted, the record is made from
+// the task list, as sched_cpustat's, and put, which answers whether it is
+// still wanted. Unwatched, a guest pays the ask a second. A machine that is
+// no guest, or a hypervisor without records or the call (the record's
+// answer not written), never looks again. The record is little-endian,
+// byte by byte, the same at both words; the hypervisor checks and cleans it
+static char tr_buf[TR_HEAD + TR_MAXT * TR_ENTRY];
+static int tr_rec[6];                  // a call record: hvcall.h's, in a word each
+static int tr_wanted;
+static void tr_p32(char *p, int v) { p[0] = v & 255; p[1] = (v >> 8) & 255; p[2] = (v >> 16) & 255; p[3] = (v >> 24) & 255; }
+static void tr_p64(char *p, long long v) { tr_p32(p, (int)(v & 0xffffffff)); tr_p32(p + 4, (int)((v >> 32) & 0xffffffff)); }
+// A0, A1 to C_TASKS in one store: its answer, or TR_UNSET
+static int tr_call(int a0, int a1) {
+    tr_rec[0] = TR_C_TASKS; tr_rec[1] = a0; tr_rec[2] = a1; tr_rec[3] = 0; tr_rec[4] = 0; tr_rec[5] = TR_UNSET;
+    *(int *)TR_HV_CMD = ((int)tr_rec >> 2) | (1 << 31);
+    return tr_rec[5];
+}
+// N bytes of S at P, NUL-padded
+static void tr_text(char *p, char *s, int n) {
+    int k;
+    k = 0;
+    while (k < n - 1 && s[k]) { p[k] = s[k]; ++k; }
+    while (k < n) { p[k] = 0; ++k; }
+}
+// /proc/N/status's State letter (vfs.c proc_state's)
+static int tr_state(struct task *t) {
+    if (t->state == TS_RUNNING || t->state == TS_READY) return 'R';
+    if (t->state == TS_ZOMBIE) return 'Z';
+    if (t->state == TS_VFORK) return 'D';
+    return 'S';
+}
+// the record of the tasks now: its bytes
+static int tr_make(int now) {
+    struct task *t;
+    char *e;
+    int n, total, k;
+    k = 0;
+    while (k < TR_HEAD) { tr_buf[k] = 0; ++k; }
+    n = 0; total = 0;
+    t = task_head;
+    while (t) {
+        if (n < TR_MAXT) {
+            e = tr_buf + TR_HEAD + n * TR_ENTRY;
+            tr_p32(e, t->id);
+            tr_p32(e + 4, t->parent);
+            tr_p32(e + 8, ((t->tflags & TF_THREAD) && t->vfparent) ? ((struct task *)t->vfparent)->id : t->id);
+            e[12] = tr_state(t); e[13] = 0; e[14] = 0; e[15] = 0;
+            tr_p32(e + 16, t->ruid);
+            tr_p32(e + 20, t->nice);
+            tr_p32(e + 24, task_cpu(t));
+            tr_p32(e + 28, task_mem(t) / 1024);
+            tr_p32(e + 32, t->born);
+            tr_p32(e + 36, t->nsyscalls);
+            tr_p64(e + 40, t->ucycles + t->uacc);
+            tr_p64(e + 48, t->kcycles + t->kacc);
+            tr_text(e + 56, t->name, 16);
+            tr_text(e + 72, t->cmdline ? (char *)t->cmdline : t->name, 56);
+            ++n;
+        }
+        ++total;
+        t = t->next;
+    }
+    tr_buf[0] = 'T'; tr_buf[1] = 'S'; tr_buf[2] = 'K'; tr_buf[3] = '1';
+    tr_buf[4] = TR_HEAD; tr_buf[6] = TR_ENTRY & 255;
+    tr_p32(tr_buf + 8, n);
+    tr_p32(tr_buf + 12, total);
+    tr_p32(tr_buf + 16, now);
+    tr_p32(tr_buf + 20, acct_napms);
+    tr_p32(tr_buf + 24, smp_ncpu > 1 ? smp_ncpu : 1);
+    tr_p32(tr_buf + 28, klog_cpms);
+    if (host_has(C4IX_I_C4MJS)) {
+        tr_p32(tr_buf + 32, (*(int *)C4IX_HEAP_END - *(int *)C4IX_HEAP_BASE) / 1024);
+        tr_p32(tr_buf + 36, *(int *)C4IX_HEAP_USED / 1024);
+    }
+    tr_p64(tr_buf + 40, acct_gone_user);
+    tr_p64(tr_buf + 48, acct_gone_kernel);
+    tr_p32(tr_buf + 56, idle_task ? idle_task->id : 0 - 1);
+    return TR_HEAD + n * TR_ENTRY;
+}
+// once a second, under the lock (sched_tick)
+static void tr_tick(int now) {
+    int r;
+    tr_lastms = now;
+    if (!tr_on) tr_on = (__c4_info() & TR_I_HVG) ? 1 : 2;
+    if (tr_on != 1) return;
+    if (!tr_wanted) {
+        if ((r = tr_call(0, 0)) == TR_UNSET) { tr_on = 2; return; }
+        tr_wanted = r == 1;
+    }
+    if (!tr_wanted) return;
+    if ((r = tr_call((int)tr_buf, tr_make(now))) == TR_UNSET) { tr_on = 2; return; }
+    tr_wanted = r == 1;
 }
 
 // ---- /proc/stat and /proc/loadavg (vfs.c; docs/c4ix-metrics.md) ----

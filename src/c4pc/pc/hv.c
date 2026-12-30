@@ -49,7 +49,8 @@ enum { C_NAME = 1, C_MB = 2, C_ARGS = 3, C_NEW = 4, C_START = 5, C_STOP = 6, C_A
        C_SPRESET = 43, C_SPGEN = 44,
        C_TRIMON = 45, C_PUNCH_ASK = 46, C_PUNCH_DONE = 47,      /* a sparse image's discards (plan-trim) */
        C_SETUP = 48,                    /* a machine made from one record (plan-spflush) */
-       C_HOME = 49, C_HOMEGET = 50, C_HOMEGEN = 51 };   /* a C4DOS guest's home drive, B: (home_*) */
+       C_HOME = 49, C_HOMEGET = 50, C_HOMEGEN = 51,     /* a C4DOS guest's home drive, B: (home_*) */
+       C_TASKS = 52 };                  /* a guest's tasks, for VM 0's vmtop (docs/c4pc-vmtop.md) */
 enum { S_FREE, S_MADE, S_RUN, S_HALT, S_PAUSE };
 /* what a machine is: c4m's (K_C4), or Linux on OpenRISC 1000 (K_OR1K, plan
  * B: pc/hvor1k.c's c4or1k; it has no machine, m is 0). One K_OR1K runs at a
@@ -104,8 +105,11 @@ typedef struct vm {
   i64 fb_at;                           /* ... drawn last */
   u8 sq[256]; volatile u32 sq_h, sq_t; /* K_OR1K: key codes for its keyboard (Machines' view), as kq */
   const struct engops *e;              /* K_C4: its engine, its word's (eng_for); 0 until made */
+  u8 *tk; u32 tk_len;                  /* TASKS: its kernel's last task record, cleaned (tk_clean); 0 bytes: none */
+  i64 tk_put, tk_want;                 /* ... when it was put (0: none), and VM 0 wants them until (plat_now_ms) */
 } vm;
 static vm vms[HV_MAX];                 /* [0]: the control machine, VM 0 */
+static void tk_drop(vm *g);            /* (a guest's tasks dropped: C_TASKS, below) */
 /* a guest's display: its machine's, or a Linux on OpenRISC's own */
 static gui *vgui(vm *v) { return v->m ? v->m->gui : v->og; }
 static machine *ctl;
@@ -983,6 +987,7 @@ static int start(int id) {
   if (v->state != S_MADE && v->state != S_HALT) return -1;
   v->sp_pause = 0; v->sp_req = 0;      /* (a sparse disk's pause was the run before's) */
   { struct xmap *sx = sp_map(id); if (sx) sx->flushing = 0; }
+  tk_drop(v);                          /* (its tasks were the run before's) */
   if (v->kind == K_OR1K) return start_or1k(id);
   /* its arena (a power of two: machine_new) above 4 GB, where the PC has
    * memory there (c4pc64), or below with 48 MB left for c4pc */
@@ -1664,6 +1669,54 @@ static void resume(int id) {
   hv_out("c4pc: hv: vm"); outn(id); hv_out(" "); hv_out(vms[id].name); hv_out(" resumed\n");
 }
 
+/* ---- a guest's tasks (C_TASKS, docs/c4pc-vmtop.md) ----
+ * A guest's kernel puts a record of its tasks into its own slot here, while
+ * VM 0 wants them; VM 0's vmtop reads it behind a header of the
+ * hypervisor's own: the machine's state and word, when it was put and the
+ * time now, by this clock -- so a paused or hung guest's tasks show their
+ * age, whatever the guest says. The record is the guest's: checked and its
+ * names and command lines cleaned here before it is kept, so nothing that
+ * reads it trusts the guest's bytes (a name's terminal escapes, say) */
+enum { TK_HDR = 32, TK_MIN = 64, TK_MAX = 24576, TK_HEAD = 64, TK_ENTRY = 128, TK_MAXT = 128,
+       TK_GAP = 250,                    /* ms between a guest's puts, at least */
+       TK_EVERY = 1000,                 /* ... and between those it is asked for */
+       TK_WANT = 5000 };                /* a VM 0 ask wants them for so long */
+static u32 tk_g16(const u8 *p) { return (u32)p[0] | (u32)p[1] << 8; }
+static u32 tk_g32(const u8 *p) { return tk_g16(p) | tk_g16(p + 2) << 16; }
+static void tk_p32(u8 *p, u32 v) { p[0] = (u8)v; p[1] = (u8)(v >> 8); p[2] = (u8)(v >> 16); p[3] = (u8)(v >> 24); }
+static void tk_p64(u8 *p, u64 v) { tk_p32(p, (u32)v); tk_p32(p + 4, (u32)(v >> 32)); }
+/* a name or command line of N bytes: printable ASCII up to its first NUL
+ * (each other byte '?'), NULs after it, its last byte NUL */
+static void tk_text(u8 *p, u32 n) {
+  u32 k = 0;
+  for (; k < n && p[k]; k++) if (p[k] < 32 || p[k] > 126) p[k] = '?';
+  for (; k < n; k++) p[k] = 0;
+  p[n - 1] = 0;
+}
+/* the record R of LEN bytes checked and cleaned in place: the bytes to keep
+ * (its head and entries), or 0 if it is not one */
+static u32 tk_clean(u8 *r, u32 len) {
+  if (len < TK_MIN || memcmp(r, "TSK1", 4)) return 0;
+  u32 head = tk_g16(r + 4), entry = tk_g16(r + 6), n = tk_g32(r + 8);
+  if (head < TK_HEAD || entry < TK_ENTRY || n > TK_MAXT || head + n * entry > len) return 0;
+  for (u32 k = 0; k < n; k++) {
+    u8 *e = r + head + k * entry;
+    if (!strchr("RSDTZ", e[12]) || !e[12]) e[12] = '?';
+    e[13] = e[14] = e[15] = 0;
+    tk_text(e + 56, 16);
+    tk_text(e + 72, 56);
+  }
+  return head + n * entry;
+}
+/* a guest's answer: 1 VM 0 wants its tasks (and, asked with no record, its
+ * last put is TK_EVERY old), 0 not */
+static i32 tk_wanted(vm *g, i64 now, int asking) {
+  if (g->tk_want <= now) return 0;
+  return !asking || !g->tk_put || now - g->tk_put >= TK_EVERY;
+}
+/* guest G's record dropped (it stopped, it starts again, it is deleted) */
+static void tk_drop(vm *g) { g->tk_len = 0; g->tk_put = 0; g->tk_want = 0; }
+
 /* the window's arguments and answer, a set for each CPU of each machine:
  * with VM 0 on several processors, Machines asking once a second on one
  * CPU wrote its arguments between those of `vm up` on another, and a
@@ -1693,6 +1746,7 @@ static int answer_buf(i32 c, const i32 *a, int me, u32 *addr, u32 *len) {
     case C_HOMEGET: at = (u32)a[1]; n = a[2] < 0 ? 0 : (u32)a[2] > HOME_MAX ? HOME_MAX : (u32)a[2]; break;
     case C_BOOTDEV: if (me != 0) return 0; at = (u32)a[0]; n = (u32)a[1] > 64 ? 64 : (u32)a[1]; break;
     case C_VIEWREQ: if (a[1]) return 0; at = (u32)a[0]; n = (u32)a[2] > 64 ? 64 : (u32)a[2]; break;
+    case C_TASKS: if (me != 0) return 0; at = (u32)a[1]; n = a[2] < 0 ? 0 : (u32)a[2] > TK_HDR + TK_MAX ? TK_HDR + TK_MAX : (u32)a[2]; break;
     default: return 0;
   }
   *addr = at; *len = n;
@@ -1783,6 +1837,26 @@ static i32 command_a(machine *m, i32 c, const i32 *args) {
     if (a[0] == 1) { hv_out(" boots from its disk ("); hv_out(r); hv_out(") from its next start\n"); }
     else hv_out(" boots from its archive from its next start\n");
     return 0;
+  }
+  /* a guest's own tasks (its kernel's, docs/c4pc-vmtop.md): A1 0 asks if
+   * VM 0 wants them; else A1 bytes of a task record at A0 of its memory,
+   * put into its own slot -- the machine is the one asking, never one it
+   * names, and nothing is copied out to it. 1 VM 0 wants them (asked within
+   * TK_WANT), 0 not; -1 not a record, a length out of range, or a put
+   * within TK_GAP of the last (the old record kept) */
+  if (c == C_TASKS && me != 0) {
+    static u8 tk_in[TK_MAX];             /* (under the device lock, as every command) */
+    vm *g = &vms[me];
+    i64 now = plat_now_ms();
+    if (!a[1]) return tk_wanted(g, now, 1);
+    if (a[1] < TK_MIN || a[1] > TK_MAX || (g->tk_put && now - g->tk_put < TK_GAP)) return -1;
+    if (dev_dma_read(m, (u32)a[0], (u32)a[1], tk_in) != (u32)a[1]) return -1;
+    u32 n = tk_clean(tk_in, (u32)a[1]);
+    if (!n) return -1;
+    if (!g->tk) g->tk = xmalloc(TK_MAX);
+    memcpy(g->tk, tk_in, n);
+    g->tk_len = n; g->tk_put = now;
+    return tk_wanted(g, now, 0);
   }
   if (me != 0) return -1;              /* the rest are the control machine's */
   switch (c) {
@@ -2292,10 +2366,42 @@ static i32 command_a(machine *m, i32 c, const i32 *args) {
       xfree(b);
       return (i32)n;
     }
+    /* guest A0's tasks, as its kernel last put them (above), into A1 of VM
+     * 0's memory, A2 bytes there: the hypervisor's header (docs/c4pc-vmtop.md:
+     * HVT1, its state and word, when they were put, 0 none, and now), then
+     * the record, as much as fits. A running guest is wanted for TK_WANT
+     * from now, and woken if it naps, so that its kernel puts them. The
+     * bytes written; -1 no such machine (VM 0's own are its SYS_CPUSTAT),
+     * A2 under the header */
+    case C_TASKS: {
+      if (a[0] <= 0 || a[0] >= HV_MAX || vms[a[0]].state == S_FREE || a[2] < TK_HDR) return -1;
+      vm *g = &vms[a[0]];
+      i64 now = plat_now_ms();
+      if (g->state == S_RUN && g->kind == K_C4) {
+        int was = g->tk_want > now;
+        g->tk_want = now + TK_WANT;
+        if (!was) { g->nap_until = 0; wake(g->cpu); }   /* (already wanted: its kernel is putting them) */
+      }
+      u8 h[TK_HDR];
+      memset(h, 0, sizeof h);
+      memcpy(h, "HVT1", 4);
+      tk_p32(h + 4, TK_HDR);
+      tk_p32(h + 8, (u32)g->state);
+      tk_p32(h + 12, g->kind == K_OR1K ? 32 : (u32)E(g)->wb * 8);
+      tk_p64(h + 16, g->tk_len ? (u64)g->tk_put : 0);
+      tk_p64(h + 24, (u64)now);
+      u32 n = TK_HDR + g->tk_len;
+      if (n > (u32)a[2]) n = (u32)a[2];
+      if (dev_dma_write(m, (u32)a[1], h, TK_HDR) != TK_HDR) return -1;
+      if (n > TK_HDR && dev_dma_write(m, (u32)a[1] + TK_HDR, g->tk, n - TK_HDR) != n - TK_HDR) return -1;
+      return (i32)n;
+    }
     case C_DELETE: {
       if (a[0] <= 0 || a[0] >= HV_MAX || vms[a[0]].state == S_RUN || vms[a[0]].state == S_PAUSE) return -1;
       if (sp_map(a[0]) && sp_map(a[0])->held) return -3;   /* sparse: its writes not yet on VM 0's disk */
       vm *g = &vms[a[0]];
+      if (g->tk) { xfree(g->tk); g->tk = 0; }
+      tk_drop(g);
       release(g);
       or1k_files_free(g);
       omap_free(g);
@@ -2455,10 +2561,11 @@ static void hv_wr(machine *m, u32 a, i32 val) {
     case R_A0: w[0] = val; return; case R_A1: w[1] = val; return;
     case R_A2: w[2] = val; return; case R_A3: w[3] = val; return;
     /* MYNAME and SETHOST are the guest kernel's, which may come between a
-     * task's own command and its read of RES: they leave RES as it was */
+     * task's own command and its read of RES: they leave RES as it was (and
+     * a guest's TASKS, its kernel's too) */
     case R_CMD:
       if (val < 0) { hv_record(m, ((u32)val & 0x7FFFFFFFu) << 2); return; }
-      { i32 r = command(m, val); if (val != C_MYNAME && val != C_SETHOST) w[4] = r; return; }
+      { i32 r = command(m, val); if (val != C_MYNAME && val != C_SETHOST && !(val == C_TASKS && vm_of(m))) w[4] = r; return; }
   }
 }
 
@@ -2747,6 +2854,7 @@ static int hv_run_(void) {
     if (m->gui) gui_tick(m->gui);
     if (r == STOP_HALT || m->halted) {
       v->state = S_HALT; v->status = m->status;
+      tk_drop(v);                     /* its tasks gone with it */
       if (v->ll) guest_byte(m, '\n');
       hv_out("c4pc: hv: vm"); outn(id); hv_out(" "); hv_out(v->name); hv_out(" halted, status "); outn(v->status); hv_out("\n");
       glog(v, v->status == 82 ? "c4pc: halted to restart\n" : "c4pc: halted\n");

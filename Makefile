@@ -5322,6 +5322,10 @@ PHONY += test-c4pc-hvrace
 test-c4pc-spflush: c4pc.elf c4pc.iso
 	bash $(C4PC_TESTS)/test-c4pc-spflush.sh
 PHONY += test-c4pc-spflush
+# a guest's tasks for VM 0's vmtop: C_TASKS 52, tasksprobe as a guest's kernel and as vmtop (plan-vmtop V1)
+test-c4pc-tasks: c4pc.elf c4pc.iso c4sc-host32 c4rlink32
+	bash $(C4PC_TESTS)/test-c4pc-tasks.sh
+PHONY += test-c4pc-tasks
 # the PC's SATA disks (pc/ahci.c; plan-fastdisk D2): copies, an install, q35 booting it
 test-c4pc-ahci: c4pc.elf c4pcw64.elf c4pc.iso .c4pc/lib/libc4ix.c4s libc4ix.c4s
 	bash $(C4PC_TESTS)/test-c4pc-ahci.sh

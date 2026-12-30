@@ -60,7 +60,7 @@ struct snd {
 };
 
 double plat_now_us(void);
-u32 dev_dma_read(machine *m, u32 addr, u32 len, u8 *out);
+u32 dev_dma_read(machine *m, uword addr, u32 len, u8 *out);
 
 /* JavaScript's Math.floor, Math.ceil and Math.round, for numbers below 2^62 */
 static double jfloor(double x) { double t = (double)(i64)x; return t > x ? t - 1 : t; }

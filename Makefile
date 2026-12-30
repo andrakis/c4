@@ -4205,6 +4205,15 @@ C4PC_W32_CFLAGS := $(C4PC_BARE64_CFLAGS) -Werror=incompatible-pointer-types -Wer
 test-c4pc-compat-engine: .c4pc/compat-test
 	.c4pc/compat-test < /dev/null
 PHONY += test-c4pc-compat-engine
+# the 64-bit engine's third level and its ASID-tagged TLB, with no C4IX
+# (plan-bigva B2, levels-test.c): tables made by hand, a task at 40 GB with
+# its stack at 1 GB - 4 KB, two spaces at one address, MMU_VTOP, a 32-bit
+# task on three levels; seconds, and nothing but the engine built
+.c4pc/levels-test: $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS)) $(C4PC_TESTS)/levels-test.c $(C4PC_SRC)/host.c $(C4PC_HDRS) .c4pc/fontfallback.c .c4pc/opltables.c .c4pc/w32h.o
+	$(NATIVE_CC) $(C4PC_CFLAGS) -DC4PC_W64 -DC4PC_MIXED -I$(C4PC_SRC) $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS)) $(C4PC_TESTS)/levels-test.c .c4pc/fontfallback.c .c4pc/opltables.c .c4pc/w32h.o -o $@ -lm -pthread
+test-c4pc-levels: .c4pc/levels-test
+	.c4pc/levels-test < /dev/null
+PHONY += test-c4pc-levels
 # ... and a 32-bit program on the 64-bit C4IX (plan-compat32 C2): built by
 # the 32-bit c4lc, run by c4pc-host64w beside a 64-bit one
 test-c4ix-compat32: c4pc-host64w c4ix.c4r $(LC32_BIN) .c4pc/disk64.tar src/c4ix/tests/compat32-hello.c src/c4ix/tests/compat32-calls.c src/c4ix/tests/compat32-more.c src/c4ix/tests/compat32-libc.c

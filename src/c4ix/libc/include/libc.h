@@ -286,7 +286,7 @@ char *strerror(int e);
 // glibc and the BSDs: a program that reads it says extern itself
 const char *getprogname(void);
 int  strerror_r(int e, char *buf, size_t n);     // POSIX's: 0, or ERANGE
-void perror(char *s);
+void perror(const char *s);
 
 // ---- fcntl / unistd: C4IX's own flag values ----
 #define O_RDONLY     0
@@ -338,53 +338,54 @@ void perror(char *s);
 int  lockf(int fd, int cmd, off_t len);
 struct flock { short l_type; short l_whence; off_t l_start; off_t l_len; int l_pid; };
 
-int  open(char *path, int flags, ...);
+int  open(const char *path, int flags, ...);
 int  fcntl(int fd, int cmd, ...);
-int  creat(char *path, int mode);
+int  creat(const char *path, int mode);
 int  close(int fd);
 #ifndef __c4_gcc__
 ssize_t read(int fd, char *buf, int n);
-ssize_t write(int fd, char *buf, int n);     // libc4ix's
+ssize_t write(int fd, const char *buf, int n);     // libc4ix's
 #else
 ssize_t read(int fd, void *buf, size_t n);
 ssize_t write(int fd, const void *buf, size_t n);
 #endif
 off_t lseek(int fd, off_t off, int whence);
 ssize_t pread(int fd, void *buf, size_t n, off_t off);     // at OFF, the position kept (lseek and back)
-ssize_t pwrite(int fd, void *buf, size_t n, off_t off);
+ssize_t pwrite(int fd, const void *buf, size_t n, off_t off);
 int  dup(int fd);
 int  dup2(int fd, int to);
 int  pipe(int *fds);
-int  unlink(char *path);
-int  remove(char *path);
-int  rmdir(char *path);
-int  mkdir(char *path, int mode);
-int  rename(char *from, char *to);
+int  unlink(const char *path);
+int  remove(const char *path);
+int  rmdir(const char *path);
+int  mkdir(const char *path, int mode);
+int  rename(const char *from, const char *to);
 char *tmpnam(char *s);
-int  chdir(char *path);
+int  chdir(const char *path);
 char *getcwd(char *buf, int n);
 int  getpid();
 int  isatty(int fd);
 // posix.c's: a password read with the echo off, after PROMPT on stderr; 0 at end of input
-char *getpass(char *prompt);
+char *getpass(const char *prompt);
 // the modes access takes, asked of the kernel as the real ids (plan-users.md
 // U2); eaccess and euidaccess ask as the effective ones
 #define F_OK 0
 #define X_OK 1
 #define W_OK 2
 #define R_OK 4
-int  access(char *path, int mode);
-int  eaccess(char *path, int mode);
-int  euidaccess(char *path, int mode);
+int  access(const char *path, int mode);
+int  eaccess(const char *path, int mode);
+int  euidaccess(const char *path, int mode);
 unsigned int sleep(unsigned int s);
 int  usleep(int us);
 void _exit(int code);
+void _Exit(int code);          // C99's _exit (stdlib.c)
 #ifndef __c4_gcc__
-int  link(char *path, char *newpath);
+int  link(const char *path, const char *newpath);
 #else
 int  link(const char *path, const char *newpath);
 #endif
-int  truncate(char *path, off_t len);
+int  truncate(const char *path, off_t len);
 int  ftruncate(int fd, off_t len);
 // posix.c's: the task's user and group ids are the kernel's (SYS_CRED,
 // plan-users.md U1), and so are sessions and process groups (setsid,
@@ -405,10 +406,10 @@ int  setresuid(int r, int e, int s);   // -1 keeps one
 int  setresgid(int r, int e, int s);
 int  getresuid(int *r, int *e, int *s);
 int  getresgid(int *r, int *e, int *s);
-int  setgroups(int n, int *list);      // root's
+int  setgroups(int n, const int *list);      // root's
 int  setseat(int uid);                 // the seat's owner (U7): root only
 int  getseat(void);                    // whose the display and sound are
-int  initgroups(char *user, int group);
+int  initgroups(const char *user, int group);
 int  setsid();
 int  getsid(int pid);
 int  setpgid(int pid, int pg);
@@ -422,16 +423,16 @@ int  grantpt(int fd);
 int  unlockpt(int fd);
 char *ptsname(int fd);
 int  ptsname_r(int fd, char *buf, int n);
-int  chroot(char *path);    // EPERM
+int  chroot(const char *path);    // EPERM
 int  fchdir(int fd);        // the kernel's: into the directory FD is open on
 // symbolic links (docs/c4ix-files.md): one made; a link's target, no 0
 // after (EINVAL: not a link; /proc/self/exe and /proc/N/exe read as links
 // to the task's program). The *at forms take AT_FDCWD, or any DIRFD with
 // an absolute PATH
-int  symlink(char *target, char *path);
-int  symlinkat(char *target, int dirfd, char *path);
-ssize_t readlink(char *path, char *buf, int n);
-ssize_t readlinkat(int dirfd, char *path, char *buf, int n);
+int  symlink(const char *target, const char *path);
+int  symlinkat(const char *target, int dirfd, const char *path);
+ssize_t readlink(const char *path, char *buf, int n);
+ssize_t readlinkat(int dirfd, const char *path, char *buf, int n);
 int  pause();
 unsigned int alarm(unsigned int s);
 char *ttyname(int fd);
@@ -441,7 +442,7 @@ int  ttyname_r(int fd, char *buf, int n);
 char *getlogin();
 // the machine's name (netdb.c; netdb.h has them too): unistd.h's, as POSIX has it
 int  gethostname(char *name, size_t len);
-int  sethostname(char *name, size_t len);
+int  sethostname(const char *name, size_t len);
 int  killpg(int pg, int sig);       // kill(-PG): PG's every task
 // The system's limits (posix.c), by glibc's numbers, as macros: #ifdef
 // sees them (glib asks #ifdef _SC_NPROCESSORS_ONLN). sysconf answers
@@ -475,7 +476,7 @@ int  killpg(int pg, int sig);       // kill(-PG): PG's every task
 #define _PC_NO_TRUNC          7      // 1: a longer name is refused, not cut
 #define _PC_VDISABLE          8      // 0, which turns a c_cc character off
 long sysconf(int name);
-long pathconf(char *path, int name);
+long pathconf(const char *path, int name);
 long fpathconf(int fd, int name);
 // confstr: _CS_PATH alone (glibc's number), the folders the standard
 // tools are in, "/bin:/usr/bin" (paths.h's _PATH_DEFPATH): make finds its
@@ -494,12 +495,12 @@ int  vfork();
 // goes on from the call with 0 while the parent has its id; without it,
 // -1 and ENOSYS
 int  fork();
-int  execve(char *path, char **argv, char **envp);
-int  execv(char *path, char **argv);      // with this task's environment
-int  execvp(char *file, char **argv);     // FILE along $PATH
-int  execl(char *path, char *arg0, ...);  // ... and the arguments listed, up to a 0
-int  execlp(char *file, char *arg0, ...);
-int  execle(char *path, char *arg0, ...); // the environment after the 0
+int  execve(const char *path, char **argv, char **envp);
+int  execv(const char *path, char **argv);      // with this task's environment
+int  execvp(const char *file, char **argv);     // FILE along $PATH
+int  execl(const char *path, const char *arg0, ...);  // ... and the arguments listed, up to a 0
+int  execlp(const char *file, const char *arg0, ...);
+int  execle(const char *path, const char *arg0, ...); // the environment after the 0
 int  waitpid(int pid, int *status, int options);
 // BSD's: waitpid(-1 or PID), and no usage to give: *RU all 0 (posix.c)
 struct rusage;
@@ -583,8 +584,8 @@ struct stat {
 #define S_ISLNK(m)  (((m) & S_IFMT) == S_IFLNK)
 #define S_ISBLK(m)  (((m) & S_IFMT) == S_IFBLK)
 #define S_ISSOCK(m) (((m) & S_IFMT) == S_IFSOCK)
-int  stat(char *path, struct stat *st);
-int  lstat(char *path, struct stat *st);   // a symbolic link's own record (S_IFLNK)
+int  stat(const char *path, struct stat *st);
+int  lstat(const char *path, struct stat *st);   // a symbolic link's own record (S_IFLNK)
 int  fstat(int fd, struct stat *st);
 // Setting a file's times (posix.c, the kernel's SYS_UTIME; docs/c4ix-files.md):
 // its access and modification times; its change time is now. TIMES may be
@@ -603,60 +604,60 @@ int  fstat(int fd, struct stat *st);
 #define AT_EMPTY_PATH 4096
 // The *at calls (posix.c, F4): PATH from the directory DIRFD is open on
 // (SYS_FDPATH), or as it is when absolute or DIRFD is AT_FDCWD
-int  openat(int dirfd, char *path, int flags, ...);
-int  fstatat(int dirfd, char *path, struct stat *st, int flags);
-int  unlinkat(int dirfd, char *path, int flags);
-int  mkdirat(int dirfd, char *path, mode_t mode);
-int  renameat(int olddirfd, char *oldpath, int newdirfd, char *newpath);
-int  linkat(int olddirfd, char *oldpath, int newdirfd, char *newpath, int flags);
-int  faccessat(int dirfd, char *path, int mode, int flags);
-int  fchmodat(int dirfd, char *path, mode_t mode, int flags);
+int  openat(int dirfd, const char *path, int flags, ...);
+int  fstatat(int dirfd, const char *path, struct stat *st, int flags);
+int  unlinkat(int dirfd, const char *path, int flags);
+int  mkdirat(int dirfd, const char *path, mode_t mode);
+int  renameat(int olddirfd, const char *oldpath, int newdirfd, const char *newpath);
+int  linkat(int olddirfd, const char *oldpath, int newdirfd, const char *newpath, int flags);
+int  faccessat(int dirfd, const char *path, int mode, int flags);
+int  fchmodat(int dirfd, const char *path, mode_t mode, int flags);
 // dup2 and pipe with flags (F4): O_CLOEXEC, and a pipe's O_NONBLOCK
-int  mkfifoat(int dirfd, char *path, mode_t mode);     // F6
+int  mkfifoat(int dirfd, const char *path, mode_t mode);     // F6
 int  dup3(int oldfd, int newfd, int flags);
 int  pipe2(int *fds, int flags);
 int  futimens(int fd, struct timespec *times);
-int  utimensat(int dirfd, char *path, struct timespec *times, int flags);
+int  utimensat(int dirfd, const char *path, struct timespec *times, int flags);
 
 // ---- string ----
 #ifndef __c4_gcc__
-int   strlen(char *s);
-int   strnlen(char *s, int n);
-int   strcmp(char *a, char *b);
-int   strncmp(char *a, char *b, int n);
-int   strcasecmp(char *a, char *b);
-int   strncasecmp(char *a, char *b, int n);
-char *strcpy(char *d, char *s);
-char *strncpy(char *d, char *s, int n);
-char *strcat(char *d, char *s);
-char *strncat(char *d, char *s, int n);
-char *strchr(char *s, int c);
-char *strrchr(char *s, int c);
-char *strstr(char *h, char *n);
-char *strdup(char *s);
-char *strndup(char *s, int n);
-int   strspn(char *s, char *accept);
-int   strcspn(char *s, char *reject);
-char *strpbrk(char *s, char *accept);
+int   strlen(const char *s);
+int   strnlen(const char *s, int n);
+int   strcmp(const char *a, const char *b);
+int   strncmp(const char *a, const char *b, int n);
+int   strcasecmp(const char *a, const char *b);
+int   strncasecmp(const char *a, const char *b, int n);
+char *strcpy(char *d, const char *s);
+char *strncpy(char *d, const char *s, int n);
+char *strcat(char *d, const char *s);
+char *strncat(char *d, const char *s, int n);
+char *strchr(const char *s, int c);
+char *strrchr(const char *s, int c);
+char *strstr(const char *h, const char *n);
+char *strdup(const char *s);
+char *strndup(const char *s, int n);
+int   strspn(const char *s, const char *accept);
+int   strcspn(const char *s, const char *reject);
+char *strpbrk(const char *s, const char *accept);
 char *strsignal(int sig);       // "Interrupt", "Segmentation fault" (posix.c)
-char *strtok(char *s, char *delim);
-char *strtok_r(char *s, char *delim, char **save);
-char *memcpy(char *d, char *s, int n);
-char *memmove(char *d, char *s, int n);
+char *strtok(char *s, const char *delim);
+char *strtok_r(char *s, const char *delim, char **save);
+char *memcpy(char *d, const char *s, int n);
+char *memmove(char *d, const char *s, int n);
 char *memset(char *d, int c, int n);
-int   memcmp(char *a, char *b, int n);
-char *memchr(char *s, int c, int n);
-char *strchrnul(char *s, int c);
+int   memcmp(const char *a, const char *b, int n);
+char *memchr(const char *s, int c, int n);
+char *strchrnul(const char *s, int c);
 // the C locale's collation: bytes, as strcmp
-int   strcoll(char *a, char *b);
-int   strxfrm(char *d, char *s, int n);
-char *stpcpy(char *d, char *s);
-char *stpncpy(char *d, char *s, int n);
-char *mempcpy(char *d, char *s, int n);
-char *strsep(char **sp, char *delim);
-char *strcasestr(char *h, char *n);
-char *memmem(char *h, int hn, char *n, int nn);   // N's NN bytes in H's HN, or 0
-int   strverscmp(char *a, char *b);   // GNU's: digits as numbers, "a9" before "a10" (musl's)
+int   strcoll(const char *a, const char *b);
+int   strxfrm(char *d, const char *s, int n);
+char *stpcpy(char *d, const char *s);
+char *stpncpy(char *d, const char *s, int n);
+char *mempcpy(char *d, const char *s, int n);
+char *strsep(char **sp, const char *delim);
+char *strcasestr(const char *h, const char *n);
+char *memmem(const char *h, int hn, const char *n, int nn);   // N's NN bytes in H's HN, or 0
+int   strverscmp(const char *a, const char *b);   // GNU's: digits as numbers, "a9" before "a10" (musl's)
 #else
 size_t strlen(const char *s);
 size_t strnlen(const char *s, size_t n);
@@ -716,29 +717,29 @@ typedef struct { int __state; } mbstate_t;
 #ifndef MB_LEN_MAX
 #define MB_LEN_MAX 4
 #endif
-int mbtowc(wchar_t *wc, char *s, int n);
-int mbrtowc(wchar_t *wc, char *s, int n, mbstate_t *ps);
-int mblen(char *s, int n);
-int mbrlen(char *s, int n, mbstate_t *ps);
-int mbsinit(mbstate_t *ps);
+int mbtowc(wchar_t *wc, const char *s, int n);
+int mbrtowc(wchar_t *wc, const char *s, int n, mbstate_t *ps);
+int mblen(const char *s, int n);
+int mbrlen(const char *s, int n, mbstate_t *ps);
+int mbsinit(const mbstate_t *ps);
 int wctomb(char *s, wchar_t wc);
 int wcrtomb(char *s, wchar_t wc, mbstate_t *ps);
 wint_t btowc(int c);
 int wctob(wint_t c);
-int mbstowcs(wchar_t *ws, char *s, int n);
-int wcstombs(char *s, wchar_t *ws, int n);
-int wcslen(wchar_t *s);
-int wcscmp(wchar_t *a, wchar_t *b);
-wchar_t *wcschr(wchar_t *s, wchar_t c);
-wchar_t *wcscpy(wchar_t *d, wchar_t *s);
+int mbstowcs(wchar_t *ws, const char *s, int n);
+int wcstombs(char *s, const wchar_t *ws, int n);
+int wcslen(const wchar_t *s);
+int wcscmp(const wchar_t *a, const wchar_t *b);
+wchar_t *wcschr(const wchar_t *s, wchar_t c);
+wchar_t *wcscpy(wchar_t *d, const wchar_t *s);
 int iswalnum(wint_t c); int iswalpha(wint_t c); int iswblank(wint_t c); int iswcntrl(wint_t c);
 int iswdigit(wint_t c); int iswgraph(wint_t c); int iswlower(wint_t c); int iswprint(wint_t c);
 int iswpunct(wint_t c); int iswspace(wint_t c); int iswupper(wint_t c); int iswxdigit(wint_t c);
 wint_t towlower(wint_t c);
 wint_t towupper(wint_t c);
-wctype_t wctype(char *name);
+wctype_t wctype(const char *name);
 int iswctype(wint_t c, wctype_t t);
-wctrans_t wctrans(char *name);
+wctrans_t wctrans(const char *name);
 wint_t towctrans(wint_t c, wctrans_t t);
 
 // ---- locale_t (POSIX 2008, wchar.c): the C locale, the only one ----
@@ -747,7 +748,7 @@ wint_t towctrans(wint_t c, wctrans_t t);
 // PostgreSQL's pg_locale.c and its regex code use them (study-mariadb.md, L4)
 typedef struct __c4ix_locale *locale_t;
 #define LC_GLOBAL_LOCALE ((locale_t) -1)
-locale_t newlocale(int mask, char *name, locale_t base);   // 0 and ENOENT for any other
+locale_t newlocale(int mask, const char *name, locale_t base);   // 0 and ENOENT for any other
 locale_t duplocale(locale_t l);
 void     freelocale(locale_t l);
 locale_t uselocale(locale_t l);                            // LC_GLOBAL_LOCALE: the C one
@@ -762,9 +763,9 @@ int iswlower_l(wint_t c, locale_t l); int iswprint_l(wint_t c, locale_t l); int 
 int iswspace_l(wint_t c, locale_t l); int iswupper_l(wint_t c, locale_t l); int iswxdigit_l(wint_t c, locale_t l);
 wint_t towlower_l(wint_t c, locale_t l);
 wint_t towupper_l(wint_t c, locale_t l);
-int strcoll_l(char *a, char *b, locale_t l);
-int strxfrm_l(char *d, char *s, int n, locale_t l);
-int wcscoll_l(wchar_t *a, wchar_t *b, locale_t l);
+int strcoll_l(const char *a, const char *b, locale_t l);
+int strxfrm_l(char *d, const char *s, int n, locale_t l);
+int wcscoll_l(const wchar_t *a, const wchar_t *b, locale_t l);
 int mbstowcs_l(wchar_t *ws, char *s, int n, locale_t l);
 int wcstombs_l(char *s, wchar_t *ws, int n, locale_t l);
 // the columns a character takes on a terminal (musl's, after Unicode's
@@ -773,25 +774,25 @@ int wcstombs_l(char *s, wchar_t *ws, int n, locale_t l);
 // Unicode does, 0, 1 or 2, for the UTF-8 to come. wcswidth: the sum of N
 // at most, -1 if one is not printable
 int wcwidth(wchar_t wc);
-int wcswidth(wchar_t *s, int n);
+int wcswidth(const wchar_t *s, int n);
 
 // ---- files: modes, owners, nodes (posix.c). chmod and fchmod are the
 // kernel's; chown, fchown, lchown and fchownat keep a file's owner and
 // group; umask is the kernel's, taken off what open and mkdir make (F3,
 // docs/c4ix-files.md): stored and said by stat, not yet checked
 // (plan-users). mknod and mkfifo are ENOSYS ----
-int  chmod(char *path, mode_t mode);
+int  chmod(const char *path, mode_t mode);
 mode_t umask(mode_t mask);
-int  chown(char *path, uid_t uid, gid_t gid);
-int  lchown(char *path, uid_t uid, gid_t gid);
-int  fchownat(int dirfd, char *path, uid_t uid, gid_t gid, int flags);
+int  chown(const char *path, uid_t uid, gid_t gid);
+int  lchown(const char *path, uid_t uid, gid_t gid);
+int  fchownat(int dirfd, const char *path, uid_t uid, gid_t gid, int flags);
 int  fchown(int fd, uid_t uid, gid_t gid);
 int  fchmod(int fd, mode_t mode);
 void sync();
 int  fsync(int fd);
 int  fdatasync(int fd);
-int  mknod(char *path, mode_t mode, dev_t dev);
-int  mkfifo(char *path, mode_t mode);
+int  mknod(const char *path, mode_t mode, dev_t dev);
+int  mkfifo(const char *path, mode_t mode);
 // the supplementary groups (SYS_CRED): how many with N 0
 int  getgroups(int n, gid_t *list);
 
@@ -826,16 +827,23 @@ void  abort();
 int   abs(int v);
 long  labs(long v);
 long long llabs(long long v);
+// div, ldiv and lldiv: the quotient, toward 0, and the remainder at once
+typedef struct { int quot, rem; } div_t;
+typedef struct { long quot, rem; } ldiv_t;
+typedef struct { long long quot, rem; } lldiv_t;
+div_t div(int n, int d);
+ldiv_t ldiv(long n, long d);
+lldiv_t lldiv(long long n, long long d);
 #ifndef __c4_gcc__
-int   atoi(char *s);
-long  atol(char *s);            // long: as int, cut to 32 bits under -mlp64
-long  strtol(char *s, char **end, int base);     // long, as C has it (was int)
-unsigned long strtoul(char *s, char **end, int base);
+int   atoi(const char *s);
+long  atol(const char *s);            // long: as int, cut to 32 bits under -mlp64
+long  strtol(const char *s, char **end, int base);     // long, as C has it (was int)
+unsigned long strtoul(const char *s, char **end, int base);
 void  qsort(char *base, int n, int size, __c4_fnword cmp);
-char *bsearch(char *key, char *base, int n, int size, __c4_fnword cmp);
-char *getenv(char *name);
-int   setenv(char *name, char *value, int overwrite);
-int   unsetenv(char *name);
+char *bsearch(const char *key, const char *base, int n, int size, __c4_fnword cmp);
+char *getenv(const char *name);
+int   setenv(const char *name, const char *value, int overwrite);
+int   unsetenv(const char *name);
 #else
 int   atoi(const char *s);
 long  atol(const char *s);
@@ -857,7 +865,7 @@ int   clearenv();
 // as it does stdin: each task its own.)
 extern char **environ;
 char ***__c4ix_environ();       // &environ, for programs built before it was one
-int   system(char *cmd);
+int   system(const char *cmd);
 int   rand();
 void  srand(unsigned int seed);
 // POSIX's random, glibc's generator (stdlib.c): the same numbers as
@@ -868,10 +876,10 @@ long  random(void);
 void  srandom(unsigned int seed);
 char *initstate(unsigned int seed, char *state, size_t n);
 char *setstate(char *state);
-long long strtoll(char *s, char **end, int base);
-unsigned long long strtoull(char *s, char **end, int base);
-long long atoll(char *s);
-char *realpath(char *path, char *out);
+long long strtoll(const char *s, char **end, int base);
+unsigned long long strtoull(const char *s, char **end, int base);
+long long atoll(const char *s);
+char *realpath(const char *path, char *out);
 int   mkstemp(char *tmpl);
 int  mkostemp(char *tmpl, int flags);    // ... opened with FLAGS too (O_APPEND, O_CLOEXEC)
 char *mkdtemp(char *tmpl);               // a directory, mode 0700: TMPL, or 0
@@ -934,9 +942,9 @@ FILE **__c4ix_stderr();
 #endif
 
 #ifndef __c4_gcc__
-FILE *fopen(char *path, char *mode);
-FILE *freopen(char *path, char *mode, FILE *f);   // F on another file, its descriptor kept
-FILE *fdopen(int fd, char *mode);
+FILE *fopen(const char *path, const char *mode);
+FILE *freopen(const char *path, const char *mode, FILE *f);   // F on another file, its descriptor kept
+FILE *fdopen(int fd, const char *mode);
 #else
 FILE *fopen(const char *path, const char *mode);
 FILE *freopen(const char *path, const char *mode, FILE *f);
@@ -946,7 +954,7 @@ FILE *tmpfile();                        // "w+", a file nobody can name, gone at
 // CMD run by /bin/sh -c, its output to read ("r") or its input to write ("w"),
 // and waited for: pclose gives its status as waitpid does (posix.c)
 #ifndef __c4_gcc__
-FILE *popen(char *cmd, char *mode);
+FILE *popen(const char *cmd, const char *mode);
 #else
 FILE *popen(const char *cmd, const char *mode);
 #endif
@@ -962,10 +970,10 @@ int   fputc(int c, FILE *f);
 int   putc(int c, FILE *f);
 int   putchar(int c);
 #ifndef __c4_gcc__
-int   fputs(char *s, FILE *f);
-int   puts(char *s);
+int   fputs(const char *s, FILE *f);
+int   puts(const char *s);
 int   fread(char *p, int size, int n, FILE *f);
-int   fwrite(char *p, int size, int n, FILE *f);
+int   fwrite(const char *p, int size, int n, FILE *f);
 #else
 int   fputs(const char *s, FILE *f);
 int   puts(const char *s);
@@ -994,27 +1002,27 @@ int   fseeko(FILE *f, off_t off, int whence);
 // offset (one locale, a byte a character: no conversion state to keep)
 typedef struct __c4ix_fpos { off_t __pos; } fpos_t;
 int   fgetpos(FILE *f, fpos_t *pos);
-int   fsetpos(FILE *f, fpos_t *pos);
+int   fsetpos(FILE *f, const fpos_t *pos);
 void  rewind(FILE *f);
 #ifndef __c4_gcc__
-int   sscanf(char *s, char *fmt, ...);
-int   fscanf(FILE *f, char *fmt, ...);
-int   scanf(char *fmt, ...);
-int   vsscanf(char *s, char *fmt, va_list ap);
-int   vfscanf(FILE *f, char *fmt, va_list ap);
-int   vscanf(char *fmt, va_list ap);
+int   sscanf(const char *s, const char *fmt, ...);
+int   fscanf(FILE *f, const char *fmt, ...);
+int   scanf(const char *fmt, ...);
+int   vsscanf(const char *s, const char *fmt, va_list ap);
+int   vfscanf(FILE *f, const char *fmt, va_list ap);
+int   vscanf(const char *fmt, va_list ap);
 
-int printf(char *fmt, ...);
-int fprintf(FILE *f, char *fmt, ...);
-int sprintf(char *s, char *fmt, ...);
-int snprintf(char *s, int n, char *fmt, ...);
-int vprintf(char *fmt, va_list ap);
-int vfprintf(FILE *f, char *fmt, va_list ap);
-int vsprintf(char *s, char *fmt, va_list ap);
-int vsnprintf(char *s, int n, char *fmt, va_list ap);
-int dprintf(int fd, char *fmt, ...);
-int vasprintf(char **out, char *fmt, va_list ap);
-int asprintf(char **out, char *fmt, ...);
+int printf(const char *fmt, ...);
+int fprintf(FILE *f, const char *fmt, ...);
+int sprintf(char *s, const char *fmt, ...);
+int snprintf(char *s, int n, const char *fmt, ...);
+int vprintf(const char *fmt, va_list ap);
+int vfprintf(FILE *f, const char *fmt, va_list ap);
+int vsprintf(char *s, const char *fmt, va_list ap);
+int vsnprintf(char *s, int n, const char *fmt, va_list ap);
+int dprintf(int fd, const char *fmt, ...);
+int vasprintf(char **out, const char *fmt, va_list ap);
+int asprintf(char **out, const char *fmt, ...);
 #else
 int   sscanf(const char *s, const char *fmt, ...);
 int   fscanf(FILE *f, const char *fmt, ...);
@@ -1061,7 +1069,7 @@ int asprintf(char **out, const char *fmt, ...);
 extern char *optarg;
 extern int optind, opterr, optopt;
 #ifndef __c4_gcc__
-int getopt(int argc, char **argv, char *opts);
+int getopt(int argc, char **argv, const char *opts);
 #else
 // POSIX's prototype, as ports that bring their own getopt declare it
 int getopt(int argc, char * const *argv, const char *opts);
@@ -1079,7 +1087,7 @@ struct option {
 #define required_argument 1
 #define optional_argument 2
 #ifndef __c4_gcc__
-int getopt_long(int argc, char **argv, char *opts, struct option *lo, int *idx);
+int getopt_long(int argc, char **argv, const char *opts, const struct option *lo, int *idx);
 #else
 int getopt_long(int argc, char * const *argv, const char *opts, const struct option *lo, int *idx);
 #endif
@@ -1122,7 +1130,7 @@ typedef struct __c4ix_dir {
     int used, cap, ncap;    // NAMES's bytes used and got; AT's and DIRS's room
     char *oent;             // the old readdir's entry (64-byte names), once asked for
 } DIR;
-DIR *opendir(char *path);
+DIR *opendir(const char *path);
 struct dirent *readdir(DIR *d);
 void rewinddir(DIR *d);
 int closedir(DIR *d);       // and dirfd's descriptor
@@ -1130,7 +1138,7 @@ int dirfd(DIR *d);          // a descriptor of the directory (open's, O_DIRECTOR
 DIR *fdopendir(int fd);     // the directory FD is (fchdir's); the DIR has FD now
 // the entries FILTER takes (all, if 0), sorted by CMP, into *LIST, each and
 // the list malloc'd; their count, or -1. alphasort: by name, strcoll's order
-int scandir(char *path, struct dirent ***list, __c4_fnword filter, __c4_fnword cmp);
+int scandir(const char *path, struct dirent ***list, __c4_fnword filter, __c4_fnword cmp);
 int alphasort(struct dirent **a, struct dirent **b);
 
 // ---- time ----
@@ -1141,8 +1149,8 @@ struct tm {
     int tm_mday, tm_mon, tm_year;       // 1-31, 0-11, years since 1900
     int tm_wday, tm_yday, tm_isdst;     // 0-6 from Sunday, 0-365, 0
 };
-struct tm *gmtime(time_t *t);
-struct tm *localtime(time_t *t);
+struct tm *gmtime(const time_t *t);
+struct tm *localtime(const time_t *t);
 time_t mktime(struct tm *tm);
 time_t timegm(struct tm *tm);     // mktime: the time zone is UTC
 double difftime(time_t a, time_t b);  // a - b, seconds (math.c: a double)
@@ -1157,13 +1165,13 @@ typedef long clock_t;     // time.h's, as sys/times.h's
 #endif
 int clock();
 #define CLOCKS_PER_SEC 1000
-struct tm *gmtime_r(time_t *t, struct tm *out);
-struct tm *localtime_r(time_t *t, struct tm *out);
-int strftime(char *s, int max, char *fmt, struct tm *tm);
+struct tm *gmtime_r(const time_t *t, struct tm *out);
+struct tm *localtime_r(const time_t *t, struct tm *out);
+int strftime(char *s, int max, const char *fmt, const struct tm *tm);
 // "Thu Jan  1 00:00:00 1970\n", as C has it (in a buffer of the library's)
-char *asctime(struct tm *tm);
-char *ctime(time_t *t);
-int nanosleep(struct timespec *req, struct timespec *rem);
+char *asctime(const struct tm *tm);
+char *ctime(const time_t *t);
+int nanosleep(const struct timespec *req, struct timespec *rem);
 // Linux's clock numbers. CLOCK_REALTIME is the date where the machine has
 // one (docs/c4ix-tls.md), and time() with it; else the seconds since the
 // boot, as every other clock here is
@@ -1178,7 +1186,7 @@ typedef int clockid_t;
 #define CLOCK_MONOTONIC_COARSE   6
 #define CLOCK_BOOTTIME           7
 int clock_gettime(clockid_t id, struct timespec *tp);
-int clock_settime(clockid_t id, struct timespec *tp);   // CLOCK_REALTIME: the date set
+int clock_settime(clockid_t id, const struct timespec *tp);   // CLOCK_REALTIME: the date set
 int stime(time_t *t);
 int clock_getres(clockid_t id, struct timespec *res);
 // random bytes, the kernel's (sys/random.h; /dev/urandom has the same)
@@ -1238,8 +1246,8 @@ typedef uint16_t u_int16_t;
 typedef uint32_t u_int32_t;
 typedef uint64_t u_int64_t;
 typedef char *caddr_t;
-char *index(char *s, int c);
-char *rindex(char *s, int c);
+char *index(const char *s, int c);
+char *rindex(const char *s, int c);
 #endif
 #endif
 

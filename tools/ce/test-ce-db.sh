@@ -30,7 +30,15 @@ for t in python3 qemu-system-x86_64 mke2fs node; do
 done
 node tools/ce/ce-ops.mjs --check src/c4ix/ce/ce_ops.h && ok "src/c4ix/ce/ce_ops.h: the machine's opcodes" || bad "src/c4ix/ce/ce_ops.h: not the machine's opcodes"
 rm -rf $W; mkdir -p $W
-if node tools/ce/ce-import.mjs -q --images .c4pc/disk64 --db $W/db --id 1 --skip-games > $W/import.out 2>&1; then
+# plan-cegcc C2: c4lc's tests compiled two ways, builds 1 and 2 of one set, for
+# MATCH, CMP and OPS (ce-requests.mjs's cmpRequests); the disk is build 3, the
+# newest, which every other request asks of
+if bash tools/ce/ce-corpus.sh --out $W/corpus --db $W/db --id 1 --set cmp-test lc lcO > $W/corpus.out 2>&1; then
+  ok "the compare set: $(grep -c '^ce-corpus: build' $W/corpus.out) builds of c4lc's tests (ce-corpus.sh lc lcO)"
+else
+  bad "the compare set"; tail -5 $W/corpus.out; exit 1
+fi
+if node tools/ce/ce-import.mjs -q --images .c4pc/disk64 --db $W/db --id 3 --skip-games > $W/import.out 2>&1; then
   ok "the store: $(tail -1 $W/import.out | sed 's/^ce-import: //')"
 else
   bad "the store"; tail -5 $W/import.out; exit 1

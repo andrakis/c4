@@ -19,7 +19,12 @@
 // compilers accept: locals at the top of each function, literal enum
 // values.
 //
-//   int *region;
+// The rings, the framebuffer's pixels, a palette and the registers are the
+// machine's words, so they are long (plan-lp64 4.5): the same as int at 32
+// bits and in an ILP64 program, the 8-byte word in an LP64 one (c4lc
+// -mlp64, /lib/lp64/libgui.c4s). c4cc takes long as its int.
+//
+//   long *region;
 //   if (!gui_present()) { printf("not fitted\n"); return 0; }
 //   region = malloc(65536);
 //   gui_attach(region, 65536, 640, 480);
@@ -89,11 +94,11 @@ enum { GUI_M_MOVE = 1, GUI_M_BUTTONS = 2, GUI_M_KEYS = 4, GUI_M_WINDOW = 8, GUI_
 // how gui_irq raises HARD_IRQ(3), and the functions (gui.c)
 enum { HIRQ_GUI = 3 };
 int gui_present ();
-int gui_attach (int *region, int bytes, int w, int h);
+int gui_attach (long *region, int bytes, int w, int h);
 void gui_detach ();
 void gui_events (int mask);
 void gui_flush ();
-int *gui_frame (int type, int n);
+long *gui_frame (int type, int n);
 void gui_commit ();
 void gui_cmd0 (int type);
 void gui_cmd3 (int type, int a, int b, int c);
@@ -111,9 +116,9 @@ void gui_noclip ();
 void gui_size (int w, int h);
 void gui_text (int x, int y, int rgb, int size, char *s);
 void gui_text2 (int x, int y, int rgb, int size, int font, int advance, char *s, int n);
-void gui_imgdef (int id, int w, int h, int *pixels);
+void gui_imgdef (int id, int w, int h, long *pixels);
 void gui_image (int id, int x, int y);
-void gui_blit8 (int x, int y, int w, int h, char *src, int pitch, int *pal, int dw, int dh);
+void gui_blit8 (int x, int y, int w, int h, char *src, int pitch, long *pal, int dw, int dh);
 // w x h pixels at src, each 0x00RRGGBB in 4 bytes whatever the word, pitch
 // bytes a row (src and pitch whole pixels), drawn at (x, y) scaled to dw x dh
 // (0: as they are); where GUI_CAPS has GUI_CAP_BLIT32
@@ -123,8 +128,8 @@ void gui_blit32 (int x, int y, int w, int h, char *src, int pitch, int dw, int d
 void gui_guest (int id, int x, int y, int w, int h);
 void gui_show ();
 int gui_poll (int *ev);
-void gui_fb (int *pixels, int pitch);
-void gui_fb_columns (int *pixels);
+void gui_fb (long *pixels, int pitch);
+void gui_fb_columns (long *pixels);
 void gui_flip (int w, int h);
 void gui_irq (int on);
 int gui_mouse_x ();
@@ -136,7 +141,7 @@ int gui_clock ();
 // the size the display gave, and the events ring (for uevwait)
 int  gui_width ();
 int  gui_height ();
-int *gui_events_ring ();
+long *gui_events_ring ();
 
 #ifndef C4IX_SHARED
 #include "gui.c"

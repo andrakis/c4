@@ -77,6 +77,43 @@ typedef unsigned long long uintmax_t;
 #define UINTPTR_MAX 4294967295UL
 #endif
 #define PTRDIFF_MIN (-PTRDIFF_MAX - 1)
+#define INT_LEAST8_MIN INT8_MIN
+#define INT_LEAST16_MIN INT16_MIN
+#define INT_LEAST32_MIN INT32_MIN
+#define INT_LEAST64_MIN INT64_MIN
+#define INT_LEAST8_MAX INT8_MAX
+#define INT_LEAST16_MAX INT16_MAX
+#define INT_LEAST32_MAX INT32_MAX
+#define INT_LEAST64_MAX INT64_MAX
+#define UINT_LEAST8_MAX UINT8_MAX
+#define UINT_LEAST16_MAX UINT16_MAX
+#define UINT_LEAST32_MAX UINT32_MAX
+#define UINT_LEAST64_MAX UINT64_MAX
+#define INT_FAST8_MIN INTPTR_MIN
+#define INT_FAST16_MIN INTPTR_MIN
+#define INT_FAST32_MIN INTPTR_MIN
+#define INT_FAST64_MIN INT64_MIN
+#define INT_FAST8_MAX INTPTR_MAX
+#define INT_FAST16_MAX INTPTR_MAX
+#define INT_FAST32_MAX INTPTR_MAX
+#define INT_FAST64_MAX INT64_MAX
+#define UINT_FAST8_MAX UINT32_MAX
+#define UINT_FAST16_MAX UINT32_MAX
+#define UINT_FAST32_MAX UINT32_MAX
+#define UINT_FAST64_MAX UINT64_MAX
+#define SIG_ATOMIC_MIN INTPTR_MIN
+#define SIG_ATOMIC_MAX INTPTR_MAX
+#ifndef WCHAR_MAX
+#if defined(__cplusplus) && defined(__WCHAR_MAX__)
+#define WCHAR_MAX __WCHAR_MAX__              // the compiler's own wchar_t
+#define WCHAR_MIN __WCHAR_MIN__
+#else
+#define WCHAR_MAX INTPTR_MAX                 // an int (libc.h)
+#define WCHAR_MIN INTPTR_MIN
+#endif
+#endif
+#define WINT_MIN INTPTR_MIN
+#define WINT_MAX INTPTR_MAX
 #define INTPTR_MIN (-INTPTR_MAX - 1)
 #define INT8_C(v) (v)
 #define INT16_C(v) (v)

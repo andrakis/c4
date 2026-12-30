@@ -10,6 +10,9 @@
 // signal it names in the child (the kernel's mark, which execve keeps).
 #ifndef __C4IX_SPAWN_H
 #define __C4IX_SPAWN_H 1
+#if defined(__cplusplus) && defined(__c4_gcc__)
+extern "C" {
+#endif
 #include "libc.h"
 #include <signal.h>
 
@@ -63,4 +66,7 @@ int posix_spawnattr_setsigdefault(posix_spawnattr_t *at, const sigset_t *s);
 int posix_spawnattr_getsigmask(const posix_spawnattr_t *at, sigset_t *s);
 int posix_spawnattr_setsigmask(posix_spawnattr_t *at, const sigset_t *s);
 
+#if defined(__cplusplus) && defined(__c4_gcc__)
+}
+#endif
 #endif // __C4IX_SPAWN_H

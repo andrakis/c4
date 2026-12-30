@@ -1591,6 +1591,7 @@ static int sj_jump(jmp_buf *b, int v) {
     p = (long *)&sj_lev;
     while (*p != 8) ++p;        // LEV
     w = (long *)b;
+    w[3] = v;                   // for __c4ix_jmpval: c4lc's hoisted setjmp
     f = (long *)w[2];
     f[0] = w[0];
     f[1] = w[1];
@@ -1600,6 +1601,47 @@ static int sj_jump(jmp_buf *b, int v) {
 }
 
 void __c4ix_longjmp(jmp_buf *b, int v) {
+    sj_jump(b, v ? v : 1);
+}
+
+int __c4ix_jmpval(jmp_buf *b) {
+    return (int)((long *)b)[3];
+}
+
+// sigsetjmp(b, SAVE) is this, then setjmp: with SAVE the signal mask is
+// kept in words 5-6, word 4 marking it, for siglongjmp to put back
+enum { SJ_MASKED = 0x534a4d4b };
+void __c4ix_sjmask(jmp_buf *b, int save) {
+    long *w;
+    w = (long *)b;
+    w[4] = 0;
+    if (save && sigprocmask(SIG_BLOCK, 0, (sigset_t *)(w + 5)) == 0) w[4] = SJ_MASKED;
+}
+
+void __c4ix_siglongjmp(jmp_buf *b, int v) {
+    long *w;
+    w = (long *)b;
+    if (w[4] == SJ_MASKED) sigprocmask(SIG_SETMASK, (sigset_t *)(w + 5), 0);
+    sj_jump(b, v ? v : 1);
+}
+
+// ... and by their own names, which gcc's setjmp.h declares as functions:
+// C++'s std::longjmp is one (plan-gccpkg G3), and gcc's SJLJ exceptions
+// call setjmp by name. The same code, the same three words: setjmp is
+// __c4ix_setjmp again, not a call to it, which would keep its own frame.
+// libgcc's c4sjlj.S has the same pair, for a program with no libc.
+#undef setjmp
+#undef longjmp
+int setjmp(jmp_buf *b) {
+    long *f, *w;
+    f = (long *)&b - 2;
+    w = (long *)b;
+    w[0] = f[0];
+    w[1] = f[1];
+    w[2] = (long)f;
+    return 0;
+}
+void longjmp(jmp_buf *b, int v) {
     sj_jump(b, v ? v : 1);
 }
 

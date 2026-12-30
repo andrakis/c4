@@ -68,6 +68,37 @@ export function requests(o, { quick = false, all = false, build = null } = {}) {
   return R.map(l => (!/^[A-Z]+( |$)/.test(l) || /^(PING|BUILDS)\b/.test(l) || /(^| )build=/.test(l) ? l : `${l} build=${build}`));
 }
 
+// plan-cegcc C2: two builds compared -- MATCH, CMP and OPS -- for each pair
+// of builds in one set (build.txt's set) both ways, and one build against
+// another of no set, whose images match none: the requests, in order
+export function cmpRequests(o, { quick = false } = {}) {
+  const sets = new Map();
+  for (const b of o.live) { const set = o.snap(b.id).build.set; if (set) sets.set(set, [...(sets.get(set) || []), b.id]); }
+  const R = [];
+  if (!sets.size) return R;            // a store with no set (as every store before plan-cegcc): none
+  const stride = (n, k) => Math.max(1, Math.floor(n / k));
+  for (const ids of sets.values()) {
+    for (const x of ids) for (const y of ids) {
+      if (x === y && ids.length > 1) continue;
+      const T = o.snap(x).tables;
+      for (let i = 0; i < T.images.length; i += stride(T.images.length, quick ? 4 : 1000)) {
+        R.push(`CMP image=${i} other=${y} build=${x} count=500`, `CMP image=${i} other=${y} build=${x} start=3 count=4`, `MATCH image=${i} other=${y} build=${x}`);
+      }
+      for (let f = 0; f < T.funcs.length; f += stride(T.funcs.length, quick ? 20 : 200)) R.push(`MATCH func=${f} other=${y} build=${x}`, `OPS func=${f} build=${x}`);
+    }
+  }
+  const all = o.live.map(b => b.id), lone = all.find(id => !o.snap(id).build.set), inset = all.find(id => o.snap(id).build.set);
+  if (lone !== undefined && inset !== undefined) R.push(`MATCH image=0 other=${inset} build=${lone}`, `MATCH func=0 other=${inset} build=${lone}`, `CMP image=0 other=${inset} build=${lone}`);
+  // the image of most functions against itself, in its pages (its cost, and many keys of several functions)
+  if (lone !== undefined) {
+    const T = o.snap(lone).tables, big = T.images.reduce((m, im, i) => (im.nfunc > T.images[m].nfunc ? i : m), 0);
+    for (let start = 0; start < T.images[big].nfunc; start += 500) R.push(`CMP image=${big} other=${lone} build=${lone} start=${start} count=500`);
+  }
+  R.push('CMP image=0', 'CMP image=0 other=99', 'CMP other=1', 'CMP image=0 other=1 count=501', 'MATCH other=1', 'MATCH func=0 image=0 other=1',
+         'MATCH image=0', 'MATCH func=99999999 other=1', 'OPS', 'OPS func=99999999', 'OPS func=0 other=1');
+  return R;
+}
+
 // the largest function, and the image with the most functions (for timing)
 export function biggest(o) {
   const T = o.snap(o.live.at(-1).id).tables;

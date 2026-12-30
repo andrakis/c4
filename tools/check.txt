@@ -49,6 +49,7 @@ test-link            quick
 test-respfile        quick
 test-c4rstrip        quick
 test-c4cc-for        quick
+test-c4cc-long       quick
 test-fuse            quick
 test-dosload         quick
 test-oisc4           quick
@@ -169,6 +170,7 @@ known test-persist /^test-persist: (a game saved: doomsav0|\.\.\. reading the sa
 # ---- c4pc's engine, on this machine ----
 test-par-posted      quick
 test-c4pc-printf     quick
+test-c4pc-dmamove    full   with=c4pc   a device's access to a page C4IX is moving, run again, and not for ever (desktop boots, 32 and 64 bits, c4pc-host --dma-transit)
 test-c4pc-fuzz       quick  needs=iso  its discs are made by one
 test-vt              quick
 test-termfb          quick  termfb's quantiser and termin's keys, gcc and c4lc (1 s on talos)
@@ -255,6 +257,7 @@ test-ce-import       full   the code engine's host importer (docs/codeengine.md)
 test-ce-importc      full   needs=python,e2fsprogs with=ports   ceimport in 64-bit C4IX, its snapshot the host importer's, file for file (docs/codeengine.md)
 test-ce-db           full   needs=net,python,e2fsprogs,qemu with=ports   cedb and ceapi in 64-bit C4IX beside tools/ce/ce-oracle.mjs
 test-ce-lisp         quick  c4sp's string escapes and io:, net:, json:; ceapi's routes; the page (docs/codeengine.md)
+test-pgwire          quick  pgwire.c, cedb's PostgreSQL client, against tools/ce/fake-pg.mjs built three ways (32-bit, 64-bit, int a word); compiled by c4lc at 64 and 32 bits (plan-cepg P1)
 test-ce-stub         quick  the calls c4rlink leaves out (STUB) through c4r.js, the host importer, cedb's answers and the page (docs/codeengine.md)
 test-c4ix-apidispatch full  needs=net,python,e2fsprogs,qemu with=ports   httpd's -A upstreams, pipe and TCP (docs/codeengine.md)
 test-codeengine      full   needs=net,python,e2fsprogs,qemu with=ports   the code engine whole: ce on, ce import of a second build, the page, the API through httpd for both, ce off (docs/codeengine.md)
@@ -321,6 +324,7 @@ test-pkg-boot        full   needs=kvm,e2fsprogs,openssl,python,grub with=pkg,por
 test-pkg-kernel      full   needs=kvm,e2fsprogs,openssl,python,grub with=pkg,ports
 test-pkg-revert      full   needs=kvm,e2fsprogs,python with=pkg,ports
 test-pkg-hist        full   needs=openssl,python,here with=pkg  kept sets: its old base packages come from ~/c4pkgs (PKG_OLD_BASES)
+test-pkg-user        full   needs=openssl,python with=pkg  pkg for everyone (plan-pkggui P1): a user's show and -n plans, the INDEX's kept copies, the lock; under a minute
 test-pkgsets         quick  needs=python  tools/pkgsets.py and pkg-publish.sh on sets made up in a scratch directory; seconds
 test-c4si-net        full   needs=kvm,e2fsprogs,openssl,python,grub with=pkg,ports  the installers from an https repository, the CD in
 
@@ -360,3 +364,5 @@ test-mc              full   needs=games,here
 test-pdpmake         full   needs=games,e2fsprogs,m32
 test-sqlite          full   needs=games,e2fsprogs,m32,c4gcc
 test-sqlite-c4lc     full   needs=games,e2fsprogs,m32,c4gcc  the 32-bit sqlite3 by c4lc (SQ_COMPILER=c4lc), kept tested while gcc's ships (plan-gccpkg)
+test-postgres        full   needs=games,e2fsprogs,m32,c4gcc  the postgres package's tree (make postgres-built: gcc -Os, 1.5 minutes) in 32-bit C4IX from the test's disk: initdb, a server, psql, regression batch A, pgbench (6.5 minutes)
+test-postgres-c4lc   full   needs=games,e2fsprogs,m32  the same built by c4lc (PG_COMPILER=c4lc: 10 minutes, 1 GB for gram.c; its run 9.5), kept tested while gcc's is packaged (plan-gccpkg)

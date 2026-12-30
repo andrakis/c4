@@ -104,6 +104,8 @@ export class HvHub {
       case 'pause': if (g) g.vm.pause(); break;
       case 'resume': if (g) g.vm.resume(); break;
       case 'send': if (g) g.vm.write(m.bytes); break;
+      // VM 0 asked a guest's tasks (hv.js tasks): its nap cut short
+      case 'wake': if (g && g.vm.worker) g.vm.worker.postMessage({ type: 'hv-wake' }); break;
       case 'attach': this.show(m.id | 0); break;
       case 'input': this.input(m); break;
       case 'kill': this.kill(m.id); break;

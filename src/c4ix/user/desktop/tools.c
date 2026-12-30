@@ -232,7 +232,8 @@ static int is_windowed(char *cmd) {
 static char *which_dirs[4] = { "/bin/", "/usr/bin/", "/usr/games/bin/", 0 };
 int desk_which(char *cmd, char *path) {
     char name[WK_PATH];
-    int k, d, slash, st[8];
+    int k, d, slash;
+    long st[8];
     while (*cmd == ' ') ++cmd;
     k = 0; slash = 0;
     while (cmd[k] && cmd[k] != ' ') { if (cmd[k] == '/') slash = 1; ++k; }

@@ -62,6 +62,7 @@ are the plan.
 | 49 HOME | machine A0's home drive, B: (made, not started): a tar of A2 bytes at A1 (0: empty), a drive of files the guest writes; vm up gives a C4DOS machine /vm/NAME/home.tar | VM 0 |
 | 50 HOMEGET | machine A0's home drive as a tar into A1, A2 bytes there: its size (A2 0: the size alone), -2 more than A2 | VM 0 |
 | 51 HOMEGEN | how many times machine A0's home files changed since HOME: `vm home` writes home.tar when it moves; -1 no home | VM 0 |
+| 52 TASKS | a guest's tasks, for vmtop (docs/c4pc-vmtop.md). A guest (its kernel): A1 0 asks whether VM 0 wants them (1, 0); else a task record of A1 bytes (64 to 24576) at A0 put into its own slot, checked and its names cleaned: 1 still wanted, 0 not, -1 refused (not a record, a length out of range, within 250 ms of its last put); RES left as it was. VM 0: guest A0's last record behind the hypervisor's 32-byte header (its state and word, when put, now) into A1, A2 bytes there (32 at least): the bytes; the guest wanted for 5 s and woken | any (a guest's own; else VM 0) |
 
 - **Every processor**: under `--hv` c4pc starts all the PC's processors.
   VM 0's CPUs have the first (`--cpus N`; 2 of 4 or more when it does

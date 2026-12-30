@@ -433,7 +433,7 @@ static int run_events(machine *m) {
  * (text_hook, above) */
 
 static void usage(void) {
-  fprintf(stderr, "usage: c4pc-host --version\n       c4pc-host [-m MB] [-c cycles] [-s] [-d dir] [-w dir] [-i] [-hz MHz] [--no-fpu] [--mmu [--swap MB] [--all-memory]] [--cpus N [-q N] [--parallel]] [--cdrom FILE.iso] [--disk FILE.img] [--tar FILE.tar] [--no-accel] [--no-osaccel] [--debug PORT [--debug-wait]] [--wav FILE] [--gui WxH [--events FILE] [--shot FILE.png] [--texts FILE] [--fonts DIR|FILE.tar|none]] [--c4m] [--as-libjs] [--net udp:LPORT:[HOST:]PPORT [--net-id N]] [--net lan:IFACE[=A.B.C.D/N[,GW[,DNS]]] [--net-id N] [--net-name NAME]] [--vt FILE | --vt-live FILE] program.c4r [args...]\n");
+  fprintf(stderr, "usage: c4pc-host --version\n       c4pc-host [-m MB] [-c cycles] [-s] [-d dir] [-w dir] [-i] [-hz MHz] [--no-fpu] [--mmu [--swap MB] [--all-memory] [--dma-transit N]] [--cpus N [-q N] [--parallel]] [--cdrom FILE.iso] [--disk FILE.img] [--tar FILE.tar] [--no-accel] [--no-osaccel] [--debug PORT [--debug-wait]] [--wav FILE] [--gui WxH [--events FILE] [--shot FILE.png] [--texts FILE] [--fonts DIR|FILE.tar|none]] [--c4m] [--as-libjs] [--net udp:LPORT:[HOST:]PPORT [--net-id N]] [--net lan:IFACE[=A.B.C.D/N[,GW[,DNS]]] [--net-id N] [--net-name NAME]] [--vt FILE | --vt-live FILE] program.c4r [args...]\n");
   exit(1);
 }
 
@@ -843,6 +843,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(f, "--no-osaccel")) noosaccel = 1;  /* ... nor C4IX's own (accel.c) */
     else if (!strcmp(f, "--mmu")) mmu_on = 1;            /* cli.js's: fit an MMU (mmu.c) */
     else if (!strcmp(f, "--all-memory")) mmu_all_memory = 1;   /* a 64-bit machine past 768 MB keeps it all, with no user window (mmu.c) */
+    else if (!strcmp(f, "--dma-transit") && i + 1 < argc) mmu_dma_transit = atoi(argv[++i]);   /* tests: every Nth device check refused, as if its page moved (mmu.c) */
     else if (!strcmp(f, "--debug") && i + 1 < argc) dbg_port = atoi(argv[++i]);   /* cli.js's: the debugger (dbg.c) */
     else if (!strcmp(f, "--debug-wait")) dbg_wait = 1;   /* ... and wait for it to say go */
     else if (!strcmp(f, "--cpus") && i + 1 < argc) cpus = atoi(argv[++i]);   /* cli.js's: N processors (smp.c) */
@@ -1105,6 +1106,7 @@ int main(int argc, char **argv) {
   if (hvt) vt_dump(vt_path);
   if (m->gui && shot) { int w, h; u32 *px = gui_front(m->gui, &w, &h); write_png(shot, px, w, h); }
   if (m->gui && stats) { u32 c, p, e, fl; gui_stats(m->gui, &c, &p, &e, &fl); fprintf(stderr, "c4pc: display: %u commands, %u presents, %u flips, %u events\n", c, p, fl, e); }
+  if (mmu_dma_transit) fprintf(stderr, "c4pc: --dma-transit %d: %u device checks refused, as if their pages moved\n", mmu_dma_transit, mmu_dma_refused);
   if (stats) {
     double dt = (double)(plat_now_ms() - t0) / 1000;
     i64 ran = m->cycle - m->skipped;

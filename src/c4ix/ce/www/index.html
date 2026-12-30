@@ -19,6 +19,9 @@
       <div id="imgcount" class="foot dim"></div>
     </div>
   </span>
+  <label class="cmpon" title="put another build's code for this function beside it: another compiler's, or the same compiler's with other flags">
+    <input id="cmpon" type="checkbox"> compare with
+    <select id="cbuilds" disabled><option value="">another build</option></select></label>
   <input id="goto" type="text" spellcheck="false" placeholder="go to: a name, or 0x1f4 (a code word)"
          title="a function of this image by name (or a part of one), or an offset in its code, in words">
   <span id="status">&nbsp;</span>
@@ -58,7 +61,13 @@
       <span id="code-title"></span>
       <span id="code-info" class="pill"></span>
     </div>
-    <div id="code" class="scroll" tabindex="0"></div>
+    <div id="codecols">
+      <div id="code" class="scroll" tabindex="0"></div>
+      <div id="code-b-col" hidden>
+        <div class="colhead"><span id="code-b-title"></span> <span id="code-b-info" class="pill"></span></div>
+        <div id="code-b" class="scroll" tabindex="0"></div>
+      </div>
+    </div>
   </section>
   <section class="pane" id="side-pane">
     <div class="pane-head">
@@ -66,6 +75,7 @@
         <button data-tab="source" class="active">source</button>
         <button data-tab="refs">refs</button>
         <button data-tab="global">global</button>
+        <button data-tab="compare" id="cmptab" hidden title="the two builds compared: the image's functions, this function's opcodes, a diff">compare</button>
       </div>
     </div>
     <div id="side" class="scroll"></div>

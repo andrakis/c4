@@ -57,15 +57,15 @@ static int cur_size;
 static void sizes_init() {
     int v, i, cur;
     n_sizes = 0; cur = 0 - 1;
-    if (*(int *)GUI_CAPS & GUI_CAP_MODES) {
+    if (*(long *)GUI_CAPS & GUI_CAP_MODES) {
         while (n_sizes < MAX_SIZES) {
-            *(int *)GUI_MODEIX = n_sizes;
-            v = *(int *)GUI_MODEWH;
+            *(long *)GUI_MODEIX = n_sizes;
+            v = *(long *)GUI_MODEWH;
             if (!v) break;
             size_w[n_sizes] = (v >> 16) & 0xffff; size_h[n_sizes] = v & 0xffff;
             ++n_sizes;
         }
-        v = *(int *)GUI_MODE;
+        v = *(long *)GUI_MODE;
         i = 0;
         while (i < n_sizes) { if (size_w[i] == ((v >> 16) & 0xffff) && size_h[i] == (v & 0xffff)) cur = i; ++i; }
     }
@@ -86,7 +86,7 @@ static void sizes_init() {
 }
 // the screen in the size chosen, where it has modes
 static void mode_apply() {
-    if (has_modes) *(int *)GUI_MODE = (size_w[cur_size] << 16) | size_h[cur_size];
+    if (has_modes) *(long *)GUI_MODE = (size_w[cur_size] << 16) | size_h[cur_size];
 }
 static int cur_vol, cur_mute;      // the volume, 0-100 as the tray shows it, and muted
 static int cur_font, cur_fsize;    // the interface's face and size (the kit's, wk_font_use)
@@ -137,7 +137,7 @@ static int cfg_num(char *s, int *v) {
 // (doas.conf's) then lets the real `doas -n PROG` through without asking
 // (its timestamp is the desktop's: doas's parent's). The password is in the
 // desktop's memory only while it is typed.
-int __c4ix_sys(int num, int a, int b, int c);
+long __c4ix_sys(int num, long a, long b, long c);
 enum { DA_TTY = 281, DA_PTN = 5, DA_LOCK = 6, DA_SETSID = 13, DA_NONBLOCK = 2048, DA_KILL = 9, DA_SECS = 30 };
 // 1 if S has W in it
 static int da_has(char *s, char *w) {
@@ -155,7 +155,9 @@ static int da_has(char *s, char *w) {
 // (or 0) typed there once it asks ("... password:"). Its status, or -1
 static int doas_run(char **av, int n, char *pw) {
     char pts[24], buf[128], seen[64];
-    int m, s, pid, st[2], k, i, ns, sent, t0, done;
+    int m, s, pid;
+    long st[2];
+    int k, i, ns, sent, t0, done;
     // the pty: /dev/ptmx, unlocked, its slave /dev/pts/N
     if ((m = uopen("/dev/ptmx", O_RDWR | DA_NONBLOCK)) < 0) return 0 - 1;
     if (__c4ix_sys(DA_TTY, DA_LOCK, m, 0) < 0 || (k = __c4ix_sys(DA_TTY, DA_PTN, m, 0)) < 0) { uclose(m); return 0 - 1; }
@@ -266,7 +268,8 @@ void desk_cfg(char *out, char *name) {
 }
 static void desk_cfg_seed(char *name) {
     char from[300], to[300], *buf;
-    int n, fd, st[8];
+    int n, fd;
+    long st[8];
     desk_cfg(to, name);
     ui_cpy(from, "/etc/");
     ui_cat(from, name);
@@ -428,7 +431,7 @@ static void volume_apply() {
     int v;
     if (!(__c4_info() & C4I_SND)) return;
     v = cur_vol * cur_vol * 255 / 10000;
-    *(int *)SND_MASTER = cur_mute ? v | SND_MUTE : v;
+    *(long *)SND_MASTER = cur_mute ? v | SND_MUTE : v;
 }
 
 // Settings' Preview: the saver now, past the click that asked for it
@@ -496,11 +499,11 @@ static int vmw_push(char *s, int n) {
     char name[24];
     int fd;
     name[0] = '0' + vmw_n; name[1] = ':'; ustrcpy(name + 2, "clipboard.set");
-    *(int *)VD_WNAME = (int)name;
-    fd = *(int *)VD_WNAME;
+    *(long *)VD_WNAME = (long)name;
+    fd = *(long *)VD_WNAME;
     if (fd < 0) return 0;
-    if (n > 0) { *(int *)VD_FD = fd; *(int *)VD_WADDR = (int)s; *(int *)VD_WLEN = n; }
-    *(int *)VD_WCLOSE = fd;
+    if (n > 0) { *(long *)VD_FD = fd; *(long *)VD_WADDR = (long)s; *(long *)VD_WLEN = n; }
+    *(long *)VD_WCLOSE = fd;
     vmw_seen(s, n);                    // the host has it now: not taken back as new
     return 1;
 }
@@ -705,7 +708,8 @@ static void program_path(char *path, char *dir, char *cmd) {
 // where a port's are
 static int program_there(char *cmd) {
     char path[96];
-    int k, st[8];
+    int k;
+    long st[8];
     k = 0;
     while (cmd[k] && cmd[k] != ' ' && cmd[k] != '/') ++k;
     if (cmd[k] == '/') { program_path(path, "", cmd); return ustat(path, st) == 0; }
@@ -787,7 +791,7 @@ static char *apps_buf;
 static int apps_size = -1, apps_mtime = -1;
 
 static int apps_changed() {
-    int st[8];
+    long st[8];
     if (ustat("/etc/desktop.apps", st) < 0) { st[1] = -1; st[3] = -1; }
     return st[1] != apps_size || st[3] != apps_mtime;
 }
@@ -795,7 +799,8 @@ static int apps_changed() {
 static void games_load() {
     struct go_item t;
     char *buf, *s, *e;
-    int fd, n, k, j, st[8];
+    int fd, n, k, j;
+    long st[8];
     n_menus = M_GROUPS;
     n_games = 0;
     k = 0;
@@ -1083,7 +1088,7 @@ enum { AT_MAX = 24, KEY_ALT = 18, AT_W = 360, AT_H = 64 };
 static int at_on, at_sel, at_n;
 static int at_ids[AT_MAX];         // a window's number, or minus a parked game's task id
 static int resume_id;              // a game to give the display to, at the loop's next turn
-static int tinfo[TASKINFO_WORDS];
+static long tinfo[TASKINFO_WORDS];
 
 static int n_parked() { int k; k = 0; while (udisplay(DISP_PARKED, k)) ++k; return k; }
 
@@ -1476,13 +1481,13 @@ static void shutdown_screen() {
 enum { RING = 262144, EVENTS = GUI_M_MOVE | GUI_M_BUTTONS | GUI_M_KEYS | GUI_M_WHEEL | GUI_M_WINDOW | GUI_M_REL };
 static int ring;                   // the display's ring, in bytes (ring_size)
 // its command half, in words: what one frame -- a picture's tile -- may take (wall.c)
-int desk_ring_words() { return ring / 2 / sizeof(int) - 3; }
+int desk_ring_words() { return ring / 2 / sizeof(long) - 3; }
 static int ring_size() {
     int i, t, n;
     n = RING;
     i = 0;
     while (i < n_sizes) {
-        t = 2 * ((size_w[i] + 7) / 8) * ((size_h[i] + 7) / 8) * sizeof(int) + 65536;
+        t = 2 * ((size_w[i] + 7) / 8) * ((size_h[i] + 7) / 8) * sizeof(long) + 65536;
         if (t > n) n = (t + 4095) & ~4095;
         ++i;
     }
@@ -1667,7 +1672,8 @@ static void g_people_load() {
 }
 
 static int greeter_main() {
-    int *region, ev[4], k, w;
+    long *region;
+    int ev[4], k, w;
     greeter_rc = 1;
     if (!ugeteuid()) { printf("desktop --greeter: not as root: session -g runs it as the greeter\n"); return 1; }
     if (!gui_present()) { printf("desktop: not fitted\n"); return 1; }
@@ -1675,7 +1681,7 @@ static int greeter_main() {
     theme_init();
     sizes_init();
     ring = ring_size();
-    if (!(region = ualloc(ring))) { printf("desktop --greeter: no memory for the display's ring\n"); udisplay_give(); return 1; }
+    if (!(region = (long *)ualloc(ring))) { printf("desktop --greeter: no memory for the display's ring\n"); udisplay_give(); return 1; }
     theme_apply();
     ui_cpy(cfg_dir, "/etc");           // the machine's look (/etc/desktop.cfg), not the greeter's own
     theme_load();
@@ -1712,7 +1718,8 @@ static int greeter_main() {
 }
 
 int main(int argc, char **argv) {
-    int *region, k, busy, secs, clock_min, last_tick, last_draw, input, start_ms, second_draw;
+    long *region;
+    int k, busy, secs, clock_min, last_tick, last_draw, input, start_ms, second_draw;
     int last_input, last_frame, aside, ev[4];
     int inst, inst_up, inst_dry;
     char *inst_keys, *inst_repo, *inst_ca;
@@ -1756,7 +1763,7 @@ int main(int argc, char **argv) {
     theme_init();
     sizes_init();                      // the screen's modes, where it has them
     ring = ring_size();
-    if (!(region = ualloc(ring))) { printf("desktop: no memory for the display's ring\n"); udisplay_give(); return 1; }
+    if (!(region = (long *)ualloc(ring))) { printf("desktop: no memory for the display's ring\n"); udisplay_give(); return 1; }
     vmw_clip_init();                   // the host's clipboard, under VMware
     theme_apply();                     // the default scheme, unless the file names one
     desk_cfg_init();                   // whose settings: root's /etc, a user's ~/.config/c4ix

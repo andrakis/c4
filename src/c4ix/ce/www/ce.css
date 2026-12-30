@@ -129,6 +129,46 @@ a.ref.gl { color: #bd93f9; }
 .srchead b { color: var(--text); font-weight: normal; }
 .srchead button { background: var(--chip); color: var(--text); border: 1px solid var(--edge); border-radius: 4px; font: inherit; font-size: 11px; cursor: pointer; }
 
+/* two builds compared (plan-cegcc): B's code beside A's, two counts a line, the table */
+#codecols { flex: 1 1 0; min-height: 0; display: flex; }
+#codecols > #code { flex: 1 1 0; min-width: 0; }
+#code-b-col { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; border-left: 1px solid var(--edge); }
+#code-b-col[hidden] { display: none; }
+#code-b { padding: 4px 0; line-height: 1.45; }
+#code-b .note { color: var(--dim); margin: 6px 10px; line-height: 1.4; }
+.colhead { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: center; padding: 3px 10px; font-size: 12px; border-bottom: 1px solid var(--edge); background: var(--panel); }
+#code-b-title { color: var(--cyan); flex: 0 1 auto; min-width: 4em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.colhead .pill { margin-left: 0; }
+#code-b-title a.ref { color: var(--cyan); }
+.cmpon select:disabled { opacity: 0.5; }
+.src.two .ln { grid-template-columns: 4.5em 2.2em 2.2em 1fr; }
+.src .ln .cnt.cb { color: #6fb6c8; }
+.src .ln .cnt.big { color: var(--yellow); }
+.ctab { border-collapse: collapse; margin: 4px 10px 8px; font-size: 12px; }
+.ctab th { color: var(--dim); font-weight: normal; text-align: right; padding: 1px 6px; cursor: default; white-space: nowrap; }
+.ctab th[data-csort] { cursor: pointer; }
+.ctab th.on { color: var(--pink); }
+.ctab td { text-align: right; padding: 1px 6px; white-space: nowrap; }
+.ctab td.n, .ctab th:first-child, .ctab td:first-child { text-align: left; max-width: 16em; overflow: hidden; text-overflow: ellipsis; }
+.ctab .crow { cursor: pointer; }
+.ctab .crow:hover, .ctab .crow.sel { background: var(--chip); }
+.ctab .crow.onlya td.n { color: var(--dim); }
+.ctab .crow.onlyb td.n { color: #6fb6c8; }
+.ctab .m { color: var(--dim); font-size: 11px; }
+.ctab .d.less { color: var(--green); }
+.ctab .d.more { color: var(--pink); }
+.ctab .tot td { border-top: 1px solid var(--edge); }
+.ctab.sum td:first-child { color: var(--dim); }
+.ctools { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 4px 10px; font-size: 12px; color: var(--dim); }
+.ctools button, .ctools select, .ctools input { background: var(--chip); color: var(--text); border: 1px solid var(--edge); border-radius: 4px; font: inherit; font-size: 12px; padding: 1px 6px; }
+.ctools button.on { color: var(--pink); border-color: var(--pink); }
+.diff { font-size: 12px; line-height: 1.4; }
+.diff .dl { display: grid; grid-template-columns: 1fr 1fr; gap: 0 8px; padding: 0 10px; white-space: pre; }
+.diff .dl span { overflow: hidden; text-overflow: ellipsis; }
+.diff .dl.del span:first-child { background: #3a1430; }
+.diff .dl.add span:last-child { background: #0f3038; }
+.diff .dl.eq { color: var(--dim); }
+
 @media (max-width: 1100px) {
   #xpanes { grid-template-columns: 1fr; grid-auto-rows: minmax(320px, 60vh); overflow-y: auto; }
   #goto { width: 100%; }

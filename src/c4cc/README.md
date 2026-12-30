@@ -12,7 +12,11 @@ On top of the c4 language it adds `for`, `continue`, `switch`/`case`/`default`/
 `break` (a jump table in the data segment, dispatched with c4m's `JMPA`),
 variadic functions (with `include/stdarg.h`), comma expressions, global and
 local arrays, `extern`, `static`, and `__attribute__((constructor))` /
-`((destructor))`. It is small and fast: compiling the whole C4KE kernel as a
+`((destructor))`. Its types are `int` (the machine's word), `char`, `void` and
+pointers to them; `long` and `long int` are `int`, the same type, wherever a
+type goes (plan-lp64 L8b, `make test-c4cc-long`), so headers that say `long`
+for a word (C4IX's window.h, libgui's gui.h) compile as they do with c4lc. A
+program without `long` compiles exactly as before. It is small and fast: compiling the whole C4KE kernel as a
 32-bit image costs about 124 million VM instructions (see
 [compiler-on-the-board.md](../../docs/compiler-on-the-board.md)), which is why
 it is the C compiler carried on the build floppies.
@@ -277,8 +281,10 @@ c4rdump [-aicdpsl] [--] file1.c4r [...fileN.c4r]
 
 ## Limits and known issues
 
-- No preprocessor, `struct`, `union`, `typedef`, `unsigned`, `short`, `long`,
-  or `do`/`while`. Use c4lc for those.
+- No preprocessor, `struct`, `union`, `typedef`, `unsigned`, `short`,
+  `long long`, or `do`/`while`. Use c4lc for those. `long` is `int` (above),
+  as in c4lc's ILP64 and ILP32, not LP64's 8-byte long beside a 4-byte int:
+  c4cc has the one word.
 - `switch` is limited to 256 cases and a value range under 4096 (it is always
   a jump table).
 - A bare function name used as a value (without `&`) emits a wrong load; write

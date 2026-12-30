@@ -218,7 +218,7 @@ static void e_lines_reserve(struct edit *e, int need) {
     if (need <= e->maxl) return;
     m = e->maxl ? e->maxl : 64;
     while (m < need) m = m * 2;
-    nln = (char **)ualloc(m * sizeof(int));
+    nln = (char **)ualloc(m * sizeof(char *));
     nlen = (int *)ualloc(m * sizeof(int));
     ncap = (int *)ualloc(m * sizeof(int));
     i = 0;
@@ -477,7 +477,8 @@ static void e_retitle(struct win *w) {
 }
 
 static int e_load(struct edit *e, char *path) {
-    int fd, r, n, cap, st[4];
+    int fd, r, n, cap;
+    long st[4];
     char *b, *nb;
     if ((fd = uopen(path, O_RD)) < 0) return 0;
     cap = (ustat(path, st) == 0 && st[1] > 0) ? st[1] + 1 : 4096;
@@ -733,7 +734,7 @@ static int e_digits(char *s, int *pv) {
 
 // does the file exist? then it is a place an error can point at
 static int e_exists(char *p) {
-    int st[4];
+    long st[4];
     return ustat(p, st) == 0 && st[0] == 2;
 }
 
@@ -943,7 +944,8 @@ static void e_make(struct win *w) {
     char dir[EPATH];
     char name[UNAME_BUF];
     char **argv;
-    int pin[2], pout[2], s0, s1, s2, k, j, fd, n;
+    long pin[2], pout[2];
+    int s0, s1, s2, k, j, fd, n;
     char *bf;
     int bk;
     e = E(w);
@@ -953,7 +955,7 @@ static void e_make(struct win *w) {
     if (e->modified && !e_save(e, e->path)) return;
     e_retitle(w);
     e_dirname(e->path, dir);
-    argv = (char **)ualloc(8 * sizeof(int));
+    argv = (char **)ualloc(8 * sizeof(char *));
     argv[0] = "b4ke";
     bk = e_find_build(dir, e->path, e->bdir);
     if (bk == 2 || (bk == 1 && !ui_ends(e->path, ".c"))) {
@@ -1105,7 +1107,7 @@ void edit_tick(struct win *w) {
 // Stop the build: what b4ke is running first -- a compiler it is waiting
 // on would run on without it, and nobody would wait for it -- then b4ke.
 // Every one is waited for, so none is left a zombie.
-static int binfo[32];
+static long binfo[32];
 static void e_stop_build(struct edit *e) {
     int kids[8], nk, i;
     if (!e->building) return;
@@ -2102,7 +2104,7 @@ static void f_reserve(struct edit *e, int need) {
     if (need <= e->fcap) return;
     m = e->fcap ? e->fcap * 2 : 128;
     while (m < need) m = m * 2;
-    np = (char **)ualloc(m * sizeof(int));
+    np = (char **)ualloc(m * sizeof(char *));
     nd = (int *)ualloc(m * sizeof(int));
     nf = (int *)ualloc(m * sizeof(int));
     i = 0;
@@ -2152,7 +2154,7 @@ static void f_open_dir(struct edit *e, int i) {
     int *dirs, depth, n, k, j, r;
     dir = i < 0 ? "/" : e->fpath[i];
     depth = i < 0 ? 0 : e->fdepth[i] + 1;
-    names = (char **)ualloc(F_KIDS * sizeof(int));
+    names = (char **)ualloc(F_KIDS * sizeof(char *));
     dirs = (int *)ualloc(F_KIDS * sizeof(int));
     n = 0; k = 0;
     while (n < F_KIDS) {
@@ -3005,14 +3007,14 @@ int edit_open(char *path) {
     edit_menus[0].items = edit_file_items; edit_menus[1].items = edit_edit_items; edit_menus[2].items = edit_build_items;
     edit_menus[3].items = edit_view_items; edit_menus[4].items = edit_help_items;
     wk_menu(i, edit_menus, 5);
-    e->utext = (char **)ualloc(UNDO_MAX * sizeof(int)); e->ulen = (int *)ualloc(UNDO_MAX * sizeof(int));
+    e->utext = (char **)ualloc(UNDO_MAX * sizeof(char *)); e->ulen = (int *)ualloc(UNDO_MAX * sizeof(int));
     e->ucy = (int *)ualloc(UNDO_MAX * sizeof(int)); e->ucx = (int *)ualloc(UNDO_MAX * sizeof(int));
-    e->rtext = (char **)ualloc(UNDO_MAX * sizeof(int)); e->rlen = (int *)ualloc(UNDO_MAX * sizeof(int));
+    e->rtext = (char **)ualloc(UNDO_MAX * sizeof(char *)); e->rlen = (int *)ualloc(UNDO_MAX * sizeof(int));
     e->rcy = (int *)ualloc(UNDO_MAX * sizeof(int)); e->rcx = (int *)ualloc(UNDO_MAX * sizeof(int));
     e->rec = (int *)ualloc(REC_MAX * 3 * sizeof(int));
     e->dot = (int *)ualloc(REC_MAX * 3 * sizeof(int));
-    e->blog = (char **)ualloc(BLOG_MAX * sizeof(int));
-    e->epath = (char **)ualloc(ERR_MAX * sizeof(int));
+    e->blog = (char **)ualloc(BLOG_MAX * sizeof(char *));
+    e->epath = (char **)ualloc(ERR_MAX * sizeof(char *));
     e->eline = (int *)ualloc(ERR_MAX * sizeof(int));
     e->elog = (int *)ualloc(ERR_MAX * sizeof(int));
     e->vim = ide_vim; e->nu = 1; e->mode = ide_vim ? M_NORMAL : M_INSERT; e->ecur = 0 - 1; e->bsel = 0 - 1;

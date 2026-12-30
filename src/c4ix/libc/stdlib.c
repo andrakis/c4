@@ -167,24 +167,51 @@ char *realloc(char *p, int n) {
 
 // ---- exit ----
 
+// atexit's functions and C++'s static destructors (__cxa_atexit, which g++
+// calls for each static object it constructs, plan-gccpkg G3), on one list
+// in the order they came, run last first: pairs of a function and the
+// argument it is called with, 0 for atexit's (which takes none: the caller
+// pops the arguments, so an extra one does no harm). The list grows: C asks
+// for 32 at least, and a C++ program has a destructor per static object.
 static long *atexit_fns;
-static int atexit_n;
+static int atexit_n, atexit_max;
 
-int atexit(long fn) {
-    if (!atexit_fns) atexit_fns = (long *)malloc(32 * sizeof(long));
-    if (!atexit_fns || atexit_n >= 32) return -1;
-    atexit_fns[atexit_n++] = fn;
+static int atexit_add(long fn, long arg) {
+    long *t;
+    int m;
+    if (atexit_n >= atexit_max) {
+        m = atexit_max ? atexit_max * 2 : 32;
+        t = (long *)realloc(atexit_fns, m * 2 * sizeof(long));
+        if (!t) return -1;
+        atexit_fns = t;
+        atexit_max = m;
+    }
+    atexit_fns[2 * atexit_n] = fn;
+    atexit_fns[2 * atexit_n + 1] = arg;
+    ++atexit_n;
     return 0;
+}
+int atexit(long fn) { return atexit_add(fn, 0); }
+// DSO, the image's __dso_handle (libgcc's), is the same for all: one image
+int __cxa_atexit(long fn, long arg, long dso) { return atexit_add(fn, arg); }
+static void atexit_run() {
+    long fn, arg;
+    while (atexit_n > 0) {
+        --atexit_n;
+        fn = atexit_fns[2 * atexit_n];
+        arg = atexit_fns[2 * atexit_n + 1];
+        fn(arg);
+    }
 }
 
 void exit(int code) {
-    long fn;
-    while (atexit_n > 0) { fn = atexit_fns[--atexit_n]; fn(); }
+    atexit_run();
     fflush(0);          // every FILE open, as C has it (stdio.c)
     uexit(code);
 }
 
 void _exit(int code) { uexit(code); }
+void _Exit(int code) { uexit(code); }
 
 // A program that returns from main never calls exit: its image's
 // destructors run (task_shim; bare.c's under C4DOS), libc's last. So this
@@ -194,8 +221,7 @@ void _exit(int code) { uexit(code); }
 // gnulib's headers, plan-buildtools.md T1). After exit, whose loop
 // emptied the list, only the flush is left, and nothing is waiting
 void __attribute__((destructor)) __libc_fini() {
-    int fn;
-    while (atexit_n > 0) { fn = atexit_fns[--atexit_n]; fn(); }
+    atexit_run();
     fflush(0);
 }
 
@@ -216,6 +242,9 @@ int __assert_fail(char *e, char *file, int line) {
 int abs(int v) { return v < 0 ? -v : v; }
 long labs(long v) { return v < 0 ? -v : v; }
 long long llabs(long long v) { return v < 0 ? -v : v; }
+div_t div(int n, int d) { div_t r; r.quot = n / d; r.rem = n % d; return r; }
+ldiv_t ldiv(long n, long d) { ldiv_t r; r.quot = n / d; r.rem = n % d; return r; }
+lldiv_t lldiv(long long n, long long d) { lldiv_t r; r.quot = n / d; r.rem = n % d; return r; }
 
 static int digit_of(int c) {
     if (c >= '0' && c <= '9') return c - '0';

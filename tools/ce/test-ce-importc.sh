@@ -21,13 +21,18 @@ for t in python3 mke2fs debugfs node; do
 done
 rm -rf $W; mkdir -p $W/stage/img $W/stage/src $W/stage/game $W/stage/private
 REV=test-ce-importc MADE=2026-01-01T00:00:00Z IMGG=test
-if node tools/ce/ce-import.mjs -q --images .c4pc/disk64 --db $W/host --id 1 --skip-games --rev $REV --made $MADE --img-g $IMGG > $W/host.out 2>&1; then
+# plan-cegcc's keys and --skip, on both sides (the machine's line: ce-importc-test.py's KEYS)
+if node tools/ce/ce-import.mjs -q --images .c4pc/disk64 --db $W/host --id 1 --skip-games --rev $REV --made $MADE --img-g $IMGG \
+     --compiler 'c4lc test' --cflags '-O -mfuse -g' --set cmp-test --skipped 'tests/quake.c4r: gcc failed' --skipped 'two' \
+     --skip c4ix-echo.c4r > $W/host.out 2>&1; then
   echo "  ok    the host's import: $(tail -1 $W/host.out | sed 's/^ce-import: //')"
 else
   echo "  FAIL  the host's import"; tail -5 $W/host.out; exit 1
 fi
 # the images, and the sources the host's import read (text, or changed since compiled)
 cp .c4pc/disk64/*.c4[rsl] $W/stage/img/
+# a second build for --drop and --gc in the machine: two small programs
+mkdir -p $W/stage/img2 && cp .c4pc/disk64/c4ix-echo.c4r .c4pc/disk64/c4ix-cat.c4r $W/stage/img2/
 node -e 'import(process.cwd() + "/tools/ce/ces1.mjs").then(({ readSnapshot }) => {
   const s = readSnapshot(process.argv[1]);
   for (const f of s.tables.files) if (f.flags & 9) console.log(s.str(f.path));

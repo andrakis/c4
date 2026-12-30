@@ -54,7 +54,8 @@ static int cfd = 0 - 1, cpid = 0 - 1, ceof;
 static char cbuf[4096];
 static int clen;
 static int child_start(char **av, int n) {
-    int p[2], s1, s2;
+    long p[2];
+    int s1, s2;
     if (upipe(p) < 0) return 0 - 1;
     ucloexec(p[0], 1);
     s1 = udup(1); s2 = udup(2);
@@ -583,7 +584,8 @@ static char ans[4096];
 // on its standard input (never an argument). 1, or 0
 static int acc_make_hash(char *pw, char *out) {
     char *av[4], got[200];
-    int in[2], o2[2], s0, s1, pid, n, k;
+    long in[2], o2[2];
+    int s0, s1, pid, n, k;
     out[0] = 0;
     if (upipe(in) < 0) return 0;
     if (upipe(o2) < 0) { uclose(in[0]); uclose(in[1]); return 0; }
@@ -687,7 +689,7 @@ static char *guest_done() {
 
 static char cur_path[LN], cur_comp[64], warns[4 * 96], err[LN], done_disk[16], wait_note[LN];
 
-static int secs() { int t[2]; if (uclock(1, t) < 0) return 0; return t[0]; }
+static int secs() { long t[2]; if (uclock(1, t) < 0) return 0; return t[0]; }
 static void start_probe() {
     char *av[3];
     av[0] = "c4si"; av[1] = "--probe"; av[2] = 0;

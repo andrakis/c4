@@ -4,14 +4,21 @@
 //   pkg install NAME[:ARCH]... | FILE.pkg...   (add) with what each depends on
 //                           and recommends; -n: what it would install, nothing done
 //   pkg remove NAME...      (del) its files, links and menu lines; refused
-//                           while an installed package depends on it (-f anyway)
+//                           while an installed package depends on it (-f anyway),
+//                           unless that one is named too; -n: what would go
 //   pkg upgrade [NAME...]   every installed package (or those) the repositories
 //                           have newer
 //   pkg update              every repository's INDEX fetched: how many packages
+//                           (a user's into ~/.cache/pkg)
 //   pkg list [-a]           installed; -a: everything in the repositories
 //   pkg search WORD         the repositories' names and summaries
 //   pkg info NAME|FILE.pkg  its manifest
-//   pkg files NAME          what it put where
+//   pkg show [NAME...]      every package as a program reads them: each
+//                           repository's state, then the newest stanza of
+//                           each name and what this system has of it (show)
+//   pkg files [-l] NAME     what it put where (-l: each file's size, each
+//                           link's target); one not installed: its file list
+//                           in the repository (files_repo)
 //   pkg owner PATH          which package a file came from
 //   pkg repair              every program 0755, /bin's and the packages', and
 //                           busybox-suid (su, passwd) setuid
@@ -41,10 +48,13 @@
 //                 word size otherwise)
 //   -P, --progress  only @ lines on stdout, for a program to read:
 //                 @pkg NAME KB, @progress KB_DONE KB_TOTAL PATH, @done NAME,
-//                 @error NAME TEXT; with -n @need NAME VERSION ARCH KB, @total KB;
+//                 @error NAME TEXT; with -n @need NAME VERSION ARCH KB, @total KB,
+//                 and remove's @remove NAME VERSION ARCH KB;
 //                 @fetch NAME BYTES before a package comes over HTTP(S)
 //                 (the installer counts it in its progress);
 //                 @restart last, where a new kernel waits for one
+//   -C            the kept copies of the repositories' INDEXes, nothing
+//                 fetched: for a command that changes nothing (kept copies)
 //   -y            a package needs a newer base than the system has: upgrade
 //                 base first without asking (as -P does; at a terminal pkg
 //                 asks, and with no one there it refuses without -y)
@@ -115,6 +125,12 @@
 // once seen, replayed, cannot take a machine back to older packages.
 // Going back is pkg revert's, which asks for a kept set by name (reverting,
 // below), and holds what it put back until pkg revert --undo (holds).
+//
+// Anyone may look (plan-pkggui P1, 2026-12-30): list, search, info, show,
+// files, owner and verify, and -n of install, remove, upgrade and revert,
+// which say what would be done and do nothing. A user's pkg fetches an INDEX
+// into ~/.cache/pkg, and takes a kept copy where it may (kept copies, below).
+// Only root changes the packages, and one pkg at a time (the lock, below).
 
 #include "c4ix_user.h"
 #include "archive.h"
@@ -138,6 +154,16 @@ static char want_arch[8];         // ix32 or ix64
 // its depends at ix32 too, and its /lib files at /lib32
 static char dep_arch[8];          // an ix32 package's depends: ix32, while they are planned
 static int lib32_on;              // installing an ix32 package on the 64-bit system
+// Anyone may look (plan-pkggui P1). A user's pkg (not root, no -R) fetches
+// into ~/.cache/pkg, never into root's /var/lib/pkg/index; a command that
+// changes nothing takes a kept copy of a network repository's INDEX where
+// the repository does not answer, a user's where the newer kept copy is
+// under a day old, and with -C always (kept copies, below)
+static int user_mode;             // not root, and no -R
+static char user_cache[512];      // $HOME/.cache/pkg; "" where there is no HOME
+static int cached_only;           // -C: kept copies of the INDEX only, nothing fetched
+static int reading;               // this command changes nothing (main)
+static int refresh;               // pkg update: fetched, a fresh kept copy or not
 
 // ---------------------------------------------------------------- small things
 
@@ -850,11 +876,21 @@ static int boot_disc() {
     return 0;
 }
 
+// where fetched files go, into O: a user's cache (user_mode), else D under
+// ROOT, made: O, or 0 where a user has no HOME to keep one in
+static char *fetch_dir(char *o, char *d) {
+    if (user_mode) { if (!user_cache[0]) return 0; ustrcpy(o, user_cache); }
+    else at(o, d);
+    arc_mkdirs(o);
+    return o;
+}
+
 // repository R's file REL (INDEX, ix32/NAME.pkg) as a path here, into OUT:
 // a directory's own, or fetched (INDEX into /var/lib/pkg/index, a package
-// into /var/cache/pkg, under ROOT): 0, or -1
+// into /var/cache/pkg, under ROOT; a user's both into ~/.cache/pkg): 0, or -1
 static int fetch(int r, char *rel, char *o) {
-    char url[PATHW], d[PATHW], n[64], *b;
+    char url[PATHW], d[PATHW], n[64], *b, *nocache;
+    nocache = "cannot be fetched by you: there is no HOME to keep a copy in (~/.cache/pkg)";
     if (!is_http(repos[r])) {
         upathjoin(o, PATHW, repos[r], rel);
         // the CD's packages (/etc/pkg.conf's repo /mnt/c4pc/pkgs): mounted first
@@ -864,21 +900,18 @@ static int fetch(int r, char *rel, char *o) {
     upathjoin(url, PATHW, repos[r], rel);
     if (!ustrncmp(rel, "sets/", 5)) {
         // sets/LIST, sets/SET/INDEX(.sig): /var/lib/pkg/index/R.sets.SET.INDEX
-        at(d, "/var/lib/pkg/index");
-        arc_mkdirs(d);
+        if (!fetch_dir(d, "/var/lib/pkg/index")) return fail(url, nocache, 0);
         uitoa(r, n);
         b = ustpcpy(ustpcpy(ustpcpy(ustpcpy(o, d), "/"), n), ".");
         while (*rel && b < o + PATHW - 1) { *b++ = *rel == '/' ? '.' : *rel; ++rel; }
         *b = 0;
     } else if (!ustrncmp(rel, "INDEX", 5)) {
         // INDEX and INDEX.sig, repository R's: /var/lib/pkg/index/INDEX.R(.sig)
-        at(d, "/var/lib/pkg/index");
-        arc_mkdirs(d);
+        if (!fetch_dir(d, "/var/lib/pkg/index")) return fail(url, nocache, 0);
         uitoa(r, n);
         ustpcpy(ustpcpy(ustpcpy(ustpcpy(o, d), "/INDEX."), n), rel + 5);
     } else {
-        at(d, "/var/cache/pkg");
-        arc_mkdirs(d);
+        if (!fetch_dir(d, "/var/cache/pkg")) return fail(url, nocache, 0);
         b = rel + ustrlen(rel);
         while (b > rel && b[-1] != '/') --b;
         upathjoin(o, PATHW, d, b);
@@ -991,30 +1024,156 @@ static int serial_none_ok(int r) {
 
 static char idx_serial[32];       // the serial of the INDEX index_from read last, "" for none
 
+// ---------------------------------------------------------------- kept copies
+//
+// A network repository's INDEX stays where it was fetched to (plan-pkggui
+// P1): root's in /var/lib/pkg/index (under ROOT), a user's in ~/.cache/pkg,
+// INDEX.R and INDEX.R.sig, R the repository's place in pkg.conf, with
+// INDEX.R.url saying which repository that was, written once the INDEX was
+// taken (its signature and serial good). A command that changes nothing
+// (reading) takes one where the repository does not answer; a user's pkg
+// where the newer kept copy is under a day old (pkg update fetches anyway);
+// -C always, and nothing is fetched. Of root's and the user's copy, the one
+// with the higher serial. Each is checked as a fetched one is: its
+// signature, and its serial against those kept.
+enum { KEPT_FRESH = 86400 };
+static char kept_state[MAXREPO][12];   // fetched; kept (fresh, or -C); old (the repository did not answer); dir; none
+static char kept_serial[MAXREPO][32];  // its INDEX's serial, "" none
+static int kept_age[MAXREPO];          // seconds since it was fetched; -1 not known
+static char kept_why[MAXREPO][320];    // why the repository was not used: what it answered
+
+// the first line's serial of the file at PATH into S (32), "" for none
+static void file_serial(char *path, char *s) {
+    char *b, *p;
+    int k;
+    s[0] = 0;
+    if (!(b = slurp(path, 0))) return;
+    if (!ustrncmp(b, "serial:", 7)) {
+        p = b + 7;
+        if (*p == ' ') ++p;
+        k = 0;
+        while (*p && *p != 10 && k < 31) s[k++] = *p++;
+        s[k] = 0;
+    }
+    free(b);
+}
+
+// seconds since PATH was written: -1 where its time or the clock is not known
+static int file_age(char *path) {
+    int st[ST_WORDS], t[2];
+    if (ustat2(path, st, ST_WORDS) < 0 || !st[ST_WTIME]) return 0 - 1;
+    if (uclock(0, t) < 0 || t[0] < DATE_FLOOR) return 0 - 1;
+    return t[0] > st[ST_WTIME] ? t[0] - st[ST_WTIME] : 0;
+}
+
+// the kept copy of repository R's INDEX in DIR: its paths into IX, SIG and
+// URL (the .url's): 1 if it is R's (INDEX, .sig and .url there, the url R's)
+static int kept_in(char *dir, int r, char *ix, char *sig, char *url) {
+    char n[16], *u, *e;
+    int ok;
+    uitoa(r, n);
+    ustpcpy(ustpcpy(ustpcpy(ix, dir), "/INDEX."), n);
+    ustpcpy(ustpcpy(sig, ix), ".sig");
+    ustpcpy(ustpcpy(url, ix), ".url");
+    if (!(u = slurp(url, 0))) return 0;
+    e = u; while (*e && *e != 10) ++e; *e = 0;
+    ok = !ustrcmp(u, repos[r]) && exists(ix) && exists(sig);
+    free(u);
+    return ok;
+}
+
+// the better kept copy of repository R's INDEX: its paths into IX and SIG;
+// its age (-1 not known), or -2 where there is none
+static int kept_best(int r, char *ix, char *sig) {
+    char d[PATHW], i2[PATHW], s2[PATHW], u2[PATHW], ser[32], best[32];
+    int pass, found, age;
+    found = 0;
+    age = 0 - 2;
+    pass = 0;
+    while (pass < 2) {
+        if (pass == 0) at(d, "/var/lib/pkg/index");
+        else if (user_mode && user_cache[0]) ustrcpy(d, user_cache);
+        else break;
+        if (kept_in(d, r, i2, s2, u2)) {
+            file_serial(i2, ser);
+            if (!found || ustrcmp(ser, best) > 0) {
+                found = 1;
+                ustrcpy(best, ser);
+                ustrcpy(ix, i2);
+                ustrcpy(sig, s2);
+                age = file_age(i2);
+            }
+        }
+        ++pass;
+    }
+    return age;
+}
+
 // repository R's INDEX, or REL there (sets/SET/INDEX: pkg revert's), its
 // stanzas added: 0, or -1 having said why not. SERIALS: held against the
 // serials kept (an INDEX asked for by name, a set's, is not)
 static int index_from(int r, char *rel, int serials) {
-    char path[PATHW], sig[PATHW], rs[PATHW], *b, *p, *s;
-    int k;
+    char path[PATHW], sig[PATHW], rs[PATHW], u[PATHW], ow[320], *b, *p, *s;
+    int k, net, main_ix, kept, fell, oh, age, got;
     idx_serial[0] = 0;
-    if (fetch(r, rel, path) < 0 || !(b = slurp(path, 0))) {
-        // the boot disk's own (/usr/share/pkgs: the page's, cli.js's) is
-        // empty on a disk made without it, c4pc's and an installed one's:
-        // no repository there, and nothing to say
-        if (!progress && !hush && ustrcmp(repos[r], "/usr/share/pkgs")) ufprintf(STDERR, "%s: no %s from %s\n", me, rel, repos[r]);
-        return 0 - 1;
-    }
-    // its signature (INDEX.sig): an HTTP repository's must be there and
-    // good; a directory's (the CD, a disk) is checked where it has one
     ustpcpy(ustpcpy(rs, rel), ".sig");
-    upathjoin(sig, PATHW, repos[r], rs);
-    k = 1;
-    if (is_http(repos[r])) {
-        if (fetch(r, rs, sig) < 0) k = fail(repos[r], "has no INDEX.sig: an unsigned repository is refused", 0) + 1;   // fail says -1: refused
-        else k = sig_good(path, sig, repos[r]);
-    } else if (exists(sig)) k = sig_good(path, sig, repos[r]);
-    if (!k) { free(b); return 0 - 1; }
+    main_ix = !ustrcmp(rel, "INDEX");
+    net = is_http(repos[r]) && main_ix;
+    kept = 0;
+    age = 0 - 2;
+    if (main_ix) { ustrcpy(kept_state[r], "none"); kept_serial[r][0] = 0; kept_age[r] = 0 - 1; kept_why[r][0] = 0; }
+    if (net) {
+        age = kept_best(r, path, sig);
+        kept_age[r] = age < 0 ? 0 - 1 : age;
+        if (cached_only || (user_mode && reading && !refresh && age >= 0 && age < KEPT_FRESH)) {
+            if (age < 0 - 1) {
+                ustrcpy(kept_why[r], "no copy of its INDEX is kept here");
+                return fail(repos[r], "has no kept copy of its INDEX", cached_only ? " (-C fetches nothing: pkg update, or without -C)" : 0);
+            }
+            kept = 1;
+            ustrcpy(kept_state[r], "kept");
+        }
+    }
+    if (!kept) {
+        // a kept copy may stand in: the repository's failure is held, for a line
+        fell = net && reading && age > 0 - 2;
+        oh = hush;
+        if (fell) { ustrcpy(ow, hush_why); hush = 1; hush_why[0] = 0; }
+        got = fetch(r, rel, path) == 0 && exists(path);
+        k = got ? 1 : 0;
+        // the kept copy's url goes until this one is taken
+        if (got && net) { ustpcpy(ustpcpy(u, path), ".url"); uunlink(u); }
+        // its signature (INDEX.sig): an HTTP repository's must be there and
+        // good; a directory's (the CD, a disk) is checked where it has one
+        upathjoin(sig, PATHW, repos[r], rs);
+        if (k && is_http(repos[r])) {
+            if (fetch(r, rs, sig) < 0) k = fail(repos[r], "has no INDEX.sig: an unsigned repository is refused", 0) + 1;   // fail says -1: refused
+            else k = sig_good(path, sig, repos[r]);
+        } else if (k && exists(sig)) k = sig_good(path, sig, repos[r]);
+        if (fell) {
+            if (main_ix) ustrcpy(kept_why[r], hush_why[0] ? hush_why : "no INDEX");
+            hush = oh;
+            ustrcpy(hush_why, ow);
+        }
+        // the repository did not answer, or not as it should: the kept copy
+        // (gone where the INDEX fetched over it was refused)
+        if (!k && fell && kept_best(r, path, sig) > 0 - 2) {
+            kept = 1;
+            ustrcpy(kept_state[r], "old");
+            if (!progress && !hush) ufprintf(STDERR, "%s: %s: %s: its INDEX as it was kept, from before\n", me, repos[r], kept_why[r]);
+        } else if (!k) {
+            // held above, and no copy to stand in after all: said now
+            if (fell) fail(repos[r], kept_why[r], 0);
+            // the boot disk's own (/usr/share/pkgs: the page's, cli.js's) is
+            // empty on a disk made without it, c4pc's and an installed one's:
+            // no repository there, and nothing to say
+            else if (!got && !progress && !hush && ustrcmp(repos[r], "/usr/share/pkgs")) ufprintf(STDERR, "%s: no %s from %s\n", me, rel, repos[r]);
+            if (net && !kept_why[r][0]) ustrcpy(kept_why[r], got ? "its INDEX was refused" : "did not answer");
+            return 0 - 1;
+        } else if (main_ix) { ustrcpy(kept_state[r], net ? "fetched" : "dir"); kept_age[r] = net ? 0 : 0 - 1; }
+    }
+    if (kept && !sig_good(path, sig, repos[r])) return 0 - 1;
+    if (!(b = slurp(path, 0))) return fail(path, "cannot be read", 0);
     if (!is_http(repos[r]) && !exists(sig) && !progress)
         ufprintf(STDERR, "%s: %s is not signed (no INDEX.sig): taken as it is, being a directory here\n", me, repos[r]);
     p = b;
@@ -1029,6 +1188,13 @@ static int index_from(int r, char *rel, int serials) {
         p = next_line(p);
         if (serials && is_http(repos[r]) && serial_ok(r, idx_serial) < 0) { free(b); return 0 - 1; }
     } else if (serials && is_http(repos[r]) && serial_none_ok(r) < 0) { free(b); return 0 - 1; }
+    if (main_ix) ustrcpy(kept_serial[r], idx_serial);
+    // fetched and taken: kept, its url said
+    if (net && !kept) {
+        ustpcpy(ustpcpy(u, path), ".url");
+        ustpcpy(ustpcpy(rs, repos[r]), "\n");
+        put_file(u, rs, ustrlen(rs));
+    }
     while (*p && nidx < MAXIDX) {
         s = p;
         // a stanza ends at a blank line
@@ -2679,6 +2845,17 @@ static int install(int argc, char **argv, int i) {
 
 // ---------------------------------------------------------------- removing
 
+// the names one pkg remove takes away together: one of them may depend on
+// another (the desktop's Packages window removes a group with its members)
+static char **going;
+static int ngoing;
+static int is_going(char *name) {
+    int k;
+    k = 0;
+    while (k < ngoing) { if (!ustrcmp(going[k], name)) return 1; ++k; }
+    return 0;
+}
+
 static int remove_one(char *name) {
     char *names[MAXPKG], *s, *p, v[LINEW], path[PATHW], w[PATHW], u[PATHW], hex[72], *av[3], *q;
     int n, k, kept, sz;
@@ -2691,13 +2868,24 @@ static int remove_one(char *name) {
     n = installed_all(names);
     k = 0;
     while (k < n && !force) {
-        if (ustrcmp(names[k], name) && (p = installed(names[k]))) {
+        if (ustrcmp(names[k], name) && !is_going(names[k]) && (p = installed(names[k]))) {
             field(p, "depends", v, LINEW);
             sz = in_list(v, name);
             if (!sz) { q = u; while (word(&q, w, PATHW)) if (in_list(v, w)) sz = 1; }
             if (sz) { ustpcpy(ustpcpy(w, names[k]), " depends on it"); return fail(name, w, " (-f to remove it anyway)"); }
         }
         ++k;
+    }
+    // -n: what would go, nothing done (until 2026-12-30 -n was not heard here,
+    // and the package went)
+    if (dry) {
+        field(s, "version", v, LINEW);
+        field(s, "arch", w, PATHW);
+        field(s, "size", u, PATHW);
+        sz = (uatoi(u) + 1023) / 1024;
+        if (progress) uprintf("@remove %s %s %s %d\n", name, v, w, sz);
+        else uprintf("%s %s (%s) %d KB: would be removed\n", name, v, w, sz);
+        return 0;
     }
     // its service off first
     if (field(s, "service", v, LINEW) && v[0] && !root[0]) {
@@ -2805,6 +2993,103 @@ static int search(char *w) {
     return 0;
 }
 
+// pkg show [NAME...] (plan-pkggui P1): everything a program needs to show
+// the packages -- the desktop's Packages window -- in one run. First
+//   @system ARCH compat32 0|1 uid N
+//   @index REPO STATE SERIAL AGE [WHY]   a line a repository
+// STATE: fetched; kept (its kept copy, fresh enough, or -C); old (the kept
+// copy, the repository not answering: WHY says what it said); dir (a
+// directory's); none (no INDEX: WHY). SERIAL - where there is none; AGE the
+// seconds since it was fetched, -1 where that is not known. Then a stanza
+// each, a blank line after it: each name's newest in the repositories, as its
+// INDEX has it, with
+//   repo: URL
+//   fits: yes | compat32 | no   (installs here; as a 32-bit program on the
+//                                64-bit system; not on this system)
+//   installed: VERSION | disk   (disk: the boot disk is made of it)
+//   held: yes                   (by pkg revert)
+// then each installed package no repository has, its record's +PKG, with
+// "repo: -". NAMEs given: only those named, or that provide one of them.
+static int show_wants(char *st, int argc, char **argv, int i) {
+    char n[256], v[LINEW];
+    if (i >= argc) return 1;
+    field(st, "name", n, 256);
+    field(st, "provides", v, LINEW);
+    while (i < argc) { if (!ustrcmp(n, argv[i]) || in_list(v, argv[i])) return 1; ++i; }
+    return 0;
+}
+static void show_stanza(char *st, char *repo) {
+    char n[256], a[16], v[256], *s;
+    int k;
+    out(st);
+    k = ustrlen(st);
+    if (k && st[k - 1] != 10) out("\n");
+    field(st, "name", n, 256);
+    field(st, "arch", a, 16);
+    uprintf("repo: %s\n", repo);
+    if (!ustrcmp(a, want_arch) || !ustrcmp(a, "all")) out("fits: yes\n");
+    else if (sizeof(int) == 8 && !ustrcmp(a, "ix32") && compat32()) out("fits: compat32\n");
+    else out("fits: no\n");
+    if ((s = installed(n))) { field(s, "version", v, 256); uprintf("installed: %s\n", v); free(s); }
+    else if (provided(n)) out("installed: disk\n");
+    if (is_held(n)) out("held: yes\n");
+    out("\n");
+}
+static int show(int argc, char **argv, int i) {
+    char **nm, **ver, *names[MAXPKG], *s;
+    int k, j, best, c, info[TASKINFO_WORDS], self, uid, r;
+    read_index();
+    self = getpid();
+    uid = 0 - 1;
+    k = 0;
+    while (k < TASKINFO_WORDS) info[k++] = 0;
+    k = 0;
+    while (utaskinfo(k, info)) { if (info[0] == self) { uid = info[TI_UID]; break; } ++k; }
+    uprintf("@system %s compat32 %d uid %d\n", want_arch, compat32(), uid);
+    r = 0;
+    while (r < nrepo) {
+        uprintf("@index %s %s %s %d", repos[r], kept_state[r][0] ? kept_state[r] : "none",
+                kept_serial[r][0] ? kept_serial[r] : "-", kept_age[r]);
+        if (kept_why[r][0]) uprintf(" %s", kept_why[r]);
+        out("\n");
+        ++r;
+    }
+    // each stanza's name and version, once
+    nm = malloc((nidx + 1) * sizeof(char *));
+    ver = malloc((nidx + 1) * sizeof(char *));
+    k = 0;
+    while (k < nidx) {
+        nm[k] = malloc(256); field(idx_st[k], "name", nm[k], 256);
+        ver[k] = malloc(256); field(idx_st[k], "version", ver[k], 256);
+        ++k;
+    }
+    // a name's newest, the first of them where two are the same
+    k = 0;
+    while (k < nidx) {
+        best = 1;
+        j = 0;
+        while (j < nidx && best) {
+            if (j != k && !ustrcmp(nm[j], nm[k])) { c = vercmp(ver[j], ver[k]); if (c > 0 || (c == 0 && j < k)) best = 0; }
+            ++j;
+        }
+        if (best && show_wants(idx_st[k], argc, argv, i)) show_stanza(idx_st[k], repos[idx_repo[k]]);
+        ++k;
+    }
+    // installed, and in no repository
+    c = installed_all(names);
+    k = 0;
+    while (k < c) {
+        j = 0;
+        while (j < nidx && ustrcmp(nm[j], names[k])) ++j;
+        if (j == nidx && (s = installed(names[k]))) {
+            if (show_wants(s, argc, argv, i)) show_stanza(s, "-");
+            free(s);
+        }
+        ++k;
+    }
+    return 0;
+}
+
 static int info(char *name) {
     char *s;
     int k, n;
@@ -2821,18 +3106,104 @@ static int info(char *name) {
     return 0;
 }
 
-static int files(char *name) {
-    char path[PATHW], *s, *p, w[PATHW], u[PATHW];
-    int k;
-    if (!(s = installed(name))) return fail(name, "is not installed", 0);
-    k = 0;
-    while (k < 2) {
-        if ((s = slurp(db(path, name, k ? "links" : "files"), 0))) {
-            p = s;
-            while (*p) { if (word(&p, w, PATHW)) { unesc(u, w, PATHW); uprintf("%s\n", u); } p = next_line(p); }
+// a package's file list as pkg files says it: +FILES's lines FL, then
+// +LINKS's LN. Each path; LONG (-l): a file's size after it, a link's
+// target ("NEW -> PATH"); -P: "@file PATH SIZE" and "@link NEW PATH", the
+// paths as +FILES writes them (\040 for a space: one word each)
+static int files_long;            // pkg files -l
+static void files_out(char *fl, char *ln) {
+    char w[PATHW], z[PATHW], u[PATHW], v[PATHW], *p;
+    p = fl;
+    while (p && *p) {
+        if (word(&p, w, PATHW)) {
+            word(&p, z, PATHW);
+            if (progress) uprintf("@file %s %s\n", w, z);
+            else { unesc(u, w, PATHW); if (files_long) uprintf("%s %s\n", u, z); else uprintf("%s\n", u); }
         }
-        ++k;
+        p = next_line(p);
     }
+    p = ln;
+    while (p && *p) {
+        if (word(&p, w, PATHW)) {
+            word(&p, z, PATHW);
+            if (progress) uprintf("@link %s %s\n", w, z);
+            else {
+                unesc(u, w, PATHW);
+                if (files_long) { unesc(v, z, PATHW); uprintf("%s -> %s\n", u, v); } else uprintf("%s\n", u);
+            }
+        }
+        p = next_line(p);
+    }
+}
+
+// -P's first line: whose list, its version, and where it came from
+// (installed: the records; list: the repository's file list; package: the
+// package itself, read where it lies)
+static void files_head(char *st, char *from) {
+    char n[256], v[256];
+    if (!progress) return;
+    field(st, "name", n, 256);
+    field(st, "version", v, 256);
+    uprintf("@files %s %s %s\n", n, v, from);
+}
+
+// NAME's files where it is not installed (plan-pkggui P2): its file list in
+// the repository -- NAME_VERSION_ARCH.files beside the package, whose SHA-256
+// is the INDEX's files-sha256: -- fetched once into the cache and taken from
+// there while it is still the INDEX's; a directory's package read where it
+// lies when it has no list (a set from before the lists, on a CD or a disk)
+static int files_repo(char *name) {
+    char file[PATHW], rel[PATHW], path[PATHW], d[PATHW], want[80], hex[72], *b, *l;
+    int k, r, len, has;
+    if ((k = find(name, want_arch)) < 0) return fail(name, "is neither installed nor in a repository", 0);
+    r = idx_repo[k];
+    field(idx_st[k], "file", file, PATHW);
+    len = ustrlen(file);
+    if (len < 5 || ustrcmp(file + len - 4, ".pkg")) return fail(name, "has no package file in its INDEX", 0);
+    ustrcpy(rel, file);
+    ustrcpy(rel + len - 4, ".files");
+    has = field(idx_st[k], "files-sha256", want, 80) && ustrlen(want) == 64;
+    if (!is_http(repos[r])) {
+        upathjoin(path, PATHW, repos[r], rel);
+        if (!has || !exists(path)) {
+            upathjoin(path, PATHW, repos[r], file);
+            if (!exists(path) && !ustrncmp(repos[r], "/mnt/c4pc", 9)) boot_disc();
+            if (read_meta(path) < 0) return fail(path, "is not a package", 0);
+            files_head(idx_st[k], "package");
+            files_out(m_files, m_links);
+            return 0;
+        }
+    } else {
+        if (!has) return fail(name, "has no file list in its repository (a set from before 2026-12-30): its files are known once it is installed", 0);
+        // kept from before, where it is still the one INDEX names
+        b = rel + ustrlen(rel);
+        while (b > rel && b[-1] != '/') --b;
+        path[0] = 0;
+        if (fetch_dir(d, "/var/cache/pkg")) upathjoin(path, PATHW, d, b);
+        if (!path[0] || sha_file(path, hex) < 0 || ustrcmp(hex, want))
+            if (fetch(r, rel, path) < 0) return 0 - 1;
+    }
+    if (has && (sha_file(path, hex) < 0 || ustrcmp(hex, want))) {
+        if (is_http(repos[r])) uunlink(path);
+        return fail(name, "its file list is not the one INDEX names (files-sha256)", 0);
+    }
+    if (!(b = slurp(path, 0))) return fail(path, "cannot be read", 0);
+    // +FILES's lines, then a line "+LINKS", then +LINKS's
+    l = b;
+    while (*l && ustrncmp(l, "+LINKS\n", 7)) l = next_line(l);
+    if (*l) { *l = 0; l = l + 7; }
+    files_head(idx_st[k], "list");
+    files_out(b, l);
+    free(b);
+    return 0;
+}
+
+static int files(char *name) {
+    char path[PATHW], *s;
+    if (!(s = installed(name))) return files_repo(name);
+    files_head(s, "installed");
+    files_out(slurp(db(path, name, "files"), 0), slurp(db(path, name, "links"), 0));
+    free(s);
     return 0;
 }
 
@@ -3358,6 +3729,84 @@ static int am_root() {
     return 1;
 }
 
+// a user's cache, $HOME/.cache/pkg, into user_cache ("" with no HOME)
+static void user_cache_find() {
+    char **e, *h;
+    int n;
+    user_cache[0] = 0;
+    e = uenviron();
+    while (e && *e) {
+        if (!ustrncmp(*e, "HOME=", 5)) {
+            h = *e + 5;
+            n = ustrlen(h);
+            while (n > 1 && h[n - 1] == '/') --n;
+            if (h[0] == '/' && n < PATHW - 16) {
+                memcpy(user_cache, h, n);
+                user_cache[n] = 0;
+                ustrcat(user_cache, n > 1 ? "/.cache/pkg" : ".cache/pkg");
+            }
+            return;
+        }
+        ++e;
+    }
+}
+
+// ---------------------------------------------------------------- the lock
+//
+// One pkg at a time changes a system (plan-pkggui P1: the Packages window and
+// a Terminal could otherwise both write the records): /usr/lib/pkg/lock, a
+// directory, made or found in one call, with "pid" in it saying whose. A
+// second pkg is refused, naming the first; the lock of one that has ended (a
+// crash, a restart) is taken over. Not with -R: a disk being filled has no
+// one else at it, and a pid in its lock would be another boot's.
+static char lock_dir[PATHW];
+static int lock_held;
+static int task_alive(int pid) {
+    int info[TASKINFO_WORDS], i;
+    i = 0; while (i < TASKINFO_WORDS) info[i++] = 0;
+    i = 0;
+    while (utaskinfo(i, info)) { if (info[0] == pid) return 1; ++i; }
+    return 0;
+}
+static int lock_take() {
+    char pf[PATHW], n[24], *b;
+    int pid, tries;
+    if (root[0]) return 0;
+    arc_mkdirs("/usr/lib/pkg");
+    ustrcpy(lock_dir, "/usr/lib/pkg/lock");
+    upathjoin(pf, PATHW, lock_dir, "pid");
+    tries = 0;
+    while (umkdir(lock_dir) < 0) {
+        pid = 0;
+        if ((b = slurp(pf, 0))) { pid = uatoi(b); free(b); }
+        if (pid > 0 && pid != getpid() && task_alive(pid)) {
+            uitoa(pid, n);
+            return fail(0, "another pkg is changing the packages: pid ", n);
+        }
+        // made a moment ago, its pid not written yet: a second's grace
+        if (pid <= 0 && tries < 2) { umsleep(500); ++tries; continue; }
+        // its pkg has ended: taken over
+        uunlink(pf);
+        uunlink(lock_dir);
+        if (++tries > 6) return fail(0, "/usr/lib/pkg/lock cannot be taken", 0);
+    }
+    // written in place (put_file's work file left by a crash would keep the
+    // directory from going)
+    uitoa(getpid(), n);
+    ustrcat(n, "\n");
+    if ((pid = uopen(pf, O_WR | O_CREATE | O_TRUNCATE)) >= 0) { write(pid, n, ustrlen(n)); uclose(pid); }
+    lock_held = 1;
+    return 0;
+}
+static void lock_drop() {
+    char pf[PATHW];
+    if (!lock_held) return;
+    upathjoin(pf, PATHW, lock_dir, "pid");
+    uunlink(pf);
+    uunlink(lock_dir);
+    lock_held = 0;
+}
+
 // ---------------------------------------------------------------- pkg repo
 //
 // The public repository's line in /etc/pkg.conf (under ROOT), and the
@@ -3447,16 +3896,71 @@ static int repo_cmd(char *how) {
 }
 
 static int usage() {
-    err("usage: pkg [-R ROOT] [--repo DIR|URL]... [--ca FILE] [--arch ix32|ix64] [-P] [-n] [-y] [-f] [--no-recommends] COMMAND ...\n"
-        "  install|add NAME[:ARCH]|FILE.pkg...   remove|del NAME...   upgrade [NAME...]   repair\n"
-        "  list [-a]   search WORD   info NAME|FILE.pkg   files NAME   owner PATH   verify [NAME]\n"
+    err("usage: pkg [-R ROOT] [--repo DIR|URL]... [--ca FILE] [--arch ix32|ix64] [-P] [-n] [-C] [-y] [-f] [--no-recommends] COMMAND ...\n"
+        "  install|add NAME[:ARCH]|FILE.pkg...   remove|del NAME...   upgrade [NAME...]   update   repair\n"
+        "  list [-a]   search WORD   info NAME|FILE.pkg   show [NAME...]   files [-l] NAME   owner PATH   verify [NAME]\n"
         "  revert [SET [-n] | --undo]   repo [--https | --http | --off]\n");
     return 2;
 }
 
+// the command, once main has checked who may run it
+static int run(char *cmd, int argc, char **argv, int i) {
+    int r;
+    if (!ustrcmp(cmd, "repair")) {
+        r = fix_modes();
+        if (!progress) uprintf("%s: %d programs made 0755\n", me, r);
+        keep();
+        return 0;
+    }
+    if (!ustrcmp(cmd, "install") || !ustrcmp(cmd, "add")) {
+        if (i >= argc) return usage();
+        r = install(argc, argv, i);
+        restart_ask(!r);
+        return r;
+    }
+    if (!ustrcmp(cmd, "remove") || !ustrcmp(cmd, "del")) {
+        r = 0;
+        if (i >= argc) return usage();
+        going = argv + i;
+        ngoing = argc - i;
+        while (i < argc) { if (remove_one(argv[i]) < 0) r = 1; ++i; }
+        if (!dry) keep();
+        return r;
+    }
+    // -f: the hold pkg revert left lifted first (holds)
+    if (!ustrcmp(cmd, "upgrade")) { if (force) held_lift(dry); r = upgrade(argc, argv, i); restart_ask(!r); return r; }
+    if (!ustrcmp(cmd, "revert")) {
+        if (i >= argc) return revert_list();
+        if (!ustrcmp(argv[i], "--undo")) {
+            if (!held_lift(dry) && !progress) uprintf("%s: nothing is held by pkg revert\n", me);
+            r = upgrade(argc, argv, argc);
+            restart_ask(!r);
+            return r;
+        }
+        r = revert(argv[i]) < 0;
+        restart_ask(!r);
+        return r;
+    }
+    if (!ustrcmp(cmd, "update")) {
+        read_index();
+        if (!progress) uprintf("%s: %d packages in %d repositories\n", me, nidx, nrepo);
+        return nrepo && nidx ? 0 : 1;
+    }
+    if (!ustrcmp(cmd, "repo")) return repo_cmd(i < argc ? argv[i] : 0);
+    if (!ustrcmp(cmd, "show")) return show(argc, argv, i);
+    if (!ustrcmp(cmd, "list")) return list(i < argc && !ustrcmp(argv[i], "-a"));
+    if (!ustrcmp(cmd, "search") && i < argc) return search(argv[i]);
+    if (!ustrcmp(cmd, "info") && i < argc) return info(argv[i]) < 0;
+    if (!ustrcmp(cmd, "files") && i < argc && !ustrcmp(argv[i], "-l")) { files_long = 1; ++i; }
+    if (!ustrcmp(cmd, "files") && i < argc) return files(argv[i]) < 0;
+    if (!ustrcmp(cmd, "owner") && i < argc) return owner(argv[i]) < 0;
+    if (!ustrcmp(cmd, "verify")) return verify(i < argc ? argv[i] : 0);
+    return usage();
+}
+
 int main(int argc, char **argv) {
     char *cmd;
-    int i, r;
+    int i, r, k;
     M32 = (1 << 16);
     M32 = (M32 * M32) - 1;
     if (sizeof(int) == 4) M32 = 0 - 1;
@@ -3474,6 +3978,7 @@ int main(int argc, char **argv) {
         else if (!ustrcmp(argv[i], "--arch") && i + 1 < argc) ustrcpy(want_arch, argv[++i]);
         else if (!ustrcmp(argv[i], "-P") || !ustrcmp(argv[i], "--progress")) progress = 1;
         else if (!ustrcmp(argv[i], "-n")) dry = 1;
+        else if (!ustrcmp(argv[i], "-C") || !ustrcmp(argv[i], "--cached")) cached_only = 1;
         else if (!ustrcmp(argv[i], "-y")) yes = 1;
         else if (!ustrcmp(argv[i], "-f")) force = 1;
         else if (!ustrcmp(argv[i], "--no-recommends")) norec = 1;
@@ -3482,61 +3987,34 @@ int main(int argc, char **argv) {
     }
     if (i >= argc) return usage();
     cmd = argv[i++];
+    // revert SET -n: its -n comes after SET
+    if (!ustrcmp(cmd, "revert") && i + 1 < argc && !ustrcmp(argv[i + 1], "-n")) dry = 1;
     r = root[0] || am_root();
     may_keep = r;
-    if (!r && (!ustrcmp(cmd, "install") || !ustrcmp(cmd, "add") || !ustrcmp(cmd, "remove") ||
-        !ustrcmp(cmd, "del") || !ustrcmp(cmd, "upgrade") || !ustrcmp(cmd, "update") || !ustrcmp(cmd, "repair") ||
-        (!ustrcmp(cmd, "revert") && i < argc) || (!ustrcmp(cmd, "repo") && i < argc && !dry))) {
+    user_mode = !r;
+    if (user_mode) user_cache_find();
+    refresh = !ustrcmp(cmd, "update");
+    // what changes the system: root's alone, and one pkg at a time. A user
+    // may ask what it would do (-n: plan-pkggui P1), and pkg update fetches a
+    // user's INDEX into ~/.cache/pkg
+    k = !ustrcmp(cmd, "install") || !ustrcmp(cmd, "add") || !ustrcmp(cmd, "remove") || !ustrcmp(cmd, "del") ||
+        !ustrcmp(cmd, "upgrade") || !ustrcmp(cmd, "repair") || (!ustrcmp(cmd, "revert") && i < argc) ||
+        (!ustrcmp(cmd, "repo") && i < argc && !dry);
+    if (!r && ((k && !dry) || !ustrcmp(cmd, "repair") || (!ustrcmp(cmd, "repo") && i < argc && !dry))) {
         if (progress) uprintf("@error - only root may change the packages\n");
         else err("pkg: only root may change the packages\n");
         return 1;
     }
+    reading = !(k || refresh) || dry;
+    // -C: the kept copies, for a command that changes nothing
+    if (cached_only && !reading) {
+        if (progress) uprintf("@error - -C is for a command that changes nothing\n");
+        else err("pkg: -C is for a command that changes nothing\n");
+        return 2;
+    }
     find_records(r && !dry);
-    if (!ustrcmp(cmd, "repair")) {
-        r = fix_modes();
-        if (!progress) uprintf("%s: %d programs made 0755\n", me, r);
-        keep();
-        return 0;
-    }
-    if (!ustrcmp(cmd, "install") || !ustrcmp(cmd, "add")) {
-        if (i >= argc) return usage();
-        r = install(argc, argv, i);
-        restart_ask(!r);
-        return r;
-    }
-    if (!ustrcmp(cmd, "remove") || !ustrcmp(cmd, "del")) {
-        r = 0;
-        if (i >= argc) return usage();
-        while (i < argc) { if (remove_one(argv[i]) < 0) r = 1; ++i; }
-        keep();
-        return r;
-    }
-    // -f: the hold pkg revert left lifted first (holds)
-    if (!ustrcmp(cmd, "upgrade")) { if (force) held_lift(dry); r = upgrade(argc, argv, i); restart_ask(!r); return r; }
-    if (!ustrcmp(cmd, "revert")) {
-        if (i >= argc) return revert_list();
-        if (!ustrcmp(argv[i], "--undo")) {
-            if (!held_lift(dry) && !progress) uprintf("%s: nothing is held by pkg revert\n", me);
-            r = upgrade(argc, argv, argc);
-            restart_ask(!r);
-            return r;
-        }
-        if (i + 1 < argc && !ustrcmp(argv[i + 1], "-n")) dry = 1;
-        r = revert(argv[i]) < 0;
-        restart_ask(!r);
-        return r;
-    }
-    if (!ustrcmp(cmd, "update")) {
-        read_index();
-        if (!progress) uprintf("%s: %d packages in %d repositories\n", me, nidx, nrepo);
-        return nrepo && nidx ? 0 : 1;
-    }
-    if (!ustrcmp(cmd, "repo")) return repo_cmd(i < argc ? argv[i] : 0);
-    if (!ustrcmp(cmd, "list")) return list(i < argc && !ustrcmp(argv[i], "-a"));
-    if (!ustrcmp(cmd, "search") && i < argc) return search(argv[i]);
-    if (!ustrcmp(cmd, "info") && i < argc) return info(argv[i]) < 0;
-    if (!ustrcmp(cmd, "files") && i < argc) return files(argv[i]) < 0;
-    if (!ustrcmp(cmd, "owner") && i < argc) return owner(argv[i]) < 0;
-    if (!ustrcmp(cmd, "verify")) return verify(i < argc ? argv[i] : 0);
-    return usage();
+    if (k && !dry && lock_take() < 0) return 1;
+    r = run(cmd, argc, argv, i);
+    lock_drop();
+    return r;
 }

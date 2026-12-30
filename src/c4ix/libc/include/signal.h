@@ -11,6 +11,9 @@
 
 #ifndef __C4IX_SIGNAL_H
 #define __C4IX_SIGNAL_H 1
+#if defined(__cplusplus) && defined(__c4_gcc__)
+extern "C" {
+#endif
 #include "libc.h"
 
 // macros, as C has them: programs ask #ifdef SIGWINCH (nano, ncurses, Busybox)
@@ -94,19 +97,22 @@ typedef struct __c4ix_siginfo {
 enum { SIG_BLOCK = 0, SIG_UNBLOCK = 1, SIG_SETMASK = 2 };
 
 sighandler_t signal(int sig, sighandler_t h);
-int sigaction(int sig, struct sigaction *act, struct sigaction *old);
-int sigprocmask(int how, sigset_t *set, sigset_t *old);
-int pthread_sigmask(int how, sigset_t *set, sigset_t *old);
-int sigsuspend(sigset_t *mask);
+int sigaction(int sig, const struct sigaction *act, struct sigaction *old);
+int sigprocmask(int how, const sigset_t *set, sigset_t *old);
+int pthread_sigmask(int how, const sigset_t *set, sigset_t *old);
+int sigsuspend(const sigset_t *mask);
 int sigpending(sigset_t *set);               // come while blocked, and waiting
-int sigwait(sigset_t *set, int *sig);        // one of SET, blocked, taken when it waits (L7)
+int sigwait(const sigset_t *set, int *sig);        // one of SET, blocked, taken when it waits (L7)
 int sigemptyset(sigset_t *s);
 int sigfillset(sigset_t *s);
 int sigaddset(sigset_t *s, int sig);
 int sigdelset(sigset_t *s, int sig);
-int sigismember(sigset_t *s, int sig);
-int sigisemptyset(sigset_t *s);
+int sigismember(const sigset_t *s, int sig);
+int sigisemptyset(const sigset_t *s);
 int kill(int pid, int sig);
 int raise(int sig);
 
+#if defined(__cplusplus) && defined(__c4_gcc__)
+}
+#endif
 #endif

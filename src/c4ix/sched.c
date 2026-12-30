@@ -1642,6 +1642,14 @@ static void sched_trap(int interval, int trap, int param, int mode, int a, int b
     if ((net_up || net_tcp) && d != net_ms) net_tick(d);
     // the queues: what nothing says has happened (sched_tick)
     if (d != sched_tickms) sched_tick(d);
+    // ... and what they did to this trap's own task. The tick sends each
+    // alarm that is due (sched_alarms), and SIGALRM's default ends the task
+    // there and then (ck_kill), in whatever trap it is in; as may a shutdown's
+    // sweep. Ended so, it is only switched away from, as one killed by another
+    // CPU is (above): served, its call to sleep put the zombie back to sleep
+    // (task_state), a task again that never ran, and its parent waited for
+    // it for ever (pipetest's sigdfl, test-c4ix-pipe32)
+    if (me && me->state == TS_ZOMBIE) trap = C4IX_TRAP_SOFT_IRQ;
 
     // no nested switches while kernel structures move
     __c4_configure(C4IX_CONF_INTERVAL, 0);

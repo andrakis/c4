@@ -758,6 +758,18 @@ int tcflush(int fd, int q) {
     return isatty(fd) ? 0 : -1;
 }
 int tcdrain(int fd) { return isatty(fd) ? 0 : -1; }
+int tcflow(int fd, int action) {
+    if (action < TCOOFF || action > TCION) { errno = EINVAL; return -1; }
+    return isatty(fd) ? 0 : -1;
+}
+int tcsendbreak(int fd, int duration) { return isatty(fd) ? 0 : -1; }
+// ctermid: the controlling terminal by the name POSIX allows for it
+char *ctermid(char *s) {
+    static char b[L_ctermid];
+    if (!s) s = b;
+    strcpy(s, "/dev/tty");
+    return s;
+}
 
 int ttyname_r(int fd, char *buf, int n) {
     char t[24];

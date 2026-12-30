@@ -23,8 +23,8 @@
 #include "desktop.h"
 
 enum { TOOL_H = 32, BAN_H = 22, STAT_H = 22, SPW = 6, CAT_MIN = 110, CAT_W = 170, LIST_MIN = 300,
-       ROW_H = 16, HDR_H = 18, TAB_H = 22, SB = 16, FIND_X = 350, FIND_W = 180, MAXCAT = 48,
-       APPLY_X = 92, UNDO_X = 188, BTN_W = 90,
+       ROW_H = 16, HDR_H = 18, TAB_H = 22, SB = 16, FIND_X = 436, FIND_W = 180, MAXCAT = 48,
+       APPLY_X = 92, UNDO_X = 188, UPALL_X = 284, BTN_W = 90, FIND_L = 386,
        DLINES = 8192, DBUF = 524288, CHW = 6 };
 enum { FO_LIST = 0, FO_CATS = 1, FO_FIND = 2 };
 enum { T_ABOUT = 0, T_DEPS = 1, T_FILES = 2, NTABS = 3 };
@@ -212,6 +212,14 @@ static void relist(struct pkgs *s) {
 
 static struct pq_pkg *chosen(struct pkgs *s) { return s->sel >= 0 && s->sel < s->nvis ? &pq->pk[s->vis[s->sel]] : 0; }
 
+// the updates there are, not counting what is held (pkg upgrade passes those over)
+static int updates() {
+    int k, n;
+    n = 0; k = 0;
+    while (k < pq->n) { if ((pq->pk[k].flags & PF_UPD) && !(pq->pk[k].flags & PF_HELD) && listed(&pq->pk[k])) ++n; ++k; }
+    return n;
+}
+
 // ---- sizes and ages, in words ----
 
 // bytes: "512 B", "340 KB", "12.4 MB"
@@ -310,7 +318,8 @@ static void about(struct pq_pkg *k, int width) {
         if (k->flags & PF_UPD) { ui_cat(buf, "; "); ui_cat(buf, k->ver); ui_cat(buf, " is newer"); }
         dl_line('n', buf);
     } else dl_line('n', "Not installed");
-    if (k->flags & PF_HELD) dl_line('n', "Held at its version by pkg revert");
+    if (k->flags & PF_HELD) dl_line('n', "Held at its version by pkg revert (Lift the hold: pkg revert --undo)");
+    if ((k->flags & PF_OFFLINE) && !(k->flags & PF_INST)) { ui_cpy(buf, "Needs the network: "); ui_cat(buf, repo_name(k->repo)); ui_cat(buf, " cannot be reached now"); dl_wrap('e', buf, width); }
     if (k->flags & PF_SYS) dl_line('g', "Part of the system: pkg will not remove it");
     ui_cpy(buf, "Size: ");
     if (k->kb) { kbytes(a, k->kb); ui_cat(buf, a); ui_cat(buf, " to download, "); }
@@ -700,7 +709,7 @@ static void draw_list(struct pkgs *s, struct lay *L) {
     k = s->top;
     while (k < s->nvis && k < s->top + rows) {
         p = &pq->pk[s->vis[k]];
-        fg = C_DARK;
+        fg = (p->flags & PF_OFFLINE) && !(p->flags & PF_INST) ? C_GREY : C_DARK;
         if (k == s->sel) {
             d_rect(L->lx + 2, y, L->lw - 4 - SB, ROW_H, s->focus == FO_LIST ? C_SEL : ui_mix(C_WHITE, C_SEL, 1, 3));
             if (s->focus == FO_LIST) fg = C_WHITE;
@@ -750,11 +759,13 @@ static void draw_details(struct pkgs *s, struct lay *L) {
         ++k;
     }
     if (dn > rows) ui_scrollbar(L->lx + L->lw - 2 - SB, L->dy + TAB_H + 1, L->dh - 3, dn, rows, s->dtop);
+    if (s->tab == T_ABOUT && chosen(s) && (chosen(s)->flags & PF_HELD) && s->may)
+        ui_button(L->lx + L->lw - 130 - (dn > rows ? SB : 0), L->dy + TAB_H + L->dh - 32, 116, 24, "Lift the hold", 0, 0);
 }
 
 // ---- the page over the list: the plan, the changes running, their end ----
 
-static char *op_word(int op) { return op == MK_REMOVE ? "remove" : op == MK_UPGRADE ? "upgrade" : op == MK_REINSTALL ? "install again" : "install"; }
+static char *op_word(int op) { return op == MK_REMOVE ? "remove" : op == MK_UPGRADE ? "upgrade" : op == MK_REINSTALL ? "install again" : op == MK_UNHOLD ? "lift the hold" : "install"; }
 
 // the plan's changes of kind OP, under TITLE; the bytes they add or take into *DISK
 static void page_chg(int op, char *title, long long *disk) {
@@ -774,12 +785,48 @@ static void page_chg(int op, char *title, long long *disk) {
             a[0] = 0;
             if (op != MK_REMOVE && c->kb) kbytes(a, c->kb);
             dl_pair('i', buf, a);
+            // (an upgrade or a reinstall takes about the room the version there takes)
             j = pq_find(c->name);
-            if (j >= 0) *disk = *disk + (op == MK_REMOVE ? 0 - (long long)pq->pk[j].size : (long long)pq->pk[j].size);
+            if (j >= 0 && (op == MK_REMOVE || op == MK_INSTALL)) *disk = *disk + (op == MK_REMOVE ? 0 - (long long)pq->pk[j].size : (long long)pq->pk[j].size);
         }
         ++k;
     }
     if (n) dl_line('n', "");
+}
+
+// the plan's installs whose repository is not answering: refused, as pkg would refuse them
+// when it came to fetch them (once a plan, each said in the log)
+static int off_said;
+static void offline_check() {
+    int k, j;
+    struct pq_chg *c;
+    char l[PQ_LINE];
+    if (pq->ap != AP_PLANNED) { off_said = 0; return; }
+    if (off_said) return;
+    off_said = 1;
+    k = 0;
+    while (k < pq->nchg) {
+        c = &pq->chg[k];
+        j = 0;
+        while (j < pq->n && !ui_eq(pq->pk[j].name, c->name)) ++j;
+        if (c->op != MK_REMOVE && j < pq->n && (pq->pk[j].flags & PF_OFFLINE)) {
+            ui_cpy(l, c->name); ui_cat(l, ": needs the network: "); ui_ncat(l, repo_name(pq->pk[j].repo), PQ_LINE); ui_ncat(l, " cannot be reached now", PQ_LINE);
+            if (pq->aplog && pq->aplen + ui_len(l) + 2 < PQ_LOG) { ui_cpy(pq->aplog + pq->aplen, l); pq->aplen = pq->aplen + ui_len(l); pq->aplog[pq->aplen++] = 10; pq->aplog[pq->aplen] = 0; }
+            ++pq->nerr;
+        }
+        ++k;
+    }
+}
+// the kernel or the base system among the plan's
+static int sys_first() {
+    int k, j;
+    k = 0;
+    while (k < pq->nchg) {
+        j = pq_find(pq->chg[k].name);
+        if (pq->chg[k].op != MK_REMOVE && j >= 0 && (pq->pk[j].flags & PF_SYS)) return 1;
+        ++k;
+    }
+    return 0;
 }
 
 static void page_log(int width) {
@@ -800,15 +847,18 @@ static void page_build(struct pkgs *s, int width) {
     s->dname[0] = 0; s->dgen = 0;     // the details built again after
     if (s->mode == MD_CHANGES) {
         if (pq->ap == AP_PLANNING) { dl_line('g', "Asking pkg what the marks bring..."); return; }
-        dl_line('b', pq->nerr ? "pkg cannot make these changes as they are:" : "These changes will be made:");
+        offline_check();
+        dl_line('b', pq->nerr ? "These changes cannot be made as they are:" : "These changes will be made:");
         dl_line('n', "");
         if (pq->nerr) { page_log(width); dl_line('n', ""); dl_line('g', "Change the marks, then Apply again."); return; }
+        if (pq->unhold) { dl_line('b', "The hold pkg revert put on the packages is lifted (pkg revert --undo)"); dl_line('n', ""); }
         disk = 0;
         page_chg(MK_REMOVE, "To remove", &disk);
         page_chg(MK_INSTALL, "To install", &disk);
         page_chg(MK_UPGRADE, "To upgrade", &disk);
         page_chg(MK_REINSTALL, "To install again", &disk);
-        if (!pq->nchg) dl_line('g', "Nothing to do: pkg says each is as marked already.");
+        if (!pq->nchg) dl_line('g', pq->unhold ? "Nothing then needs upgrading." : "Nothing to do: pkg says each is as marked already.");
+        else if (sys_first()) dl_line('g', "The kernel and the base system come first, as pkg orders them; a new kernel runs after a restart.");
         ui_cpy(buf, "Download: "); kbytes(a, pq->total_kb); ui_cat(buf, pq->total_kb ? a : "nothing");
         ui_cat(buf, "; on disk: ");
         if (disk < 0) { ui_cat(buf, "-"); disk = 0 - disk; } else ui_cat(buf, "+");
@@ -826,6 +876,7 @@ static void page_build(struct pkgs *s, int width) {
         else dl_line('n', "");
     } else if (pq->ap == AP_DONE) {
         ui_cpy(buf, "Done: "); ui_num(buf + ui_len(buf), pq->ndone); ui_cat(buf, pq->ndone == 1 ? " package changed." : " packages changed.");
+        if (pq->unhold) ui_cat(buf, " The hold is lifted.");
         dl_line('b', buf);
         dl_line('n', pq->restart ? "A new kernel is installed: it runs once the machine restarts." : "");
     } else {
@@ -869,7 +920,7 @@ static void draw_page(struct pkgs *s, struct lay *L) {
     // the progress of the package now
     if (s->mode == MD_RUN && pq->ap == AP_RUNNING && pq->pall > 0) ui_progress(L->lx + 12, by - 30, L->lw - 24, 16, pq->pdone, pq->pall);
     if (s->mode == MD_CHANGES) {
-        if (pq->ap == AP_PLANNED && !pq->nerr && pq->nchg) ui_button(L->lx + L->lw - 200, by, 90, 24, "Apply", 0, 1);
+        if (pq->ap == AP_PLANNED && !pq->nerr && (pq->nchg || pq->unhold)) ui_button(L->lx + L->lw - 200, by, 90, 24, "Apply", 0, 1);
         ui_button(L->lx + L->lw - 100, by, 90, 24, "Back", 0, 0);
     } else if (pq->ap != AP_RUNNING) ui_button(L->lx + L->lw - 100, by, 90, 24, "Close", 0, 1);
 }
@@ -896,8 +947,10 @@ void pkgs_draw(struct win *w, int ox, int oy, int cw, int ch, int focused) {
     ui_cpy(buf, "Apply ("); ui_num(buf + ui_len(buf), pq_nmarks()); ui_cat(buf, ")");
     ui_button(APPLY_X, 5, BTN_W, 22, buf, s->mode != MD_LIST, 0);
     ui_button(UNDO_X, 5, BTN_W, 22, "Undo marks", s->mode != MD_LIST, 0);
+    ui_button(UPALL_X, 5, BTN_W, 22, "Upgrade all", s->mode != MD_LIST, 0);
+    if (s->mode != MD_LIST || !s->may || !updates()) { d_rect(UPALL_X + 2, 7, BTN_W - 4, 18, ui_mix(C_LIGHT, C_FACE, 1, 2)); d_text(UPALL_X + (BTN_W - 66) / 2, 10, C_GREY, F_SANS, "Upgrade all"); }
     if (s->mode != MD_LIST || !pq_nmarks() || !s->may) { d_rect(APPLY_X + 2, 7, BTN_W - 4, 18, ui_mix(C_LIGHT, C_FACE, 1, 2)); d_text(APPLY_X + (BTN_W - ui_len(buf) * 6) / 2, 10, C_GREY, F_SANS, buf); }
-    d_text(FIND_X - 50, 10, C_DARK, F_SANS, "Search:");
+    d_text(FIND_L, 10, C_DARK, F_SANS, "Search:");
     ui_field(FIND_X, 5, FIND_W, s->find, s->caret, focused && s->focus == FO_FIND);
     if (b) {
         d_rect(4, TOOL_H, cw - 8, BAN_H - 2, C_BAN);
@@ -1026,14 +1079,40 @@ static void apply(struct win *w) {
     s = S(w);
     if (s->mode != MD_LIST || !pq_nmarks() || !s->may || pq_running()) return;
     s->mode = MD_CHANGES; s->ptop = 0;
+    off_said = 0;
     pq_plan();
     poll(w);
 }
+// Upgrade all: every update marked (held ones aside), then Apply's plan
+static void upgrade_all(struct win *w) {
+    struct pkgs *s;
+    int k;
+    s = S(w);
+    if (s->mode != MD_LIST || !s->may || !updates()) return;
+    k = 0;
+    while (k < pq->n) {
+        if ((pq->pk[k].flags & PF_UPD) && !(pq->pk[k].flags & PF_HELD) && listed(&pq->pk[k])) pq_set_mark(pq->pk[k].name, MK_UPGRADE);
+        ++k;
+    }
+    ++gen;
+    apply(w);
+}
+// Lift the hold: pkg revert --undo's plan
+static void unhold(struct win *w) {
+    struct pkgs *s;
+    s = S(w);
+    if (s->mode != MD_LIST || !s->may || pq_running()) return;
+    s->mode = MD_CHANGES; s->ptop = 0;
+    off_said = 0;
+    pq_plan_unhold();
+    poll(w);
+}
+
 // the plan's Apply: as the administrator
 static void apply_now(struct win *w) {
     struct pkgs *s;
     s = S(w);
-    if (pq->ap != AP_PLANNED || pq->nerr || !pq->nchg) return;
+    if (pq->ap != AP_PLANNED || pq->nerr || (!pq->nchg && !pq->unhold)) return;
     // a password given in the last five minutes (doas.conf's persist) is asked for again only if it has run out
     if (s->may == 1) s->may = desk_admin_may();
     if (s->may == 1) {
@@ -1135,6 +1214,7 @@ void pkgs_mouse(struct win *w, int ev, int x, int y, int cw, int ch) {
     if (ui_hit(x, y, 6, 5, 80, 22)) { if (ev == E_DOWN && s->mode == MD_LIST) refresh(w); return; }
     if (ui_hit(x, y, APPLY_X, 5, BTN_W, 22)) { if (ev == E_DOWN) apply(w); return; }
     if (ui_hit(x, y, UNDO_X, 5, BTN_W, 22)) { if (ev == E_DOWN && s->mode == MD_LIST) { pq_unmark_all(); ++gen; } return; }
+    if (ui_hit(x, y, UPALL_X, 5, BTN_W, 22)) { if (ev == E_DOWN) upgrade_all(w); return; }
     if (s->mode != MD_LIST && x >= L.lx) {
         // the page: its buttons
         r = page_btn_y(&L);
@@ -1181,6 +1261,9 @@ void pkgs_mouse(struct win *w, int ev, int x, int y, int cw, int ch) {
     }
     k = ui_tab_hit(x, y, L.lx + 4, L.dy, tabs, NTABS);
     if (k >= 0) { tab_choose(w, k); return; }
+    // a held package's Lift the hold (draw_details puts it there)
+    if (s->tab == T_ABOUT && chosen(s) && (chosen(s)->flags & PF_HELD) && ev == E_DOWN &&
+        ui_hit(x, y, L.lx + L.lw - 130 - (dn > detail_rows(&L) ? SB : 0), L.dy + TAB_H + L.dh - 32, 116, 24)) { unhold(w); return; }
     if (ui_hit(x, y, L.lx, L.dy + TAB_H, L.lw, L.dh)) {
         r = ui_scroll_click(x, y, L.lx + L.lw - 2 - SB, L.dy + TAB_H + 1, L.dh - 3, dn, detail_rows(&L), s->dtop);
         if (r >= 0) s->dtop = r;

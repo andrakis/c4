@@ -191,7 +191,14 @@ tabs); a message box; resizable windows (drag the bottom-right corner).
   asking again for five minutes). The run shows each package and its
   progress; a new kernel offers a restart, never forced. A user doas has no
   rule for sees why the marks are refused (/etc/doas.conf); the window will
-  not close while packages are changing.
+  not close while packages are changing. **Upgrade all** (P5) marks every
+  update, held packages aside, then Apply. A package held by `pkg revert`
+  says so (an h in the list) and its About has **Lift the hold**: `pkg revert
+  --undo` planned and applied the same way. A package whose repository cannot
+  be reached now (its list a kept copy) is grey, its About says it needs the
+  network, and a plan that would fetch it is refused, saying so; the window
+  remembers a repository that did not answer until a fetch from it works
+  (Refresh: `pkg update`, then the list fetched again).
   - A task's memory is its image (code, data, the constructor and
     destructor lists), its stack, its copies of the shared libraries'
     data, and what it allocated (`ualloc`, or `malloc` behind protected

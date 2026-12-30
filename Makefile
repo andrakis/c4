@@ -4833,6 +4833,13 @@ PHONY += test-ce-lisp
 test-pgwire: $(LC64_BIN) $(LC32_BIN)
 	bash tools/ce/test-pgwire.sh
 PHONY += test-pgwire
+# plan-cegcc C0: gcc's C4 target writes source maps (c4-gcc c4-maps): the probe
+# tools/ce/gccmap-probe.c at -O0, -O2, -Os with -g and -g0, objects and images,
+# read by libjs/c4r.js; -g changing only the trailer; the -O2 image imported
+# and ce-check'd. Needs C4_GCC
+test-gcc-maps:
+	bash tools/ce/test-gcc-maps.sh
+PHONY += test-gcc-maps
 # the calls c4rlink leaves out of an image (its STUB chunk, docs/c4-explorer.md
 # 2.7) through libjs/c4r.js, the host importer, cedb's answers (ce-oracle.mjs)
 # and the page: "call to empty I_StartFrame removed by c4rlink" at the ADJ 0

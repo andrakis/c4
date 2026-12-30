@@ -90,6 +90,10 @@ build says what the explorer shows. Each source file a map names is read
 from `--src`, the tree (default `.`), and stored only if its CRC-32 is the
 map's.
 
+**A source outside the tree** (an absolute path in a map, such as gcc's
+libgcc built elsewhere) is stored as missing, and ce-check allows that;
+a missing source of the tree still fails it.
+
 **What it skips, always with a line:**
 - an image with no source map;
 - an image that cannot be read.
@@ -900,8 +904,14 @@ make ce-corpus [CE_CONFIGS="lc gO0 gO2 gOs"] [CE_DB=.c4pc/ce-corpus/db] [CE_ID=1
   REV`, `gcc 16.2.0 c4-gcc REV`), `--cflags`, `--set` (default `cmp-REV`)
   and a label. An image that one compiler could not make is left out of
   that build only, with a `skipped` line; ce-check runs at the end.
-- **gcc's configurations are refused until gcc writes source maps**
-  (plan-cegcc C0): without a map an image is not imported.
+- **gcc's configurations** need gcc to write source maps (plan-cegcc C0,
+  c4-gcc c4-maps, from 2026-12-30): its driver turns `-g` into the target's
+  line maps, and c4as writes c4lc's SMAP chunk, so an image is imported as
+  c4lc's are. Without maps (an older c4-gcc) ce-corpus refuses them. gcc
+  compiles with C4IX's libc headers (`-isystem src/c4ix/libc/include`, as the
+  gcc-built ports do) and `-fpermissive`, for c4lc's tests' calls of c4's
+  builtins with no declaration. c4lc_l2.c, which calls an int as a function
+  (c4lc lets it), is left out of gcc's builds with a `skipped` line.
 - **The programs:** `tests`, c4lc's differential battery (the Makefile's
   `C4LC_DIFF`), each file a program. The bench programs (Doom, Duke3D,
   Quake, c4sc, zlib, SQLite) and CoreMark join with gcc's maps.
@@ -985,5 +995,6 @@ stores them (`ce-write-ces1.mjs`; `ces1_write.c`).
 | test-ce-hostnet | full | Two 64-bit machines (c4pc-host64w) on UDP cables to a learning switch in the test, whose third port is a QEMU with no machine (`-M none`) for its user network (QEMU's hub alone gives slirp every frame, and slirp reset web's connections to db): db (`ce on --disk hd0 --roles db`, cedb alone) and web (`ce on --roles api,web --cedb vm2:7070`). From this host through web: the page, and a third of the quick list, each answer the oracle's. db's cedb stopped: `/api/` answers 502 and the page 200. Started again: answers again, a sample compared. `ce off` on both (`tools/ce/ce-hostnet-test.py`) |
 | test-ce-remote | full | `tools/ce/ce-remote-check.mjs` ("Deploying", step 6) against `tools/ce/ce-serve.mjs` on this host: the page and ceapi (the native c4sp) over a store of the 64-bit disk's programs. Given the store as a folder, every check and request ok; as a tar, unpacked under `--work` and removed after. What it must catch: another store's build (its `rev`), `/api/builds` FAILED even with `--every 25`; a page file not the tree's, that file FAILED; nothing at the address, FAILED at once; no store named, or a folder that is no store, exit 2 |
 | test-ce-lisp | quick | `tools/ce/probe-ce.lisp` with the native c4sp, talking CE1 to `tools/ce/fake-cedb.mjs`, prints `probe-ce.txt` exactly: every escape, `io:`, `net:` and `json:`. Its written form (`c4sp -p`) is a fixed point and runs the same. ceapi's routes: each request of `tools/ce/api-cases.txt` to `fake-cedb.mjs --echo`, the request it made of cedb or the status it answered itself, and 502 with no cedb (`tools/ce/ce-apitest.mjs`). The page: its HTML from answers shaped as cedb's, every kind of operand, a listing in pages, source and references; comparing (plan-cegcc C3): builds' labels and the order offered, base names, library code, CMP's rows (clones summed, only in A or B), their filters, orders and totals, the table, opcodes, the diff, B's rows on A's files, B's links, two counts a source line, `&c=`; the image picker's tree of a build's folders, and the picker driven on stand-in elements (folders opened and shut, a filter typed, Up, Down, Enter and Escape); and ce.js against ce-lib.js and index.html (`tools/ce/ce-page.mjs`) |
+| test-gcc-maps | full | gcc's C4 target's source maps (plan-cegcc C0): `tools/ce/gccmap-probe.c` at -O0, -O2 and -Os, with `-g` and `-g0`, as objects and linked images, read by libjs/c4r.js (`tools/ce/gccmap-check.mjs`): `-g` changes no code, data, patch or symbol, only the trailer; the probe in the map's files with its size and CRC-32; its functions (gcc's clones by their names, `kept.constprop.0`); every row's line in the file and rows in order; every line marked `r` with a row at -O0; an inlined static's code with rows, at its own line or the call's; the map through the link. Then the -O2 image imported and ce-check'd. Needs C4_GCC |
 | test-pgwire | quick | pgwire.c built on this host with `tools/ce/pgw-host.h` (POSIX under C4IX's names) three ways (32-bit, 64-bit, and int a word as in 64-bit C4IX), each driver (`tools/ce/pgw-test.c`) against `tools/ce/fake-pg.mjs`, 37 steps: trust, MD5 (right and wrong password), cleartext, SCRAM refused, a refused port, no such host; rows with NULLs and bytea, 20,000 rows, a 300,000-byte value, two results in one query, a notice, an empty query, an error and the next query, COPY of 70 KB read back, COPY refused both ways, the server cutting the connection, answers a few bytes at a time, and two answers not well made; quoting, bytea and MD5's test vectors (`tools/ce/pgwire-test.mjs`). Then pgwire.c compiled by c4lc for 64- and 32-bit C4IX |
 | test-ce-stub | quick | The calls c4rlink leaves out (docs/c4-explorer.md 2.7): `tools/ce/stub-probe.c` and `stub-probe-b.c` (two empty functions, one returning 1) compiled `-g -c` and linked as c4rlink links by default, `--no-gc`, `--no-stubs` and `-g0`; the default image runs. Its STUB chunk names the three calls by address, each on main's ADJ 0 or IMM 1 in c4r.js's analyse, before SMAP; the callees and an uncalled function gone; `--no-gc` four calls, `--no-stubs` none and the JSRs, `-g0` no chunk and the same code. Imported by the host importer (ce-check passes); the oracle's FUNC gives kind 11 with the names, REFS and XREF kind=11 the calls; the page says "call to empty I_StartFrame removed by c4rlink" there (`tools/ce/ce-stub-check.mjs`) |

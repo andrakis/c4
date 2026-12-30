@@ -1962,6 +1962,34 @@ static void mmu_whose(int va, char *buf) {
     buf[i] = 0;
 }
 
+// A device's access to a page its task's space has, refused as the page moved
+// (mmu_fault): may it run again? Yes, unless the same task's access to the same
+// page has been so refused DMA_TRIES times running on this CPU, each within
+// DMA_TRYMS of the last: then the device can never use the address, whatever
+// the space says (a page another space has, a frame past memory), and running
+// it again would fault for ever. A move is over by the time the access runs
+// again (it is done with the kernel lock held, which the fault waited for),
+// so a page truly in transit is refused once, or twice if moved again.
+enum { DMA_TRIES = 8, DMA_TRYMS = 1000 };
+static struct task *mmu_dmat[CPU_MAX];
+static int mmu_dmava[CPU_MAX], mmu_dman[CPU_MAX], mmu_dmams[CPU_MAX];
+static int mmu_dmaagain(struct task *t, int va) {
+    int c, now;
+    c = cpu_self->id;
+    now = __time();
+    va = va & ~(MMU_PAGE - 1);
+    if (mmu_dmat[c] == t && mmu_dmava[c] == va && now - mmu_dmams[c] < DMA_TRYMS) ++mmu_dman[c];
+    else { mmu_dmat[c] = t; mmu_dmava[c] = va; mmu_dman[c] = 1; }
+    mmu_dmams[c] = now;
+    if (mmu_dman[c] > DMA_TRIES) {
+        kprintf("c4ix: task %d (%s): a device refused its page at 0x%08x %d times running, though its space has it\n",
+            t->id, t->name, va, DMA_TRIES);
+        mmu_dmat[c] = 0;
+        return 0;
+    }
+    return 1;
+}
+
 // A user task took a page fault (TRAP_SEGV): its memory back from swap,
 // or say what it was, and kill it
 void mmu_fault(struct task *t, int va) {
@@ -2064,9 +2092,22 @@ void mmu_fault(struct task *t, int va) {
     // the page -- a fetch that found nothing leaves "cannot run there" behind it --
     // and the instruction runs again. Never for an operand split from its opcode
     // (MMU_FK_SPLIT): the page is there, and running again would fault for ever.
-    if (d && d != mmu_dir && !(info & (MMU_FK_DMA | MMU_FK_SPLIT)) && (u = MMU_PTE0(d, va))) {
+    // A device's access too (MMU_FK_DMA), where it found no page at all: the
+    // display reading a blit's pixels for a task on another CPU while this
+    // one moved them (mmu_compact, as persist exited: splash killed, "a
+    // device's read of ... not mapped", gate g31). Its access is the task's
+    // load or store of the device's register, made again as any other. Not
+    // where the device found the page and refused it (MMU_FK_PRESENT: not one
+    // run, or not to be written), which its space having it does not mend;
+    // and only so many times running for the same page (mmu_dmaagain), so
+    // that an address the device can never use still ends in the kill below.
+    // (A small block's region maps nothing itself: its page is in its owner's
+    // space, which is the task's.)
+    if (!d && r && r->owner == root) d = mmu_dir_of(t);
+    if (d && d != mmu_dir && !(info & MMU_FK_SPLIT) && !((info & MMU_FK_DMA) && (info & MMU_FK_PRESENT)) &&
+        (u = MMU_PTE0(d, va))) {
         k = PTE_P | PTE_U | ((info & MMU_FK_WRITE) ? PTE_W : 0) | ((info & MMU_FK_FETCH) ? PTE_X : 0);
-        if ((*u & k) == k) { *(int *)MMU_INVLPG = va; return; }
+        if ((*u & k) == k && (!(info & MMU_FK_DMA) || mmu_dmaagain(t, va))) { *(int *)MMU_INVLPG = va; return; }
     }
     // A C4KE program writing its own code: C4KE's ps patches itself. The
     // page it writes is made writable, that page alone, and the store

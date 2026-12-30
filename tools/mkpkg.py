@@ -20,6 +20,8 @@
 # same tree gives the same bytes: fixed owners, modes and times, gzip's time 0.
 #
 # --public: the same for the packages that say publish: yes, and only those.
+# --cd: the same again less those that say cd: no (postgres: the user's,
+# installed from a repository when asked for), the set the CD carries.
 # A file whose name deny-names.txt lists, or whose SHA-256 a --deny-hashes
 # file lists, stops the build: private game data is never packaged
 # (plan-packages.md, section 7). --list: NAME.list, each package's paths, for
@@ -45,6 +47,7 @@ ap.add_argument('--disk32', required=True)
 ap.add_argument('--disk64')
 ap.add_argument('--out', required=True)
 ap.add_argument('--public')
+ap.add_argument('--cd', help='the public packages less those that say cd: no: the CD\'s set')
 ap.add_argument('--deny-hashes', action='append', default=[])
 ap.add_argument('--deny-names')
 ap.add_argument('--list')
@@ -990,6 +993,8 @@ for arch, left in not_packaged.items():
         f.write(''.join(esc(x) + '\n' for x in left))
 if args.public:
     write_repo(args.public, [p for p in pkgs if p.st.get('publish', 'yes') == 'yes'])
+if args.cd:
+    write_repo(args.cd, [p for p in pkgs if p.st.get('publish', 'yes') == 'yes' and p.st.get('cd', 'yes') == 'yes'])
 if args.disk_repo:
     want = args.disk_repo_names.split()
     sel = [p for p in pkgs if p.arch in ('ix32', 'all') and (p.name in want or p.name.rsplit('-', 1)[0] in want and p.arch == 'ix32')]

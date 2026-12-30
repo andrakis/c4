@@ -188,9 +188,6 @@ DEV_ARCHIVES = c4ix-root.tgz c4ix-dev.tar
 		# c4m.c and load-c4r.c, so cd /usr; c4m load-c4r.c -- c4ke.c4r
 		# works here as it does on the host
 		c4ke.c4r: ilink(/usr/lib/c4ke.c4r)
-		# the ports' own folders in /usr (ports/NAME/c4ix.vfs.txt's #@in /usr):
-		# PostgreSQL's /usr/pgsql
-		#@ports-in /usr
 		# Busybox's tools C4IX has none of its own for, on the default
 		# PATH after /bin (USR_BIN and USR_BIN_MMU, above)
 		bin/:

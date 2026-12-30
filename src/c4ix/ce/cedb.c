@@ -756,6 +756,307 @@ static int v_stats() {
     return 200;
 }
 
+// ---- two builds compared (plan-cegcc C2): MATCH, CMP and OPS --------------------
+
+// a build in the manifest
+static int livebuild(int b) {
+    int k;
+    k = 0;
+    while (k < nbuild) { if (bid[k] == b) return 1; ++k; }
+    return 0;
+}
+// the image of the build in use whose path is PATH (images.rec is sorted by
+// path bytes): its id, or -1
+static char pb[1024];
+static int image_by_path(char *path) {
+    int lo, hi, m, c, r[IM_N];
+    lo = 0; hi = be->count(CE_IMAGES);
+    while (lo < hi) {
+        m = lo + (hi - lo) / 2;
+        be->rec(CE_IMAGES, m, r);
+        be->str(r[IM_PATH], pb, 1024);
+        c = bcmp_(pb, path);
+        if (!c) return m;
+        if (c < 0) lo = m + 1; else hi = m;
+    }
+    return -1;
+}
+// a name's length as functions are matched by it: up to its first dot, so
+// that gcc's clones (f.constprop.0, f.isra.0, f.part.0, f.cold) are f's
+static int basename_(char *s) {
+    int n;
+    n = 0;
+    while (s[n] && s[n] != '.') ++n;
+    return n;
+}
+
+// one image's functions, as two builds are compared by them: each one's key
+// ("BASE\1FILE", FILE its source's path or empty), name, words and instructions
+struct side {
+    int n, *id, *words, *insns, *key, *name, *ord;
+    char *pool;
+    int plen, pcap;
+    int image, code, data, memsz, total;
+};
+static struct side ca, cb, cm;
+// the sides of the last CMP, kept for its next page: (build, image, other) of
+// them, or cbuild -1. Builds are never rewritten, so they stay right.
+static int cbuild = -1, cimage, cother;
+static int spool(struct side *s, char *t, int n) {
+    char *p;
+    int at, c;
+    if (s->plen + n + 1 > s->pcap) {
+        c = s->pcap * 2 + n + 4096;
+        p = malloc(c);
+        if (!p) return -1;
+        if (s->plen) memcpy(p, s->pool, s->plen);
+        if (s->pool) free(s->pool);
+        s->pool = p; s->pcap = c;
+    }
+    at = s->plen;
+    memcpy(s->pool + at, t, n);
+    s->pool[at + n] = 0;
+    s->plen = at + n + 1;
+    return at;
+}
+static void side_free(struct side *s) {
+    if (s->id) { free((char *)s->id); free((char *)s->words); free((char *)s->insns); free((char *)s->key);
+                 free((char *)s->name); free((char *)s->ord); }
+    if (s->pool) free(s->pool);
+    s->id = 0; s->pool = 0; s->n = 0; s->plen = 0; s->pcap = 0;
+}
+static struct side *srt;
+static int keybefore(int a, int b) {
+    int c;
+    c = bcmp_(srt->pool + srt->key[a], srt->pool + srt->key[b]);
+    return c < 0 || (c == 0 && a < b);
+}
+// image IM (a record of the build in use) into S; DECODE: its functions'
+// instructions counted (c4rx), as STATS image= counts them. 0, or a status
+static char kb[2100];
+static int side_load(struct side *s, int *imr, int decode) {
+    struct c4rx x;
+    int k, n, b, i, j, gap, t, f[FN_N], fi[FI_N];
+    side_free(s);
+    n = imr[IM_NFUNC];
+    s->image = imr[IM_ID]; s->code = imr[IM_CODE]; s->data = imr[IM_DATA]; s->memsz = imr[IM_MEMSZ];
+    s->total = 0; s->n = n;
+    s->id = (int *)malloc((n + 1) * sizeof(int)); s->words = (int *)malloc((n + 1) * sizeof(int));
+    s->insns = (int *)malloc((n + 1) * sizeof(int)); s->key = (int *)malloc((n + 1) * sizeof(int));
+    s->name = (int *)malloc((n + 1) * sizeof(int)); s->ord = (int *)malloc((n + 1) * sizeof(int));
+    if (!s->id || !s->words || !s->insns || !s->key || !s->name || !s->ord) return fail(500, "no memory", 0);
+    k = 0;
+    while (k < n) {
+        be->rec(CE_FUNCS, imr[IM_FUNC0] + k, f);
+        s->id[k] = f[FN_ID]; s->words[k] = f[FN_WORDS]; s->ord[k] = k;
+        be->str(f[FN_NAME], sb, 1024);
+        if ((s->name[k] = spool(s, sb, ustrlen(sb))) < 0) return fail(500, "no memory", 0);
+        b = basename_(sb);
+        memcpy(kb, sb, b); kb[b] = 1; kb[b + 1] = 0;
+        if (f[FN_FILE] != CE_NONE && be->rec(CE_FILES, f[FN_FILE], fi) == 0) { be->str(fi[FI_PATH], sb, 1024); ustrcat(kb, sb); }
+        if ((s->key[k] = spool(s, kb, ustrlen(kb))) < 0) return fail(500, "no memory", 0);
+        s->insns[k] = 0;
+        if (decode) {
+            if (c4rx_decode(be, f[FN_ID], &x, 0) < 0) { c4rx_free(&x); return fail(500, "its code cannot be read", 0); }
+            s->insns[k] = x.n; s->total = s->total + x.n;
+            c4rx_free(&x);
+        }
+        ++k;
+    }
+    // by key, then id
+    srt = s;
+    gap = n / 2;
+    while (gap > 0) {
+        i = gap;
+        while (i < n) {
+            t = s->ord[i]; j = i;
+            while (j >= gap && keybefore(t, s->ord[j - gap])) { s->ord[j] = s->ord[j - gap]; j = j - gap; }
+            s->ord[j] = t;
+            ++i;
+        }
+        gap = gap / 2;
+    }
+    return 0;
+}
+static void osum(char *k, struct side *s) {
+    okey(k); oc('{');
+    kn("code", s->code); kn("data", s->data); kn("memsz", s->memsz); kn("funcs", s->n); kn("insns", s->total);
+    oc('}');
+}
+// the functions of S in its order from *P on whose key is KEY, as a list; *P moved past them
+static void ogroup(char *k, struct side *s, int *p, char *key) {
+    int j;
+    okey(k); oc('[');
+    while (*p < s->n && !ustrcmp(s->pool + s->key[s->ord[*p]], key)) {
+        j = s->ord[*p];
+        osep(); oc('{');
+        kn("id", s->id[j]); ks("name", s->pool + s->name[j]); kn("words", s->words[j]); kn("insns", s->insns[j]);
+        oc('}');
+        *p = *p + 1;
+    }
+    oc(']');
+}
+
+// CMP image= other= [start] [count]: the image beside the one of its path
+// in build OTHER, function by function, matched by key (base name and file)
+static int v_cmp() {
+    int s, other, i, j, total, c, sh, r[IM_N];
+    char *key, *t;
+    if ((s = getimage("image"))) return s;
+    other = num("other", NODEF);
+    page();
+    if (done()) return perr;
+    if (!livebuild(other)) return fail(404, "no such build", 0);
+    if (cbuild != build || cimage != im[IM_ID] || cother != other) {
+        cbuild = -1;
+        be->str(im[IM_PATH], kb, 1024);
+        t = malloc(1100);
+        if (!t) return fail(500, "no memory", 0);
+        ustrcpy(t, kb);
+        if ((s = side_load(&ca, im, 1))) { free(t); side_free(&ca); return s; }
+        if (be->use(other) < 0) { free(t); side_free(&ca); return fail(500, "the build cannot be read: ", ce_err); }
+        if ((i = image_by_path(t)) < 0) { free(t); side_free(&ca); return fail(404, "no image of that path in the other build", 0); }
+        free(t);
+        be->rec(CE_IMAGES, i, r);
+        if ((s = side_load(&cb, r, 1))) { side_free(&ca); side_free(&cb); return s; }
+        cbuild = build; cimage = im[IM_ID]; cother = other;
+    }
+    // the keys of both, merged in order: counted, then the page written
+    oc('{'); kn("build", build); kn("image", ca.image); kn("other", other); kn("oimage", cb.image);
+    osum("a", &ca); osum("b", &cb);
+    total = 0; i = 0; j = 0;
+    while (i < ca.n || j < cb.n) {
+        if (i >= ca.n) c = 1;
+        else if (j >= cb.n) c = -1;
+        else c = bcmp_(ca.pool + ca.key[ca.ord[i]], cb.pool + cb.key[cb.ord[j]]);
+        key = c <= 0 ? ca.pool + ca.key[ca.ord[i]] : cb.pool + cb.key[cb.ord[j]];
+        if (c <= 0) while (i < ca.n && !ustrcmp(ca.pool + ca.key[ca.ord[i]], key)) ++i;
+        if (c >= 0) while (j < cb.n && !ustrcmp(cb.pool + cb.key[cb.ord[j]], key)) ++j;
+        ++total;
+    }
+    kn("total", total); kn("start", pstart);
+    okey("items"); oc('[');
+    total = 0; i = 0; j = 0;
+    while ((i < ca.n || j < cb.n) && total < pstart + pcount) {
+        if (i >= ca.n) c = 1;
+        else if (j >= cb.n) c = -1;
+        else c = bcmp_(ca.pool + ca.key[ca.ord[i]], cb.pool + cb.key[cb.ord[j]]);
+        key = c <= 0 ? ca.pool + ca.key[ca.ord[i]] : cb.pool + cb.key[cb.ord[j]];
+        if (total >= pstart) {
+            sh = 0; while (key[sh] != 1) ++sh;
+            osep(); oc('{');
+            okey("name"); oqn(key, sh);
+            okey("file"); if (key[sh + 1]) oq(key + sh + 1); else os("null");
+            if (c <= 0) ogroup("a", &ca, &i, key); else { okey("a"); oc('['); oc(']'); }
+            if (c >= 0) ogroup("b", &cb, &j, key); else { okey("b"); oc('['); oc(']'); }
+            oc('}');
+        } else {
+            if (c <= 0) while (i < ca.n && !ustrcmp(ca.pool + ca.key[ca.ord[i]], key)) ++i;
+            if (c >= 0) while (j < cb.n && !ustrcmp(cb.pool + cb.key[cb.ord[j]], key)) ++j;
+        }
+        ++total;
+    }
+    oc(']'); oc('}');
+    return 200;
+}
+
+// MATCH image= other=: the image of the same path in build OTHER, or null.
+// MATCH func= other=: the functions of build OTHER with its key, in that image
+static int v_match() {
+    int s, other, id, i, b, f[FN_N], fi[FI_N], r[IM_N];
+    char *a1, *a2, *t;
+    a1 = arg("func"); a2 = arg("image");
+    if ((a1 == 0) == (a2 == 0)) { perror_("MATCH takes func= or image=", 0, 0); done(); return perr; }
+    if (a2) {
+        if ((s = getimage("image"))) return s;
+        other = num("other", NODEF);
+        if (done()) return perr;
+        if (!livebuild(other)) return fail(404, "no such build", 0);
+        be->str(im[IM_PATH], kb, 1024);
+        t = malloc(1100); if (!t) return fail(500, "no memory", 0);
+        ustrcpy(t, kb);
+        if (be->use(other) < 0) { free(t); return fail(500, "the build cannot be read: ", ce_err); }
+        i = image_by_path(t);
+        free(t);
+        oc('{'); kn("build", build); kn("image", im[IM_ID]); kn("other", other);
+        okey("match"); if (i < 0) os("null"); else ou(i);
+        oc('}');
+        return 200;
+    }
+    id = num("func", NODEF);
+    other = num("other", NODEF);
+    if (done()) return perr;
+    if (!livebuild(other)) return fail(404, "no such build", 0);
+    if (id >= be->count(CE_FUNCS) || be->rec(CE_FUNCS, id, f) < 0) return fail(404, "no function", 0);
+    t = malloc(3200); if (!t) return fail(500, "no memory", 0);
+    be->str(f[FN_NAME], sb, 1024);
+    b = basename_(sb);
+    memcpy(t, sb, b); t[b] = 1; t[b + 1] = 0;
+    if (f[FN_FILE] != CE_NONE && be->rec(CE_FILES, f[FN_FILE], fi) == 0) { be->str(fi[FI_PATH], sb, 1024); ustrcat(t, sb); }
+    be->rec(CE_IMAGES, f[FN_IMAGE], r);
+    be->str(r[IM_PATH], t + 2100, 1024);
+    if (be->use(other) < 0) { free(t); return fail(500, "the build cannot be read: ", ce_err); }
+    i = image_by_path(t + 2100);
+    oc('{'); kn("build", build); kn("func", id); kn("other", other);
+    okey("image"); if (i < 0) os("null"); else ou(i);
+    okey("items"); oc('[');
+    if (i >= 0) {
+        be->rec(CE_IMAGES, i, r);
+        if ((s = side_load(&cm, r, 0))) { free(t); side_free(&cm); return s; }
+        b = 0;
+        while (b < cm.n) {
+            if (!ustrcmp(cm.pool + cm.key[cm.ord[b]], t)) { be->rec(CE_FUNCS, cm.id[cm.ord[b]], f); osep(); oc('{'); ofunc(f); oc('}'); }
+            ++b;
+        }
+        side_free(&cm);
+    }
+    oc(']'); oc('}');
+    free(t);
+    return 200;
+}
+
+// OPS func=: its instructions counted by opcode, the most first (ties by name)
+static int v_ops() {
+    struct c4rx x;
+    int id, k, j, n, t, gap, i, f[FN_N], cnt[512], nm_[512], ord[512];
+    char nm[16], names[512 * 16];
+    id = num("func", NODEF);
+    if (done()) return perr;
+    if (id >= be->count(CE_FUNCS) || be->rec(CE_FUNCS, id, f) < 0) return fail(404, "no function", 0);
+    if (c4rx_decode(be, id, &x, 0) < 0) { c4rx_free(&x); return fail(500, "its code cannot be read", 0); }
+    n = 0;
+    k = 0;
+    while (k < x.n) {
+        if (x.flag[k] & X_WORD) ustrcpy(nm, ".word"); else c4rx_opname(x.op[k], nm);
+        j = 0;
+        while (j < n && ustrcmp(names + j * 16, nm)) ++j;
+        if (j == n) { if (n == 512) { c4rx_free(&x); return fail(500, "too many opcodes", 0); } ustrcpy(names + n * 16, nm); cnt[n] = 0; ++n; }
+        ++cnt[j];
+        ++k;
+    }
+    c4rx_free(&x);
+    k = 0; while (k < n) { ord[k] = k; nm_[k] = k; ++k; }
+    gap = n / 2;
+    while (gap > 0) {
+        i = gap;
+        while (i < n) {
+            t = ord[i]; j = i;
+            while (j >= gap && (cnt[t] > cnt[ord[j - gap]] || (cnt[t] == cnt[ord[j - gap]] && bcmp_(names + t * 16, names + ord[j - gap] * 16) < 0))) {
+                ord[j] = ord[j - gap]; j = j - gap;
+            }
+            ord[j] = t;
+            ++i;
+        }
+        gap = gap / 2;
+    }
+    oc('{'); kn("build", build); kn("func", id);
+    okey("ops"); oc('[');
+    k = 0;
+    while (k < n) { osep(); oc('{'); ks("op", names + ord[k] * 16); kn("n", cnt[ord[k]]); oc('}'); ++k; }
+    oc(']'); oc('}');
+    return 200;
+}
+
 static char info[4096];
 static int v_builds() {
     char *p, *q, *v;
@@ -805,7 +1106,8 @@ static int answer(char *line) {
     if (!ustrcmp(verb, "BUILDS")) { st = v_builds(); return st == 200 ? st : fail(st, pmsg, 0); }
     if (ustrcmp(verb, "IMAGES") && ustrcmp(verb, "FILES") && ustrcmp(verb, "FUNCS") && ustrcmp(verb, "FUNC") &&
         ustrcmp(verb, "SOURCE") && ustrcmp(verb, "LINE") && ustrcmp(verb, "AT") && ustrcmp(verb, "REFS") &&
-        ustrcmp(verb, "XREF") && ustrcmp(verb, "SEARCH") && ustrcmp(verb, "STATS"))
+        ustrcmp(verb, "XREF") && ustrcmp(verb, "SEARCH") && ustrcmp(verb, "STATS") && ustrcmp(verb, "MATCH") &&
+        ustrcmp(verb, "CMP") && ustrcmp(verb, "OPS"))
         return fail(400, "no such request: ", verb);
     build = num("build", nbuild ? bid[nbuild - 1] : -1);
     if (perr) return fail(perr, pmsg, 0);
@@ -823,6 +1125,9 @@ static int answer(char *line) {
     else if (!ustrcmp(verb, "REFS")) st = v_refs();
     else if (!ustrcmp(verb, "XREF")) st = v_xref();
     else if (!ustrcmp(verb, "SEARCH")) st = v_search();
+    else if (!ustrcmp(verb, "MATCH")) st = v_match();
+    else if (!ustrcmp(verb, "CMP")) st = v_cmp();
+    else if (!ustrcmp(verb, "OPS")) st = v_ops();
     else st = v_stats();
     if (st == 200 && ofull) return fail(500, "the answer is longer than 8 MB", 0);
     if (st != 200 && !ofail) return fail(st, pmsg, 0);

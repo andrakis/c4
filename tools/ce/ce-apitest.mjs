@@ -43,7 +43,8 @@ let fail = 0;
 const ok = m => console.log(`  ok    ${label}${m}`);
 const bad = m => { fail = 1; console.log(`  FAIL  ${label}${m}`); };
 
-export const ENDPOINTS = ['ping', 'builds', 'images', 'files', 'funcs', 'func', 'source', 'line', 'at', 'refs', 'xref', 'search', 'stats'];
+export const ENDPOINTS = ['ping', 'builds', 'images', 'files', 'funcs', 'func', 'source', 'line', 'at', 'refs', 'xref', 'search', 'stats',
+                          'match', 'cmp', 'ops'];
 
 // ceapi run once over these requests: its answers, [{status, body}], and its whole output
 function ceapi(reqs, cedb) {
@@ -84,10 +85,12 @@ export function endpoint(line) {
 // make; build B's (null: the newest's), of the oracle O if given
 export async function storeRequests(db, build = null, o = null) {
   const { Oracle } = await import('./ce-oracle.mjs');
-  const { requests, biggest } = await import('./ce-requests.mjs');
+  const { requests, cmpRequests, biggest } = await import('./ce-requests.mjs');
   o = o || new Oracle(db);
   const list = [];
-  for (const line of requests(o, { quick: true, build: build === null ? null : +build })) { const req = endpoint(line); if (req) list.push({ req, line }); }
+  // and, of the newest's list, a store's compare requests (plan-cegcc; none in a store with no set)
+  const cmp = build === null ? cmpRequests(o, { quick: true }) : [];
+  for (const line of [...requests(o, { quick: true, build: build === null ? null : +build }), ...cmp]) { const req = endpoint(line); if (req) list.push({ req, line }); }
   const bq = build === null ? '' : `&build=${build}`, bl = build === null ? '' : ` build=${build}`;
   list.push({ req: `GET /api/search?q=c4ix+h${bq}`, line: `SEARCH q=c4ix%20h${bl}` },
             { req: `GET /api/funcs?image=0&&q=ma&count=3&${bq}`, line: `FUNCS image=0 q=ma count=3${bl}` });

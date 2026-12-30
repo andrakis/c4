@@ -27,7 +27,8 @@
   ;; the endpoints, and cedb's request for each
   (define api:verbs (quote (("ping" "PING") ("builds" "BUILDS") ("images" "IMAGES") ("files" "FILES")
     ("funcs" "FUNCS") ("func" "FUNC") ("source" "SOURCE") ("line" "LINE") ("at" "AT")
-    ("refs" "REFS") ("xref" "XREF") ("search" "SEARCH") ("stats" "STATS"))))
+    ("refs" "REFS") ("xref" "XREF") ("search" "SEARCH") ("stats" "STATS")
+    ("match" "MATCH") ("cmp" "CMP") ("ops" "OPS"))))
   (define api:verb (lambda (name l)
     (if (empty? l) false
       (if (= (head (head l)) name) (index (head l) 1) (next api:verb name (tail l))))))

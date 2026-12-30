@@ -13,7 +13,7 @@
 import net from 'node:net';
 import { isDeepStrictEqual } from 'node:util';
 import { Oracle } from './ce-oracle.mjs';
-import { requests } from './ce-requests.mjs';
+import { requests, cmpRequests } from './ce-requests.mjs';
 
 const [host, port, db] = process.argv.slice(2, 5);
 const quick = process.argv.includes('--quick');
@@ -64,7 +64,7 @@ class Conn {
 const o = new Oracle(db);
 
 // ---- the requests (ce-requests.mjs) ----
-const R = requests(o, { quick, all });
+const R = [...requests(o, { quick, all }), ...cmpRequests(o, { quick })];
 
 // ---- asked, and compared ----
 const c = await Conn.open();

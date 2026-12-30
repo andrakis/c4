@@ -22,6 +22,14 @@ const sgn = v => v | 0;
 const bytesCmp = (a, b) => Buffer.compare(Buffer.from(a, 'latin1'), Buffer.from(b, 'latin1'));
 const ucmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
+// plan-cegcc: a function's key, as two builds' functions are matched by it:
+// its name up to the first dot (gcc's clones f.constprop.0, f.isra.0,
+// f.part.0 and f.cold are f's), a \x01, and its source file's path (or nothing)
+export const baseName = n => n.split('.')[0];
+export function funcKey(sn, f) {
+  return `${baseName(sn.str(f.name))}\x01${f.file === NONE ? '' : sn.str(sn.tables.files[f.file].path)}`;
+}
+
 class Bad extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 const bad = m => { throw new Bad(400, m); };
 const notFound = m => { throw new Bad(404, m); };
@@ -126,7 +134,7 @@ export class Oracle {
       };
     }
 
-    const known = ['IMAGES', 'FILES', 'FUNCS', 'FUNC', 'SOURCE', 'LINE', 'AT', 'REFS', 'XREF', 'SEARCH', 'STATS'];
+    const known = ['IMAGES', 'FILES', 'FUNCS', 'FUNC', 'SOURCE', 'LINE', 'AT', 'REFS', 'XREF', 'SEARCH', 'STATS', 'MATCH', 'CMP', 'OPS'];
     if (!known.includes(verb)) bad(`no such request: ${verb}`);
     const build = num('build', newest);
     if (!this.live.some(b => b.id === build)) notFound(`no build ${build}`);
@@ -159,7 +167,69 @@ export class Oracle {
     };
     const getFunc = () => { const id = num('func'); if (id >= T.funcs.length) notFound(`no function ${id}`); return T.funcs[id]; };
 
+    // plan-cegcc C2: another live build, and an image's functions as two builds are compared by them
+    const otherBuild = () => { const ob = num('other'); return ob; };
+    const liveOr404 = ob => { if (!this.live.some(x => x.id === ob)) notFound(`no build ${ob}`); return this.snap(ob); };
+    const imageByPath = (sn, path) => { const k = sn.tables.images.findIndex(im => sn.str(im.path) === path); return k; };
+    // (kept per build and image: a large image's pages ask for the same sides)
+    const side = (sn, im, decode) => {
+      sn.sides ??= new Map();
+      const memo = `${im.id} ${decode}`;
+      if (sn.sides.has(memo)) return sn.sides.get(memo);
+      const a = decode ? this.analysed(sn, im.id) : null;
+      // instructions from offset OFF on: the first's position (a's are in offset order)
+      const at = off => lower(a.insns.length, j => a.insns[j].off < off);
+      const fs = sn.tables.funcs.slice(im.func0, im.func0 + im.nfunc).map(f => {
+        const name = sn.str(f.name);
+        return { f, id: f.id, name, words: f.words, key: funcKey(sn, f), insns: a ? at(f.start + f.words) - at(f.start) : 0 };
+      });
+      fs.sort((x, y) => bytesCmp(x.key, y.key) || x.id - y.id);
+      const sd = { im, fs, total: fs.reduce((t, x) => t + x.insns, 0) };
+      sn.sides.set(memo, sd);
+      return sd;
+    };
+    const sum = sd => ({ code: sd.im.code, data: sd.im.data, memsz: sd.im.memsz, funcs: sd.fs.length, insns: sd.total });
+
     switch (verb) {
+      case 'MATCH': {
+        used.add('func'); used.add('image');
+        if (('func' in args) === ('image' in args)) bad('MATCH takes func= or image=');
+        if ('image' in args) {
+          const im = image('image'), ob = otherBuild(); done();
+          const so = liveOr404(ob), k = imageByPath(so, s.str(im.path));
+          return { build, image: im.id, other: ob, match: k < 0 ? null : k };
+        }
+        const id = num('func'), ob = otherBuild(); done();
+        const so = liveOr404(ob);
+        if (id >= T.funcs.length) notFound(`no function ${id}`);
+        const f = T.funcs[id], key = funcKey(s, f), k = imageByPath(so, s.str(T.images[f.image].path));
+        const items = k < 0 ? [] : side(so, so.tables.images[k], false).fs.filter(x => x.key === key).map(x => ({
+          id: x.f.id, name: x.name, start: x.f.start, words: x.f.words, file: nul(x.f.file), line: x.f.line,
+          endline: x.f.endline, flags: x.f.flags, nth: x.f.nth }));
+        return { build, func: id, other: ob, image: k < 0 ? null : k, items };
+      }
+      case 'CMP': {
+        const im = image('image'), ob = otherBuild(), { start, count } = page(); done();
+        const so = liveOr404(ob), k = imageByPath(so, s.str(im.path));
+        if (k < 0) notFound('no image of that path in the other build');
+        const A = side(s, im, true), B = side(so, so.tables.images[k], true);
+        const keys = [...new Set([...A.fs, ...B.fs].map(x => x.key))].sort(bytesCmp);
+        const entry = x => ({ id: x.id, name: x.name, words: x.words, insns: x.insns });
+        const group = fs => { const g = new Map(); for (const x of fs) { if (!g.has(x.key)) g.set(x.key, []); g.get(x.key).push(entry(x)); } return g; };
+        const GA = group(A.fs), GB = group(B.fs);
+        const items = keys.slice(start, start + count).map(key => {
+          const [name, file] = key.split('\x01');
+          return { name, file: file === '' ? null : file, a: GA.get(key) || [], b: GB.get(key) || [] };
+        });
+        return { build, image: im.id, other: ob, oimage: k, a: sum(A), b: sum(B), total: keys.length, start, items };
+      }
+      case 'OPS': {
+        const f = (() => { const id = num('func'); done(); if (id >= T.funcs.length) notFound(`no function ${id}`); return T.funcs[id]; })();
+        const counts = new Map();
+        for (const { ins } of insnsOf(f)) { const op = ins.filler ? '.word' : ins.name; counts.set(op, (counts.get(op) || 0) + 1); }
+        const ops = [...counts].map(([op, n]) => ({ op, n })).sort((x, y) => y.n - x.n || bytesCmp(x.op, y.op));
+        return { build, func: f.id, ops };
+      }
       case 'IMAGES': {
         const m = matcher(str('q', '')), { start, count } = page(); done();
         const all = T.images.filter(im => m(s.str(im.path)));

@@ -21,6 +21,10 @@ GET /api/xref?kind=1&target=7	> XREF kind=1 target=7
 GET /api/search?q=%5Emain&kind=func	> SEARCH q=%5Emain kind=func
 GET /api/stats?func=7	> STATS func=7
 GET /api/stats?image=3	> STATS image=3
+GET /api/match?image=3&other=2	> MATCH image=3 other=2
+GET /api/match?func=7&other=2&build=1	> MATCH func=7 other=2 build=1
+GET /api/cmp?image=3&other=2&start=0&count=500	> CMP image=3 other=2 start=0 count=500
+GET /api/ops?func=7	> OPS func=7
 GET /api/search?q=a+b+c	> SEARCH q=a%20b%20c
 GET /api/search?q=+	> SEARCH q=%20
 GET /api/search?q=	> SEARCH q=

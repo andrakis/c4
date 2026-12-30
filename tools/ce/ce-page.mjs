@@ -230,6 +230,75 @@ check(pe.panel.hidden && picked.length === 2, 'Escape: shut, nothing picked');
 pe.q.value = ''; pk.set(ims.slice(0, 2));
 check(pe.button.textContent === 'no image' && !pk.state.open.size && pe.count.textContent === '0 shown of 2 images', "another build's images: the tree again, its folders shut");
 
+// two builds compared (plan-cegcc C3)
+const bl = [{ id: 1, label: '64-bit disk', rev: 'abcdef0123456', bits: '64' }, { id: 2, compiler: 'c4lc c4pc 1234abcd', cflags: '-O -mfuse -g', bits: '32', set: 'cmp-x' },
+  { id: 3, compiler: 'gcc 16.2.0 c4-gcc e03151a1', cflags: '-O2 -g', bits: '32', set: 'cmp-x' }, { id: 4, compiler: 'c4lc c4pc 1234abcd', cflags: '-O -g', bits: '32', set: 'cmp-y' },
+  { id: 5, compiler: 'x<y>', bits: '32' }];
+check(L.buildLabel(bl[0]) === '1: 64-bit disk, abcdef0123 64-bit' && L.buildLabel(bl[1]) === '2: c4lc -O -mfuse -g, 32-bit (cmp-x)' &&
+  L.buildLabel(bl[2]) === '3: gcc -O2 -g, 32-bit (cmp-x)' && L.buildLabel(bl[4]) === '5: x&lt;y&gt;, 32-bit', "a build's label: its compiler and flags, else as before; escaped");
+check(L.compareOrder(bl, 2).map(b => b.id).join() === '3,5,4,1' && L.compareOrder(bl, 1).map(b => b.id).join() === '5,4,3,2', "the builds to compare with: A's set first, then the newest; never A");
+check(L.baseName('sq.constprop.0') === 'sq' && L.baseName('f.cold') === 'f' && L.baseName('main') === 'main' && L.baseName('<udiv>') === '<udiv>', "a function's base name: up to the first dot");
+check([null, '<c4lc softfp>', 'src/c4ix/libc/printf.c', 'src/c4ix/include/libc.h', 'include/stdio.h', '../../gcc/libgcc/libgcc2.c', 'libgcc/c4udiv.c'].every(L.isLibrary) &&
+  !['games/doom/r_draw.c', 'src/c4ix/user/hello.c', 'ports/sqlite/sqlite3.c', 'src/c4ix/libcx.c'].some(L.isLibrary), 'library code: no file, a pseudo-file, libc, the headers, libgcc');
+const citems = [
+  { name: 'main', file: 'src/a.c', a: [{ id: 1, name: 'main', words: 20, insns: 12 }], b: [{ id: 11, name: 'main', words: 10, insns: 6 }] },
+  { name: 'sq', file: 'src/"q".c', a: [{ id: 2, name: 'sq', words: 8, insns: 5 }], b: [{ id: 12, name: 'sq.constprop.0', words: 4, insns: 3 }, { id: 13, name: 'sq', words: 6, insns: 4 }] },
+  { name: 'helper', file: 'src/a.c', a: [{ id: 3, name: 'helper', words: 5, insns: 4 }], b: [] },
+  { name: 'newb', file: 'src/b.c', a: [], b: [{ id: 14, name: 'newb', words: 7, insns: 5 }] },
+  { name: 'memcpy', file: 'src/c4ix/libc/string.c', a: [{ id: 4, name: 'memcpy', words: 30, insns: 20 }], b: [{ id: 15, name: 'memcpy', words: 30, insns: 20 }] },
+  { name: '<udiv>', file: null, a: [{ id: 5, name: '<udiv>', words: 9, insns: 7 }], b: [{ id: 16, name: '<udiv>', words: 9, insns: 7 }] },
+];
+const crows = L.cmpRows(citems), byN = Object.fromEntries(crows.map(r => [r.name, r]));
+check(byN.main.d === -10 && byN.main.pct === -50 && byN.main.ai === 12 && byN.main.bi === 6 && byN.main.aId === 1 && byN.main.bId === 11 && !byN.main.only,
+  'a row: words and instructions of each side, B - A and its percent, its functions');
+check(byN.sq.b === 10 && byN.sq.clones && byN.sq.d === 2 && byN.sq.pct === 25 && byN.sq.names.join() === 'sq,sq.constprop.0,sq', "clones: a side's functions summed, the row said to have clones");
+check(byN.helper.only === 'a' && byN.helper.b === 0 && byN.newb.only === 'b' && byN.newb.pct === null && byN.newb.aId === null && byN.memcpy.lib && byN['<udiv>'].lib && !byN.main.lib,
+  'only in A, only in B (no percent), library code');
+const names = rs => rs.map(r => r.name).join();
+check(names(L.filterRows(crows)) === 'main,sq,helper,newb' && names(L.filterRows(crows, { lib: true })).split(',').length === 6, 'library code hidden unless asked for');
+check(names(L.filterRows(crows, { show: 'both' })) === 'main,sq' && names(L.filterRows(crows, { show: 'a' })) === 'helper' &&
+  names(L.filterRows(crows, { show: 'b' })) === 'newb' && names(L.filterRows(crows, { show: 'clones' })) === 'sq' && names(L.filterRows(crows, { q: 'MA' })) === 'main',
+  'the filters: in both, only in A, only in B, with clones, a name (any case)');
+const fr = L.filterRows(crows);
+check(names(L.sortRows(fr)) === 'main,helper,sq,newb' && names(L.sortRows(fr, '-delta')) === 'newb,sq,helper,main' && names(L.sortRows(fr, 'pct')) === 'helper,main,sq,newb' &&
+  names(L.sortRows(fr, 'name')) === 'helper,main,newb,sq' && names(L.sortRows(fr, 'a')) === 'main,sq,helper,newb' && names(L.sortRows(fr, 'b')) === 'main,sq,newb,helper',
+  'the orders: by B - A both ways, by percent (none last), by name, by either side biggest first');
+check(names(L.sortRows([{ ...byN.main, name: 'b', file: 'y' }, { ...byN.main, name: 'b', file: 'x' }, { ...byN.main, name: 'a' }])) === 'a,b,b' &&
+  L.sortRows([{ ...byN.main, name: 'b', file: 'y' }, { ...byN.main, name: 'b', file: 'x' }])[0].file === 'x', 'ties by name, then file');
+const tt = L.totals(fr);
+check(tt.a === 33 && tt.b === 27 && tt.d === -6 && tt.pct === -18.2 && tt.n === 4 && L.totals([]).pct === null, "the rows' totals, and their percent");
+const csum = { a: { code: 100, data: 40, memsz: 60, funcs: 5, insns: 60 }, b: { code: 80, data: 44, memsz: 60, funcs: 6, insns: 50 } };
+const ct = L.cmpTableHtml(L.sortRows(fr), csum, { sort: 'delta', sel: 1 });
+check(/<tr class="crow sel" data-cf="1"/.test(ct) && ct.includes('data-cbf="14"') && !ct.includes('data-cf="14"'), 'the table: a row a link to A\'s function, B\'s if only in B; the one shown marked');
+check(text(ct).includes('only A') && text(ct).includes('only B') && text(ct).includes('-50%') && text(ct).includes('+25%') && ct.includes('clones'), 'only in A or B said; percents signed; clones said');
+check(ct.includes('title="src/&quot;q&quot;.c; sq, sq.constprop.0, sq"'), "a row's file and its clones' names in its title, escaped");
+check(/code words<\/td><td>100<\/td><td>80<\/td><td class="d less">-20 -20%/.test(ct) && /data bytes<\/td><td>40<\/td><td>44<\/td><td class="d more">\+4 \+10%/.test(ct),
+  "the image's totals: code, data, B - A smaller or bigger marked");
+check(ct.includes('data-csort="-delta" class="on"') && ct.includes('data-csort="name"') && text(ct).includes('4 shown: 33 words in A, 27 in B, -6 -18.2%'),
+  'the heads sort (the one in use the other way); the shown rows counted');
+const oh = L.opsHtml([{ op: 'PSHL', n: 3 }, { op: 'IMM', n: 2 }], [{ op: 'IMM', n: 4 }, { op: 'LEV', n: 1 }]);
+const oord = [...oh.matchAll(/<td class="n">([^<]*)</g)].map(m => m[1]).join();
+check(oord === 'IMM,PSHL,LEV' && /PSHL<\/td><td>3<\/td><td><\/td><td class="d less">-3/.test(oh) && /all<\/td><td>5<\/td><td>5<\/td><td class="d">0/.test(oh),
+  "opcodes: both sides' counts, the most used first, B - A, the totals");
+const dl = L.diffLines(insns, labels);
+check(dl.includes('JSR printf') && dl.includes('ENT 2') && dl.includes('LEV') && dl[dl.indexOf('L1:') + 1] === 'IMM 4294967296' && !dl.some(l => /0x[0-9a-f]/.test(l)),
+  "the diff's lines: op and operand, each label before its instruction, no offsets");
+const dops = L.diffOps(['a', 'b', 'c'], ['a', 'x', 'c']);
+check(dops.map(o => o.t + (o.a || o.b)).join() === '=a,-b,+x,=c' && L.diffOps(['a'], ['b'], 0) === null && L.diffOps([], ['q']).map(o => o.t).join() === '+',
+  'the diff: the common lines kept, the rest each side; none when too long');
+const dh = L.diffHtml(L.diffOps(['JSR <f>', 'LEV'], ['JSR <f>', 'ADJ 1', 'LEV']));
+check(text(dh).includes('2 the same, 0 only in A, 1 only in B') && dh.includes('JSR &lt;f&gt;') && /class="dl add"><span><\/span><span>ADJ 1/.test(dh) && L.diffHtml(null).includes('too long'),
+  'the diff as two columns, counted, escaped');
+const rr = L.remapRows([{ off: 0, file: 5, line: 3 }, { off: 4, file: 6, line: 9 }, { off: 8, file: null, line: 0 }], id => ({ 5: 'src/a.c', 6: 'src/z.c' })[id], p => ({ 'src/a.c': 2 })[p]);
+check(rr.map(r => r.file).join() === '2,-7,' && rr[0].line === 3 && rr[0].off === 0, "B's rows: a file of A's path A's id, else -1 - B's, none none");
+const bh = L.asB(L.listingHtml(insns, ctx(labels)));
+check(bh.includes('data-bfn="7">printf') && bh.includes('data-bgl="12"') && bh.includes('data-bat="118"') && !/ data-(fn|gl|at)="/.test(bh) && bh.includes('data-off="100"') && bh.includes('data-line="3:10"'),
+  "B's listing: its links B's (data-bfn, data-bgl, data-bat), its offsets and lines kept");
+const s2 = L.sourceHtml(['a', 'b', 'c'], 1, { file: 2, mine: new Set([1]), counts: new Map([[1, 4]]), countsB: new Map([[1, 2], [3, 5]]) });
+check(/id="L1"[^]*?<span class="cnt big">4<\/span><span class="cnt cb">2<\/span>/.test(s2) && /class="ln in" id="L3"[^>]*box-shadow[^]*?<span class="cnt"><\/span><span class="cnt cb big">5<\/span>/.test(s2) &&
+  !/id="L2"[^>]*box-shadow/.test(s2), "comparing: each line's count in A and in B, the bigger marked; a line of B's alone marked");
+check(L.makeHash({ b: 2, f: 4, c: 3 }) === '#b=2&f=4&c=3' && L.parseHash('#b=1&c=7').c === 7 && L.parseHash('#b=1').c === undefined, 'the place: &c= the build compared with');
+
 // ce.js against ce-lib.js and index.html
 const js = readFileSync(join(WWW, 'ce.js'), 'utf8'), html = readFileSync(join(WWW, 'index.html'), 'utf8');
 const used = new Set([...js.matchAll(/\bL\.(\w+)/g)].map(m => m[1]));

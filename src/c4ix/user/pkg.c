@@ -1063,7 +1063,7 @@ static void file_serial(char *path, char *s) {
 
 // seconds since PATH was written: -1 where its time or the clock is not known
 static int file_age(char *path) {
-    int st[ST_WORDS], t[2];
+    long st[ST_WORDS], t[2];
     if (ustat2(path, st, ST_WORDS) < 0 || !st[ST_WTIME]) return 0 - 1;
     if (uclock(0, t) < 0 || t[0] < DATE_FLOOR) return 0 - 1;
     return t[0] > st[ST_WTIME] ? t[0] - st[ST_WTIME] : 0;
@@ -3035,7 +3035,7 @@ static void show_stanza(char *st, char *repo) {
     field(st, "arch", a, 16);
     uprintf("repo: %s\n", repo);
     if (!ustrcmp(a, want_arch) || !ustrcmp(a, "all")) out("fits: yes\n");
-    else if (sizeof(int) == 8 && !ustrcmp(a, "ix32") && compat32()) out("fits: compat32\n");
+    else if (sizeof(long) == 8 && !ustrcmp(a, "ix32") && compat32()) out("fits: compat32\n");
     else out("fits: no\n");
     if ((s = installed(n))) { field(s, "version", v, 256); uprintf("installed: %s\n", v); free(s); }
     else if (provided(n)) out("installed: disk\n");
@@ -3044,7 +3044,8 @@ static void show_stanza(char *st, char *repo) {
 }
 static int show(int argc, char **argv, int i) {
     char **nm, **ver, *names[MAXPKG], *s;
-    int k, j, best, c, info[TASKINFO_WORDS], self, uid, r;
+    int k, j, best, c, self, uid, r;
+    long info[TASKINFO_WORDS];
     read_index();
     self = getpid();
     uid = 0 - 1;
@@ -3772,7 +3773,8 @@ static void user_cache_find() {
 static char lock_dir[PATHW];
 static int lock_held;
 static int task_alive(int pid) {
-    int info[TASKINFO_WORDS], i;
+    long info[TASKINFO_WORDS];
+    int i;
     i = 0; while (i < TASKINFO_WORDS) info[i++] = 0;
     i = 0;
     while (utaskinfo(i, info)) { if (info[0] == pid) return 1; ++i; }

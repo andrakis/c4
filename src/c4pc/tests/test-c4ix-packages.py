@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # test-c4ix-packages.py 32|64 -- the desktop's Packages window (plan-pkggui
-# P3): make test-c4ix-packages, which runs both at once.
+# P3, P4): make test-c4ix-packages, which runs both at once.
 #
 # Two repositories, in /etc/pkg.conf in this order:
 #   /usr/share/pkgs        a folder (the disk's own repository, its hostdir):
@@ -19,9 +19,16 @@
 #   Tools chosen narrows the list (3 of N shown), a search narrows it to nano;
 #   About: its summary; Files: its file list (the folder's .files), a file
 #   and its size; Dependencies: Needs and Required by;
-#   a kept package's Files: pkg's own reason, the repository not reached.
-# Phase 3 boots root's desktop (no autologin): no kept copy is root's, so
-# the second repository is "no package list", and the folder's packages alone.
+#   a kept package's Files: pkg's own reason, the repository not reached;
+#   (P4) nano and make marked (Space) and applied: the plan, her password
+#   asked (alice is in wheel; doas.conf's persist), a wrong one refused and
+#   said, hers installing both; make marked for removal and applied with no
+#   password asked (persist's five minutes), Installed going 0, 2, 1.
+# Phase 3 boots bob's desktop (not in wheel): the window says only an
+# administrator may change packages, and a mark is refused, saying so.
+# Phase 4 boots root's desktop (no autologin): no kept copy is root's, so
+# the second repository is "no package list", and the folder's packages
+# alone; nano installed with no password box.
 import json, os, re, shutil, subprocess, sys, threading, time, hashlib, datetime
 
 what = sys.argv[1]
@@ -99,6 +106,8 @@ p, st = boot(['-d', D])
 if not waitfor(st, PROMPT.pattern, 180):
     check(False, 'phase 1 reaches its prompt', st['s'][-300:]); p.kill(); sys.exit(1)
 run(p, st, 'wait 4'); run(p, st, 'adduser -D alice'); run(p, st, 'echo alice:Wonder1 | chpasswd')
+run(p, st, 'adduser alice wheel')      # (doas.conf: permit persist :wheel)
+run(p, st, 'adduser -D bob')
 passwd = run(p, st, 'cat /etc/passwd'); group = run(p, st, 'cat /etc/group'); shadow = run(p, st, 'cat /etc/shadow')
 typ(p, 'shutdown\n'); time.sleep(3); p.kill()
 if 'alice' not in passwd:
@@ -217,6 +226,15 @@ ev = ['mouse', 'wait Go', 'clicktext Go', 'wait Packages', 'clicktext Packages',
       'clicktext Dependencies', 'wait Required by',
       'key 70 102 2', 'key 27 27 0', 'wait packages, 0 installed',
       'clicktext Services (2)', 'wait 2 shown of', 'clicktext httpd' + S, 'clicktext Files', 'wait .files: ',
+      # P4: two marked, applied; a wrong password, then hers
+      'clicktext Tools (3)', 'wait 3 shown of', 'clicktext nano' + S, 'key 32 32 0', 'clicktext make' + S, 'key 32 32 0',
+      'wait Apply (2)', 'clicktext Apply (2)', 'wait These changes will be made', 'shot %s/alice-plan.png' % W, 'clicktext Apply',
+      'wait Changing packages is the administrator', 'type wrongpw', 'key 13 13 0', 'wait Wrong password', 'key 13 13 0',
+      'wait Apply', 'clicktext Apply', 'wait Changing packages is the administrator', 'type Wonder1', 'key 13 13 0',
+      'wait Done: ', 'shot %s/alice-done.png' % W, 'clicktext Close', 'wait Installed (2)',
+      # ... one removed: persist's timestamp, no password asked
+      'clicktext make' + S, 'key 32 32 0', 'wait Apply (1)', 'clicktext Apply (1)', 'wait To remove', 'clicktext Apply',
+      'wait Done: ', 'clicktext Close', 'wait Installed (1)',
       'shot %s/alice.png' % W, 'quit']
 events(W + '/alice-events.txt', ev)
 
@@ -257,24 +275,51 @@ check(drew('Needs') and drew('Required by'), 'Dependencies: Needs and Required b
 check(drew('2 shown of'), 'Services: 2 shown', '')
 check(drew_re(r'^' + re.escape(NET) + r'/\S*httpd' + re.escape(S) + r'\S*\.files: '), "a kept package's Files: pkg's reason, its list not fetched",
       [l for l in lines if 'files' in l][-3:])
+# P4
+check(drew('These changes will be made:') and drew('To install') and drew_re(r'^nano%s \S+ \(%s\)$' % (re.escape(S), A)),
+      'Apply (2): the plan, nano and make to install', [l for l in lines if 'change' in l or 'install' in l][-4:])
+check(drew_re(r'^Changing packages is the administrator'), '... OK asks for her password (doas would)', '')
+check(drew_re(r'^Wrong password'), '... a wrong one: refused, and said', '')
+check(drew('Done: 2 packages changed.'), "... hers: both installed through doas", [l for l in lines if l.startswith('Done')][-3:])
+check(drew('Installed (2)'), '... and pkg\'s list says so: Installed (2)', [l for l in lines if l.startswith('Installed (')][-3:])
+check(drew('To remove') and drew('Done: 1 package changed.') and drew('Installed (1)'),
+      'make removed, no password asked again (persist), Installed (1)', [l for l in lines if l.startswith('Done') or l.startswith('Installed (')][-4:])
 check(not re.search(r'page fault|illegal|panic', con), 'nothing faulted (alice)', re.findall(r'.*(?:page fault|illegal|panic).*', con)[:3])
 
-# ---- phase 3: root's desktop (no autologin): no kept copy of root's ----
+# ---- phase 3: bob's desktop: bob is not in wheel ----
+put('c4ix-c4ix.conf', 'autologin bob\n')
+sizes()
+ev = ['mouse', 'wait Go', 'clicktext Go', 'wait Packages', 'clicktext Packages',
+      'wait Only an administrator can change', 'wait All packages', 'clicktext nano' + S, 'key 32 32 0',
+      'wait Only an administrator can change packages:', 'key 13 13 0', 'shot %s/bob.png' % W, 'quit']
+events(W + '/bob-events.txt', ev)
+con = desktop(W + '/bob-events.txt', W + '/bob-texts.txt', ['--disk', img])
+open(W + '/bob-console.txt', 'w').write(con)
+tx = open(W + '/bob-texts.txt').read() if os.path.exists(W + '/bob-texts.txt') else ''
+lines = [l.split(' ', 2)[2] if l.count(' ') >= 2 else '' for l in tx.split('\n')]
+check("running on the display, bob's" in con, "phase 3: bob's desktop", re.findall(r'desktop: running.*', con)[:2])
+check(drew('Only an administrator can change packages (/etc/doas.conf)'), "bob: the window says only an administrator may change packages", '')
+check(drew_re(r'has no rule for you') and not drew('Apply (1)'), '... a mark refused, saying why', '')
+
+# ---- phase 4: root's desktop (no autologin): no kept copy of root's ----
 put('c4ix-c4ix.conf', '\n')
 sizes()
 ev = ['mouse', 'wait Go', 'clicktext Go', 'wait Packages', 'clicktext Packages',
       'wait No package list from ' + NET, 'wait All packages (%d)' % len(local), 'clicktext make' + S, 'clicktext Files',
-      'wait From the repository', 'shot %s/root.png' % W, 'quit']
+      'wait From the repository',
+      'clicktext nano' + S, 'key 32 32 0', 'wait Apply (1)', 'clicktext Apply (1)', 'wait These changes will be made', 'clicktext Apply',
+      'wait Done: ', 'clicktext Close', 'wait Installed (1)', 'shot %s/root.png' % W, 'quit']
 events(W + '/root-events.txt', ev)
 con = desktop(W + '/root-events.txt', W + '/root-texts.txt', ['--disk', img])
 open(W + '/root-console.txt', 'w').write(con)
 tx = open(W + '/root-texts.txt').read() if os.path.exists(W + '/root-texts.txt') else ''
 lines = [l.split(' ', 2)[2] if l.count(' ') >= 2 else '' for l in tx.split('\n')]
 # (a user's says whose: "running on the display, alice's"; root's, Exit Desktop)
-check('desktop: running on the display. Go > Exit Desktop' in con, "phase 3: root's desktop", re.findall(r'desktop: running.*', con)[:2])
+check('desktop: running on the display. Go > Exit Desktop' in con, "phase 4: root's desktop", re.findall(r'desktop: running.*', con)[:2])
 check(drew('No package list from ' + NET), "root: the unreachable repository has no list (no kept copy of root's)", [l for l in lines if 'list' in l][-3:])
 check(drew('All packages (%d)' % len(local)) and not drew('httpd' + S), "... the folder's %d packages alone" % len(local), [l for l in lines if 'packages (' in l][-2:])
 check(drew('From the repository\'s file list for the package'), "... a package's Files as root", '')
+check(drew('Done: 1 package changed.') and drew('Installed (1)') and not drew_re(r'^Changing packages is the administrator'), '... nano installed, no password box', '')
 check(not re.search(r'page fault|illegal|panic', con), 'nothing faulted (root)', re.findall(r'.*(?:page fault|illegal|panic).*', con)[:3])
 if fail:
     print('  (the runs: %s)' % W)

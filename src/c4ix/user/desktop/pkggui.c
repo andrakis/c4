@@ -10,18 +10,30 @@
 // pkg fetches, so the window opens offline too and says how old its list
 // is, and why it could not have a newer one.
 //
-// This step only looks: any user may open it, and nothing in it needs
-// root. Marking packages and applying the marks through doas is P4's.
+// Any user may open it and look. Changing packages is mark, then Apply
+// (P4, Synaptic's way, which suits doas: one password for the lot):
+// Space, a double click or the right-click menu marks a package to be
+// installed, removed, upgraded or installed again; Apply asks pkg for the
+// plan as the user (pkg -n), shows it -- what each mark brings and takes,
+// the download, what pkg refuses and why -- and OK runs it as the
+// administrator: root's desktop at once, anyone else's through doas, whose
+// password the window asks for in its own box (pkgq.c). A user doas has no
+// rule for sees the marks greyed and why (/etc/doas.conf).
 
 #include "desktop.h"
 
 enum { TOOL_H = 32, BAN_H = 22, STAT_H = 22, SPW = 6, CAT_MIN = 110, CAT_W = 170, LIST_MIN = 300,
-       ROW_H = 16, HDR_H = 18, TAB_H = 22, SB = 16, FIND_X = 150, FIND_W = 180, MAXCAT = 48,
+       ROW_H = 16, HDR_H = 18, TAB_H = 22, SB = 16, FIND_X = 350, FIND_W = 180, MAXCAT = 48,
+       APPLY_X = 92, UNDO_X = 188, BTN_W = 90,
        DLINES = 8192, DBUF = 524288, CHW = 6 };
 enum { FO_LIST = 0, FO_CATS = 1, FO_FIND = 2 };
 enum { T_ABOUT = 0, T_DEPS = 1, T_FILES = 2, NTABS = 3 };
 enum { S_NAME = 0, S_INST = 1, S_NEW = 2, S_SIZE = 3, S_SUM = 4, NCOLS = 6 };
-enum { CK_ALL = 0, CK_INST = 1, CK_UPD = 2, CK_SEP = 3, CK_GAMES = 4, CK_GROUP = 5, CK_OTHER = 6 };
+enum { CK_ALL = 0, CK_INST = 1, CK_UPD = 2, CK_SEP = 3, CK_GAMES = 4, CK_GROUP = 5, CK_OTHER = 6, CK_MARK = 7 };
+// what the window shows: the packages, or a page over them (the plan of the
+// marks, the changes running, how they ended)
+enum { MD_LIST = 0, MD_CHANGES = 1, MD_RUN = 2 };
+enum { C_MKI = 0x2a8a2a, C_MKR = 0xc03030, C_MKU = 0x2060d0 };
 enum { C_BAN = 0xfff1b8, C_BANLINE = 0xd0a000, C_GREY = 0x808080, C_ERR = 0xc00000,
        C_INSTM = 0x2a8a2a, C_UPDM = 0x2060d0, C_HELDM = 0xd07000 };
 
@@ -31,6 +43,9 @@ struct pkgs {
     int catkind;                  // ... which it is (CK_*, and its group), kept across a new list
     char catgroup[32];
     int polling;                  // timer 2 on: pkg is running
+    int mode, ptop;               // MD_*, and the page's first line shown
+    int may;                      // doas: 2 now, 1 with a password, 0 never (desk_admin_may)
+    char pw[130];                 // the password box's text, wiped once used
     int sel, top;                 // the package chosen (in vis), the first row shown
     int nvis;
     int vis[PQ_MAX];              // the packages listed, in order: indexes into pq->pk
@@ -72,6 +87,7 @@ static int in_cat(struct pq_pkg *k, struct cat *c) {
     if (c->kind == CK_GAMES) return games(k->group);
     if (c->kind == CK_GROUP) return ui_eq(k->group, c->group);
     if (c->kind == CK_OTHER) return k->group[0] == 0;
+    if (c->kind == CK_MARK) return pq_mark(k->name) != MK_NONE;
     return 0;
 }
 
@@ -85,7 +101,7 @@ static struct cat *cat_add(char *label, int kind, char *group, int ind) {
     c->kind = kind; c->ind = ind; c->n = 0;
     k = 0;
     while (k < pq->n) { if (listed(&pq->pk[k]) && in_cat(&pq->pk[k], c)) ++c->n; ++k; }
-    if (kind > CK_SEP && c->n == 0) return 0;     // a group with nothing in it is not shown
+    if (kind > CK_SEP && kind != CK_MARK && c->n == 0) return 0;     // a group with nothing in it is not shown
     ++ncats;
     return c;
 }
@@ -122,6 +138,7 @@ static void cats_build() {
     cat_add("All packages", CK_ALL, "", 0);
     cat_add("Installed", CK_INST, "", 0);
     cat_add("Updates", CK_UPD, "", 0);
+    cat_add("Marked", CK_MARK, "", 0);
     cat_add("-", CK_SEP, "", 0);
     if (cat_add("Games", CK_GAMES, "", 0)) {
         k = 0;
@@ -556,9 +573,18 @@ static void cell(int x, int y, int w, int rgb, int font, char *text) {
 }
 
 static void mark(int x, int y, struct pq_pkg *k) {
-    int c;
+    int c, m;
     char *t;
     c = 0; t = 0;
+    m = pq_mark(k->name);
+    if (m) {
+        // marked: what will be done, on white with its colour's edge
+        c = m == MK_REMOVE ? C_MKR : m == MK_INSTALL ? C_MKI : C_MKU;
+        t = m == MK_REMOVE ? "-" : m == MK_INSTALL ? "+" : m == MK_UPGRADE ? "^" : "r";
+        d_rect(x + 3, y + 1, 13, 13, 0xffffff); d_recto(x + 3, y + 1, 13, 13, c);
+        d_text(x + 6, y + 1, c, F_BOLD, t);
+        return;
+    }
     if (k->flags & PF_HELD) { c = C_HELDM; t = "h"; }
     else if (k->flags & PF_UPD) { c = C_UPDM; t = "u"; }
     else if (k->flags & PF_INST) { c = C_INSTM; t = "i"; }
@@ -643,7 +669,7 @@ static void draw_cats(struct pkgs *s, struct lay *L) {
             }
             ui_cpy(buf, c->label); ui_cat(buf, " ("); ui_num(buf + ui_len(buf), c->n); ui_cat(buf, ")");
             d_clip(8, y, s->catw - 8, ROW_H);
-            d_text(10 + c->ind * 14, y + 1, fg, c->kind <= CK_UPD || c->kind == CK_GAMES ? F_BOLD : F_SANS, buf);
+            d_text(10 + c->ind * 14, y + 1, fg, c->kind <= CK_UPD || c->kind == CK_GAMES || c->kind == CK_MARK ? F_BOLD : F_SANS, buf);
             d_clip_end();
         }
         y = y + ROW_H;
@@ -726,6 +752,128 @@ static void draw_details(struct pkgs *s, struct lay *L) {
     if (dn > rows) ui_scrollbar(L->lx + L->lw - 2 - SB, L->dy + TAB_H + 1, L->dh - 3, dn, rows, s->dtop);
 }
 
+// ---- the page over the list: the plan, the changes running, their end ----
+
+static char *op_word(int op) { return op == MK_REMOVE ? "remove" : op == MK_UPGRADE ? "upgrade" : op == MK_REINSTALL ? "install again" : "install"; }
+
+// the plan's changes of kind OP, under TITLE; the bytes they add or take into *DISK
+static void page_chg(int op, char *title, long long *disk) {
+    int k, n, j;
+    struct pq_chg *c;
+    char a[48];
+    n = 0;
+    k = 0;
+    while (k < pq->nchg) {
+        c = &pq->chg[k];
+        if (c->op == op) {
+            if (!n) dl_line('b', title);
+            ++n;
+            ui_cpy(buf, c->name); ui_cat(buf, " "); ui_cat(buf, c->ver); ui_cat(buf, " ("); ui_cat(buf, c->arch); ui_cat(buf, ")");
+            // one not marked: pkg brings it (a dependency, a recommendation, the base first)
+            if (op != MK_REMOVE && !pq_mark(c->name)) ui_cat(buf, ", needed");
+            a[0] = 0;
+            if (op != MK_REMOVE && c->kb) kbytes(a, c->kb);
+            dl_pair('i', buf, a);
+            j = pq_find(c->name);
+            if (j >= 0) *disk = *disk + (op == MK_REMOVE ? 0 - (long long)pq->pk[j].size : (long long)pq->pk[j].size);
+        }
+        ++k;
+    }
+    if (n) dl_line('n', "");
+}
+
+static void page_log(int width) {
+    char *p, *e;
+    p = pq->aplog ? pq->aplog : "";
+    while (*p) {
+        e = p; while (*e && *e != 10) ++e;
+        // what was done plain; anything else pkg or doas said in red
+        dl_add(!memcmp(p, "Installed ", 10) || !memcmp(p, "Removed ", 8) ? 'n' : 'e', p, e - p, 0);
+        p = *e ? e + 1 : e;
+    }
+}
+
+static void page_build(struct pkgs *s, int width) {
+    long long disk;
+    char a[48];
+    dl_reset();
+    s->dname[0] = 0; s->dgen = 0;     // the details built again after
+    if (s->mode == MD_CHANGES) {
+        if (pq->ap == AP_PLANNING) { dl_line('g', "Asking pkg what the marks bring..."); return; }
+        dl_line('b', pq->nerr ? "pkg cannot make these changes as they are:" : "These changes will be made:");
+        dl_line('n', "");
+        if (pq->nerr) { page_log(width); dl_line('n', ""); dl_line('g', "Change the marks, then Apply again."); return; }
+        disk = 0;
+        page_chg(MK_REMOVE, "To remove", &disk);
+        page_chg(MK_INSTALL, "To install", &disk);
+        page_chg(MK_UPGRADE, "To upgrade", &disk);
+        page_chg(MK_REINSTALL, "To install again", &disk);
+        if (!pq->nchg) dl_line('g', "Nothing to do: pkg says each is as marked already.");
+        ui_cpy(buf, "Download: "); kbytes(a, pq->total_kb); ui_cat(buf, pq->total_kb ? a : "nothing");
+        ui_cat(buf, "; on disk: ");
+        if (disk < 0) { ui_cat(buf, "-"); disk = 0 - disk; } else ui_cat(buf, "+");
+        bytes(a, disk > 2147483647 ? 2147483647 : (int)disk); ui_cat(buf, a);
+        dl_line('n', buf);
+        if (s->may == 1) dl_line('g', "Apply asks for your password: changing packages is the administrator's.");
+        return;
+    }
+    // the run, and its end
+    if (pq->ap == AP_RUNNING) {
+        ui_cpy(buf, "Changing the packages: step "); ui_num(buf + ui_len(buf), pq->apstep + 1);
+        ui_cat(buf, " of "); ui_num(buf + ui_len(buf), pq->napstep); ui_cat(buf, " ("); ui_cat(buf, op_word(pq->apop)); ui_cat(buf, ")");
+        dl_line('b', buf);
+        if (pq->pcur[0]) { ui_cpy(buf, "Now: "); ui_cat(buf, pq->pcur); if (pq->ppath[0]) { ui_cat(buf, "  "); ui_ncat(buf, pq->ppath, PQ_LINE * 2); } dl_line('n', buf); }
+        else dl_line('n', "");
+    } else if (pq->ap == AP_DONE) {
+        ui_cpy(buf, "Done: "); ui_num(buf + ui_len(buf), pq->ndone); ui_cat(buf, pq->ndone == 1 ? " package changed." : " packages changed.");
+        dl_line('b', buf);
+        dl_line('n', pq->restart ? "A new kernel is installed: it runs once the machine restarts." : "");
+    } else {
+        dl_line('e', "The changes stopped:");
+        dl_line('n', "");
+    }
+    dl_line('n', "");
+    page_log(width);
+}
+
+static int page_btn_y(struct lay *L) { return L->by + L->bh - 34; }
+
+static void draw_page(struct pkgs *s, struct lay *L) {
+    int k, y, rows, st, x, n, fg, rx, by;
+    char *t, *r;
+    page_build(s, (L->lw - 40) / CHW);
+    d_rect(L->lx, L->by, L->lw, L->bh, C_WHITE);
+    d_bevel(L->lx, L->by, L->lw, L->bh, B_SUNKEN);
+    by = page_btn_y(L);
+    rows = (by - L->by - 10) / ROW_H;
+    if (s->ptop > dn - rows) s->ptop = dn - rows;
+    if (s->ptop < 0) s->ptop = 0;
+    y = L->by + 6;
+    rx = L->lx + L->lw - 14 - (dn > rows ? SB : 0);
+    k = s->ptop;
+    while (k < dn && k < s->ptop + rows) {
+        t = dbuf + dat[k];
+        st = *t; ++t;
+        r = t; while (*r && *r != 9) ++r;
+        n = r - t;
+        x = L->lx + 12 + (st == 'i' ? 16 : 0);
+        fg = st == 'g' ? C_GREY : st == 'e' ? C_ERR : C_DARK;
+        d_clip(L->lx + 4, y, rx - L->lx - 4 - (*r ? 70 : 0), ROW_H);
+        d_textn(x, y + 1, fg, 11, st == 'b' ? F_BOLD : F_SANS, 0, t, n);
+        d_clip_end();
+        if (*r) d_text(rx - ui_len(r + 1) * CHW, y + 1, C_GREY, F_SANS, r + 1);
+        y = y + ROW_H;
+        ++k;
+    }
+    if (dn > rows) ui_scrollbar(L->lx + L->lw - 2 - SB, L->by + 2, by - L->by - 6, dn, rows, s->ptop);
+    // the progress of the package now
+    if (s->mode == MD_RUN && pq->ap == AP_RUNNING && pq->pall > 0) ui_progress(L->lx + 12, by - 30, L->lw - 24, 16, pq->pdone, pq->pall);
+    if (s->mode == MD_CHANGES) {
+        if (pq->ap == AP_PLANNED && !pq->nerr && pq->nchg) ui_button(L->lx + L->lw - 200, by, 90, 24, "Apply", 0, 1);
+        ui_button(L->lx + L->lw - 100, by, 90, 24, "Back", 0, 0);
+    } else if (pq->ap != AP_RUNNING) ui_button(L->lx + L->lw - 100, by, 90, 24, "Close", 0, 1);
+}
+
 void pkgs_draw(struct win *w, int ox, int oy, int cw, int ch, int focused) {
     struct pkgs *s;
     struct lay L;
@@ -745,6 +893,10 @@ void pkgs_draw(struct win *w, int ox, int oy, int cw, int ch, int focused) {
     d_rect(0, 0, cw, ch, C_FACE);
     // the toolbar: Refresh, the search field
     ui_button(6, 5, 80, 22, "Refresh", pq->busy != PB_NONE, 0);
+    ui_cpy(buf, "Apply ("); ui_num(buf + ui_len(buf), pq_nmarks()); ui_cat(buf, ")");
+    ui_button(APPLY_X, 5, BTN_W, 22, buf, s->mode != MD_LIST, 0);
+    ui_button(UNDO_X, 5, BTN_W, 22, "Undo marks", s->mode != MD_LIST, 0);
+    if (s->mode != MD_LIST || !pq_nmarks() || !s->may) { d_rect(APPLY_X + 2, 7, BTN_W - 4, 18, ui_mix(C_LIGHT, C_FACE, 1, 2)); d_text(APPLY_X + (BTN_W - ui_len(buf) * 6) / 2, 10, C_GREY, F_SANS, buf); }
     d_text(FIND_X - 50, 10, C_DARK, F_SANS, "Search:");
     ui_field(FIND_X, 5, FIND_W, s->find, s->caret, focused && s->focus == FO_FIND);
     if (b) {
@@ -756,8 +908,8 @@ void pkgs_draw(struct win *w, int ox, int oy, int cw, int ch, int focused) {
     }
     draw_cats(s, &L);
     ui_splitter(4 + s->catw, L.by, SPW, L.bh);
-    draw_list(s, &L);
-    draw_details(s, &L);
+    if (s->mode != MD_LIST) draw_page(s, &L);
+    else { draw_list(s, &L); draw_details(s, &L); }
     if (pq_running()) poll(w);     // a file list asked for as the details were built
     // the status line: counts, and the list's age
     inst = 0; upd = 0; n = 0;
@@ -775,6 +927,7 @@ void pkgs_draw(struct win *w, int ox, int oy, int cw, int ch, int focused) {
     ui_num(buf + ui_len(buf), upd); ui_cat(buf, upd == 1 ? " update" : " updates");
     d_text(8, ch - STAT_H + 6, C_DARK, F_SANS, buf);
     list_state(st);
+    if (!s->may) ui_cpy(st, "Only an administrator can change packages (/etc/doas.conf)");
     d_text(cw - 10 - ui_len(st) * CHW, ch - STAT_H + 6, C_DARK, F_SANS, st);
 }
 
@@ -811,6 +964,134 @@ static void tab_choose(struct win *w, int k) {
     if (k == T_FILES && p) { pq_files(p->name); poll(w); }
 }
 
+// the marks a package may have here: what it is now decides
+static int may_mark(struct pq_pkg *k, int op) {
+    if (op == MK_NONE) return 1;
+    if (op == MK_INSTALL) return !(k->flags & PF_INST) && !(k->flags & PF_NOFIT);
+    if (op == MK_REMOVE) return (k->flags & PF_INST) && !(k->flags & PF_DISK) && !(k->flags & PF_SYS);
+    if (op == MK_UPGRADE) return (k->flags & PF_UPD) != 0;
+    return (k->flags & PF_INST) && !(k->flags & PF_DISK) && !(k->flags & PF_LOCAL);    // reinstall
+}
+static void set_mark(struct win *w, struct pq_pkg *k, int op) {
+    struct pkgs *s;
+    s = S(w);
+    if (!s->may || s->mode != MD_LIST || !may_mark(k, op)) return;
+    pq_set_mark(k->name, op);
+    ++gen;                         // the counts and the Marked category
+}
+// Space or a double click: the mark it most likely wants, or none again
+static void toggle_mark(struct win *w) {
+    struct pq_pkg *k;
+    struct pkgs *s;
+    s = S(w);
+    if (!(k = chosen(s))) return;
+    if (!s->may) { msgbox(w, "Packages", "Only an administrator can change packages: doas has no rule for you (/etc/doas.conf).", 0, A_PKGSAID); return; }
+    if (pq_mark(k->name)) set_mark(w, k, MK_NONE);
+    else if (k->flags & PF_UPD) set_mark(w, k, MK_UPGRADE);
+    else if (!(k->flags & PF_INST)) set_mark(w, k, MK_INSTALL);
+    else if (may_mark(k, MK_REMOVE)) set_mark(w, k, MK_REMOVE);
+    else msgbox(w, "Packages", (k->flags & PF_SYS) || (k->flags & PF_DISK) ? "This package is part of the system: pkg will not remove it." : "Nothing to mark: it is installed and up to date.", 0, A_PKGSAID);
+}
+
+static char *pop[8];
+static char popb[6 * 24];
+static void popup(struct win *w, int x, int y) {
+    struct pq_pkg *k;
+    int j;
+    char *lab;
+    if (!(k = chosen(S(w)))) return;
+    j = 0;
+    while (j < 5) {
+        lab = j == 0 ? "Install" : j == 1 ? "Remove" : j == 2 ? "Upgrade" : j == 3 ? "Reinstall" : "Unmark";
+        pop[j] = popb + j * 24;
+        pop[j][0] = 0;
+        // greyed where it does not apply (or for one who may not change packages)
+        if (!S(w)->may || !may_mark(k, j == 4 ? MK_NONE : j + 1) || (j == 4 && !pq_mark(k->name))) { pop[j][0] = WK_GREY; pop[j][1] = 0; }
+        ui_cat(pop[j], lab);
+        ++j;
+    }
+    pop[5] = 0;
+    wk_popup(w->id, x, y, pop);
+}
+void pkgs_command(struct win *w, int menu, int item) {
+    struct pq_pkg *k;
+    if (menu != WK_POPUP || !(k = chosen(S(w)))) return;
+    set_mark(w, k, item == 4 ? MK_NONE : item + 1);
+    mark_win_dirty(w);
+}
+
+// Apply: the plan first, as the user
+static void apply(struct win *w) {
+    struct pkgs *s;
+    s = S(w);
+    if (s->mode != MD_LIST || !pq_nmarks() || !s->may || pq_running()) return;
+    s->mode = MD_CHANGES; s->ptop = 0;
+    pq_plan();
+    poll(w);
+}
+// the plan's Apply: as the administrator
+static void apply_now(struct win *w) {
+    struct pkgs *s;
+    s = S(w);
+    if (pq->ap != AP_PLANNED || pq->nerr || !pq->nchg) return;
+    // a password given in the last five minutes (doas.conf's persist) is asked for again only if it has run out
+    if (s->may == 1) s->may = desk_admin_may();
+    if (s->may == 1) {
+        s->pw[0] = 0;
+        wk_passbox(w->id, A_PKGPW, "Administrator", "Changing packages is the administrator's. Your password:", s->pw, 129);
+        return;
+    }
+    s->mode = MD_RUN; s->ptop = 0;
+    pq_apply("");
+    poll(w);
+}
+static void page_close(struct win *w) {
+    struct pkgs *s;
+    s = S(w);
+    s->mode = MD_LIST;
+    if (pq->restart) msgbox(w, "Packages", "A new kernel is installed. Restart the machine now?", 1, A_PKGBOOT);
+    pq_ap_reset();
+    ++gen;
+}
+
+// what doas said, once the changes stopped for it
+static void ap_check(struct win *w) {
+    struct pkgs *s;
+    s = S(w);
+    if (s->mode != MD_RUN) return;
+    if (pq->ap == AP_BADPW) {
+        s->mode = MD_CHANGES; pq->ap = AP_PLANNED;
+        msgbox(w, "Administrator", "Wrong password, or you may not act as the administrator (/etc/doas.conf: the wheel group).", 0, A_PKGSAID);
+    } else if (pq->ap == AP_NEEDPW) {
+        // persist's five minutes ran out: asked for now
+        s->may = 1;
+        s->pw[0] = 0;
+        wk_passbox(w->id, A_PKGPW, "Administrator", "Changing packages is the administrator's. Your password:", s->pw, 129);
+    } else if (pq->ap == AP_DENIED) {
+        s->may = 0; s->mode = MD_LIST; pq_ap_reset();
+        msgbox(w, "Packages", "Only an administrator can change packages: doas has no rule for you (/etc/doas.conf).", 0, A_PKGSAID);
+    }
+}
+
+void pkgs_answer(struct win *w, int action, int yes) {
+    struct pkgs *s;
+    s = S(w);
+    if (action == A_PKGBOOT) { if (yes) desk_power("reboot"); return; }
+    if (action != A_PKGPW) return;
+    if (!yes) { memset(s->pw, 0, 130); if (s->mode == MD_RUN) { s->mode = MD_CHANGES; pq->ap = AP_PLANNED; } return; }
+    if (s->mode == MD_RUN && pq->ap == AP_NEEDPW) pq_apply_again(s->pw);
+    else { s->mode = MD_RUN; s->ptop = 0; pq_apply(s->pw); }
+    memset(s->pw, 0, 130);
+    poll(w);
+}
+
+// not while packages are changing: pkg is never stopped half way
+int pkgs_ask(struct win *w) {
+    if (!pq || !pq_changing()) return 1;
+    msgbox(w, "Packages", "Packages are being changed: the window closes once that is done.", 0, A_PKGSAID);
+    return 0;
+}
+
 static void refresh(struct win *w) {
     if (pq->busy != PB_NONE) return;
     pq_refresh();
@@ -843,6 +1124,7 @@ void pkgs_mouse(struct win *w, int ev, int x, int y, int cw, int ch) {
         if (r >= 0) { s->dtop = r; return; }
         return;
     }
+    if (ev == E_WHEEL && s->mode != MD_LIST && x >= L.lx) { s->ptop = s->ptop + y * 3; if (s->ptop < 0) s->ptop = 0; return; }
     if (ev == E_WHEEL) {
         if (x < L.lx) s->ctop = s->ctop + y;
         else if (y < L.dy) { s->top = s->top + y * 3; if (s->top < 0) s->top = 0; }
@@ -850,7 +1132,17 @@ void pkgs_mouse(struct win *w, int ev, int x, int y, int cw, int ch) {
         return;
     }
     if (ev != E_DOWN && ev != E_DBL) return;
-    if (ui_hit(x, y, 6, 5, 80, 22)) { if (ev == E_DOWN) refresh(w); return; }
+    if (ui_hit(x, y, 6, 5, 80, 22)) { if (ev == E_DOWN && s->mode == MD_LIST) refresh(w); return; }
+    if (ui_hit(x, y, APPLY_X, 5, BTN_W, 22)) { if (ev == E_DOWN) apply(w); return; }
+    if (ui_hit(x, y, UNDO_X, 5, BTN_W, 22)) { if (ev == E_DOWN && s->mode == MD_LIST) { pq_unmark_all(); ++gen; } return; }
+    if (s->mode != MD_LIST && x >= L.lx) {
+        // the page: its buttons
+        r = page_btn_y(&L);
+        if (s->mode == MD_CHANGES && ui_hit(x, y, L.lx + L.lw - 200, r, 90, 24)) apply_now(w);
+        else if (s->mode == MD_CHANGES && ui_hit(x, y, L.lx + L.lw - 100, r, 90, 24)) { s->mode = MD_LIST; pq_ap_reset(); ++gen; }
+        else if (s->mode == MD_RUN && pq->ap != AP_RUNNING && ui_hit(x, y, L.lx + L.lw - 100, r, 90, 24)) page_close(w);
+        return;
+    }
     if (ui_hit(x, y, FIND_X, 5, FIND_W, 22)) {
         s->focus = FO_FIND;
         s->caret = ui_field_hit(x, FIND_X, FIND_W, s->find, s->caret);
@@ -880,7 +1172,11 @@ void pkgs_mouse(struct win *w, int ev, int x, int y, int cw, int ch) {
             return;
         }
         k = s->top + (y - L.by - 3 - HDR_H) / ROW_H;
-        if (k < s->nvis) choose(w, k);
+        if (k < s->nvis) {
+            choose(w, k);
+            if (wm_button == 2 && ev == E_DOWN) popup(w, x, y);
+            else if (ev == E_DBL) toggle_mark(w);
+        }
         return;
     }
     k = ui_tab_hit(x, y, L.lx + 4, L.dy, tabs, NTABS);
@@ -925,7 +1221,17 @@ void pkgs_key(struct win *w, int code, int ch, int mods) {
         else if (code == KEY_RIGHT || code == KEY_ENTER) s->focus = FO_LIST;
         return;
     }
+    if (s->mode != MD_LIST) {
+        if (code == KEY_ENTER && s->mode == MD_CHANGES) apply_now(w);
+        else if (code == KEY_ESC && s->mode == MD_CHANGES) { s->mode = MD_LIST; pq_ap_reset(); ++gen; }
+        else if ((code == KEY_ENTER || code == KEY_ESC) && s->mode == MD_RUN && pq->ap != AP_RUNNING) page_close(w);
+        else if (code == KEY_UP && s->ptop > 0) --s->ptop;
+        else if (code == KEY_DOWN) ++s->ptop;
+        return;
+    }
     // the list
+    if (code == ' ' && !(mods & (M_CTRL | M_ALT))) { toggle_mark(w); return; }
+    if (code == KEY_DEL && chosen(s)) { if (may_mark(chosen(s), MK_REMOVE)) set_mark(w, chosen(s), pq_mark(chosen(s)->name) == MK_REMOVE ? MK_NONE : MK_REMOVE); return; }
     if (code == KEY_UP) choose(w, s->sel - 1);
     else if (code == KEY_DOWN) choose(w, s->sel + 1);
     else if (code == KEY_PGUP) choose(w, s->sel - rows);
@@ -933,6 +1239,7 @@ void pkgs_key(struct win *w, int code, int ch, int mods) {
     else if (code == KEY_HOME) choose(w, 0);
     else if (code == KEY_END) choose(w, s->nvis - 1);
     else if (code == KEY_LEFT) s->focus = FO_CATS;
+    else if (code == KEY_ENTER && pq_nmarks()) apply(w);
     else if (ch > 32 && ch < 127 && !(mods & (M_CTRL | M_ALT))) {
         // typing in the list searches, as GNOME Software's does
         s->focus = FO_FIND;
@@ -946,7 +1253,7 @@ void pkgs_key(struct win *w, int code, int ch, int mods) {
 
 // timer 2, while pkg is running: what it said read in
 void pkgs_fast(struct win *w) {
-    if (pq_tick()) { ++gen; mark_win_dirty(w); }
+    if (pq_tick()) { ++gen; mark_win_dirty(w); ap_check(w); }
     if (!pq_running()) { wk_timer(w->id, 2, 0); S(w)->polling = 0; }
 }
 
@@ -969,6 +1276,7 @@ int pkgs_open() {
     S(w)->catw = CAT_W;
     S(w)->sel = 0 - 1;
     S(w)->gen = 0;
+    S(w)->may = desk_admin_may();
     pq_open();
     ++gen;
     poll(w);

@@ -179,8 +179,19 @@ tabs); a message box; resizable windows (drag the bottom-right corner).
   may look: pkg says everything (`pkg -C -P show` at once, from the copies
   kept on the machine, then `pkg -P show`, which fetches what is stale;
   Refresh, F5: `pkg update`). A banner says when the list is old because a
-  repository could not be reached, and why. Changing packages from it (marks,
-  then doas) is plan-pkggui's P4.
+  repository could not be reached, and why. To change packages: mark them
+  (Space, a double click, or the right-click menu: Install, Remove, Upgrade,
+  Reinstall, Unmark; Delete marks a removal), then Apply: pkg works out the
+  plan as the user (`pkg -n -P`), the window shows it -- what each mark
+  brings and takes, "needed" for what pkg adds, the download and the disk,
+  and anything pkg refuses, with its reason -- and OK runs it as the
+  administrator (P4): root's desktop runs pkg itself; anyone else's runs
+  `doas pkg -P -y ...` on a pty of the desktop's own, typing the password
+  from the window's box when doas asks (doas.conf's `persist` then spares
+  asking again for five minutes). The run shows each package and its
+  progress; a new kernel offers a restart, never forced. A user doas has no
+  rule for sees why the marks are refused (/etc/doas.conf); the window will
+  not close while packages are changing.
   - A task's memory is its image (code, data, the constructor and
     destructor lists), its stack, its copies of the shared libraries'
     data, and what it allocated (`ualloc`, or `malloc` behind protected

@@ -84,14 +84,15 @@ static void job_stop(struct pq_job *j) {
 struct pq_state *pq;
 
 static char *text;                // the show's output the tables point into
-static struct pq_job show_job, upd_job, files_job;
+static struct pq_job show_job, upd_job, files_job, ap_job;   // ap_job: P4's changes (below)
 static int show_next;             // after this show: 1 the fetching one
+static int ap_dry;                // the changes' job is a plan (pkg -n)
 
 static int jobs_init;
 static void init() {
     if (jobs_init) return;
     jobs_init = 1;
-    show_job.fd = 0 - 1; upd_job.fd = 0 - 1; files_job.fd = 0 - 1;
+    show_job.fd = 0 - 1; upd_job.fd = 0 - 1; files_job.fd = 0 - 1; ap_job.fd = 0 - 1;
     pq = (struct pq_state *)wk_alloc(sizeof(struct pq_state));
     pq->pk = (struct pq_pkg *)wk_alloc(PQ_MAX * sizeof(struct pq_pkg));
     pq->uid = 0 - 1;
@@ -294,6 +295,14 @@ void pq_refresh() {
     pq->busy = job_start(&upd_job, upd_av, 3) < 0 ? PB_NONE : PB_REFRESH;
 }
 
+// the list read again (after changes): the kept copies, nothing fetched
+static void start_reread() {
+    if (show_job.pid > 0) return;
+    show_next = 0;
+    pq->fdone = 0; pq->fname[0] = 0;   // an installed package's files are the records' now
+    pq->busy = job_start(&show_job, show_c_av, 4) < 0 ? PB_NONE : PB_READ;
+}
+
 // NAME's files, for the Files tab (another list asked for first is given up)
 void pq_files(char *name) {
     char *av[5];
@@ -347,6 +356,7 @@ int pq_tick() {
         pq->busy = job_start(&show_job, show_c_av, 4) < 0 ? PB_NONE : PB_READ;
         ch = 1;
     }
+    if (pq_ap_tick()) ch = 1;
     if (files_job.pid > 0 && job_poll(&files_job)) {
         pq->fdone = 1;
         pq->ftext = files_job.buf;
@@ -356,7 +366,9 @@ int pq_tick() {
 }
 
 // a job running: the window polls (its timer) while one is
-int pq_running() { return show_job.pid > 0 || upd_job.pid > 0 || files_job.pid > 0; }
+int pq_running() { return show_job.pid > 0 || upd_job.pid > 0 || files_job.pid > 0 || ap_job.pid > 0; }
+// the marks being applied: the window may not close (pkg is not stopped half way)
+int pq_changing() { return ap_job.pid > 0 && !ap_dry; }
 
 // the window closed: every job given up
 void pq_close() {
@@ -364,6 +376,7 @@ void pq_close() {
     job_stop(&show_job);
     job_stop(&upd_job);
     job_stop(&files_job);
+    if (ap_dry) job_stop(&ap_job);       // a plan: given up; a run is never (the window waits for it)
     pq->fname[0] = 0; pq->fdone = 0; pq->ftext = 0;
     pq->busy = PB_NONE;
 }
@@ -385,4 +398,304 @@ int pq_find(char *name) {
         ++k;
     }
     return 0 - 1;
+}
+
+// ---- marks and changes (plan-pkggui P4) ----
+//
+// The window marks packages, then asks pkg for the plan as its own user
+// (pkg -n -P: install, remove, upgrade, -f install for a reinstall; a user
+// may ask, P1), shows it, and on OK runs the same commands for real: root's
+// desktop runs pkg itself; anyone else's runs `doas pkg ...` on a pty of the
+// desktop's own (shell.c, desk_admin_spawn), where doas asks for the
+// password and the window types it (decision 3). Each command's lines are
+// read as they come: the plan's @need, @remove and @total; the run's @pkg,
+// @progress, @done, @error and @restart.
+
+// 1 if S has W in it, case aside
+static int lower_has_(char *s, char *w) {
+    int n, k;
+    n = ui_len(w);
+    while (*s) {
+        k = 0;
+        while (k < n && s[k] && utolower(s[k]) == utolower(w[k])) ++k;
+        if (k == n) return 1;
+        ++s;
+    }
+    return 0;
+}
+static char buf_st[64];
+
+static char mk_name[PQ_MARKS * 48];
+static int mk_op[PQ_MARKS];
+static int nmk;
+
+// NAME's mark, MK_*
+int pq_mark(char *name) {
+    int k;
+    k = 0;
+    while (k < nmk) { if (ui_eq(mk_name + k * 48, name)) return mk_op[k]; ++k; }
+    return MK_NONE;
+}
+void pq_set_mark(char *name, int op) {
+    int k;
+    k = 0;
+    while (k < nmk && !ui_eq(mk_name + k * 48, name)) ++k;
+    if (op == MK_NONE) {
+        if (k >= nmk) return;
+        --nmk;
+        while (k < nmk) { ui_cpy(mk_name + k * 48, mk_name + (k + 1) * 48); mk_op[k] = mk_op[k + 1]; ++k; }
+        return;
+    }
+    if (k >= nmk) { if (nmk >= PQ_MARKS) return; ui_ncpy(mk_name + nmk * 48, name, 48); ++nmk; }
+    mk_op[k] = op;
+}
+int pq_nmarks() { return nmk; }
+void pq_unmark_all() { nmk = 0; }
+
+// the steps: one pkg command for each kind of mark there is, removals first
+static int st_op[4], nst, cur;
+static char apw[130];             // the password, while the changes run; wiped after
+static int apw_sent, ap_pty;
+static char *ap_av[PQ_MARKS + 10];
+
+static int ap_line_n;
+// a line of the log the window shows: what pkg or doas said
+static void ap_log(char *s, int n) {
+    int k;
+    if (!pq->aplog) return;
+    if (pq->aplen + n + 2 >= PQ_LOG) return;
+    k = 0;
+    while (k < n) { pq->aplog[pq->aplen++] = s[k]; ++k; }
+    pq->aplog[pq->aplen++] = 10;
+    pq->aplog[pq->aplen] = 0;
+    ++ap_line_n;
+}
+
+static char *cmd_of(int op) { return op == MK_REMOVE ? "remove" : op == MK_UPGRADE ? "upgrade" : "install"; }
+
+// step K's command line into ap_av: [doas [-n]] pkg [-n] -P [-y] [-f] CMD NAMES
+static int step_av(int k, int dry, int doas) {
+    int n, j, op;
+    op = st_op[k];
+    n = 0;
+    if (doas) { ap_av[n++] = "doas"; if (!apw[0]) ap_av[n++] = "-n"; ap_av[n++] = "/bin/pkg"; }
+    else ap_av[n++] = "pkg";
+    if (dry) ap_av[n++] = "-n";
+    ap_av[n++] = "-P";
+    if (!dry) ap_av[n++] = "-y";
+    if (op == MK_REINSTALL) ap_av[n++] = "-f";
+    ap_av[n++] = cmd_of(op);
+    j = 0;
+    while (j < nmk) { if (mk_op[j] == op) ap_av[n++] = mk_name + j * 48; ++j; }
+    ap_av[n] = 0;
+    return n;
+}
+
+// a pty's job (doas's): what it wrote read in, its end found by waiting for it
+static int pty_poll(struct pq_job *j) {
+    int n, nc;
+    char *nb;
+    long st[2];
+    if (j->pid <= 0) return j->done;
+    while (1) {
+        if (j->len + 4096 >= j->cap) {
+            nc = j->cap * 2;
+            if (nc > 16777216 || !(nb = wk_alloc(nc))) break;
+            memcpy(nb, j->buf, j->len);
+            wk_free(j->buf);
+            j->buf = nb; j->cap = nc;
+        }
+        n = uread(j->fd, j->buf + j->len, j->cap - j->len - 1);
+        if (n <= 0) break;
+        j->len = j->len + n;
+    }
+    j->buf[j->len] = 0;
+    st[0] = 0; st[1] = 0;
+    if (uwaitpid(j->pid, st, UWNOHANG) != j->pid) return 0;
+    // what it wrote before it ended
+    while ((n = uread(j->fd, j->buf + j->len, j->cap - j->len - 1)) > 0) j->len = j->len + n;
+    j->buf[j->len] = 0;
+    uclose(j->fd); j->fd = 0 - 1;
+    j->pid = 0;
+    j->st = st[1] ? 0 - 1 : st[0];
+    j->done = 1;
+    return 1;
+}
+
+static int step_start(int k) {
+    int n;
+    ap_job.len = 0; ap_job.eof = 0; ap_job.done = 0; ap_job.st = 0 - 1;
+    if (!ap_job.buf) { ap_job.cap = 65536; if (!(ap_job.buf = wk_alloc(ap_job.cap))) return 0 - 1; }
+    apw_sent = 0;
+    ap_pty = !ap_dry && pq->uid != 0 && ugeteuid() != 0;
+    n = step_av(k, ap_dry, ap_pty);
+    if (ap_pty) {
+        ap_job.pid = desk_admin_spawn(ap_av, &ap_job.fd);
+        return ap_job.pid > 0 ? 0 : 0 - 1;
+    }
+    return job_start(&ap_job, ap_av, n);
+}
+
+// a change of the plan: NAME VERSION ARCH KB, as OP
+static void chg_add(char *p, int op) {
+    struct pq_chg *c;
+    char v[PQ_LINE];
+    if (pq->nchg >= PQ_CHG) return;
+    c = &pq->chg[pq->nchg++];
+    word(&p, c->name, 48); word(&p, c->ver, 40); word(&p, c->arch, 8); word(&p, v, PQ_LINE);
+    c->kb = num(v);
+    c->op = op;
+}
+
+// one whole line of the step's: what it means
+static void ap_line(char *p, int n) {
+    char w[PQ_LINE], v[PQ_LINE], *e, l[PQ_LINE];
+    int k;
+    k = 0; while (k < n && k < PQ_LINE - 1) { l[k] = p[k]; ++k; }
+    while (k > 0 && (l[k - 1] == 13 || l[k - 1] == ' ')) --k;
+    l[k] = 0;
+    if (!l[0]) return;
+    e = l;
+    word(&e, w, PQ_LINE);
+    if (ui_eq(w, "@need")) chg_add(e, st_op[cur] == MK_REMOVE ? MK_INSTALL : st_op[cur]);
+    else if (ui_eq(w, "@remove")) chg_add(e, MK_REMOVE);
+    else if (ui_eq(w, "@total")) { word(&e, v, PQ_LINE); pq->total_kb = pq->total_kb + num(v); }
+    else if (ui_eq(w, "@progress")) {
+        word(&e, v, PQ_LINE); pq->pdone = num(v);
+        word(&e, v, PQ_LINE); pq->pall = num(v);
+        rest(e, pq->ppath, 160);
+    } else if (ui_eq(w, "@pkg")) { word(&e, pq->pcur, 48); ++pq->pn; pq->pdone = 0; pq->pall = 0; pq->ppath[0] = 0; }
+    else if (ui_eq(w, "@fetch")) { word(&e, pq->pcur, 48); ui_ncpy(pq->ppath, "fetching", 160); }
+    else if (ui_eq(w, "@done")) {
+        word(&e, v, PQ_LINE);
+        ui_cpy(l, st_op[cur] == MK_REMOVE ? "Removed " : "Installed "); ui_ncat(l, v, PQ_LINE);
+        ap_log(l, ui_len(l));
+        ++pq->ndone;
+    } else if (ui_eq(w, "@restart")) pq->restart = 1;
+    else if (ui_eq(w, "@error")) {
+        word(&e, w, PQ_LINE); rest(e, v, PQ_LINE);
+        ui_cpy(l, w); ui_ncat(l, ": ", PQ_LINE); ui_ncat(l, v, PQ_LINE);
+        ap_log(l, ui_len(l));
+        ++pq->nerr;
+    } else if (l[0] != '@') {
+        // doas's own words, and pkg's not as -P has them
+        if (lower_has_(l, "authentication failed")) pq->ap_said = AP_BADPW;
+        else if (lower_has_(l, "authentication required")) pq->ap_said = AP_NEEDPW;
+        else if (lower_has_(l, "not permitted")) pq->ap_said = AP_DENIED;
+        // (doas's record of the command, "alice ran command ... as root", is no news)
+        if (!lower_has_(l, "password:") && !lower_has_(l, " ran command ")) ap_log(l, ui_len(l));
+        if (ap_dry && memcmp(l, "pkg: ", 5) == 0) ++pq->nerr;
+    }
+}
+
+// the lines that have come whole, read; the rest kept for when they are
+static int ap_pos;
+static void ap_lines() {
+    char *b;
+    int k, s;
+    b = ap_job.buf;
+    s = ap_pos;
+    k = s;
+    while (k < ap_job.len) {
+        if (b[k] == 10) { ap_line(b + s, k - s); s = k + 1; }
+        ++k;
+    }
+    ap_pos = s;
+    // doas asks without a newline: the password typed once it has
+    if (ap_pty && apw[0] && !apw_sent && lower_has_(b + ap_pos, "password:")) {
+        write(ap_job.fd, apw, ui_len(apw));
+        write(ap_job.fd, "\n", 1);
+        apw_sent = 1;
+        ap_pos = ap_job.len;
+    }
+}
+
+static void ap_begin(int dry) {
+    int k, j;
+    init();
+    if (!pq->aplog) pq->aplog = wk_alloc(PQ_LOG);
+    pq->aplen = 0; if (pq->aplog) pq->aplog[0] = 0;
+    pq->pn = 0; pq->ndone = 0; pq->nerr = 0; pq->pdone = 0; pq->pall = 0; pq->pcur[0] = 0; pq->ppath[0] = 0;
+    pq->ap_said = AP_NONE;
+    if (dry) { pq->nchg = 0; pq->total_kb = 0; pq->restart = 0; }
+    ap_dry = dry;
+    // the steps: removals, installs, upgrades, reinstalls
+    nst = 0;
+    k = MK_REMOVE;
+    while (1) {
+        j = 0; while (j < nmk && mk_op[j] != k) ++j;
+        if (j < nmk) st_op[nst++] = k;
+        if (k == MK_REMOVE) k = MK_INSTALL; else if (k == MK_INSTALL) k = MK_UPGRADE; else if (k == MK_UPGRADE) k = MK_REINSTALL; else break;
+    }
+    pq->napstep = nst;
+}
+
+static void ap_next(int from) {
+    cur = from;
+    ap_pos = 0;
+    pq->apstep = cur;
+    pq->apop = cur < nst ? st_op[cur] : 0;
+    if (cur >= nst) { pq->ap = ap_dry ? AP_PLANNED : AP_DONE; return; }
+    if (step_start(cur) < 0) { ap_log("pkg could not be started", 24); pq->ap = AP_FAILED; }
+}
+
+// the plan of the marks, as the user (pkg -n -P)
+void pq_plan() {
+    if (pq_running()) return;
+    ap_begin(1);
+    pq->ap = AP_PLANNING;
+    ap_next(0);
+}
+
+// the marks applied: PW the user's password for doas ("" none: doas -n, or root)
+void pq_apply(char *pw) {
+    if (pq_running()) return;
+    ui_ncpy(apw, pw, 130);
+    ap_begin(0);
+    pq->ap = AP_RUNNING;
+    ap_next(0);
+}
+
+// after a password the user gave (doas wanted one): the changes from the step that asked
+void pq_apply_again(char *pw) {
+    if (pq_running()) return;
+    ui_ncpy(apw, pw, 130);
+    pq->ap_said = AP_NONE;
+    pq->ap = AP_RUNNING;
+    ap_dry = 0;
+    ap_next(cur);
+}
+
+void pq_ap_reset() { pq->ap = AP_NONE; memset(apw, 0, 130); }
+
+// the changes' job, each pass while it runs: 1 if anything changed
+int pq_ap_tick() {
+    int done;
+    if (ap_job.pid <= 0) return 0;
+    done = ap_pty ? pty_poll(&ap_job) : job_poll(&ap_job);
+    ap_lines();
+    // a pipe's buffer: what was read gone, the rest from its start (a run's
+    // @progress lines are many)
+    if (!done && ap_pos > 32768) {
+        memcpy(ap_job.buf, ap_job.buf + ap_pos, ap_job.len - ap_pos);
+        ap_job.len = ap_job.len - ap_pos;
+        ap_pos = 0;
+    }
+    if (!done) return 1;
+    if (ap_pos < ap_job.len) { ap_line(ap_job.buf + ap_pos, ap_job.len - ap_pos); ap_pos = ap_job.len; }
+    if (pq->ap_said == AP_BADPW || pq->ap_said == AP_NEEDPW || pq->ap_said == AP_DENIED) {
+        pq->ap = pq->ap_said;
+        memset(apw, 0, 130);
+        return 1;
+    }
+    if (ap_job.st != 0 && !ap_dry) {
+        if (!pq->nerr) { ui_cpy(buf_st, "pkg stopped, status "); ui_num(buf_st + ui_len(buf_st), ap_job.st); ap_log(buf_st, ui_len(buf_st)); }
+        pq->ap = AP_FAILED;
+        memset(apw, 0, 130);
+        start_reread();
+        return 1;
+    }
+    ap_next(cur + 1);
+    if (pq->ap == AP_DONE) { memset(apw, 0, 130); nmk = 0; start_reread(); }
+    return 1;
 }

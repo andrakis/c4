@@ -5180,8 +5180,8 @@ test-c4ix-session: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_TESTS)/test-c4ix-session.sh
 PHONY += test-c4ix-session
 # the desktop's Packages window (test-c4ix-packages.sh; plan-pkggui P3): a
-# folder repository and a kept list of one that cannot be reached, alice's
-# desktop and root's, at 32 and 64 bits
+# folder repository and a kept list of one that cannot be reached; alice's
+# desktop, bob's and root's; marks applied through doas (P4); at 32 and 64 bits
 test-c4ix-packages: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar c4ix-pkgs
 	bash $(C4PC_TESTS)/test-c4ix-packages.sh
 PHONY += test-c4ix-packages

@@ -5,7 +5,8 @@
 # sent to pkgs.jaithe.dev by tools/pkg-publish.sh):
 #
 #   INDEX, INDEX.sig            the newest set, as pkg has always read it
-#   ix32/ ix64/ all/            every package file of every set kept
+#   ix32/ ix64/ all/            every package file of every set kept, and
+#                               each one's file list (NAME_VERSION_ARCH.files)
 #   sets/LIST                   a line a set, newest first:
 #                               STAMP COMMIT BASE-VERSION PACKAGES
 #   sets/STAMP-COMMIT/INDEX     that set's INDEX as it was made, and its
@@ -85,7 +86,15 @@ def sets_of(repo):
     return sorted(got, reverse=True)           # newest first: STAMP sorts as time
 
 def files_of(index_text):
-    return {s['file']: s['sha256'] for s in stanzas(index_text) if 'file' in s and 'sha256' in s}
+    """every file a set's INDEX names, with its SHA-256: each package, and
+    its file list beside it (NAME_VERSION_ARCH.files: files-sha256:, plan-pkggui P2)"""
+    got = {}
+    for s in stanzas(index_text):
+        if 'file' in s and 'sha256' in s:
+            got[s['file']] = s['sha256']
+            if 'files-sha256' in s and s['file'].endswith('.pkg'):
+                got[s['file'][:-len('.pkg')] + '.files'] = s['files-sha256']
+    return got
 
 def list_line(repo, name):
     stamp, commit = SET.fullmatch(name).groups()
@@ -142,7 +151,7 @@ def add(repo, src, commit, stamp=None, quiet=False, link=False):
     # that name with other bytes
     new = []
     for f, want in sorted(files.items()):
-        if not re.fullmatch(r'(ix32|ix64|all)/[^/]+\.pkg', f):
+        if not re.fullmatch(r'(ix32|ix64|all)/[^/]+\.(pkg|files)', f):
             die(f'{src}: INDEX names {f}, outside ix32/, ix64/ and all/')
         s, d = os.path.join(src, f), os.path.join(repo, f)
         if not os.path.exists(s):
@@ -178,7 +187,7 @@ def add(repo, src, commit, stamp=None, quiet=False, link=False):
     # 3. INDEX.sig and INDEX, then LIST
     top = write_top(repo)
     if not quiet:
-        print(f'pkgsets: {repo}: set {name}, {len(files)} packages ({len(new)} files new)'
+        print(f'pkgsets: {repo}: set {name}, {sum(f.endswith(".pkg") for f in files)} packages ({len(new)} files new)'
               + ('' if top == name else f'; INDEX stays {top}, the newest'))
     return name
 

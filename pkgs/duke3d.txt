@@ -11,6 +11,7 @@ licence: GPL-2.0 (game); Build engine licence (BUILDLIC.TXT)
 publish: yes
 
 package: duke3d-shareware
+group: games-3d
 arch: all
 files: DUKE3DSW.GRP DUKE.RTS
 version: 1.3d

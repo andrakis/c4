@@ -13,7 +13,10 @@
 #  - KEEP=1: only the newest set and its files are left, there and here;
 #  - copies of sets from before the layout taken in (import), then removed
 #    (retire), which refuses one the repository has not whole;
-#  - check finds a file changed, a signature wrong, a stray file.
+#  - check finds a file changed, a signature wrong, a stray file;
+#  - a package's file list beside it (NAME_VERSION_ARCH.files, its INDEX's
+#    files-sha256:: plan-pkggui P2) goes and stays with it, is pruned with
+#    it, and check finds it changed.
 import hashlib, os, shutil, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -47,16 +50,19 @@ def sign(d):
     open(os.path.join(d, 'INDEX.sig'), 'w').write(f'ed25519 {KID} {sig.hex()}\n')
 
 def mkset(name, serial, pkgs, signed=True):
-    """a built repository: PKGS (NAME, VERSION, ARCH, BYTES), INDEX as mkpkg writes it"""
+    """a built repository: PKGS (NAME, VERSION, ARCH, BYTES[, FILE LIST]), INDEX as mkpkg writes it"""
     d = os.path.join(T, 'build', name)
     shutil.rmtree(d, ignore_errors=True)
     st = []
-    for n, v, a, data in pkgs:
+    for n, v, a, data, *side in pkgs:
         f = f'{a}/{n}_{v}_{a}.pkg'
         os.makedirs(os.path.join(d, a), exist_ok=True)
         open(os.path.join(d, f), 'wb').write(data)
         st.append(f'name: {n}\nversion: {v}\narch: {a}\nsummary: {n}\nkb: 1\nfile: {f}\n'
                   f'sha256: {hashlib.sha256(data).hexdigest()}\n')
+        if side:
+            open(os.path.join(d, f[:-4] + '.files'), 'wb').write(side[0])
+            st[-1] += f'files-kb: 1\nfiles-sha256: {hashlib.sha256(side[0]).hexdigest()}\n'
     open(os.path.join(d, 'INDEX'), 'w').write((f'serial: {serial}\n' if serial else '') + '\n'.join(st))
     if signed:
         sign(d)
@@ -74,11 +80,12 @@ def lines(p):
 def pkgsets(*a):
     return run(sys.executable, '-I', os.path.join(HERE, 'pkgsets.py'), *a)
 
+QLIST = b'/usr/games/quake/quake.c4r 5 ' + hashlib.sha256(b'quake').hexdigest().encode() + b'\n+LINKS\n'
 S1, S2, S0 = '20261224T010000Z', '20261225T010000Z', '20261220T010000Z'
 A = mkset('a', S1, [('base-32', '1-c4.10', 'ix32', b'base 10'), ('doom-32', '1-c4.5', 'ix32', b'doom 5'),
                     ('doom-shareware', '1-c4.5', 'all', b'wad')])
 B = mkset('b', S2, [('base-32', '1-c4.12', 'ix32', b'base 12'), ('doom-32', '1-c4.5', 'ix32', b'doom 5'),
-                    ('doom-shareware', '1-c4.5', 'all', b'wad'), ('quake-32', '1-c4.12', 'ix32', b'quake')])
+                    ('doom-shareware', '1-c4.5', 'all', b'wad'), ('quake-32', '1-c4.12', 'ix32', b'quake', QLIST)])
 
 # 1. the first publish
 r = publish(A, 'aaaa1111')
@@ -100,6 +107,7 @@ check(open(DEST + 'INDEX').read() == open(os.path.join(B, 'INDEX')).read(), 'IND
 check(os.path.exists(DEST + 'ix32/base-32_1-c4.10_ix32.pkg') and os.path.exists(DEST + 'ix32/base-32_1-c4.12_ix32.pkg'),
       'the first set\'s base stays beside the second\'s')
 check(tree(DEST) == tree(PUBLIC), 'the destination is PUBLIC, file for file')
+check(os.path.exists(DEST + 'ix32/quake-32_1-c4.12_ix32.files'), 'quake-32\'s file list beside its package')
 r = pkgsets('check', DEST, '--key', PUB)
 check(r.returncode == 0, 'check: every set whole, signatures good' + ('' if r.returncode == 0 else ': ' + r.stdout))
 
@@ -132,7 +140,7 @@ r = publish(B, 'bbbb2222', keep=1)
 check(r.returncode == 0 and lines(DEST + 'sets/LIST') == [f'{S2} bbbb2222 1-c4.12 4'], 'KEEP=1: only the newest set listed')
 want = {'INDEX', 'INDEX.sig', 'sets/LIST', f'sets/{S2}-bbbb2222/INDEX', f'sets/{S2}-bbbb2222/INDEX.sig',
         'ix32/base-32_1-c4.12_ix32.pkg', 'ix32/doom-32_1-c4.5_ix32.pkg', 'all/doom-shareware_1-c4.5_all.pkg',
-        'ix32/quake-32_1-c4.12_ix32.pkg'}
+        'ix32/quake-32_1-c4.12_ix32.pkg', 'ix32/quake-32_1-c4.12_ix32.files'}
 check(set(tree(DEST)) == want, 'only its files are left there' + ('' if set(tree(DEST)) == want else f': {sorted(set(tree(DEST)) ^ want)}'))
 check(tree(PUBLIC) == tree(DEST), '... and here')
 
@@ -173,6 +181,11 @@ open(sp, 'w').write(good)
 open(os.path.join(LAN, 'all', 'x_1_all.pkg'), 'w').write('x')
 r = pkgsets('check', LAN)
 check(r.returncode != 0 and 'no set names' in r.stdout, 'check: a file no set names')
+os.remove(os.path.join(LAN, 'all', 'x_1_all.pkg'))
+q = os.path.join(LAN, 'ix32/quake-32_1-c4.12_ix32.files')
+open(q, 'ab').write(b'/x 1 0\n')
+r = pkgsets('check', LAN)
+check(r.returncode != 0 and 'quake-32_1-c4.12_ix32.files is not the file' in r.stdout, 'check: a file list changed')
 
 shutil.rmtree(T) if not fails else print(f'(kept {T})')
 print(f'test-pkgsets: {"FAILED " + str(len(fails)) if fails else "OK"}')

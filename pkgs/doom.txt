@@ -12,6 +12,7 @@ licence: GPL-2.0
 publish: yes
 
 package: doom-shareware
+group: games-3d
 arch: all
 files: doom1.wad
 version: 1.9

@@ -58,3 +58,12 @@ What the first build found, and was mended:
   a gcc new enough, and has none) and as an extern array (c4lc can't parse
   a function returning a pointer to an array), and c4/build.sh making the
   generated headers (BUILT_SOURCES) before `make src/bison`.
+
+`BUILT_PRECOMPILE=1` (plan-perl §3, for a port's development builds): the
+port's `c4/precompile.sh` runs first, on the host, in the disk's copy of
+its tree, with `c99-host` first on PATH as `c99`. That's C4IX's c99
+compiler as it runs on the host (c4sc-host32 with cc.c's predefines and
+flags), so the objects are the ones C4IX's `c99 -c` would write. C4IX's
+make finds them up to date, then links and does everything else. For
+perl that's minutes rather than the two hours its core units take to
+compile in the machine. A package's build never uses it.

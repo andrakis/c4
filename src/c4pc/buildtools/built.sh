@@ -22,6 +22,12 @@
 #   BUILT_CACHE=1  configure starts from the last run's config.cache
 #                  (.c4pc/built-work/NAME.cache): for trying fixes, never for
 #                  the build a package is made from
+#   BUILT_PRECOMPILE=1  ports/NAME/c4/precompile.sh first, on the host, in the
+#                  disk's copy of the tree, with c99-host first on PATH as c99
+#                  (C4IX's c99 compiler as it runs on the host: the same
+#                  objects): a development build's objects in minutes, C4IX's
+#                  make finding them up to date (plan-perl §3). Never for the
+#                  build a package is made from
 set -u
 N=${1:?NAME}; shift
 P=ports/$N
@@ -53,6 +59,20 @@ for d in "$@"; do
 done
 python3 -I $(dirname $0)/mtimes.py $P $W/src/$N || exit 1
 touch -h -d @$(git -C $P log -1 --format=%ct) $W/src $W/src/deps
+if [ "${BUILT_PRECOMPILE:-0}" = 1 ]; then
+  [ -f $P/c4/precompile.sh ] || { echo "built: no $P/c4/precompile.sh for BUILT_PRECOMPILE"; exit 1; }
+  echo "built: $N's objects made on the host first ($P/c4/precompile.sh, c99-host)"
+  # built.sh runs at the tree's top (W, OUT and P are relative to it)
+  mkdir -p $W/bin $OUT
+  T=$(pwd)
+  ln -sf $T/src/c4pc/buildtools/c99-host $W/bin/c99
+  [ "$(PATH=$T/$W/bin:$PATH command -v c99)" = $T/$W/bin/c99 ] && [ -x $T/c4sc-host32 ] \
+    || { echo "built: c99-host or c4sc-host32 missing"; exit 1; }
+  (cd $W/src/$N && C4_TREE=$T PATH=$T/$W/bin:$PATH bash c4/precompile.sh) \
+    > $OUT/precompile.log 2>&1 < /dev/null \
+    || { echo "built: precompile failed ($OUT/precompile.log)"; tail -8 $OUT/precompile.log; exit 1; }
+  tail -2 $OUT/precompile.log
+fi
 if [ "${BUILT_CACHE:-0}" = 1 ] && [ -f .c4pc/built-work/$N.cache ]; then
   cp .c4pc/built-work/$N.cache $W/src/config.cache
 fi

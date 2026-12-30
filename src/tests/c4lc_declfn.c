@@ -30,6 +30,9 @@ struct vfs {
 void (*through(void (*(*f)(void *, const char *))(void), const char *n))(void) {
   return f(0, n);
 }
+// its name in parentheses: perl's Configure probes each function so
+void *target() { return 0; }
+void *(*(probe()))() { return &target; }
 int main() {
   struct vfs v;
   void (*fn)(void);
@@ -61,6 +64,7 @@ int main() {
   fn = through(pick, "b");
   fn();
   printf("sizes: %d %d\n", (int) (sizeof(v.xDlSym) == sizeof(void *)), (int) (sizeof(local) == sizeof(void *)));
+  printf("probe: %d\n", probe() == &target);
   printf("version %d, calls %d\n", v.version, calls);
   return 0;
 }

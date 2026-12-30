@@ -70,6 +70,21 @@ struct sigaction {
 };
 // one handler: SA_SIGINFO's is called with the number alone
 #define sa_sigaction sa_handler
+// what an SA_SIGINFO handler may be given (POSIX). C4IX calls each handler
+// with the signal's number alone, so none is ever filled in or passed;
+// perl.h declares its handlers' third argument with it (plan-perl P3)
+union sigval { int sival_int; void *sival_ptr; };
+typedef struct __c4ix_siginfo {
+    int si_signo;
+    int si_errno;
+    int si_code;
+    int si_pid;
+    int si_uid;
+    int si_status;
+    void *si_addr;
+    long si_band;
+    union sigval si_value;
+} siginfo_t;
 #define SA_NOCLDSTOP 1
 #define SA_NOCLDWAIT 2
 #define SA_SIGINFO 4

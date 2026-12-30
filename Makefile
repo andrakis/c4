@@ -3002,6 +3002,14 @@ C4_GCC ?= $(firstword $(wildcard $(HOME)/opt/c4-gcc/bin/c4-elf-gcc) $(shell comm
 # (plan-gccpkg: "debug maps later"), so test-libjs's map check passes over
 # these alone; exported for it
 GCC_IMAGES :=
+# A port's own .c is never remade from its .y or .l here: GNU make's
+# built-in rules would run the host's yacc or lex over it whenever a
+# prerequisite list names the .c (.c4pc/disk64.tar's ports/*/*.[ch]), and
+# perl's perly.c, older than perly.y in its release, was so rewritten with
+# the host's bison output (plan-perl P3). Nothing here relies on them.
+%.c: %.y
+%.c: %.l
+
 include $(wildcard ports/*/c4.mk)
 export GCC_IMAGES
 ifdef WINDOWS
@@ -6097,7 +6105,7 @@ PHONY += test-c4lc-stdc
 # own -O and -minline (and the bytes c4lc writes: C4FC_GEN_SWEEP), and a
 # VLA refused by name. The compiled c4lc's bytes: C4SC_BACK_DIFF.
 test-c4lc-vla: c4sp $(LC32_BIN) $(LC64_BIN) c4m c4m32 c4th
-	@for t in vla wstr llbool condcomma szcall declfn nestcase logval llinit hexlit; do for f in "" "-O" "-minline"; do \
+	@for t in vla wstr llbool condcomma szcall declfn nestcase logval llinit hexlit cnull; do for f in "" "-O" "-minline"; do \
 	  ./c4sp src/c4sp/lisp/c4lc.lisp $$f $(TESTS)/c4lc_$$t.c .vla_i.c4r > /dev/null && \
 	  ./c4m load-c4r.c -- .vla_i.c4r < /dev/null | cmp - src/c4sp/tests/expected/c4lc-$$t.txt && \
 	  $(call lc64,) $$f $(TESTS)/c4lc_$$t.c .vla64.c4r > /dev/null && \

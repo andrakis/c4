@@ -14,7 +14,8 @@ August 2020). The recipe's steps, in order:
 2. Four seds: the touchscreen and RTC drivers lose `depends on ARCH_LPC32XX`
    (`#`); HZ_100's default HZ becomes 50; random.c's `random:` notices are
    commented out.
-3. Copy in three files from this folder: `CONFIG_LINUX` as `.config`,
+3. Copy in three files from this folder: `CONFIG_LINUX` as `.config`
+   (then `c4pc.config`'s lines after it: c4pc's own, below),
    `or1ksim.dts` as `arch/openrisc/boot/dts`, and `opencores-kbd.c` as
    `drivers/input/keyboard`.
 4. Apply `dummy_sound.diff` and `move_protection_fault_new2.patch`, restore
@@ -26,6 +27,12 @@ August 2020). The recipe's steps, in order:
 The seven files here are the recipe's own, unchanged. `build.sh` runs the
 steps.
 
+**c4pc's own lines** (`c4pc.config`, since 2026-12-31): appended to
+`CONFIG_LINUX` before `olddefconfig`, so that the recipe's file stays as it is.
+There is one: `CONFIG_SYSVIPC=y`, System V IPC (shmget, semget, msgget), which
+PostgreSQL and other Unix software need (plan-or1kpg Q1, the user's choice). It
+adds IPC code and no device, so the machine is the same.
+
 | | |
 |---|---|
 | Source | `linux-5.8.tar.xz` from https://cdn.kernel.org/pub/linux/kernel/v5.x/, sha256 in `SHA256SUMS` (it matches kernel.org's sha256sums.asc) |
@@ -34,12 +41,13 @@ steps.
 
 The build's user, host and time are fixed, so two builds give the same bytes.
 Built twice on Debian 13 (penguin), vmlinux.bin's sha256 was
-`5ffa32f944b1da6252f1e7dc91d9a100a48dc844d21fe021fbf4eed84f221065` both times.
+`9c9665466c2122cd484f029619cbc6ec764b0fb3bc518183e1b860feb77391cf` both times
+(before c4pc.config, the recipe alone gave `5ffa32f9...` (5ffa32f944b1da6252f1e7dc91d9a100a48dc844d21fe021fbf4eed84f221065), c4pc-18e2ed59's kernel).
 
 It boots on c4or1k to the shell in 2.6 s (natively, 64-bit host). It passes
 every step of test-c4pc-or1k (b1-b7). Its filesystems are jor1k's earlier
 kernel's, less FUSE, which this config does not build. Adding FUSE is a later
-change to CONFIG_LINUX; until then the config is the recipe's, unchanged.
+change to c4pc.config; CONFIG_LINUX itself stays the recipe's, unchanged.
 
 Its device tree is built in (`OPENRISC_BUILTIN_DTB="or1ksim"`):
 - RAM is `0x01F00000`. c4or1k's boot.c patches that cell to the machine's

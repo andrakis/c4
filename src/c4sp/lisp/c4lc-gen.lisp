@@ -5351,6 +5351,12 @@
 		;; a variadic's ... occupies one unnamed slot (c4cc's fake
 		;; parameter), counted in argc so va_start's &LAST - 1 lands on it
 		(define argc (+ (+ (g:params ps 0) (if (index d 4) 1 0)) (if (g:sret? (g:second d)) 1 0)))
+		;; main is called with argc and argv; a function finds its
+		;; parameters from the last it declares, so main(argc, argv, env)
+		;; would take argc as argv (c4lc-design 14.55)
+		(if (if (= n "main") (> argc 2) false)
+			(print (+ "warning: main has more than two parameters: it is called with argc and argv only, so each would be read from the wrong word (in function main" (g:fnwhere n) ")"))
+			nil)
 		;; -g: how many symbols the parameters and the locals added (SVAR)
 		(define nps (if p:lines (- (length g:syms) (length oldsyms)) 0))
 		(set! g:loc (+ argc 1))

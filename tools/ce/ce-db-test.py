@@ -221,6 +221,9 @@ def main():
         # c4sp in C4IX (M1.3): test-ce-lisp's probe, to cedb on this machine
         if not DEV or os.environ.get('CE_C4SP'):
             want = open(os.path.join(HERE, 'probe-ce.txt'), encoding='latin-1').read()
+            # its PING names the store's newest build (fake-cedb's is 1; test-ce-db's store has three)
+            newest = max(int(l.split()[1]) for l in open(os.path.join(STORE, 'MANIFEST'), encoding='latin-1').read().split('\n')[1:] if l)
+            want = want.replace('"build":1}', f'"build":{newest}}}')
             out = m.cmd('C4SP_PROBE=yes c4sp /var/ce/db/probe-ce.lisp 7070 < /var/ce/db/probe-ce.in', 120)
             check(out == want, f'/bin/c4sp: the probe to cedb, probe-ce.txt ({len(want.splitlines())} lines: escapes, io:, net:, json:)',
                   f'/bin/c4sp: the probe printed {out!r}')

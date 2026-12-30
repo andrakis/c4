@@ -158,3 +158,8 @@
 	url = git@github.com:andrakis/c4-sqlite.git
 	branch = c4
 	update = none
+[submodule "postgres"]
+	path = ports/postgres
+	url = git@github.com:andrakis/c4-postgres.git
+	branch = c4
+	update = none

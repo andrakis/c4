@@ -3,6 +3,9 @@
 // /proc/meminfo (posix.c), for Busybox's uptime.
 #ifndef _SYS_SYSINFO_H
 #define _SYS_SYSINFO_H
+#if defined(__cplusplus) && defined(__c4_gcc__)
+extern "C" {
+#endif
 
 #define SI_LOAD_SHIFT 16
 
@@ -23,4 +26,7 @@ struct sysinfo {
 
 int sysinfo(struct sysinfo *info);
 
+#if defined(__cplusplus) && defined(__c4_gcc__)
+}
+#endif
 #endif

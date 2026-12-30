@@ -6,7 +6,9 @@
 # changes its lines here, on purpose:
 #   NR1 the servers' users (www, cedb, ftp); httpd as www
 #   NR2 console autologin; NR3 the desktop as a user (persist, ~/.config,
-#   /var/run); NR5 sudo; NR7 the live user; NR9 the games' saves
+#   /var/run); NR5 sudo; NR7 the live user; NR9 the games' saves;
+#   plan-pkggui P1: a user's pkg update (into ~/.cache/pkg; the 64-bit
+#   disk has no repository of its own, and there is no network here)
 user www: there
 user cedb: there
 user ftp: there
@@ -26,7 +28,8 @@ ifconfig (set): rc 1: ifconfig: only root may set the gateway
 hostname (set): rc 1: hostname: only root may set the machine's name
 date -s: rc 1: date: only root may set the date
 mount (list): works
-pkg update: rc 1: pkg: only root may change the packages
+32: pkg update: works
+64: pkg update: rc 1: pkg: no INDEX from /mnt/c4pc/pkgs
 c4si --probe: rc 1: c4si: only root may install C4IX on a disk
 sshd on: rc 1: sshd: only root may turn SSH logins on or off
 console login on: rc 1: console: only root may change the console login

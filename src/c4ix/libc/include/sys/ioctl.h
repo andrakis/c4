@@ -11,6 +11,9 @@
 
 #ifndef __C4IX_SYS_IOCTL_H
 #define __C4IX_SYS_IOCTL_H 1
+#if defined(__cplusplus) && defined(__c4_gcc__)
+extern "C" {
+#endif
 #include "../libc.h"
 
 enum { FIONREAD = 21531, FIONBIO = 21537 };     // Linux's 0x541B and 0x5421
@@ -32,4 +35,7 @@ struct winsize { unsigned short ws_row; unsigned short ws_col; unsigned short ws
 #endif
 int ioctl(int fd, int req, ...);
 
+#if defined(__cplusplus) && defined(__c4_gcc__)
+}
+#endif
 #endif

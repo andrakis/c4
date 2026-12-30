@@ -11,9 +11,10 @@
 # img/ as build 1, with REV, MADE and IMGG for build.txt.
 #
 # In the machine (256 MB, 200 MHz, the MMU): ceimport into /mnt/db as
-# build 1, timed; again (refused: builds are never rewritten); game/
-# (refused: a game); private/ (skipped by name: nothing stored); a stray
-# build directory and --gc; with W/hostg (the host's --games import of
+# build 1, timed, with plan-cegcc's keys and --skip (KEYS); again (refused:
+# builds are never rewritten); game/ (refused: a game); private/ (skipped
+# by name: nothing stored); img2/ imported as build 2 and dropped (--drop),
+# a stray build directory, and --gc; with W/hostg (the host's --games import of
 # gamep/: a game and a private game's name), the same with --games into
 # /mnt/gy, the private one skipped, and --games with --skip-games refused.
 # Off, the stores are read back with debugfs and compared with W/host and
@@ -114,6 +115,8 @@ def counts(line):
     return m.group(1) if m else None
 
 CI = 'ceimport'
+# plan-cegcc's keys and --skip, as test-ce-importc.sh gives the host's import
+KEYS = '--compiler "c4lc test" --cflags "-O -mfuse -g" --set cmp-test --skipped "tests/quake.c4r: gcc failed" --skipped two --skip c4ix-echo.c4r'
 
 def main():
     global CI
@@ -131,7 +134,7 @@ def main():
         out = m.cmd('mkdir /mnt ; mount hd0 /mnt ; ls /mnt')
         if not check(out is not None and 'img' in out and 'src' in out, 'hd0 mounted at /mnt: img/, src/', f'mount: {out!r}'): return
         t = time.time()
-        out = m.cmd(f'{CI} --images /mnt/img --src /mnt/src --db /mnt/db --id 1 --skip-games --rev {REV} --made {MADE} --img-g {IMGG}', 3000)
+        out = m.cmd(f'{CI} --images /mnt/img --src /mnt/src --db /mnt/db --id 1 --skip-games --rev {REV} --made {MADE} --img-g {IMGG} {KEYS}', 3000)
         took = time.time() - t
         got = counts(out)
         if not check(got is not None and got == want, f'ceimport: build 1 in {took:.0f} s: {got}',
@@ -150,9 +153,12 @@ def main():
                   f'--games: the game imported, the private one skipped: {counts(out or "")}', f'--games: {(out or "")[-800:]!r}')
             out = m.cmd(f'{CI} -q --images /mnt/gamep --db /mnt/gb --id 1 --games --skip-games', 300)
             check(out is not None and 'not both' in out, '--games and --skip-games together: refused', f'both: {out!r}')
-        out = m.cmd(f'mkdir /mnt/db/snap/7 ; {CI} --gc --db /mnt/db ; ls /mnt/db/snap ; ls /mnt/db', 300)
-        check(out is not None and 'removed /mnt/db/snap/7' in out and re.search(r'^1/?$', out, re.M) and 'LOCK' not in out,
-              '--gc: a build directory no manifest line names removed; build 1 kept; no LOCK left', f'gc: {out!r}')
+        out = m.cmd(f'{CI} -q --images /mnt/img2 --src /mnt/src --db /mnt/db --id 2 ; {CI} --drop 2 --db /mnt/db ; {CI} -q --drop 9 --db /mnt/db ; '
+                    f'mkdir /mnt/db/snap/7 ; {CI} --gc --db /mnt/db ; ls /mnt/db/snap ; ls /mnt/db', 600)
+        check(out is not None and 'build 2 out of the manifest' in out and 'build 9 is not in the manifest' in out
+              and 'removed /mnt/db/snap/2' in out and 'removed /mnt/db/snap/7' in out and re.search(r'^1/?$', out, re.M) and 'LOCK' not in out,
+              '--drop 2 (a build imported for it), then --gc: snap/2 and a stray snap/7 removed; build 1 kept; --drop 9 refused; no LOCK left',
+              f'drop, gc: {out!r}')
         m.cmd('sync ; umount /mnt', 300)
     finally:
         m.off()

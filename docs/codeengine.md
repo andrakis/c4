@@ -46,6 +46,17 @@ are in `codeengine-investigation.md` beside it.
   test-ce-remote`. "Deploying" is the recipe for a lasting hypervisor,
   first done on 2026-12-26.
 
+- **plan-cegcc C1 and C2** are built: **builds by compiler**, to compare
+  what two compilers make of the same sources ("Comparing compilers",
+  below). C1: `tools/ce/ce-corpus.sh` (`make ce-corpus`) compiles a corpus
+  once per compiler configuration and imports each as a build of one set;
+  build.txt's `compiler`, `cflags`, `set` and `skipped`; `--skip`,
+  `--drop` and the host's `--gc`, in both importers. C2: cedb's `MATCH`,
+  `CMP` and `OPS`. Until gcc writes source maps (plan-cegcc C0) the sets
+  are c4lc's alone.
+- **plan-cegcc C3** is built: **the page compares two builds** ("The
+  page", "Comparing"), checked in Node by `tools/ce/ce-page.mjs`.
+
 M3 comes next (plan-cedist.md beside the plan): several API machines,
 and the libjs page's hypervisor.
 
@@ -124,15 +135,34 @@ node tools/ce/ce-import.mjs --images D --db DB --id 4 --games --label "C4DOS's g
 **Build ids** are given (`--id`) and never reused. A build already in
 `MANIFEST` is refused.
 
+**What compiled it** (plan-cegcc, "Comparing compilers"):
+- `--compiler TEXT` and `--cflags TEXT` (1 to 80 printable ASCII
+  characters each) are build.txt's `compiler` and `cflags`;
+- `--set NAME` (1 to 40 of `A-Z a-z 0-9 . _ -`) is its `set`: the builds of
+  one corpus run, which the page compares;
+- `--skipped TEXT`, given once for each image left out before the import
+  (each 1 to 200 printable characters, no `;`), is one `skipped` line,
+  `A; B; ...`, at most 2,000 characters;
+- `--skip PATH` leaves out the image at PATH below `--images`, with a
+  line. A PATH that is no image there is refused.
+
+**Taking a build out.** `--drop N --db DB` rewrites MANIFEST without
+build N, under the store's lock; its directory stays until `--gc --db DB`
+removes every directory no manifest line names. N is never used again.
+
 **What `build.txt` records.** The tree's git commit and its time,
-`.img_g` and the word sizes, and `label` and `games` when given. Nothing reads a clock, so the same images
+`.img_g` and the word sizes, and `label`, `games`, `compiler`, `cflags`,
+`set` and `skipped` when given, in that order. Nothing reads a clock, so the same images
 and tree always give the same bytes.
 
 ### In C4IX: ceimport
 
 ```
 ceimport --images DIR --db DB --id N [--src TREE] [--skip-games | --games]
-         [--label TEXT] [--rev REV] [--made TIME] [--img-g FLAG] [-q]
+         [--label TEXT] [--rev REV] [--made TIME] [--img-g FLAG]
+         [--compiler TEXT] [--cflags TEXT] [--set NAME] [--skipped TEXT]...
+         [--skip PATH]... [-q]
+ceimport --drop N --db DB
 ceimport --gc --db DB
 ce import --images DIR --id N ...      (ceimport --db /var/ce/db ...)
 ```
@@ -358,6 +388,18 @@ answer:    STATUS SP LENGTH LF  then LENGTH bytes of JSON
 | `SEARCH [q] [kind=image\|file\|func\|global]` | `{build, total, start, items: [{kind, id, name}]}`, in names.idx's order |
 | `STATS func=` | `{build, func, lines: [{file, line, insns}]}`: each source line's instructions in the function |
 | `STATS image=` | `{build, image, funcs: [{func, insns}]}` |
+| `MATCH image= other=` | `{build, image, other, match}`: the image of the same path in build `other`, or `null` |
+| `MATCH func= other=` | `{build, func, other, image, items: [FUNC]}`: build `other`'s functions with the function's key in the image of its image's path (`image`, or `null` and no items) |
+| `CMP image= other= [start] [count]` | `{build, image, other, oimage, a: SUM, b: SUM, total, start, items: [{name, file, a: [F], b: [F]}]}`: the image beside the one of its path in build `other` (404 if there is none), function by function. SUM is `{code, data, memsz, funcs, insns}`; F is `{id, name, words, insns}`. An item is a key, `name` its base name and `file` its source's path (`null` for none), with each build's functions of that key (none, one, or several: clones); items in key order, a page of `count` (50, at most 500) from the `start`th |
+| `OPS func=` | `{build, func, ops: [{op, n}]}`: its instructions counted by opcode (`.word` a word that is not code), the most first, ties by name |
+
+**Keys** (MATCH and CMP). A function's key is its name up to its first
+dot, then its source file's path: so gcc's clones (`f.constprop.0`,
+`f.isra.0`, `f.part.0`, `f.cold`) are `f`'s, and two statics of one name
+in two files are two keys. Functions with no file (`<udiv>`, `<filler>`)
+share the empty path. Instructions are counted as `STATS image=` counts
+them. cedb keeps the last `CMP`'s two images' functions, so the next page
+of the same comparison decodes nothing again.
 
 **FUNC's listing.** Instructions are decoded from the image kept in the
 build (`src/c4ix/ce/c4rx.c`). Decoding starts at the function's first
@@ -401,7 +443,8 @@ answer:    STATUS SP LENGTH LF  then LENGTH bytes of JSON
   answer, status and JSON, is passed on as it is, so the endpoints are
   the table under "The requests", and so are their errors.
 - **The endpoints:** `ping`, `builds`, `images`, `files`, `funcs`,
-  `func`, `source`, `line`, `at`, `refs`, `xref`, `search` and `stats`.
+  `func`, `source`, `line`, `at`, `refs`, `xref`, `search`, `stats`,
+  `match`, `cmp` and `ops`.
   `/api` and `/api/` answer `{"api":1,"endpoints":[...]}`.
 - **A value** keeps its %-escapes, and a `+` is a space (`%20`).
 - **What ceapi answers itself:**
@@ -556,8 +599,10 @@ served at `/ce/`, on `/api/` of the same server (or `?api=URL`). It shows
 what libjs's Code Explorer (`libjs/web/explore.html`) shows, from the API
 alone:
 - **a build and an image** (`/api/builds`, `/api/images`). The build
-  picker shows each build's label, word and whether it has games
-  (build.txt's `label` and `games`). The image picker is a tree of the
+  picker shows each build's compiler and flags, word and set
+  (build.txt's `compiler`, `cflags`, `bits`, `set`), or for a build that
+  does not say what compiled it its label, commit, word and whether it
+  has games (`label`, `rev`, `games`). The image picker is a tree of the
   build's folders, as `tools/ce/ce-stage.mjs` lays them out (games/duke3d,
   ports/vim, src/c4ix, lib, ...). A folder clicked opens or shuts and
   the picker stays open; only an image clicked, or a click outside it,
@@ -583,7 +628,33 @@ alone:
 - **its references** (`/api/refs`): who calls it and from where, pointers
   to it in data, what it calls, the globals and strings it uses;
 - **go to** a name or a code offset (`/api/at`), back and forward
-  (Alt+Left, Alt+Right), and the place in the address (`#b=&i=&f=&at=`).
+  (Alt+Left, Alt+Right), and the place in the address (`#b=&i=&f=&at=`,
+  and `&c=` the build compared with).
+
+**Comparing** (plan-cegcc C3). "compare with" in the bar puts another
+build's code for the same function beside this one's: build A is the
+build picker's, build B the second picker's. That picker lists the builds
+with an image of this one's path (`/api/match image=`), A's set's first
+(build.txt's `set`), each by its compiler and flags (`compiler`, `cflags`)
+or its label.
+- **Side by side.** The code pane has a second column, B's function
+  (`/api/match func=`: the same name up to its first dot, in the same source
+  file), its whole listing, and its words and instructions against A's. A
+  clone (`sq.constprop.0`) is another of B's for the same function, and a
+  link in B's head. B's calls are links to A's function of that name.
+- **Lines.** B's rows are put on A's files by path, so a source line clicked,
+  or an instruction, marks its code in both columns, and the source's
+  gutter counts each line's instructions in A and in B (`/api/stats`), the
+  bigger marked.
+- **The compare tab** (in the side pane): **the image's functions**
+  (`/api/cmp`): A's and B's words, B - A and its percent, with the image's
+  totals. The table can be sorted by its heads and filtered: all, in both,
+  only in A, only in B, with clones, a name. Library code is hidden unless
+  asked for: no source file, a `<...>` pseudo-file, libc's, the headers'
+  and libgcc's trees. **Opcodes** (`/api/ops`): the function's instructions
+  counted by opcode in both. **Diff**: the two listings line by line, with
+  labels and operands but no offsets (`L1`, `L2` are numbered by offset in
+  each), the longest common run kept.
 
 `ce-lib.js` makes the HTML and nothing else, so `tools/ce/ce-page.mjs`
 checks it in Node (test-ce-lisp). How it looks is checked by hand, in a
@@ -805,6 +876,72 @@ what runs, and db's builds.
 | 256 MB each | measured with the dozen programs | db 256, web 384 |
 | `autostart no` | the test starts each guest itself | `autostart yes` |
 
+## Comparing compilers
+
+plan-cegcc (`~/gate/plans/plan-cegcc.md`, helios): the same sources
+compiled by several compilers, each into a build of one **set**, so that
+the page can put two side by side. A build's `compiler` and `cflags` say
+what made it.
+
+```
+tools/ce/ce-corpus.sh --out DIR --db DB --id FIRST [--set NAME] [--progs "tests"] CONFIG...
+make ce-corpus [CE_CONFIGS="lc gO0 gO2 gOs"] [CE_DB=.c4pc/ce-corpus/db] [CE_ID=1]
+```
+
+| CONFIG | compiler | flags |
+|---|---|---|
+| `lc` | c4lc (c4sc-host32; c4sp, c4sc and c4fc make the same code) | `-O -mfuse -g`, the ports' default |
+| `lcO` | c4lc | `-O -g` |
+| `lc0` | c4lc | `-g` |
+| `gO0`, `gO2`, `gOs` | gcc's C4 target (`C4_GCC`, c4-gcc) | `-O0 -g`, `-O2 -g`, `-Os -g` |
+
+- Each configuration's images go to `DIR/CONFIG/PROG/NAME.c4r`, and are
+  imported as build FIRST, FIRST+1, ... with `--compiler` (`c4lc c4pc
+  REV`, `gcc 16.2.0 c4-gcc REV`), `--cflags`, `--set` (default `cmp-REV`)
+  and a label. An image that one compiler could not make is left out of
+  that build only, with a `skipped` line; ce-check runs at the end.
+- **gcc's configurations are refused until gcc writes source maps**
+  (plan-cegcc C0): without a map an image is not imported.
+- **The programs:** `tests`, c4lc's differential battery (the Makefile's
+  `C4LC_DIFF`), each file a program. The bench programs (Doom, Duke3D,
+  Quake, c4sc, zlib, SQLite) and CoreMark join with gcc's maps.
+- **Two builds compared:** cedb's `MATCH` and `CMP` ("The requests") match
+  images by path and functions by key, and `OPS` counts a function's
+  opcodes.
+- **Kept current** by hand: a new set after a change to gcc's toolchain
+  or to c4lc. Two sets are kept on the lasting hypervisor; older ones go
+  with `--drop` and `--gc`.
+
+## PostgreSQL (plan-cepg)
+
+plan-cepg (`~/gate/plans/plan-cepg.md`, helios): the store in PostgreSQL as a
+second backend, chosen by a setting (`cedb -b pg`), CES1 staying the default,
+and the two compared on the lasting hypervisor. Built so far:
+
+**pgwire** (`src/c4ix/ce/pgwire.c`, `pgwire.h`, P1), cedb's PostgreSQL
+client, needing no libpq and the same at either word size:
+
+```
+struct pgw c;  pgw_init(&c);
+pgw_open(&c, HOST, PORT, USER, DB, PASSWORD)      0, or -1 and c.err
+pgw_query(&c, SQL)                                0, or -1; c.nf fields, c.nr rows
+pgw_val(&c, ROW, FIELD), pgw_len(...)             a value (NUL-ended) and its length; 0 for NULL
+pgw_copyin(&c, "COPY t FROM STDIN"), pgw_copydata(&c, B, N), pgw_copyend(&c)
+pgw_quote(OUT, MAX, S)   E'...'      pgw_unhex(HEX, N, OUT)   a bytea's text      pgw_close, pgw_free
+```
+
+- Protocol 3.0 over TCP. Authentication: trust, cleartext and MD5. SCRAM-SHA-256 is
+  refused with a message saying to use trust or md5 in pg_hba.conf.
+- The simple query protocol, values as text. Several statements in one query leave the
+  last one's result.
+- COPY FROM STDIN for loading. A COPY asked by `pgw_query` is answered with CopyFail.
+- **Errors.** A statement the server refuses leaves the connection open, with `c.err` the
+  server's severity, SQLSTATE and message. A connection that ends, or an answer that is
+  not well made (a value's length past its message, fewer fields than said), closes it:
+  `c.fd` is -1, and the caller opens it again.
+- Every u32 on the wire is masked to 32 bits, and MD5 keeps its constants as 16-bit halves,
+  so the same source works in 32- and 64-bit C4IX.
+
 ## The backend interface
 
 cedb's requests are written once, over a store's tables (`struct ce_be`,
@@ -839,13 +976,14 @@ stores them (`ce-write-ces1.mjs`; `ces1_write.c`).
 
 | test | tier | what |
 |---|---|---|
-| test-ce-import | full | 64-bit disk's programs imported twice, byte-identical; ce-check's rules and every image against c4r.js; games, private games and rewrites refused; then `--games` (a 32-bit game and a private game's name): the game in, build.txt's `games: yes` and `--label`'s line, the private one skipped; ce-check passes it, and fails the same build without the games line; `--games` with `--skip-games` refused |
-| test-ce-importc | full | ceimport in 64-bit C4IX (c4pc-host64w, 256 MB): the 64-bit disk's programs and the sources the host's import read, on an ext2 hd0, imported by ceimport, and by the host importer here with the same `--rev`, `--made` and `--img-g`; the machine's snapshot, read back with debugfs, the host's file for file (`build.txt` but its source and tool lines), and its `MANIFEST`. In the machine: a build again refused, a game refused, a private game never stored, `--gc` removing a stray build directory, no `LOCK` left (`tools/ce/ce-importc-test.py`). Then `--games --label` with a game and a private game's name, here and in the machine: the private one skipped, the two snapshots file for file again; `--games` with `--skip-games` refused |
-| test-ce-db | full | `ce_ops.h` against the machine's opcodes. The store on an ext2 disk in 64-bit C4IX (c4pc-host64w), with cedb serving it. Every answer is compared with `tools/ce/ce-oracle.mjs`'s, which works it out from the store in JavaScript with c4r.js: every image's files and functions in every order; 2,000 functions decoded (`CE_ALL=1`: all) and the largest, and pages of listings; source, lines, offsets, references, names and counts; the requests that must fail. Then booted again: `cedb on`, the quick comparison, `cedb off`. In the first boot, `/bin/c4sp` also runs test-ce-lisp's probe against cedb, to the same `probe-ce.txt`. Then ceapi: about 450 requests (`tools/ce/ce-requests.mjs`'s quick list, as endpoints) by this host's c4sp through the forwarded port, every answer the oracle's; by `/bin/c4sp` in the machine, the same bytes (crc32); and timed there in the machine's cycles (`cycles`) |
+| test-ce-import | full | 64-bit disk's programs imported twice, byte-identical; ce-check's rules and every image against c4r.js; games, private games and rewrites refused; then `--games` (a 32-bit game and a private game's name): the game in, build.txt's `games: yes` and `--label`'s line, the private one skipped; ce-check passes it, and fails the same build without the games line; `--games` with `--skip-games` refused. plan-cegcc C1: `tools/ce/ce-corpus.sh` compiles c4lc's tests `lc` and `lcO` into builds 1 and 2 of a set (build.txt's `compiler`, `cflags`, `set`, `label`; ce-check passes; the two configurations' code differs); `--skip` and `--skipped`; a bad `--skip`, `--set`, `--skipped` and `--compiler` refused, nothing written; `--drop` then `--gc`, the other build byte for byte as it was; gcc's configurations refused while gcc writes no maps |
+| test-ce-importc | full | (plan-cegcc: build 1 with `--compiler`, `--cflags`, `--set`, two `--skipped` and a `--skip`, on both sides; in the machine a second build imported, `--drop` and `--gc`, and a `--drop` of a build not there refused.) ceimport in 64-bit C4IX (c4pc-host64w, 256 MB): the 64-bit disk's programs and the sources the host's import read, on an ext2 hd0, imported by ceimport, and by the host importer here with the same `--rev`, `--made` and `--img-g`; the machine's snapshot, read back with debugfs, the host's file for file (`build.txt` but its source and tool lines), and its `MANIFEST`. In the machine: a build again refused, a game refused, a private game never stored, `--gc` removing a stray build directory, no `LOCK` left (`tools/ce/ce-importc-test.py`). Then `--games --label` with a game and a private game's name, here and in the machine: the private one skipped, the two snapshots file for file again; `--games` with `--skip-games` refused |
+| test-ce-db | full | `ce_ops.h` against the machine's opcodes. The store on an ext2 disk in 64-bit C4IX (c4pc-host64w), with cedb serving it. Every answer is compared with `tools/ce/ce-oracle.mjs`'s, which works it out from the store in JavaScript with c4r.js: every image's files and functions in every order; 2,000 functions decoded (`CE_ALL=1`: all) and the largest, and pages of listings; source, lines, offsets, references, names and counts; the requests that must fail; and (plan-cegcc) builds 1 and 2 of a set (c4lc's tests, `lc` and `lcO`, beside the disk as build 3): `CMP`, `MATCH` and `OPS` each way and against a build of no set, and their refusals. Then booted again: `cedb on`, the quick comparison, `cedb off`. In the first boot, `/bin/c4sp` also runs test-ce-lisp's probe against cedb, to the same `probe-ce.txt`. Then ceapi: about 450 requests (`tools/ce/ce-requests.mjs`'s quick list, as endpoints) by this host's c4sp through the forwarded port, every answer the oracle's; by `/bin/c4sp` in the machine, the same bytes (crc32); and timed there in the machine's cycles (`cycles`) |
 | test-c4ix-apidispatch | full | httpd in 64-bit C4IX with two upstreams, `tools/ce/ce1-echo.lisp` (a CE1 echo in c4sp) as a pipe child and on a TCP port, asked from this host (`tools/ce/apidispatch-test.py`): static files still served; pipe and TCP; one connection kept across both and a file; an upstream's type and a 200 KB answer; HEAD 405; 502 when the pipe's child ends, and a new child; 503 past `-Q 1`; 504 after 5 s, and a new child; 502 when the TCP upstream ends, and at once after; two fewer connections for two upstreams |
 | test-codeengine | full | M1's gate: the 64-bit disk's store on hd0, the machine booted from the root archive in 64-bit C4IX (c4pc-host64w), asked from this host (`tools/ce/codeengine-test.py`). `ce on --disk hd0` and `/etc/rc`'s line; the page's files through `/var/www/ce`; every request of `tools/ce/ce-requests.mjs`'s quick list as an endpoint through httpd, each answer the oracle's (`ce-apitest.mjs http`); the machine's memory after 500 and after 3,000 requests, under 1 MB more; `hload` 8 at once from 4 threads on a list and a function, and a sample again. `/etc/rc` made longer than 4 KB first, and every other line of it still there after `ce on` and `ce off`. Build 2 (the 32-bit disk's programs, none a private game's, and the sources the host's import of them read, staged on hd0) imported in the machine with `ce import`, build 1's files the same CRCs before and after; the oracle has build 2 as the host imported it. The quick list asked of build 2 and a third of it of build 1 (`--build 1`). The machine has 256 MB. Booted again: `ce start` from `/etc/rc`, a sample of each build; `ce off` and nothing on port 80 |
 | test-c4pc-ce | full | The code engine on c4pc's hypervisor, in QEMU with KVM: c4pcw64.elf `--hv` (VM 0 the 64-bit C4IX, driven over COM1), its hd1 the 64-bit kernel and disk and a store of a dozen programs (the oracle's). `vm create` on it: 64-bit unless `bits=` says, `bits=32` refused; C4KE and C4DOS of 64-bit words made and up, hello run at C4KE's shell and mandel at C4DOS's prompt. Two guests, db and web, made with `vm create ... bits=64` (each boots saying "64-bit words"), `c4si -a` in each (base and ce, ce on at boot) and booted from their disks; the store sent to db with nc; db `ce on --roles db`, web `--roles api,web --cedb db:7070`; `vm forward tcp 8080 web:80`, and from this host the page and every request of the quick list of each build (build 2 a game of the 32-bit disk's, imported with `--games`), each answer the oracle's. Both stopped and started again: ce from `/etc/rc`, the answers again (`tools/ce/c4pc-ce-test.py`) |
 | test-ce-hostnet | full | Two 64-bit machines (c4pc-host64w) on UDP cables to a learning switch in the test, whose third port is a QEMU with no machine (`-M none`) for its user network (QEMU's hub alone gives slirp every frame, and slirp reset web's connections to db): db (`ce on --disk hd0 --roles db`, cedb alone) and web (`ce on --roles api,web --cedb vm2:7070`). From this host through web: the page, and a third of the quick list, each answer the oracle's. db's cedb stopped: `/api/` answers 502 and the page 200. Started again: answers again, a sample compared. `ce off` on both (`tools/ce/ce-hostnet-test.py`) |
 | test-ce-remote | full | `tools/ce/ce-remote-check.mjs` ("Deploying", step 6) against `tools/ce/ce-serve.mjs` on this host: the page and ceapi (the native c4sp) over a store of the 64-bit disk's programs. Given the store as a folder, every check and request ok; as a tar, unpacked under `--work` and removed after. What it must catch: another store's build (its `rev`), `/api/builds` FAILED even with `--every 25`; a page file not the tree's, that file FAILED; nothing at the address, FAILED at once; no store named, or a folder that is no store, exit 2 |
-| test-ce-lisp | quick | `tools/ce/probe-ce.lisp` with the native c4sp, talking CE1 to `tools/ce/fake-cedb.mjs`, prints `probe-ce.txt` exactly: every escape, `io:`, `net:` and `json:`. Its written form (`c4sp -p`) is a fixed point and runs the same. ceapi's routes: each request of `tools/ce/api-cases.txt` to `fake-cedb.mjs --echo`, the request it made of cedb or the status it answered itself, and 502 with no cedb (`tools/ce/ce-apitest.mjs`). The page: its HTML from answers shaped as cedb's, every kind of operand, a listing in pages, source and references; the image picker's tree of a build's folders, and the picker driven on stand-in elements (folders opened and shut, a filter typed, Up, Down, Enter and Escape); and ce.js against ce-lib.js and index.html (`tools/ce/ce-page.mjs`) |
+| test-ce-lisp | quick | `tools/ce/probe-ce.lisp` with the native c4sp, talking CE1 to `tools/ce/fake-cedb.mjs`, prints `probe-ce.txt` exactly: every escape, `io:`, `net:` and `json:`. Its written form (`c4sp -p`) is a fixed point and runs the same. ceapi's routes: each request of `tools/ce/api-cases.txt` to `fake-cedb.mjs --echo`, the request it made of cedb or the status it answered itself, and 502 with no cedb (`tools/ce/ce-apitest.mjs`). The page: its HTML from answers shaped as cedb's, every kind of operand, a listing in pages, source and references; comparing (plan-cegcc C3): builds' labels and the order offered, base names, library code, CMP's rows (clones summed, only in A or B), their filters, orders and totals, the table, opcodes, the diff, B's rows on A's files, B's links, two counts a source line, `&c=`; the image picker's tree of a build's folders, and the picker driven on stand-in elements (folders opened and shut, a filter typed, Up, Down, Enter and Escape); and ce.js against ce-lib.js and index.html (`tools/ce/ce-page.mjs`) |
+| test-pgwire | quick | pgwire.c built on this host with `tools/ce/pgw-host.h` (POSIX under C4IX's names) three ways (32-bit, 64-bit, and int a word as in 64-bit C4IX), each driver (`tools/ce/pgw-test.c`) against `tools/ce/fake-pg.mjs`, 37 steps: trust, MD5 (right and wrong password), cleartext, SCRAM refused, a refused port, no such host; rows with NULLs and bytea, 20,000 rows, a 300,000-byte value, two results in one query, a notice, an empty query, an error and the next query, COPY of 70 KB read back, COPY refused both ways, the server cutting the connection, answers a few bytes at a time, and two answers not well made; quoting, bytea and MD5's test vectors (`tools/ce/pgwire-test.mjs`). Then pgwire.c compiled by c4lc for 64- and 32-bit C4IX |
 | test-ce-stub | quick | The calls c4rlink leaves out (docs/c4-explorer.md 2.7): `tools/ce/stub-probe.c` and `stub-probe-b.c` (two empty functions, one returning 1) compiled `-g -c` and linked as c4rlink links by default, `--no-gc`, `--no-stubs` and `-g0`; the default image runs. Its STUB chunk names the three calls by address, each on main's ADJ 0 or IMM 1 in c4r.js's analyse, before SMAP; the callees and an uncalled function gone; `--no-gc` four calls, `--no-stubs` none and the JSRs, `-g0` no chunk and the same code. Imported by the host importer (ce-check passes); the oracle's FUNC gives kind 11 with the names, REFS and XREF kind=11 the calls; the page says "call to empty I_StartFrame removed by c4rlink" there (`tools/ce/ce-stub-check.mjs`) |

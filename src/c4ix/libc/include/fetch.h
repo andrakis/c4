@@ -19,6 +19,9 @@
 // resumes the session.
 #ifndef C4IX_FETCH_H
 #define C4IX_FETCH_H
+#if defined(__cplusplus) && defined(__c4_gcc__)
+extern "C" {
+#endif
 
 #include <stddef.h>
 #include <sys/types.h>
@@ -50,4 +53,7 @@ long fetch_length(struct fetch *f); // Content-Length, or -1
 const char *fetch_url(struct fetch *f);     // after redirects
 const char *fetch_tls_info(struct fetch *f); // "TLSv1.2 CIPHER SHA256:... [resumed]", or 0 for http
 
+#if defined(__cplusplus) && defined(__c4_gcc__)
+}
+#endif
 #endif

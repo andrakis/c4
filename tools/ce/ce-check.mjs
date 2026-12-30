@@ -49,6 +49,15 @@ for (const b of builds) {
   const T = s.tables, n = name => T[name].length;
   const B = `build ${b.id}`;
   ok(+s.build.id === b.id, `${B}: build.txt says id ${s.build.id}`);
+  // what compiled it (plan-cegcc), when said: the importers' rules
+  {
+    const k = s.build, bad = [];
+    for (const f of ['compiler', 'cflags']) if (f in k && !/^[ -~]{1,80}$/.test(k[f])) bad.push(f);
+    if ('set' in k && !/^[A-Za-z0-9._-]{1,40}$/.test(k.set)) bad.push('set');
+    if ('skipped' in k && (k.skipped.length > 2000 || k.skipped.split('; ').some(x => !/^[ -:<-~]{1,200}$/.test(x)))) bad.push('skipped');
+    const said = ['compiler', 'cflags', 'set', 'skipped'].filter(f => f in k);
+    if (said.length) ok(!bad.length, `${B}: build.txt's ${said.join(', ')} as the importers write them`, bad.join(', '));
+  }
   for (const [name, h] of Object.entries(s.headers)) if (crc32(h.payload) !== h.crc) ok(false, `${B}: ${name}'s CRC`);
   ok(Object.values(s.headers).every(h => crc32(h.payload) === h.crc), `${B}: every file's CRC (${Object.keys(s.headers).length} files)`);
 

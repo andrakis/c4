@@ -44,10 +44,10 @@ unsigned long long ulps(unsigned long long a, unsigned long long b) {
     return a > b ? a - b : b - a;
 }
 
-char *names[40];
-int limit[40];
-unsigned long long worst[40];
-int count[40];
+char *names[64];
+int limit[64];
+unsigned long long worst[64];
+int count[64];
 int shown;
 
 int main(int argc, char **argv) {
@@ -63,6 +63,9 @@ int main(int argc, char **argv) {
     names[30] = "lround"; names[31] = "lroundf";
     names[32] = "rint"; names[33] = "nearbyint"; names[34] = "asinh"; names[35] = "acosh";
     names[36] = "atanh"; names[37] = "erf"; names[38] = "erfc";
+    names[39] = "exp2"; names[40] = "ilogb"; names[41] = "logb"; names[42] = "lgamma"; names[43] = "tgamma";
+    names[44] = "remainder"; names[45] = "remquo's quotient"; names[46] = "nextafter"; names[47] = "fdim";
+    names[48] = "fma(a,b,-ab)"; names[49] = "fma(a,b,a)"; names[50] = "lrint"; names[51] = "lgamma(x<1/2)";
     // limits in ulps: what is measured today, rounded up (docs/c4-float.md)
     i = 1; while (i <= 9) { limit[i] = 0; ++i; }
     limit[30] = 0; limit[31] = 0;
@@ -70,6 +73,8 @@ int main(int argc, char **argv) {
     limit[17] = 1; limit[18] = 1; limit[19] = 1; limit[20] = 1; limit[21] = 3; limit[22] = 1; limit[23] = 2;
     limit[24] = 1; limit[25] = 1; limit[26] = 2; limit[27] = 2; limit[28] = 2; limit[29] = 2;
     limit[32] = 0; limit[33] = 0; limit[34] = 2; limit[35] = 2; limit[36] = 2; limit[37] = 6; limit[38] = 64;
+    limit[39] = 1; limit[40] = 0; limit[41] = 0; limit[42] = 4; limit[43] = 48; limit[44] = 0;
+    limit[45] = 0; limit[46] = 0; limit[47] = 0; limit[48] = 0; limit[49] = 1; limit[50] = 0; limit[51] = 1024;
     if (argc < 2) { printf("usage: mathtest FILE\n"); return 2; }
     fd = open(argv[1], 0);
     if (fd < 0) { printf("mathtest: cannot open %s\n", argv[1]); return 2; }
@@ -99,6 +104,11 @@ int main(int argc, char **argv) {
         else if (fn == 32) r = rint(a); else if (fn == 33) r = nearbyint(a); else if (fn == 34) r = asinh(a);
         else if (fn == 35) r = acosh(a); else if (fn == 36) r = atanh(a); else if (fn == 37) r = erf(a);
         else if (fn == 38) r = erfc(a);
+        else if (fn == 39) r = exp2(a); else if (fn == 40) r = (double)ilogb(a); else if (fn == 41) r = logb(a);
+        else if (fn == 42) r = lgamma(a); else if (fn == 43) r = tgamma(a); else if (fn == 44) r = remainder(a, b);
+        else if (fn == 45) { remquo(a, b, &e); r = (double)e; } else if (fn == 46) r = nextafter(a, b);
+        else if (fn == 47) r = fdim(a, b); else if (fn == 48) r = fma(a, b, -(a * b));
+        else if (fn == 49) r = fma(a, b, a); else if (fn == 50) r = (double)lrint(a); else if (fn == 51) r = lgamma(a);
         if (fn == 7) continue;
         bg = *(unsigned long long *)&r;
         u = ulps(bg, br);
@@ -115,7 +125,7 @@ int main(int argc, char **argv) {
     }
     bad = 0;
     i = 1;
-    while (i <= 38) {
+    while (i <= 51) {
         if (count[i]) {
             printf("  %s: %d cases, worst %d ulps (limit %d)\n", names[i], count[i],
                 worst[i] > 1000000 ? 1000000 : (int)worst[i], limit[i]);

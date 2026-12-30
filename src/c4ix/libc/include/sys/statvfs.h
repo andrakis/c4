@@ -5,6 +5,9 @@
 
 #ifndef __C4IX_SYS_STATVFS_H
 #define __C4IX_SYS_STATVFS_H 1
+#if defined(__cplusplus) && defined(__c4_gcc__)
+extern "C" {
+#endif
 #include "../libc.h"
 
 typedef unsigned long fsblkcnt_t;
@@ -29,7 +32,10 @@ struct statvfs {
 // 0, or -1 with errno ENOENT (no PATH) or EBADF. fstatvfs knows a
 // directory's filesystem, and a file's not on a disk; a disk's other
 // files give ENOSYS (C4IX's stat does not say which disk).
-int statvfs(char *path, struct statvfs *buf);
+int statvfs(const char *path, struct statvfs *buf);
 int fstatvfs(int fd, struct statvfs *buf);
 
+#if defined(__cplusplus) && defined(__c4_gcc__)
+}
+#endif
 #endif

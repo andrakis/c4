@@ -55,10 +55,12 @@ export const C = {
   MYNAME: 30, RENAME: 31, SETHOST: 32, INPUT: 33, VIEW: 34, VIEWREQ: 35, BOOTDEV: 36,
   // sparse images (plan-2gb A5): spCall
   SPARSE: 39, ALLOC_ASK: 40, ALLOC_DONE: 41, SPHELD: 42, SPRESET: 43, SPGEN: 44,
+  TASKS: 52,     // a guest's tasks, for VM 0's vmtop (docs/c4pc-vmtop.md)
 };
 // the guest kernel's own, which may come between a task's command and its
 // read of RES: they leave RES as it was (hv.c hv_wr)
 const QUIET = c => c === C.MYNAME || c === C.SETHOST;
+const GUEST_QUIET = c => QUIET(c) || c === C.TASKS;
 export const S = { FREE: 0, MADE: 1, RUN: 2, HALT: 3, PAUSE: 4 };
 const STATE_NAME = ['free', 'made', 'running', 'halted', 'paused'];
 
@@ -79,12 +81,18 @@ export const W = {
   FRAMES: 24, GW: 25, GH: 26, LOCKED: 27, VIEWING: 28,
   BOOTREQ: 29,   // BOOTDEV's ask, the guest's: 1 its disk, 2 its archive (VM 0 takes it: pump);
                  // words 30 to 33 the root device's name, NUL-ended (bootRoot)
+  TKSEQ: 34,     // TASKS: its task record's sequence, odd while the guest writes it (tasks)
+  TKLEN: 35,     // ... its bytes in the slot's TK area, 0 none
 };
-export const F = { CYC: 0, CYCLES: 8, HEAP: 9, HUSED: 10, SSLOTS: 11, SUSED: 12, BLK: 13, NET: 25, IDLE: 30, UP: 38 };
+// (TKPUT: the record's put, Date.now(), 0 none; TKWANT: VM 0 wants it until)
+export const F = { CYC: 0, CYCLES: 8, HEAP: 9, HUSED: 10, SSLOTS: 11, SUSED: 12, BLK: 13, NET: 25, IDLE: 30, UP: 38,
+  TKPUT: 40, TKWANT: 41 };
 // NAME: the guest's name, NUL-ended, in words 16 to 23 (MYNAME)
 const NAME = 64, NAMELEN = 32;
 const WORDS = 0, F64 = 256, CON = 1024, CONLEN = 16384, THUMB = CON + CONLEN, THMAX = 640 * 480;
-export const SLOT = 1310720;               // THUMB + THMAX * 4, rounded up
+// a guest's last task record (TASKS), after the thumbnail
+const TK_AT = THUMB + THMAX * 4, TK_MAX = 24576;
+export const SLOT = 1310720;               // TK_AT + TK_MAX, rounded up
 export const BLOCK_BYTES = HEADER + HV_MAX * SLOT;
 export const SCREEN = { NONE: 0, TEXT: 1, DISPLAY: 2 };
 // ARGS as a machine that boots from its disk has them (BOOTDEV, hv.c's
@@ -114,7 +122,41 @@ export function slotViews(sab, id) {
     f: new Float64Array(sab, at + F64, 96),
     con: new Uint8Array(sab, at + CON, CONLEN),
     thumb: new Int32Array(sab, at + THUMB, THMAX),
+    tk: new Uint8Array(sab, at + TK_AT, TK_MAX),
   };
+}
+
+// ---- a guest's tasks (TASKS: hv.c's, docs/c4pc-vmtop.md) ----
+// Its kernel puts a record of its tasks into its own slot while VM 0 wants
+// them; VM 0 reads it behind the hypervisor's own header. Checked and
+// cleaned here (as hv.c's tk_clean), so no reader trusts a guest's bytes
+const TK = { HDR: 32, MIN: 64, HEAD: 64, ENTRY: 128, MAXT: 128, GAP: 250, EVERY: 1000, WANT: 5000 };
+const g16 = (b, k) => b[k] | b[k + 1] << 8, g32 = (b, k) => (g16(b, k) | g16(b, k + 2) << 16) >>> 0;
+// a name or command line: printable ASCII to its first NUL (else '?'), NULs after, its last byte 0
+function tkText(b, at, n) {
+  let k = 0;
+  for (; k < n && b[at + k]; k++) if (b[at + k] < 32 || b[at + k] > 126) b[at + k] = 63;
+  for (; k < n; k++) b[at + k] = 0;
+  b[at + n - 1] = 0;
+}
+// the record R (a copy) checked and cleaned in place: the bytes to keep, or 0
+export function tkClean(r) {
+  if (r.length < TK.MIN || r[0] !== 84 || r[1] !== 83 || r[2] !== 75 || r[3] !== 49) return 0;   // TSK1
+  const head = g16(r, 4), entry = g16(r, 6), n = g32(r, 8);
+  if (head < TK.HEAD || entry < TK.ENTRY || n > TK.MAXT || head + n * entry > r.length) return 0;
+  for (let k = 0; k < n; k++) {
+    const e = head + k * entry;
+    if (!'RSDTZ'.includes(String.fromCharCode(r[e + 12])) || !r[e + 12]) r[e + 12] = 63;
+    r[e + 13] = r[e + 14] = r[e + 15] = 0;
+    tkText(r, e + 56, 16);
+    tkText(r, e + 72, 56);
+  }
+  return head + n * entry;
+}
+// 1 VM 0 wants the guest's tasks (and, ASKING, its last put is EVERY old), 0 not
+function tkWanted(f, now, asking) {
+  if (f[F.TKWANT] <= now) return 0;
+  return !asking || !f[F.TKPUT] || now - f[F.TKPUT] >= TK.EVERY ? 1 : 0;
 }
 export const headerView = sab => new Int32Array(sab, 0, HEADER >> 2);
 
@@ -220,6 +262,7 @@ export class HvControl {
     const v = this.vms[id], s = this.slots[id];
     const status = Atomics.load(s.w, W.STATUS);
     v.status = status;
+    Atomics.store(s.w, W.TKLEN, 0); s.f[F.TKPUT] = 0; s.f[F.TKWANT] = 0;   // its tasks gone with it
     this.host.post({ op: 'kill', id });
     if (this.net && this.net.down) this.net.down(id);   // its port's MACs forgotten (hvnet.js)
     if (Atomics.load(this.hdr, H_ATTACHED) === id) this.setAttached(0);
@@ -400,6 +443,7 @@ export class HvControl {
         return id;
       }
       case C.START: return a[0] > 0 && a[0] < HV_MAX ? this.start(a[0]) : -1;
+      case C.TASKS: return this.tasks(a[0], a[1], a[2]);
       // bytes typed at a running guest's console (vm send)
       case C.SEND: {
         if (!this.guestOk(a[0], S.RUN) || a[2] < 0 || a[2] > 4096) return -1;
@@ -648,6 +692,40 @@ export class HvControl {
     this.out(`c4pc: hv: vm${id} ${v.name} resumed\n`);
   }
 
+  // TASKS (hv.c's): guest ID's tasks as its kernel last put them, into
+  // ADDR of VM 0's memory, LEN bytes there -- the hypervisor's header (HVT1,
+  // its state and word, when put, 0 none, and now), then the record, as much
+  // as fits. A running guest is wanted for TK.WANT and woken. The bytes; -1
+  // no such machine, LEN under the header
+  tasks(id, addr, len) {
+    if (!(id > 0 && id < HV_MAX) || this.vms[id].state === S.FREE || len < TK.HDR) return -1;
+    const v = this.vms[id], s = this.slots[id], now = Date.now();
+    if (v.state === S.RUN) {
+      const was = s.f[F.TKWANT] > now;
+      s.f[F.TKWANT] = now + TK.WANT;
+      if (!was) this.host.post({ op: 'wake', id });
+    }
+    // its record, read whole between two even sequences (the guest's
+    // thread may be writing it)
+    let rec = new Uint8Array(0), put = 0;
+    for (let k = 0; k < 4; k++) {
+      const q = Atomics.load(s.w, W.TKSEQ);
+      if (q & 1) continue;
+      const n = Math.min(Atomics.load(s.w, W.TKLEN) >>> 0, TK_MAX);
+      rec = s.tk.slice(0, n); put = n ? s.f[F.TKPUT] : 0;
+      if (Atomics.load(s.w, W.TKSEQ) === q) break;
+      rec = new Uint8Array(0); put = 0;
+    }
+    const h = new Uint8Array(TK.HDR), dv = new DataView(h.buffer);
+    h.set([72, 86, 84, 49]);   // HVT1
+    dv.setUint32(4, TK.HDR, true); dv.setUint32(8, v.state, true); dv.setUint32(12, 32, true);
+    dv.setBigUint64(16, BigInt(Math.floor(put)), true); dv.setBigUint64(24, BigInt(now), true);
+    const out = new Uint8Array(TK.HDR + rec.length);
+    out.set(h); out.set(rec, TK.HDR);
+    const n = Math.min(out.length, len);
+    return this.wrBytes(addr, out.subarray(0, n)) === n ? n : -1;
+  }
+
   // guest ID's console, its last MAX bytes
   conTail(id, max) {
     const s = this.slots[id];
@@ -834,32 +912,70 @@ export class HvGuest {
     switch (a) {
       case R_A0: this.win[0] = v; return; case R_A1: this.win[1] = v; return;
       case R_A2: this.win[2] = v; return; case R_A3: this.win[3] = v; return;
+      // a call record's address (hv.c's hv_record): { command, A0-A3,
+      // answer }, a word each -- libjs's machines are 32-bit
       case R_CMD:
-        if (v === C.DETACH) {
-          if (Atomics.load(this.hdr, H_ATTACHED) === this.id) Atomics.store(this.hdr, H_ATTACHED, 0);
-          this.post({ type: 'hv-detach', id: this.id });
-          this.win[4] = 0;
-        } else if (v === C.MYNAME) this.myName(this.win[0], this.win[1]);
-        else if (v === C.SETHOST) this.setHost(this.win[0], this.win[1]);
-        else if (v === C.BOOTDEV) {
-          // its own boot device from its next start: VM 0's pump takes it
-          // (A1 the root device's name in its memory, A2 its length; 0 none: hd0p1)
-          const d = this.win[0], at = this.win[1], len = this.win[2];
-          let r = 'hd0p1';
-          if (d === 1 && at) {
-            const b = len >= 1 && len <= 15 && this.machine ? this.machine.arena.dmaRead(at >>> 0, len) : null;
-            r = b && b.length === len ? String.fromCharCode(...b) : '';
-          }
-          if ((d === 1 || d === 2) && rootOk(r)) {
-            const b = bootRoot(this.s);
-            b.fill(0); b.set(enc.encode(r));
-            Atomics.store(this.s.w, W.BOOTREQ, d);
-            this.win[4] = 0;
-          } else this.win[4] = -1;
-        }
-        else this.win[4] = v === C.ATTACHED ? Atomics.load(this.hdr, H_ATTACHED) : -1;
+        if (v < 0) { this.record(((v & 0x7fffffff) * 4) >>> 0); return; }
+        { const r = this.call(v, this.win); if (!GUEST_QUIET(v)) this.win[4] = r; }
         return;
     }
+  }
+  record(at) {
+    const m = this.machine;
+    const b = m ? m.arena.dmaRead(at >>> 0, 24) : null;
+    if (!b || b.length !== 24) return;
+    const r = new Int32Array(b.slice().buffer);
+    if (r[0] < 0) return;
+    const ans = this.call(r[0], [r[1], r[2], r[3], r[4]]);
+    m.arena.dmaWrite((at + 20) >>> 0, new Uint8Array(new Int32Array([ans | 0]).buffer));
+  }
+  // its command C with arguments A: the answer
+  call(c, a) {
+    if (c === C.DETACH) {
+      if (Atomics.load(this.hdr, H_ATTACHED) === this.id) Atomics.store(this.hdr, H_ATTACHED, 0);
+      this.post({ type: 'hv-detach', id: this.id });
+      return 0;
+    }
+    if (c === C.MYNAME) return this.myName(a[0], a[1]);
+    if (c === C.SETHOST) return this.setHost(a[0], a[1]);
+    if (c === C.TASKS) return this.tasks(a[0], a[1]);
+    if (c === C.BOOTDEV) {
+      // its own boot device from its next start: VM 0's pump takes it
+      // (A1 the root device's name in its memory, A2 its length; 0 none: hd0p1)
+      const d = a[0], at = a[1], len = a[2];
+      let r = 'hd0p1';
+      if (d === 1 && at) {
+        const b = len >= 1 && len <= 15 && this.machine ? this.machine.arena.dmaRead(at >>> 0, len) : null;
+        r = b && b.length === len ? String.fromCharCode(...b) : '';
+      }
+      if ((d === 1 || d === 2) && rootOk(r)) {
+        const b = bootRoot(this.s);
+        b.fill(0); b.set(enc.encode(r));
+        Atomics.store(this.s.w, W.BOOTREQ, d);
+        return 0;
+      }
+      return -1;
+    }
+    return c === C.ATTACHED ? Atomics.load(this.hdr, H_ATTACHED) : -1;
+  }
+  // TASKS, its own (hv.c's): LEN 0 asks if VM 0 wants its tasks; else LEN
+  // bytes of a task record at AT of its memory into its own slot. 1 wanted,
+  // 0 not; -1 not a record, a length out of range, a put within TK.GAP
+  tasks(at, len) {
+    const f = this.s.f, w = this.s.w, now = Date.now();
+    if (!this.mine()) return -1;
+    if (!len) return tkWanted(f, now, true);
+    if (len < TK.MIN || len > TK_MAX || (f[F.TKPUT] && now - f[F.TKPUT] < TK.GAP) || !this.machine) return -1;
+    const b = this.machine.arena.dmaRead(at >>> 0, len);
+    if (!b || b.length !== len) return -1;
+    const r = b.slice(), n = tkClean(r);
+    if (!n) return -1;
+    Atomics.add(w, W.TKSEQ, 1);          // odd: being written
+    this.s.tk.set(r.subarray(0, n));
+    Atomics.store(w, W.TKLEN, n);
+    f[F.TKPUT] = now;
+    Atomics.add(w, W.TKSEQ, 1);
+    return tkWanted(f, now, false);
   }
   // its name, as VM 0 left it in its slot
   slotName() {

@@ -3,9 +3,15 @@
 // C puts these four here too
 #include "libc.h"
 #include "alloca.h"
-double strtod(char *s, char **end);
-float  strtof(char *s, char **end);
-double atof(char *s);
-long double strtold(char *s, char **end);   // long double is double to c4lc
+#if defined(__cplusplus) && defined(__c4_gcc__)
+extern "C" {
+#endif
+double strtod(const char *s, char **end);
+float  strtof(const char *s, char **end);
+double atof(const char *s);
+long double strtold(const char *s, char **end);   // long double is double to c4lc
 // the load over 1, 5 and 15 minutes, from /proc/loadavg: how many it gave (at most 3), or -1
 int getloadavg(double *loadavg, int nelem);
+#if defined(__cplusplus) && defined(__c4_gcc__)
+}
+#endif

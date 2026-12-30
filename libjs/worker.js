@@ -593,6 +593,8 @@ const onMessage = e => {
       case 'eof': if (vm) { vm.dev.rxEof = true; wake(); } break;
       case 'gui': if (gui) { gui.event(m); wake(); } break;
       case 'hv-stop': hvStop(!!m.now); break;
+      // VM 0 wants its tasks (hv.js tasks): its nap cut short, so its kernel puts them
+      case 'hv-wake': wake(); break;
       case 'pause':
         if (vm && !paused) { paused = true; parkedAt = performance.now(); parked = true; postStatus(true); }
         break;

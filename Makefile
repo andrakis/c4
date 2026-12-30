@@ -3014,7 +3014,7 @@ BSD_HOST_CC := $(subst -m32 , ,$(BSD_HOST_CC))
 PDC_HOST_CC := $(subst -m32 , ,$(PDC_HOST_CC))
 endif
 GAMES_ALL  :=wolf3d doom tyrian rott quake duke3d sw blood frotz advent puzzles ace sbk pdcurses bsdgames
-PORTS_ALL  :=neatvi nano vim glib mc zlib netsurf pdpmake sqlite
+PORTS_ALL  :=neatvi nano vim glib mc zlib netsurf pdpmake sqlite postgres
 c4bb-images: libc-bare-objs grin-objs grin-apps grin-netapps dosnet32 $(GAME_OBJS) $(PORT_OBJS)
 $(filter-out $(GAME_TESTS),$(GAMES_ALL:%=test-%)):
 	@echo "$@: skipped, games/$(@:test-%=%) is not here (games/README.md)"
@@ -3983,7 +3983,8 @@ test-pi: c4pc-host c4pc-host-pi .c4pc/c4ix-pi.tgz
 # C4IX's packages (docs/c4ix-packages.md, pkgs/README.md): each game's and
 # port's, cut by tools/mkpkg.py from the built disks as pkgs/*.txt say, into
 # .c4pc/pkgs/{ix32,ix64,all} with their INDEX; .c4pc/pkgs-public is the
-# publish: yes ones (the CD's, and any public repository's); .c4pc/pkgs-lists
+# publish: yes ones (any public repository's), .c4pc/pkgs-cd those of them
+# that do not say cd: no (the CD's: PostgreSQL is not on it); .c4pc/pkgs-lists
 # each one's paths. PKG_DENY: lists of the SHA-256 of private files, which no
 # package may hold (on the publishing host ~/.config/c4pkg/private.sha256, hashes only)
 PKG_DENY ?= $(wildcard $(HOME)/.config/c4pkg/private.sha256)
@@ -3999,7 +4000,7 @@ PKG_SERIAL ?=
 # brings new ones (pkg.c's menu_fonts puts them in GRUB's menu)
 PKG_BOOT32 = c4pc.elf c4pc64.elf .c4pc/kernel/c4ix32.c4r $(C4PC_FONTS_DEP)
 PKG_BOOT64 = c4pcw64.elf .c4pc/disk64/c4ix.c4r=c4ix64.c4r $(C4PC_FONTS_DEP)
-PKG_ARGS = --disk32 $(C4PC_IMAGES)/disk --disk64 .c4pc/disk64 --out .c4pc/pkgs --public .c4pc/pkgs-public \
+PKG_ARGS = --disk32 $(C4PC_IMAGES)/disk --disk64 .c4pc/disk64 --out .c4pc/pkgs --public .c4pc/pkgs-public --cd .c4pc/pkgs-cd \
 	$(PKG_BOOT32:%=--boot32 %) $(PKG_BOOT64:%=--boot64 %) \
 	--list .c4pc/pkgs-lists --disk-repo .c4pc/pkgs-disk \
 	--deny-names pkgs/deny-names.txt $(PKG_DENY:%=--deny-hashes %) $(PKG_SIGN:%=--sign %) $(PKG_SERIAL:%=--serial %) $(sort $(wildcard pkgs/*.txt))
@@ -4072,6 +4073,12 @@ test-pkg-net: c4ix-pkgs c4pc-host .c4pc/bin/c4ix-pkg.c4r
 PKG_OLD_BASES ?= $(wildcard $(HOME)/c4pkgs/repo/ix32/base-32_*.pkg $(HOME)/c4pkgs/2*Z-*/ix32/base-32_*.pkg)
 test-pkg-hist: c4ix-pkgs c4pc-host c4pc-host64w .c4pc/bin/c4ix-pkg.c4r .c4pc/disk64.tar
 	PKG_OLD_BASES="$(PKG_OLD_BASES)" bash $(C4PC_TESTS)/test-pkg-hist.sh
+# ... pkg for everyone (plan-pkggui P1; src/c4pc/tests/test-pkg-user.sh): what a
+# user who is not root may ask -- pkg show, -n plans -- the INDEX's kept
+# copies (root's, and ~/.cache/pkg), a repository gone and replayed, and the
+# lock, over HTTP as test-pkg-hist's, at 32 bits and at 64
+test-pkg-user: c4ix-pkgs c4pc-host c4pc-host64w .c4pc/bin/c4ix-pkg.c4r .c4pc/disk64.tar
+	bash $(C4PC_TESTS)/test-pkg-user.sh
 # tools/pkgsets.py and tools/pkg-publish.sh by themselves (tools/test-pkgsets.py),
 # on sets made up here: two publishes to a directory, the prune, a clash
 # refused, sets from before the layout taken in
@@ -4122,7 +4129,7 @@ pkg-publish: c4ix-pkgs
 	python3 -I tools/test-mkpkg.py $(PKG_ARGS) | tail -3
 	PKG_RSH='ssh -i $(PKG_SSH) -o IdentitiesOnly=yes' PKG_KEY=src/c4ix/pkg-keys/c4pkg.pub bash tools/pkg-publish.sh $(PKG_PUBLIC) .c4pc/pkgs-public \
 	  $$(git rev-parse --short=8 HEAD) $(DEST) $(PKG_PUBLIC_KEEP)
-.PHONY: c4ix-pkgs test-pkgs-build test-mkpkg-tree test-pkg test-pkg-keep test-pkg-boot test-pkg-kernel test-pkg-revert test-pkg-net test-pkg-hist test-pkgsets test-c4si-net pkg-repo pkg-publish
+.PHONY: c4ix-pkgs test-pkgs-build test-mkpkg-tree test-pkg test-pkg-keep test-pkg-boot test-pkg-kernel test-pkg-revert test-pkg-net test-pkg-hist test-pkg-user test-pkgsets test-c4si-net pkg-repo pkg-publish
 # Linux on OpenRISC (plan B, pc/hvor1k.c): c4or1k's modules (its main.c
 # aside) for the kernels, with pc/or1kshim.h in native.h's place, linked
 # into one object whose every symbol objcopy prefixes or1k_ -- the ones it
@@ -4592,7 +4599,7 @@ c4pc.iso: $(wildcard .c4pc/efi/efiboot.img) c4pc.elf c4pc64.elf .c4pc/diskz.tar 
 	@# no -o down) and so ran build-images.sh again, while the first make's own
 	@# c4ix-pkgs, for test-pkg, read the disk it was rewriting and wrote the same
 	@# .c4pc/pkgs (make check-full from an empty tree, 2026-12-18)
-	cp -a .c4pc/pkgs-public .c4pc/iso/pkgs
+	cp -a .c4pc/pkgs-cd .c4pc/iso/pkgs
 	@# the 64-bit system (docs/c4pc-64.md): its machine, kernel and disk
 	cp c4pcw64.elf .c4pc/disk64.tar .c4pc/iso/boot/ && cp .c4pc/disk64/c4ix.c4r .c4pc/iso/boot/c4ix64.c4r
 	@# ... and the menu c4si writes for it where the word is 64 bits (c4si.c)
@@ -4684,6 +4691,12 @@ PHONY += test-c4pc
 test-par-posted: c4pc-host c4sc-host32
 	bash $(C4PC_TESTS)/test-par-posted.sh
 PHONY += test-par-posted
+# a device's access to a task's page C4IX is moving (mmu_move: out of the
+# task's space while it is copied) run again, as a CPU's is, and not for ever
+# (src/c4ix/mmu.c mmu_dmaagain; c4pc-host --dma-transit; minutes)
+test-c4pc-dmamove: c4pc-host c4pc-host64w .c4pc/disk.tar .c4pc/kernel/c4ix32.c4r .c4pc/disk64.tar $(C4PC_IMAGES_DEP)
+	bash $(C4PC_TESTS)/test-c4pc-dmamove.sh < /dev/null
+PHONY += test-c4pc-dmamove
 # PRTF's widths, precisions and flags on both words (fmt.c; seconds)
 test-c4pc-printf: c4pc-host c4pc-host64w c4cc c4cc32 $(C4PC_TESTS)/printf-widths.c
 	bash $(C4PC_TESTS)/test-c4pc-printf.sh
@@ -4750,6 +4763,15 @@ PHONY += test-sshd
 test-c4exporter: c4pc-host c4pc-host64w .c4pc/disk64.tar
 	bash $(C4PC_TESTS)/test-c4exporter.sh
 PHONY += test-c4exporter
+# plan-cegcc C1 (docs/codeengine.md, "Comparing compilers"): a corpus
+# compiled once per compiler configuration into a code engine store, one
+# build each, of one set. gcc's configurations need gcc to write source maps.
+CE_CONFIGS ?= lc gO0 gO2 gOs
+CE_DB      ?= .c4pc/ce-corpus/db
+CE_ID      ?= 1
+ce-corpus: $(LC32_BIN)
+	bash tools/ce/ce-corpus.sh --out .c4pc/ce-corpus/out --db $(CE_DB) --id $(CE_ID) $(CE_CONFIGS)
+PHONY += ce-corpus
 # The code engine (docs/codeengine.md), M1.1: the 64-bit disk's C4IX
 # programs into a CES1 store by the host importer, twice and byte-identical,
 # checked against the format's rules and every image against libjs/c4r.js;
@@ -4796,6 +4818,14 @@ PHONY += test-ce-db
 test-ce-lisp: c4sp
 	bash tools/ce/test-ce-lisp.sh
 PHONY += test-ce-lisp
+# plan-cepg P1: pgwire.c (src/c4ix/ce), cedb's PostgreSQL client, built on this
+# host (tools/ce/pgw-host.h) 32-bit, 64-bit and with int a word, each against
+# tools/ce/fake-pg.mjs (trust, MD5, cleartext, SCRAM refused, rows, NULLs,
+# bytea, COPY, errors, a dropped connection, answers not well made); and
+# compiled by c4lc for 64- and 32-bit C4IX
+test-pgwire: $(LC64_BIN) $(LC32_BIN)
+	bash tools/ce/test-pgwire.sh
+PHONY += test-pgwire
 # the calls c4rlink leaves out of an image (its STUB chunk, docs/c4-explorer.md
 # 2.7) through libjs/c4r.js, the host importer, cedb's answers (ce-oracle.mjs)
 # and the page: "call to empty I_StartFrame removed by c4rlink" at the ADJ 0
@@ -5324,6 +5354,10 @@ PHONY += test-c4pc-hvrace
 test-c4pc-spflush: c4pc.elf c4pc.iso
 	bash $(C4PC_TESTS)/test-c4pc-spflush.sh
 PHONY += test-c4pc-spflush
+# a guest's tasks for VM 0's vmtop: C_TASKS 52, tasksprobe as a guest's kernel and as vmtop (plan-vmtop V1)
+test-c4pc-tasks: c4pc.elf c4pc.iso c4sc-host32 c4rlink32
+	bash $(C4PC_TESTS)/test-c4pc-tasks.sh
+PHONY += test-c4pc-tasks
 # the PC's SATA disks (pc/ahci.c; plan-fastdisk D2): copies, an install, q35 booting it
 test-c4pc-ahci: c4pc.elf c4pcw64.elf c4pc.iso .c4pc/lib/libc4ix.c4s libc4ix.c4s
 	bash $(C4PC_TESTS)/test-c4pc-ahci.sh

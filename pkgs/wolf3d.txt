@@ -12,6 +12,7 @@ licence: GPL-2.0
 publish: yes
 
 package: wolf3d-shareware
+group: games-3d
 arch: all
 files: 1wolf14.zip
 version: 1.4

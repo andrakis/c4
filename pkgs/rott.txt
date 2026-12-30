@@ -12,6 +12,7 @@ licence: GPL-2.0
 publish: yes
 
 package: rott-shareware
+group: games-3d
 arch: all
 files: *
 version: 1.3

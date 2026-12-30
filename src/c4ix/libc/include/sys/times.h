@@ -3,6 +3,9 @@
 
 #ifndef __C4IX_SYS_TIMES_H
 #define __C4IX_SYS_TIMES_H 1
+#if defined(__cplusplus) && defined(__c4_gcc__)
+extern "C" {
+#endif
 #include "../libc.h"
 
 #ifndef __C4IX_CLOCK_T
@@ -20,4 +23,7 @@ struct tms {
 #endif
 clock_t times(struct tms *t);
 
+#if defined(__cplusplus) && defined(__c4_gcc__)
+}
+#endif
 #endif

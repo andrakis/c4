@@ -11,6 +11,7 @@ licence: GPL-2.0
 publish: yes
 
 package: quake-shareware
+group: games-3d
 arch: all
 files: pak0.pak
 version: 1.06

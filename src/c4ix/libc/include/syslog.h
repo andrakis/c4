@@ -3,6 +3,9 @@
 
 #ifndef __C4IX_SYSLOG_H
 #define __C4IX_SYSLOG_H 1
+#if defined(__cplusplus) && defined(__c4_gcc__)
+extern "C" {
+#endif
 #include "libc.h"
 
 #define LOG_EMERG   0
@@ -49,10 +52,13 @@
 #define LOG_NOWAIT 0x10
 #define LOG_PERROR 0x20
 
-void openlog(char *ident, int option, int facility);
+void openlog(const char *ident, int option, int facility);
 void closelog();
 int setlogmask(int mask);
-void syslog(int pri, char *fmt, ...);
-void vsyslog(int pri, char *fmt, va_list ap);
+void syslog(int pri, const char *fmt, ...);
+void vsyslog(int pri, const char *fmt, va_list ap);
 
+#if defined(__cplusplus) && defined(__c4_gcc__)
+}
+#endif
 #endif

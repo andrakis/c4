@@ -12,6 +12,9 @@
 
 #ifndef __C4IX_SYS_MMAN_H
 #define __C4IX_SYS_MMAN_H 1
+#if defined(__cplusplus) && defined(__c4_gcc__)
+extern "C" {
+#endif
 #include "../libc.h"
 
 #define PROT_NONE 0
@@ -62,15 +65,18 @@ int   munmap(void *addr, size_t len);
 // shm_open: NAME ("/name", one component) is /tmp/.shm.name, a RAM file as
 // Linux's tmpfs /dev/shm is; mmap it MAP_SHARED to share it. PostgreSQL's
 // dynamic shared memory (dsm_impl_posix, study-mariadb.md)
-int   shm_open(char *name, int oflag, int mode);
-int   shm_unlink(char *name);
+int   shm_open(const char *name, int oflag, int mode);
+int   shm_unlink(const char *name);
 int   mprotect(void *addr, size_t len, int prot);
 int   msync(void *addr, size_t len, int flags);
 int   madvise(void *addr, size_t len, int advice);
 int   posix_madvise(void *addr, size_t len, int advice);
-int   mlock(void *addr, size_t len);       // 0: nothing is pinned, nothing needs to be
-int   munlock(void *addr, size_t len);
+int   mlock(const void *addr, size_t len);       // 0: nothing is pinned, nothing needs to be
+int   munlock(const void *addr, size_t len);
 int   mlockall(int flags);
 int   munlockall();
 
+#if defined(__cplusplus) && defined(__c4_gcc__)
+}
+#endif
 #endif

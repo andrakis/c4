@@ -4,6 +4,9 @@
 
 #ifndef __C4IX_LANGINFO_H
 #define __C4IX_LANGINFO_H 1
+#if defined(__cplusplus) && defined(__c4_gcc__)
+extern "C" {
+#endif
 #include "libc.h"
 #include "locale.h"
 
@@ -63,4 +66,7 @@ typedef int nl_item;
 
 char *nl_langinfo(nl_item item);
 
+#if defined(__cplusplus) && defined(__c4_gcc__)
+}
+#endif
 #endif

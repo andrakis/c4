@@ -6,6 +6,9 @@
 
 #ifndef __C4IX_NETDB_H
 #define __C4IX_NETDB_H 1
+#if defined(__cplusplus) && defined(__c4_gcc__)
+extern "C" {
+#endif
 #include "netinet/in.h"
 
 struct hostent {
@@ -67,20 +70,23 @@ enum { NI_MAXHOST = 1025, NI_MAXSERV = 32 };
 enum { HOST_NOT_FOUND = 1, TRY_AGAIN = 2, NO_RECOVERY = 3, NO_DATA = 4, NO_ADDRESS = 4 };
 
 extern int h_errno;
-int getaddrinfo(char *host, char *serv, struct addrinfo *hints, struct addrinfo **res);
+int getaddrinfo(const char *host, const char *serv, const struct addrinfo *hints, struct addrinfo **res);
 void freeaddrinfo(struct addrinfo *ai);
 char *gai_strerror(int e);
 int getnameinfo(struct sockaddr *sa, socklen_t salen, char *host, socklen_t hostlen,
                 char *serv, socklen_t servlen, int flags);
-struct hostent *gethostbyname(char *name);          // its own buffers, the next call's too
-struct hostent *gethostbyaddr(void *addr, socklen_t len, int type);
+struct hostent *gethostbyname(const char *name);          // its own buffers, the next call's too
+struct hostent *gethostbyaddr(const void *addr, socklen_t len, int type);
 char *hstrerror(int e);
-void herror(char *s);
-struct servent *getservbyname(char *name, char *proto);
-struct servent *getservbyport(int port, char *proto);   // PORT in network order
-struct protoent *getprotobyname(char *name);
+void herror(const char *s);
+struct servent *getservbyname(const char *name, const char *proto);
+struct servent *getservbyport(int port, const char *proto);   // PORT in network order
+struct protoent *getprotobyname(const char *name);
 struct protoent *getprotobynumber(int proto);
 int gethostname(char *name, size_t len);
-int sethostname(char *name, size_t len);
+int sethostname(const char *name, size_t len);
 
+#if defined(__cplusplus) && defined(__c4_gcc__)
+}
+#endif
 #endif

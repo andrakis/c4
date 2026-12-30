@@ -14,12 +14,18 @@
 #   +PKG    the manifest, key: value
 #   +FILES  /PATH SIZE SHA256, one line a file
 #   +LINKS  /NEWPATH /PATH, one line a hard link
+# and beside it NAME_VERSION_ARCH.files (plan-pkggui P2): its +FILES, a line
+# "+LINKS", then its +LINKS, so that what a package holds can be read before
+# it is fetched (pkg files NAME); INDEX gives its size and SHA-256
+# (files-kb:, files-sha256:), so the signed INDEX covers it too.
 #   +APPS   its /etc/desktop.apps lines
 # then the files at their paths in C4IX's tree, without the leading /. Then
 # INDEX: each package's +PKG, its file, its SHA-256 and installed KB. The
 # same tree gives the same bytes: fixed owners, modes and times, gzip's time 0.
 #
 # --public: the same for the packages that say publish: yes, and only those.
+# --cd: the same again less those that say cd: no (postgres: the user's,
+# installed from a repository when asked for), the set the CD carries.
 # A file whose name deny-names.txt lists, or whose SHA-256 a --deny-hashes
 # file lists, stops the build: private game data is never packaged
 # (plan-packages.md, section 7). --list: NAME.list, each package's paths, for
@@ -45,6 +51,7 @@ ap.add_argument('--disk32', required=True)
 ap.add_argument('--disk64')
 ap.add_argument('--out', required=True)
 ap.add_argument('--public')
+ap.add_argument('--cd', help='the public packages less those that say cd: no: the CD\'s set')
 ap.add_argument('--deny-hashes', action='append', default=[])
 ap.add_argument('--deny-names')
 ap.add_argument('--list')
@@ -926,9 +933,16 @@ def write_pkg(p, outdir):
         f.write(data)
     os.replace(tmp, os.path.join(sub, fn))
     gz_made[hashlib.sha256(raw.getvalue()).digest()] = os.path.join(sub, fn)
+    # its file list, beside it (the top): +FILES, "+LINKS", +LINKS
+    side = flist + b'+LINKS\n' + links
+    sfn = fn[:-len('.pkg')] + '.files'
+    with open(os.path.join(sub, sfn + '.tmp'), 'wb') as f:
+        f.write(side)
+    os.replace(os.path.join(sub, sfn + '.tmp'), os.path.join(sub, sfn))
     same = b''.join(l for l in man.splitlines(True) if not l.startswith(b'version: ')) + flist + links + appl
     stanza = man.decode() + f'kb: {(total + 1023) // 1024}\ncontent: {hashlib.sha256(same).hexdigest()}\nfile: {p.arch}/{fn}\n' \
-             f'sha256: {hashlib.sha256(data).hexdigest()}\n'
+             f'sha256: {hashlib.sha256(data).hexdigest()}\n' \
+             f'files-kb: {(len(side) + 1023) // 1024}\nfiles-sha256: {hashlib.sha256(side).hexdigest()}\n'
     return stanza, files, p.links
 
 # INDEX.sig: "ed25519 KEYID SIG", SIG the 64-byte signature of INDEX in hex
@@ -990,6 +1004,8 @@ for arch, left in not_packaged.items():
         f.write(''.join(esc(x) + '\n' for x in left))
 if args.public:
     write_repo(args.public, [p for p in pkgs if p.st.get('publish', 'yes') == 'yes'])
+if args.cd:
+    write_repo(args.cd, [p for p in pkgs if p.st.get('publish', 'yes') == 'yes' and p.st.get('cd', 'yes') == 'yes'])
 if args.disk_repo:
     want = args.disk_repo_names.split()
     sel = [p for p in pkgs if p.arch in ('ix32', 'all') and (p.name in want or p.name.rsplit('-', 1)[0] in want and p.arch == 'ix32')]

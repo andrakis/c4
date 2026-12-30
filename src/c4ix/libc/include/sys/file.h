@@ -4,6 +4,9 @@
 
 #ifndef __C4IX_SYS_FILE_H
 #define __C4IX_SYS_FILE_H 1
+#if defined(__cplusplus) && defined(__c4_gcc__)
+extern "C" {
+#endif
 #include "../libc.h"
 #include "../fcntl.h"
 
@@ -14,4 +17,7 @@
 
 int flock(int fd, int op);     // 0; EBADF for no such descriptor, EINVAL for no such OP
 
+#if defined(__cplusplus) && defined(__c4_gcc__)
+}
+#endif
 #endif

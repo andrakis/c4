@@ -954,3 +954,251 @@ long long llroundl(long double x) { return llround(x); }
 // difftime (time.h's, declared in libc.h): A - B in seconds, as a double;
 // here, as it is libc's floating-point unit
 double difftime(long a, long b) { return (double)(a - b); }    // (time_t is a long: libc.h; math.c includes no header)
+
+// ---- the rest of C99's <math.h> (plan-gccpkg G3: libstdc++'s <cmath>
+// asks for all of it, and takes none of a group when one is missing) ----
+
+// classification, for fpclassify and isnormal (math.h): FP_NAN 0,
+// FP_INFINITE 1, FP_ZERO 2, FP_SUBNORMAL 3, FP_NORMAL 4, as glibc numbers them
+int __c4ix_fpclassify(double x) {
+    int e;
+    e = m_exp(x);
+    if (e == 2047) return (m_bits(x) << 12) ? 0 : 1;
+    if (e == 0) return (m_bits(x) << 1) ? 3 : 2;
+    return 4;
+}
+// 2^x: a whole x by the bits, the rest by pow, within its ulp
+double exp2(double x) {
+    if (__c4ix_isfinite(x) && x == trunc(x) && x > -1100.0 && x < 1100.0) return ldexp(1.0, (int)x);
+    return pow(2.0, x);
+}
+// the exponent: frexp's, less one. 0 and NaN are FP_ILOGB0 and FP_ILOGBNAN,
+// INT_MIN both, and an infinity INT_MAX, as glibc has them on x86
+int ilogb(double x) {
+    int e;
+    if (__c4ix_isnan(x) || x == 0.0) { errno = 33; return -2147483647 - 1; }
+    if (__c4ix_isinf(x)) { errno = 33; return 2147483647; }
+    frexp(x, &e);
+    return e - 1;
+}
+double logb(double x) {
+    int e;
+    if (__c4ix_isnan(x)) return x;
+    if (x == 0.0) { errno = 34; return m_from(0xFFF0000000000000ull); }
+    if (__c4ix_isinf(x)) return fabs(x);
+    frexp(x, &e);
+    return (double)(e - 1);
+}
+// scalbn with a long N: past 100000 either way the answer is an infinity or 0 already
+double scalbln(double x, long n) {
+    if (n > 100000) n = 100000;
+    if (n < -100000) n = -100000;
+    return ldexp(x, (int)n);
+}
+// rint's, made an integer (out of range, C leaves it unspecified: the cast's)
+long lrint(double x) { return (long)rint(x); }
+long long llrint(double x) { return (long long)rint(x); }
+// X less the nearest multiple of Y, a half to the even multiple, and that
+// multiple's last bits in *QUO, with X / Y's sign. fmod brings X under 8Y
+// exactly, and each step down is exact too (Sterbenz)
+double remquo(double x, double y, int *quo) {
+    double ax, ay;
+    int q, sq;
+    *quo = 0;
+    if (__c4ix_isnan(x) || __c4ix_isnan(y)) return x + y;
+    if (__c4ix_isinf(x) || y == 0.0) { errno = 33; return (x * y) / (x * y); }
+    sq = m_neg(x) != m_neg(y);
+    ax = fabs(x); ay = fabs(y);
+    if (__c4ix_isinf(y)) return x;
+    if (ay <= 2.2471164185778946e307) ax = fmod(ax, 8.0 * ay);     // DBL_MAX / 8
+    q = 0;
+    if (ax >= 4.0 * ay) { ax = ax - 4.0 * ay; q = q + 4; }
+    if (ax >= 2.0 * ay) { ax = ax - 2.0 * ay; q = q + 2; }
+    if (ax >= ay) { ax = ax - ay; q = q + 1; }
+    if (ax > ay - ax || (ax == ay - ax && (q & 1))) { ax = ax - ay; q = q + 1; }
+    *quo = sq ? -q : q;                   // 0 to 8, as glibc has it
+    if (ax == 0.0) return copysign(0.0, x);
+    return m_neg(x) ? -ax : ax;
+}
+double remainder(double x, double y) { int q; return remquo(x, y, &q); }
+double nan(char *tag) { return m_from(0x7FF8000000000000ull); }
+// the next double after X toward Y
+double nextafter(double x, double y) {
+    unsigned long long b;
+    if (__c4ix_isnan(x) || __c4ix_isnan(y)) return x + y;
+    if (x == y) return y;
+    if (x == 0.0) return m_from(m_neg(y) ? 0x8000000000000001ull : 1ull);
+    b = m_bits(x);
+    if ((x < y) == (x > 0.0)) ++b; else --b;
+    x = m_from(b);
+    if (!__c4ix_isfinite(x) || m_exp(x) == 0) errno = 34;
+    return x;
+}
+double nexttoward(double x, long double y) { return nextafter(x, y); }      // long double is double
+double fdim(double x, double y) {
+    if (__c4ix_isnan(x) || __c4ix_isnan(y)) return x + y;
+    return x > y ? x - y : 0.0;
+}
+// X * Y + Z: the product exact as two doubles (Dekker's, m_twoprod) and the
+// sum's error kept (Knuth's two-sum); within an ulp, not always the
+// correctly rounded value, which takes wider arithmetic than this has
+double fma(double x, double y, double z) {
+    double p, e, s, v, t;
+    if (!__c4ix_isfinite(x) || !__c4ix_isfinite(y) || !__c4ix_isfinite(z)) return x * y + z;
+    if (x == 0.0 || y == 0.0) return x * y + z;
+    if (fabs(x) > 1e150 || fabs(y) > 1e150) return x * y + z;      // the split would overflow
+    p = m_twoprod(x, y); e = m_tp;
+    if (!__c4ix_isfinite(p)) return p;
+    s = p + z; v = s - p;
+    t = (p - (s - v)) + (z - v);
+    return s + (t + e);
+}
+
+// tgamma and lgamma: Stirling's series from 10 up, Lanczos's (g = 7, nine
+// terms) from 1/2 to 10, and the reflection Gamma(x) Gamma(1 - x) =
+// pi / sin(pi x) below; whole numbers to 23 exactly, as products. Within
+// a few ulps from 10 up, tens below (Lanczos's own error); lgamma more
+// near its zeros (at 1 and 2, and on the negatives), where it is near 0
+static double m_lz[9] = { 0.99999999999980993, 676.5203681218851, -1259.1392167224028,
+    771.32342877765313, -176.61502916214059, 12.507343278686905, -0.13857109526572012,
+    9.9843695780195716e-6, 1.5056327351493116e-7 };
+static double m_lzsum(double x) {          // x is the argument less 1
+    double a;
+    int i;
+    a = m_lz[0];
+    i = 1;
+    while (i < 9) { a = a + m_lz[i] / (x + i); ++i; }
+    return a;
+}
+// sin(pi x) for any X, by X mod 2 first (exact): no loss for big X
+static double m_sinpi(double x) {
+    double r;
+    r = x - 2.0 * round(x * 0.5);              // in [-1, 1], exactly
+    if (r > 0.5) r = 1.0 - r;                  // sin(pi r) is sin(pi (1 - r))
+    else if (r < -0.5) r = -1.0 - r;
+    return sin(3.14159265358979323846 * r);
+}
+// Stirling's series for log(Gamma(x)) - ((x - 1/2) log x - x + log(sqrt(2 pi))),
+// x >= 10: seven terms, the last under 1e-17
+static double m_stirling(double x) {
+    double r, r2;
+    r = 1.0 / x; r2 = r * r;
+    return r * (1.0 / 12 + r2 * (-1.0 / 360 + r2 * (1.0 / 1260 + r2 * (-1.0 / 1680
+        + r2 * (1.0 / 1188 + r2 * (-691.0 / 360360 + r2 * (1.0 / 156)))))));
+}
+int signgam;
+double tgamma(double x) {
+    double r, s, t;
+    int i, n;
+    if (__c4ix_isnan(x)) return x;
+    if (x == 0.0) { errno = 34; return 1.0 / x; }
+    if (__c4ix_isinf(x)) return x > 0 ? x : (x - x) / (x - x);
+    if (x < 0 && x == floor(x)) { errno = 33; return (x - x) / (x - x); }
+    if (x == floor(x) && x <= 23.0) {
+        r = 1.0; n = (int)x; i = 2;
+        while (i < n) { r = r * i; ++i; }
+        return r;
+    }
+    if (x > 171.62437695630272) { errno = 34; return m_from(0x7FF0000000000000ull); }
+    if (fabs(x) < 1e-8) return 1.0 / x - 0.57721566490153286061;    // 1/x less Euler's constant
+    if (x < 0.5) {
+        if (x < -190.0) return m_sinpi(x) < 0 ? -0.0 : 0.0;      // under the smallest double
+        s = m_sinpi(x);
+        // Gamma(1 - x) as -x Gamma(-x) below -1/2: 1 - x would round
+        if (x < -0.5) return 3.14159265358979323846 / (s * -x) / tgamma(-x);
+        return 3.14159265358979323846 / (s * tgamma(1.0 - x));
+    }
+    if (x >= 10.0) {
+        // x^(x - 1/2) e^-x as pow's square, whose exponent x/2 - 1/4 is exact
+        s = pow(x, x * 0.5 - 0.25);
+        return 2.5066282746310002 * (s * exp(-x)) * s * exp(m_stirling(x));     // sqrt(2 pi)
+    }
+    x = x - 1.0;
+    t = x + 7.5;
+    s = pow(t, (x + 0.5) * 0.5);
+    return 2.5066282746310002 * (s * exp(-t)) * s * m_lzsum(x);
+}
+double lgamma(double x) {
+    double r, s;
+    if (__c4ix_isnan(x)) { signgam = 1; return x; }
+    if (__c4ix_isinf(x)) { signgam = 1; return fabs(x); }
+    if (x <= 0.0 && x == floor(x)) { signgam = 1; errno = 34; return m_from(0x7FF0000000000000ull); }
+    if (x < 0.5) {
+        r = x < -0.5 ? log(-x) + lgamma(-x) : lgamma(1.0 - x);     // as tgamma's
+        s = m_sinpi(x);
+        signgam = s < 0 ? -1 : 1;
+        return log(3.14159265358979323846 / fabs(s)) - r;
+    }
+    signgam = 1;
+    if (x == 1.0 || x == 2.0) return 0.0;
+    if (x >= 10.0) return (x - 0.5) * log(x) - x + 0.91893853320467274178 + m_stirling(x);
+    x = x - 1.0;
+    s = x + 7.5;
+    return 0.91893853320467274178 + (x + 0.5) * log(s) - s + log(m_lzsum(x));   // log(sqrt(2 pi))
+}
+double lgamma_r(double x, int *sign) { double r; r = lgamma(x); *sign = signgam; return r; }
+
+// float versions: the double answer, rounded
+float acoshf(float x) { return (float)acosh(x); }
+float asinhf(float x) { return (float)asinh(x); }
+float atanhf(float x) { return (float)atanh(x); }
+float coshf(float x) { return (float)cosh(x); }
+float sinhf(float x) { return (float)sinh(x); }
+float tanhf(float x) { return (float)tanh(x); }
+float exp2f(float x) { return (float)exp2(x); }
+float expm1f(float x) { return (float)expm1(x); }
+float log1pf(float x) { return (float)log1p(x); }
+float log2f(float x) { return (float)log2(x); }
+float logbf(float x) { return (float)logb(x); }
+int ilogbf(float x) { return ilogb(x); }
+float frexpf(float x, int *e) { return (float)frexp(x, e); }
+float ldexpf(float x, int n) { return (float)ldexp(x, n); }
+float scalbnf(float x, int n) { return (float)ldexp(x, n); }
+float scalblnf(float x, long n) { return (float)scalbln(x, n); }
+float modff(float x, float *ip) { double i, r; r = modf(x, &i); *ip = (float)i; return (float)r; }
+float cbrtf(float x) { return (float)cbrt(x); }
+float erff(float x) { return (float)erf(x); }
+float erfcf(float x) { return (float)erfc(x); }
+float lgammaf(float x) { return (float)lgamma(x); }
+float tgammaf(float x) { return (float)tgamma(x); }
+long lrintf(float x) { return (long)rint(x); }
+long long llrintf(float x) { return (long long)rint(x); }
+float remainderf(float x, float y) { return (float)remainder(x, y); }
+float remquof(float x, float y, int *q) { return (float)remquo(x, y, q); }
+float copysignf(float x, float y) { return (float)copysign(x, y); }
+float nanf(char *tag) { return (float)nan(tag); }
+float fdimf(float x, float y) { return (float)fdim(x, y); }
+float fmaxf(float x, float y) { return (float)fmax(x, y); }
+float fminf(float x, float y) { return (float)fmin(x, y); }
+float fmaf(float x, float y, float z) { return (float)((double)x * y + z); }   // the product is exact in a double
+// the next float after X toward Y, by a float's own bits
+float nextafterf(float x, float y) {
+    unsigned int b;
+    if (__c4ix_isnan(x) || __c4ix_isnan(y)) return x + y;
+    if (x == y) return y;
+    if (x == 0.0) { b = m_neg(y) ? 0x80000001 : 1; return *(float *)&b; }
+    b = *(unsigned int *)&x;
+    if ((x < y) == (x > 0.0)) ++b; else --b;
+    return *(float *)&b;
+}
+float nexttowardf(float x, long double y) {
+    if (__c4ix_isnan(y)) return x + y;
+    if (x == y) return y;
+    return nextafterf(x, x < y ? 1.0f / 0.0f : -1.0f / 0.0f);
+}
+// ... and long double, which is double to c4lc (and to gcc's C4 target)
+long double exp2l(long double x) { return exp2(x); }
+int ilogbl(long double x) { return ilogb(x); }
+long double logbl(long double x) { return logb(x); }
+long double scalblnl(long double x, long n) { return scalbln(x, n); }
+long double lgammal(long double x) { return lgamma(x); }
+long double tgammal(long double x) { return tgamma(x); }
+long lrintl(long double x) { return lrint(x); }
+long long llrintl(long double x) { return llrint(x); }
+long double remainderl(long double x, long double y) { return remainder(x, y); }
+long double remquol(long double x, long double y, int *q) { return remquo(x, y, q); }
+long double nanl(char *tag) { return nan(tag); }
+long double nextafterl(long double x, long double y) { return nextafter(x, y); }
+long double nexttowardl(long double x, long double y) { return nextafter(x, y); }
+long double fdiml(long double x, long double y) { return fdim(x, y); }
+long double fmal(long double x, long double y, long double z) { return fma(x, y, z); }

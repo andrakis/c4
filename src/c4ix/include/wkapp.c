@@ -140,7 +140,8 @@ int wkapp_open() {
     k = 0;
     while (n + k < wa_ilen) { wa_in[k] = wa_in[n + k]; ++k; }
     wa_ilen = k;
-    wa_begin(WA_HELLO); wa_w(WKAPP_VERSION); wa_w(sizeof(int) * 8); wa_w(0); wa_end();
+    // its word, and its int where that is narrower (LP64: a palette is ints)
+    wa_begin(WA_HELLO); wa_w(WKAPP_VERSION); wa_w(sizeof(long) * 8); wa_w(sizeof(int) < sizeof(long) ? sizeof(int) * 8 : 0); wa_end();
     wkapp_flush();
     return !wa_gone;
 }

@@ -36,7 +36,8 @@ struct aconn {
     int used, pid, ev_w, rec_r;   // its process; our ends: the events we write, the records we read
     int aux_in, aux_out;          // the pipes it had from a window of its own: kept, its output dropped
     int child;                    // the desktop started it: reaped here
-    int mask, bits;               // the events it asked for; its word (32 or 64)
+    int mask, bits, pbits;        // the events it asked for; its word (32 or 64); its palettes' words
+                                  // (its int: 32 in an LP64 program, plan-lp64 L8d)
     char *rb; int rlen;           // its records read, not yet whole
     char *q; int qh, nq, qcap;    // ours, with no room in its pipe yet
 };
@@ -455,10 +456,11 @@ static void rec_surface(struct aconn *k, struct win *w, int *v) {
     if (!(s->addr = app_lend(k->pid, addr, n))) return;
     s->pal = 0;
     if (s->fmt == 8) {
-        // its palette's words are its own: 4 bytes a 32-bit program's
-        if (!(s->pal = app_lend(k->pid, pal, 256 * (k->bits / 8)))) return;
-        if (k->bits == 32 && sizeof(long) == 8) s->pal = s->pal | 1;   // BLIT8's flag (plan-compat32)
-        if ((s->pal & ~1) & (k->bits / 8 - 1)) return;
+        // its palette's words are its own: 4 bytes a 32-bit program's, and
+        // an LP64 one's (its int's, WA_HELLO)
+        if (!(s->pal = app_lend(k->pid, pal, 256 * (k->pbits / 8)))) return;
+        if (k->pbits == 32 && sizeof(long) == 8) s->pal = s->pal | 1;   // BLIT8's flag (plan-compat32)
+        if ((s->pal & ~1) & (k->pbits / 8 - 1)) return;
     }
     s->ok = 1;
     if (a->shown == sid) wk_invalidate(a->win, 0, 0, 0, 0);
@@ -1049,7 +1051,11 @@ static void record(int c, char *r, int len) {
     else if (op == WA_COPY) text = r + 8;
     if (text && text >= r + len) text = "";
     if (text) r[len - 1] = 0;                    // ended, whatever it sent
-    if (op == WA_HELLO) { k->bits = v[1] == 32 ? 32 : v[1] == 64 ? 64 : sizeof(long) * 8; return; }
+    if (op == WA_HELLO) {
+        k->bits = v[1] == 32 ? 32 : v[1] == 64 ? 64 : sizeof(long) * 8;
+        k->pbits = v[2] == 32 && k->bits == 64 ? 32 : k->bits;   // an int narrower than its word
+        return;
+    }
     if (op == WA_EVENTS) { k->mask = v[0]; return; }
     if (op == WA_OPEN) { rec_open(c, v, text); return; }
     if (op == WA_COPY) { wk_clip_set(text, len - 8 - 1 > 0 ? ui_len(text) : 0); return; }
@@ -1133,7 +1139,7 @@ int app_adopt(int pid, int fin, int fout, int aux_in, int aux_out, int child) {
     if (!ok || !(k->rb = wk_alloc(RBUF + 16))) { uclose(e[1]); uclose(r[0]); return 0; }
     k->used = 1; k->pid = pid; k->ev_w = e[1]; k->rec_r = r[0];
     k->aux_in = aux_in; k->aux_out = aux_out; k->child = child;
-    k->mask = WM_DEFAULT; k->bits = sizeof(long) * 8;
+    k->mask = WM_DEFAULT; k->bits = sizeof(long) * 8; k->pbits = k->bits;
     k->rlen = 0; k->q = 0; k->qh = 0; k->nq = 0; k->qcap = 0;
     nonblock(k->ev_w);
     v[0] = WKAPP_VERSION;

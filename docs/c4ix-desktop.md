@@ -2234,6 +2234,13 @@ program's own windows, as many as it opens, drawn from its own memory.
     the far end of an ssh asks with a number that is not one of ours.
   - It welcomes it (WE_WELCOME: the version, whether the display has
     BLIT32, the screen's size: `wkapp_caps()`, `wkapp_screen()`).
+  - The program says hello (WA_HELLO): the version, its word's bits (32
+    or 64), and its int's bits where the int is narrower than the word, else
+    0. An LP64 program (c4lc `-mlp64`, plan-lp64 L8d) says 64 and 32: its
+    palettes are ints, 4 bytes an entry, as a 32-bit program's are, where
+    an ILP64 one's are 8. The desktop reads a palette by that (and has
+    GUI_BLIT8 read 4-byte entries at 64 bits, its address's low bit set);
+    nothing else in the records depends on the word.
   - A window of a program's own that showed nothing yet (Go, Files) closes.
     Its pipes are kept and drained, and the app windows take its place.
   - Over ssh or on the console nobody answers, and `wkapp_open()` says 0.
@@ -2248,7 +2255,7 @@ program's own windows, as many as it opens, drawn from its own memory.
     asked, read, menu, relative motion, paste, gone.
 - **Surfaces.**
   - WA_SURFACE names memory of the program's: W x H pixels, 8-bit with a
-    palette in its own words, or 32-bit 0x00RRGGBB.
+    palette of its own ints (WA_HELLO), or 32-bit 0x00RRGGBB.
   - The desktop borrows it once (SYS_MAPFROM, through `app_lend`, the one
     place that will change for per-process spaces).
   - WA_PRESENT names a surface and the rectangles of it that changed (all,
@@ -2299,8 +2306,9 @@ program's own windows, as many as it opens, drawn from its own memory.
     - Ctrl-C ending it and its windows;
     - nothing killed or faulted.
   - test-c4ix-appwin.sh (test-c4pc's) runs appdemo on the 64-bit desktop,
-    built 64-bit and built 32-bit (compat32), and finds its surface on the
-    display pixel for pixel.
+    built 64-bit (ILP64 and LP64) and built 32-bit (compat32), and finds its
+    surface on the display pixel for pixel, and its 8-bit one in its
+    palette's colours. With `PORTS_LP64=1` the desktop is LP64 too.
 
 ### window.h's programs on app windows (plan-native-windows N3)
 

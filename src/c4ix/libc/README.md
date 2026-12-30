@@ -43,13 +43,23 @@ from the same sources and headers:
 
 | | ILP64 | LP64 |
 |---|---|---|
-| shared, the loader maps them | `/lib/libc.c4s`, `libc4ix.c4s`, `libarc.c4s`, `libgui.c4s` | `/lib/lp64/libc.c4s`, `libc4ix.c4s`, `libarc.c4s` |
+| shared, the loader maps them | `/lib/libc.c4s`, `libc4ix.c4s`, `libarc.c4s`, `libgui.c4s` | `/lib/lp64/libc.c4s`, `libc4ix.c4s`, `libarc.c4s`, `libgui.c4s` |
 | static, `cc -l NAME` | `/usr/lib/libc4ix.c4l`, `libarc.c4l` | `/usr/lib/lp64/libc4ix.c4l`, `libarc.c4l` |
 
 An LP64 program names `/lib/lp64/...` (c4rlink writes it), and `cc
--mlp64` looks in the `lp64/` directories first. libgui has no LP64 copy
-(c4cc builds its sources too, and c4cc has no `long`: plan-lp64 section
-12). The 32-bit system has one copy, ILP32, which `-mlp64` does not
+-mlp64` looks in the `lp64/` directories first. A port's library is there
+twice the same way: ncurses's (plan-lp64 L8a, ports/ncurses's
+`c4-images.sh`), `/lib/libncurses.c4s` and `/lib/lp64/libncurses.c4s`. The
+static libraries a port links whole, zlib's, PCRE2's and glib's (L8c), are
+built twice too, `.zlib/64` and `.zlib/lp64` and so on, and kept for the
+links in the 64-bit disk's build (`.c4pc/d64/lib` and `.c4pc/d64/lib/lp64`),
+as is libc's `libiconv.c4l`, whose LP64 copy (L8c) glib's users link; none
+of these is on the disk itself. With `PORTS_LP64=1` the disk's Busybox,
+Dropbear, fetch (L6), ncurses's tests, vim and btop (L8a), nano and mc (L8c)
+are LP64 programs; NetSurf (32-bit only so far) and the other ports are
+ILP64 still. libgui (`libjs/guest`) has its LP64 copy since
+plan-lp64 L8b, when c4cc, which builds its sources too, learnt `long`.
+The 32-bit system has one copy, ILP32, which `-mlp64` does not
 change. Building an LP64 program by hand:
 
 ```
@@ -232,5 +242,9 @@ for `ftell`).
   bytes and a `long` is still the word. The LP64 builds (L5: the varargs
   layer, printf's and scanf's conversions, malloc's header, `offsetof`,
   `jmp_buf`, `size_t`, and the calls that hand the kernel a caller's `int`
-  array) are "Two copies", above. libgui (`libjs/guest`) keeps `int`:
-  c4cc32 builds its sources too, and c4cc has no `long`.
+  array) are "Two copies", above. window.h and window.c (L4, then `int`
+  again until c4cc had `long`) and libgui (`libjs/guest`: its rings, frames,
+  framebuffer pixels, palette, registers and snd_play's record) say `long`
+  for their words since L8b: c4cc, which compiles them too (c4cc32 for
+  libgui's demos, C4IX's c4cc for window programs), takes `long` as its
+  `int`.

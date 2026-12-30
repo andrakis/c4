@@ -1224,7 +1224,7 @@ test-c4sc-lex: c4sc-host c4sp
 	head -n -1 $(SRCS)/c4sp/tests/expected/c4lc-tokens.txt | cmp - .c4sc_lex.txt
 	./c4sc-host tokens -conforming $(TESTS)/c4lc_lex_sample.c > .c4sc_lex.txt
 	head -n -1 $(SRCS)/c4sp/tests/expected/c4lc-tokens-conforming.txt | cmp - .c4sc_lex.txt
-	./c4sc-host tokens -count $(SRCS)/c4cc/c4cc.c | grep -q "^tokens 15393$$"
+	./c4sc-host tokens -count $(SRCS)/c4cc/c4cc.c | grep -q "^tokens 15453$$"
 	@fail=0; for f in $(C4SC_LEX_SWEEP); do \
 	   ./c4sp -R -c 33554432 $(SRCS)/c4sp/lisp/c4lc-tokens.lisp $$f > .c4sc_i.txt 2>&1; \
 	   head -n -1 .c4sc_i.txt > .c4sc_i2.txt; \
@@ -1455,7 +1455,7 @@ c4sc.c4r: $(LC64_BIN) $(C4LC_LISP) $(C4RLINK) $(C4SC_GEN) src/c4sc/c4sc-main.c \
 test-c4sc-image: c4sc.c4r c4sc-host $(C4M) c4sp
 	@# the image runs, and computes what the interpreter computes
 	$(C4M) load-c4r.c -- c4sc.c4r -c 4000000 tokens -count $(SRCS)/c4cc/c4cc.c \
-	  | grep -q "^tokens 15393$$"
+	  | grep -q "^tokens 15453$$"
 	@echo "  hosted lex: tokens 15125"
 	@# a real compile, hosted: the image it produces has to be the size
 	@# the native build produces. Bare c4m has no write syscall -- the
@@ -1580,6 +1580,16 @@ test-c4cc-for: $(C4CC) $(C4M) $(TESTS)/test_for.c
 	$(C4M) load-c4r.c -- .c4cc_for.c4r | cmp - $(TESTS)/expected/test_for.txt
 	@rm -f .c4cc_for.c4r
 	@echo "test-c4cc-for: OK"
+
+# c4cc's long (plan-lp64 L8b): the word, as int is, and long int too, in
+# every place a type goes -- a global, a function's result and parameters,
+# locals, casts, sizeof. Pinned against gcc's output as test-c4cc-for is;
+# nothing it prints depends on long's width.
+test-c4cc-long: $(C4CC) $(C4M) $(TESTS)/test_long.c
+	$(C4CC) -o .c4cc_long.c4r $(TESTS)/test_long.c > /dev/null
+	$(C4M) load-c4r.c -- .c4cc_long.c4r | cmp - $(TESTS)/expected/test_long.txt
+	@rm -f .c4cc_long.c4r
+	@echo "test-c4cc-long: OK"
 
 # An interactive C4DOS session, which is what the thing is for: an A># An interactive C4DOS session, which is what the thing is for: an A>
 # prompt, DIR/TYPE/RUN/TIME/MEM/VER, EXIT to halt. `cd` because the
@@ -1990,7 +2000,7 @@ test-c4fc: c4th c4th.c4r $(C4M) c4sp c4mp c4 c4l.c $(C4RDUMP) $(C4RLINK) test_ba
 	head -n -1 src/c4sp/tests/expected/c4lc-tokens.txt | cmp - .c4fc_lex.txt
 	./c4th $(C4FC_LIB) -e ': GO 4194304 ARENA-INIT 1 CONFORMING ! S" src/tests/c4lc_lex_sample.c" LEX-FILE DUMP-TOKENS ; GO' > .c4fc_lex.txt
 	head -n -1 src/c4sp/tests/expected/c4lc-tokens-conforming.txt | cmp - .c4fc_lex.txt
-	./c4th $(C4FC_LIB) -e ': GO 33554432 ARENA-INIT S" src/c4cc/c4cc.c" LEX-FILE COUNT-TOKENS ; GO' | grep -q "^tokens 15393$$"
+	./c4th $(C4FC_LIB) -e ': GO 33554432 ARENA-INIT S" src/c4cc/c4cc.c" LEX-FILE COUNT-TOKENS ; GO' | grep -q "^tokens 15453$$"
 	@for f in $(C4FC_LEX_SWEEP); do \
 	   ./c4sp src/c4sp/lisp/c4lc-tokens.lisp $$f > .c4fc_a.txt 2>&1; \
 	   ./c4th $(C4FC_LIB) -e ": GO 67108864 ARENA-INIT S\" $$f\" LEX-FILE DUMP-TOKENS ; GO" > .c4fc_b.txt 2>&1; \
@@ -4259,8 +4269,9 @@ C4PC_IX_NEW := mount umount df cp mkfs chmod shutdown reboot c4si setup cc nice 
 # testing went out with programs an older compiler had made. (The recipe runs
 # each time; the file, and so its date, changes only when they have.)
 # PORTS_LP64=1 (plan-lp64 L6): disk64's Busybox, Dropbear and fetch LP64
-# (disk64.sh), and test-dropbear's and test-tls's 64-bit programs; the disk
-# is made again when it changes
+# (disk64.sh), and test-dropbear's and test-tls's 64-bit programs; and (L8a)
+# disk64's ncurses tests (nctest), vim and btop, by their c4-images.sh. The
+# disk is made again when it changes
 .c4pc/d64-ports.id: FORCE
 	@mkdir -p .c4pc; s="PORTS_LP64=$(PORTS_LP64)"; [ "$$s" = "$$(cat $@ 2> /dev/null)" ] || echo "$$s" > $@
 .c4pc/cc32.id: c4sc-host32 c4rlink32 FORCE
@@ -6148,7 +6159,7 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	for f in src/tests/*.c; do \
 		case $$f in \
 		*/genfloat.c|*/test_illins.c) continue;; \
-		*/c4lc_pp.c|*/srcmap_probe.c|*/srcmap_link.c|*/c4lc_bfl.c|*/c4lc_typedef_paren.c|*/c4lc_edgaps.c|*/c4lc_where.c|*/c4lc_i32.c|*/c4lc_cnum.c|*/c4lc_vwide_?.c|*/c4lc_vaptr.c|*/c4lc_ppnum.c|*/c4lc_inclnext*.c|*/c4lc_w32op.c|*/c4lc_lp64.c|*/c4lc_lp64b.c|*/c4lc_lp64c.c|*/c4lc_lp64d.c|*/lp64_hello.c|*/lp64_stub.c|*/c4lc_szbare.c) continue;; \
+		*/c4lc_pp.c|*/srcmap_probe.c|*/srcmap_link.c|*/c4lc_bfl.c|*/c4lc_typedef_paren.c|*/c4lc_edgaps.c|*/c4lc_where.c|*/c4lc_i32.c|*/c4lc_cnum.c|*/c4lc_vwide_?.c|*/c4lc_vaptr.c|*/c4lc_ppnum.c|*/c4lc_inclnext*.c|*/c4lc_w32op.c|*/c4lc_lp64.c|*/c4lc_lp64b.c|*/c4lc_lp64c.c|*/c4lc_lp64d.c|*/c4lc_lp64e.c|*/lp64_hello.c|*/lp64_stub.c|*/c4lc_szbare.c) continue;; \
 		*/oldtest_vararg*.c|*/oldvararg3.c|*/test_vprintf.c|*/vararg*.c) \
 			$(PREPROC) $$f > .c4lc_pp.c 2>/dev/null; \
 			./c4sp src/c4sp/lisp/c4lc-ast.lisp -check .c4lc_pp.c | grep -q "^parse ok" || exit 1;; \
@@ -6419,6 +6430,18 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	   $(call lc32,) -P -mlp64 $$fl $(TESTS)/c4lc_lp64d.c .c4lc_b.c4r > /dev/null || exit 1; \
 	   ./c4m32 load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-lp64d.txt || exit 1; \
 	   echo "  lp64d ok, -mlp64's local int arrays 4 bytes an element, their neighbours kept, as gcc's: c4lc $$fl"; \
+	 done
+	# -mlp64's NULL initializers (c4lc-design 14.51, plan-lp64 L8c): a global
+	# given ((void *)0) is data, not set at start-up after a constructor has
+	# set it. gcc -m64's answers, by the Lisp and by lc64 under -mlp64 (the
+	# other models keep their objects: there such a global is still set by
+	# __c4lc_init)
+	@for fl in "" "-O" "-minline"; do \
+	   ./c4sp src/c4sp/lisp/c4lc.lisp -P -mlp64 $$fl $(TESTS)/c4lc_lp64e.c .c4lc_b.c4r > /dev/null || exit 1; \
+	   ./c4m load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-lp64e.txt || exit 1; \
+	   $(call lc64,) -P -mlp64 $$fl $(TESTS)/c4lc_lp64e.c .c4lc_b.c4r > /dev/null || exit 1; \
+	   ./c4m load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-lp64e.txt || exit 1; \
+	   echo "  lp64e ok, -mlp64's NULL globals are data, a constructor's stores kept, as gcc's: c4lc $$fl"; \
 	 done
 	@rm -f .c4lc_w.txt
 	# ... and the batteries of M4 to 14.27 under -mlp64 at 64 bits, where gcc
@@ -6959,7 +6982,7 @@ c4rs: pre
 # Marking the below rules as PHONY using singular .PHONY rule
 PHONY  = pre all clean-c4rs clean
 PHONY += test-libjs test-quick test-libjs-ladder test-libjs-switch test-libjs-or1k-nat test-dbg-core test-dbg-cli test-dbg-c4pc test-dbg-c4ix test-dbg-smp test-dbg-watch test-dbg-time test-c4ix-smp serve-libjs pages test-libjs-web test-c4tui test-c4th-bb run-c4dos-c4fc test-c4dos-c4fc
-PHONY += run-c4dos-build32 test-c4dos-build32 run-c4dos-c4ix32 test-c4dos-c4ix32 test-c4cc-for test-respfile test-b4ke test-c4bb-storage test-c4bb-baseops test-c4bb-rungs test-c4bb-install test-c4bb-climb test-c4bb-web test-c4bb-firmware
+PHONY += run-c4dos-build32 test-c4dos-build32 run-c4dos-c4ix32 test-c4dos-c4ix32 test-c4cc-for test-c4cc-long test-respfile test-b4ke test-c4bb-storage test-c4bb-baseops test-c4bb-rungs test-c4bb-install test-c4bb-climb test-c4bb-web test-c4bb-firmware
 PHONY += test-c4sc test-c4sc-run test-c4sc-lex test-c4sc-front test-c4sc-back test-c4sc-chain
 PHONY += test-c4sc-image test-c4sc-self test-c4sc-board
 PHONY += test-c4dos-ladder32 serve-c4bb

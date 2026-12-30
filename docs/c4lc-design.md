@@ -3399,6 +3399,30 @@ test-c4lc-vla: the error, with the names, for `long double f(long double
 x, y)` and for a name before a typed one, and K&R's `int f(a, b) char *a;`
 as before.
 
+### 14.51 `-mlp64`: a NULL initializer is data, not start-up code (plan-lp64 L8c, 2026-12-30)
+
+A global whose initializer `p:init` cannot take is set by `__c4lc_init`, the
+unit's constructor (M9, above): `p:dyninit?` sends it there when its tokens
+hold a type name, and `(void *)0` does. Under `-mlp64` libc's `NULL` is
+`((void *)0)` (libc.h, plan-lp64 L5), so every `static T *p = NULL;` became
+one. Nothing could tell, said M9, short of another constructor reading the
+global first; writing it first is the other half. glib's `glib_init`, a
+constructor, makes the quark table (`quark_ht`, gquark.c); gquark.c's own
+`__c4lc_init`, after it, set the table back to NULL, and every LP64 glib
+program stopped at its first `g_quark_from_static_string`.
+
+**c4lc** (`c4lc-parse.lisp`, `p:lpnull?`, `p:nullcast`): under `-mlp64` at 64
+bits an initializer that is `(void *)0` or `((void *)0)` alone is no
+start-up initializer; `p:init` takes it, as a zero in the data, as it always
+has in braces. At 32 bits and in ILP64, where `NULL` is `0`, nothing
+changes, and a `(void *)0` written out is set at start-up still (the same
+order question, which no port there has met: a follow-up).
+
+test-c4lc: `c4lc_lp64e.c` (Lisp and lc64, `-mlp64`, plain, `-O`,
+`-minline`): globals given `((void *)0)`, `(void *)0` and a macro of it, set
+by a constructor before main, keep what it set; a `(char *)0` and a float
+quotient, still start-up initializers, have their values.
+
 ### 14.52 setjmp anywhere a statement may have it (plan-perl P1, 2026-12-30)
 
 C4IX's setjmp (libc's `__c4ix_setjmp`, src/c4ix/libc/posix.c) keeps its

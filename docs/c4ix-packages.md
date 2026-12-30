@@ -290,6 +290,7 @@ pkg upgrade [NAME...]               what the repositories have newer
 pkg list [-a]                       installed; -a: the repositories' too ("i" marks installed)
 pkg search WORD                     in names and summaries
 pkg info NAME | FILE.pkg            the manifest
+pkg show [NAME...]                  every package, for a program to read (below, "Looking without root")
 pkg files NAME                      what it put where
 pkg owner PATH                      whose a file is
 pkg repair                          every program made 0755 (below, "Modes")
@@ -311,7 +312,11 @@ pkg repo --https | --http | --off   the public repository's line (below, "The pu
 - `--arch ix32|ix64`: which word size a plain name means. The default is
   the running system's.
 - `-P` (`--progress`): print only `@` lines, for a program to read.
-- `-n`: say what would be installed, and do nothing.
+- `-n`: say what would be installed (or removed), and do nothing. Anyone
+  may ask: a user who is not root too.
+- `-C` (`--cached`): the kept copies of the repositories' INDEXes only,
+  nothing fetched; for a command that changes nothing (below, "Looking
+  without root").
 - `-y`: ask nothing before installing. At a terminal, `pkg upgrade` lists
   what it will upgrade (`NAME:ARCH OLD -> NEW (KB)`) and asks `Upgrade
   them? [Y/n]`; `n` changes nothing. Where a package needs a newer `base`
@@ -344,6 +349,60 @@ and pkg says so (`pkg: lib32-32 1-c4.2500 first: doom-32 needs lib32
 1-c4.2500 (this system has 1-c4.2402)`). Where no repository has one new
 enough, pkg refuses and names both. `-f` installs anyway, with a warning,
 and `pkg verify` names the package that needs a newer lib32.
+
+**Looking without root** (plan-pkggui P1, 2026-12-30). Anyone may look:
+`list`, `search`, `info`, `show`, `files`, `owner`, `verify`, `revert`
+with no set, and `-n` of `install`, `remove`, `upgrade` and `revert`,
+which say what would be done and change nothing. Only root changes the
+packages (`doas pkg ...`).
+- **A user's fetches** go to `~/.cache/pkg`, never to root's
+  `/var/lib/pkg/index`; `pkg update` as a user fetches there. Each INDEX
+  is checked as root's is: its signature, and its serial against those root
+  has kept (`/usr/lib/pkg/serials`), so an INDEX older than one root took
+  is refused for a user too.
+- **Kept copies.** A network repository's INDEX stays where it was fetched:
+  `/var/lib/pkg/index/INDEX.R` (and `.sig`), and `INDEX.R.url`, which names
+  the repository it came from and is written once the INDEX is taken (R is
+  its line's place in pkg.conf). A command that changes nothing takes a
+  kept copy where the repository does not answer, saying so (`pkg:
+  URL: REASON: its INDEX as it was kept, from before`); a user's pkg takes
+  the newer of root's and its own while that is under a day old, and asks
+  the repository otherwise; `-C` takes a kept copy always and fetches
+  nothing. A command that changes something takes none: it asks the
+  repository, as before.
+- **`pkg -n remove`** says what would go (`NAME VERSION (ARCH) KB KB: would
+  be removed`; `@remove NAME VERSION ARCH KB` with `-P`). Until 2026-12-30
+  `-n` was not heard by remove, and the package went. A remove refused for
+  what depends on it is not refused for one named on the same line: `pkg
+  remove frotz-32 zork` removes both.
+- **`pkg show [NAME...]`**, for a program (the desktop's Packages window)
+  to read in one run:
+  ```
+  @system ix32 compat32 0 uid 1000
+  @index https://pkgs.jaithe.dev/ kept 20261228T163849Z 5130
+  name: doom-32
+  version: 0-c4.21.2865
+  ...                         the INDEX's stanza as it is
+  repo: https://pkgs.jaithe.dev/
+  fits: yes                   yes; compat32 (a 32-bit program on the 64-bit system); no
+  installed: 0-c4.21.2865     or disk (the boot disk is made of it); no line where it is not
+  held: yes                   where pkg revert holds it
+  (a blank line)
+  ```
+  An `@index` line a repository: `URL STATE SERIAL AGE [WHY]`, STATE
+  `fetched`, `kept`, `old` (kept, the repository not answering: WHY is what
+  it answered), `dir` (a directory's) or `none` (no INDEX: WHY); SERIAL
+  `-` for none; AGE the seconds since it was fetched, `-1` where not known.
+  Then each name's newest stanza in the repositories, and after them each
+  installed package no repository has (its record, `repo: -`). NAMEs: only
+  those named, or that provide one of them.
+- **One pkg at a time** changes a system: `/usr/lib/pkg/lock`, a directory
+  with `pid` in it. A second pkg is refused, naming the first (`pkg:
+  another pkg is changing the packages: pid N`); the lock of one that has
+  ended is taken over. Not with `-R`.
+
+`make test-pkg-user` (src/c4pc/tests/test-pkg-user.sh) checks all of this,
+at 32 bits and at 64.
 
 **Repositories.** Without `--repo`, pkg reads `/etc/pkg.conf`: one
 `repo DIR` line each, searched in order. For one name, the newest version

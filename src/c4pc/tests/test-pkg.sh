@@ -25,7 +25,14 @@
 # which has no doom-64, the 32-bit doom-32 with lib32 (the 32-bit system's
 # libraries, at /lib32), as this system runs 32-bit programs (plan-compat32
 # C6); doom-shareware (arch all) taken.
+# plain (plan-or1kpkg K0): pkg selftest (RFC 8032's Ed25519 vectors, SHA-256
+# and SHA-512), the INDEX's signature and a big package's SHA-256 timed, at 32
+# and 64 bits, with the machine's crypto accelerators on and then off
+# (--no-osaccel), and the repository read with them off: pkg's plain C.
+# PKG_HOST_FLAGS: more flags for every c4pc-host run (--no-osaccel: all of
+# test-pkg with the accelerators off).
 set -u
+HOSTF=${PKG_HOST_FLAGS:-}
 WHICH=${1:-all}
 IMAGES=${PKG_IMAGES:-${C4PC_IMAGES:-src/c4bb/images}}
 REPO=.c4pc/pkgs
@@ -79,7 +86,7 @@ run32 () {
     'pkg owner /usr/games/bin/tdoom' 'echo ==E' 'ls -l /usr/games/bin/doom /usr/games/bin/tdoom /usr/games/doom/doom.c4r' 'echo ==F' \
     'pkg remove doom-32' 'echo ==B' 'pkg list' 'pkg remove doom-shareware' 'echo ==C' 'pkg list' 'echo ==D' \
     'cd /' 'umount /mnt/t' 'umount /mnt/r' 'exit' > $W/in32.txt
-  timeout 1800 ./c4pc-host --mmu -m 192 -d $IMAGES/disk --disk $W/repo.img --disk $W/t32.img $IMAGES/c4ix32.c4r < $W/in32.txt > $W/out32.txt 2>&1
+  timeout 1800 ./c4pc-host $HOSTF --mmu -m 192 -d $IMAGES/disk --disk $W/repo.img --disk $W/t32.img $IMAGES/c4ix32.c4r < $W/in32.txt > $W/out32.txt 2>&1
   o=$W/out32.txt
   tr -d '\r' < $o > $o.t && mv $o.t $o
   grepo $o "i bsdgames-32:ix32" && grepo $o "i zork:all" && ok "list: what was installed, games-text's members" || bad "list"
@@ -154,7 +161,7 @@ run64 () {
     'pkg -R /mnt/t --repo /mnt/r -P install vi btop' 'pkg -R /mnt/t --repo /mnt/r install doom' \
     'pkg -R /mnt/t --repo /mnt/r install doom-shareware' 'pkg -R /mnt/t list' 'pkg -R /mnt/t verify' 'pkg -R /mnt/t files lib32-32' \
     'cd /' 'umount /mnt/t' 'umount /mnt/r' 'exit' > $W/in64.txt
-  timeout 1800 ./c4pc-host64w --mmu -m 192 -d .c4pc/disk64 --disk $W/repo.img --disk $W/t64.img .c4pc/disk64/c4ix.c4r < $W/in64.txt > $W/out64.txt 2>&1
+  timeout 1800 ./c4pc-host64w $HOSTF --mmu -m 192 -d .c4pc/disk64 --disk $W/repo.img --disk $W/t64.img .c4pc/disk64/c4ix.c4r < $W/in64.txt > $W/out64.txt 2>&1
   o=$W/out64.txt
   tr -d '\r' < $o > $o.t && mv $o.t $o
   grep -qx "@done vi-64" $o && grep -qx "@done btop-64" $o && ok "vi and btop: vi-64 and btop-64" || bad "vi and btop at 64 bits"
@@ -188,7 +195,7 @@ runlib32 () {
     "pkg -R /mnt/t --repo $r/old -f install lib32-32:ix32" 'pkg -R /mnt/t verify' 'echo ==5' \
     "pkg -R /mnt/t remove n32-32" "pkg -R /mnt/t --repo $r/old --repo $r/app -f install n32" 'pkg -R /mnt/t list' 'echo ==6' \
     'cd /' 'umount /mnt/u' 'umount /mnt/t' 'umount /mnt/r' 'exit' > $W/inl.txt
-  timeout 900 ./c4pc-host64w --mmu -m 192 -d .c4pc/disk64 --disk $W/repo.img --disk $W/tl.img --disk $W/tm.img .c4pc/disk64/c4ix.c4r < $W/inl.txt > $W/outl.txt 2>&1
+  timeout 900 ./c4pc-host64w $HOSTF --mmu -m 192 -d .c4pc/disk64 --disk $W/repo.img --disk $W/tl.img --disk $W/tm.img .c4pc/disk64/c4ix.c4r < $W/inl.txt > $W/outl.txt 2>&1
   local o=$W/outl.txt
   tr -d '\r' < $o > $o.t && mv $o.t $o
   sec () { awk -v a="==$1" -v b="==$2" '$0==a{on=1;next} $0==b{on=0} on' $o; }
@@ -238,7 +245,7 @@ runbase () {
     "pkg -R /mnt/u --repo $r/new -f install nb" 'pkg -R /mnt/u list' 'echo ==12' \
     'cd /' 'umount /mnt/u' 'umount /mnt/t' 'umount /mnt/r' 'exit' > $W/inb$b.txt
   mke2fs -q -t ext2 -b 1024 $W/tu$b.img 16M
-  timeout 900 $host --mmu -m 192 -d $disk --disk $W/repo.img --disk $W/tb$b.img --disk $W/tu$b.img $kern < $W/inb$b.txt > $W/outb$b.txt 2>&1
+  timeout 900 $host $HOSTF --mmu -m 192 -d $disk --disk $W/repo.img --disk $W/tb$b.img --disk $W/tu$b.img $kern < $W/inb$b.txt > $W/outb$b.txt 2>&1
   local o=$W/outb$b.txt
   tr -d '\r' < $o > $o.t && mv $o.t $o
   sec () { awk -v a="==$1" -v b="==$2" '$0==a{on=1;next} $0==b{on=0} on' $o; }
@@ -295,7 +302,7 @@ runcd () {
   printf '%s\n' 'mount hd0 /mnt/r' 'mount hd1 /mnt/t' 'cp /mnt/r/pkg32.c4r /bin/pkg' "${KEYIN[@]}" \
     'pkg --repo /mnt/c4pc/pkgs list -a' 'pkg -R /mnt/t --repo /mnt/c4pc/pkgs install games-text' 'pkg -R /mnt/t list' \
     'cd /' 'umount /mnt/t' 'umount /mnt/r' 'exit' > $W/incd.txt
-  timeout 1800 ./c4pc-host --mmu -m 192 -d $IMAGES/disk --cdrom c4pc.iso --disk $W/repo.img --disk $W/tcd.img $IMAGES/c4ix32.c4r < $W/incd.txt > $W/outcd.txt 2>&1
+  timeout 1800 ./c4pc-host $HOSTF --mmu -m 192 -d $IMAGES/disk --cdrom c4pc.iso --disk $W/repo.img --disk $W/tcd.img $IMAGES/c4ix32.c4r < $W/incd.txt > $W/outcd.txt 2>&1
   o=$W/outcd.txt
   tr -d '\r' < $o > $o.t && mv $o.t $o
   grep -qE "^  bsdgames-32:ix32 " $o && grep -qE "^  doom-shareware:all " $o && ok "list -a from the CD: its packages (the disc mounted by pkg)" || bad "list -a from the CD"
@@ -376,7 +383,7 @@ rundesk () {
     echo "81500 shot $W/desk-2.png"
     echo "82000 quit"
   } > $ev
-  timeout 900 ./c4pc-host -s --mmu -m 256 --gui 800x600 --events $ev --texts $W/desk-texts.txt \
+  timeout 900 ./c4pc-host $HOSTF -s --mmu -m 256 --gui 800x600 --events $ev --texts $W/desk-texts.txt \
     --tar .c4pc/disk.tar --disk $W/repo.img .c4pc/kernel/c4ix32.c4r --desktop > $W/desk.out 2> $W/desk.err
   local t=$W/desk-texts.txt
   # each opening of Accessories draws its rows together: the first's and the last's
@@ -389,7 +396,57 @@ rundesk () {
     || ok "Go > Accessories after pkg remove vi-32, the desktop still running: btop, no vi"
 }
 
-case $WHICH in 32) run32 ;; 64) run64 ;; base) runbase 32; runbase 64 ;; lib32) runlib32 ;; cd) runcd ;; qemu) runqemu ;; desk) rundesk ;;
-  *) run32; run64; runbase 32; runbase 64; runlib32; runcd; runqemu; rundesk ;; esac
+# pkg's crypto with the accelerators on and off (plan-or1kpkg K0)
+runplain () {
+  local b host disk kern big how f o P=$W/plain
+  # a repository of its own, signed by a key made here (as mkpkg --sign signs):
+  # the INDEX, its signature, the key, the biggest package, and pkg itself
+  rm -rf $P && mkdir -p $P/r
+  openssl genpkey -algorithm ed25519 -out $P/test.pem 2> /dev/null || { bad "openssl: no Ed25519 key"; return; }
+  local pub kid
+  pub=$(openssl pkey -in $P/test.pem -pubout -outform DER | tail -c 32 | od -An -tx1 | tr -d ' \n')
+  kid=$(python3 -I -c 'import hashlib, sys; print(hashlib.sha256(bytes.fromhex(sys.argv[1])).hexdigest()[:16])' $pub)
+  cp $REPO/INDEX $P/r/INDEX
+  echo "ed25519 $kid $(openssl pkeyutl -sign -rawin -inkey $P/test.pem -in $P/r/INDEX | od -An -tx1 | tr -d ' \n')" > $P/r/INDEX.sig
+  echo "ed25519 $kid $pub" > $P/r/test.pub
+  big=$(cd $REPO && ls -S */*.pkg | head -1)
+  cp $REPO/$big $P/r/big.pkg
+  cp $W/repo/pkg32.c4r $P/r/; [ -f $W/repo/pkg64.c4r ] && cp $W/repo/pkg64.c4r $P/r/
+  mke2fs -q -t ext2 -b 4096 -d $P/r $P/plain.img $(( $(du -sm $P/r | cut -f1) * 5 / 4 + 16 ))M
+  echo "  ---   pkg's crypto: its own repository, signed by a key made now ($kid); big.pkg is $big, $(stat -c %s $P/r/big.pkg) bytes"
+  for b in 32 64; do
+    if [ $b = 32 ]; then host=./c4pc-host disk=$IMAGES/disk kern=$IMAGES/c4ix32.c4r
+    else host=./c4pc-host64w disk=.c4pc/disk64 kern=.c4pc/disk64/c4ix.c4r
+         [ -f $W/repo/pkg64.c4r ] || { bad "no .c4pc/disk64/c4ix-pkg.c4r"; continue; }; fi
+    for how in on off; do
+      echo "  ---   pkg's crypto, $b bits, accelerators $how"
+      f=; [ $how = off ] && f=--no-osaccel
+      o=$W/outp$b$how.txt
+      printf '%s\n' 'mount hd0 /mnt/r' "cp /mnt/r/pkg$b.c4r /bin/pkg" 'mkdir /etc/pkg' 'mkdir /etc/pkg/keys' \
+        'cp /mnt/r/test.pub /etc/pkg/keys/test.pub' \
+        'pkg selftest /mnt/r/INDEX' 'pkg selftest /mnt/r/big.pkg' 'echo ==I' 'pkg --repo /mnt/r info zork' 'echo ==J' \
+        'cd /' 'umount /mnt/r' 'exit' > $W/inp$b$how.txt
+      timeout 900 $host $HOSTF $f --mmu -m 192 -d $disk --disk $P/plain.img $kern < $W/inp$b$how.txt > $o 2>&1
+      tr -d '\r' < $o > $o.t && mv $o.t $o
+      [ "$(grep -c '^selftest: 0 failed$' $o)" = 2 ] && ok "$b bits, $how: pkg selftest, every check" \
+        || bad "$b bits, $how: pkg selftest: $(grep 'FAILED\|failed' $o | head -3 | tr '\n' ' ')"
+      if [ $how = off ]; then
+        grepo $o "selftest: the crypto accelerators are off or absent" && ! grepo $o "(accelerated)" \
+          && ok "$b bits, off: only the plain C" || bad "$b bits, off: the accelerators were not off"
+      else
+        grepo $o "(accelerated): ok" && grepo $o "(plain C): ok" && ok "$b bits, on: accelerated and plain C, the same results" \
+          || bad "$b bits, on: not both ways"
+      fi
+      grepo $o "the signature of /mnt/r/INDEX (plain C): good" && ok "$b bits, $how: the INDEX's signature checks in plain C" \
+        || bad "$b bits, $how: the INDEX's signature in plain C"
+      awk '/^==I$/{on=1;next} /^==J$/{on=0} on' $o | grep -qx "name: zork" && ! grepo $o "cannot be checked" \
+        && ok "$b bits, $how: the repository read, its signature checked" || bad "$b bits, $how: pkg info zork from the repository"
+      grep -E "^selftest: (sha256 of|the signature of) .* ms$" $o | sed "s/^selftest: /  time  $b bits, $how: /"
+    done
+  done
+}
+
+case $WHICH in 32) run32 ;; 64) run64 ;; base) runbase 32; runbase 64 ;; lib32) runlib32 ;; cd) runcd ;; qemu) runqemu ;; desk) rundesk ;; plain) runplain ;;
+  *) run32; run64; runbase 32; runbase 64; runlib32; runplain; runcd; runqemu; rundesk ;; esac
 [ $fail = 0 ] && [ -z "${C4_KEEP_SCRATCH:-}" ] && rm -rf "$W"   # passed: its scratch goes (failed, or C4_KEEP_SCRATCH=1: kept, for a look)
 [ $fail = 0 ] && echo "test-pkg: OK" || { echo "test-pkg: FAILED (logs in $W)"; exit 1; }

@@ -42,10 +42,10 @@ static char req[600];
 static int reqlen;
 
 // shared, each word changed by one atomic
-static int issued;        // requests taken by a connection
-static int ndone;         // requests answered: each one's index in the records
-static int doclen;        // the first 2xx answer's body length (-1 none yet)
-static int srvset;        // the server's name taken (0 not yet, 1 being, 2 done)
+static long issued;       // requests taken by a connection (the atomics' words, as these four)
+static long ndone;        // requests answered: each one's index in the records
+static long doclen;       // the first 2xx answer's body length (-1 none yet)
+static long srvset;       // the server's name taken (0 not yet, 1 being, 2 done)
 static char srv[64];
 static int *r_conn, *r_wait, *r_proc, *r_tot;   // ms, one of each per answer
 
@@ -129,7 +129,7 @@ static void connected(int k, int s, int now) {
 // left, and S is done
 static void start(int k, int s) {
     int fd, r, t0;
-    if (__c4_fadd((int)&issued, 1) >= nreq) { endconn(s); s_st[s] = S_DONE; return; }
+    if (__c4_fadd((long)&issued, 1) >= nreq) { endconn(s); s_st[s] = S_DONE; return; }
     t0 = __time();
     s_tc[s] = 0;
     if (s_fd[s] < 0) {
@@ -142,7 +142,7 @@ static void start(int k, int s) {
             // 5 s of none fails it
             if (s_ws[s] == 0) s_ws[s] = t0;
             else if (t0 - s_ws[s] >= 5000) { s_ws[s] = 0; ++t_fconn[k]; return; }
-            __c4_fadd((int)&issued, 0 - 1);
+            __c4_fadd((long)&issued, 0 - 1);
             ++t_nosock[k];
             s_st[s] = S_WAIT;
             return;
@@ -174,7 +174,7 @@ static void connecting(int k, int s, int now) {
 static void finish(int k, int s, int now) {
     int i, old, tot, step;
     tot = now - s_t0[s];
-    i = __c4_fadd((int)&ndone, 1);
+    i = __c4_fadd((long)&ndone, 1);
     if (i < nreq) {
         r_conn[i] = s_tc[s];
         r_wait[i] = s_tw[s] - s_tc[s];
@@ -182,7 +182,7 @@ static void finish(int k, int s, int now) {
         r_tot[i] = tot;
     }
     if (s_code[s] >= 200 && s_code[s] < 300) {
-        old = __c4_cas((int)&doclen, 0 - 1, s_bgot[s]);
+        old = __c4_cas((long)&doclen, 0 - 1, s_bgot[s]);
         if (old >= 0 && old != s_bgot[s]) ++t_flen[k];
     }
     else ++t_non2xx[k];
@@ -208,7 +208,7 @@ static void parsehead(int s) {
     if ((v = hfind(h, "content-length:"))) s_blen[s] = uatoi(v);
     if ((v = hfind(h, "connection:"))) s_ka[s] = hword(v, "keep-alive");
     if (headonly) s_blen[s] = 0;
-    if (srvset == 0 && __c4_cas((int)&srvset, 0, 1) == 0) {
+    if (srvset == 0 && __c4_cas((long)&srvset, 0, 1) == 0) {
         d = srv; n = 0;
         if ((v = hfind(h, "server:"))) while (*v && *v != CR && *v != '\n' && n < 63) { *d++ = *v++; ++n; }
         *d = 0;
@@ -261,7 +261,8 @@ static void readsome(int k, int s, int now, int ev) {
 
 // thread K: its share of the connections, until every request is taken and answered
 static int worker(int k) {
-    int p[PERT * 3], who[PERT];
+    long p[PERT * 3];
+    int who[PERT];
     int lo, hi, s, n, i, ev, now, waiting;
     lo = k * conc / nthr;
     hi = (k + 1) * conc / nthr;
@@ -546,7 +547,7 @@ int main(int argc, char **argv) {
     t0 = __time();
     k = 1;
     while (k < nthr) {
-        if ((ids[k] = uthread_create((int)worker, k, 0)) < 0) { ufprintf(STDERR, "hload: cannot start thread %d\n", k); return 1; }
+        if ((ids[k] = uthread_create((long)worker, k, 0)) < 0) { ufprintf(STDERR, "hload: cannot start thread %d\n", k); return 1; }
         ++k;
     }
     worker(0);

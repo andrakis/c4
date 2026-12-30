@@ -155,7 +155,8 @@ static void closeall() {
 
 static int ces1_use(int build) {
     char path[300], h[HDR], *m;
-    int k, st[4];
+    int k;
+    long st[4];
     if (build == cur) return 0;
     closeall();
     cur = -1;

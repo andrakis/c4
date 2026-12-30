@@ -26,12 +26,13 @@ static char *ep(int ip, int port, char *out) {
 }
 
 int main(int argc, char **argv) {
-    int v[MAXS * NS_WORDS], info[NI_WORDS2], n, k, me, ni;
-    int *w;
+    long v[MAXS * NS_WORDS], info[NI_WORDS2];
+    int n, k, me, ni;
+    long *w;
     char l[32], r[32];
     char *proto, *st;
     states();
-    if ((ni = nsys(SYS_NETCTL, 0, (int)info, NI_WORDS2)) < NI_WORDS) { ufprintf(STDERR, "netstat: this kernel has no network (or not TCP's)\n"); return 1; }
+    if ((ni = nsys(SYS_NETCTL, 0, (long)info, NI_WORDS2)) < NI_WORDS) { ufprintf(STDERR, "netstat: this kernel has no network (or not TCP's)\n"); return 1; }
     me = info[NI_UP] ? info[NI_IP] : 0;
     n = unetsocks(v, MAXS * NS_WORDS);
     uprintf("Proto Recv-Q Send-Q Local Address          Foreign Address        State\n");

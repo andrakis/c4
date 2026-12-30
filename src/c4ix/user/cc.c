@@ -151,7 +151,8 @@ static char *named(char *src, char *ext) {
 // stack overrun, 1 for anything else. Only what was logged after the
 // tool started counts: an older line may be about another task.
 static int why(int pid, int from) {
-    int st[4], fd, n, k, id, said;
+    long st[4];
+    int fd, n, k, id, said;
     char *log, *p, *q;
     if (from < 0 || ustat(KLOG, st) < 0 || st[1] <= from) return 0;
     if (!(log = (char *)ualloc(st[1] + 1))) return 0;
@@ -184,7 +185,8 @@ static int why(int pid, int from) {
 
 // Runs a tool from /bin, as b4ke finds one, and answers its exit code.
 static int run(char *prog, int argc, char **argv) {
-    int pid, i, code, from, st[4];
+    int pid, i, code, from;
+    long st[4];
     from = ustat(KLOG, st) < 0 ? -1 : st[1];   // the log so far: not about this run
     if (verbose) {
         i = 0;
@@ -289,7 +291,8 @@ static char *slurpfd(int fd, int cap, int *len) {
 
 // a whole file, as slurpfd; 0 if it cannot be read
 static char *slurp(char *path, int *len) {
-    int st[4], fd;
+    long st[4];
+    int fd;
     char *b;
     if ((fd = uopen(path, O_RD)) < 0) return 0;
     b = slurpfd(fd, ustat(path, st) < 0 || st[1] < 4096 ? 4096 : st[1] + 1, len);
@@ -344,7 +347,7 @@ static void relay(char *file, int failed) {
     }
 }
 
-static int wordbits() { return sizeof(int) * 8; }
+static int wordbits() { return sizeof(long) * 8; }
 static char *triple() { return wordbits() == 64 ? "c4m64-unknown-c4ix" : "c4m32-unknown-c4ix"; }
 
 static int banner() {
@@ -358,7 +361,8 @@ static void gflag2(char *f, char *v) { gfl[gnfl] = f; gfl[gnfl + 1] = v; gnfl = 
 
 // c4sc's arguments for MODE (compile or cpp) on SRC, into av; their count
 static int gargs(char **av, char *mode, char *src, char *out, int obj) {
-    int n, i, st[4];
+    int n, i;
+    long st[4];
     n = 0;
     av[n] = "c4sc"; ++n;
     av[n] = "-c"; ++n;                // c4sp's heap, in cells (not c99's -c)
@@ -443,7 +447,9 @@ static int unpack(char *ar, char **mem, int n) {
 // -lNAME's file, or 0; *lib 1 if it is libc's own (nothing to link)
 static char *findlib(char *name, int noshared, int *libc) {
     char *dirs[6], *p, *ext[3];
-    int d, e, st[4], nd, ns;
+    int d, e;
+    long st[4];
+    int nd, ns;
     *libc = 0;
     // an LP64 link's own directories first (plan-lp64 Q9: two copies of the
     // libraries while programs move), then the ILP64 ones

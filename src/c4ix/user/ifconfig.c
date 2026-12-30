@@ -21,7 +21,8 @@ static int bits_of(int mask) {
 }
 
 int main(int argc, char **argv) {
-    int v[NI_WORDS], ip, bits, gw, dns;
+    long v[NI_WORDS];
+    int ip, bits, gw, dns;
     char a[20], b[20], c[20];
     if ((argc == 3 || argc == 5) && !ustrcmp(argv[1], "gw")) {
         gw = 0; dns = 0;

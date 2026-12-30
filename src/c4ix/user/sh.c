@@ -266,7 +266,7 @@ static void sh_restorefd(int s, int fd) {
 // FD moved to the highest descriptor that is free, from 63 down to 10 (and
 // close-on-exec): the new one, or FD where none is
 static int sh_highfd(int fd) {
-    int st[4];
+    long st[4];
     int k;
     k = 63;
     while (k >= 10 && ufstat(k, st, 1) >= 0) --k;
@@ -298,7 +298,8 @@ static void tmp_add(char *nm) {
 }
 
 static void tmp_reap() {
-    int i, st[4];
+    int i;
+    long st[4];
     i = 0;
     while (i < ntmp) {
         if (uunlink(tmp_list[i]) >= 0 || ustat(tmp_list[i], st) < 0) {
@@ -387,29 +388,29 @@ static int rd_getc() {
 // here too, at the newline after their <<: their place in the text.
 static char *usrc;         // the unit's text
 static int ulen;
-static int *tk_blk;
-static int *tk_t;          // TK_*
-static int *tk_v;          // OP_*, an IO number's value, a << its here-document
-static int *tk_o;          // where it starts in usrc
-static int *tk_e;          // ... and ends
+static long *tk_blk;        // (a word each: tk_w's pointers are in the block too)
+static long *tk_t;         // TK_*
+static long *tk_v;         // OP_*, an IO number's value, a << its here-document
+static long *tk_o;         // where it starts in usrc
+static long *tk_e;         // ... and ends
 static char **tk_w;        // a word's text
 static int tn, tcap, tp;
 static char *wpool;
 static int wused;
-static int *hd_blk;        // here-documents: where each body is in usrc, its length,
-static int *hd_o, *hd_n, *hd_q, *hd_dash, *hd_pend;   // quoted (no expansion), <<-
+static long *hd_blk;       // here-documents: where each body is in usrc, its length,
+static long *hd_o, *hd_n, *hd_q, *hd_dash, *hd_pend;  // quoted (no expansion), <<-
 static char **hd_d;        // ... and the word that ends it, unquoted
 static int hdn, npend;
 
 static int tk_grow() {
-    int *b;
+    long *b;
     int c, i;
     c = tcap ? tcap * 2 : 64;
-    if (!(b = ualloc(5 * c * sizeof(int)))) return 0 - 1;
+    if (!(b = ualloc(5 * c * sizeof(long)))) return 0 - 1;
     i = 0;
     while (i < tn) {
         b[i] = tk_t[i]; b[c + i] = tk_v[i]; b[2 * c + i] = tk_o[i]; b[3 * c + i] = tk_e[i];
-        b[4 * c + i] = (int)tk_w[i];
+        b[4 * c + i] = (long)tk_w[i];
         ++i;
     }
     if (tk_blk) free(tk_blk);
@@ -908,7 +909,8 @@ static char *sa_run[SA_RUNS];
 
 static void sh_args_parse(int argc, char **argv) {
     char *a;
-    int k, j, c, on, *o, st[4];
+    int k, j, c, on, *o;
+    long st[4];
     k = 1;
     while (k < argc) {
         a = argv[k];
@@ -949,7 +951,7 @@ static void sh_args_parse(int argc, char **argv) {
 static int bi_dot(char **argv, int argc);
 static void sh_source(char *path) {
     char *av[3];
-    int st[4];
+    long st[4];
     if (!path || !*path || ustat(path, st) < 0 || st[0] != 2) return;
     av[0] = "."; av[1] = path; av[2] = 0;
     bi_dot(av, 2);
@@ -971,7 +973,8 @@ static void sh_startfiles(int argc, char **argv) {
 // c4ix@NAME:DIR$, whatever PS1 says); PPID when first asked for (sh_ppid),
 // which saves every shell's start a walk of the task list.
 static void sh_ppid() {
-    int t[24], i, me;
+    long t[24];
+    int i, me;
     me = getpid();
     i = 0;
     while (utaskinfo(i, t) == 1) {
@@ -1232,18 +1235,18 @@ static void sj_undo(int mark) {
 // What a subshell run in this shell (( ... ), $(...)) will put back: the
 // journal's mark, $1..., the directory, the options, exit's state, the
 // locals' stack. 0 if there was not the memory.
-static int *sv_snapshot() {
-    int *b;
+static long *sv_snapshot() {
+    long *b;
     char *cwd;
-    if (!(b = ualloc(SN_N * sizeof(int)))) return 0;
+    if (!(b = ualloc(SN_N * sizeof(long)))) return 0;
     if (!(cwd = (char *)ualloc(PATHW))) { free(b); return 0; }
     if (ugetcwd(cwd, PATHW) <= 0) cwd[0] = 0;
     b[0] = sj_n; b[3] = sj_ser;
     ++sj_next;
     sj_ser = sj_next;
     b[1] = 0; b[2] = 0; b[4] = 0; b[5] = 0;
-    b[6] = (int)sh_pos; b[7] = sh_npos; b[8] = (int)pos_blk;
-    b[9] = (int)cwd;
+    b[6] = (long)sh_pos; b[7] = sh_npos; b[8] = (long)pos_blk;
+    b[9] = (long)cwd;
     b[10] = opt_e + 2 * opt_x + 4 * opt_u + 8 * opt_f + 16 * opt_n + 32 * opt_v + 64 * opt_C + 128 * opt_a + 256 * opt_pf;
     b[11] = sh_exiting; b[12] = sh_status;
     b[13] = sv_top; b[14] = 0; b[15] = 0;
@@ -1253,7 +1256,7 @@ static int *sv_snapshot() {
     return b;
 }
 
-static void sv_restore(int *b) {
+static void sv_restore(long *b) {
     if (!b) return;
     sv_pop(b[13]);
     sj_undo(b[0]);
@@ -1412,7 +1415,9 @@ static char gl_path[PATHW * 2];
 static void gl_walk(char *w, char *mw, int l, char **argv, int *k, int max, char *word) {
     char comp[PATHW], cm[PATHW], name[NAME_MAX];
     char *t;
-    int n, i, st[4], wild, need, j, d;
+    int n, i;
+    long st[4];
+    int wild, need, j, d;
     while (*w == '/') { if (l < PATHW * 2 - 1) { gl_path[l] = '/'; ++l; } ++w; ++mw; }
     if (!*w) {
         // the path whole: it must be there
@@ -1542,7 +1547,8 @@ static int sh_rmtree(char *dir, int quiet) {
 }
 
 static int sh_rm(char **argv, int argc) {
-    int k, j, rec, quiet, bad, st[4];
+    int k, j, rec, quiet, bad;
+    long st[4];
     rec = 0; quiet = 0; bad = 0;
     k = 1;
     while (k < argc && argv[k][0] == '-' && argv[k][1]) {
@@ -1596,7 +1602,8 @@ static char resolved[PATHW];
 // images the host names do.
 static char *sh_candidate(char *name, int form) {
     char *p, *d;
-    int i, n, hasdot, st[4];
+    int i, n, hasdot;
+    long st[4];
 
     hasdot = 0;
     i = 0;
@@ -1658,7 +1665,7 @@ static int  job_new[JOB_MAX];      // ... reaped at the prompt (sh_on_chld), not
 static int  job_st[JOB_MAX];
 static int  njobs;
 
-static int sh_wstatus(int *st) {
+static int sh_wstatus(long *st) {
     if (st[1]) return 128 + (st[1] & 127);
     return st[0] & 255;
 }
@@ -1666,7 +1673,8 @@ static int sh_wstatus(int *st) {
 // PID waited for, its status; a task that is not this shell's child (the
 // root archive's unpacker, which vfsload started) by uwait
 static int sh_waitpid(int pid) {
-    int st[2], r;
+    long st[2];
+    int r;
     st[0] = 0; st[1] = 0;
     if ((r = uwaitpid(pid, st, 0)) == pid) return sh_wstatus(st);
     r = uwait(pid);
@@ -1692,7 +1700,8 @@ static void sh_dropjob(int i) {
 
 // the jobs that have ended, recorded (and said, at a prompt)
 static void sh_reap() {
-    int st[2], r, i;
+    long st[2];
+    int r, i;
     if (!njobs) return;
     st[0] = 0; st[1] = 0;
     while ((r = uwaitpid(0 - 1, st, UWNOHANG)) > 0) {
@@ -1717,7 +1726,8 @@ static void sh_reap() {
 // that ended at a prompt held a 32 MB machine (test-c4ix-loadctl). Only
 // there, where nothing else touches the jobs; between commands sh_reap does it.
 static void sh_on_chld(int type, int sig, int mode, int a, int *bp, int *sp, int *returnpc) {
-    int st[2], i;
+    long st[2];
+    int i;
     i = 0;
     while (i < njobs) {
         if (!job_done[i]) {
@@ -1850,7 +1860,8 @@ static void sh_waitall() {
 // wait PID: a job's status, recorded when it ended or waited for now; any
 // other task waited for as before
 static int sh_waitone(int pid) {
-    int i, st, w[2];
+    int i, st;
+    long w[2];
     // not a job: a child waited for as any is, else a task that is not
     // this shell's child (init's root-archive unpacker, which a boot's
     // scripts and the tests wait for: wait 4) waited for by C4IX's own
@@ -1887,7 +1898,7 @@ static int mv_bufn;
 static int mv_bad;
 
 static int sh_isdir(char *p) {
-    int st[4];
+    long st[4];
     return ustat(p, st) == 0 && st[0] == 1;
 }
 
@@ -2111,12 +2122,12 @@ static int args_top;  // sh_args' first free slot: a command expanded inside ano
 static int x_lockq;
 
 enum { XS_N = 11 };
-static void x_save(int *s) {
+static void x_save(long *s) {
     s[0] = xused; s[1] = xstart; s[2] = xhave; s[3] = xwild; s[4] = xerr;
-    s[5] = (int)xargv; s[6] = xargc; s[7] = xmax; s[8] = xflags; s[9] = x_atnone;
+    s[5] = (long)xargv; s[6] = xargc; s[7] = xmax; s[8] = xflags; s[9] = x_atnone;
     s[10] = x_lockq;
 }
-static void x_restore(int *s) {
+static void x_restore(long *s) {
     xused = s[0]; xstart = s[1]; xhave = s[2]; xwild = s[3]; xerr = s[4];
     xargv = (char **)s[5]; xargc = s[6]; xmax = s[7]; xflags = s[8]; x_atnone = s[9];
     x_lockq = s[10];
@@ -2323,7 +2334,7 @@ static void x_shrink() {
 
 static char *x_strmask;
 static char *x_str(char *w, char *e, int flags) {
-    int s[XS_N];
+    long s[XS_N];
     char *r;
     int at, n, i, err;
     if (x_init() < 0) { xerr = 1; return 0; }
@@ -2838,8 +2849,8 @@ static void x_arith(char *w, char *e, int q) {
 // into a file; that, less its newlines at the end, is what the word gets.
 static void x_cmdsub(char *text, int n, int q) {
     char nm[PATHW], one[2];
-    int s[XS_N];
-    int *snap;
+    long s[XS_N];
+    long *snap;
     char **otr;
     char *out, *nout;
     int s1, fd, st, got, r, a0, cap, rm, i, ows;
@@ -3375,7 +3386,8 @@ static int rd_apply(int s, int e) {
     char hn[PATHW];
     char *one[2];
     char *target;
-    int i, fd, op, nfd, flags, close, src, cst[4];
+    int i, fd, op, nfd, flags, close, src;
+    long cst[4];
     i = s;
     while (i < e) {
         if (tk_t[i] == TK_WORD) { ++i; continue; }
@@ -3615,7 +3627,9 @@ static int t_binop(char *s) {
 }
 
 static int t_unary(char *op, char *a) {
-    int st[4], c, sx[ST_WORDS];
+    long st[4];
+    int c;
+    long sx[ST_WORDS];
     c = op[1];
     if (c == 'n') return *a != 0;
     if (c == 'z') return *a == 0;
@@ -3642,7 +3656,8 @@ static int t_unary(char *op, char *a) {
 }
 
 static int t_binary(char *a, char *op, char *b) {
-    int x, y, sa[4], sb[4];
+    int x, y;
+    long sa[4], sb[4];
     if (!ustrcmp(op, "=") || !ustrcmp(op, "==")) return !ustrcmp(a, b);
     if (!ustrcmp(op, "!=")) return ustrcmp(a, b) != 0;
     if (!ustrcmp(op, "<")) return ustrcmp(a, b) < 0;
@@ -3741,7 +3756,7 @@ static int bi_test(char **argv, int argc) {
 // read's -t: wait for FD to have something (or its end) until DEADLINE
 // (machine ms); 0 when it is time
 static int rd_wait(int fd, int deadline) {
-    int t[2];
+    long t[2];
     while (1) {
         if (fd == STDIN && script_fd == STDIN && !fd0_moved && rdpos < rdlen) return 1;
         if (uavail(fd) != 0) return 1;
@@ -3764,7 +3779,9 @@ static int rd_getfd(int fd) {
 // on a terminal; -t gives up after SECS (status 1, as ash's).
 static int bi_read(char **argv, int argc) {
     char *b, *m, *ifs, *nb, *prompt, *a, *v;
-    int raw, k, c, n, cap, i, j, eof, s, last, nmax, silent, fd, delim, deadline, quiet, tw[UTW_WORDS], tq[UTW_WORDS], t[2], ms, f;
+    int raw, k, c, n, cap, i, j, eof, s, last, nmax, silent, fd, delim, deadline, quiet;
+    long tw[UTW_WORDS], tq[UTW_WORDS], t[2];
+    int ms, f;
     raw = 0; prompt = 0; nmax = 0 - 1; silent = 0; fd = STDIN; delim = C_NL; deadline = 0 - 1;
     k = 1;
     while (k < argc && argv[k][0] == '-' && argv[k][1]) {
@@ -4082,7 +4099,8 @@ static int bi_shift(char **argv, int argc) {
 static int bi_dot(char **argv, int argc) {
     char path[PATHW];
     char *t, *d, **opos, **oblk;
-    int st[4], n, i, r, onpos;
+    long st[4];
+    int n, i, r, onpos;
     if (argc < 2) { ufprintf(STDERR, ".: a file to read is wanted\n"); return 2; }
     ustrcpy(path, argv[1]);
     if (!sh_has(argv[1], "/") && (ustat(path, st) < 0 || st[0] != 2)) {
@@ -4175,7 +4193,8 @@ static int bi_help() {
 static int bi_cd(char **argv, int argc) {
     char cwd[PATHW], try[PATHW], one[PATHW];
     char *dir, *cp;
-    int had, k, n, said, st[4];
+    int had, k, n, said;
+    long st[4];
     k = 1;
     while (k < argc && (!ustrcmp(argv[k], "-L") || !ustrcmp(argv[k], "-P") || !ustrcmp(argv[k], "--"))) ++k;
     if (k < argc) dir = argv[k];
@@ -4695,7 +4714,8 @@ static int sh_keyword(char *n) {
 
 // the program NAME is along PATH (or itself, with a /), or 0
 static char *sh_whichpath(char *name) {
-    int st[4], i;
+    long st[4];
+    int i;
     i = 0;
     while (name[i] && name[i] != '/') ++i;
     if (name[i]) return (ustat(name, st) == 0 && st[0] == 2) ? name : 0;
@@ -4998,7 +5018,7 @@ static int bi_times() {
     struct cpustat_task *r;
     int n, i, me, us, ks, uc, kc, cpms;
     if (!(r = (struct cpustat_task *)ualloc(CPU_MAXT * sizeof(struct cpustat_task)))) return 1;
-    n = ucpustat((int *)&h, (int *)r, CPU_MAXT);
+    n = ucpustat((long *)&h, (long *)r, CPU_MAXT);
     me = getpid();
     us = 0; ks = 0; uc = 0; kc = 0;
     cpms = h.cpms > 0 ? h.cpms : 20000;
@@ -5330,7 +5350,7 @@ static int pl_k;                  // the stage being started
 // pl_child's answer: 0 run it here (the child, or with no fork), 2 the
 // child runs it (the parent goes on), -1 it could not be started.
 static int pl_level;       // sh_pipeline's nesting
-static int *pl_snap;       // with no fork: the shell as it was before the stage that runs in it
+static long *pl_snap;      // with no fork: the shell as it was before the stage that runs in it
 static int pl_rd;          // the read end of the pipe the stage writes into, -1 none: the child closes
                            // it, or it would be a reader of its own output and never told EPIPE
 static int pl_kid;         // in a stage's child: the level it was made at
@@ -5398,9 +5418,9 @@ static int sh_pipeline(int first, int n, int bg) {
 
 static int sh_pipeline2(int first, int n, int bg) {
     char otmpnm[PATHW];
-    int *osnap;
+    long *osnap;
     int k, st, prev, last, s0, s1, pbase, lastpid, moved, r, otemp, ospawned, pf, pfk, ok, ord, oexit;
-    int p[2], q[2];
+    long p[2], q[2];
     // a stage of a pipeline this one is inside (a function's, ...) reads these after
     otemp = pl_temp;
     ospawned = pl_spawned;
@@ -5585,7 +5605,8 @@ static int fn_call(int i, char **argv, int n) {
 // it (execve's ENOEXEC): text, no 0 byte in its first 256. An empty one too.
 static int sh_istext(char *path) {
     char b[256];
-    int fd, r, i, sx[ST_WORDS];
+    int fd, r, i;
+    long sx[ST_WORDS];
     // one the caller may run, as POSIX's execve fallback has it: an x bit
     // in its mode (root's too, as on Linux), and access says so
     if (ustat2(path, sx, ST_WORDS) < 0 || !(sx[ST_MODE] & 73)) return 0;
@@ -5687,7 +5708,7 @@ static int sh_external(int s, int e, int mine, int bg, char **argv, int n) {
 //   does; one at a prompt goes on.
 static int sh_exec(int s, int e, int mine, int bg, char **argv, int n) {
     char *cand;
-    int sb[4];
+    long sb[4];
     int mark, form, found, r, st;
     if (n == 1) {
         // the redirections first, then the assignments (POSIX 2.9.1): one
@@ -5879,7 +5900,7 @@ static int p_simple(int ex, int mine, int bg) {
 
 // ( list ): in the shell, which is put back as it was after
 static int p_sub(int ex) {
-    int *snap;
+    long *snap;
     char **otr;
     int st, ob, oc, oret, rm;
     if (!ex) { p_list(0); p_need(); return 0; }
@@ -6289,7 +6310,9 @@ static int sh_bg(int s, int e) {
     char *av[4];
     char **spawned;
     char *text, *cand;
-    int first, n, pid, form, err, q[2], s0, st;
+    int first, n, pid, form, err;
+    long q[2];
+    int s0, st;
     if (p_plainpipe(s, e) && !bg_inshell(s, e)) {
         tp = s;
         first = pl_top;
@@ -6465,19 +6488,19 @@ static char *u_what;       // what to call the text in what is said of it (-c), 
 enum { US_N = 26 };
 static char *ln_src;            // sh_lineat's last count: in this text,
 static int ln_o, ln_l, ln_base; // ... to offset ln_o, line ln_l, from line ln_base
-static void u_save(int *s) {
-    s[0] = (int)usrc; s[1] = ulen; s[2] = (int)tk_blk; s[3] = (int)tk_t; s[4] = (int)tk_v;
-    s[5] = (int)tk_o; s[6] = (int)tk_e; s[7] = (int)tk_w; s[8] = tn; s[9] = tcap; s[10] = tp;
-    s[11] = (int)wpool; s[12] = wused; s[13] = (int)hd_blk; s[14] = hdn; s[15] = npend;
-    s[16] = perr; s[17] = pinc; s[18] = perr_at; s[19] = (int)p_want; s[20] = p_any;
-    s[21] = (int)hd_o; s[22] = (int)hd_n; s[23] = (int)hd_q; s[24] = (int)hd_dash; s[25] = (int)hd_d;
+static void u_save(long *s) {
+    s[0] = (long)usrc; s[1] = ulen; s[2] = (long)tk_blk; s[3] = (long)tk_t; s[4] = (long)tk_v;
+    s[5] = (long)tk_o; s[6] = (long)tk_e; s[7] = (long)tk_w; s[8] = tn; s[9] = tcap; s[10] = tp;
+    s[11] = (long)wpool; s[12] = wused; s[13] = (long)hd_blk; s[14] = hdn; s[15] = npend;
+    s[16] = perr; s[17] = pinc; s[18] = perr_at; s[19] = (long)p_want; s[20] = p_any;
+    s[21] = (long)hd_o; s[22] = (long)hd_n; s[23] = (long)hd_q; s[24] = (long)hd_dash; s[25] = (long)hd_d;
 }
-static void u_restore(int *s) {
-    usrc = (char *)s[0]; ulen = s[1]; tk_blk = (int *)s[2]; tk_t = (int *)s[3]; tk_v = (int *)s[4];
-    tk_o = (int *)s[5]; tk_e = (int *)s[6]; tk_w = (char **)s[7]; tn = s[8]; tcap = s[9]; tp = s[10];
-    wpool = (char *)s[11]; wused = s[12]; hd_blk = (int *)s[13]; hdn = s[14]; npend = s[15];
+static void u_restore(long *s) {
+    usrc = (char *)s[0]; ulen = s[1]; tk_blk = (long *)s[2]; tk_t = (long *)s[3]; tk_v = (long *)s[4];
+    tk_o = (long *)s[5]; tk_e = (long *)s[6]; tk_w = (char **)s[7]; tn = s[8]; tcap = s[9]; tp = s[10];
+    wpool = (char *)s[11]; wused = s[12]; hd_blk = (long *)s[13]; hdn = s[14]; npend = s[15];
     perr = s[16]; pinc = s[17]; perr_at = s[18]; p_want = (char *)s[19]; p_any = s[20];
-    hd_o = (int *)s[21]; hd_n = (int *)s[22]; hd_q = (int *)s[23]; hd_dash = (int *)s[24]; hd_d = (char **)s[25];
+    hd_o = (long *)s[21]; hd_n = (long *)s[22]; hd_q = (long *)s[23]; hd_dash = (long *)s[24]; hd_d = (char **)s[25];
     hd_pend = hd_blk ? hd_blk + 5 * HD_MAX : 0;
     ln_src = 0;
 }
@@ -6494,8 +6517,8 @@ static char *uc_src[UC_MAX];
 static int uc_srccap[UC_MAX];
 static char *uc_wp[UC_MAX];
 static int uc_wpcap[UC_MAX];
-static int *uc_hd[UC_MAX];
-static int *uc_tk[UC_MAX];
+static long *uc_hd[UC_MAX];
+static long *uc_tk[UC_MAX];
 static int uc_tkcap[UC_MAX];
 static int u_depth;
 
@@ -6531,12 +6554,12 @@ static int sh_curline() { return sh_lineat(cur_o); }
 // The kernel gives a task 65536 words unless its parent asked for more
 // (ustack); a quarter is kept for the commands and builtins the deepest
 // level runs.
-static int sh_stack_top;
+static long sh_stack_top;
 enum { SH_STACK_WORDS = 65536 };
 static int sh_stack_full() {
     int here;
     if (!sh_stack_top) return 0;
-    return sh_stack_top - (int)&here > SH_STACK_WORDS * sizeof(int) / 4 * 3;
+    return sh_stack_top - (long)&here > SH_STACK_WORDS * sizeof(long) / 4 * 3;
 }
 
 // The reserved words' nesting over a command's tokens as they come, so
@@ -6614,7 +6637,7 @@ static int kt_open() {
 }
 
 static int sh_unit(char *text, int n, int kind, int final) {
-    int us[US_N];
+    long us[US_N];
     int st, r, i, d, oline, oo, cont;
     if (sh_stack_full()) {
         ufprintf(STDERR, "sh: commands nested too deep for the shell's stack (functions calling functions, eval in eval)\n");
@@ -6637,7 +6660,7 @@ static int sh_unit(char *text, int n, int kind, int final) {
         usrc = 0; wpool = 0;
         if (uc_room(&uc_src[d], &uc_srccap[d], n + 1) == 0) usrc = uc_src[d];
         if (uc_room(&uc_wp[d], &uc_wpcap[d], 3 * n + 4) == 0) wpool = uc_wp[d];
-        if (!uc_hd[d]) uc_hd[d] = ualloc(6 * HD_MAX * sizeof(int));
+        if (!uc_hd[d]) uc_hd[d] = ualloc(6 * HD_MAX * sizeof(long));
         hd_blk = uc_hd[d];
         tk_blk = uc_tk[d]; tcap = uc_tkcap[d];
         if (tk_blk) {
@@ -6648,7 +6671,7 @@ static int sh_unit(char *text, int n, int kind, int final) {
     else {
         usrc = (char *)ualloc(n + 1);
         wpool = (char *)ualloc(3 * n + 4);
-        hd_blk = ualloc(6 * HD_MAX * sizeof(int));
+        hd_blk = ualloc(6 * HD_MAX * sizeof(long));
         tk_blk = 0; tcap = 0;
     }
     st = 0;
@@ -6751,7 +6774,7 @@ static int sh_unit(char *text, int n, int kind, int final) {
 //     on any host and in any guest.
 enum { C4I_TTY = 0x4000000 };
 static int sh_is_console(int fd) {
-    int st[ST_WORDS];
+    long st[ST_WORDS];
     return ufstat(fd, st, ST_WORDS) >= 0 && st[ST_TYPE] == 3 && st[ST_INO] == 1;
 }
 static int sh_prompt_inline() {
@@ -6883,8 +6906,8 @@ enum { ED_MAX = 4096, ED_HIST = 100, ED_OUT = 512,
        ED_ICANON = 2, ED_ECHO = 8, ED_ISIG = 1, ED_IEXTEN = 32768, ED_VTIME = 5, ED_VMIN = 6,
        ED_ESC = 27, ED_CR = 13, ED_DEL = 127, CM_POOL = 16384, CM_MAX = 512 };
 static int ed_on;               // lines are edited here
-static int ed_cook[UTW_WORDS];  // the pty's termios, as the shell found it
-static int ed_rw[UTW_WORDS];    // ... raw, while a line is read
+static long ed_cook[UTW_WORDS];  // the pty's termios, as the shell found it
+static long ed_rw[UTW_WORDS];    // ... raw, while a line is read
 static char *ed_b;              // the line: ed_n bytes, the cursor before ed_b[ed_p]
 static int ed_n, ed_p;
 static char *ed_keep;           // the line being typed, while the history is shown
@@ -7546,7 +7569,7 @@ static int sh_numof(char *path, char *key) {
 // machine). No record (a live disk): nothing to say
 static int sh_kernel_behind() {
     int want;
-    want = sh_numof(sizeof(int) == 8 ? "/usr/lib/pkg/records/base-64.pkg" : "/usr/lib/pkg/records/base-32.pkg", "calls: ");
+    want = sh_numof(sizeof(long) == 8 ? "/usr/lib/pkg/records/base-64.pkg" : "/usr/lib/pkg/records/base-32.pkg", "calls: ");
     return want && sh_numof("/proc/version", "calls ") < want;
 }
 
@@ -7588,8 +7611,9 @@ static int sh_fd0_tty() {
 }
 
 int main(int argc, char **argv) {
-    int i, note[4];
-    sh_stack_top = (int)&i;
+    int i;
+    long note[4];
+    sh_stack_top = (long)&i;
 
     script_fd = STDIN;
     interactive = 1;

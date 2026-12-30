@@ -23,7 +23,7 @@
 // may log in (plan-users decision 7): refused, saying why.
 #include "c4ix_user.h"
 
-extern int __c4ix_sys(int num, int a, int b, int c);   // libc4ix
+extern long __c4ix_sys(int num, long a, long b, long c);   // libc4ix
 
 enum { NG = 32, LINE = 512, C4I_MMU = 0x80000 };
 static char *me = "session";
@@ -81,7 +81,7 @@ static int pw_find(char *user) {
 }
 // USER's groups: its own, and each /etc/group line naming it among the
 // members (NAME:x:GID:a,b,c)
-static int groups_of(char *user, int gid, int *g) {
+static int groups_of(char *user, int gid, long *g) {
     char buf[8192], *p, *m, *gp;
     int n, ng, len, id, k;
     ng = 0;
@@ -124,15 +124,18 @@ static char *e_sess = "C4IX_SESSION=1";
 
 // the child's half: become the user, and run PROG
 static int become(char *user, int argc, char **argv) {
-    int g[NG], ng, id[3], k;
+    long g[NG];
+    int ng;
+    long id[3];
+    int k;
     char *env[8];
     if (!pw_find(user)) { ufprintf(STDERR, "%s: no user %s\n", me, user); return 1; }
     ng = groups_of(user, f_gid, g);
-    if (__c4ix_sys(SYS_CRED, CR_SETGROUPS, (int)g, ng) != 0) { ufprintf(STDERR, "%s: cannot set %s's groups\n", me, user); return 1; }
+    if (__c4ix_sys(SYS_CRED, CR_SETGROUPS, (long)g, ng) != 0) { ufprintf(STDERR, "%s: cannot set %s's groups\n", me, user); return 1; }
     id[0] = f_gid; id[1] = f_gid; id[2] = f_gid;
-    if (__c4ix_sys(SYS_CRED, CR_SETRESGID, (int)id, 0) != 0) { ufprintf(STDERR, "%s: cannot become group %d\n", me, f_gid); return 1; }
+    if (__c4ix_sys(SYS_CRED, CR_SETRESGID, (long)id, 0) != 0) { ufprintf(STDERR, "%s: cannot become group %d\n", me, f_gid); return 1; }
     id[0] = f_uid; id[1] = f_uid; id[2] = f_uid;
-    if (__c4ix_sys(SYS_CRED, CR_SETRESUID, (int)id, 0) != 0) { ufprintf(STDERR, "%s: cannot become %s\n", me, user); return 1; }
+    if (__c4ix_sys(SYS_CRED, CR_SETRESUID, (long)id, 0) != 0) { ufprintf(STDERR, "%s: cannot become %s\n", me, user); return 1; }
     if (f_uid && ugeteuid() != f_uid) { ufprintf(STDERR, "%s: not %s after all\n", me, user); return 1; }
     ustrcpy(ustrcpy(e_home, "HOME=") - 1, f_home);
     ustrcpy(ustrcpy(e_user, "USER=") - 1, user);
@@ -232,7 +235,8 @@ static void g_field(char *l, int k, char *out, int n) {
 // password on its standard input; its output held to the hash. 1, or 0
 static int g_check(char *name, char *pw) {
     char line[512], hash[256], salt[160], got[256], *av[8];
-    int in[2], out[2], s0, s1, pid, n, k, last, ok;
+    long in[2], out[2];
+    int s0, s1, pid, n, k, last, ok;
     if (!g_line("/etc/shadow", name, line, 512)) return 0;
     g_field(line, 1, hash, 256);
     wipe(line, 512);
@@ -307,7 +311,8 @@ static int g_answer(int fd, char *try, char *pw, char *name) {
 // one run of the greeter: who logged in, into NAME (33). 1 if one did
 static int greet(char *name) {
     char buf[600], line[200], try[40], *gv[6], *gu, *av[2];
-    int req[2], ans[2], s0, s1, pid, n, k, i, uid, want_pw;
+    long req[2], ans[2];
+    int s0, s1, pid, n, k, i, uid, want_pw;
     name[0] = 0;
     gu = "greeter";
     if (!pw_find(gu) || !f_uid) {

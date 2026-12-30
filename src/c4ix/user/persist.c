@@ -155,7 +155,7 @@ enum { MINWALK = 8 };
 // native c4m those addresses are ordinary memory.
 static int have_drive() {
     if (!(__c4_info() & C4I_C4MJS)) return 0;
-    return *(int *)DISK_COUNT >= 2;
+    return *(long *)DISK_COUNT >= 2;
 }
 
 // ... and it cannot be written: c4pc's place for a store where it has none
@@ -164,10 +164,10 @@ static int have_drive() {
 // 1, the drive selected put back as it was
 static int drive_ro() {
     int cur, ro;
-    cur = *(int *)DISK_DRIVE;
-    *(int *)DISK_DRIVE = 1;
-    ro = *(int *)DISK_RO;
-    *(int *)DISK_DRIVE = cur;
+    cur = *(long *)DISK_DRIVE;
+    *(long *)DISK_DRIVE = 1;
+    ro = *(long *)DISK_RO;
+    *(long *)DISK_DRIVE = cur;
     return ro;
 }
 
@@ -176,8 +176,8 @@ static int wbad;
 static int wtotal;
 
 static int w_open(char *name) {
-    *(int *)DISK_WNAME = (int)name;
-    wfd = *(int *)DISK_WNAME;
+    *(long *)DISK_WNAME = (long)name;
+    wfd = *(long *)DISK_WNAME;
     wbad = wfd < 0;
     wtotal = 0;
     return wfd;
@@ -185,16 +185,16 @@ static int w_open(char *name) {
 
 static void w_put(char *buf, int len) {
     if (wbad || len <= 0) return;
-    *(int *)DISK_FD = wfd;
-    *(int *)DISK_WADDR = (int)buf;
-    *(int *)DISK_WLEN = len;
-    if (*(int *)DISK_WLEN != len) wbad = 1;
+    *(long *)DISK_FD = wfd;
+    *(long *)DISK_WADDR = (long)buf;
+    *(long *)DISK_WLEN = len;
+    if (*(long *)DISK_WLEN != len) wbad = 1;
     wtotal = wtotal + len;
 }
 
 static int w_close() {
-    *(int *)DISK_WCLOSE = wfd;
-    if (*(int *)DISK_WCLOSE < 0) wbad = 1;
+    *(long *)DISK_WCLOSE = wfd;
+    if (*(long *)DISK_WCLOSE < 0) wbad = 1;
     return wbad ? 0 - 1 : 0;
 }
 
@@ -374,8 +374,8 @@ static int hash(char *s) {
 static void hinit(int n) {
     hcap = 1024;
     while (hcap < n * 2) hcap = hcap * 2;
-    hset = (char **)malloc(hcap * sizeof(int));
-    memset((char *)hset, 0, hcap * sizeof(int));
+    hset = (char **)malloc(hcap * sizeof(char *));
+    memset((char *)hset, 0, hcap * sizeof(char *));
     hcount = 0;
 }
 
@@ -408,11 +408,11 @@ static void found(char *path, int dir, int mtime) {
     int *nd, *nt;
     if (wn == wcap) {
         wcap = wcap ? wcap * 2 : 1024;
-        np = (char **)malloc(wcap * sizeof(int));
+        np = (char **)malloc(wcap * sizeof(char *));
         nd = (int *)malloc(wcap * sizeof(int));
         nt = (int *)malloc(wcap * sizeof(int));
         if (wn) {
-            memcpy((char *)np, (char *)wpath, wn * sizeof(int));
+            memcpy((char *)np, (char *)wpath, wn * sizeof(char *));
             memcpy((char *)nd, (char *)wdir, wn * sizeof(int));
             memcpy((char *)nt, (char *)wtime, wn * sizeof(int));
             free((char *)wpath); free((char *)wdir); free((char *)wtime);
@@ -431,7 +431,8 @@ static void found(char *path, int dir, int mtime) {
 static void walk(char *dir) {
     char name[NAMEMAX];
     char *path;
-    int i, kind, len, st[ST_WORDS];
+    int i, kind, len;
+    long st[ST_WORDS];
     path = (char *)malloc(PATHMAX);
     i = 0;
     while ((kind = udirent(dir[0] ? dir : "/", i | UREADDIR_KINDS, name)) >= 0) {
@@ -499,10 +500,10 @@ static void ov_note(char *path, int gone) {
     if (!ovcheck || !hhas(path)) return;
     if (ovn == ovcap) {
         ovcap = ovcap ? ovcap * 2 : 64;
-        np = (char **)malloc(ovcap * sizeof(int));
+        np = (char **)malloc(ovcap * sizeof(char *));
         ng = (int *)malloc(ovcap * sizeof(int));
         if (ovn) {
-            memcpy((char *)np, (char *)ovpath, ovn * sizeof(int));
+            memcpy((char *)np, (char *)ovpath, ovn * sizeof(char *));
             memcpy((char *)ng, (char *)ovgone, ovn * sizeof(int));
             free((char *)ovpath); free((char *)ovgone);
         }
@@ -588,7 +589,8 @@ static int crc_field(char *p) {
 
 static char *archive_id(char *name) {
     char *idname, *id, *s, *t;
-    int n, len, st[4];
+    int n, len;
+    long st[4];
     n = ustrlen(name);
     idname = (char *)ualloc(n + 4);
     memcpy(idname, name, n);
@@ -708,7 +710,8 @@ static int pax_take(char *p, int n, char *path, char *link) {
 
 static int lazy_tar(char *tar) {
     char name[PATHMAX], path[PATHMAX], dir[PATHMAX], host[PATHMAX], target[PATHMAX], xname[PATHMAX], xlink[PATHMAX];
-    int st[4], tv[4], mt, md, ow, gr;
+    long st[4], tv[4];
+    int mt, md, ow, gr;
     char *e, *xb;
     int pos, size, type, files, i, n, o, slash;
     pos = 0; files = 0; dir[0] = 0;
@@ -926,7 +929,7 @@ static int unpack_keep(char *name, char *id) {
     int rawlen, n, kept;
     kept = 0;
     if (id && w_open(KID) >= 0 && w_close() >= 0 && w_open(KTAR) >= 0) {
-        n = arc_gunzip_file(name, (int)&to_drive);
+        n = arc_gunzip_file(name, (long)&to_drive);
         if (w_close() < 0 || wbad) {
             ufprintf(STDERR, "persist: could not keep %s; unpacking into memory\n", KTAR);
             id = 0;
@@ -947,7 +950,7 @@ static int unpack_keep(char *name, char *id) {
 // host says (0 where not): its heap, as the kernel's boot line counts it
 static int heap_bytes() {
     if (!(__c4_info() & C4I_C4MJS)) return 0;
-    return *(int *)HEAP_END - *(int *)HEAP_BASE;
+    return *(long *)HEAP_END - *(long *)HEAP_BASE;
 }
 
 static int heap_mb() { return heap_bytes() / 1048576; }
@@ -979,7 +982,7 @@ static int failed(char *name, int root) {
 // this task, and what rc starts (a server) may run on.
 static void boot_rc() {
     char *av[3];
-    int st[4];
+    long st[4];
     if (ustat("/etc/rc", st) < 0 || st[0] != 2) return;
     av[0] = "/bin/sh";
     av[1] = "/etc/rc";
@@ -1161,7 +1164,8 @@ static int epoch;
 // the base and its epoch into hset; 0 if there is none (no boot noted it)
 static int load_base() {
     char *buf, *p, *q;
-    int len, n, st[4];
+    int len, n;
+    long st[4];
     if (ustat(BASE, st) < 0) return 0;
     epoch = st[3];
     if (!(buf = arc_readfile(BASE, &len))) return 0;
@@ -1321,7 +1325,8 @@ static int *ssize;
 // one file's header and bytes, the change K; 0 if it could not be kept
 static int put_file(int k) {
     char *path;
-    int fd, n, got, size, st[ST_WORDS];
+    int fd, n, got, size;
+    long st[ST_WORDS];
     path = wpath[k];
     if (ustat2(path, st, ST_WORDS) < 0) return 0;
     size = st[1];
@@ -1394,7 +1399,7 @@ static int changed(int i) {
 // is not a path of its own (write_base). A symbolic link that names
 // nothing is still there.
 static int gone(char *p) {
-    int st[4];
+    long st[4];
     return p && !excluded(p) && p[ustrlen(p) - 1] != '/' && ulstat2(p, st, 1) < 0;
 }
 
@@ -1437,7 +1442,8 @@ static void survey() {
 }
 
 static int save(int quiet) {
-    int i, k, files, at, kb, st[ST_WORDS];
+    int i, k, files, at, kb;
+    long st[ST_WORDS];
     char *list, *to;
     char host[PATHMAX];
     files = 0;
@@ -1559,7 +1565,8 @@ static int dl_file(char *abs, char *rel, int size) {
 static int dl_tree(char *abs, char *rel) {
     char name[NAMEMAX];
     char *a, *r;
-    int i, kind, n, st[4];
+    int i, kind, n;
+    long st[4];
     a = (char *)malloc(PATHMAX);
     r = (char *)malloc(PATHMAX);
     n = 0;
@@ -1589,7 +1596,8 @@ static int dl_tree(char *abs, char *rel) {
 static int download(int argc, char **argv, int from) {
     char path[PATHMAX], name[NAMEMAX + 8], rel[NAMEMAX + 2];
     char *p, *b;
-    int i, k, n, rc, fd, got, st[4];
+    int i, k, n, rc, fd, got;
+    long st[4];
     if (from >= argc) { ufprintf(STDERR, "usage: download FILE|FOLDER...\n"); return 2; }
     if (!(__c4_info() & C4I_C4MJS)) { ufprintf(STDERR, "download: only the web page takes downloads\n"); return 1; }
     rc = 0;
@@ -1655,7 +1663,8 @@ static int done_n, done_rc;
 // root's to write): its count, or 0
 static int done_read() {
     char buf[32], *p;
-    int fd, n, st[ST_WORDS];
+    int fd, n;
+    long st[ST_WORDS];
     done_rc = 0;
     if ((fd = uopen(DONE, O_RD | O_NOFOLLOW)) < 0) return 0;
     if (ufstat(fd, st, ST_WORDS) < 0 || st[ST_TYPE] != 2 || st[ST_UID] != 0 || (st[ST_MODE] & 18)) { uclose(fd); return 0; }
@@ -1688,7 +1697,9 @@ static void done_write(int rc) {
 // persist that is root's
 static int daemon_up() {
     char buf[32];
-    int fd, n, st[ST_WORDS], info[TASKINFO_WORDS], i, pid;
+    int fd, n;
+    long st[ST_WORDS], info[TASKINFO_WORDS];
+    int i, pid;
     char *nm, *b;
     if ((fd = uopen(PIDF, O_RD | O_NOFOLLOW)) < 0) return 0;
     if (ufstat(fd, st, ST_WORDS) < 0 || st[ST_TYPE] != 2 || st[ST_UID] != 0 || (st[ST_MODE] & 18)) { uclose(fd); return 0; }
@@ -1758,7 +1769,8 @@ static int req_open() {
 }
 // up to MS for a request on FD: 1 if one came (all of it read), else 0
 static int req_wait(int fd, int ms) {
-    int p[3], n, any;
+    long p[3];
+    int n, any;
     char buf[64];
     if (fd < 0) { umsleep(ms); return 0; }
     p[0] = fd; p[1] = POLL_IN; p[2] = 0;

@@ -90,9 +90,9 @@
 // test-hvweb-host: built with gcc on Linux, its files under $HVWEB_ROOT, as
 // the user running it: the window is never there, and the drop to nobody
 // only said (src/c4pc/tests/test-hvweb.py drives it there before QEMU)
-static int __c4ix_sys(int num, int a, int b, int c) { return -1; }
+static long __c4ix_sys(int num, long a, long b, long c) { return -1; }
 #else
-int __c4ix_sys(int num, int a, int b, int c);
+long __c4ix_sys(int num, long a, long b, long c);
 #endif
 
 #ifdef HVWEB_HOST
@@ -363,17 +363,17 @@ enum { R_A0 = 0x564, R_A1 = 0x568, R_A2 = 0x56c, R_A3 = 0x570, R_CMD = 0x574, R_
 // hvweb is built on libc's headers); by the registers where the
 // hypervisor takes no records (an older one: the answer word unwritten)
 static int hv_records;                  // 0 not known yet, 1 records, 2 the registers
-static int hv(int c, int a0, int a1, int a2, int a3) {
-    int rec[6];
+static int hv(int c, long a0, long a1, long a2, long a3) {
+    long rec[6];
     if (hv_records != 2) {
         rec[0] = c; rec[1] = a0; rec[2] = a1; rec[3] = a2; rec[4] = a3; rec[5] = -1234567890;
-        *(int *)R_CMD = ((int)rec >> 2) | (1 << 31);
+        *(long *)R_CMD = ((long)rec >> 2) | (1 << 31);
         if (hv_records == 1 || rec[5] != -1234567890) { hv_records = 1; return rec[5]; }
         hv_records = 2;
     }
-    *(int *)R_A0 = a0; *(int *)R_A1 = a1; *(int *)R_A2 = a2; *(int *)R_A3 = a3;
-    *(int *)R_CMD = c;
-    return *(int *)R_RES;
+    *(long *)R_A0 = a0; *(long *)R_A1 = a1; *(long *)R_A2 = a2; *(long *)R_A3 = a3;
+    *(long *)R_CMD = c;
+    return *(long *)R_RES;
 }
 static unsigned g16(unsigned char *p) { return p[0] | p[1] << 8; }
 static unsigned g32(unsigned char *p) { return g16(p) | g16(p + 2) << 16; }
@@ -438,14 +438,16 @@ static int unpack(unsigned char *m, int len, int *scr, int w, int h, int *kinds,
 // -k: what changed since the last ask, where (plan-hvweb W2, test-c4pc-screen)
 static int screen_cmd(int id, int keep, int touch) {
     unsigned char *m;
-    int *scr, *th, n, w, h, asks, tiles, bytes, kinds[4], box[4], k, x, y, good, flags, first;
+    int *scr;
+    long *th;
+    int n, w, h, asks, tiles, bytes, kinds[4], box[4], k, x, y, good, flags, first;
     long long t0;
     m = malloc(1 << 20);
-    th = malloc(160 * 120 * sizeof(int));
+    th = malloc(160 * 120 * sizeof(long));
     if (!m || !th) { fprintf(stderr, "%s: no memory\n", me); return 1; }
     // their pages there before SCREEN writes into them (else C4IX maps them and the
     // ask runs twice: hv.c then sends the screen anew)
-    if (touch) { memset(m, 0, 1 << 20); memset(th, 0, 160 * 120 * sizeof(int)); }
+    if (touch) { memset(m, 0, 1 << 20); memset(th, 0, 160 * 120 * sizeof(long)); }
     __c4ix_sys(K_IOPERM, 2, 0, 0);
     scr = 0; w = h = 0; asks = tiles = bytes = flags = 0;
     for (k = 0; k < 4; k++) kinds[k] = 0;
@@ -453,7 +455,7 @@ static int screen_cmd(int id, int keep, int touch) {
     t0 = now_ms();
     first = 1;
     while (1) {
-        n = hv(C_SCREEN, id, 3 | (first && !keep ? 0x100 : 0), (int)m, 1 << 20);
+        n = hv(C_SCREEN, id, 3 | (first && !keep ? 0x100 : 0), (long)m, 1 << 20);
         first = 0;
         if (n < 16 || g32(m) != 0x31535648) { fprintf(stderr, "%s: screen %d: no screen (%d)\n", me, id, n); return 1; }
         if (!scr) {
@@ -474,7 +476,7 @@ static int screen_cmd(int id, int keep, int touch) {
     printf("%s: screen %d: %dx%d%s, frame %u: %d tiles (solid %d, palette %d, runs %d, raw %d), %d bytes in %d asks, %d ms%s\n",
            me, id, w, h, flags & 2 ? " (text)" : "", g32(m + 8), tiles, kinds[0], kinds[1], kinds[2], kinds[3], bytes, asks,
            (int)(now_ms() - t0), flags & 4 ? ", anew" : "");
-    if (hv(C_THUMB, id, (int)th, 160, 120) < 0) printf("%s: screen %d: no thumbnail\n", me, id);
+    if (hv(C_THUMB, id, (long)th, 160, 120) < 0) printf("%s: screen %d: no thumbnail\n", me, id);
     else {
         good = 0;
         for (y = 0; y < 120; y++)
@@ -482,14 +484,14 @@ static int screen_cmd(int id, int keep, int touch) {
                 if ((th[y * 160 + x] & 0xffffff) == (scr[(y * h / 120) * w + x * w / 160] & 0xffffff)) ++good;
         printf("%s: screen %d: the thumbnail and the tiles agree at %d of 19200 pixels\n", me, id, good);
     }
-    n = hv(C_SCREEN, id, 3, (int)m, 1 << 20);
+    n = hv(C_SCREEN, id, 3, (long)m, 1 << 20);
     printf("%s: screen %d again: %d tiles, %d bytes\n", me, id, n >= 16 ? (int)g16(m + 12) : -1, n);
     return 0;
 }
 #else
 static int screen_cmd(int id, int keep, int touch) { fprintf(stderr, "%s: no hypervisor here\n", me); return 1; }
 enum { C_STATE = 9, C_INFO = 10, C_LOG = 17, C_HOST = 21, C_INPUT = 33, C_SCREEN = 38 };
-static int hv(int c, int a0, int a1, int a2, int a3) { return -1; }
+static int hv(int c, long a0, long a1, long a2, long a3) { return -1; }
 static unsigned g16(unsigned char *p) { return p[0] | p[1] << 8; }
 #endif
 
@@ -521,7 +523,7 @@ static void machines_json(char *out, int max) {
         st = hv(C_STATE, id, 0, 0, 0);
         if (st <= 0 || st > 4) continue;
         strcpy(name, "?");
-        if (hv(C_INFO, id, (int)(long)r_info, sizeof r_info, 0) >= 0) {
+        if (hv(C_INFO, id, (long)r_info, sizeof r_info, 0) >= 0) {
             r_info[sizeof r_info - 1] = 0;
             p = r_info;
             while (*p && strncmp(p, "name ", 5)) { while (*p && *p != '\n') ++p; if (*p) ++p; }
@@ -713,9 +715,9 @@ static void read_window(int sp, int id, char *what, int a, int b) {
     int n;
     if (!r_text && !(r_text = malloc(32770))) { job_answer(sp, id, 500, "no memory\n", 10); return; }
     n = -1;
-    if (!strcmp(what, "info") && a >= 0 && a < 8) n = hv(C_INFO, a, (int)(long)r_text, 32768, 0);
-    else if (!strcmp(what, "host")) n = hv(C_HOST, (int)(long)r_text, 32768, 0, 0);
-    else if (!strcmp(what, "log") && a >= 0 && a <= 9) n = hv(C_LOG, (int)(long)r_text, b > 1 && b <= 32768 ? b + 1 : 8193, a, 0);
+    if (!strcmp(what, "info") && a >= 0 && a < 8) n = hv(C_INFO, a, (long)r_text, 32768, 0);
+    else if (!strcmp(what, "host")) n = hv(C_HOST, (long)r_text, 32768, 0, 0);
+    else if (!strcmp(what, "log") && a >= 0 && a <= 9) n = hv(C_LOG, (long)r_text, b > 1 && b <= 32768 ? b + 1 : 8193, a, 0);
     if (n < 0) { job_answer(sp, id, 404, "nothing there\n", 14); return; }
     r_text[32768] = 0;
     if (!strcmp(what, "log")) logclean(r_text);
@@ -739,7 +741,7 @@ static void root_line(int sp, char *l) {
         n = -1;
         if (slot >= 0 && slot < NVIEWERS && vid >= 0 && vid < 8) {
             if (!r_screen && (r_screen = malloc(RSCREEN))) memset(r_screen, 0, RSCREEN);   // its pages there (hv.c)
-            if (r_screen) n = hv(C_SCREEN, vid, slot | (a ? 0x100 : 0) | (b == 1 ? 0x200 : 0), (int)(long)r_screen, RSCREEN);
+            if (r_screen) n = hv(C_SCREEN, vid, slot | (a ? 0x100 : 0) | (b == 1 ? 0x200 : 0), (long)r_screen, RSCREEN);
         }
         if (n < 16 || n > RSCREEN) n = -1;
         snprintf(out, sizeof out, "S %d %d\n", slot, n);

@@ -32,7 +32,7 @@ static void usage() {
 // stdin the console (S_IFCHR): someone typing, who is done when the other
 // side is
 static int stdin_typed() {
-    int st[ST_WORDS];
+    long st[ST_WORDS];
     if (ufstat(STDIN, st, ST_WORDS) < 0) return 1;
     return (st[ST_MODE] & 0xF000) == 0x2000;
 }
@@ -46,7 +46,7 @@ static int stdin_typed() {
 // with the other side's FIN, as nothing more is wanted (`nc b 80`, a HEAD
 // typed, the answer).
 static int tcp_pump(int fd, int idle) {
-    int p[6];
+    long p[6];
     int n, a, moved, eof, done, typed, np, last;
     eof = 0;
     done = 0;                                      // the other side has said all it will

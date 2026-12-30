@@ -15,7 +15,7 @@
 
 #include "c4ix_user.h"
 
-static int ksys(int num, int a, int b, int c) { return __c4_opcode(c, b, a, num); }
+static int ksys(int num, long a, long b, long c) { return __c4_opcode(c, b, a, num); }
 
 int main(int argc, char **argv) {
     int i, fd, r, verbose, mode;

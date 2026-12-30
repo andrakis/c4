@@ -99,7 +99,9 @@ static int once(int t, unsigned given, int set, int quiet) {
     char pkt[48], name[128], ipt[20];
     unsigned sec, frac;
     long s, now;
-    int port, ip, fd, n, t0, t1, rip, rport, ms, tries, k, ts[2], nms;
+    int port, ip, fd, n, t0, t1, rip, rport, ms, tries, k;
+    long ts[2];
+    int nms;
     if (t) {
         ustrcpy(name, "-t"); ip = 0;
         t0 = __time(); t1 = t0;
@@ -183,7 +185,9 @@ static int set_soon(int upto_ms) {
 int main(int argc, char **argv) {
     char *av[8], *every;
     unsigned given;
-    int a, set, boot, quiet, t, ts[2], period, fg, pid, k;
+    int a, set, boot, quiet, t;
+    long ts[2];
+    int period, fg, pid, k;
     set = 0; boot = 0; quiet = 0; t = 0; given = 0; period = 0; fg = 0; every = 0;
     a = 1;
     while (a < argc && argv[a][0] == '-') {

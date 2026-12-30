@@ -6,8 +6,8 @@
 
 enum { SYS_SHUTDOWN = 254 };
 
-static int ksys(int num, int a, int b, int c) { return __c4_opcode(c, b, a, num); }
-extern int __c4ix_sys(int num, int a, int b, int c);   // libc4ix
+static int ksys(int num, long a, long b, long c) { return __c4_opcode(c, b, a, num); }
+extern long __c4ix_sys(int num, long a, long b, long c);   // libc4ix
 
 // root, or the person at the machine: the seat's user (plan-nonroot.md NR3)
 static int may() {

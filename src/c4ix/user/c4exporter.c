@@ -44,7 +44,7 @@ static char *PIDF = "/var/run/c4exporter.pid";
 static char *OLDPIDF = "/tmp/c4exporter.pid";
 static char *BIN = "/bin/c4exporter";
 
-static int ksys(int num, int a, int b, int c) { return __c4_opcode(c, b, a, num); }
+static int ksys(int num, long a, long b, long c) { return __c4_opcode(c, b, a, num); }
 
 static int usage() {
     ufprintf(STDERR, "usage: c4exporter on [-p PORT]   serve /metrics now and at every boot (port %d)\n", PORT);
@@ -79,15 +79,16 @@ static void ll_(long long v) {
 }
 static void d_(int v) { ll_((long long)v); }
 // a word read as unsigned: a counter the kernel keeps in a word is still
-// counting up past 2^31 on a 32-bit machine (a 64-bit word never gets there)
-static long long u32(int v) {
+// counting up past 2^31 on a 32-bit machine (a 64-bit word never gets there;
+// a long, as the kernel's records are)
+static long long u32(long v) {
     long long x;
-    if (v >= 0 || sizeof(int) > 4) return (long long)v;
+    if (v >= 0 || sizeof(long) > 4) return (long long)v;
     x = (long long)(v & 2147483647);
     x = x + 1073741824;
     return x + 1073741824;
 }
-static void u_(int v) { ll_(u32(v)); }
+static void u_(long v) { ll_(u32(v)); }
 // MS milliseconds as seconds, "12.345"
 static void ms_(long long ms) {
     int f;
@@ -203,7 +204,7 @@ static char *nextline(char *p) { while (*p && *p != 10) ++p; return *p ? p + 1 :
 
 // the machine: its clock, how long it has been up, its name, its kernel
 static void m_system() {
-    int ts[2], up[2];
+    long ts[2], up[2];
     char host[68], v[32], kb[16], id[16], bits[8], flags[256], *p;
     int hasdate, k;
     hasdate = uclock(0, ts) == 0;
@@ -383,7 +384,8 @@ static void m_disks() {
     char dev[32], at[256], type[16], rw[8], *p;
     long long heap, used, size, free_;
     long long a[4];
-    int fs[8], k, rootdisk, bs;
+    long fs[8];
+    int k, rootdisk, bs;
     slurp("/proc/mounts");
     ustrcpy(mt, pb);
     slurp("/proc/meminfo");
@@ -403,7 +405,7 @@ static void m_disks() {
         while (*p) {
             word(&p, dev, 32); word(&p, at, 256); word(&p, type, 16); word(&p, rw, 8);
             p = nextline(p);
-            if (!at[0] || ksys(SYS_STATFS, (int)at, (int)fs, 0) < 0) continue;
+            if (!at[0] || ksys(SYS_STATFS, (long)at, (long)fs, 0) < 0) continue;
             bs = fs[0];
             size = u32(fs[1]) * bs;
             free_ = u32(fs[2]) * bs;
@@ -436,10 +438,11 @@ static void m_disks() {
 }
 
 static char *ipstr(int ip, char *out) { return uipstr(ip, out); }
-static int sk[MAXS * NS_WORDS];
+static long sk[MAXS * NS_WORDS];
 // the network: the card (net0) and loopback (lo), TCP's counts, the sockets
 static void m_net() {
-    int v[NI_WORDS], n, k, est, lis, other;
+    long v[NI_WORDS];
+    int n, k, est, lis, other;
     char mac[24], ip[20], mask[20], gw[20], *hx;
     if (unetinfo(v) < NI_WORDS) return;
     hx = "0123456789abcdef";
@@ -514,7 +517,8 @@ static void m_net() {
 static int scrapes;
 // every metric into ob; its length
 static int metrics() {
-    int t0[2], t1[2], f, d;
+    long t0[2], t1[2];
+    int f, d;
     long long us;
     on_ = 0; ob_full = 0; ob[0] = 0;
     uclock(1, t0);
@@ -550,7 +554,8 @@ static char *cat(char *p, char *s) { while (*s) *p++ = *s++; *p = 0; return p; }
 // all of LEN bytes of BUF to FD (not waiting: poll for room), or give up
 // after TIMEOUT with nothing moving
 static int sendall(int fd, char *buf, int len) {
-    int p[3], k, last;
+    long p[3];
+    int k, last;
     last = __time();
     while (len > 0) {
         k = write(fd, buf, len);
@@ -566,7 +571,9 @@ static char rq[RQ];
 static char hd[512];
 // one connection: its request read to its empty line, answered, closed
 static void serve(int fd) {
-    int n, k, p[3], start, code, len, head;
+    int n, k;
+    long p[3];
+    int start, code, len, head;
     char *path, *h, b[12];
     n = 0;
     start = __time();
@@ -635,7 +642,8 @@ static int listenon(int port) {
 
 // the server: connections one at a time (a scrape takes milliseconds)
 static int serve_forever(int fd) {
-    int p[3], c, ip, port;
+    long p[3];
+    int c, ip, port;
     while (1) {
         p[0] = fd; p[1] = POLL_IN; p[2] = 0;
         if (upoll(p, 1, 0 - 1) < 0) { ufprintf(STDERR, "%s: poll failed\n", me); return 1; }
@@ -649,7 +657,7 @@ static int serve_forever(int fd) {
 // ---- on, off, and whether it is ---------------------------------------------
 
 static int exists(char *path) {
-    int st[4];
+    long st[4];
     return ustat(path, st) == 0 && st[0] == 2;
 }
 // task PID there, not ended, a c4exporter (its program's name) and root's,
@@ -657,7 +665,8 @@ static int exists(char *path) {
 // a pid file may be an old boot's (a disk's /var/run is kept) or, the old
 // one, anyone's, so be sure of what is stopped
 static int alive(int pid) {
-    int info[TASKINFO_WORDS], i;
+    long info[TASKINFO_WORDS];
+    int i;
     char *name, *base;
     if (pid <= 1) return 0;
     i = 0;
@@ -677,7 +686,8 @@ static int alive(int pid) {
 // root's and no one else's to write (as sh judges /tmp/c4ix-desktop); else 0
 static int pidin(char *path) {
     char buf[32];
-    int fd, n, st[ST_WORDS];
+    int fd, n;
+    long st[ST_WORDS];
     if ((fd = uopen(path, O_RD | O_NOFOLLOW)) < 0) return 0;
     if (ufstat(fd, st, ST_WORDS) < 0 || st[ST_TYPE] != 2 ||
         st[ST_UID] != 0 || (st[ST_MODE] & 18)) { uclose(fd); return 0; }
@@ -700,7 +710,7 @@ static int running() {
 }
 // /var/run, made if none: 1 if it is a folder of root's only root writes
 static int rundir() {
-    int st[ST_WORDS];
+    long st[ST_WORDS];
     umkdir("/var");
     umkdir2(RUNDIR, 493 | UMODE_GIVEN);
     return ulstat2(RUNDIR, st, ST_WORDS) == 0 && st[ST_TYPE] == 1 &&

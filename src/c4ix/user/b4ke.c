@@ -214,7 +214,8 @@ static int b4_words(char *p, char **argv, int max) {
 
 // The whole of a file, NUL-terminated, or 0.
 static char *b4_slurp(char *name, int *plen) {
-    int fd, n, got, cap, st[4];
+    int fd, n, got, cap;
+    long st[4];
     char *buf, *nb;
     if ((fd = uopen(name, O_RD)) < 0) return 0;
     cap = (ustat(name, st) == 0 && st[1] > 0) ? st[1] + 1 : 4096;
@@ -248,7 +249,7 @@ static int b4_put(char *name, char *buf, int len) {
 
 // st[3] of NAME (its place in the order of changes), or -1 if it is not there
 static int b4_mtime(char *name) {
-    int st[4];
+    long st[4];
     if (ustat(name, st) < 0) {
         // Not in the VFS. A relative name may still be a host file,
         // older than anything made here. An absolute one may not: the
@@ -265,7 +266,8 @@ static int b4_mtime(char *name) {
 
 static int b4_mkdirs(char *path) {
     char part[B4_PATH];
-    int i, st[4];
+    int i;
+    long st[4];
     i = 0;
     while (path[i] && i < B4_PATH - 1) {
         part[i] = path[i];
@@ -301,7 +303,9 @@ static int b4_list(char **w, int n) {
 
 static int b4_copy(char *src, char *dst) {
     char *buf, *base, *to;
-    int len, st[4], i;
+    int len;
+    long st[4];
+    int i;
     if (b4_dry) { uprintf("b4ke: would copy %s to %s\n", src, dst); return 1; }
     if (!(buf = b4_slurp(src, &len))) return b4_err("cannot read ", src);
     to = dst;
@@ -335,7 +339,8 @@ static int b4_uptodate() {
 // (the kernel looks in the VFS, then on the host).
 static char *b4_prog(char *name) {
     char *p;
-    int st[4], i;
+    long st[4];
+    int i;
     i = 0;
     while (name[i]) { if (name[i] == '/') return name; ++i; }
     p = b4_cat3("/bin/", name, "");
@@ -477,7 +482,8 @@ static void b4_start(int k) {
 // A running step ended: judge it as b4_run does
 static void b4_reap() {
     struct b4_job *j;
-    int st[2], pid, k, after;
+    long st[2];
+    int pid, k, after;
     pid = uwaitpid(0 - 1, st, 0);
     k = 0;
     while (k < b4_nq && b4_q[k]->pid != pid) ++k;
@@ -539,7 +545,7 @@ static int b4_queue(char **w, int n) {
     j = (struct b4_job *)b4_alloc(sizeof(struct b4_job));
     j->out = 0;
     if (n >= 4 && b4_streq(w[n - 2], ">")) { j->out = b4_dup(w[n - 1]); n = n - 2; }
-    j->argv = (char **)b4_alloc((n + 1) * sizeof(int));
+    j->argv = (char **)b4_alloc((n + 1) * sizeof(char *));
     i = 0;
     while (i < n) { j->argv[i] = b4_dup(w[i]); ++i; }
     j->argv[n] = 0;
@@ -626,7 +632,7 @@ static int b4_run(char **w, int n) {
 static int b4_sub(char **w, int n) {
     char **av;
     int ac, i, pid, code;
-    av = (char **)b4_alloc((n + b4_nover + 10) * sizeof(int));
+    av = (char **)b4_alloc((n + b4_nover + 10) * sizeof(char *));
     ac = 0;
     av[ac++] = "b4ke";
     av[ac++] = "-C";
@@ -701,7 +707,7 @@ static int b4_step(char **w, int n) {
     if (b4_streq(w[0], "DEPS")) {
         if (n < 3 || !b4_streq(w[2], ":")) return b4_err("DEPS wants NAME : SOURCES", 0);
         b4_target = b4_dup(w[1]);
-        b4_deps = (char **)b4_alloc((n + 1) * sizeof(int));
+        b4_deps = (char **)b4_alloc((n + 1) * sizeof(char *));
         b4_ndeps = 0;
         i = 3;
         while (i < n) b4_deps[b4_ndeps++] = b4_dup(w[i++]);
@@ -743,7 +749,7 @@ int main(int argc, char **argv) {
 
     b4_file = "BUILD.B4K";
     dir = 0;
-    b4_over = (char **)b4_alloc((argc + 1) * sizeof(int));
+    b4_over = (char **)b4_alloc((argc + 1) * sizeof(char *));
     b4_nover = 0;
     i = 1;
     while (i < argc) {
@@ -767,14 +773,14 @@ int main(int argc, char **argv) {
     b4_set("DIR", b4_dir, 1);
     // the word this C4IX runs on: what it builds is for it (src/c4ix/BUILD.B4K
     // passes -D C4IX_WORD$(WORD), and c4ix.h has 64-bit file positions on 8)
-    if (b4_find("WORD", 4) < 0) b4_set("WORD", sizeof(int) == 8 ? "8" : "4", 1);
+    if (b4_find("WORD", 4) < 0) b4_set("WORD", sizeof(long) == 8 ? "8" : "4", 1);
 
     if (!(text = b4_slurp(b4_file, &len))) {
         ufprintf(STDERR, "b4ke: cannot read %s in %s\n", b4_file, b4_dir);
         return 1;
     }
     line = (char *)b4_alloc(B4_LINE);
-    words = (char **)b4_alloc(B4_ARGS * sizeof(int));
+    words = (char **)b4_alloc(B4_ARGS * sizeof(char *));
 
     p = text;
     ok = 1;

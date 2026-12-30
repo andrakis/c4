@@ -58,7 +58,8 @@ static int cfd = 0 - 1, cpid = 0 - 1, ceof;
 static char cbuf[4096];
 static int clen;
 static int child_start(char **av, int n) {
-    int p[2], s1, s2;
+    long p[2];
+    int s1, s2;
     if (upipe(p) < 0) return 0 - 1;
     ucloexec(p[0], 1);
     s1 = udup(1); s2 = udup(2);
@@ -276,7 +277,7 @@ static char *sizes[12];
 static int nsizes = 12;
 static int waits[5];
 static int nwaits = 5;
-static int cl_c, cl_v;                 // the components' and versions' check lists
+static long cl_c, cl_v;                 // the components' and versions' check lists
 static int row_comp[MAXROW], row_svc[MAXROW], row_ver[MAXROW];
 static char *row_desc[MAXROW];
 static int ncrow, nvrow;
@@ -284,8 +285,8 @@ static int ncrow, nvrow;
 static int on(int c) { return c_row[c] >= 0 && tui_cl_get(cl_c, TUI_CL_STATE, c_row[c]) != 0; }
 static void set_on(int c, int v) { if (c_row[c] >= 0) tui_cl_put(cl_c, TUI_CL_STATE, c_row[c], v); }
 static int svc_on(int c) { return c_svcrow[c] >= 0 && tui_cl_get(cl_c, TUI_CL_STATE, c_svcrow[c]) != 0; }
-static int dimmed(int cl, int r) { return (tui_cl_get(cl, TUI_CL_FLAGS, r) & TUI_CL_DIM) != 0; }
-static void dim(int cl, int r, int yes) {
+static int dimmed(long cl, int r) { return (tui_cl_get(cl, TUI_CL_FLAGS, r) & TUI_CL_DIM) != 0; }
+static void dim(long cl, int r, int yes) {
     int f;
     f = tui_cl_get(cl, TUI_CL_FLAGS, r);
     tui_cl_put(cl, TUI_CL_FLAGS, r, yes ? (f | TUI_CL_DIM) : (f & ~TUI_CL_DIM));
@@ -313,7 +314,8 @@ static void rule(int y) {
 static int at(int x, int y, char *s, int a) { return tui_text(ox + SX + x, oy + SY + y, s, a) - ox - SX; }
 static void wrap(int x, int y, int w, int h, char *s, int a) { tui_wrap(ox + SX + x, oy + SY + y, w, h, s, a); }
 static void help(char *s) {
-    int blk, x, y;
+    long blk;
+    int x, y;
     x = ox + 8; y = oy + 6;
     blk = tui_save(x, y, 65, 12);
     tui_window(x, y, 64, 11, "Keys", A_WIN);
@@ -326,7 +328,8 @@ static void help(char *s) {
 }
 // a message box with one button: any key
 static void notice(char *title, char *s) {
-    int blk, x, y, n;
+    long blk;
+    int x, y, n;
     x = ox + 8; y = oy + 7;
     blk = tui_save(x, y, 65, 10);
     tui_window(x, y, 64, 9, title, A_WIN);
@@ -339,7 +342,7 @@ static void notice(char *title, char *s) {
 }
 // Buttons NAMES (N) centred at window row Y; SEL lit; those DISABLED's
 // bits dimmed
-static void buttons(int y, int *names, int n, int sel, int disabled) {
+static void buttons(int y, long *names, int n, int sel, int disabled) {
     int x, i, w;
     w = tui_buttons_w(names, n, 4);
     x = ox + SX + (SW - w) / 2;
@@ -440,10 +443,10 @@ static int probe() {
 
 // ---- the welcome ----
 static int screen_welcome() {
-    int names[2];
+    long names[2];
     int sel, k, n, ncpu;
     char *o, *p;
-    names[0] = (int)"Next"; names[1] = (int)"Quit to the shell";
+    names[0] = (long)"Next"; names[1] = (long)"Quit to the shell";
     sel = 0;
     // this CD's system, and this PC
     tmp[0] = 0;
@@ -535,7 +538,7 @@ static void disk_details(char *o, int d) {
 }
 static int screen_disk() {
     int sel, top, k, d, i, y, r;
-    int items[3];
+    long items[3];
     char *o;
     sel = ch_disk;
     if (sel < 0) {
@@ -587,15 +590,15 @@ static int screen_disk() {
         if (tui_isenter(k)) {
             if (!disk_usable(sel)) continue;
             if (d_mine(sel)) {
-                items[0] = (int)"Upgrade: keep my files, nothing erased";
-                items[1] = (int)"Reinstall: erase the disk and install";
-                items[2] = (int)"Back";
+                items[0] = (long)"Upgrade: keep my files, nothing erased";
+                items[1] = (long)"Reinstall: erase the disk and install";
+                items[2] = (long)"Back";
                 r = tui_popup(ox + 18, oy + 9, items, 3, start_up ? 0 : 0, A_WIN, A_SEL);
                 if (r < 0 || r == 2) continue;
                 ch_mode = r == 0 ? M_UPGRADE : M_REINSTALL;
             } else if (d_c4ix(sel)) {
-                items[0] = (int)"Reinstall: erase the disk and install";
-                items[1] = (int)"Back";
+                items[0] = (long)"Reinstall: erase the disk and install";
+                items[1] = (long)"Back";
                 r = tui_popup(ox + 18, oy + 9, items, 2, 0, A_WIN, A_SEL);
                 if (r != 0) continue;
                 ch_mode = M_REINSTALL;
@@ -650,7 +653,7 @@ static void build_comps() {
                     if (is_yes(c_required[c])) dim(cl_c, r, 1);
                     // on an upgrade what the disk has is updated; it can be
                     // unticked, and taken off, with the CD's packages
-                    if (up && st) { if (!p_pkgs) dim(cl_c, r, 1); tui_cl_put(cl_c, TUI_CL_RIGHT, r, (int)"installed"); }
+                    if (up && st) { if (!p_pkgs) dim(cl_c, r, 1); tui_cl_put(cl_c, TUI_CL_RIGHT, r, (long)"installed"); }
                     ++r;
                     if (c_service[c][0] && !up && r < MAXROW) {
                         row_set(r, "on at boot", sub ? 3 : 2, 0, 0, 0, "Started at every boot, by /etc/rc. Without it the server is there but off: its own command turns it on (sshd on, c4exporter on, ftpserver, httpd).");
@@ -677,7 +680,7 @@ static void build_comps() {
         }
         ++c;
     }
-    ((int *)cl_c)[TUI_CL_N] = r;
+    ((long *)cl_c)[TUI_CL_N] = r;
     ncrow = r;
     tui_cl_sync(cl_c);
 }
@@ -743,7 +746,7 @@ static void sizes_sync() {
     int c;
     c = 0;
     while (c < ncomp) {
-        if (c_row[c] >= 0 && ch_mode != M_UPGRADE) { cpy(c_size + c * 12, "", 12); kbs(c_size + c * 12, c_kb[c]); tui_cl_put(cl_c, TUI_CL_RIGHT, c_row[c], (int)(c_size + c * 12)); }
+        if (c_row[c] >= 0 && ch_mode != M_UPGRADE) { cpy(c_size + c * 12, "", 12); kbs(c_size + c * 12, c_kb[c]); tui_cl_put(cl_c, TUI_CL_RIGHT, c_row[c], (long)(c_size + c * 12)); }
         ++c;
     }
 }
@@ -751,7 +754,9 @@ static void sizes_sync() {
 // from there. 1, or 0 with why in msg (the sizes as they were then)
 static int check_source(int s) {
     char *av[8], t[32], *e;
-    int r, n, k, ok, blk, x, y;
+    int r, n, k, ok;
+    long blk;
+    int x, y;
     if (s == S_CD) { k = 0; while (k < ncomp) { c_kb[k] = c_cdkb[k]; ++k; } src_note[0] = 0; return 1; }
     k = 0; while (k < ncomp) { c_save[k] = c_kb[k]; ++k; }
     x = ox + 12; y = oy + 9;
@@ -812,7 +817,7 @@ static int screen_comps() {
         }
         tui_cl_draw(cl_c, ox + SX + 1, oy + SY + ly, SW - 2, lh, !foc, A_WIN, A_SEL, A_DIM);
         rule(14);
-        sel = ((int *)cl_c)[TUI_CL_SEL];
+        sel = ((long *)cl_c)[TUI_CL_SEL];
         if (msg[0]) wrap(3, 15, 72, 1, msg, A_WARN);
         if (foc && p_guest && ch_src == S_CD) wrap(3, msg[0] ? 16 : 15, 72, msg[0] ? 4 : 5, "This system, copied: its files onto the disk, nothing over the network (a guest of the hypervisor has no CD). The internet repository (https://pkgs.jaithe.dev/, its INDEX signed) has the packages, the newest of each. The network is checked first: a DHCP address, the repository answering, its signature good.", A_WIN);
         else if (foc) wrap(3, msg[0] ? 16 : 15, 72, msg[0] ? 4 : 5, ch_src == S_CD ? "From this CD: nothing comes over the network. The internet repository (https://pkgs.jaithe.dev/, its INDEX signed) may have newer packages; Both takes each from wherever it is newer. The network is checked first: a DHCP address, the repository answering, its signature good." : (src_note[0] ? src_note : ""), A_WIN);
@@ -868,7 +873,7 @@ static int screen_comps() {
             r = 1;
             while (r < ncrow) {
                 c = (sel + r) % ncrow;
-                if (tui_cl_shown(cl_c, c) && (*(char *)tui_cl_get(cl_c, TUI_CL_LABEL, c) | 32) == (k | 32)) { ((int *)cl_c)[TUI_CL_SEL] = c; break; }
+                if (tui_cl_shown(cl_c, c) && (*(char *)tui_cl_get(cl_c, TUI_CL_LABEL, c) | 32) == (k | 32)) { ((long *)cl_c)[TUI_CL_SEL] = c; break; }
                 ++r;
             }
             msg[0] = 0;
@@ -970,7 +975,7 @@ static void build_vers() {
             ++v;
         }
     }
-    ((int *)cl_v)[TUI_CL_N] = r;
+    ((long *)cl_v)[TUI_CL_N] = r;
     nvrow = r;
     // the default: the disk's, else def_pick's; the menu: the disk's own on
     // an upgrade, else the short one
@@ -1007,7 +1012,7 @@ static void vers_sync() {
             if (why == 1) rt = "needs x86-64 ";
             if (why == 2) rt = "needs Desktop ";
             if (why == 3) rt = "needs Hypervisor tools ";
-            tui_cl_put(cl_v, TUI_CL_RIGHT, r, (int)rt);
+            tui_cl_put(cl_v, TUI_CL_RIGHT, r, (long)rt);
             if (why) tui_cl_put(cl_v, TUI_CL_STATE, r, 0);
         }
         ++r;
@@ -1053,7 +1058,7 @@ static int screen_vers() {
             tui_choice(ox + SX + 32, oy + SY + 11, 28, nets[ch_net], focus == 4 ? A_SEL : A_WIN);
         }
         rule(14);
-        sel = ((int *)cl_v)[TUI_CL_SEL];
+        sel = ((long *)cl_v)[TUI_CL_SEL];
         if (msg[0]) wrap(3, 15, 72, 1, msg, A_WARN);
         v = row_ver[sel];
         if (focus == 1) wrap(3, msg[0] ? 16 : 15, 72, 4, "The desktop's screen size, for the menu's desktop entries; the menu's own Screen size entry changes it at a boot.", A_WIN);
@@ -1194,7 +1199,8 @@ static char *list_of(char *o, int svc, int max) {
 // own, the password on its standard input (never an argument). 1, or 0
 static int make_hash(char *pw, char *out) {
     char *av[4], got[200];
-    int in[2], o2[2], s0, s1, pid, n, k;
+    long in[2], o2[2];
+    int s0, s1, pid, n, k;
     out[0] = 0;
     if (upipe(in) < 0) return 0;
     if (upipe(o2) < 0) { uclose(in[0]); uclose(in[1]); return 0; }
@@ -1243,10 +1249,12 @@ static char *bad_name(char *u) {
 // ---- 4. Your account ----
 static int screen_account() {
     char pw1[130], pw2[130], err2[80], stars[130], *why, *fld;
-    int focus, k, n, y, names[2], bsel, maxn;
+    int focus, k, n, y;
+    long names[2];
+    int bsel, maxn;
     pw1[0] = 0; pw2[0] = 0; err2[0] = 0;
     focus = 0; bsel = 0;
-    names[0] = (int)"Next >"; names[1] = (int)"Back";
+    names[0] = (long)"Next >"; names[1] = (long)"Back";
     while (1) {
         frame("4. Your account", "Tab: next field   Space: tick   Enter: go on   Esc: back");
         y = 1;
@@ -1316,7 +1324,8 @@ static int screen_account() {
 static int screen_summary() {
     int k, focus, y, r, n, erase, nf, sw, kb, ok, swaps[3];
     char typed[16], *o;
-    int names[2], bsel;
+    long names[2];
+    int bsel;
     erase = ch_mode != M_UPGRADE;
     typed[0] = 0;
     swaps[0] = 512; swaps[1] = 256; swaps[2] = 0;
@@ -1329,8 +1338,8 @@ static int screen_summary() {
     check_plan();
     // the fields: 0 hostname, 1 swap, 2 eject, 3 the disk's name typed, 4 the buttons
     focus = erase ? 0 : 4;
-    names[0] = erase ? (int)(dry ? "Plan it" : "Install") : (int)(dry ? "Plan it" : "Upgrade");
-    names[1] = (int)"Back";
+    names[0] = erase ? (long)(dry ? "Plan it" : "Install") : (long)(dry ? "Plan it" : "Upgrade");
+    names[1] = (long)"Back";
     bsel = 0;
     while (1) {
         frame(erase ? "5. Ready to install" : "5. Ready to upgrade", "Tab: next field   Left/Right: change   Space: tick   Enter: go on   Esc: back");
@@ -1495,7 +1504,7 @@ static void steps_init() {
     st_name[nst] = "finish"; st_label[nst] = "Finishing: written out, unmounted"; ++nst;
     cur_st = 0 - 1;
 }
-static int secs() { int t[2]; if (uclock(1, t) < 0) return 0; return t[0]; }
+static int secs() { long t[2]; if (uclock(1, t) < 0) return 0; return t[0]; }
 static void draw_progress(int failed) {
     int i, y, pct, s, rate;
     char *o;
@@ -1612,8 +1621,9 @@ static int run_install() {
 }
 static int screen_done() {
     char *o;
-    int names[2], sel, k, s;
-    names[0] = (int)(dry ? "Back to the shell" : "Reboot now"); names[1] = (int)"Back to the shell";
+    long names[2];
+    int sel, k, s;
+    names[0] = (long)(dry ? "Back to the shell" : "Reboot now"); names[1] = (long)"Back to the shell";
     sel = 0;
     s = secs() - t0;
     while (1) {

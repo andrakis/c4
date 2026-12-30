@@ -24,7 +24,7 @@ static char *ps_state(int st) {
 }
 
 int main(int argc, char **argv) {
-    int info[TASKINFO_WORDS];
+    long info[TASKINFO_WORDS];
     int i, total, total_hi, stable, smp, users;
 
     // -s omits the counters. They are exact and useful, but they
@@ -75,7 +75,7 @@ int main(int argc, char **argv) {
             upadcycles2(info[7], info[6], 11);
         }
         // a 32-bit program on the 64-bit kernel (plan-compat32)
-        if (sizeof(int) == 8 && info[TI_BITS] == 32) uprintf(" %s (32)\n", (char *)(info + 8));
+        if (sizeof(long) == 8 && info[TI_BITS] == 32) uprintf(" %s (32)\n", (char *)(info + 8));
         else uprintf(" %s\n", (char *)(info + 8));
         total = total + info[6];
         total_hi = total_hi + info[7];

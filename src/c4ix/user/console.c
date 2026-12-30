@@ -11,7 +11,7 @@
 static char *CONF = "/etc/c4ix.conf";
 static char *me = "console";
 
-extern int __c4ix_sys(int num, int a, int b, int c);  // libc4ix
+extern long __c4ix_sys(int num, long a, long b, long c);  // libc4ix
 
 // /etc/c4ix.conf into BUF (NUL-terminated); its length, or 0 if it is not there.
 static int conf_read(char *buf, int cap) {

@@ -51,7 +51,7 @@ int main(int argc, char **argv) {
     int k, n, id;
     if (!uroot("eject", "eject a disc")) return 1;
     if (__c4_info() & C4I_MMU) uioperm(UIOPERM_DEV);
-    n = *(int *)DISK_COUNT;
+    n = *(long *)DISK_COUNT;
     k = 0 - 1;
     if (argc > 1 && argv[1][0] >= '0' && argv[1][0] <= '9') k = uatoi(argv[1]);
     else if (argc > 1 && ustrcmp(argv[1], "cdrom")) { ufprintf(STDERR, "usage: eject [cdrom | DRIVE]\n"); return 2; }
@@ -64,7 +64,7 @@ int main(int argc, char **argv) {
         if ((id = spawn("/bin/umount", 2, av)) < 0) { ufprintf(STDERR, "eject: umount did not run\n"); return 1; }
         return uwait(id) ? 1 : 0;
     }
-    *(int *)DISK_EJECT = k;
+    *(long *)DISK_EJECT = k;
     uprintf("eject: drive %d's disc ejected\n", k);
     return 0;
 }

@@ -30,7 +30,9 @@ enum { CHUNK = 131072 };
 
 int main(int argc, char **argv) {
     char *buf;
-    int i, len, bad, st[4], fd, n, crc;
+    int i, len, bad;
+    long st[4];
+    int fd, n, crc;
     if (argc < 2) { ufprintf(STDERR, "usage: crc32 FILE ...\n"); return 2; }
     if (!(buf = malloc(CHUNK))) { ufprintf(STDERR, "crc32: no memory\n"); return 1; }
     bad = 0;

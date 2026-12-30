@@ -78,7 +78,7 @@ static int usage() {
 }
 
 static int exists(char *path) {
-    int st[4];
+    long st[4];
     return ustat(path, st) == 0 && st[0] == 2;
 }
 
@@ -86,7 +86,8 @@ static int exists(char *path) {
 // a pid file may be an old boot's (a disk's /var/run is kept) or, the old
 // one, anyone's, so be sure of what is stopped
 static int alive(int pid) {
-    int info[TASKINFO_WORDS], i;
+    long info[TASKINFO_WORDS];
+    int i;
     char *name, *base;
     if (pid <= 1) return 0;
     i = 0;
@@ -107,7 +108,8 @@ static int alive(int pid) {
 // root's and no one else's to write (as sh judges /tmp/c4ix-desktop); else 0
 static int pidin(char *path) {
     char buf[32];
-    int fd, n, st[ST_WORDS];
+    int fd, n;
+    long st[ST_WORDS];
     if ((fd = uopen(path, O_RD | O_NOFOLLOW)) < 0) return 0;
     if (ufstat(fd, st, ST_WORDS) < 0 || st[ST_TYPE] != 2 ||
         st[ST_UID] != 0 || (st[ST_MODE] & 18)) { uclose(fd); return 0; }
@@ -121,7 +123,7 @@ static int pidin(char *path) {
 // /var/run, made if none (Dropbear makes it too): 1 if it is a folder of
 // root's only root writes
 static int rundir() {
-    int st[ST_WORDS];
+    long st[ST_WORDS];
     umkdir("/var");
     umkdir2(RUNDIR, 493 | UMODE_GIVEN);
     return ulstat2(RUNDIR, st, ST_WORDS) == 0 && st[ST_TYPE] == 1 &&
@@ -136,7 +138,8 @@ static void unpid() {
 
 // task PID still in the task table, a zombie too
 static int listed(int pid) {
-    int info[TASKINFO_WORDS], i;
+    long info[TASKINFO_WORDS];
+    int i;
     i = 0;
     while (utaskinfo(i, info)) {
         if (info[0] == pid) return 1;
@@ -393,7 +396,8 @@ static int others_login(int keysonly) {
 
 static int on(int keysonly, int never_ask, int rootpw) {
     char line[64], *av[6];
-    int st[4], pid, pw, keys, other, rc;
+    long st[4];
+    int pid, pw, keys, other, rc;
 
     if (!strong("the server stays off")) return 1;
     // each connection is a fork
@@ -587,30 +591,31 @@ static int options(char *line) {
 // file the user could not otherwise reach.  Switch the effective gid then
 // uid to the target (the real and saved ids stay root's, so root switches
 // back); set_eids(0, 0) restores.  (plan-users.md U6)
-extern int __c4ix_sys(int num, int a, int b, int c);
+extern long __c4ix_sys(int num, long a, long b, long c);
 // to_user: switch the effective gid, uid and supplementary groups to the
 // target for the file work, saving root's groups in keep[]/*nkeep.  The
 // groups matter: root's process keeps group 0 (task.c), which would else let
 // the user still reach a group-0, group-writable root file through a link.
-static int to_user(int uid, int gid, int *keep, int *nkeep) {
-    int w[3], n;
-    n = __c4ix_sys(SYS_CRED, CR_GETGROUPS, (int)keep, CR_NGROUPS);
+static int to_user(int uid, int gid, long *keep, int *nkeep) {
+    long w[3];
+    int n;
+    n = __c4ix_sys(SYS_CRED, CR_GETGROUPS, (long)keep, CR_NGROUPS);
     *nkeep = n < 0 ? 0 : n;
-    if (__c4ix_sys(SYS_CRED, CR_SETGROUPS, (int)keep, 0) < 0) return 0 - 1;   // none while we are the user
+    if (__c4ix_sys(SYS_CRED, CR_SETGROUPS, (long)keep, 0) < 0) return 0 - 1;   // none while we are the user
     w[0] = 0 - 1; w[1] = gid; w[2] = 0 - 1;
-    if (__c4ix_sys(SYS_CRED, CR_SETRESGID, (int)w, 0) < 0) return 0 - 1;
+    if (__c4ix_sys(SYS_CRED, CR_SETRESGID, (long)w, 0) < 0) return 0 - 1;
     w[1] = uid;
-    if (__c4ix_sys(SYS_CRED, CR_SETRESUID, (int)w, 0) < 0) return 0 - 1;
+    if (__c4ix_sys(SYS_CRED, CR_SETRESUID, (long)w, 0) < 0) return 0 - 1;
     return 0;
 }
 
 // to_root: euid then egid back to root, then root's saved supplementary groups.
-static void to_root(int *keep, int nkeep) {
-    int w[3];
+static void to_root(long *keep, int nkeep) {
+    long w[3];
     w[0] = 0 - 1; w[1] = 0; w[2] = 0 - 1;
-    __c4ix_sys(SYS_CRED, CR_SETRESUID, (int)w, 0);
-    __c4ix_sys(SYS_CRED, CR_SETRESGID, (int)w, 0);
-    __c4ix_sys(SYS_CRED, CR_SETGROUPS, (int)keep, nkeep);
+    __c4ix_sys(SYS_CRED, CR_SETRESUID, (long)w, 0);
+    __c4ix_sys(SYS_CRED, CR_SETRESGID, (long)w, 0);
+    __c4ix_sys(SYS_CRED, CR_SETGROUPS, (long)keep, nkeep);
 }
 
 static int user_home(char *name, char *home, int *gid) {
@@ -660,7 +665,7 @@ static int name_of_uid(int uid, char *name) {
 static int add(int argc, char **argv) {
     char line[512], tssh[320], tgt[320], home[256], *buf, *p, *q, *s, *blob, *key;
     int k, fd, n, len, euid, tuid, tgid, k0, asuser, rc, ngkeep;
-    int gkeep[CR_NGROUPS];
+    long gkeep[CR_NGROUPS];
     euid = ugeteuid();
     tgid = 0;
     // -u USER: whose keys.  root may add anyone's; a user only its own.

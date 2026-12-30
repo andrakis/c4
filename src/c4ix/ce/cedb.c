@@ -850,7 +850,8 @@ static int head(int st) {
 // all of LEN bytes of BUF to FD, waiting (poll) for room, or give up after
 // TIMEOUT with nothing moving
 static int sendall(int fd, char *buf, int len) {
-    int p[3], k, last;
+    long p[3];
+    int k, last;
     last = __time();
     while (len > 0) {
         k = write(fd, buf, len);
@@ -904,7 +905,8 @@ static int listenon(int port) {
 }
 
 static int serve_forever(int lfd) {
-    int p[3 * (NCONN + 1)], n, c, k, ip, port, fd, got;
+    long p[3 * (NCONN + 1)];
+    int n, c, k, ip, port, fd, got;
     cbuf = (char *)malloc(NCONN * RQ);
     if (!cbuf) { ufprintf(STDERR, "%s: no memory\n", me); return 1; }
     c = 0;
@@ -943,11 +945,12 @@ static int serve_forever(int lfd) {
 // ---- on, off, and whether it is (c4exporter.c's) ---------------------------------
 
 static int exists(char *path) {
-    int st[4];
+    long st[4];
     return ustat(path, st) == 0 && st[0] == 2;
 }
 static int alive(int pid) {
-    int info_[TASKINFO_WORDS], i;
+    long info_[TASKINFO_WORDS];
+    int i;
     char *name;
     i = 0;
     while (utaskinfo(i, info_)) {

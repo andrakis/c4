@@ -12,7 +12,7 @@
 
 enum { SYS_MKFS = 250 };
 
-static int ksys(int num, int a, int b, int c) { return __c4_opcode(c, b, a, num); }
+static int ksys(int num, long a, long b, long c) { return __c4_opcode(c, b, a, num); }
 
 
 // a disk or partition by name, hdD or hdDpP (blk.c's numbers): -1 if not one
@@ -42,7 +42,7 @@ int main(int argc, char **argv) {
     if (bsize && bsize != 1024 && bsize != 2048 && bsize != 4096) { ufprintf(STDERR, "mkfs: blocks of 1024, 2048 or 4096 bytes\n"); return 1; }
     if (!uroot("mkfs", "make a filesystem on a disk")) return 1;
     uprintf("mkfs: making an ext2 filesystem on %s: what is on it now is gone\n", dev);
-    if (ksys(SYS_MKFS, d, bsize, (int)label) < 0) {
+    if (ksys(SYS_MKFS, d, bsize, (long)label) < 0) {
         ufprintf(STDERR, "mkfs: %s could not be made one (dmesg says why)\n", dev);
         return 1;
     }

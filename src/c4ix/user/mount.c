@@ -42,7 +42,7 @@ static char info[BUF];
 static char tab[BUF * 2];
 static char proc[BUF];
 
-static int ksys(int num, int a, int b, int c) { return __c4_opcode(c, b, a, num); }
+static int ksys(int num, long a, long b, long c) { return __c4_opcode(c, b, a, num); }
 // -o's OPTS into *RO (1 read-only) and *NS (2 nosuid): 0, or -1 for one not known
 static int opts(char *o, int *ro, int *ns) {
     char w[16];
@@ -197,7 +197,7 @@ static int list() {
     }
     // (the drives' registers are root's: plan-users.md U3)
     if (!(__c4_info() & C4I_C4MJS) || ugeteuid()) return 0;
-    n = *(int *)DISK_COUNT;
+    n = *(long *)DISK_COUNT;
     any = 0;
     k = 0;
     while (k < n) {
@@ -240,7 +240,7 @@ static int pick_cdrom(int n) {
     k = 0;
     while (k < n) {
         if (drive_info(k) > 0 && !ustrcmp(field("kind", kind, 32), "cdrom")) {
-            *(int *)DISK_RESCAN = k;
+            *(long *)DISK_RESCAN = k;
             drive_info(k);
             if (field("media", media, 8)[0] == 'y' && !mounted("", k)) {
                 field("label", label, 64);
@@ -256,7 +256,8 @@ static int pick_cdrom(int n) {
 int main(int argc, char **argv) {
     char *dir, *what;
     char host[8], kind[32], label[64], size[16], line[PATHW + 96];
-    int n, k, fd, ro, ns, st[4];
+    int n, k, fd, ro, ns;
+    long st[4];
     // the drives' registers: under the MMU a task has them only when it asks
     if (__c4_info() & C4I_MMU) uioperm(UIOPERM_DEV);
     if (argc < 2) return list();
@@ -276,7 +277,7 @@ int main(int argc, char **argv) {
         if (dir[0] != '/') { ufprintf(STDERR, "mount: %s: the directory must be a whole path, from /\n", dir); return 1; }
         if (ustrlen(dir) >= PATHW) { ufprintf(STDERR, "mount: that directory's path is longer than %d bytes\n", PATHW - 1); return 1; }
         mkdirs(dir);
-        if (ksys(SYS_MOUNT, n, (int)dir, ro | ns) < 0) {
+        if (ksys(SYS_MOUNT, n, (long)dir, ro | ns) < 0) {
             ufprintf(STDERR, "mount: %s on %s: not an ext2 filesystem, mounted already, or %s is not an empty directory (dmesg says which; mkfs %s makes one)\n", argv[k], dir, dir, argv[k]);
             return 1;
         }
@@ -290,7 +291,7 @@ int main(int argc, char **argv) {
     else if (what[0] == '/') { dir = what; what = "cdrom"; }
     if (dir[0] != '/') { ufprintf(STDERR, "mount: %s: the directory must be a whole path, from /\n", dir); return 1; }
     if (ustrlen(dir) >= PATHW) { ufprintf(STDERR, "mount: that directory's path is longer than %d bytes\n", PATHW - 1); return 1; }
-    n = *(int *)DISK_COUNT;
+    n = *(long *)DISK_COUNT;
     tab_read();
     if (mounted(dir, 0 - 1)) { ufprintf(STDERR, "mount: something is mounted at %s already: umount it first\n", dir); return 1; }
     if (!ustrcmp(what, "cdrom")) {
@@ -301,7 +302,7 @@ int main(int argc, char **argv) {
         if (k >= n) { ufprintf(STDERR, "mount: there is no drive %d (%d drives)\n", k, n); return 1; }
         if (k < 2) { ufprintf(STDERR, "mount: drive %d is the system's own (the boot disk, or persist's)\n", k); return 1; }
         if (mounted("", k)) { ufprintf(STDERR, "mount: drive %d is mounted already\n", k); return 1; }
-        *(int *)DISK_RESCAN = k;
+        *(long *)DISK_RESCAN = k;
     } else { ufprintf(STDERR, "usage: mount [cdrom | DRIVE] [DIR], or mount [-r] hdN [DIR]\n"); return 1; }
     kind[0] = 0; label[0] = 0; size[0] = 0;
     if (drive_info(k) > 0) {

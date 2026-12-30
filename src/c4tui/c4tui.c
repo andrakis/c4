@@ -45,11 +45,11 @@
 int tui_w;
 int tui_h;
 
-int  tui_ch;      // cells: character
-int  tui_at;      // cells: attribute
-int  tui_pch;     // what the terminal is currently showing
-int  tui_pat;
-int  tui_buf;     // the assembled byte stream
+long tui_ch;      // cells: character (each of these an address: a word)
+long tui_at;      // cells: attribute
+long tui_pch;     // what the terminal is currently showing
+long tui_pat;
+long tui_buf;     // the assembled byte stream
 int  tui_bufmax;
 
 int tui_curx, tui_cury, tui_curon;   // the DRAWN cursor
@@ -72,7 +72,7 @@ int tui_attr (int fg, int bg) { return (fg & 15) + ((bg & 15) * 16); }
 // DOS is black,blue,green,cyan,red,magenta,brown,grey and ANSI is
 // black,red,green,yellow,blue,magenta,cyan,white. This is that
 // permutation and nothing more.
-int tui_ansi;
+long tui_ansi;
 
 // ---- little helpers ------------------------------------------------
 // c4 has no string library at all, so these are the ones this file
@@ -96,7 +96,7 @@ char *tui_esc (char *p, char *s) { *p = 27; return tui_puts_buf(p + 1, s); }
 // ---- keyboard state ------------------------------------------------
 // The bytes typed wait in a ring until they make a key (below). The
 // terminal's half -- where the bytes come from -- is the platform's.
-int tui_rb;         // ring of raw bytes
+long tui_rb;        // ring of raw bytes
 int tui_rh, tui_rt;
 enum { TUI_RING = 256 };
 int tui_scripted;   // keys from tui_feed only: none left is Esc
@@ -278,7 +278,7 @@ void tui_shadow (int x, int y, int w, int h) {
 // Save and restore a rectangle, so a popup can put back what it covered
 // without the caller having to redraw the world. Returns a malloc'd
 // block the caller passes back to tui_restore.
-int tui_save (int x, int y, int w, int h) {
+long tui_save (int x, int y, int w, int h) {
   int *s; int r, c, i;
   if (x < 0) x = 0; if (y < 0) y = 0;
   if (x + w > tui_w) w = tui_w - x;
@@ -297,10 +297,10 @@ int tui_save (int x, int y, int w, int h) {
     }
     ++r;
   }
-  return (int)s;
+  return (long)s;
 }
 
-void tui_restore (int blk) {
+void tui_restore (long blk) {
   int *s; int r, c, i, x, y, w, h;
   if (!blk) return;
   s = (int *)blk;
@@ -517,20 +517,20 @@ int tui_key () {
 
 // ---- start and stop ------------------------------------------------
 
-int tui_pal;      // the DOS-to-ANSI colour permutation, as bytes
+long tui_pal;     // the DOS-to-ANSI colour permutation, as bytes
 
 void tui_init (int w, int h) {
   int n; char s[24]; char *p;
   tui_w = w; tui_h = h;
   n = w * h;
-  tui_ch = (int)malloc(n);   tui_at = (int)malloc(n);
-  tui_pch = (int)malloc(n);  tui_pat = (int)malloc(n);
+  tui_ch = (long)malloc(n);   tui_at = (long)malloc(n);
+  tui_pch = (long)malloc(n);  tui_pat = (long)malloc(n);
   // Worst case is every cell changed and every cell a different colour:
   // an SGR run is under 16 bytes and a position under 10.
   tui_bufmax = n * 20 + 256;
-  tui_buf = (int)malloc(tui_bufmax);
-  tui_rb  = (int)malloc(TUI_RING);
-  tui_pal = (int)malloc(8);
+  tui_buf = (long)malloc(tui_bufmax);
+  tui_rb  = (long)malloc(TUI_RING);
+  tui_pal = (long)malloc(8);
   // DOS black,blue,green,cyan,red,magenta,brown,grey
   //  -> ANSI  0,   4,    2,    6,   1,      5,      3,    7
   *(char *)(tui_pal + 0) = 0; *(char *)(tui_pal + 1) = 4;
@@ -571,7 +571,7 @@ void tui_end () {
 
 // A menu BAR: names laid out left to right, one highlighted. The caller
 // owns the array of names and the index; this only draws.
-void tui_menubar (int y, int *names, int n, int sel, int a, int asel) {
+void tui_menubar (int y, long *names, int n, int sel, int a, int asel) {
   int i, x;
   tui_fill(0, y, tui_w, 1, ' ', a);
   x = 1;
@@ -592,7 +592,7 @@ void tui_menubar (int y, int *names, int n, int sel, int a, int asel) {
 // Where a menu bar's nth name starts, so a pull-down can line up under
 // it. Same walk as above, which is why it is a separate word rather
 // than a guess at the caller's end.
-int tui_menux (int *names, int n, int which) {
+int tui_menux (long *names, int n, int which) {
   int i, x;
   x = 1; i = 0;
   while (i < which && i < n) { x = x + tui_strlen((char *)names[i]) + 2; ++i; }
@@ -605,8 +605,8 @@ int tui_menux (int *names, int n, int which) {
 //
 // Items beginning with '-' are separators and cannot be selected, which
 // is how a DOS menu groups things.
-int tui_popup (int x, int y, int *items, int n, int start, int a, int asel) {
-  int w, h, i, k, sel, blk, len;
+int tui_popup (int x, int y, long *items, int n, int start, int a, int asel) {
+  int w, h, i, k, sel; long blk; int len;
   w = 0; i = 0;
   while (i < n) { len = tui_strlen((char *)items[i]); if (len > w) w = len; ++i; }
   w = w + 4; h = n + 2;
@@ -651,14 +651,14 @@ int tui_popup (int x, int y, int *items, int n, int start, int a, int asel) {
 // A row of buttons, "[ OK ]" each, GAP columns apart, from x; the SEL'th
 // (-1: none) in asel. Returns the column past the last. tui_buttons_w is
 // the width they take, to centre them.
-int tui_buttons_w (int *names, int n, int gap) {
+int tui_buttons_w (long *names, int n, int gap) {
   int w, i;
   w = 0; i = 0;
   while (i < n) { w = w + tui_strlen((char *)names[i]) + 4; if (i > 0) w = w + gap; ++i; }
   return w;
 }
 
-int tui_buttons (int x, int y, int *names, int n, int sel, int gap, int a, int asel) {
+int tui_buttons (int x, int y, long *names, int n, int sel, int gap, int a, int asel) {
   int i;
   i = 0;
   while (i < n) {
@@ -674,8 +674,8 @@ int tui_buttons (int x, int y, int *names, int n, int sel, int gap, int a, int a
 // A message with buttons along the bottom. Returns the button index, or
 // -1 for Escape. buttons may be 0, in which case any key dismisses it --
 // which is what an error box wants.
-int tui_dialog (char *title, char *msg, int *buttons, int nb, int a, int asel) {
-  int w, h, x, y, i, k, sel, blk, bw;
+int tui_dialog (char *title, char *msg, long *buttons, int nb, int a, int asel) {
+  int w, h, x, y, i, k, sel; long blk; int bw;
   w = tui_strlen(msg) + 6;
   if (title) { i = tui_strlen(title) + 6; if (i > w) w = i; }
   bw = tui_buttons_w(buttons, nb, 0);
@@ -745,9 +745,9 @@ int tui_input (int x, int y, int w, char *buf, int max, int a) {
 
 // A scrolling picker: the shape a file-open box and a "find in files"
 // result list both want. Returns the chosen index, or -1.
-int tui_list (int x, int y, int w, int h, char *title, int *items, int n,
+int tui_list (int x, int y, int w, int h, char *title, long *items, int n,
               int start, int a, int asel) {
-  int sel, top, i, k, rows, blk;
+  int sel, top, i, k, rows; long blk;
   rows = h - 2;
   sel = start; if (sel < 0 || sel >= n) sel = 0;
   top = 0;
@@ -862,7 +862,7 @@ int tui_wrap (int x, int y, int w, int h, char *s, int a) {
 
 // ---- the check list -------------------------------------------------
 // A list of things to tick, under headings: what an installer asks for.
-// It is an int block (tui_cl_new), as the library has no structs: the
+// It is a block of words, longs (tui_cl_new), as the library has no structs: the
 // caller fills each row (tui_cl_set), and each turn draws it (tui_cl_draw)
 // and gives it the keys (tui_cl_key), which answer 0 if they were not
 // its: Enter, Esc, Tab and the letters are the caller's.
@@ -885,42 +885,42 @@ enum { TUI_CL_DIM = 1,      // shown dimmed, and Space does nothing (required, o
 // what tui_cl_key did
 enum { TUI_CL_NOTMINE = 0, TUI_CL_MOVED = 1, TUI_CL_TOGGLED = 2 };
 
-int tui_cl_new (int n) {
-  int *b; int i;
-  b = malloc((TUI_CL_HEAD + 5 * n + 1) * sizeof(int));
+long tui_cl_new (int n) {
+  long *b; int i;
+  b = malloc((TUI_CL_HEAD + 5 * n + 1) * sizeof(long));
   if (!b) return 0;
   b[TUI_CL_N] = n; b[TUI_CL_SEL] = 0; b[TUI_CL_TOP] = 0; b[TUI_CL_MARK] = 0 - 2;
-  b[TUI_CL_LABEL] = (int)(b + TUI_CL_HEAD);
-  b[TUI_CL_RIGHT] = (int)(b + TUI_CL_HEAD + n);
-  b[TUI_CL_STATE] = (int)(b + TUI_CL_HEAD + 2 * n);
-  b[TUI_CL_LEVEL] = (int)(b + TUI_CL_HEAD + 3 * n);
-  b[TUI_CL_FLAGS] = (int)(b + TUI_CL_HEAD + 4 * n);
+  b[TUI_CL_LABEL] = (long)(b + TUI_CL_HEAD);
+  b[TUI_CL_RIGHT] = (long)(b + TUI_CL_HEAD + n);
+  b[TUI_CL_STATE] = (long)(b + TUI_CL_HEAD + 2 * n);
+  b[TUI_CL_LEVEL] = (long)(b + TUI_CL_HEAD + 3 * n);
+  b[TUI_CL_FLAGS] = (long)(b + TUI_CL_HEAD + 4 * n);
   i = 0;
   while (i < 5 * n) { b[TUI_CL_HEAD + i] = 0; ++i; }
-  return (int)b;
+  return (long)b;
 }
 
 // row I's word of field F (TUI_CL_LABEL ... TUI_CL_FLAGS)
-int *tui_cl_at (int cl, int f, int i) { return (int *)(((int *)cl)[f]) + i; }
+long *tui_cl_at (long cl, int f, int i) { return (long *)(((long *)cl)[f]) + i; }
 
-int tui_cl_get (int cl, int f, int i) { return *tui_cl_at(cl, f, i); }
-void tui_cl_put (int cl, int f, int i, int v) { *tui_cl_at(cl, f, i) = v; }
+long tui_cl_get (long cl, int f, int i) { return *tui_cl_at(cl, f, i); }
+void tui_cl_put (long cl, int f, int i, long v) { *tui_cl_at(cl, f, i) = v; }
 
-void tui_cl_set (int cl, int i, char *label, int level, int state, int flags, char *right) {
-  tui_cl_put(cl, TUI_CL_LABEL, i, (int)label);
+void tui_cl_set (long cl, int i, char *label, int level, int state, int flags, char *right) {
+  tui_cl_put(cl, TUI_CL_LABEL, i, (long)label);
   tui_cl_put(cl, TUI_CL_LEVEL, i, level);
   tui_cl_put(cl, TUI_CL_STATE, i, state);
   tui_cl_put(cl, TUI_CL_FLAGS, i, flags);
-  tui_cl_put(cl, TUI_CL_RIGHT, i, (int)right);
+  tui_cl_put(cl, TUI_CL_RIGHT, i, (long)right);
 }
 
 // the "( )" column on (MARK the row marked, -1 none) or off (-2)
-void tui_cl_marks (int cl, int mark) { ((int *)cl)[TUI_CL_MARK] = mark; }
+void tui_cl_marks (long cl, int mark) { ((long *)cl)[TUI_CL_MARK] = mark; }
 
 // the row past the last of I's under it (I itself if none)
-int tui_cl_end (int cl, int i) {
+int tui_cl_end (long cl, int i) {
   int n, lv, j;
-  n = ((int *)cl)[TUI_CL_N];
+  n = ((long *)cl)[TUI_CL_N];
   lv = tui_cl_get(cl, TUI_CL_LEVEL, i);
   j = i + 1;
   while (j < n && tui_cl_get(cl, TUI_CL_LEVEL, j) > lv) ++j;
@@ -928,7 +928,7 @@ int tui_cl_end (int cl, int i) {
 }
 
 // 1 if row I is shown: no heading above it is closed
-int tui_cl_shown (int cl, int i) {
+int tui_cl_shown (long cl, int i) {
   int lv, j;
   lv = tui_cl_get(cl, TUI_CL_LEVEL, i);
   j = i - 1;
@@ -946,9 +946,9 @@ int tui_cl_shown (int cl, int i) {
 // Space can change, so a dimmed one that is off (not possible here) does
 // not keep it at "some" for ever; a group of dimmed rows only, from them.
 // Groups inside groups first, from the bottom up.
-void tui_cl_sync (int cl) {
+void tui_cl_sync (long cl) {
   int n, i, j, e, on, off, don, doff, f, st;
-  n = ((int *)cl)[TUI_CL_N];
+  n = ((long *)cl)[TUI_CL_N];
   i = n - 1;
   while (i >= 0) {
     if (tui_cl_get(cl, TUI_CL_FLAGS, i) & TUI_CL_GROUP) {
@@ -971,7 +971,7 @@ void tui_cl_sync (int cl) {
 }
 
 // Group I's rows all TO (0 or 1), and its groups' rows, but the dimmed
-void tui_cl_setall (int cl, int i, int to) {
+void tui_cl_setall (long cl, int i, int to) {
   int f, e, j, lv;
   e = tui_cl_end(cl, i);
   lv = tui_cl_get(cl, TUI_CL_LEVEL, i) + 1;
@@ -988,7 +988,7 @@ void tui_cl_setall (int cl, int i, int to) {
 
 // Space on row I: a group's rows all on (all off if they were all on),
 // but a dimmed row's; any other row with a box, itself. 1 if it changed.
-int tui_cl_toggle (int cl, int i) {
+int tui_cl_toggle (long cl, int i) {
   int f;
   f = tui_cl_get(cl, TUI_CL_FLAGS, i);
   if (f & (TUI_CL_DIM | TUI_CL_NOBOX)) return 0;
@@ -999,25 +999,25 @@ int tui_cl_toggle (int cl, int i) {
 }
 
 // the shown row D rows on from I (back for D < 0), as far as there are
-int tui_cl_step (int cl, int i, int d) {
+int tui_cl_step (long cl, int i, int d) {
   int n, j;
-  n = ((int *)cl)[TUI_CL_N];
+  n = ((long *)cl)[TUI_CL_N];
   while (d > 0) { j = i + 1; while (j < n && !tui_cl_shown(cl, j)) ++j; if (j >= n) return i; i = j; --d; }
   while (d < 0) { j = i - 1; while (j >= 0 && !tui_cl_shown(cl, j)) --j; if (j < 0) return i; i = j; ++d; }
   return i;
 }
 
 // how many shown rows come before row I
-int tui_cl_vrow (int cl, int i) {
+int tui_cl_vrow (long cl, int i) {
   int j, r;
   j = 0; r = 0;
   while (j < i) { if (tui_cl_shown(cl, j)) ++r; ++j; }
   return r;
 }
 
-int tui_cl_key (int cl, int k, int h) {
-  int *b; int sel, f, j;
-  b = (int *)cl;
+int tui_cl_key (long cl, int k, int h) {
+  long *b; int sel, f, j;
+  b = (long *)cl;
   sel = b[TUI_CL_SEL];
   f = tui_cl_get(cl, TUI_CL_FLAGS, sel);
   if (k == TUI_UP)   { b[TUI_CL_SEL] = tui_cl_step(cl, sel, 0 - 1); return TUI_CL_MOVED; }
@@ -1042,9 +1042,9 @@ int tui_cl_key (int cl, int k, int h) {
 // The list in W x H from (x, y), scrolled to show the row selected (in
 // asel when FOCUS); dimmed rows in adim. A closed heading ends in "...",
 // and a "#" in the last column says where the list is when it is longer.
-void tui_cl_draw (int cl, int x, int y, int w, int h, int focus, int a, int asel, int adim) {
-  int *b; int n, sel, top, vs, i, r, lv, f, at, cx, mk, total, rt;
-  b = (int *)cl;
+void tui_cl_draw (long cl, int x, int y, int w, int h, int focus, int a, int asel, int adim) {
+  long *b; int n, sel, top, vs, i, r, lv, f, at, cx, mk, total; long rt;
+  b = (long *)cl;
   n = b[TUI_CL_N]; sel = b[TUI_CL_SEL]; mk = b[TUI_CL_MARK];
   if (!tui_cl_shown(cl, sel)) { while (sel > 0 && !tui_cl_shown(cl, sel)) --sel; b[TUI_CL_SEL] = sel; }
   vs = tui_cl_vrow(cl, sel);

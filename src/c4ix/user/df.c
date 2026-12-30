@@ -18,7 +18,7 @@ enum { C4I_C4MJS = 8, C4I_MMU = 0x80000 };
 enum { DISK_COUNT = 0x188 };
 enum { BUF = 2048, PATHW = C4IX_PATH_MAX, SYS_STATFS = 251 };
 
-static int ksys(int num, int a, int b, int c) { return __c4_opcode(c, b, a, num); }
+static int ksys(int num, long a, long b, long c) { return __c4_opcode(c, b, a, num); }
 
 static char info[BUF];
 static char tab[BUF * 2];
@@ -110,7 +110,8 @@ static char *mounted_at(int n, char *out) {
 int main(int argc, char **argv) {
     char mem[1024], v[64], kind[32], label[64], name[48], on[PATHW], d[24];
     char *p, *dev, *at;
-    int heap, used, n, k, size, fs[8];
+    int heap, used, n, k, size;
+    long fs[8];
     human = argc > 1 && !ustrcmp(argv[1], "-h");
     // the drives' registers: under the MMU a task has them only when it asks
     if (__c4_info() & C4I_MMU) uioperm(UIOPERM_DEV);
@@ -129,7 +130,7 @@ int main(int argc, char **argv) {
         dev = p; while (*p && *p != ' ') ++p; if (*p) { *p = 0; ++p; }
         at = p; while (*p && *p != ' ') ++p; if (*p) { *p = 0; ++p; }
         while (*p && *p != 10) ++p; if (*p) ++p;
-        if (ksys(SYS_STATFS, (int)at, (int)fs, 0) < 0) continue;
+        if (ksys(SYS_STATFS, (long)at, (long)fs, 0) < 0) continue;
         k = fs[0] / 1024;
         ustrcpy(name, dev); ustrcpy(name + ustrlen(name), " ext2");
         if (k > 0) row(name, fs[1] * k, (fs[1] - fs[2]) * k, fs[2] * k, at);
@@ -138,7 +139,7 @@ int main(int argc, char **argv) {
     // the host's drives: their registers are root's (plan-users.md U3)
     if (!(__c4_info() & C4I_C4MJS) || ugeteuid()) return 0;
     uslurp("/tmp/mounts", tab, BUF * 2);
-    n = *(int *)DISK_COUNT;
+    n = *(long *)DISK_COUNT;
     k = 0;
     while (k < n && k < 10) {
         d[0] = '0' + k; d[1] = ':'; ustrcpy(d + 2, ".c4pc-drive");

@@ -20,13 +20,13 @@ static int sym, force, nodir;
 
 // is P a directory, a symbolic link to one too unless -n says not
 static int isdir(char *p) {
-    int st[4];
+    long st[4];
     if (nodir && ulstat2(p, st, 1) == 0 && st[0] == 4) return 0;
     return ustat(p, st) == 0 && st[0] == 1;
 }
 // is anything at P, a link that names nothing too
 static int there(char *p) {
-    int st[4];
+    long st[4];
     return ulstat2(p, st, 1) == 0;
 }
 // the last part of P, without a '/' after it

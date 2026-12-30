@@ -170,7 +170,7 @@ static char *at(char *o, char *path) {
 }
 
 static int exists(char *path) {
-    int st[4];
+    long st[4];
     return ustat(path, st) >= 0;
 }
 
@@ -673,7 +673,9 @@ static int spawn_quiet(char *path, int ac, char **av) {
 }
 static int https_get(char *url, char *out) {
     char tmp[PATHW], why[PATHW], more[320], *av[20], *w, *e;
-    int ac, pid, st, t[2], nodate, n;
+    int ac, pid, st;
+    long t[2];
+    int nodate, n;
     if (!exists("/bin/fetch"))
         return fail(url, "needs /bin/fetch, which this system has not: upgrade base first from the CD or an http:// repository", 0);
     nodate = uclock(0, t) < 0 || t[0] < DATE_FLOOR;
@@ -725,7 +727,8 @@ static int https_get(char *url, char *out) {
 static int redirect_said;
 static int http_get(char *url, char *out) {
     char host[256], req[PATHW + 300], *p, *q, *buf, tmp[PATHW], loc[PATHW];
-    int port, ip, fd, n, k, got, fo, code, head, pl[3];
+    int port, ip, fd, n, k, got, fo, code, head;
+    long pl[3];
     if (ustrncmp(url, "http://", 7)) return fail(url, "is not an http:// address", 0);
     p = url + 7;
     k = 0;
@@ -1449,7 +1452,7 @@ static int member_end() {
     // gives it (busybox-suid's 04755, docs/c4ix-users.md; root's, as all pkg
     // writes is). A file that is no program gets neither. (uchmod by its
     // number: see the top)
-    if (x_hn == 4 && x_head[0] == 'C' && x_head[1] == '4' && x_head[2] == 'R') __c4_opcode(0, 493 | x_suid, (int)x_path, 253);
+    if (x_hn == 4 && x_head[0] == 'C' && x_head[1] == '4' && x_head[2] == 'R') __c4_opcode(0, 493 | x_suid, (long)x_path, 253);
     bytes_done = bytes_done + f_size[x_size];
     kb_done = bytes_done / 1024;
     if (progress) uprintf("@progress %d %d %s\n", kb_done, kb_total, f_path[x_size]);
@@ -1505,7 +1508,7 @@ static int read_meta(char *file) {
     m_pkg = m_files = m_links = m_apps = 0;
     x_on = 0;
     read_reset();
-    arc_gunzip_file(file, (int)&tar_put);
+    arc_gunzip_file(file, (long)&tar_put);
     if (t_bad || !m_pkg || !m_files || !m_links || !m_apps) return 0 - 1;
     return 0;
 }
@@ -1545,7 +1548,7 @@ static int planned(char *name) {
 static int compat32_was;
 static int compat32() {
     char *b, *p;
-    if (sizeof(int) == 4) return 0;
+    if (sizeof(long) == 4) return 0;
     if (!compat32_was) {
         compat32_was = 1;
         if ((b = slurp("/proc/cpuinfo", 0))) {
@@ -1561,7 +1564,7 @@ static int compat32() {
 static int is32on64(char *st) {
     char a[16];
     field(st, "arch", a, 16);
-    return sizeof(int) == 8 && !ustrcmp(a, "ix32");
+    return sizeof(long) == 8 && !ustrcmp(a, "ix32");
 }
 
 static int add_plan(char *st, char *file, int top);
@@ -1796,7 +1799,7 @@ static int owned_by_other(char *self, char **who) {
 // Without a SHA-256 ("-") by its size
 static int as_was(char *path, int sz, char *sha) {
     char hex[72];
-    int st[4];
+    long st[4];
     if (!ustrcmp(sha, "-")) return ustat(path, st) >= 0 && st[1] == sz;
     return sha_file(path, hex) == sz && !ustrcmp(hex, sha);
 }
@@ -1858,11 +1861,12 @@ static int by_copy(char *name) {
 }
 
 static int fits(int kb) {
-    int fs[8], k;
+    long fs[8];
+    int k;
     char path[PATHW];
     at(path, "/");
     if (!root[0]) ustrcpy(path, "/");
-    if (__c4_opcode(0, (int)fs, (int)path, SYS_STATFS) < 0 || fs[0] <= 0) return 1;   // a RAM root: no limit to tell
+    if (__c4_opcode(0, (long)fs, (long)path, SYS_STATFS) < 0 || fs[0] <= 0) return 1;   // a RAM root: no limit to tell
     k = fs[0] >= 1024 ? fs[2] * (fs[0] / 1024) : fs[2] / (1024 / fs[0]);
     return k > kb + 64;
 }
@@ -2025,26 +2029,28 @@ static void find_records(int may) {
 
 // PATH made 0755 if it is a program and no one may run it: 1 if it was not
 static int fix_mode(char *path) {
-    int st[ST_WORDS], fd, n;
+    long st[ST_WORDS];
+    int fd, n;
     char h[4];
     if (ulstat2(path, st, ST_WORDS) < 0 || st[ST_TYPE] != 2 || (st[ST_MODE] & 73)) return 0;
     if ((fd = uopen(path, O_RD)) < 0) return 0;
     n = uread(fd, h, 3);
     uclose(fd);
     if (n != 3 || h[0] != 'C' || h[1] != '4' || h[2] != 'R') return 0;
-    return __c4_opcode(0, 493, (int)path, 253) >= 0;
+    return __c4_opcode(0, 493, (long)path, 253) >= 0;
 }
 // PATH, root's setuid program, made 04755 if it is not setuid: a pkg from
 // before it kept the bit (U4) installed it 0755, and no user's su worked
 static int fix_suid(char *path) {
-    int st[ST_WORDS], fd, n;
+    long st[ST_WORDS];
+    int fd, n;
     char h[4];
     if (ulstat2(path, st, ST_WORDS) < 0 || st[ST_TYPE] != 2 || st[ST_UID] || (st[ST_MODE] & 2048)) return 0;
     if ((fd = uopen(path, O_RD)) < 0) return 0;
     n = uread(fd, h, 3);
     uclose(fd);
     if (n != 3 || h[0] != 'C' || h[1] != '4' || h[2] != 'R') return 0;
-    return __c4_opcode(0, 2541, (int)path, 253) >= 0;
+    return __c4_opcode(0, 2541, (long)path, 253) >= 0;
 }
 // the programs of every package installed, and /bin's whatever the records
 // say: how many were not to be run
@@ -2330,7 +2336,8 @@ static int menu_fonts() {
 // is someone at a terminal: fd 0 and fd 1 both a pty's, the console of a
 // host where one types, or a desktop Terminal's (sh.c, sh_prompt_inline)
 static int someone() {
-    int st[ST_WORDS], fd, pty, con, win, cons;
+    long st[ST_WORDS];
+    int fd, pty, con, win, cons;
     pty = con = win = 1;
     fd = 0;
     while (fd < 2) {
@@ -2519,7 +2526,7 @@ static int install_one(int k) {
     if (read_meta(file) < 0) return fail(name, "is not a package: ", file);
     // an ix32 package on the 64-bit system: its /lib files are /lib32's,
     // in what it puts in place and in its records (plan-compat32 C6)
-    lib32_on = !ustrcmp(arch, "ix32") && sizeof(int) == 8;
+    lib32_on = !ustrcmp(arch, "ix32") && sizeof(long) == 8;
     if (lib32_on) { m_files = lib32_text(m_files); m_links = lib32_text(m_links); }
     files_table(m_files);
     // nothing another package owns is overwritten
@@ -2537,7 +2544,7 @@ static int install_one(int k) {
     // the inflater's own failure (out of memory, a short read, a CRC that
     // differs) is said, not only that files were missing after it
     arc_error = 0;
-    g = arc_gunzip_file(file, (int)&tar_put);
+    g = arc_gunzip_file(file, (long)&tar_put);
     r = t_bad;
     i = 0;
     while (!r && i < f_n) { if (!f_seen[i]) r = 6; ++i; }
@@ -2862,7 +2869,9 @@ static int base_will(char *name, char *v);
 
 static int verify(char *only) {
     char *names[MAXPKG], path[PATHW], *s, *p, w[PATHW], u[PATHW], hex[72], bn[256], bv[256], ln[256], lv[256];
-    int n, k, sz, bad, got, st[4], hb, hl;
+    int n, k, sz, bad, got;
+    long st[4];
+    int hb, hl;
     n = installed_all(names);
     bad = 0;
     k = 0;
@@ -2891,7 +2900,7 @@ static int verify(char *only) {
     nvisit = 0;
     hb = base_will(bn, bv);
     hl = 0;
-    if (sizeof(int) == 8 && installed_as("lib32", ln) && (s = installed(ln))) { field(s, "version", lv, 256); free(s); hl = lv[0] != 0; }
+    if (sizeof(long) == 8 && installed_as("lib32", ln) && (s = installed(ln))) { field(s, "version", lv, 256); free(s); hl = lv[0] != 0; }
     if (hb || hl) {
         k = 0;
         while (k < n) {
@@ -3350,7 +3359,8 @@ static int revert(char *want_set) {
 // libraries this may run on (the top), so by the task's own record, whose
 // TI_EUID an older kernel leaves 0
 static int am_root() {
-    int info[TASKINFO_WORDS], me, i;
+    long info[TASKINFO_WORDS];
+    int me, i;
     i = 0; while (i < TASKINFO_WORDS) info[i++] = 0;
     me = getpid();
     i = 0;
@@ -3460,7 +3470,7 @@ int main(int argc, char **argv) {
     M32 = (1 << 16);
     M32 = (M32 * M32) - 1;
     if (sizeof(int) == 4) M32 = 0 - 1;
-    ustrcpy(want_arch, sizeof(int) == 8 ? "ix64" : "ix32");
+    ustrcpy(want_arch, sizeof(long) == 8 ? "ix64" : "ix32");
     root[0] = 0;
     i = 1;
     while (i < argc && argv[i][0] == '-') {

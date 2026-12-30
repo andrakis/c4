@@ -15,7 +15,8 @@ static char *days[7] = { "Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed" };
 static char *months[12] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
 
 int main(int argc, char **argv) {
-    int ts[2], s, f[7];
+    long ts[2];
+    int s, f[7];
 
     if (argc == 3 && !ustrcmp(argv[1], "-s")) {
         if ((s = uparsedate(argv[2])) < 0) { ufprintf(STDERR, "date: %s: not a date (@SECS, YYYY-MM-DD, YYYY-MM-DD HH:MM[:SS])\n", argv[2]); return 1; }

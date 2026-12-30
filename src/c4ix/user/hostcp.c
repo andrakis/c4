@@ -59,19 +59,19 @@ static int put(int drv, char *src, char *dir) {
     if (dir[0] && dir[ustrlen(dir) - 1] != '/') ustrcat(name, "/");
     ustrcat(name, base(src));
     if ((in = uopen(src, O_RD)) < 0) { ufprintf(STDERR, "hostcp: cannot read %s\n", src); return 1; }
-    *(int *)D_WNAME = (int)name;
-    fd = *(int *)D_WNAME;
+    *(long *)D_WNAME = (long)name;
+    fd = *(long *)D_WNAME;
     if (fd < 0) { uclose(in); ufprintf(STDERR, "hostcp: the drive will not take %s\n", name); return 1; }
     bad = 0; total = 0;
     while ((n = uread(in, buf, BUF)) > 0) {
-        *(int *)D_FD = fd; *(int *)D_WADDR = (int)buf; *(int *)D_WLEN = n;
-        if (*(int *)D_WLEN != n) { bad = 1; break; }
+        *(long *)D_FD = fd; *(long *)D_WADDR = (long)buf; *(long *)D_WLEN = n;
+        if (*(long *)D_WLEN != n) { bad = 1; break; }
         total = total + n;
     }
     if (n < 0) bad = 1;
     uclose(in);
-    *(int *)D_WCLOSE = fd;
-    if (*(int *)D_WCLOSE < 0) bad = 1;
+    *(long *)D_WCLOSE = fd;
+    if (*(long *)D_WCLOSE < 0) bad = 1;
     if (bad) { ufprintf(STDERR, "hostcp: %s: not all of it was written\n", src); return 1; }
     uprintf("hostcp: %s -> %s (%d bytes)\n", src, name + 2, total);
     return 0;

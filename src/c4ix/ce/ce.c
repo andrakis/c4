@@ -57,7 +57,7 @@ static int usage() {
 }
 
 static int kind(char *path) {          // 1 a directory, 2 a file, 0 nothing
-    int st[4];
+    long st[4];
     return ustat(path, st) == 0 ? st[0] : 0;
 }
 static int write_file(char *path, char *s, int n) {
@@ -137,7 +137,8 @@ static int init(int say) {
 
 // ---- the servers ----
 static int alive(int pid, char *name) {
-    int info_[TASKINFO_WORDS], i;
+    long info_[TASKINFO_WORDS];
+    int i;
     char *nm;
     i = 0;
     while (utaskinfo(i, info_)) {
@@ -173,7 +174,8 @@ static int kill_(char *file, char *name) {
 // every task called NAME (the system's httpd, which keeps no pid file):
 // every one, an httpd started by hand on another port too
 static void kill_named(char *name) {
-    int info_[TASKINFO_WORDS], i, n, k, pids[64];
+    long info_[TASKINFO_WORDS];
+    int i, n, k, pids[64];
     char *nm, *b;
     i = 0; n = 0; k = ustrlen(name);
     while (utaskinfo(i, info_) && n < 64) {
@@ -315,7 +317,8 @@ static char *RC_HEAD = "# /etc/rc: the boot script. sh runs it at every boot, on
 // RC whole, in a buffer sized from the file (*LEN its bytes; 0 and LEN 0
 // when there is none); -1 (said) when it cannot be read whole
 static char *rc_read(int *len) {
-    int st[4], n;
+    long st[4];
+    int n;
     char *b;
     *len = 0;
     if (ustat(RC, st) < 0 || st[0] != 2) return 0;

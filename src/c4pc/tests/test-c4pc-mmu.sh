@@ -82,7 +82,9 @@ o=$W/host.out
 has () { grep -qE "$2" $o && ok "$1" || bad "$1"; }
 grep -qF "/tmp/wild.c4r: error" $o && bad "wild.c compiles inside C4IX" || ok "wild.c compiles inside C4IX"
 has "wild kernel: a page fault" "page fault: write to 0x00002000 \(the kernel's image, not mapped\).*killed"
-has "wild poke (the victim's word): a page fault" "page fault: write to 0x0*${va#0x} \(task wild\.c4r, not mapped\).*killed"
+# (the victim's word is no address of the poker's own space: nobody's
+# there, plan-procspace P4)
+has "wild poke (the victim's word): a page fault" "page fault: write to 0x0*${va#0x} \(nobody's, not mapped\).*killed"
 has "wild stack: a page fault" "page fault: write to 0x[0-9a-f]+ \(the stack guard of task wild\.c4r, not mapped\).*killed"
 has "wild text: a page fault" "page fault: write to 0x[0-9a-f]+ \(task wild\.c4r, not allowed\).*killed"
 has "wild exec: a page fault" "page fault: jump to 0x[0-9a-f]+ \(task wild\.c4r, not allowed\).*killed"

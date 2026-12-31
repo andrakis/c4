@@ -4221,6 +4221,13 @@ test-c4ix-compat32: c4pc-host64w c4ix.c4r $(LC32_BIN) .c4pc/disk64.tar src/c4ix/
 PHONY += test-c4ix-compat32
 # ... and the 32-bit Doom on it, with a display and sound (C5): the images'
 # 32-bit c4ix-doom.c4r and libc4ix.c4s, the games' shareware WAD
+# ... and its signals on CPU 1 while the CPUs run at once, 32 and 64 bits
+# (test-c4ix-cpu1sig.sh): a handler's first run there asked CPU 0 through
+# records the engine's 32-bit copy laid out otherwise, and CPU 1 waited for
+# ever (PostgreSQL's fast shutdown at 2 CPUs); test-c4pc runs it too
+test-c4ix-cpu1sig: c4pc-host64w c4ix.c4r $(LC32_BIN) $(LC64_BIN) $(C4RLINK) c4bb-images .c4pc/disk64.tar src/c4ix/tests/cpu1sig.c
+	bash $(C4PC_TESTS)/test-c4ix-cpu1sig.sh < /dev/null
+PHONY += test-c4ix-cpu1sig
 test-c4ix-compat32-doom: c4pc-host64w c4ix.c4r .c4pc/disk64.tar
 	bash $(C4PC_TESTS)/test-c4ix-compat32-doom.sh < /dev/null
 PHONY += test-c4ix-compat32-doom

@@ -359,6 +359,9 @@ bash src/c4pc/tests/test-c4ix-fifo.sh || fail=1
 bash src/c4pc/tests/test-c4ix-pipe.sh || fail=1
 # socketpair: both ways, shut, gone, fork and exec (test-c4ix-socketpair.sh): 32 and 64 bits
 bash src/c4pc/tests/test-c4ix-socketpair.sh || fail=1
+# Signals on CPU 1 with the CPUs at once (test-c4ix-cpu1sig.sh): 32 bits on
+# the 64-bit kernel, and 64
+if [ -z "${NO_W64:-}" ]; then bash src/c4pc/tests/test-c4ix-cpu1sig.sh || fail=1; fi
 # A disk's files, changed and then dropped from the cache
 # (test-c4ix-dropped.sh): 32 and 64 bits
 bash src/c4pc/tests/test-c4ix-dropped.sh || fail=1

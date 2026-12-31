@@ -93,7 +93,8 @@ static int usage() {
     ufprintf(STDERR, "       cedb off              stop, and not at boot\n");
     ufprintf(STDERR, "       cedb                  whether it is on\n");
     ufprintf(STDERR, "       cedb -d|-f [OPTIONS]  serve, in the background or the foreground\n");
-    ufprintf(STDERR, "       cedb -1 [OPTIONS] REQUEST...   the answers on standard output (REQUEST -: each line of standard input)\n");
+    ufprintf(STDERR, "       cedb -1 [OPTIONS] REQUEST...   the answers on standard output (REQUEST -: each line of standard input;\n");
+    ufprintf(STDERR, "                                      -T FILE: a line a request there, its verb, ms and cycles)\n");
     ufprintf(STDERR, "       cedb load N [-D DIR] [--part BYTES] [PG]   build N of the store copied into PostgreSQL (plan-cepg;\n");
     ufprintf(STDERR, "                                      images in parts of BYTES, 1 MB)\n");
     ufprintf(STDERR, "       cedb drop N [PG]               build N taken out of PostgreSQL\n");
@@ -1761,11 +1762,24 @@ static int pgopen() {
     return 0;
 }
 
-// cedb -1 -: each line of standard input a request, its answer on standard
-// output as -1 writes one (head, JSON, a newline)
+// cedb -1 [-T FILE] -: each line of standard input a request, its answer on standard
+// output as -1 writes one (head, JSON, a newline); with -T, FILE gets a line a request:
+// its verb, its milliseconds and the machine's cycles (as u32s: a request of more than
+// 2^31 cycles wraps them, its milliseconds still right)
+static char *tfile;
+// V (0 or more) in decimal at O: its end
+static char *ulltoa_(long long v, char *o) {
+    char d[24];
+    int n;
+    n = 0;
+    d[n++] = '0' + (int)(v % 10); v = v / 10;
+    while (v) { d[n++] = '0' + (int)(v % 10); v = v / 10; }
+    while (n) *o++ = d[--n];
+    return o;
+}
 static int fromstdin() {
-    char *b, *nb, *p, *q;
-    int n, cap, got, st, s;
+    char *b, *nb, *p, *q, line[64], *o;
+    int n, cap, got, st, s, tfd, t0, c0, k;
     cap = 65536; n = 0;
     if (!(b = (char *)malloc(cap + 1))) return 1;
     while ((got = uread(STDIN, b + n, cap - n)) > 0) {
@@ -1776,6 +1790,8 @@ static int fromstdin() {
         }
     }
     b[n] = 0;
+    tfd = -1;
+    if (tfile && (tfd = uopen(tfile, O_WR | O_CREATE | O_TRUNCATE)) < 0) { ufprintf(STDERR, "%s: cannot write %s\n", me, tfile); return 1; }
     p = b;
     while (*p) {
         q = p;
@@ -1783,12 +1799,25 @@ static int fromstdin() {
         if (*q) *q++ = 0;
         n = ustrlen(p);
         if (n && p[n - 1] == 13) p[n - 1] = 0;
+        t0 = __time(); c0 = ucycles();
         st = answer(p);
         s = head(st);
         write(STDOUT, ob + s, on_ - s);
         write(STDOUT, "\n", 1);
+        if (tfd >= 0) {
+            c0 = ucycles() - c0; t0 = __time() - t0;
+            o = line; k = 0;
+            while (p[k] && p[k] != ' ' && k < 16) *o++ = p[k++];
+            if (!k) o = ustpcpy(o, "(empty)");
+            *o++ = ' '; uitoa(t0, o); o = o + ustrlen(o); *o++ = ' ';
+            // the cycles as a u32, in decimal
+            o = ulltoa_((long long)c0 < 0 ? (long long)c0 + (long long)65536 * 65536 : (long long)c0, o);
+            *o++ = 10;
+            write(tfd, line, o - line);
+        }
         p = q;
     }
+    if (tfd >= 0) uclose(tfd);
     free(b);
     return 0;
 }
@@ -1827,6 +1856,7 @@ int main(int argc, char **argv) {
         }
         else if (!ustrcmp(argv[k], "-U")) pguser = argv[k + 1];
         else if (!ustrcmp(argv[k], "-B")) pgdb = argv[k + 1];
+        else if (!ustrcmp(argv[k], "-T")) tfile = argv[k + 1];
         else if (!ustrcmp(argv[k], "--part") && uatoi(argv[k + 1]) >= 16) cepg_part = uatoi(argv[k + 1]);
         else if (!ustrcmp(argv[k], "--copy") && (!ustrcmp(argv[k + 1], "binary") || !ustrcmp(argv[k + 1], "text"))) cepg_binary = !ustrcmp(argv[k + 1], "binary");
         else if (!ustrcmp(argv[k], "--index-first") && (!ustrcmp(argv[k + 1], "yes") || !ustrcmp(argv[k + 1], "no"))) cepg_index_first = !ustrcmp(argv[k + 1], "yes");

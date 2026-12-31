@@ -33,12 +33,12 @@ enum { SOCK_STREAM = 1, SOCK_DGRAM = 2, SOCK_RAW = 3,
        SOCK_RDM = 4, SOCK_SEQPACKET = 5, // Linux numbers; socket() refuses them
        SOCK_NONBLOCK = 2048,            // C4IX's O_NONBLOCK, as Linux's is its own
        SOCK_CLOEXEC = 524288 };
-// (macros of themselves, for a program that asks #ifdef: Perl's Socket)
+// (macros of themselves where libc does what they ask, for a program that
+// asks #ifdef: Perl's Socket; not SO_BINDTODEVICE and the like, or Busybox
+// would take a path it has no struct ifreq for)
 #define SOCK_STREAM SOCK_STREAM
 #define SOCK_DGRAM SOCK_DGRAM
 #define SOCK_RAW SOCK_RAW
-#define SOCK_RDM SOCK_RDM
-#define SOCK_SEQPACKET SOCK_SEQPACKET
 #define SOCK_NONBLOCK SOCK_NONBLOCK
 #define SOCK_CLOEXEC SOCK_CLOEXEC
 // a socket's options (setsockopt, getsockopt): those not noted are kept
@@ -66,8 +66,6 @@ enum { SOL_SOCKET = 1,
 #define SO_REUSEPORT SO_REUSEPORT
 #define SO_RCVLOWAT SO_RCVLOWAT
 #define SO_SNDLOWAT SO_SNDLOWAT
-#define SO_BINDTODEVICE SO_BINDTODEVICE
-#define SO_RCVBUFFORCE SO_RCVBUFFORCE
 #define SO_RCVTIMEO SO_RCVTIMEO
 #define SO_SNDTIMEO SO_SNDTIMEO
 #define SO_ACCEPTCONN SO_ACCEPTCONN
@@ -76,10 +74,8 @@ enum { MSG_OOB = 1, MSG_PEEK = 2,       // MSG_PEEK: EOPNOTSUPP
        MSG_WAITALL = 256, MSG_NOSIGNAL = 16384 };
 #define MSG_OOB MSG_OOB
 #define MSG_PEEK MSG_PEEK
-#define MSG_DONTROUTE MSG_DONTROUTE
 #define MSG_TRUNC MSG_TRUNC
 #define MSG_DONTWAIT MSG_DONTWAIT
-#define MSG_EOR MSG_EOR
 #define MSG_WAITALL MSG_WAITALL
 #define MSG_NOSIGNAL MSG_NOSIGNAL
 enum { SHUT_RD = 0, SHUT_WR = 1, SHUT_RDWR = 2 };

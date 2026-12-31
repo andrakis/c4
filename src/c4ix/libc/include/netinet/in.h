@@ -23,19 +23,15 @@ struct sockaddr_in {
 
 enum { IPPROTO_IP = 0, IPPROTO_ICMP = 1, IPPROTO_TCP = 6, IPPROTO_UDP = 17,
        IPPROTO_IPV6 = 41, IPPROTO_RAW = 255 };
-// (macros of themselves, for a program that asks #ifdef: Perl's Socket)
+// (macros of themselves where libc does what they ask: sys/socket.h)
 #define IPPROTO_IP IPPROTO_IP
 #define IPPROTO_ICMP IPPROTO_ICMP
 #define IPPROTO_TCP IPPROTO_TCP
 #define IPPROTO_UDP IPPROTO_UDP
-#define IPPROTO_IPV6 IPPROTO_IPV6
-#define IPPROTO_RAW IPPROTO_RAW
 // IPPROTO_IP's options: kept and read back, no effect
 enum { IP_TOS = 1, IP_TTL = 2, IP_MULTICAST_IF = 32, IP_MULTICAST_TTL = 33 };
 #define IP_TOS IP_TOS
 #define IP_TTL IP_TTL
-#define IP_MULTICAST_IF IP_MULTICAST_IF
-#define IP_MULTICAST_TTL IP_MULTICAST_TTL
 #define INADDR_ANY       ((in_addr_t)0x00000000)
 #define INADDR_BROADCAST ((in_addr_t)0xffffffff)
 #define INADDR_NONE      ((in_addr_t)0xffffffff)
@@ -61,7 +57,6 @@ extern struct in6_addr in6addr_loopback;   // ::1
 #define IN6ADDR_ANY_INIT { { 0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0 } }
 #define IN6ADDR_LOOPBACK_INIT { { 0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,1 } }
 enum { IPV6_V6ONLY = 26 };
-#define IPV6_V6ONLY IPV6_V6ONLY
 int __c4ix_in6is(const struct in6_addr *a, int what);
 #define IN6_IS_ADDR_UNSPECIFIED(a) __c4ix_in6is((a), 0)
 #define IN6_IS_ADDR_LOOPBACK(a)    __c4ix_in6is((a), 1)

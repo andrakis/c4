@@ -394,7 +394,7 @@ extern int *BB_GLOBAL_CONST bb_errno;
 # define bb_cached_errno_ptr 1
 #endif
 
-#if !(ULONG_MAX > 0xffffffff)
+#if !(ULONG_MAX > 0xffffffff) && !defined(__c4__)
 /* Only 32-bit CPUs need this, 64-bit ones use inlined version */
 uint64_t bb_bswap_64(uint64_t x) FAST_FUNC;
 #endif

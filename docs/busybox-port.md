@@ -736,6 +736,7 @@ Not needed after all: `memrchr`, `strverscmp`, `strsignal`, and
 | `0031-less-lineno-word` | `less` keeps each line's number in the `sizeof(uint32_t)` bytes before it, not 4: C4IX's `uint32_t` is a word, 8 bytes at 64 bits, and the store wrote over the line's first 4 bytes, so every line showed empty |
 | `0026-ar-size-limit-unsigned` | `ar`'s size limit `MAX10CHARS`, `UINT_MAX-1` in an enum, compared as a `long long` literal (4294967294 at 32 bits): an enum constant is an `int` (C99 6.7.2.2), so it was -2, and with plan-2gb A4's 8-byte `off_t` at 32 bits every member was "bigger than ar can handle" (gcc makes the constant unsigned) |
 | `0033-time-elvis` | `time`'s default format, `getenv("TIME") ? : default_format`, written out: c4lc does not take gcc's `?:` with its middle left out ("bad expression"; C99 has no such form). plan-shtools, 2026-12-31 |
+| `0034-platform-le32-c4lc` | `get_unaligned_le32`, `get_unaligned_be32`, `get_le32` and `move_from_unaligned32` put the four bytes together, in functions: they were gcc statement expressions (unxz's `xz_dec_stream.c`: "bad expression"), and C4IX's `uint32_t` is a word, 8 bytes at 64 bits, which their 4-byte `memcpy` filled only half of (gunzip's trailer, `od` and `hexdump`); and `bb_bswap_64` is libc's `bswap_64` at 32 bits too (`sha512sum`): `bb_bswap_64.c` is no unit the 64-bit host builds link. plan-shtools, 2026-12-31 |
 
 The re-vendor of 2026-12-31 (plan-shtools, the user's three groups) added,
 to both builds: `pwd`, `kill`, `killall` and `test` (with `[` and `[[`),

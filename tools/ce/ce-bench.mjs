@@ -20,6 +20,10 @@
 //   node tools/ce/ce-bench.mjs --compare A.json B.json [--md FILE]
 //                      two runs side by side (1 CPU against 2): medians, p95s, throughput
 //
+// Where the oracle cannot answer (an image older than libjs/c4r.js reads),
+// the backends' answers are compared with each other instead, byte for
+// byte: CES1's first one is the reference, which PostgreSQL's must equal.
+//
 // The latency rounds ask each request of both backends in turn, which first
 // changing request by request, so that both see the same machine; each is
 // timed from its line sent to its answer read whole. A backend's answers are
@@ -96,12 +100,22 @@ const R = [...requests(o, { quick, all: false }), ...cmpRequests(o, { quick })];
 // the oracle's answers, worked out once
 const wants = new Map();
 const want = (line, be) => {
-  if (!wants.has(line)) wants.set(line, o.answer(line));
+  if (!wants.has(line)) { let w = null; try { w = o.answer(line); } catch (e) { w = null; } wants.set(line, w); }
   const w = wants.get(line);
-  return verbOf(line) === 'PING' && w.status === 200 ? { ...w, body: { ...w.body, backend: be } } : w;
+  return w && verbOf(line) === 'PING' && w.status === 200 ? { ...w, body: { ...w.body, backend: be } } : w;
 };
+// where the oracle cannot answer: CES1's first answer, which every other must equal
+const refs = new Map();
+const checked = { oracle: 0, between: 0 };
 const right = (line, be, got) => {
   const w = want(line, be);
+  if (!w) {
+    checked.between++;
+    if (!refs.has(line)) { if (be !== 'ces1' && bes.includes('ces1')) return null; refs.set(line, got); return true; }
+    const r = refs.get(line);
+    return got.status === r.status && got.body === r.body;
+  }
+  checked.oracle++;
   if (got.status !== w.status) return false;
   if (w.status !== 200) return true;
   try { return isDeepStrictEqual(JSON.parse(got.body), w.body); } catch { return false; }
@@ -129,6 +143,7 @@ for (let r = 0; r < rounds; r++) {
   for (let i = 0; i < R.length; i++) {
     const line = R[i];
     const order = (i + r) % 2 ? [...bes].reverse() : bes;
+    const gots = {};
     for (const be of order) {
       const t = now();
       let got;
@@ -137,7 +152,11 @@ for (let r = 0; r < rounds; r++) {
       const v = verbOf(line);
       (times[be][r][v] ||= []).push(ms);
       roundMs[be][r] += ms;
-      if (!right(line, be, got) && out.wrong[be].length < 50) out.wrong[be].push(`round ${r + 1}: ${line}: ${got.status} ${got.body.slice(0, 160)}`);
+      gots[be] = got;
+    }
+    // CES1's first, so that it is the reference where there is no oracle
+    for (const be of [...bes].sort((a, b) => (a === 'ces1' ? -1 : b === 'ces1' ? 1 : 0))) {
+      if (!right(line, be, gots[be]) && out.wrong[be].length < 50) out.wrong[be].push(`round ${r + 1}: ${line}: ${gots[be].status} ${gots[be].body.slice(0, 160)}`);
     }
   }
   ph.end = utc();
@@ -160,6 +179,8 @@ for (const be of bes) {
   out.latency[be] = { cold, warm, coldSecs: roundMs[be][0] / 1000, roundSecs: warmRounds.reduce((a, b) => a + b, 0) / warmRounds.length / 1000 };
 }
 
+out.checked = { ...checked, noOracle: [...wants.values()].filter(w => !w).length };
+say(`Checked: ${checked.oracle} answers against the oracle; ${checked.between} (${out.checked.noOracle} requests the oracle cannot answer: an image older than libjs/c4r.js reads) between the backends, CES1's the reference.`);
 for (const be of bes) {
   const n = out.wrong[be].length;
   say(n ? `**${be}: ${n}${n === 50 ? '+' : ''} answers not the oracle's**, the first: ${out.wrong[be].slice(0, 3).join('; ')}` : `${be}: every answer the oracle's (${R.length * rounds} of them).`);
@@ -202,7 +223,7 @@ if (clients.length) {
           const t = now();
           const got = await c.ask(line);
           lat.push(now() - t);
-          if (!right(line, be, got)) wrong++;
+          if (right(line, be, got) === false) wrong++;
         }
       }));
       const wall = (now() - t0) / 1000;

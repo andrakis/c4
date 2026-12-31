@@ -126,7 +126,7 @@ if [ -n "${CE_PG64:-}" ]; then
   cep "ce pg load 1 ($(grep '^CEP load rc=0' $W/out.txt | sed 's/.* rc=0 //'))" '^CEP load rc=0' load
   cep "ce pg load 1 again: refused" '^CEP again rc=1 1$' again
   cep "ce pg init on a cluster there, running: fine" '^CEP reinit rc=0' reinit
-  cep "ce on --roles db --backend pg" '^CEP on rc=0' on
+  cep "ce on --roles db --backend pg, PostgreSQL stopped and its log directory gone (as after a boot)" '^CEP on rc=0' on
   cep "... cedb on 7070 answering from PostgreSQL" '^CEP ping: {"cedb":1,"backend":"pg","build":1}' ping
   cep "... a build's images from it" '^CEP images: {"build":1,"items":\[{"id":0,' images
   cep "... ce.conf: backend = pg" '^CEP conf: backend = pg' conf

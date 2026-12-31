@@ -738,6 +738,7 @@ Not needed after all: `memrchr`, `strverscmp`, `strsignal`, and
 | `0033-time-elvis` | `time`'s default format, `getenv("TIME") ? : default_format`, written out: c4lc does not take gcc's `?:` with its middle left out ("bad expression"; C99 has no such form). plan-shtools, 2026-12-31 |
 | `0034-platform-le32-c4lc` | `get_unaligned_le32`, `get_unaligned_be32`, `get_le32` and `move_from_unaligned32` put the four bytes together, in functions: they were gcc statement expressions (unxz's `xz_dec_stream.c`: "bad expression"), and C4IX's `uint32_t` is a word, 8 bytes at 64 bits, which their 4-byte `memcpy` filled only half of (gunzip's trailer, `od` and `hexdump`); and `bb_bswap_64` is libc's `bswap_64` at 32 bits too (`sha512sum`): `bb_bswap_64.c` is no unit the 64-bit host builds link. plan-shtools, 2026-12-31 |
 | `0035-dd-bs-max-signed-size` | `dd`'s largest block is `LONG_MAX`: C4IX's `size_t` is signed, so `((size_t)-1L)/2` was 0 and every `bs=` was "not in 1..0 range". plan-shtools, 2026-12-31 |
+| `0036-unzip-headers-c4lc` | `unzip`'s local, central-directory and end-of-directory headers filled field by field from the bytes read (`FIX_ENDIANNESS_*`): c4lc has no packed structs, so the fields were not at their bytes' offsets, and `uint32_t` is 8 bytes at 64 bits; the central directory's fields copied into the local header's one by one; the `BUG` size checks left out. plan-shtools, 2026-12-31 |
 
 The re-vendor of 2026-12-31 (plan-shtools, the user's three groups) added,
 to both builds: `pwd`, `kill`, `killall` and `test` (with `[` and `[[`),

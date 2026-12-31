@@ -194,6 +194,73 @@ do { if (BB_BIG_ENDIAN) { \
 	(cde).fmt.cdf_offset = SWAP_LE32((cde).fmt.cdf_offset); \
 }} while (0)
 
+#ifdef __c4__
+/* C4IX (c4lc): no packed structs, so the fields of the three below are not
+ * at their bytes' offsets, and C4IX's uint32_t is a word, 8 bytes at 64
+ * bits. What xread put in raw is copied aside and each field filled from
+ * its own bytes (little endian), where FIX_ENDIANNESS_* is used anyway. */
+static unsigned bb_zip16(const uint8_t *b)
+{
+	return b[0] | (b[1] << 8);
+}
+static uint32_t bb_zip32(const uint8_t *b)
+{
+	return (uint32_t)b[0] | ((uint32_t)b[1] << 8) | ((uint32_t)b[2] << 16) | ((uint32_t)b[3] << 24);
+}
+static void bb_zip_fmt(zip_header_t *z)
+{
+	uint8_t r[ZIP_HEADER_LEN];
+	memcpy(r, z->raw, ZIP_HEADER_LEN);
+	z->fmt.version = bb_zip16(r + 0);
+	z->fmt.zip_flags = bb_zip16(r + 2);
+	z->fmt.method = bb_zip16(r + 4);
+	z->fmt.modtime = bb_zip16(r + 6);
+	z->fmt.moddate = bb_zip16(r + 8);
+	z->fmt.crc32 = bb_zip32(r + 10);
+	z->fmt.cmpsize = bb_zip32(r + 14);
+	z->fmt.ucmpsize = bb_zip32(r + 18);
+	z->fmt.filename_len = bb_zip16(r + 22);
+	z->fmt.extra_len = bb_zip16(r + 24);
+}
+static void bb_cdf_fmt(cdf_header_t *c)
+{
+	uint8_t r[CDF_HEADER_LEN];
+	memcpy(r, c->raw, CDF_HEADER_LEN);
+	c->fmt.version_made_by = bb_zip16(r + 0);
+	c->fmt.version_needed = bb_zip16(r + 2);
+	c->fmt.cdf_flags = bb_zip16(r + 4);
+	c->fmt.method = bb_zip16(r + 6);
+	c->fmt.modtime = bb_zip16(r + 8);
+	c->fmt.moddate = bb_zip16(r + 10);
+	c->fmt.crc32 = bb_zip32(r + 12);
+	c->fmt.cmpsize = bb_zip32(r + 16);
+	c->fmt.ucmpsize = bb_zip32(r + 20);
+	c->fmt.filename_len = bb_zip16(r + 24);
+	c->fmt.extra_len = bb_zip16(r + 26);
+	c->fmt.file_comment_length = bb_zip16(r + 28);
+	c->fmt.disk_number_start = bb_zip16(r + 30);
+	c->fmt.internal_attributes = bb_zip16(r + 32);
+	c->fmt.external_attributes = bb_zip32(r + 34);
+	c->fmt.relative_offset_of_local_header = bb_zip32(r + 38);
+}
+static void bb_cde_fmt(cde_t *c)
+{
+	uint8_t r[CDE_LEN];
+	memcpy(r, c->raw, CDE_LEN);
+	c->fmt.this_disk_no = bb_zip16(r + 0);
+	c->fmt.disk_with_cdf_no = bb_zip16(r + 2);
+	c->fmt.cdf_entries_on_this_disk = bb_zip16(r + 4);
+	c->fmt.cdf_entries_total = bb_zip16(r + 6);
+	c->fmt.cdf_size = bb_zip32(r + 8);
+	c->fmt.cdf_offset = bb_zip32(r + 12);
+}
+# undef FIX_ENDIANNESS_ZIP
+# undef FIX_ENDIANNESS_CDF
+# undef FIX_ENDIANNESS_CDE
+# define FIX_ENDIANNESS_ZIP(zip) bb_zip_fmt(&(zip))
+# define FIX_ENDIANNESS_CDF(cdf) bb_cdf_fmt(&(cdf))
+# define FIX_ENDIANNESS_CDE(cde) bb_cde_fmt(&(cde))
+#else
 struct BUG {
 	/* Check the offset of the last element, not the length.  This leniency
 	 * allows for poor packing, whereby the overall struct may be too long,
@@ -208,6 +275,7 @@ struct BUG {
 	char BUG_cde_must_be_16_bytes[
 		sizeof(cde_t) == CDE_LEN ? 1 : -1];
 };
+#endif
 
 
 enum { zip_fd = 3 };
@@ -823,8 +891,22 @@ int unzip_main(int argc, char **argv)
 			 * ...not really. An archive was seen with cdf.extra_len == 6 but
 			 * zip.extra_len == 0.
 			 */
+#  ifdef __c4__
+			/* (field by field: the two structs' padding differs) */
+			zip.fmt.version = cdf.fmt.version_needed;
+			zip.fmt.zip_flags = cdf.fmt.cdf_flags;
+			zip.fmt.method = cdf.fmt.method;
+			zip.fmt.modtime = cdf.fmt.modtime;
+			zip.fmt.moddate = cdf.fmt.moddate;
+			zip.fmt.crc32 = cdf.fmt.crc32;
+			zip.fmt.cmpsize = cdf.fmt.cmpsize;
+			zip.fmt.ucmpsize = cdf.fmt.ucmpsize;
+			zip.fmt.filename_len = cdf.fmt.filename_len;
+			zip.fmt.extra_len = cdf.fmt.extra_len;
+#  else
 			memcpy(&zip.fmt.version,
 				&cdf.fmt.version_needed, ZIP_HEADER_LEN);
+#  endif
 			xlseek(zip_fd,
 				SWAP_LE32(cdf.fmt.relative_offset_of_local_header) + 4 + ZIP_HEADER_LEN,
 				SEEK_SET);

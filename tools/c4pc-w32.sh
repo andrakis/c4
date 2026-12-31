@@ -59,5 +59,22 @@ if command -v gdb > /dev/null; then
     echo "c4pc-w32.sh: the 32-bit engine lays a machine or an MMU out otherwise than the 64-bit one:" >&2
     diff "$dir/l64.txt" "$dir/l32.txt" | head -20 >&2; rm -f "$out"; exit 1
   fi
+  # ... and the parallel engine's CPUs (par.c): the 32-bit copy asks CPU 0
+  # through the same records. A CPU's was 24 bytes shorter there (its words
+  # 4 bytes), and CPU 1 of a 64-bit machine waited for ever for an answer
+  # to a 32-bit task's opcode
+  if [ -f "$dir/raw/par.o" ]; then
+    gcc $(echo "$cflags" | sed 's/-Werror=[a-z-]*//g') -DC4PC_W64 -c "$src/par.c" -o "$dir/p64.o"
+    for st in par pcpu smp; do
+      gdb -batch -ex "ptype /o struct $st" "$dir/p64.o" 2> /dev/null | grep -v local_pad | sed 's/|.*\*\//|/'
+    done > "$dir/p64.txt"
+    for st in par pcpu smp; do
+      gdb -batch -ex "ptype /o struct $st" "$dir/raw/par.o" 2> /dev/null | grep -v local_pad | sed 's/|.*\*\//|/'
+    done > "$dir/p32.txt"
+    if ! cmp -s "$dir/p64.txt" "$dir/p32.txt" || [ ! -s "$dir/p64.txt" ]; then
+      echo "c4pc-w32.sh: the 32-bit engine lays the parallel engine's CPUs (par.c) out otherwise than the 64-bit one:" >&2
+      diff "$dir/p64.txt" "$dir/p32.txt" | head -20 >&2; rm -f "$out"; exit 1
+    fi
+  fi
 fi
 echo "c4pc-w32.sh: $out, $(nm -g --defined-only "$out" | wc -l) names"

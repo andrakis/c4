@@ -4284,7 +4284,7 @@ SFTP_SRCS := third_party/openssh/FILES $(shell find third_party/openssh -name "*
 CA_ROOTS := third_party/ca-certificates/ca-certificates.crt
 BR_SRCS := third_party/bearssl/FILES $(shell find third_party/bearssl/src third_party/bearssl/inc -name "*.[ch]") \
 	$(wildcard $(SRCS)/c4ix/tls/*.[ch]) $(SRCS)/c4ix/include/c4ix_accel.h tools/br-build.sh
-.c4pc/disk64.tar: c4ix.c4r c4sc.c4r c4cc cpp.c4r c4ke.c4r $(LC64_BIN) $(C4RLINK) $(C4LC_LISP) $(C4PC_SRC)/disk64.sh $(C4PC_D64_SRCS) $(DB_SRCS) tools/db-build.sh \
+.c4pc/disk64.tar: c4ix.c4r c4sc.c4r c4cc cpp.c4r c4ke.c4r $(LC64_BIN) $(C4RLINK) $(C4LC_LISP) $(C4PC_SRC)/disk64.sh $(C4PC_SRC)/busybox-ilp64-off.txt $(C4PC_D64_SRCS) $(DB_SRCS) tools/db-build.sh \
                   $(DOAS_SRCS) tools/doas-build.sh \
                   $(SFTP_SRCS) tools/sftp-build.sh $(BR_SRCS) $(CA_ROOTS) $(wildcard ports/*/c4-images.sh ports/*/*.[ch] ports/*/c4/headers.txt ports/*/c4/include/*.h) tools/port-headers.sh \
                   third_party/busybox/FILES $(wildcard third_party/busybox/*/*.[ch] third_party/busybox/*/*/*.[ch]) \

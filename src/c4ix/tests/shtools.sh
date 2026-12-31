@@ -21,6 +21,9 @@ P0=$PATH
 if [ -n "${SHTOOLS_HOST:-}" ]; then P3="env "; else P3=/bin/; PATH=/usr/busybox/mmu/bin:/usr/busybox/bin:$PATH; fi
 t() {
     name=$1; want=$2; shift 2
+    # SHTOOLS_OFF: applets this Busybox leaves out (the 64-bit ILP64 disk,
+    # src/c4pc/busybox-ilp64-off.txt): their checks not run, by NAME's first part
+    case " ${SHTOOLS_OFF:-} " in *" ${name%%-*} "*) return 0 ;; esac
     got=$(eval "$*" 2>&1)
     if [ "$got" = "$want" ]; then n=$((n + 1)); echo "ok    $name"
     else bad=$((bad + 1)); echo "FAIL  $name: want [$want] got [$got]"; fi
@@ -94,5 +97,9 @@ t patch "one${nl}TWO${nl}three" 'head -3 five.txt > p1.txt; sed "s/two/TWO/" p1.
 
 # every new name on the default PATH (C4IX's: /bin, then /usr/bin)
 [ -n "${SHTOOLS_HOST:-}" ] ||
-t onpath "" 'for c in pwd kill test dd du cksum sum md5sum sha1sum sha256sum sha512sum base64 nohup tty yes nproc printenv which time truncate link unlink tac rev fold paste nl expand unexpand split strings hexdump xxd watch cal factor tsort usleep logname shuf gzip zcat bzip2 bunzip2 bzcat unxz xzcat unzip cpio patch killall; do PATH=$P0 command -v $c > /dev/null || echo "no $c"; done'
+t onpath "" 'for c in pwd kill test dd du cksum sum md5sum sha1sum sha256sum sha512sum base64 nohup tty yes nproc printenv which time truncate link unlink tac rev fold paste nl expand unexpand split strings hexdump xxd watch cal factor tsort usleep logname shuf gzip zcat bzip2 bunzip2 bzcat unxz xzcat unzip cpio patch killall; do case " ${SHTOOLS_OFF:-} " in *" $c "*) continue ;; esac; PATH=$P0 command -v $c > /dev/null || echo "no $c"; done'
+# ... and what SHTOOLS_OFF names is in none of the folders the disk left it
+# out of: /usr/bin and Busybox's (gunzip in /bin is C4IX's own)
+[ -z "${SHTOOLS_OFF:-}" ] ||
+t offpath "" 'for c in $SHTOOLS_OFF; do for d in /usr/bin /usr/busybox/bin /usr/busybox/mmu/bin; do [ -e $d/$c ] && echo "$d/$c there"; done; done; true'
 echo "shtools: $n ok, $bad failed"

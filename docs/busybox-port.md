@@ -756,6 +756,15 @@ can run (perl's `` `pwd` `` and `Cwd`'s `/bin/pwd`, `find -exec test`,
 (`src/c4ix/tests/shtools.sh`, by `/bin/ash`; `shtools.xz` and `shtools.zip`
 are its data, which nothing in C4IX makes).
 
+At 64 bits with ILP64, c4lc's default (`int` a word: plan-lp64), `md5sum`,
+`sha1sum`, `sha256sum`, `gzip` and `zcat` (and Busybox's own `gunzip`) are
+wrong: their hashes and crc are 32-bit arithmetic that has to wrap. So the
+default 64-bit disk leaves their names out (`src/c4pc/busybox-ilp64-off.txt`,
+read by `src/c4pc/disk64.sh` and `test-c4ix-shtools`, which checks that
+they are absent there); with `PORTS_LP64=1`, Busybox LP64, they are in and
+right (`make PORTS_LP64=1 test-c4ix-shtools`). Put them back -- take the
+file away -- when LP64 is the 64-bit disk's default.
+
 The re-vendor of 2026-12-27 (plan-shell D11) added `timeout`, `seq`, `less`,
 `uptime`, `reset`, `clear` and `stty` to both builds (`src/tests/bbport/bb-config.sh`),
 in `/usr/bin` from the NOMMU one, with `/usr/bin/more` a script that runs

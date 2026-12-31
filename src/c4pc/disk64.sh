@@ -257,6 +257,14 @@ sed -e 's/^BIN_ALL = .*/BIN_ALL = '"$(echo $C4IX_USER $C4IX_ARC_USER vmd cedb ce
     -e 's|^\t\tgetpasstest: c4ix-getpasstest.c4r$|&\n\t\tlp64-libctest: c4ix-lp64-libctest.c4r\n\t\tlp64-unixtest: c4ix-lp64-unixtest.c4r\n\t\tlp64-nettest: c4ix-lp64-nettest.c4r|' \
     -e 's|^\t#@ce$|\tvar/:\n\t\tce/:\n\t\t\twww/:\n\t\t\t\tindex.html: c4ix-ce-index.html\n\t\t\t\tce.js: c4ix-ce-ce.js\n\t\t\t\tce-lib.js: c4ix-ce-ce-lib.js\n\t\t\t\tce.css: c4ix-ce-ce.css\n\t\t\tlib/:\n\t\t\t\tapi.lisp: c4ix-ce-api.lisp|' \
     src/c4bb/fs/c4ix.vfs.txt > $T/c4ix.vfs.in
+# ... and, ILP64 (the default), without the Busybox applets that are wrong
+# where int is a word (src/c4pc/busybox-ilp64-off.txt): their names out of
+# USR_BIN and BUSYBOX
+if [ "${PORTS_LP64:-}" != 1 ]; then
+    for w in $(grep -v '^#' src/c4pc/busybox-ilp64-off.txt); do
+        sed -i -e "/^\(USR_BIN\|BUSYBOX\) = /s/ $w\( \|\$\)/\1/" $T/c4ix.vfs.in
+    done
+fi
 C4IX_WORD=64 python3 -I src/c4bb/tests/vfs-games.py $T/c4ix.vfs.in "$OUT/c4ix.vfs.txt" \
     $(for p in $PORTS; do if ls "$OUT"/c4ix-$(basename $p)*.c4r > /dev/null 2>&1; then echo $p; fi; done)
 # ... and far enough from vfsload's MAX_ENTRIES (tools/vfs-count.py)

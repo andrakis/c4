@@ -1853,6 +1853,8 @@ void c4ix_dbg_loaded(struct task *t);
 void c4ix_dbg_gone(struct task *t);
 int  mmu_uva(int p);                   // a user region's memory as user mode sees it (else P)
 int  mmu_phys(int p);                  // ... and as it is in memory
+int  mmu_kreach();                     // the kernel's map as kernel mode's way into user addresses, for a moment (plan-procspace P3)
+void mmu_kreach_end(int o);            // ... and back to what mmu_kreach returned
 void mmu_init();                       // at boot: tables, and on
 extern int sched_bkl[2];               // the kernel lock (sched.c)
 #define sched_has_bkl() (smp_ncpu < 2 || sched_bkl[0] == cpu_self->id + 1)   // this CPU holds it

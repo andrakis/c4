@@ -31,6 +31,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createMachine, boot } from '../boot.js';
 import { STOP } from '../c4m.js';
+import { MMU } from '../mmu.js';
 import { typeBytes } from '../keys.js';
 import { Worker } from 'node:worker_threads';
 import { fileURLToPath } from 'node:url';
@@ -144,6 +145,20 @@ const vm = createMachine({ arenaMb: MB, mhz: 100, mmu: true, cpus: CPUS,
 // IPI_AT_TRAP=1 (simulated CPUs): every IPI held until its CPU takes a
 // trap, and taken at the handler's first instruction (c4m.js ipiAtTrap)
 if (process.env.IPI_AT_TRAP && vm.smp) for (const m of vm.smp.machines) m.ipiAtTrap = true;
+// The kernel's map: the first UDIR CPU 0 is given (mmu_cpu, at boot, before
+// any task runs). Since plan-procspace P3 each switch gives it the running
+// task's own directory, so what this test looks at from the host -- a
+// holder's page out, the pages the host keeps -- it looks at through the
+// kernel's map (kmap), as the kernel does where it reaches what may not be
+// the running task's (mmu_kreach), whatever CPU 0 runs at that moment.
+// Through CPU 0's UDIR as it was, a holder's pages were not there when it
+// ran the hog or the shell (CPUS=2 PARALLEL=1, 1 run in 3).
+let KDIR = 0;
+if (vm.mmu) {
+  const w32 = vm.mmu.write32.bind(vm.mmu);
+  vm.mmu.write32 = (x, v) => { if ((x & ~3) === MMU.UDIR && !KDIR) KDIR = v & -4096; w32(x, v); };
+}
+const kmap = fn => { const u = vm.udir; if (KDIR) vm.udir = KDIR; try { return fn(); } finally { vm.udir = u; } };
 boot(vm, new Uint8Array(readFileSync(process.env.C4IX_IMAGE || join(ROOT, 'c4ix32.c4r'))), ['c4ix32.c4r']);
 const text = (from = 0) => Buffer.from(out.slice(from)).toString('latin1');
 // On threads (PARALLEL=1) CPU 0 sleeps and parks for real, and answers
@@ -240,17 +255,19 @@ check(new RegExp(`hog \\d+: ${HOG} MB intact`).test(t), `the hog has ${HOG} MB o
 // (user addresses are handed out in order), word j of it seed + i + j * 7
 const firsts = [...text(h0).matchAll(/(?:hold|spin) (\d+): \d+ MB filled, the first at (0x[0-9a-f]+)/g)].map(m => ({ task: m[1], va: parseInt(m[2], 16) }));
 let seen = null;
-for (const f of firsts) {
-  for (let i = 0; i < HOLD && !seen; i++) {
-    for (let p = f.va + i * 0x100000; p < f.va + (i + 1) * 0x100000; p += 4096) {
-      if (vm.kswap(p) >= 0) { seen = { task: f.task, block: f.va + i * 0x100000, p, i }; break; }
+kmap(() => {
+  for (const f of firsts) {
+    for (let i = 0; i < HOLD && !seen; i++) {
+      for (let p = f.va + i * 0x100000; p < f.va + (i + 1) * 0x100000; p += 4096) {
+        if (vm.kswap(p) >= 0) { seen = { task: f.task, block: f.va + i * 0x100000, p, i }; break; }
+      }
     }
+    if (seen) break;
   }
-  if (seen) break;
-}
+});
 if (seen) {
   const seed = (Math.imul(Number(seen.task), 1000003) + seen.i) | 0, j0 = (seen.p - seen.block) / 4;
-  const ok = [0, 1, 500, 1023].every(j => vm.kld32(seen.p + 4 * j) === ((seed + (j0 + j) * 7) | 0));
+  const ok = kmap(() => [0, 1, 500, 1023].every(j => vm.kld32(seen.p + 4 * j) === ((seed + (j0 + j) * 7) | 0)));
   check(ok, `the kernel reads holder ${seen.task}'s page at 0x${seen.p.toString(16)}, which is out, from the host's copy`);
 } else check(false, 'a page of a holder\'s is out after the hog has run', swapLines(run('dmesg')).map(x => JSON.stringify(x)).join('\n'));
 
@@ -286,7 +303,7 @@ if (CPUS > 1) {
 // each is a page the kernel's map has out, at its slot. The programs have
 // all gone, and their pages with them.
 const outSlots = new Set();
-for (let p = 0x10000000; p < 0x20000000; p += 4096) { const s = vm.kswap(p); if (s >= 0) outSlots.add(s); }
+kmap(() => { for (let p = 0x10000000; p < 0x20000000; p += 4096) { const s = vm.kswap(p); if (s >= 0) outSlots.add(s); } });
 const kept = [...vm.dev.swapPages.keys()];
 check(kept.every(s => outSlots.has(s)), `the host keeps ${kept.length} pages, each a page out of a task still there (${outSlots.size} out)`,
   kept.filter(s => !outSlots.has(s)).join(' '));

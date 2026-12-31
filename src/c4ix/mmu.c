@@ -18,14 +18,17 @@
 // none of them is the kernel's, and memory can move under them: a block
 // a task asks for has no memory until it is touched, and swap (below)
 // puts the pages nobody has used lately out to the host and brings them
-// back wherever there is room. The kernel's map (mmu_kdir) maps every user
-// address there is to its memory; kernel mode, untranslated, reaches a
-// user address through it (libjs's user window, c4m.js kpa) as readily
-// as its own, so a pointer a task passes in a syscall is one the kernel
-// can follow once it has checked it (uaccess) against the task's own
-// tables. A fork's copies (mmu_fork) are the one exception to an address
-// being one region's: the map marks their pages PTE_ALIAS, and the host
-// takes the running task's own frame there (MMU_TDIR). What the kernel hands user mode is the user address of its
+// back wherever there is room. Kernel mode, untranslated, reaches a user
+// address through the running task's own directory (MMU_UDIR, written at
+// each switch: plan-procspace P3; libjs's user window, c4m.js kpa) as
+// readily as its own, so a pointer a task passes in a syscall is one the
+// kernel can follow once it has checked it (uaccess) against those same
+// tables. The kernel's map (mmu_kdir) maps every user address there is to
+// its memory: a kernel task's UDIR, and the kernel's reach, for a moment,
+// into what is not the running task's (mmu_kreach). A fork's copies
+// (mmu_fork) are the one exception to an address being one region's: the
+// map marks their pages PTE_ALIAS, and the host takes the running task's
+// own frame there (MMU_TDIR). What the kernel hands user mode is the user address of its
 // memory (mmu_uva). Memory larger than the window's base keeps the
 // identity map (mmu_uoff 0), and no swap.
 //
@@ -40,7 +43,8 @@ int mmu_compat;                // 32-bit programs run here (MMU_WMODE takes 32: 
 static int mmu_wmodes[CPU_MAX];   // each CPU's MMU_WMODE as last written
 int mmu_uoff;                  // where user addresses start
 int mmu_short;                 // memory is short: allocations take the kernel lock (sched_light)
-static int *mmu_kdir;          // the kernel's map of every user address (UDIR)
+static int *mmu_kdir;          // the kernel's map of every user address
+static int mmu_udirs[CPU_MAX]; // each CPU's MMU_UDIR as last written: its task's directory, or mmu_kdir
 static int mmu_nalias;         // rings of a fork's copies (mmu_fork): pages marked PTE_ALIAS somewhere
 static int mmu_tdirs[CPU_MAX]; // each CPU's MMU_TDIR as last written
 static int mmu_gen;            // bumped when a page leaves a space no CPU is running
@@ -674,12 +678,14 @@ static void mmu_kmap(struct urgn *r, int on) {
 // copy's is in its own space (MMU_KD); what no space has -- a shared map's
 // object, a region nobody owns yet or any more, a small block's slab (its
 // chunk's pages) -- is the kernel's map's alone. Swap, the faults and the
-// moves decide by the home; until UDIR is each task's own directory
-// (plan-procspace Q7), kernel mode still reaches a user address through the
-// kernel's map, so each change to a page's state is written there too, the
-// same word, and what tears a region down (mmu_frames_release, mmu_mapdrop,
-// mmu_unalias) still reads it there. mmu_homecheck says, once, on the
-// console, where the two part.
+// moves decide by the home, and kernel mode reaches a user address through
+// the running task's own directory (UDIR, at each switch: plan-procspace
+// Q7), where the engine finds a page out by its slot (kswap). The kernel's
+// map stays whole until P4: each change to a page's state is written there
+// too, the same word; a kernel task, and the kernel reaching what may not be
+// the running task's (mmu_kreach), go by it; and what tears a region down
+// (mmu_frames_release, mmu_mapdrop, mmu_unalias) still reads it there.
+// mmu_homecheck says, once, on the console, where the two part.
 #define MMU_HOMEDIR(r) ((r)->kd ? (r)->kd : (r)->dir && (r)->dir != mmu_dir && (r)->map != 2 && (r)->kind != UR_SLAB ? (r)->dir : mmu_kdir)
 static int *mmu_home(struct urgn *r, int va) {
     int *d;
@@ -810,6 +816,12 @@ static int *mmu_dir_out(struct task *t) {
 static void mmu_dir_free(int *d) {
     int k;
     if (!d || d == mmu_dir) return;
+    // kernel mode here goes by the kernel's map from now (the task's own
+    // trap, an exit or execve, may still look before it switches)
+    if (mmu_kdir && mmu_udirs[cpu_self->id] == (int)d) {
+        mmu_udirs[cpu_self->id] = (int)mmu_kdir;
+        *(int *)MMU_UDIR = (int)mmu_kdir;
+    }
     k = 0;
     while (k < MMU_DENTS) {
         if (d[k] & PTE_P) {
@@ -857,9 +869,6 @@ void mmu_task_done(struct task *t) {
     t->mmdir = 0;
 }
 
-// The switch (loader_switch, at every one): the incoming task's space on
-// this CPU. A kernel task leaves the last one in: it runs untranslated,
-// and the user task it is likely to go back to finds its own still there.
 // T's word, for this CPU's user mode: a 32-bit program's is the 32-bit
 // engine's (plan-compat32). Written when it changes, at a switch, and at an
 // execve that changes it
@@ -870,6 +879,34 @@ void mmu_wmode(struct task *t) {
     }
 }
 
+// Kernel mode's way into user addresses on this CPU (MMU_UDIR): D, written
+// when it changes
+static void mmu_udir(int d) {
+    if (mmu_udirs[cpu_self->id] != d) { mmu_udirs[cpu_self->id] = d; *(int *)MMU_UDIR = d; }
+}
+
+// The kernel's map as kernel mode's way in, for a moment: where the kernel
+// reaches, by its user address, memory that may not be the running task's
+// (mmap.c's own reads and writes of a shared map's object or of a page it
+// made for itself; uspace_copy's page that is out). What was there is
+// returned, for mmu_kreach_end to put back. plan-procspace P4, which ends
+// the kernel's map, takes these by frame.
+int mmu_kreach() {
+    int o;
+    if (!mmu_on || !mmu_kdir) return 0;
+    o = mmu_udirs[cpu_self->id];
+    mmu_udir((int)mmu_kdir);
+    return o;
+}
+void mmu_kreach_end(int o) { if (o) mmu_udir(o); }
+
+// The switch (loader_switch, at every one): the incoming task's space on
+// this CPU, for user mode (PTBR) and for kernel mode's reach into user
+// addresses (UDIR: plan-procspace P3, before which UDIR was always the
+// kernel's map). A kernel task's UDIR is the kernel's map; its PTBR is the
+// last one in: it runs untranslated, and the user task it is likely to go
+// back to finds its own still there. A user task whose space could not be
+// made (mmu_dir, empty) has the kernel's map too.
 void mmu_switch(struct task *t) {
     int d;
     cpu_self->okva = 0 - 1;
@@ -878,6 +915,7 @@ void mmu_switch(struct task *t) {
     // or none for a kernel task, which finds the kernel map's
     d = t && t->privs == PRIV_USER ? (int)MMU_DIR(t) : 0;
     if (mmu_tdirs[cpu_self->id] != d) { mmu_tdirs[cpu_self->id] = d; *(int *)MMU_TDIR = d; }
+    if (mmu_kdir) mmu_udir(d && d != (int)mmu_dir ? d : (int)mmu_kdir);
     if (!d) return;
     mmu_loaded[cpu_self->id] = d;
     mmu_wmode(t);
@@ -981,10 +1019,11 @@ int mmu_mapfrom(struct task *t, int va, int n) {
             TF_SET(r->owner, TF_LENT);           // its frees take the kernel lock from now on
             mmu_pin(r);
             // page by page, wherever each is: one that has been out came
-            // back into any frame
+            // back into any frame. The frames as the lender's own space
+            // has them (plan-procspace P2 X2: its home, not the kernel's map)
             k = 0;
             while (k < r->npages) {
-                if ((e = mmu_pte(mmu_kdir, r->va + k * MMU_PAGE, 0)) && (*e & PTE_P))
+                if ((e = mmu_home(r, r->va + k * MMU_PAGE)) && (*e & PTE_P))
                     mmu_map(d, r->va + k * MMU_PAGE, *e & ~(MMU_PAGE - 1), MMU_PAGE, PTE_P | PTE_U);
                 ++k;
             }
@@ -1820,8 +1859,8 @@ int copyout(int to, char *from, int n) {
 // a shared library's code, or one not adopted yet), copied by its frame,
 // from T's own tables (a fork's copies: its own) or the kernel's map. A page
 // with no frame -- out on swap, or never touched -- is reached by its user
-// address through the kernel's map (UDIR), whose host copy the engine reads
-// (kswap), until plan-procspace P3 puts swap's state in each space. Nothing is
+// address through the kernel's map (mmu_kreach), whose host copy the engine
+// reads (kswap): whoever is running, its own UDIR may not have it. Nothing is
 // brought in, so the tick may ask. An address below the window is memory's
 // own (the kernel's, or a block not given to any task yet). 1, or 0 where T
 // has no such memory.
@@ -1837,7 +1876,7 @@ static int uspace_frame(struct task *t, int va) {
 }
 static int uspace_copy(struct task *t, int va, char *buf, int n, int w) {
     struct urgn *r;
-    int f, run;
+    int f, run, o;
     if (n <= 0) return 1;
     if (!mmu_on || !mmu_uoff || va < mmu_uoff) {
         if (w) memcpy((char *)va, buf, n); else memcpy(buf, (char *)va, n);
@@ -1847,10 +1886,18 @@ static int uspace_copy(struct task *t, int va, char *buf, int n, int w) {
         run = MMU_PAGE - (va & (MMU_PAGE - 1));
         if (run > n) run = n;
         if (!(r = mmu_rgn_in(va, t)) || (r->owner && r->owner != mmu_root(t) && !r->shared)) return 0;
-        if ((f = uspace_frame(t, va & ~(MMU_PAGE - 1)))) f = f | (va & (MMU_PAGE - 1));
+        if ((f = uspace_frame(t, va & ~(MMU_PAGE - 1)))) {
+            f = f | (va & (MMU_PAGE - 1));
+            if (w) memcpy((char *)f, buf, run); else memcpy(buf, (char *)f, run);
+        }
         else if (r->alias) return 0;
-        else f = va;
-        if (w) memcpy((char *)f, buf, run); else memcpy(buf, (char *)f, run);
+        else {
+            // out: the host's copy, by its user address through the kernel's
+            // map, whoever is running (kswap)
+            o = mmu_kreach();
+            if (w) memcpy((char *)va, buf, run); else memcpy(buf, (char *)va, run);
+            mmu_kreach_end(o);
+        }
         va = va + run; buf = buf + run; n = n - run;
     }
     return 1;
@@ -2022,7 +2069,9 @@ void mmu_cpu(int k) {
     // task that asks (SYS_IOPERM). docs/c4ix-mmu.md 7.
     *(int *)MMU_IOPM = MMU_IOPM_USER;
     *(int *)MMU_UWIN = mmu_uoff;
+    // (until the first user task: then each switch's, mmu_switch)
     *(int *)MMU_UDIR = (int)mmu_kdir;
+    mmu_udirs[k] = (int)mmu_kdir;
     *(int *)MMU_CTL = 1;
     klog("mmu: CPU %d translating user mode, its traps on a %d KB stack at 0x%08x\n",
         k, MMU_KSTACK / 1024, s);
@@ -3161,10 +3210,14 @@ static int mmu_objviews(int va, int **d) {
 }
 
 // Its views' entries for VA saved in OLD and emptied, and every space shot
-// down: 1; or all put back, 0
+// down: 1; or all put back, 0. Not one a device has used through a view
+// (PTE_PIN there: a task's device, or kernel mode's in that task's trap,
+// whose UDIR is its own space, plan-procspace P3): 0, nothing changed
 static int mmu_objunmap(int va, int **d, int n, int *old) {
     int *u;
     int k;
+    k = 0;
+    while (k < n) { if ((u = MMU_PTE0(d[k], va)) && (*u & PTE_PIN)) return 0; ++k; }
     k = 0;
     while (k < n) {
         u = MMU_PTE0(d[k], va);

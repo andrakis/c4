@@ -389,7 +389,10 @@ export class ParHost extends ParCore {
         // device reads or writes at the task's word is checked against
         // the task's space, as on its own CPU (mmu.js dmaCheck)
         const ar = this.m0.arena, ptbr = ctl[b + K.PTBR];
+        // (kernel mode's reach into user addresses as the asker has it: its
+        // UDIR is its own task's, plan-procspace P3, and so its TDIR)
         ar.dmaTdir = ctl[b + K.TDIR];
+        ar.dmaUdir = ctl[b + K.UDIR];
         if (ptbr) {
           if (!this.dma) this.dma = new DmaSpace(ar);
           this.dma.ptbr = ptbr;
@@ -408,6 +411,7 @@ export class ParHost extends ParCore {
         } finally {
           ar.dmaCtx = null;
           ar.dmaTdir = -1;
+          ar.dmaUdir = -1;
           this.m0.bus.asker = undefined;
         }
       }

@@ -35,6 +35,7 @@
 #include <poll.h>
 #include <sys/statvfs.h>
 #include <sys/file.h>
+#include <sys/times.h>
 
 int ukill(int pid, int sig);       // libc4ix's, in libc.c4s; kill() is M7d's
 int ucloexec(int fd, int on);      // fcntl(F_SETFD) is M7d's
@@ -909,6 +910,82 @@ static void test_termx(void) {
     unlink("/tmp/ut-term");
 }
 
+// perl's tests (plan-perl P5): SIG_BLOCK and friends #defines; a relative
+// opendir's dirfd, asked for after a chdir, the directory opened, not one
+// of that name where the caller has gone; times' user time, counted
+static void test_perlx(void) {
+    char here[256], back[256];
+    struct tms t0, t1;
+    struct timeval a, b;
+    long x;
+    DIR *d;
+    int fd, ok;
+#if defined(SIG_BLOCK) && defined(SIG_UNBLOCK) && defined(SIG_SETMASK)
+    printf("perlx: SIG_BLOCK %d, SIG_UNBLOCK %d, SIG_SETMASK %d\n", SIG_BLOCK, SIG_UNBLOCK, SIG_SETMASK);
+#else
+    printf("perlx: no SIG_BLOCK #defines\n");
+#endif
+    mkdir("/tmp/ut-dirfd", 0755);
+    getcwd(here, sizeof(here));
+    chdir("/tmp");
+    d = opendir("ut-dirfd");
+    chdir("/");
+    fd = d ? dirfd(d) : -1;
+    ok = fd >= 0 && fchdir(fd) == 0 && getcwd(back, sizeof(back)) && !strcmp(back, "/tmp/ut-dirfd");
+    printf("perlx: dirfd after a chdir: %s\n", ok ? "the directory opened" : back);
+    if (d) closedir(d);
+    chdir(here);
+    rmdir("/tmp/ut-dirfd");
+    times(&t0);
+    gettimeofday(&a, 0);
+    x = 0;
+    do {
+        long i;
+        for (i = 0; i < 100000; i++) x = x + i;
+        times(&t1);
+        gettimeofday(&b, 0);
+    } while (t1.tms_utime <= t0.tms_utime && b.tv_sec - a.tv_sec < 10);
+    printf("perlx: times: user time %s\n", t1.tms_utime > t0.tms_utime ? "counted" : "not counted");
+}
+
+// an alarm whose handler has no SA_RESTART (perl's are so) cuts a waitpid
+// short, EINTR, as POSIX has it; the child, waited for again, is there
+// (perl's system() under alarm, t/op/alarm.t). SA_RESTART waits on.
+static void test_waitpid_eintr(void) {
+    struct sigaction sa;
+    struct itimerval it;
+    char *av[4];
+    int pid, r, e, r2, st, a0;
+    av[0] = "unixtest"; av[1] = "sleep"; av[2] = "1000"; av[3] = 0;
+    memset((char *)&sa, 0, sizeof(sa));
+    sa.sa_handler = on_alarm;
+    sa.sa_flags = 0;
+    sigaction(SIGALRM, &sa, 0);
+    alarms = 0;
+    memset((char *)&it, 0, sizeof(struct itimerval));
+    it.it_value.tv_usec = 200000;
+    fflush(stdout);
+    if (!(pid = vfork())) { execve(self, av, env_hello); _exit(127); }
+    setitimer(ITIMER_REAL, &it, 0);
+    errno = 0;
+    r = waitpid(pid, &st, 0);
+    e = errno;
+    a0 = alarms;
+    r2 = waitpid(pid, &st, 0);
+    printf("waitpid: an alarm without SA_RESTART: handler ran %d, waitpid %d %s, then the child %d status %d\n",
+           a0, r, e == EINTR ? "EINTR" : "?", r2 == pid, WEXITSTATUS(st));
+    sa.sa_flags = SA_RESTART;
+    sigaction(SIGALRM, &sa, 0);
+    alarms = 0;
+    av[2] = "500";
+    fflush(stdout);
+    if (!(pid = vfork())) { execve(self, av, env_hello); _exit(127); }
+    setitimer(ITIMER_REAL, &it, 0);
+    r = waitpid(pid, &st, 0);
+    printf("waitpid: with SA_RESTART: handler ran %d, waitpid the child %d status %d\n", alarms, r == pid, WEXITSTATUS(st));
+    signal(SIGALRM, SIG_DFL);
+}
+
 int main(int argc, char **argv) {
     int ok;
     if (argc >= 3 && !strcmp(argv[1], "lockprobe")) return lockprobe(argv[2]);
@@ -945,6 +1022,8 @@ int main(int argc, char **argv) {
     test_poll_eintr();
     test_exitflush();
     test_termx();
+    test_perlx();
+    test_waitpid_eintr();
     va_wide("va_arg", 1, 131LL, "then", -5000000000LL, 7);
     va_nest("va_end", 1, 2, 3, 4, 5, 6, 0, 0);
     va_many("many:", "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t",

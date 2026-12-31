@@ -1,5 +1,5 @@
-// sys/times.h -- a process's times: C4IX's libc keeps none of the four,
-// and times gives the clock since boot in CLK_TCK's ticks (posix.c)
+// sys/times.h -- a process's times: its own, from its task's cycles (its
+// children's 0), and the clock since boot, in CLK_TCK's ticks (posix.c)
 
 #ifndef __C4IX_SYS_TIMES_H
 #define __C4IX_SYS_TIMES_H 1

@@ -302,11 +302,15 @@ int fork() {
     return r;
 }
 
-// The kernel's exit code and signal, as POSIX encodes them in a status
+// The kernel's exit code and signal, as POSIX encodes them in a status.
+// EINTR when a handler without SA_RESTART cut the wait short (posix.c,
+// sig_tramp)
+int __libc_eintr();
 int waitpid(int pid, int *status, int options) {
     int r; long st[2];
     st[0] = 0; st[1] = 0;
-    if ((r = uwaitpid(pid, st, options & WNOHANG)) < 0) return fail(ECHILD);
+    __libc_eintr();
+    if ((r = uwaitpid(pid, st, options & WNOHANG)) < 0) return fail(__libc_eintr() ? EINTR : ECHILD);
     if (r > 0 && status) *status = st[1] ? st[1] & 127 : (st[0] & 255) << 8;
     return r;
 }
@@ -560,8 +564,16 @@ DIR *opendir(char *path) {
     d->fd = -1;
     buf = 0;
     if (!(d->ent = (struct dirent *)malloc(sizeof(struct dirent))) || !(buf = malloc(RD2_BUF))) { closedir(d); errno = ENOMEM; return 0; }
-    strncpy(d->path, path, PATH_MAX - 1);
-    d->path[PATH_MAX - 1] = 0;
+    // a relative PATH with the working directory before it: dirfd, asked
+    // for after a chdir, opens this directory, not one of the same name
+    // where the caller is by then (perl's chdir(DIRHANDLE), op/chdir.t)
+    if (path[0] != '/' && ugetcwd(d->path, PATH_MAX) >= 0 && strlen(d->path) + strlen(path) + 2 <= PATH_MAX) {
+        if (strcmp(d->path, "/")) strcat(d->path, "/");
+        strcat(d->path, path);
+    } else {
+        strncpy(d->path, path, PATH_MAX - 1);
+        d->path[PATH_MAX - 1] = 0;
+    }
     if (dir_dot(d, ".") < 0 || dir_dot(d, "..") < 0) { free(buf); closedir(d); errno = ENOMEM; return 0; }
     k = 0;                             // the kernel's entries, numbered from 0
     while ((r = ureaddir2(d->path, k, buf, RD2_BUF)) > 0) {
@@ -636,7 +648,7 @@ int closedir(DIR *d) {
 }
 
 // a descriptor of D's directory, opened the first time it is asked for
-// (fchdir and fstat take it), closed with D
+// (fchdir and fstat take it), by the whole path opendir kept; closed with D
 int dirfd(DIR *d) {
     if (d->fd < 0) d->fd = open(d->path, O_RDONLY | O_DIRECTORY);
     return d->fd;

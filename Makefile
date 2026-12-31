@@ -4230,6 +4230,11 @@ PHONY += test-c4ix-compat32-doom
 test-c4pc-forkmem: c4pc-host64w c4ix.c4r .c4pc/disk64.tar c4pc-host c4sc-host c4rlink $(C4PC_IMAGES_DEP)
 	bash $(C4PC_TESTS)/test-c4pc-forkmem.sh < /dev/null
 PHONY += test-c4pc-forkmem
+# the display's command ring past 2^31 words (64-bit C4IX) and 2^32 (32-bit): its counts
+# whole and each side's own place in it (c4pc-dispwatch; the Cyron control's frozen desktop)
+test-c4pc-ringwrap: c4pc-host c4pc-host64w c4ix.c4r .c4pc/disk64.tar c4sc-host c4rlink c4sc-host32 c4rlink32 $(C4PC_IMAGES_DEP)
+	bash $(C4PC_TESTS)/test-c4pc-ringwrap.sh < /dev/null
+PHONY += test-c4pc-ringwrap
 # the window's room after a big map went: a task's big map at the window's top,
 # so that a 380 MB map fits a 512 MB window after a 128 MB one (src/c4pc/tests/test-c4ix-mapgap.sh)
 test-c4ix-mapgap: c4pc-host64w c4ix.c4r .c4pc/disk64.tar c4sc-host c4rlink

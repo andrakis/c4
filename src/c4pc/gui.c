@@ -81,6 +81,7 @@ struct gui {
   int w, h;                            /* W and H: the display's size */
   i32 ring_len, ring_base; u32 ring_space;
   int mb; u32 tg_at, tg_cap, th_at, th_cap; i32 seq;   /* the rings, by word index */
+  u32 tg_slot, th_slot;                                /* where in each the host is (mb_send, mb_drain) */
   i32 evmask, irq_on, irq_count;
   i32 fb_base, fb_pitch, fb_mode;
   int size_req;
@@ -138,6 +139,25 @@ static inline void wrw(gui *g, u32 idx, i32 v) {
   if (idx >= (g->m->size >> s)) return;
   if (s == 3) ((int64_t *)g->m->u8)[idx] = v; else ((i32 *)g->m->u8)[idx] = v;
 }
+/* a ring's head or tail, a whole word: the guest's count of words (gui.c's
+ * gui_out[1], a long) never stops rising, and past 2^31 words a 32-bit
+ * read lost its top and a 32-bit write gave a 64-bit guest a negative
+ * tail -- its room then far below nothing, every command dropped, nothing
+ * drawn again: the control on Cyron after a day or so of its desktop
+ * (vm0-frozen-1229, -1231). A 32-bit guest's word is 32 bits, and its
+ * counts wrap there: their differences are taken in 32 bits (mb_used) */
+static inline i64 rdq(gui *g, u32 idx) {
+  int s = gwsh(g);
+  if (idx >= (g->m->size >> s)) return 0;
+  return s == 3 ? (i64)((const int64_t *)g->m->u8)[idx] : (i64)((const i32 *)g->m->u8)[idx];
+}
+static inline void wrq(gui *g, u32 idx, i64 v) {
+  int s = gwsh(g);
+  if (idx >= (g->m->size >> s)) return;
+  if (s == 3) ((int64_t *)g->m->u8)[idx] = v; else ((i32 *)g->m->u8)[idx] = (i32)v;
+}
+/* the words between TAIL and HEAD, in the guest's word */
+static inline uint64_t mb_used(gui *g, i64 head, i64 tail) { return gwsh(g) == 3 ? (uint64_t)(head - tail) : (uint64_t)(u32)((u32)head - (u32)tail); }
 /* n words' low 32 bits, from the bytes of n words of WB bytes as read */
 static void words32(u32 *out, const u8 *in, u32 n, int wb) {
   for (u32 k = 0; k < n; k++) out[k] = (u32)in[k * wb] | (u32)in[k * wb + 1] << 8 | (u32)in[k * wb + 2] << 16 | (u32)in[k * wb + 3] << 24;
@@ -291,19 +311,25 @@ static void text(gui *g, int x, int y, u32 rgb, int size16, int font, int adv, c
 static void mb_layout(gui *g) {
   wrw(g, g->tg_at, (i32)g->tg_cap); wrw(g, g->tg_at + 1, 0); wrw(g, g->tg_at + 2, 0);
   wrw(g, g->th_at, (i32)g->th_cap); wrw(g, g->th_at + 1, 0); wrw(g, g->th_at + 2, 0);
+  g->tg_slot = 0; g->th_slot = 0;
 }
+/* Each side keeps its own place in a ring, as the guest's gui_at is
+ * (libjs/guest/gui.c): the place is not the count modulo the size, which
+ * jumps when a 32-bit count wraps (2^32 is no multiple of the size) */
 static int mb_send(gui *g, i32 type, const i32 *pl, int n) {
   u32 at0 = g->tg_at, cap = g->tg_cap;
   i32 len = HDR + n;
-  i32 head = rdw(g, at0 + 1), tail = rdw(g, at0 + 2);
-  i32 at = (i32)((u32)head % cap);
-  i32 free_ = (i32)cap - (head - tail);
+  i64 head = rdq(g, at0 + 1), tail = rdq(g, at0 + 2);
+  uint64_t used = mb_used(g, head, tail);
+  if (used > cap || g->tg_slot >= cap) return 0;
+  i32 at = (i32)g->tg_slot;
+  i64 free_ = (i64)cap - (i64)used;
   if (at + len > (i32)cap) {
     if (free_ < ((i32)cap - at) + len) return 0;
     wrw(g, at0 + 3 + at, -1);
     head += (i32)cap - at;
+    free_ -= (i32)cap - at;
     at = 0;
-    free_ = (i32)cap - (head - tail);
   }
   if (free_ < len) return 0;
   u32 f = at0 + 3 + at;
@@ -311,24 +337,26 @@ static int mb_send(gui *g, i32 type, const i32 *pl, int n) {
   wrw(g, f + 2, g->seq++);
   for (int i = 0; i < n; i++) wrw(g, f + HDR + i, pl[i]);
   wrw(g, f, len);
-  wrw(g, at0 + 1, head + len);
+  g->tg_slot = (u32)(at + len) >= cap ? (u32)(at + len) - cap : (u32)(at + len);
+  wrq(g, at0 + 1, head + len);
   return 1;
 }
 /* every frame the guest has written, copied out as [len, type, ...] in
  * g->frames; the words in all, or -1 for a corrupt ring */
 static i32 mb_drain(gui *g) {
   u32 at0 = g->th_at, cap = g->th_cap;
-  i32 head = rdw(g, at0 + 1), tail = rdw(g, at0 + 2);
+  i64 head = rdq(g, at0 + 1), tail = rdq(g, at0 + 2);
   u32 n = 0;
   /* more than the ring holds: the same words would come round again, and
    * what they are copied to would grow until its size wrapped */
-  while (tail != head) {
-    if ((u32)head - (u32)tail > cap) return -1;         /* (looked at each turn: a frame can step past the head) */
-    i32 at = (i32)((u32)tail % cap);
+  while (mb_used(g, head, tail)) {
+    if (mb_used(g, head, tail) > cap || g->th_slot >= cap) return -1;   /* (looked at each turn: a frame can step past the head) */
+    i32 at = (i32)g->th_slot;
     if (rdw(g, at0 + 3 + at) == -1) {
       tail += (i32)cap - at;
-      if (tail == head) break;
-      if ((u32)head - (u32)tail > cap) return -1;
+      g->th_slot = 0;
+      if (!mb_used(g, head, tail)) break;
+      if (mb_used(g, head, tail) > cap) return -1;
       at = 0;
     }
     u32 f = at0 + 3 + at;
@@ -341,8 +369,9 @@ static i32 mb_drain(gui *g) {
     for (i32 i = HDR; i < len; i++) g->frames[n + 2 + (i - HDR)] = rdw(g, f + (u32)i);
     n += (u32)len - 1;
     tail += len;
+    g->th_slot = (u32)(at + len) >= cap ? (u32)(at + len) - cap : (u32)(at + len);
   }
-  wrw(g, at0 + 2, tail);
+  wrq(g, at0 + 2, tail);
   return (i32)n;
 }
 

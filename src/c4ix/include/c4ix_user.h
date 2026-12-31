@@ -60,7 +60,7 @@ struct winsize { unsigned short ws_row; unsigned short ws_col; unsigned short ws
 #ifndef __C4IX_DISPLAY_H
 #define __C4IX_DISPLAY_H 1
 enum { DISP_TAKE = 0, DISP_STATE = 1, DISP_YIELD = 2, DISP_GIVE = 3, DISP_PARKED = 5, DISP_RESUME = 6,
-       DISP_YIELDS = 1 };
+       DISP_INFO = 7, DISP_NOTE = 8, DISP_RECLAIM = 9, DISP_YIELDS = 1 };
 int  udisplay(int op, int flags);
 int  udisplay_take(int flags);
 void udisplay_give();

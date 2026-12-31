@@ -698,7 +698,7 @@ export class Machine {
   // The rare opcodes, on the register fields. Returns a STOP code;
   // BUDGET means carry on.
   sys(op) {
-    const dev = this.dev, sp = this.sp;
+    const dev = this.dev, sp = this.sp | 0;
     // Under the MMU, the opcodes that run the machine rather than the
     // task are the kernel's: starting, halting and waking CPUs, IPIs,
     // and the cycle interrupt's configuration (docs/c4ix-mmu.md 6)
@@ -1286,7 +1286,7 @@ export class Machine {
           nextChk = this.boundary(cycle, nextIrq);
           nextIrq = this.bNextIrq;
           if (this.bFired) {
-            pc = this.pc; sp = this.sp; bp = this.bp; a = this.a;
+            pc = this.pc | 0; sp = this.sp | 0; bp = this.bp | 0; a = this.a | 0;
             interval = this.cycleInterval | 0;
             chk = this.needChecks();
           }
@@ -1467,7 +1467,7 @@ export class Machine {
               this.emitString(`${nm(OP.OPCD)} does not support opcodes requiring arguments (${nm(op)} given)\n`);
               this.trap(TRAP.OPV, op, this.trapHandler);
               this.cycleInterval = 0; this.mode = 0;
-              pc = this.pc; sp = this.sp; bp = this.bp; a = this.a;
+              pc = this.pc | 0; sp = this.sp | 0; bp = this.bp | 0; a = this.a | 0;
               interval = 0; nextIrq = 0;
               chk = this.needChecks(); nextChk = 0; lim = -1;
               a = cycle | 0;                        // C4CY
@@ -1476,7 +1476,7 @@ export class Machine {
             if (isPlainOp(op)) {
               this.pc = pc; this.sp = sp; this.bp = bp; this.a = a; this.cycle = cycle;
               this.opcd(op);
-              pc = this.pc; sp = this.sp; bp = this.bp; a = this.a;
+              pc = this.pc | 0; sp = this.sp | 0; bp = this.bp | 0; a = this.a | 0;
               if (dev.halted) { stop = STOP.HALT; break loop; }
               interval = this.cycleInterval | 0;
               nextIrq = interval > 0 ? (Math.floor(cycle / interval) + 1) * interval : 0;
@@ -1497,7 +1497,7 @@ export class Machine {
                 break;
               }
               if ((x - 17) >>> 0 < 10 && !this.noFpu && this.fpuPlain(x, sp, glo)) {
-                a = this.fpuV;
+                a = this.fpuV | 0;
                 break;
               }
             }
@@ -1507,7 +1507,7 @@ export class Machine {
             // Everything else: syscalls, traps, TLEV, custom opcodes.
             this.pc = pc; this.sp = sp; this.bp = bp; this.a = a; this.cycle = cycle;
             const s = this.sys(op);
-            pc = this.pc; sp = this.sp; bp = this.bp; a = this.a;
+            pc = this.pc | 0; sp = this.sp | 0; bp = this.bp | 0; a = this.a | 0;
             cycle = this.cycle;
             interval = this.cycleInterval | 0;
             nextIrq = interval > 0 ? (Math.floor(cycle / interval) + 1) * interval : 0;

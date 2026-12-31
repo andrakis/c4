@@ -451,9 +451,11 @@ static int *mmu_vmid(struct vspace *vs, int i) {
     return (int *)t[(i >> MMU_VMSH) & (MMU_VTOP - 1)];
 }
 // ... and page I's word in VS's books: 0 if it has no leaf, as if free
+// (written out: every free a program makes looks one up)
 static int *mmu_vw(struct vspace *vs, int i) {
-    int *m, *l;
-    if (!(m = mmu_vmid(vs, i)) || !(l = (int *)m[1 + ((i >> MMU_VLSH) & (MMU_VMID - 1))])) return 0;
+    int *t, *m, *l;
+    if (i < 0 || i >= vs->npages || !(t = (int *)vs->vroot[i >> MMU_VTSH]) || !(m = (int *)t[(i >> MMU_VMSH) & (MMU_VTOP - 1)]) ||
+        !(l = (int *)m[1 + ((i >> MMU_VLSH) & (MMU_VMID - 1))])) return 0;
     return l + (i & (MMU_VLEAF - 1));
 }
 #define MMU_VW(vs, i) mmu_vw(vs, i)
@@ -464,10 +466,12 @@ static int mmu_vused(struct vspace *vs, int i) {
 }
 #define MMU_VUSED(vs, i) mmu_vused(vs, i)
 static int mmu_vrgn(struct vspace *vs, int va) {
-    int *w;
-    int v;
-    if (!(w = mmu_vw(vs, (va - mmu_uoff) >> 12))) return 0;
-    v = *w;
+    int *t, *m, *l;
+    int i, v;
+    i = (va - mmu_uoff) >> 12;
+    if (i < 0 || i >= vs->npages || !(t = (int *)vs->vroot[i >> MMU_VTSH]) || !(m = (int *)t[(i >> MMU_VMSH) & (MMU_VTOP - 1)]) ||
+        !(l = (int *)m[1 + ((i >> MMU_VLSH) & (MMU_VMID - 1))])) return 0;
+    v = l[i & (MMU_VLEAF - 1)];
     // (in the window's books, odd: the spaces using it, no region of the window's)
     return (v & 1) ? 0 : v;
 }
@@ -491,32 +495,73 @@ static int mmu_vblock(int n) {
 }
 
 // Leaves (and their mids and tops) for pages I to I + NP - 1 of VS: 1 there
-// already; 0 one made, with mmu_ulock let go a moment (the books may have
-// changed: look again); -1 no memory for one. Never freed but with the
-// space, so what was looked at stays.
+// already; 0 made, with mmu_ulock let go a moment for each (the books may
+// have changed: what was found free is to be looked at again); -1 no
+// memory for one. Never freed but with the space, so what was there stays.
+// All in one pass: begun again from I after each one made, a 64 MB map's
+// four thousand leaves were 8 million looks (mm, 38% slower)
 static int mmu_vtabs(struct vspace *vs, int i, int np) {
     int *t, *m;
-    int k, p;
+    int k, p, made;
+    made = 0;
     k = i & ~(MMU_VLEAF - 1);
     while (k < i + np) {
-        if (!(t = (int *)vs->vroot[k >> MMU_VTSH])) {
+        while (!(t = (int *)vs->vroot[k >> MMU_VTSH])) {
             if (!(p = mmu_vblock(MMU_VTOP))) return 0 - 1;
             if (vs->vroot[k >> MMU_VTSH]) free((char *)p); else vs->vroot[k >> MMU_VTSH] = p;
-            return 0;
+            made = 1;
         }
-        if (!(m = (int *)t[(k >> MMU_VMSH) & (MMU_VTOP - 1)])) {
+        while (!(m = (int *)t[(k >> MMU_VMSH) & (MMU_VTOP - 1)])) {
             if (!(p = mmu_vblock(1 + MMU_VMID))) return 0 - 1;
             if (t[(k >> MMU_VMSH) & (MMU_VTOP - 1)]) free((char *)p); else t[(k >> MMU_VMSH) & (MMU_VTOP - 1)] = p;
-            return 0;
+            made = 1;
         }
-        if (!m[1 + ((k >> MMU_VLSH) & (MMU_VMID - 1))]) {
+        while (!m[1 + ((k >> MMU_VLSH) & (MMU_VMID - 1))]) {
             if (!(p = mmu_vblock(MMU_VLEAF))) return 0 - 1;
             if (m[1 + ((k >> MMU_VLSH) & (MMU_VMID - 1))]) free((char *)p); else m[1 + ((k >> MMU_VLSH) & (MMU_VMID - 1))] = p;
-            return 0;
+            made = 1;
         }
         k = k + MMU_VLEAF;
     }
-    return 1;
+    return made ? 0 : 1;
+}
+
+// What mmu_vrange does to each page's word that has a leaf, a leaf at a time:
+// made V (VR_SET; 0: free); V's (VR_RES; 0: handed out, nobody's); one space
+// fewer, or free (VR_FREE); one space more (VR_HOLD); free, where it is V's
+// (VR_DEL; 0: whoever's). Its mid block's count kept.
+enum { VR_SET, VR_RES, VR_FREE, VR_HOLD, VR_DEL };
+static void mmu_vrange(struct vspace *vs, int i, int np, int op, int v) {
+    int *t, *m, *l;
+    int k, n, x;
+    if (op == VR_RES && !v) v = MMU_VRES;
+    while (np > 0) {
+        n = MMU_VLEAF - (i & (MMU_VLEAF - 1));
+        if (n > np) n = np;
+        if (i >= 0 && i < vs->npages && (t = (int *)vs->vroot[i >> MMU_VTSH]) && (m = (int *)t[(i >> MMU_VMSH) & (MMU_VTOP - 1)]) &&
+            (l = (int *)m[1 + ((i >> MMU_VLSH) & (MMU_VMID - 1))])) {
+            l = l + (i & (MMU_VLEAF - 1));
+            k = 0;
+            while (k < n) {
+                x = l[k];
+                if (op == VR_SET || op == VR_RES) {
+                    if (!x && v) ++*m;
+                    else if (x && !v) --*m;
+                    l[k] = v;
+                } else if (op == VR_FREE) {
+                    if (x) {
+                        if ((x & 1) && x != MMU_VRES) l[k] = x - 2;
+                        else { l[k] = 0; --*m; }
+                    }
+                } else if (op == VR_HOLD) {
+                    if (x) l[k] = (x & 1) ? x + 2 : MMU_VRES + 2;
+                } else if (x && (!v || x == v)) { l[k] = 0; --*m; }
+                ++k;
+            }
+        }
+        i = i + n;
+        np = np - n;
+    }
 }
 
 // Page I's word made V (0: free), its mid block's count kept
@@ -531,7 +576,7 @@ static void mmu_vset(struct vspace *vs, int i, int v) {
 
 // Pages I to I + NP - 1 of VS handed out, none of them a region's yet
 static void mmu_vmark(struct vspace *vs, int i, int np) {
-    while (np > 0) { mmu_vset(vs, i, MMU_VRES); ++i; --np; }
+    mmu_vrange(vs, i, np, VR_SET, MMU_VRES);
 }
 
 // ... is page I handed out?
@@ -624,29 +669,12 @@ static int mmu_vtake(struct vspace *vs, int va, int np) {
 // ... given back: free again, or, where other spaces use it too (a fork's
 // copies, mmu_vhold), one fewer of them
 static void mmu_vfree(struct vspace *vs, int va, int np) {
-    int *w;
-    int i;
-    i = (va - mmu_uoff) >> 12;
-    while (np > 0) {
-        if ((w = mmu_vw(vs, i)) && *w) {
-            if ((*w & 1) && *w != MMU_VRES) *w = *w - 2;
-            else mmu_vset(vs, i, 0);
-        }
-        ++i;
-        --np;
-    }
+    mmu_vrange(vs, (va - mmu_uoff) >> 12, np, VR_FREE, 0);
 }
 
 // ... used by one space more: a fork's copy (pages handed out already)
 static void mmu_vhold(struct vspace *vs, int va, int np) {
-    int *w;
-    int i;
-    i = (va - mmu_uoff) >> 12;
-    while (np > 0) {
-        if ((w = mmu_vw(vs, i)) && *w) *w = (*w & 1) ? *w + 2 : MMU_VRES + 2;
-        ++i;
-        --np;
-    }
+    mmu_vrange(vs, (va - mmu_uoff) >> 12, np, VR_HOLD, 0);
 }
 
 // A process's books (not the window's): the NP pages from VA, V's (a
@@ -655,36 +683,20 @@ static int mmu_vput(struct vspace *vs, int va, int np, int v) {
     int i, k;
     i = (va - mmu_uoff) >> 12;
     if (i < 0 || i + np > vs->npages) return 0;
-    while ((k = mmu_vtabs(vs, i, np)) == 0) ;
-    if (k < 0) return 0;
-    while (np > 0) { mmu_vset(vs, i, v); ++i; --np; }
+    if (mmu_vtabs(vs, i, np) < 0) return 0;
+    mmu_vrange(vs, i, np, VR_SET, v);
     return 1;
 }
 
 // ... and the pages from VA that are V's (0: whoever's) no longer
 static void mmu_vdel(struct vspace *vs, int va, int np, int v) {
-    int *w;
-    int i;
-    i = (va - mmu_uoff) >> 12;
-    while (np > 0) {
-        if ((w = mmu_vw(vs, i)) && *w && (!v || *w == v)) mmu_vset(vs, i, 0);
-        ++i;
-        --np;
-    }
+    mmu_vrange(vs, (va - mmu_uoff) >> 12, np, VR_DEL, v);
 }
 
 // Pages from VA, N of them, said to be V's (0: handed out, nobody's), where
 // they have leaves
 static void mmu_setvpg(struct vspace *vs, int va, int n, int v) {
-    int *w;
-    int i;
-    i = (va - mmu_uoff) >> 12;
-    if (!v) v = MMU_VRES;
-    while (n > 0) {
-        if ((w = mmu_vw(vs, i))) { if (!*w) mmu_vset(vs, i, v); else *w = v; }
-        ++i;
-        --n;
-    }
+    mmu_vrange(vs, (va - mmu_uoff) >> 12, n, VR_RES, v);
 }
 
 // The books for a space of NP pages (up to MMU_VTOPS tops), its first page
@@ -927,7 +939,9 @@ static struct urgn *mmu_rgn_in(int p, struct task *t) {
     struct vspace *vs;
     if (mmu_uoff && p >= mmu_uoff) {
         if (p - mmu_uoff >= mmu_win.npages * MMU_PAGE) return 0;
-        if ((vs = MMU_VS(t)) != &mmu_win && (r = MMU_VRGN(vs, p))) return r;
+        // (MMU_VS written out: every free a program makes comes here)
+        if (t && t->vfparent) t = mmu_root_slow(t);
+        if (t && (vs = (struct vspace *)t->mmvs) && (r = MMU_VRGN(vs, p))) return r;
         return MMU_VRGN(&mmu_win, p);
     }
     if (p < MMU_PAGE || p >= mmu_memsize) return 0;

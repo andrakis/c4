@@ -1767,7 +1767,7 @@ static int greeter_main() {
 int main(int argc, char **argv) {
     long *region;
     int k, busy, secs, clock_min, last_tick, last_draw, input, start_ms, second_draw;
-    int last_input, last_frame, aside, ev[4];
+    int last_input, last_frame, aside, aside_at, aside_seen, ev[4];
     int inst, inst_up, inst_dry;
     char *inst_keys, *inst_repo, *inst_ca;
 
@@ -1866,7 +1866,7 @@ int main(int argc, char **argv) {
     clock_min = 0 - 1; last_tick = 0; last_draw = 0;
     start_ms = now_ms(); second_draw = 0;
     last_input = __time(); last_frame = 0;
-    aside = 0;
+    aside = 0; aside_at = 0; aside_seen = 0;
     while (running) {
         busy = 0; input = 0;
         // A game asks for the whole display (wolf3d, include/display.h): give
@@ -1878,15 +1878,34 @@ int main(int argc, char **argv) {
         // here): it has the display again, and the desktop stands aside as below
         if (!aside && resume_id) { k = resume_id; resume_id = 0; at_on = 0; if (udisplay(DISP_RESUME, k)) aside = 1; }
         if (!aside && udisplay(DISP_STATE, 0) == 1 && udisplay(DISP_YIELD, 0)) aside = 1;
+        // Standing aside, on the kernel's log with who has the display, and
+        // when it comes back (dmesg). A watchdog: aside for 10 s with nobody
+        // having the display, or a task that is gone (it died without the
+        // kernel handing the display back), and the desktop takes it back,
+        // said on the log too -- rather than drawing nothing for ever, as the
+        // control on Cyron did twice (vm0-frozen-1229, -1231)
+        if (aside && !desk_aside) { aside_at = __time(); aside_seen = aside_at; udisplay(DISP_NOTE, 1); }
         desk_aside = aside;
         if (aside) {
             if (udisplay(DISP_STATE, 0) == 2) {
-                wk_tick();
-                app_tick();                // (their presents read at once: nothing is shown)
-                uevwait(100, 0, 1);
-                continue;
+                k = 1;
+                if (__time() - aside_seen >= 1000) {
+                    aside_seen = __time();
+                    if (__time() - aside_at >= 10000 && (!udisplay(DISP_INFO, 0) || !udisplay(DISP_INFO, 5))) {
+                        printf("desktop: aside %d s, and no live task has the display (holder %d): taking it back\n",
+                               (__time() - aside_at) / 1000, udisplay(DISP_INFO, 0));
+                        if (udisplay(DISP_RECLAIM, 0) == 1) k = 0;
+                    }
+                }
+                if (k) {
+                    wk_tick();
+                    app_tick();                // (their presents read at once: nothing is shown)
+                    uevwait(100, 0, 1);
+                    continue;
+                }
             }
-            aside = 0;
+            aside = 0; desk_aside = 0;
+            udisplay(DISP_NOTE, 0);
             gui_attach(region, ring, wk.sw, wk.sh);
             gui_events(EVENTS);
             gui_cursor(saver_active() ? GUI_PTR_NONE : GUI_PTR_ARROW);

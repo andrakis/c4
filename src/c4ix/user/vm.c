@@ -444,6 +444,14 @@ static void show(int id) {
     int k;
     if (hv(C_INFO, id, (int)info_buf, sizeof info_buf, 0) < 0) return;
     uprintf("%s", info_buf);
+    // the control's: who has its display, from its own kernel (DISP_INFO):
+    // a desktop that draws nothing tells here whether it stands aside, and
+    // for whom (include/display.h)
+    if (id == 0) {
+        k = udisplay(DISP_INFO, 0);
+        uprintf("%sdisplay holder %d%s prev %d want %d parked %d screen %d\n", info_buf[0] && info_buf[ustrlen(info_buf) - 1] != '\n' ? "\n" : "",
+                k, udisplay(DISP_INFO, 5) ? "" : " gone", udisplay(DISP_INFO, 1), udisplay(DISP_INFO, 2), udisplay(DISP_INFO, 3), udisplay(DISP_INFO, 4));
+    }
 }
 // An image of MB at PATH, its last SHORT bytes left off: 0, or 1
 static int mkimage(char *path, int mb, int short_) {

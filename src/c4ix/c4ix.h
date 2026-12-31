@@ -434,7 +434,8 @@ extern int sched_halting;
 int sched_halt(int how, char *why);
 // SYS_DISPLAY's operations, and TAKE's flag (include/display.h)
 enum { DISP_TAKE = 0, DISP_STATE = 1, DISP_YIELD = 2, DISP_GIVE = 3, DISP_PIN = 4, DISP_PARKED = 5,
-       DISP_RESUME = 6, DISP_YIELDS = 1 };
+       DISP_RESUME = 6, DISP_INFO = 7, DISP_NOTE = 8,
+       DISP_RECLAIM = 9, DISP_YIELDS = 1 };
 // What SYS_STAT and SYS_FSTAT write, a word each, as many as the caller
 // asks for: SYS_STAT's callers from before M7c ask for none, which is
 // the first four.

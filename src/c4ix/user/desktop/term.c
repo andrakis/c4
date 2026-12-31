@@ -521,6 +521,7 @@ static void gfx_draw(struct term *t, int ox, int oy) {
     int i;
     long *g;
     int n, op, fb, clip, pw;
+    long fv, pv;
     // The last framebuffer covers the whole canvas, and what came before
     // it: drawn from there, with no black under it, and what follows it
     // kept to the canvas (only the canvas is drawn again after a frame)
@@ -553,8 +554,10 @@ static void gfx_draw(struct term *t, int ox, int oy) {
             // Its palette's words are its own: as it says (a sixth field), or
             // a window's own program's, by its pid (plan-compat32)
             pw = n >= 6 && (g[7] == 4 || g[7] == 8) ? g[7] : term_pw(t->pid);
-            if (umapfrom(g[2], g[5] * g[4]) == 0 && umapfrom(g[6], 256 * pw) == 0)
-                d_blit8(ox, oy, g[3], g[4], (char *)g[2], g[5], (int *)(g[6] | (pw == 4 && sizeof(long) == 8 ? 1 : 0)), t->gw, t->gh);
+            // (each read where umapfrom says it is in the desktop's space:
+            // not the program's own address, plan-procspace P4)
+            if ((fv = umapfrom(g[2], g[5] * g[4])) != 0 - 1 && (pv = umapfrom(g[6], 256 * pw)) != 0 - 1)
+                d_blit8(ox, oy, g[3], g[4], (char *)fv, g[5], (int *)(pv | (pw == 4 && sizeof(long) == 8 ? 1 : 0)), t->gw, t->gh);
             else d_rect(ox, oy, t->gw, t->gh, 0);
         }
         if (g[0] < 2) break;

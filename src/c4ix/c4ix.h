@@ -1379,6 +1379,7 @@ struct task {
     int  rgid, egid, sgid;
     int  ngroups;
     int  groups[CR_NGROUPS];
+    int  mmvs;                 // under the MMU, its space's books (mmu.c struct vspace): with mmdir
 };
 // a task's wait_for while it waits on a futex: no task's id
 enum { FX_WAIT = -1000 };
@@ -1817,16 +1818,17 @@ enum { MMU_UWIN_BASE = 0x10000000 };   // the window's lowest start
 // ones (MMU_DIRPAGES) reach 2 GB, and then 32 bits' rule holds (mmu.c
 // MMU_WLAST). A sizeof c4lc folds, as MMU_DSHIFT
 #define MMU_UWIN_LAST (0x70000000 - (sizeof(int) >> 3) * 0x40000000)
-// A page table entry's bit the host sets in the kernel's map (UDIR) on a
-// page the kernel or a device has used: it never goes to swap
+// A page table entry's bit the host sets on a page the kernel or a device
+// has used, in the space it walked (kernel mode's: UDIR): it never goes to swap
 enum { PTE_PIN = 0x200 };
-// ... and the bit, in the kernel's map, of a page put out to swap: not
-// present, and the host's slot for it in the entry's upper 20 bits
+// ... and the bit, in a page's own space's entry (mmu.c, "a page's home"),
+// of a page put out to swap: not present, and the host's slot for it in the
+// entry's upper 20 bits
 enum { PTE_SWAP = 0x400 };
-// ... and of a page whose user address other spaces have too, each its
-// own frame there: a fork's copies (mmu.c mmu_fork). Kernel mode reaches
-// it where the running task's own directory (MMU_TDIR) has it, else as
-// the map has it. Such a page neither moves nor goes out.
+// ... and of a page whose user address other spaces have too, each its own
+// frame there, which the host takes from the running task's directory
+// (MMU_TDIR). The engines keep it; C4IX no longer marks any (plan-procspace
+// P4: a fork's copies are each in their own space alone).
 enum { PTE_ALIAS = 0x100 };
 // A page; a CPU's stack for the traps that come from user mode
 enum { MMU_PAGE = 4096, MMU_KSTACK = 262144 };
@@ -1853,8 +1855,7 @@ void c4ix_dbg_loaded(struct task *t);
 void c4ix_dbg_gone(struct task *t);
 int  mmu_uva(int p);                   // a user region's memory as user mode sees it (else P)
 int  mmu_phys(int p);                  // ... and as it is in memory
-int  mmu_kreach();                     // the kernel's map as kernel mode's way into user addresses, for a moment (plan-procspace P3)
-void mmu_kreach_end(int o);            // ... and back to what mmu_kreach returned
+int  mmu_kva(struct task *t, int va);  // the kernel's address of T's map's byte at VA, its page made or brought in (mmap.c; 0: none)
 void mmu_init();                       // at boot: tables, and on
 extern int sched_bkl[2];               // the kernel lock (sched.c)
 #define sched_has_bkl() (smp_ncpu < 2 || sched_bkl[0] == cpu_self->id + 1)   // this CPU holds it
@@ -1887,7 +1888,7 @@ enum { MMU_IOPM_USER = 4 | 8 | 16 };
 int  umalloc_stack(int n);             // umalloc, and a guard page below it
 int  mmu_ioperm(struct task *t, int bits);   // SYS_IOPERM
 void mmu_iopm(struct task *t);         // page 0 as T's ids have it now, on this CPU (U3)
-int  mmu_mapfrom(struct task *t, int va, int n);   // SYS_MAPFROM
+int  mmu_mapfrom(struct task *t, int va, int n);   // SYS_MAPFROM: the view's address, or -1
 // mmap (mmap.c): SYS_MMAN's calls; T's maps written back where WB and they can
 // be, and let go of (its exit, execve, reaping); a fork's child given its
 // parent's (0: no memory); what a write of VN puts in its shared maps, and

@@ -70,7 +70,7 @@ THREAD     3  hand:the-new-thread-gets-w32-and-its-tls-word-is-4-bytes
 AFFINITY   3  -
 NICE       3  -
 IOPERM     3  -
-MAPFROM    3  -
+MAPFROM    3  ptr
 FDGIVE     3  -
 SYNC       3  -
 SHUTDOWN   3  -

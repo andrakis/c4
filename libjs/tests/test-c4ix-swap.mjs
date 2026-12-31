@@ -145,20 +145,34 @@ const vm = createMachine({ arenaMb: MB, mhz: 100, mmu: true, cpus: CPUS,
 // IPI_AT_TRAP=1 (simulated CPUs): every IPI held until its CPU takes a
 // trap, and taken at the handler's first instruction (c4m.js ipiAtTrap)
 if (process.env.IPI_AT_TRAP && vm.smp) for (const m of vm.smp.machines) m.ipiAtTrap = true;
-// The kernel's map: the first UDIR CPU 0 is given (mmu_cpu, at boot, before
-// any task runs). Since plan-procspace P3 each switch gives it the running
-// task's own directory, so what this test looks at from the host -- a
-// holder's page out, the pages the host keeps -- it looks at through the
-// kernel's map (kmap), as the kernel does where it reaches what may not be
-// the running task's (mmu_kreach), whatever CPU 0 runs at that moment.
-// Through CPU 0's UDIR as it was, a holder's pages were not there when it
-// ran the hog or the shell (CPUS=2 PARALLEL=1, 1 run in 3).
-let KDIR = 0;
+// Each task's own space: since plan-procspace P4 a page of a task's is named
+// in its space alone -- out, its slot there -- so what this test looks at
+// from the host (a holder's page out, the pages the host keeps) it looks at
+// through each task's directory (inSpace), as the kernel does where it
+// reaches what may not be the running task's (uspace_copy), whatever CPU 0
+// runs at that moment. The directories are the kernel's task list's, found
+// by its debugger's record (c4ix_dbg, "CDBG" in memory: loader.c), and the
+// zone's map (the first UDIR CPU 0 is given, mmu_cpu: a shared map's pages).
+let ZDIR = 0;
 if (vm.mmu) {
   const w32 = vm.mmu.write32.bind(vm.mmu);
-  vm.mmu.write32 = (x, v) => { if ((x & ~3) === MMU.UDIR && !KDIR) KDIR = v & -4096; w32(x, v); };
+  vm.mmu.write32 = (x, v) => { if ((x & ~3) === MMU.UDIR && !ZDIR) ZDIR = v & -4096; w32(x, v); };
 }
-const kmap = fn => { const u = vm.udir; if (KDIR) vm.udir = KDIR; try { return fn(); } finally { vm.udir = u; } };
+const inSpace = (d, fn) => { const u = vm.udir; vm.udir = d; try { return fn(); } finally { vm.udir = u; } };
+let DBG = -1;
+// the kernel's own memory, as it is (kld32 is kernel mode's reach into user addresses)
+const kw = a => vm.arena.i32[a >>> 2] | 0;
+// the directories of the tasks there are now, and the zone's map
+const spaces = () => {
+  if (DBG < 0) for (let a = 0x1000; a + 12 <= MB * 1048576 && DBG < 0; a += 4)
+    if (kw(a) === 0x47424443 && kw(a + 4) === 1 && kw(a + 8) === 4) DBG = a;
+  const ds = ZDIR ? [ZDIR] : [];
+  if (DBG < 0) return ds;
+  const oNext = kw(DBG + 4 * 8), oDir = kw(DBG + 4 * 13);
+  let t = kw(kw(DBG + 4 * 7)), n = 0;
+  while (t && n++ < 4096) { const d = kw(t + oDir) & -4096; if (d && !ds.includes(d)) ds.push(d); t = kw(t + oNext); }
+  return ds;
+};
 boot(vm, new Uint8Array(readFileSync(process.env.C4IX_IMAGE || join(ROOT, 'c4ix32.c4r'))), ['c4ix32.c4r']);
 const text = (from = 0) => Buffer.from(out.slice(from)).toString('latin1');
 // On threads (PARALLEL=1) CPU 0 sleeps and parks for real, and answers
@@ -255,19 +269,22 @@ check(new RegExp(`hog \\d+: ${HOG} MB intact`).test(t), `the hog has ${HOG} MB o
 // (user addresses are handed out in order), word j of it seed + i + j * 7
 const firsts = [...text(h0).matchAll(/(?:hold|spin) (\d+): \d+ MB filled, the first at (0x[0-9a-f]+)/g)].map(m => ({ task: m[1], va: parseInt(m[2], 16) }));
 let seen = null;
-kmap(() => {
-  for (const f of firsts) {
-    for (let i = 0; i < HOLD && !seen; i++) {
-      for (let p = f.va + i * 0x100000; p < f.va + (i + 1) * 0x100000; p += 4096) {
-        if (vm.kswap(p) >= 0) { seen = { task: f.task, block: f.va + i * 0x100000, p, i }; break; }
+for (const d of spaces()) {
+  inSpace(d, () => {
+    for (const f of firsts) {
+      for (let i = 0; i < HOLD && !seen; i++) {
+        for (let p = f.va + i * 0x100000; p < f.va + (i + 1) * 0x100000; p += 4096) {
+          if (vm.kswap(p) >= 0) { seen = { task: f.task, block: f.va + i * 0x100000, p, i, d }; break; }
+        }
       }
+      if (seen) break;
     }
-    if (seen) break;
-  }
-});
+  });
+  if (seen) break;
+}
 if (seen) {
   const seed = (Math.imul(Number(seen.task), 1000003) + seen.i) | 0, j0 = (seen.p - seen.block) / 4;
-  const ok = kmap(() => [0, 1, 500, 1023].every(j => vm.kld32(seen.p + 4 * j) === ((seed + (j0 + j) * 7) | 0)));
+  const ok = inSpace(seen.d, () => [0, 1, 500, 1023].every(j => vm.kld32(seen.p + 4 * j) === ((seed + (j0 + j) * 7) | 0)));
   check(ok, `the kernel reads holder ${seen.task}'s page at 0x${seen.p.toString(16)}, which is out, from the host's copy`);
 } else check(false, 'a page of a holder\'s is out after the hog has run', swapLines(run('dmesg')).map(x => JSON.stringify(x)).join('\n'));
 
@@ -300,10 +317,10 @@ if (CPUS > 1) {
 }
 // What the host still keeps is pages of tasks still there (the shell's,
 // say: one put out, or one the kernel wrote before the shell touched it):
-// each is a page the kernel's map has out, at its slot. The programs have
-// all gone, and their pages with them.
+// each is a page a task's space (or the zone's map) has out, at its slot.
+// The programs have all gone, and their pages with them.
 const outSlots = new Set();
-kmap(() => { for (let p = 0x10000000; p < 0x20000000; p += 4096) { const s = vm.kswap(p); if (s >= 0) outSlots.add(s); } });
+for (const d of spaces()) inSpace(d, () => { for (let p = 0x10000000; p < 0x20000000; p += 4096) { const s = vm.kswap(p); if (s >= 0) outSlots.add(s); } });
 const kept = [...vm.dev.swapPages.keys()];
 check(kept.every(s => outSlots.has(s)), `the host keeps ${kept.length} pages, each a page out of a task still there (${outSlots.size} out)`,
   kept.filter(s => !outSlots.has(s)).join(' '));

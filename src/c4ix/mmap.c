@@ -109,9 +109,10 @@ static void mm_vdel(struct umap *m) {
 }
 
 // T's N bytes at P there for the kernel to read, or write (W): under the
-// window, each page made or brought back through the kernel's map, whatever
-// its PROT (mmu_mapkern); under an MMU without one, brought in as a syscall's
-// buffer is, and only the running task's. 0: they cannot be reached from here
+// window, each page made or brought back, whatever its PROT (mmu_mapkern),
+// and reached by its frame (mm_kp); under an MMU without one, brought in as a
+// syscall's buffer is, and only the running task's. 0: they cannot be reached
+// from here
 static int mm_reach(struct task *t, int p, int n, int w) {
     int a;
     if (!mmu_on) return 1;
@@ -123,6 +124,12 @@ static int mm_reach(struct task *t, int p, int n, int w) {
     if (t != mm_root(sched_current())) return 0;
     return uaccess(p, n, w);
 }
+// ... the kernel's address of T's byte at A, once mm_reach has it there:
+// under the window, by its page's frame (a page that is PROT_NONE, or an
+// object's that T has no view of, is in no space the kernel runs in: mmu_kva,
+// plan-procspace P4); else A itself. 0: not to be had
+static char *mm_kp(struct task *t, int a) { return mmu_window() ? (char *)mmu_kva(t, a) : (char *)a; }
+
 // Has the page at A anything in it yet? Under the window a map's page is made
 // at its first use: one that never was is as its file is, and nothing of it
 // is to be written back or put in
@@ -136,10 +143,10 @@ static int mm_sum(int *w) {
     while (w < e) { h = (h ^ *w) * 16777619 + 1; ++w; }
     return h;
 }
-static void mm_resum(struct umap *m, int a, int n) {
+// ... the page at A's, its bytes at the kernel's address P (mm_kp)
+static void mm_resum(struct umap *m, int a, char *p) {
     int *s;
-    if (!(s = m->b->sum)) return;
-    while (n > 0) { s[(a - m->b->base) / MM_PAGE] = mm_sum((int *)a); a = a + MM_PAGE; n = n - MM_PAGE; }
+    if ((s = m->b->sum)) s[(a - m->b->base) / MM_PAGE] = mm_sum((int *)p);
 }
 
 // a PROT's entry bits (mmu.c): 0 for PROT_NONE; PROT_WRITE alone is read-write
@@ -151,24 +158,15 @@ static int mm_pte(int prot) { return !prot ? 0 : PTE_P | PTE_U | ((prot & PROT_W
 
 // M's changed pages from A, N bytes, written to its file: those inside the
 // file's end, as far as it goes (a map does not grow its file), each run of
-// them in one write, through a description of its own made for it and not
-// kept (one kept open to write would hold a disk's file in RAM for as long
-// as the map lasts: vfs.c, "a disk's big files"). 0, or -EIO
-static int mm_wb1(struct task *t, struct umap *m, int a, int n);
+// them written a page at a time, by each page's frame (mm_kp), through a
+// description of its own made for it and not kept (one kept open to write
+// would hold a disk's file in RAM for as long as the map lasts: vfs.c, "a
+// disk's big files"). 0, or -EIO
 static int mm_wb(struct task *t, struct umap *m, int a, int n) {
-    int o, r;
-    // (the pages by their user addresses, through the kernel's map, whoever
-    // is running: mmu_kreach)
-    if (!MM_WB(m) || !m->b->sum) return 0;
-    o = mmu_kreach();
-    r = mm_wb1(t, m, a, n);
-    mmu_kreach_end(o);
-    return r;
-}
-static int mm_wb1(struct task *t, struct umap *m, int a, int n) {
     struct file *wf;
     c4off at, end;
-    int p, q, k, h, *s, r;
+    int p, q, k, h, *s, r, j;
+    char *kp;
     if (!MM_WB(m) || !(s = m->b->sum)) return 0;
     r = 0;
     wf = 0;
@@ -183,8 +181,8 @@ static int mm_wb1(struct task *t, struct umap *m, int a, int n) {
             // out, and unchanged when it went (mm_pgout): as its file has it,
             // and not brought back to be looked at
             if (m->b->outok && m->b->outok[k] && mmu_mapstate(t, q) == 2) break;
-            if (!mm_reach(t, q, MM_PAGE, 0)) { r = 0 - E_IO; break; }
-            h = mm_sum((int *)q);
+            if (!mm_reach(t, q, MM_PAGE, 0) || !(kp = mm_kp(t, q))) { r = 0 - E_IO; break; }
+            h = mm_sum((int *)kp);
             if (s[k] == h) break;
             s[k] = h;
             q = q + MM_PAGE;
@@ -193,8 +191,14 @@ static int mm_wb1(struct task *t, struct umap *m, int a, int n) {
             at = m->off + (p - m->addr);
             k = end - at < q - p ? (int)(end - at) : q - p;
             if (!wf && !(wf = vfs_fopen(m->f->vn, C4IX_O_WRONLY))) return 0 - E_IO;
-            wf->pos = at;
-            if (vfs_write(wf, (char *)p, k) != k) r = 0 - E_IO;
+            while (k > 0) {
+                j = k < MM_PAGE ? k : MM_PAGE;
+                wf->pos = at;
+                if (!(kp = mm_kp(t, p)) || vfs_write(wf, kp, j) != j) { r = 0 - E_IO; break; }
+                at = at + j;
+                p = p + MM_PAGE;
+                k = k - j;
+            }
             p = q;
         }
         else p = p + MM_PAGE;
@@ -203,30 +207,29 @@ static int mm_wb1(struct task *t, struct umap *m, int a, int n) {
     return r;
 }
 
-// M's pages from A, N bytes, as its file has them: zeros past its end. (By
-// their user addresses, through the kernel's map: a page made for the
-// kernel alone, PROT_NONE, is not in the task's own space: mmu_kreach)
-static int mm_fill1(struct umap *m, int a, int n);
-static int mm_fill(struct umap *m, int a, int n) {
-    int o, r;
-    o = mmu_kreach();
-    r = mm_fill1(m, a, n);
-    mmu_kreach_end(o);
-    return r;
-}
-static int mm_fill1(struct umap *m, int a, int n) {
+// T's map M's pages from A, N bytes, as its file has them: zeros past its
+// end. A page at a time, by its frame (mm_kp: a page made for the kernel
+// alone, PROT_NONE, is in no space the kernel runs in)
+static int mm_fill(struct task *t, struct umap *m, int a, int n) {
     c4off at, end;
-    int k;
-    memset((char *)a, 0, n);
-    if (m->f) {
-        at = m->off + (a - m->addr);
-        end = VN_END(m->f->vn);
-        if (at < end) {
-            k = end - at < n ? (int)(end - at) : n;
-            if (vfs_pread(m->f->vn, (char *)a, at, k) < 0) return 0 - E_IO;
+    int k, j;
+    char *kp;
+    while (n > 0) {
+        j = n < MM_PAGE ? n : MM_PAGE;
+        if (!(kp = mm_kp(t, a))) return 0 - E_NOMEM;
+        memset(kp, 0, j);
+        if (m->f) {
+            at = m->off + (a - m->addr);
+            end = VN_END(m->f->vn);
+            if (at < end) {
+                k = end - at < j ? (int)(end - at) : j;
+                if (vfs_pread(m->f->vn, kp, at, k) < 0) return 0 - E_IO;
+            }
         }
+        mm_resum(m, a, kp);
+        a = a + MM_PAGE;
+        n = n - j;
     }
-    mm_resum(m, a, n);
     return 0;
 }
 
@@ -553,7 +556,7 @@ static int mm_map(struct task *t, int *w) {
             // touched; where it cannot be (a fork's copies share it), filled now
             if (!mmu_window() || !mmu_mapdrop(t, m->addr, m->len)) {
                 if (!mm_reach(t, m->addr, m->len, 1)) return 0 - E_NOMEM;
-                if ((e = mm_fill(m, m->addr, m->len))) return e;
+                if ((e = mm_fill(t, m, m->addr, m->len))) return e;
             }
             if (mmu_window()) mmu_mapprot(t, m->addr, m->len, mm_pte(prot));
             m = m->next;
@@ -590,7 +593,7 @@ static int mm_map(struct task *t, int *w) {
     // opened read-only may be mprotect'ed to write only with an fd that is
     // read-write, which it has not: EACCES.)
     if (MM_WB(m) && !(b->sum = (int *)vfs_malloc((n / MM_PAGE) * sizeof(int)))) { mm_unfile(m); mm_unblock(b, 1); free((char *)m); return 0 - E_NOMEM; }
-    if (!mmu_window() && (!mm_reach(t, m->addr, n, 1) || (e = mm_fill(m, m->addr, n)))) {
+    if (!mmu_window() && (!mm_reach(t, m->addr, n, 1) || (e = mm_fill(t, m, m->addr, n)))) {
         mm_unfile(m); mm_unblock(b, 1); free((char *)m);
         return e ? e : 0 - E_NOMEM;
     }
@@ -766,7 +769,7 @@ static int mm_call(struct task *t, int op, int *w) {
             while (m && m->addr < a + n) {
                 // (under the window, as never touched: made again when they are)
                 if (m->flags & UM_SHARED) { if (mmu_window() && !m->b->obj && !mm_wb(t, m, m->addr, m->len)) mmu_mapdrop(t, m->addr, m->len); }
-                else if ((!mmu_window() || !mmu_mapdrop(t, m->addr, m->len)) && mm_reach(t, m->addr, m->len, 1)) mm_fill(m, m->addr, m->len);
+                else if ((!mmu_window() || !mmu_mapdrop(t, m->addr, m->len)) && mm_reach(t, m->addr, m->len, 1)) mm_fill(t, m, m->addr, m->len);
                 m = m->next;
             }
         }
@@ -999,26 +1002,24 @@ int mm_prefork(struct task *t) {
 }
 
 // N bytes from SRC (0: zeros) into M's pages at D, a page at a time: those
-// made, each reached and its sum taken again (one not made yet will be read
-// from the file, which has them already)
+// made, each reached by its frame (mm_kp: the writer need have no view of
+// an object's pages) and its sum taken again (one not made yet will be read
+// from the file, which has them already). SRC is the writer's own buffer,
+// in the space the kernel runs in.
 static void mm_put(struct task *t, struct umap *m, int d, char *src, int n) {
-    int a, k, o;
-    // (an object's pages, at their user addresses, through the kernel's map:
-    // the writer need have no view of them, mmu_kreach. SRC, the writer's
-    // own buffer, is reached there too, as it was before plan-procspace P3)
-    o = mmu_kreach();
+    int a, k;
+    char *kp;
     while (n > 0) {
         a = d & ~(MM_PAGE - 1);
         k = a + MM_PAGE - d < n ? a + MM_PAGE - d : n;
-        if (mm_made(t, a) && mm_reach(t, a, MM_PAGE, 1)) {
-            if (src) memcpy((char *)d, src, k); else memset((char *)d, 0, k);
-            mm_resum(m, a, MM_PAGE);
+        if (mm_made(t, a) && mm_reach(t, a, MM_PAGE, 1) && (kp = mm_kp(t, a))) {
+            if (src) memcpy(kp + (d - a), src, k); else memset(kp + (d - a), 0, k);
+            mm_resum(m, a, kp);
         }
         d = d + k;
         if (src) src = src + k;
         n = n - k;
     }
-    mmu_kreach_end(o);
 }
 
 // What a file's reads, writes, cuts and syncs look at: under the window, its

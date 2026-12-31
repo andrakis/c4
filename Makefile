@@ -4615,6 +4615,18 @@ OR1K_USER_FILES := $(filter-out %/README.md %/remove.txt,$(wildcard $(C4PC_SRC)/
 	bash $(C4PC_SRC)/or1k/userland/user.sh $(OR1K_DL) .c4pc/or1kgcc $(C4OR1K_SYSROOT) .c4pc/or1kuser
 or1k-user: .c4pc/or1kuser/root.stamp
 PHONY += or1k-user
+# PostgreSQL 17.12 for the guests (src/c4pc/or1k/pg/README.md), cross-built by or1k-gcc's
+# cross gcc, cached like the rest (pg.sh; about 2 minutes when not in the cache): for the
+# package postgres-or1k (plan-or1kpkg) and plan-or1kpg's comparison, not the guests' set.
+# OR1K_PG_OPT: -Os (C4IX's PostgreSQL's level) or -O2
+OR1K_PG_OPT ?= -Os
+OR1K_PG_FILES := $(filter-out %/README.md,$(wildcard $(C4PC_SRC)/or1k/pg/*))
+# .c4pc/or1kpg-opt.txt names the level in .c4pc/or1kpg, so a change of level remakes it
+$(shell mkdir -p .c4pc; [ "$$(cat .c4pc/or1kpg-opt.txt 2>/dev/null)" = "$(OR1K_PG_OPT)" ] || echo "$(OR1K_PG_OPT)" > .c4pc/or1kpg-opt.txt)
+.c4pc/or1kpg/root.stamp: $(OR1K_PG_FILES) .c4pc/or1kgcc/root.stamp .c4pc/or1kpg-opt.txt
+	bash $(C4PC_SRC)/or1k/pg/pg.sh $(OR1K_DL) .c4pc/or1kgcc $(OR1K_PG_OPT) .c4pc/or1kpg
+or1k-pg: .c4pc/or1kpg/root.stamp
+PHONY += or1k-pg
 c4pc.iso: $(wildcard .c4pc/efi/efiboot.img) c4pc.elf c4pc64.elf .c4pc/diskz.tar .c4pc/kernel/c4ix32.c4r $(C4PC_IMAGES_DEP) $(C4PC_SRC)/pc/grub.cfg tools/mkpkg.py $(wildcard pkgs/*.txt) \
           .c4pc/grub/c4pc-core.img $(C4PC_SRC)/pc/grub-disk.cfg $(C4PC_ISO64) .c4pc/c4dos.tar \
           c4ke.c4r c4dos-clock.c4r .c4pc/c4ke64.tar .c4pc/c4dos64.tar $(C4PC_OR1K_DEP) $(C4PC_FONTS_DEP) | c4ix-pkgs
@@ -4746,6 +4758,11 @@ PHONY += test-c4pc-net
 test-c4pc-or1k: c4pc.elf c4pc64.elf src/c4or1k/images/bootfs.idx src/c4or1k/images/bootfs.blob .c4pc/disk.tar .c4pc/kernel/c4ix32.c4r or1k-set
 	VMLINUX=$(if $(filter jor1k,$(C4OR1K_KERNEL)),$(VMLINUX),$(C4OR1K_KERNEL)) bash $(C4PC_TESTS)/test-c4pc-or1k.sh $(OR1K_STEPS)
 PHONY += test-c4pc-or1k
+# PostgreSQL in Linux on OpenRISC, a guest of c4pc64.elf's hypervisor (plan-or1kpg O4):
+# make or1k-pg's install (OR1K_PG_OPT) on the guest's /home disk, made by mke2fs -d
+test-c4pc-or1kpg: c4pc64.elf .c4pc/disk.tar .c4pc/kernel/c4ix32.c4r or1k-set .c4pc/or1kpg/root.stamp
+	bash $(C4PC_TESTS)/test-c4pc-or1kpg.sh
+PHONY += test-c4pc-or1kpg
 # Dropbear on C4IX (docs/c4ix-ssh.md, S0): tools/db-build.sh's dropbearmulti,
 # dbkat and dbbench at 32 and 64 bits; dbkat's known answers and an ed25519
 # key from dropbearkey, whose fingerprint ssh-keygen must agree with, on

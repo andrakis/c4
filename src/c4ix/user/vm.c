@@ -214,7 +214,7 @@ enum { VM_TTY_SETSID = 13, VM_TTY_SID = 16 };
 // a system call by number (c4si.c's)
 static int ksys(int num, int a, int b, int c) { return __c4_opcode(c, b, a, num); }
 
-static char info_buf[512];
+static char info_buf[4096];   // the control's INFO is past 512 bytes
 static char cfg[2048];
 static char path_buf[256];
 static char args_buf[ARGW];

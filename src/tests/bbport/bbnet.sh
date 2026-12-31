@@ -78,9 +78,11 @@ section() { printf '%s\n' "$out" | sed -n "/^$1\$/,/^BB-END\$/p" | grep -v "^$1\
 # but for passwd, which each Busybox has and whose name is busybox-suid's,
 # as su's is (docs/c4ix-users.md, U4): /usr/busybox/bin has those two. With
 # --fork, busybox-mmu's: its BUSYBOX_MMU line too (ash and configure's
-# tools, 2026-12-20), which /usr/busybox/mmu/bin names as well
+# tools, 2026-12-20), which /usr/busybox/mmu/bin names as well. And test's
+# other two names, [ and [[ (TEST1, TEST2; plan-shtools, 2026-12-31): the
+# line says test, and of those two only /bin's [ is a name on the disk
 names() { echo "$(sed -n 's/^BUSYBOX = //p' src/c4bb/fs/c4ix.vfs.txt) ${FORK:+$(sed -n 's/^BUSYBOX_MMU = //p' src/c4bb/fs/c4ix.vfs.txt)} $*" | tr ' ' '\n' | grep . | sort | tr '\n' ' '; }
-ALL="$(names passwd)"
+ALL="$(names passwd '[' '[[')"
 HELD="$(if [ -n "$FORK" ]; then names; else names passwd su; fi)"
 check "busybox --list says the $(echo $ALL | wc -w) the manifest has" \
     $( [ "$(section BB-LIST | tr '\n' ' ')" = "$ALL" ] && echo yes || echo no)

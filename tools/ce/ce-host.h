@@ -81,6 +81,8 @@ static int __time(void) {
     return (int)(t.tv_sec * 1000 + t.tv_nsec / 1000000);
 }
 static void umsleep(int ms) { usleep((useconds_t)ms * 1000); }
+// the host has no machine's cycles: its microseconds stand in
+static int ucycles(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (int)(t.tv_sec * 1000000 + t.tv_nsec / 1000); }
 
 // TCP: on 127.0.0.1 only, this being a tool for working on cedb; with -D
 // CE_HOST_ANY on every address, for a cedb built for another machine (a

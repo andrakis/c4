@@ -47,11 +47,16 @@ export const IOPM = { ROM: 1, DEV: 2, GUI: 4, SND: 8, LOCAL: 16, LOCALW: 32, ALL
 // The C engine's arrays are sized the same way (src/c4pc/mmu.c mmu_new).
 export const LIMIT = 131072;
 export function mmuLimit(size) {
+  const W = 0x10000000, win = userBase(size);
+  return Math.max(LIMIT, Math.max(win + W, 0x40000000) >>> 12);
+}
+// Where C4IX's user window starts for memory of size bytes (mmu_wbase)
+export function userBase(size) {
   const W = 0x10000000;
   let win = W;
   if (size > W) win = Math.ceil(size / W) * W;
   if (win > 0x70000000) win = 0x70000000;
-  return Math.max(LIMIT, Math.max(win + W, 0x40000000) >>> 12);
+  return win;
 }
 // Pages the stack window grows by, each way, when it is made, and the code
 // window: a program's whole text, so that its calls stay inside it
@@ -129,11 +134,22 @@ export class Mmu {
     this.m = m;
     // the pages cached: to the end of the user window for this machine's memory
     const vlim = this.vlim = mmuLimit(m.arena ? m.arena.size : m.u8.length);
+    // runUser keeps pc, sp and bp relative to this, the user window's base, where the
+    // window reaches 2^30, so that they stay below it: a browser's V8 keeps a loop's
+    // locals as small integers or else as heap numbers, one made at each change (Chrome's
+    // Turbolev; plan-jsaddr). A window all below it needs none, and runs runUserLow.
+    const ub = userBase(m.arena ? m.arena.size : m.u8.length);
+    this.ubias = ub + 0x10000000 > 0x40000000 ? ub : 0;
+    if (this.ubias === 0 && runUserLow) this.runUser = runUserLow;
     this.rd = new Int32Array(vlim).fill(-1);
     this.wr = new Int32Array(vlim).fill(-1);
     this.ex = new Int32Array(vlim).fill(-1);
     this.nx = new Uint8Array(vlim);        // 1: known not to be runnable (xPage), until a flush
     this.cwins = new Int32Array(3 * CODE_WINS);   // lo, len, off of each code window kept
+    // runUser's registers or addresses for a call out of its loop (sysUser, opcdUser,
+    // fpuUser): an int32 above 2^30, a user address past 768 MB of memory, is no small
+    // integer in a browser's V8 (pointer compression), so as an argument it would be boxed
+    this.sv = new Int32Array(4);
     this.log = new Int32Array(vlim);
     this.nlog = 0;
     this.misses = 0;
@@ -776,27 +792,30 @@ export class Mmu {
   }
 
   // Calls into sys() from user mode: a fault anywhere in it comes back as
-  // FAULT, raised here from the instruction's own registers
-  sysUser(op, ip, sp, bp, a) {
+  // FAULT, raised here from the instruction's own registers (this.sv: pc of
+  // the instruction, sp, bp, a)
+  sysUser(op) {
     const m = this.m;
     try {
       return m.sys(op);
     } catch (e) {
       if (e !== FAULT) throw e;
-      m.pc = ip; m.sp = sp; m.bp = bp; m.a = a;
-      this.fpc = ip;
+      const sv = this.sv;
+      m.pc = sv[0]; m.sp = sv[1]; m.bp = sv[2]; m.a = sv[3];
+      this.fpc = sv[0];
       this.raise();
       return STOP.BUDGET;
     }
   }
-  opcdUser(op, ip, sp, bp, a) {
+  opcdUser(op) {
     const m = this.m;
     try {
       this.opcd(op);
     } catch (e) {
       if (e !== FAULT) throw e;
-      m.pc = ip; m.sp = sp; m.bp = bp; m.a = a;
-      this.fpc = ip;
+      const sv = this.sv;
+      m.pc = sv[0]; m.sp = sv[1]; m.bp = sv[2]; m.a = sv[3];
+      this.fpc = sv[0];
       this.raise();
     }
   }
@@ -811,13 +830,26 @@ export class Mmu {
   //    pointers in the arrays (rd, wr), with a slow path past either;
   //  - a slow path saves the registers as the instruction found them (pc
   //    its first word, sp before any pop) and leaves the loop when a
-  //    fault has taken the machine into kernel mode.
+  //    fault has taken the machine into kernel mode;
+  //  - pc, sp and bp are kept relative to the user window's base (W, the
+  //    Mmu's ubias), and the windows' offsets in words, so that what the
+  //    loop carries round stays below 2^30 however large memory is. A
+  //    browser's V8 (Chrome's Turbolev) keeps a loop's locals tagged, a
+  //    small integer up to 2^30 (pointer compression) and past it a heap
+  //    number made at each change: with the window at 1 GB or more, every
+  //    instruction made one and the page ran at half its speed (plan-jsaddr).
+  //    The registers are real wherever they leave the loop: in the machine
+  //    (m.pc, ...), in what is stored (return addresses, a saved bp) and
+  //    loaded (jump targets), in LEA's a, and in calls. a holds real values
+  //    throughout, a pointer among them, and still makes a heap number there.
   // a double's FPU sub-op from runUser's loop, or false for the long way: a page not in
   // the windows, or a double across two. Nothing is done until all of it is known, so
-  // the long way can start again from nothing and fault where it should.
-  fpuUser(op, pa, pb, pr) {
+  // the long way can start again from nothing and fault where it should. Its
+  // addresses are in this.sv: a, b and the result's.
+  fpuUser(op) {
     if (op === 21) return false;
     const i32 = this.m.i32, rd = this.rd, wr = this.wr, vlim = rd.length, bit = 1 << (op - 17);
+    const sv = this.sv, pa = sv[0], pb = sv[1], pr = sv[2];
     let a = pa, ib = 0, ir = 0, v = 0, p = 0;
     if (FPU_A & bit) {
       if ((pa & 3) !== 0 || (pa & 4095) > 4088) return false;
@@ -843,9 +875,12 @@ export class Mmu {
 
   runUser(maxCycles) {
     const m = this.m, dev = m.dev, i32 = m.i32, u8 = m.u8;
-    const rd = this.rd, wr = this.wr, vlim = rd.length;
+    const rd = this.rd, wr = this.wr, vlim = rd.length, sv = this.sv;
     if (dev.halted) return STOP.HALT;
-    let pc = m.pc | 0, sp = m.sp | 0, bp = m.bp | 0, a = m.a | 0;
+    // pc, sp and bp, and the windows' lows, relative to the user window's base (W), the
+    // windows' offsets in words: values below 2^30, a browser's small integers
+    const W = this.ubias | 0;
+    let pc = (m.pc - W) | 0, sp = (m.sp - W) | 0, bp = (m.bp - W) | 0, a = m.a | 0;
     let cycle = m.cycle;
     const end = cycle + maxCycles;
     let interval = m.cycleInterval | 0;
@@ -855,19 +890,19 @@ export class Mmu {
     let lim = -1;
     let stop = STOP.BUDGET;
     let op = 0, x = 0, y = 0, p = 0, v = 0;
-    let sLo = this.sLo, sLen = this.sLen, sOff = this.sOff;
-    let cLo = this.cLo, cLen = this.cLen, cOff = this.cOff;
+    let sLo = (this.sLo - W) | 0, sLen = this.sLen | 0, sOff = (this.sOff >> 2) + (W >> 2);
+    let cLo = (this.cLo - W) | 0, cLen = this.cLen | 0, cOff = (this.cOff >> 2) + (W >> 2);
     m.vm = true;
 
     loop: for (;;) {
       if (++cycle > lim) {
         if (cycle > end) { --cycle; break; }
         if (chk && cycle >= nextChk) {
-          m.pc = pc; m.sp = sp; m.bp = bp; m.a = a; m.cycle = cycle;
+          m.pc = (pc + W) | 0; m.sp = (sp + W) | 0; m.bp = (bp + W) | 0; m.a = a; m.cycle = cycle;
           nextChk = m.boundary(cycle, nextIrq);
           nextIrq = m.bNextIrq;
           if (m.bFired) {
-            pc = m.pc; sp = m.sp; bp = m.bp; a = m.a;
+            pc = (m.pc - W) | 0; sp = (m.sp - W) | 0; bp = (m.bp - W) | 0; a = m.a | 0;
             interval = m.cycleInterval | 0;
             chk = m.needChecks();
             if (!m.mode || dev.halted) { stop = dev.halted ? STOP.HALT : STOP.SWITCH; break loop; }
@@ -875,22 +910,22 @@ export class Mmu {
         }
         // The code window: pc has left it, or may have
         if ((pc - cLo) >>> 0 >= cLen) {
-          m.pc = pc; m.sp = sp; m.bp = bp; m.a = a; m.cycle = cycle;
-          this.cFill(pc);
+          m.pc = (pc + W) | 0; m.sp = (sp + W) | 0; m.bp = (bp + W) | 0; m.a = a; m.cycle = cycle;
+          this.cFill((pc + W) | 0);
           if (!m.mode || dev.halted) { stop = dev.halted ? STOP.HALT : STOP.SWITCH; break loop; }
-          cLo = this.cLo; cLen = this.cLen; cOff = this.cOff;
+          cLo = (this.cLo - W) | 0; cLen = this.cLen | 0; cOff = (this.cOff >> 2) + (W >> 2);
         }
         // The stack window: a word either side of sp
-        x = sp - sLo;
+        x = (sp - sLo) | 0;
         if (x < 4 || x > sLen - 4) {
-          m.pc = pc; m.sp = sp; m.bp = bp; m.a = a; m.cycle = cycle;
-          if (!this.sFix(sp)) {
-            this.stackFault(sp);
+          m.pc = (pc + W) | 0; m.sp = (sp + W) | 0; m.bp = (bp + W) | 0; m.a = a; m.cycle = cycle;
+          if (!this.sFix((sp + W) | 0)) {
+            this.stackFault((sp + W) | 0);
             stop = dev.halted ? STOP.HALT : STOP.SWITCH;
             break loop;
           }
-          sLo = this.sLo; sLen = this.sLen; sOff = this.sOff;
-          x = sp - sLo;
+          sLo = (this.sLo - W) | 0; sLen = this.sLen | 0; sOff = (this.sOff >> 2) + (W >> 2);
+          x = (sp - sLo) | 0;
         }
         // How many instructions run before the next look: up to the
         // checks and the budget; while no instruction, 8 bytes at most,
@@ -904,33 +939,33 @@ export class Mmu {
         if (lim < cycle) lim = cycle;
       }
 
-      op = i32[(pc + cOff) >> 2];
-      pc += 4;
+      op = i32[(pc >> 2) + cOff];
+      pc = (pc + 4) | 0;
 
       switch (op) {
-        case 0:  /* LEA */ a = (bp + (i32[(pc + cOff) >> 2] << 2)) | 0; pc += 4; break;
-        case 1:  /* IMM */ a = i32[(pc + cOff) >> 2]; pc += 4; break;
-        case 2:  /* JMP */ pc = i32[(pc + cOff) >> 2]; if ((pc - cLo) >>> 0 < cLen) { y = cycle + ((cLo + cLen + 4 - pc) >> 3); if (y < lim) lim = y; } else lim = -1; break;
-        case 3:  /* JSR */ sp -= 4; i32[(sp + sOff) >> 2] = pc + 4; pc = i32[(pc + cOff) >> 2]; if ((pc - cLo) >>> 0 < cLen) { y = cycle + ((cLo + cLen + 4 - pc) >> 3); if (y < lim) lim = y; } else lim = -1; break;
-        case 4:  /* BZ  */ if (a) pc += 4; else { pc = i32[(pc + cOff) >> 2]; if ((pc - cLo) >>> 0 < cLen) { y = cycle + ((cLo + cLen + 4 - pc) >> 3); if (y < lim) lim = y; } else lim = -1; } break;
-        case 5:  /* BNZ */ if (a) { pc = i32[(pc + cOff) >> 2]; if ((pc - cLo) >>> 0 < cLen) { y = cycle + ((cLo + cLen + 4 - pc) >> 3); if (y < lim) lim = y; } else lim = -1; } else pc += 4; break;
+        case 0:  /* LEA */ a = (bp + W + (i32[(pc >> 2) + cOff] << 2)) | 0; pc = (pc + 4) | 0; break;
+        case 1:  /* IMM */ a = i32[(pc >> 2) + cOff]; pc = (pc + 4) | 0; break;
+        case 2:  /* JMP */ pc = (i32[(pc >> 2) + cOff] - W) | 0; if ((pc - cLo) >>> 0 < cLen) { y = cycle + ((cLo + cLen + 4 - pc) >> 3); if (y < lim) lim = y; } else lim = -1; break;
+        case 3:  /* JSR */ sp = (sp - 4) | 0; i32[(sp >> 2) + sOff] = (pc + 4 + W) | 0; pc = (i32[(pc >> 2) + cOff] - W) | 0; if ((pc - cLo) >>> 0 < cLen) { y = cycle + ((cLo + cLen + 4 - pc) >> 3); if (y < lim) lim = y; } else lim = -1; break;
+        case 4:  /* BZ  */ if (a) pc = (pc + 4) | 0; else { pc = (i32[(pc >> 2) + cOff] - W) | 0; if ((pc - cLo) >>> 0 < cLen) { y = cycle + ((cLo + cLen + 4 - pc) >> 3); if (y < lim) lim = y; } else lim = -1; } break;
+        case 5:  /* BNZ */ if (a) { pc = (i32[(pc >> 2) + cOff] - W) | 0; if ((pc - cLo) >>> 0 < cLen) { y = cycle + ((cLo + cLen + 4 - pc) >> 3); if (y < lim) lim = y; } else lim = -1; } else pc = (pc + 4) | 0; break;
         case 6:  /* ENT */
-          sp -= 4; i32[(sp + sOff) >> 2] = bp; bp = sp;
-          sp = (sp - (i32[(pc + cOff) >> 2] << 2)) | 0; pc += 4;
-          x = sp - sLo; if (x < 4 || x > sLen - 4) lim = -1; else { y = cycle + ((x < sLen - x ? x : sLen - x) >> 2); if (y < lim) lim = y; }
+          sp = (sp - 4) | 0; i32[(sp >> 2) + sOff] = (bp + W) | 0; bp = sp;
+          sp = (sp - (i32[(pc >> 2) + cOff] << 2)) | 0; pc = (pc + 4) | 0;
+          x = (sp - sLo) | 0; if (x < 4 || x > sLen - 4) lim = -1; else { y = cycle + ((x < sLen - x ? x : sLen - x) >> 2); if (y < lim) lim = y; }
           break;
-        case 7:  /* ADJ */ sp = (sp + (i32[(pc + cOff) >> 2] << 2)) | 0; pc += 4; x = sp - sLo; if (x < 4 || x > sLen - 4) lim = -1; else { y = cycle + ((x < sLen - x ? x : sLen - x) >> 2); if (y < lim) lim = y; } break;
+        case 7:  /* ADJ */ sp = (sp + (i32[(pc >> 2) + cOff] << 2)) | 0; pc = (pc + 4) | 0; x = (sp - sLo) | 0; if (x < 4 || x > sLen - 4) lim = -1; else { y = cycle + ((x < sLen - x ? x : sLen - x) >> 2); if (y < lim) lim = y; } break;
         case 8:  /* LEV */
-          if ((bp - sLo) >>> 0 < sLen - 4) { x = i32[(bp + sOff) >> 2]; y = i32[(bp + 4 + sOff) >> 2]; }
+          if ((bp - sLo) >>> 0 < sLen - 4) { x = i32[(bp >> 2) + sOff]; y = i32[(bp >> 2) + 1 + sOff]; }
           else {
-            m.pc = pc - 4; m.sp = sp; m.bp = bp; m.a = a; m.cycle = cycle;
-            x = this.sRd(bp);
+            m.pc = (pc - 4 + W) | 0; m.sp = (sp + W) | 0; m.bp = (bp + W) | 0; m.a = a; m.cycle = cycle;
+            x = this.sRd((bp + W) | 0) | 0;
             if (!m.mode) { stop = STOP.SWITCH; break loop; }
-            y = this.sRd(bp + 4);
+            y = this.sRd((bp + 4 + W) | 0) | 0;
             if (!m.mode) { stop = STOP.SWITCH; break loop; }
           }
-          sp = bp + 8; bp = x; pc = y;
-          x = sp - sLo; if (x < 4 || x > sLen - 4) lim = -1; else { y = cycle + ((x < sLen - x ? x : sLen - x) >> 2); if (y < lim) lim = y; }
+          sp = (bp + 8) | 0; bp = (x - W) | 0; pc = (y - W) | 0;
+          x = (sp - sLo) | 0; if (x < 4 || x > sLen - 4) lim = -1; else { y = cycle + ((x < sLen - x ? x : sLen - x) >> 2); if (y < lim) lim = y; }
           if ((pc - cLo) >>> 0 < cLen) { y = cycle + ((cLo + cLen + 4 - pc) >> 3); if (y < lim) lim = y; } else lim = -1;
           break;
         case 9:  /* LI  */
@@ -939,8 +974,8 @@ export class Mmu {
           v = a >>> 12; p = v < vlim ? rd[v] : -1;
           if (p >= 0 && (a & 3) === 0) a = i32[(p | (a & 4095)) >> 2];
           else {
-            m.pc = pc - 4; m.sp = sp; m.bp = bp; m.a = a; m.cycle = cycle;
-            a = this.pRd32(a);
+            m.pc = (pc - 4 + W) | 0; m.sp = (sp + W) | 0; m.bp = (bp + W) | 0; m.a = a; m.cycle = cycle;
+            a = this.pRd32(a) | 0;
             if (!m.mode) { stop = STOP.SWITCH; break loop; }
           }
           break;
@@ -948,21 +983,21 @@ export class Mmu {
           v = a >>> 12; p = v < vlim ? rd[v] : -1;
           if (p >= 0) a = (u8[p | (a & 4095)] << 24) >> 24;
           else {
-            m.pc = pc - 4; m.sp = sp; m.bp = bp; m.a = a; m.cycle = cycle;
-            a = this.pRd8(a);
+            m.pc = (pc - 4 + W) | 0; m.sp = (sp + W) | 0; m.bp = (bp + W) | 0; m.a = a; m.cycle = cycle;
+            a = this.pRd8(a) | 0;
             if (!m.mode) { stop = STOP.SWITCH; break loop; }
           }
           break;
         case 11: /* SI  */
         case 97: /* SW: SI */
-          x = i32[(sp + sOff) >> 2];
+          x = i32[(sp >> 2) + sOff];
           v = x >>> 12; p = v < vlim ? wr[v] : -1;
-          if (p >= 0 && (x & 3) === 0) { i32[(p | (x & 4095)) >> 2] = a; sp += 4; }
+          if (p >= 0 && (x & 3) === 0) { i32[(p | (x & 4095)) >> 2] = a; sp = (sp + 4) | 0; }
           else {
-            m.pc = pc - 4; m.sp = sp; m.bp = bp; m.a = a; m.cycle = cycle;
+            m.pc = (pc - 4 + W) | 0; m.sp = (sp + W) | 0; m.bp = (bp + W) | 0; m.a = a; m.cycle = cycle;
             this.pWr32(x, a);
             if (!m.mode || dev.halted) { stop = dev.halted ? STOP.HALT : STOP.SWITCH; break loop; }
-            sp += 4;
+            sp = (sp + 4) | 0;
             // a store into the device window can change what is pending
             interval = m.cycleInterval | 0;
             nextIrq = interval > 0 ? (Math.floor(cycle / interval) + 1) * interval : 0;
@@ -970,14 +1005,14 @@ export class Mmu {
           }
           break;
         case 12: /* SC  */
-          x = i32[(sp + sOff) >> 2];
+          x = i32[(sp >> 2) + sOff];
           v = x >>> 12; p = v < vlim ? wr[v] : -1;
-          if (p >= 0) { u8[p | (x & 4095)] = a; sp += 4; }
+          if (p >= 0) { u8[p | (x & 4095)] = a; sp = (sp + 4) | 0; }
           else {
-            m.pc = pc - 4; m.sp = sp; m.bp = bp; m.a = a; m.cycle = cycle;
+            m.pc = (pc - 4 + W) | 0; m.sp = (sp + W) | 0; m.bp = (bp + W) | 0; m.a = a; m.cycle = cycle;
             this.pWr8(x, a);
             if (!m.mode || dev.halted) { stop = dev.halted ? STOP.HALT : STOP.SWITCH; break loop; }
-            sp += 4;
+            sp = (sp + 4) | 0;
             interval = m.cycleInterval | 0;
             nextIrq = interval > 0 ? (Math.floor(cycle / interval) + 1) * interval : 0;
             chk = m.needChecks(); nextChk = 0; lim = -1;
@@ -990,175 +1025,176 @@ export class Mmu {
           v = a >>> 12; p = v < vlim ? rd[v] : -1;
           if (p >= 0 && (a & 4095) !== 4095) { y = p | (a & 4095); a = u8[y] | (u8[y + 1] << 8); }
           else {
-            m.pc = pc - 4; m.sp = sp; m.bp = bp; m.a = a; m.cycle = cycle;
-            a = this.pRd16(a);
+            m.pc = (pc - 4 + W) | 0; m.sp = (sp + W) | 0; m.bp = (bp + W) | 0; m.a = a; m.cycle = cycle;
+            a = this.pRd16(a) | 0;
             if (!m.mode) { stop = STOP.SWITCH; break loop; }
           }
           if (op === 90) a = (a << 16) >> 16; else a = a & 0xffff;
           break;
         case 92: /* SH  */
-          x = i32[(sp + sOff) >> 2];
+          x = i32[(sp >> 2) + sOff];
           v = x >>> 12; p = v < vlim ? wr[v] : -1;
-          if (p >= 0 && (x & 4095) !== 4095) { y = p | (x & 4095); u8[y] = a; u8[y + 1] = a >> 8; sp += 4; }
+          if (p >= 0 && (x & 4095) !== 4095) { y = p | (x & 4095); u8[y] = a; u8[y + 1] = a >> 8; sp = (sp + 4) | 0; }
           else {
-            m.pc = pc - 4; m.sp = sp; m.bp = bp; m.a = a; m.cycle = cycle;
+            m.pc = (pc - 4 + W) | 0; m.sp = (sp + W) | 0; m.bp = (bp + W) | 0; m.a = a; m.cycle = cycle;
             this.pWr16(x, a);
             if (!m.mode || dev.halted) { stop = dev.halted ? STOP.HALT : STOP.SWITCH; break loop; }
-            sp += 4;
+            sp = (sp + 4) | 0;
             interval = m.cycleInterval | 0;
             nextIrq = interval > 0 ? (Math.floor(cycle / interval) + 1) * interval : 0;
             chk = m.needChecks(); nextChk = 0; lim = -1;
           }
           break;
-        case 93: /* LSR */ a = (i32[(sp + sOff) >> 2] >>> a) | 0; sp += 4; break;
+        case 93: /* LSR */ a = (i32[(sp >> 2) + sOff] >>> a) | 0; sp = (sp + 4) | 0; break;
         case 98: /* SXW: nothing at 32 bits */ break;
         case 94: /* LCU */
           v = a >>> 12; p = v < vlim ? rd[v] : -1;
           if (p >= 0) a = u8[p | (a & 4095)];
           else {
-            m.pc = pc - 4; m.sp = sp; m.bp = bp; m.a = a; m.cycle = cycle;
+            m.pc = (pc - 4 + W) | 0; m.sp = (sp + W) | 0; m.bp = (bp + W) | 0; m.a = a; m.cycle = cycle;
             a = this.pRd8(a) & 255;
             if (!m.mode) { stop = STOP.SWITCH; break loop; }
           }
           break;
-        case 13: /* PSH */ sp -= 4; i32[(sp + sOff) >> 2] = a; break;
-        case 14: /* OR  */ a = i32[(sp + sOff) >> 2] | a; sp += 4; break;
-        case 15: /* XOR */ a = i32[(sp + sOff) >> 2] ^ a; sp += 4; break;
-        case 16: /* AND */ a = i32[(sp + sOff) >> 2] & a; sp += 4; break;
-        case 17: /* EQ  */ a = i32[(sp + sOff) >> 2] === a ? 1 : 0; sp += 4; break;
-        case 18: /* NE  */ a = i32[(sp + sOff) >> 2] !== a ? 1 : 0; sp += 4; break;
-        case 19: /* LT  */ a = i32[(sp + sOff) >> 2] < a ? 1 : 0; sp += 4; break;
-        case 20: /* GT  */ a = i32[(sp + sOff) >> 2] > a ? 1 : 0; sp += 4; break;
-        case 21: /* LE  */ a = i32[(sp + sOff) >> 2] <= a ? 1 : 0; sp += 4; break;
-        case 22: /* GE  */ a = i32[(sp + sOff) >> 2] >= a ? 1 : 0; sp += 4; break;
-        case 23: /* SHL */ a = i32[(sp + sOff) >> 2] << a; sp += 4; break;
-        case 24: /* SHR */ a = i32[(sp + sOff) >> 2] >> a; sp += 4; break;
-        case 25: /* ADD */ a = (i32[(sp + sOff) >> 2] + a) | 0; sp += 4; break;
-        case 26: /* SUB */ a = (i32[(sp + sOff) >> 2] - a) | 0; sp += 4; break;
-        case 27: /* MUL */ a = Math.imul(i32[(sp + sOff) >> 2], a); sp += 4; break;
-        case 28: /* DIV */ a = a === 0 ? 0 : (i32[(sp + sOff) >> 2] / a) | 0; sp += 4; break;
-        case 29: /* MOD */ a = a === 0 ? 0 : (i32[(sp + sOff) >> 2] % a) | 0; sp += 4; break;
+        case 13: /* PSH */ sp = (sp - 4) | 0; i32[(sp >> 2) + sOff] = a; break;
+        case 14: /* OR  */ a = i32[(sp >> 2) + sOff] | a; sp = (sp + 4) | 0; break;
+        case 15: /* XOR */ a = i32[(sp >> 2) + sOff] ^ a; sp = (sp + 4) | 0; break;
+        case 16: /* AND */ a = i32[(sp >> 2) + sOff] & a; sp = (sp + 4) | 0; break;
+        case 17: /* EQ  */ a = i32[(sp >> 2) + sOff] === a ? 1 : 0; sp = (sp + 4) | 0; break;
+        case 18: /* NE  */ a = i32[(sp >> 2) + sOff] !== a ? 1 : 0; sp = (sp + 4) | 0; break;
+        case 19: /* LT  */ a = i32[(sp >> 2) + sOff] < a ? 1 : 0; sp = (sp + 4) | 0; break;
+        case 20: /* GT  */ a = i32[(sp >> 2) + sOff] > a ? 1 : 0; sp = (sp + 4) | 0; break;
+        case 21: /* LE  */ a = i32[(sp >> 2) + sOff] <= a ? 1 : 0; sp = (sp + 4) | 0; break;
+        case 22: /* GE  */ a = i32[(sp >> 2) + sOff] >= a ? 1 : 0; sp = (sp + 4) | 0; break;
+        case 23: /* SHL */ a = i32[(sp >> 2) + sOff] << a; sp = (sp + 4) | 0; break;
+        case 24: /* SHR */ a = i32[(sp >> 2) + sOff] >> a; sp = (sp + 4) | 0; break;
+        case 25: /* ADD */ a = (i32[(sp >> 2) + sOff] + a) | 0; sp = (sp + 4) | 0; break;
+        case 26: /* SUB */ a = (i32[(sp >> 2) + sOff] - a) | 0; sp = (sp + 4) | 0; break;
+        case 27: /* MUL */ a = Math.imul(i32[(sp >> 2) + sOff], a); sp = (sp + 4) | 0; break;
+        case 28: /* DIV */ a = a === 0 ? 0 : (i32[(sp >> 2) + sOff] / a) | 0; sp = (sp + 4) | 0; break;
+        case 29: /* MOD */ a = a === 0 ? 0 : (i32[(sp >> 2) + sOff] % a) | 0; sp = (sp + 4) | 0; break;
 
         case 79: /* LDL  */
-          y = (bp + (i32[(pc + cOff) >> 2] << 2)) | 0;
-          if ((y - sLo) >>> 0 < sLen) a = i32[(y + sOff) >> 2];
+          y = (bp + (i32[(pc >> 2) + cOff] << 2)) | 0;
+          if ((y - sLo) >>> 0 < sLen) a = i32[(y >> 2) + sOff];
           else {
-            m.pc = pc - 4; m.sp = sp; m.bp = bp; m.a = a; m.cycle = cycle;
-            a = this.sRd(y);
+            m.pc = (pc - 4 + W) | 0; m.sp = (sp + W) | 0; m.bp = (bp + W) | 0; m.a = a; m.cycle = cycle;
+            a = this.sRd((y + W) | 0) | 0;
             if (!m.mode) { stop = STOP.SWITCH; break loop; }
           }
-          pc += 4;
+          pc = (pc + 4) | 0;
           break;
         case 80: /* LDG  */
-          x = i32[(pc + cOff) >> 2];
+          x = i32[(pc >> 2) + cOff];
           v = x >>> 12; p = v < vlim ? rd[v] : -1;
           if (p >= 0 && (x & 3) === 0) a = i32[(p | (x & 4095)) >> 2];
           else {
-            m.pc = pc - 4; m.sp = sp; m.bp = bp; m.a = a; m.cycle = cycle;
-            a = this.pRd32(x);
+            m.pc = (pc - 4 + W) | 0; m.sp = (sp + W) | 0; m.bp = (bp + W) | 0; m.a = a; m.cycle = cycle;
+            a = this.pRd32(x) | 0;
             if (!m.mode) { stop = STOP.SWITCH; break loop; }
           }
-          pc += 4;
+          pc = (pc + 4) | 0;
           break;
         case 81: /* PSHL */
-          y = (bp + (i32[(pc + cOff) >> 2] << 2)) | 0;
-          if ((y - sLo) >>> 0 < sLen) a = i32[(y + sOff) >> 2];
+          y = (bp + (i32[(pc >> 2) + cOff] << 2)) | 0;
+          if ((y - sLo) >>> 0 < sLen) a = i32[(y >> 2) + sOff];
           else {
-            m.pc = pc - 4; m.sp = sp; m.bp = bp; m.a = a; m.cycle = cycle;
-            a = this.sRd(y);
+            m.pc = (pc - 4 + W) | 0; m.sp = (sp + W) | 0; m.bp = (bp + W) | 0; m.a = a; m.cycle = cycle;
+            a = this.sRd((y + W) | 0) | 0;
             if (!m.mode) { stop = STOP.SWITCH; break loop; }
           }
-          sp -= 4; i32[(sp + sOff) >> 2] = a; pc += 4;
+          sp = (sp - 4) | 0; i32[(sp >> 2) + sOff] = a; pc = (pc + 4) | 0;
           break;
         case 82: /* PSHG */
-          x = i32[(pc + cOff) >> 2];
+          x = i32[(pc >> 2) + cOff];
           v = x >>> 12; p = v < vlim ? rd[v] : -1;
           if (p >= 0 && (x & 3) === 0) a = i32[(p | (x & 4095)) >> 2];
           else {
-            m.pc = pc - 4; m.sp = sp; m.bp = bp; m.a = a; m.cycle = cycle;
-            a = this.pRd32(x);
+            m.pc = (pc - 4 + W) | 0; m.sp = (sp + W) | 0; m.bp = (bp + W) | 0; m.a = a; m.cycle = cycle;
+            a = this.pRd32(x) | 0;
             if (!m.mode) { stop = STOP.SWITCH; break loop; }
           }
-          sp -= 4; i32[(sp + sOff) >> 2] = a; pc += 4;
+          sp = (sp - 4) | 0; i32[(sp >> 2) + sOff] = a; pc = (pc + 4) | 0;
           break;
-        case 83: /* LEAP */ a = (bp + (i32[(pc + cOff) >> 2] << 2)) | 0; pc += 4; sp -= 4; i32[(sp + sOff) >> 2] = a; break;
-        case 84: /* IMMP */ a = i32[(pc + cOff) >> 2]; pc += 4; sp -= 4; i32[(sp + sOff) >> 2] = a; break;
+        case 83: /* LEAP */ a = (bp + W + (i32[(pc >> 2) + cOff] << 2)) | 0; pc = (pc + 4) | 0; sp = (sp - 4) | 0; i32[(sp >> 2) + sOff] = a; break;
+        case 84: /* IMMP */ a = i32[(pc >> 2) + cOff]; pc = (pc + 4) | 0; sp = (sp - 4) | 0; i32[(sp >> 2) + sOff] = a; break;
         case 85: /* LIP  */
           v = a >>> 12; p = v < vlim ? rd[v] : -1;
           if (p >= 0 && (a & 3) === 0) a = i32[(p | (a & 4095)) >> 2];
           else {
-            m.pc = pc - 4; m.sp = sp; m.bp = bp; m.a = a; m.cycle = cycle;
-            a = this.pRd32(a);
+            m.pc = (pc - 4 + W) | 0; m.sp = (sp + W) | 0; m.bp = (bp + W) | 0; m.a = a; m.cycle = cycle;
+            a = this.pRd32(a) | 0;
             if (!m.mode) { stop = STOP.SWITCH; break loop; }
           }
-          sp -= 4; i32[(sp + sOff) >> 2] = a;
+          sp = (sp - 4) | 0; i32[(sp >> 2) + sOff] = a;
           break;
         case 86: /* ADDL */
-          x = (i32[(sp + sOff) >> 2] + a) | 0;
+          x = (i32[(sp >> 2) + sOff] + a) | 0;
           v = x >>> 12; p = v < vlim ? rd[v] : -1;
           if (p >= 0 && (x & 3) === 0) a = i32[(p | (x & 4095)) >> 2];
           else {
-            m.pc = pc - 4; m.sp = sp; m.bp = bp; m.a = a; m.cycle = cycle;
-            a = this.pRd32(x);
+            m.pc = (pc - 4 + W) | 0; m.sp = (sp + W) | 0; m.bp = (bp + W) | 0; m.a = a; m.cycle = cycle;
+            a = this.pRd32(x) | 0;
             if (!m.mode) { stop = STOP.SWITCH; break loop; }
           }
-          sp += 4;
+          sp = (sp + 4) | 0;
           break;
         case 87: /* STL  */
-          y = (bp + (i32[(pc + cOff) >> 2] << 2)) | 0;
-          if ((y - sLo) >>> 0 < sLen) i32[(y + sOff) >> 2] = a;
+          y = (bp + (i32[(pc >> 2) + cOff] << 2)) | 0;
+          if ((y - sLo) >>> 0 < sLen) i32[(y >> 2) + sOff] = a;
           else {
-            m.pc = pc - 4; m.sp = sp; m.bp = bp; m.a = a; m.cycle = cycle;
-            this.sWr(y, a);
+            m.pc = (pc - 4 + W) | 0; m.sp = (sp + W) | 0; m.bp = (bp + W) | 0; m.a = a; m.cycle = cycle;
+            this.sWr((y + W) | 0, a);
             if (!m.mode) { stop = STOP.SWITCH; break loop; }
           }
-          pc += 4;
+          pc = (pc + 4) | 0;
           break;
-        case 88: /* POPA */ a = i32[(sp + sOff) >> 2]; sp += 4; break;
+        case 88: /* POPA */ a = i32[(sp >> 2) + sOff]; sp = (sp + 4) | 0; break;
 
         case 61: /* JSRI */
-          x = i32[(pc + cOff) >> 2];
+          x = i32[(pc >> 2) + cOff];
           v = x >>> 12; p = v < vlim ? rd[v] : -1;
           if (p >= 0 && (x & 3) === 0) x = i32[(p | (x & 4095)) >> 2];
           else {
-            m.pc = pc - 4; m.sp = sp; m.bp = bp; m.a = a; m.cycle = cycle;
-            x = this.pRd32(x);
+            m.pc = (pc - 4 + W) | 0; m.sp = (sp + W) | 0; m.bp = (bp + W) | 0; m.a = a; m.cycle = cycle;
+            x = this.pRd32(x) | 0;
             if (!m.mode) { stop = STOP.SWITCH; break loop; }
           }
-          sp -= 4; i32[(sp + sOff) >> 2] = pc + 4; pc = x; if ((pc - cLo) >>> 0 < cLen) { y = cycle + ((cLo + cLen + 4 - pc) >> 3); if (y < lim) lim = y; } else lim = -1;
+          sp = (sp - 4) | 0; i32[(sp >> 2) + sOff] = (pc + 4 + W) | 0; pc = (x - W) | 0; if ((pc - cLo) >>> 0 < cLen) { y = cycle + ((cLo + cLen + 4 - pc) >> 3); if (y < lim) lim = y; } else lim = -1;
           break;
         case 62: /* JSRS */
-          y = (bp + (i32[(pc + cOff) >> 2] << 2)) | 0;
-          if ((y - sLo) >>> 0 < sLen) x = i32[(y + sOff) >> 2];
+          y = (bp + (i32[(pc >> 2) + cOff] << 2)) | 0;
+          if ((y - sLo) >>> 0 < sLen) x = i32[(y >> 2) + sOff];
           else {
-            m.pc = pc - 4; m.sp = sp; m.bp = bp; m.a = a; m.cycle = cycle;
-            x = this.sRd(y);
+            m.pc = (pc - 4 + W) | 0; m.sp = (sp + W) | 0; m.bp = (bp + W) | 0; m.a = a; m.cycle = cycle;
+            x = this.sRd((y + W) | 0) | 0;
             if (!m.mode) { stop = STOP.SWITCH; break loop; }
           }
-          sp -= 4; i32[(sp + sOff) >> 2] = pc + 4; pc = x; if ((pc - cLo) >>> 0 < cLen) { y = cycle + ((cLo + cLen + 4 - pc) >> 3); if (y < lim) lim = y; } else lim = -1;
+          sp = (sp - 4) | 0; i32[(sp >> 2) + sOff] = (pc + 4 + W) | 0; pc = (x - W) | 0; if ((pc - cLo) >>> 0 < cLen) { y = cycle + ((cLo + cLen + 4 - pc) >> 3); if (y < lim) lim = y; } else lim = -1;
           break;
-        case 63: /* JMPA */ pc = a; if ((pc - cLo) >>> 0 < cLen) { y = cycle + ((cLo + cLen + 4 - pc) >> 3); if (y < lim) lim = y; } else lim = -1; break;
-        case 49: /* _JMP */ pc = i32[(sp + sOff) >> 2]; sp += 4; if ((pc - cLo) >>> 0 < cLen) { y = cycle + ((cLo + cLen + 4 - pc) >> 3); if (y < lim) lim = y; } else lim = -1; break;
-        case 50: /* _ADJ */ sp = (sp + (i32[(sp + sOff) >> 2] << 2)) | 0; x = sp - sLo; if (x < 4 || x > sLen - 4) lim = -1; else { y = cycle + ((x < sLen - x ? x : sLen - x) >> 2); if (y < lim) lim = y; } break;
+        case 63: /* JMPA */ pc = (a - W) | 0; if ((pc - cLo) >>> 0 < cLen) { y = cycle + ((cLo + cLen + 4 - pc) >> 3); if (y < lim) lim = y; } else lim = -1; break;
+        case 49: /* _JMP */ pc = (i32[(sp >> 2) + sOff] - W) | 0; sp = (sp + 4) | 0; if ((pc - cLo) >>> 0 < cLen) { y = cycle + ((cLo + cLen + 4 - pc) >> 3); if (y < lim) lim = y; } else lim = -1; break;
+        case 50: /* _ADJ */ sp = (sp + (i32[(sp >> 2) + sOff] << 2)) | 0; x = (sp - sLo) | 0; if (x < 4 || x > sLen - 4) lim = -1; else { y = cycle + ((x < sLen - x ? x : sLen - x) >> 2); if (y < lim) lim = y; } break;
         case 52: /* C4CY */ a = cycle | 0; break;
 
         case 48: /* OPCD */
-          op = i32[(sp + sOff) >> 2];
+          op = i32[(sp >> 2) + sOff];
           if (hasOperand(op)) {
             // as run() does: a (usually missed) OPV, then C4CY
-            m.pc = pc; m.sp = sp; m.bp = bp; m.a = a; m.cycle = cycle;
+            m.pc = (pc + W) | 0; m.sp = (sp + W) | 0; m.bp = (bp + W) | 0; m.a = a; m.cycle = cycle;
             m.opvTrap(op);
-            pc = m.pc; sp = m.sp; bp = m.bp; a = m.a;
+            pc = (m.pc - W) | 0; sp = (m.sp - W) | 0; bp = (m.bp - W) | 0; a = m.a | 0;
             if (!m.mode) { stop = STOP.SWITCH; break loop; }
             a = cycle | 0;
             lim = -1;
             break;
           }
           if (isPlainOp(op)) {
-            m.pc = pc; m.sp = sp; m.bp = bp; m.a = a; m.cycle = cycle;
-            this.opcdUser(op, pc - 4, sp, bp, a);
+            m.pc = (pc + W) | 0; m.sp = (sp + W) | 0; m.bp = (bp + W) | 0; m.a = a; m.cycle = cycle;
+            sv[0] = (pc - 4 + W) | 0; sv[1] = (sp + W) | 0; sv[2] = (bp + W) | 0; sv[3] = a;
+            this.opcdUser(op);
             if (!m.mode || dev.halted) { stop = dev.halted ? STOP.HALT : STOP.SWITCH; break loop; }
-            pc = m.pc; sp = m.sp; bp = m.bp; a = m.a;
+            pc = (m.pc - W) | 0; sp = (m.sp - W) | 0; bp = (m.bp - W) | 0; a = m.a | 0;
             interval = m.cycleInterval | 0;
             nextIrq = interval > 0 ? (Math.floor(cycle / interval) + 1) * interval : 0;
             chk = m.needChecks(); nextChk = 0; lim = -1;
@@ -1170,26 +1206,28 @@ export class Mmu {
           // As c4m.js's: a float's, on the stack, if all of it is in the window
           // (which promises a word either side of sp, no more).
           if (op === 89) {
-            y = i32[(sp + sOff) >> 2];
+            y = i32[(sp >> 2) + sOff];
             if ((y - 1) >>> 0 < 8 && !m.noFpu && sp - sLo <= sLen - 12) {
-              p = sp + 8;
-              a = fpuFloat(y, i32[(sp + 4 + sOff) >> 2], i32[(p + sOff) >> 2]) | 0;
+              p = (sp + 8) | 0;
+              a = fpuFloat(y, i32[(sp >> 2) + 1 + sOff], i32[(p >> 2) + sOff]) | 0;
               break;
             }
             // ... and a double's, if its addresses are in the windows (fpuUser)
             if ((y - 17) >>> 0 < 10 && !m.noFpu && sp - sLo <= sLen - 16) {
-              p = sp + 8; v = sp + 12;
-              if (this.fpuUser(y, i32[(sp + 4 + sOff) >> 2], i32[(p + sOff) >> 2], i32[(v + sOff) >> 2])) {
-                a = this.fpuV;
+              p = (sp + 8) | 0; v = (sp + 12) | 0;
+              sv[0] = i32[(sp >> 2) + 1 + sOff]; sv[1] = i32[(p >> 2) + sOff]; sv[2] = i32[(v >> 2) + sOff];
+              if (this.fpuUser(y)) {
+                a = this.fpuV | 0;
                 break;
               }
             }
           }
           // falls through
         default: {
-          m.pc = pc; m.sp = sp; m.bp = bp; m.a = a; m.cycle = cycle;
-          const s = this.sysUser(op, pc - 4, sp, bp, a);
-          pc = m.pc; sp = m.sp; bp = m.bp; a = m.a;
+          m.pc = (pc + W) | 0; m.sp = (sp + W) | 0; m.bp = (bp + W) | 0; m.a = a; m.cycle = cycle;
+          sv[0] = (pc - 4 + W) | 0; sv[1] = (sp + W) | 0; sv[2] = (bp + W) | 0; sv[3] = a;
+          const s = this.sysUser(op);
+          pc = (m.pc - W) | 0; sp = (m.sp - W) | 0; bp = (m.bp - W) | 0; a = m.a | 0;
           cycle = m.cycle;
           interval = m.cycleInterval | 0;
           nextIrq = interval > 0 ? (Math.floor(cycle / interval) + 1) * interval : 0;
@@ -1202,10 +1240,10 @@ export class Mmu {
     }
 
     // A fault or a trap left the registers in the machine already
-    if (m.mode && m.vm) { m.pc = pc; m.sp = sp; m.bp = bp; m.a = a; }
+    if (m.mode && m.vm) { m.pc = (pc + W) | 0; m.sp = (sp + W) | 0; m.bp = (bp + W) | 0; m.a = a; }
     m.cycle = cycle;
-    this.sLo = sLo; this.sLen = sLen; this.sOff = sOff;
-    this.cLo = cLo; this.cLen = cLen; this.cOff = cOff;
+    this.sLo = (sLo + W) | 0; this.sLen = sLen; this.sOff = (sOff - (W >> 2)) << 2;
+    this.cLo = (cLo + W) | 0; this.cLen = cLen; this.cOff = (cOff - (W >> 2)) << 2;
     m.vm = false;
     if (dev.halted) stop = STOP.HALT;
     return stop;
@@ -1219,17 +1257,19 @@ export class Mmu {
 // runUser's own text, so the two cannot drift apart, which hands over to
 // runUser for good (general) the first time a window is not identity. A
 // page whose policy forbids making code this way runs runUser throughout.
+// Its W is 0: an identity map's addresses are physical ones, whatever size.
 function identityLoop() {
   let src = Mmu.prototype.runUser.toString();
   if (!src.startsWith('runUser(')) return null;
   src = 'function runUserId(' + src.slice('runUser('.length);
-  src = src.replace(/\(pc \+ cOff\) >> 2/g, 'pc >> 2')
-           .replace(/\((\w+(?: \+ 4)?) \+ sOff\) >> 2/g, '($1) >> 2')
-           .replace(/(cLo = this\.cLo; cLen = this\.cLen; cOff = this\.cOff;)/g,
+  if (!src.includes('const W = this.ubias | 0;')) return null;
+  src = src.replace('const W = this.ubias | 0;', 'const W = 0;')
+           .replace(/ \+ [cs]Off\]/g, ']')
+           .replace(/(cLo = \(this\.cLo - W\) \| 0; cLen = this\.cLen \| 0; cOff = \(this\.cOff >> 2\) \+ \(W >> 2\);)/g,
                     '$1 if (cOff !== 0) { this.general = true; stop = STOP.SWITCH; break loop; }')
-           .replace(/(sLo = this\.sLo; sLen = this\.sLen; sOff = this\.sOff;)/g,
+           .replace(/(sLo = \(this\.sLo - W\) \| 0; sLen = this\.sLen \| 0; sOff = \(this\.sOff >> 2\) \+ \(W >> 2\);)/g,
                     '$1 if (sOff !== 0) { this.general = true; stop = STOP.SWITCH; break loop; }');
-  if (/[cs]Off\) >> 2/.test(src)) return null;
+  if (/[cs]Off\]/.test(src)) return null;
   try {
     return new Function('STOP', 'LIMIT', 'hasOperand', 'isPlainOp', 'fpuFloat', `return ${src}`)(STOP, LIMIT, hasOperand, isPlainOp, fpuFloat);
   } catch {
@@ -1237,3 +1277,18 @@ function identityLoop() {
   }
 }
 export const runUserId = identityLoop();
+
+// runUser for a user window below 2^30 (Mmu's ubias 0): its own text with W a constant 0, as
+// identityLoop makes runUserId; null where a page's policy forbids making code (runUser, with
+// W 0 at run time, runs instead)
+function lowLoop() {
+  let src = Mmu.prototype.runUser.toString();
+  if (!src.startsWith('runUser(') || !src.includes('const W = this.ubias | 0;')) return null;
+  src = 'function runUserLow(' + src.slice('runUser('.length).replace('const W = this.ubias | 0;', 'const W = 0;');
+  try {
+    return new Function('STOP', 'LIMIT', 'hasOperand', 'isPlainOp', 'fpuFloat', `return ${src}`)(STOP, LIMIT, hasOperand, isPlainOp, fpuFloat);
+  } catch {
+    return null;
+  }
+}
+const runUserLow = lowLoop();

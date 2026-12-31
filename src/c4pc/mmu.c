@@ -229,7 +229,9 @@ static wfield pte_of(machine *m, u32 ptbr, uva va) {
  * page of it user mode's to read (and write), one run of memory, and the
  * physical address of addr returned. Else -1, and dma_bad says where it
  * went wrong and dma_bad_pte what the entry there was. UDIR: the kernel's
- * map, whose pages a device's use pins (0: not pinned) */
+ * map, whose pages a device's use pins (0: not pinned), and so are the
+ * entries of the space walked (plan-procspace P3: the kernel goes by a
+ * page's own space's entry) */
 static uva dma_bad; static wfield dma_bad_pte;
 static i64 dma_phys(machine *m, u32 ptbr, uva addr, word len, int write, u32 udir) {
   if (len < 1) len = 1;
@@ -250,7 +252,11 @@ static i64 dma_phys(machine *m, u32 ptbr, uva addr, word len, int write, u32 udi
     next = f + 4096;
   }
   /* a page a device has used stays in memory (C4IX keeps it out of swap) */
-  if (udir) for (uint64_t va = addr & ~(uint64_t)4095; va < end; va += 4096) kernel_phys(m, udir, va, 1);
+  if (udir) for (uint64_t va = addr & ~(uint64_t)4095; va < end; va += 4096) {
+    kernel_phys(m, udir, va, 1);
+    i64 w = walk(m, ptbr, (uva)va);
+    if (w >= 0 && !(ENT(m, w) & PTE_PIN)) ENT_SET(m, w, ENT(m, w) | PTE_PIN);
+  }
   return pa;
 }
 static word dma_kind(int write) { return (write ? FK_WRITE : FK_READ) | FK_DMA | (dma_bad_pte & PTE_P ? FK_PRESENT : 0); }

@@ -157,6 +157,12 @@ static void case_far(void) {
   check(mmu_dma_space(m, TOPA, VCODE, 8, 1) == -1, "... nor a write to the code page");
   check(mmu_dma_space(m, TOPA, VDATA + 4000, 200, 0) == -1, "... nor a run into the next page, not mapped");
   check(kernel_phys(m, TOPA, VDATA + 5, 1) == DATAA + 5 && (rd8(ent(PT40A, VDATA, 12)) & PPIN), "the kernel's view of 40 GB, and its pin set");
+  /* a device's use pins its page in the space it walked too, not only in the
+   * kernel's map (here TOPB, which has nothing there): C4IX goes by a page's
+   * own space's entry (plan-procspace P3) */
+  m->udir = TOPB;
+  check(mmu_dma_check(m->mmu, VSTK + 8, 64, 0, 1) == USTK + 8 && (rd8(ent(PT0A, VSTK, 12)) & PPIN), "a device's use of 1 GB - 4 KB, pinned in the space it walked");
+  m->udir = 0;
   /* a swap slot past 20 bits reads back whole */
   wr8(ent(PT40A, VDATA + 0x1000, 12), ((i64)0x123456789 << 12) | 0x400);
   check((((uint64_t)kernel_pte(m, TOPA, VDATA + 0x1000) >> 12) & PTE_SLOT_MASK) == 0x123456789, "a page out's 36-bit slot, whole");

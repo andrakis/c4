@@ -756,6 +756,9 @@ static int sys(machine *m, word op) {
     return pm_trap(m, op);
   if (m->par_ap && !m->serving) { int r = par_sys(m, op); if (r >= 0) return r; }
   if (op >= OP_CPUI && op <= OP_IPI && m->smp) return smp_op(m, op);
+  /* CAS, XCHG and FADD on a machine of one CPU: instructions here too
+   * (smp.c smp_atomic), not the trap they were (plan-pgaccel A1) */
+  if (op >= OP_CAS && op <= OP_FADD) return smp_atomic(m, op);
   /* the rest under the device lock, when there is one (above): never the
    * CPUs' own (their waits), nor another's asking (CPU 0 answers it) */
   if (!eng_lock_fn) return sys_ops(m, op, sp);

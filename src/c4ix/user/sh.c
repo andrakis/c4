@@ -278,8 +278,9 @@ static int sh_highfd(int fd) {
 
 // ---- files in /tmp: a here-document, what $(...) prints, a stage's output ----
 //
-// Removed once nothing has them open (an open file cannot be removed,
-// vfs.c): tmp_reap tries again after each command.
+// Removed after each command (tmp_reap), or tried again then: a kernel
+// before 2026-12-31's said EBUSY to an open file's unlink. Each is read by
+// a descriptor opened before its name may go (pl_totemp, ...)
 static char *tmp_list[TMP_MAX];
 static int ntmp;
 static int tmp_count;
@@ -5315,6 +5316,7 @@ static int pl_stage;       // the command about to run is a stage: 1 one with a 
 static int pl_bg;          // ... of a pipeline run in the background (&)
 static int pl_temp;        // an in-shell stage wrote its output into pl_tmpnm
 static char pl_tmpnm[PATHW];
+static int pl_tmprd = 0 - 1;   // ... open to read, for the stage after it
 static int pl_spawned;     // the program a stage started, -1 none
 static int *pid_stk;
 static int *pid_stg;    // ... the stage of its pipeline each is (set -o pipefail)
@@ -5374,11 +5376,16 @@ static int sh_write(int fd, char *b, int n) {
     return r;
 }
 
-// an in-shell stage with a stage after it: its output into a file
+// an in-shell stage with a stage after it: its output into a file, which
+// the next stage reads by pl_tmprd, opened now. The kernel lets an open
+// file's name go (vfs.c), so by its name the file could be gone by then:
+// tmp_reap runs after each command, inside the stage too
 static int pl_totemp() {
     int fd;
     sh_tmpname(pl_tmpnm);
     if ((fd = uopen(pl_tmpnm, O_WR + O_CREATE + O_TRUNCATE)) < 0) { ufprintf(STDERR, "sh: cannot create %s\n", pl_tmpnm); return 1; }
+    if (pl_tmprd >= 0) uclose(pl_tmprd);
+    if ((pl_tmprd = uopen(pl_tmpnm, O_RD)) >= 0) ucloexec(pl_tmprd, 1);
     udup2(fd, 1);
     uclose(fd);
     pl_temp = 1;
@@ -5399,12 +5406,14 @@ static int sh_pipeline(int first, int n, int bg) {
 static int sh_pipeline2(int first, int n, int bg) {
     char otmpnm[PATHW];
     int *osnap;
-    int k, st, prev, last, s0, s1, pbase, lastpid, moved, r, otemp, ospawned, pf, pfk, ok, ord, oexit;
+    int k, st, prev, last, s0, s1, pbase, lastpid, moved, r, otemp, otmprd, ospawned, pf, pfk, ok, ord, oexit;
     int p[2], q[2];
     // a stage of a pipeline this one is inside (a function's, ...) reads these after
     otemp = pl_temp;
     ospawned = pl_spawned;
     ustrcpy(otmpnm, pl_tmpnm);
+    otmprd = pl_tmprd;
+    pl_tmprd = 0 - 1;
     pbase = pid_top;
     prev = 0 - 1;
     st = 0;
@@ -5438,6 +5447,7 @@ static int sh_pipeline2(int first, int n, int bg) {
         pl_stage = last ? 2 : 1;
         pl_bg = bg;
         pl_temp = 0;
+        if (pl_tmprd >= 0) { uclose(pl_tmprd); pl_tmprd = 0 - 1; }
         pl_spawned = 0 - 1;
         tp = pl_stk[first + k];
         pl_k = k;
@@ -5462,7 +5472,9 @@ static int sh_pipeline2(int first, int n, int bg) {
         if (!last) {
             if (pl_temp) {
                 uclose(p[0]);
-                if ((prev = uopen(pl_tmpnm, O_RD)) >= 0) ucloexec(prev, 1);
+                prev = pl_tmprd;
+                pl_tmprd = 0 - 1;
+                if (prev < 0 && (prev = uopen(pl_tmpnm, O_RD)) >= 0) ucloexec(prev, 1);
             }
             else prev = p[0];
         }
@@ -5473,6 +5485,8 @@ static int sh_pipeline2(int first, int n, int bg) {
     pl_temp = otemp;
     pl_spawned = ospawned;
     ustrcpy(pl_tmpnm, otmpnm);
+    if (pl_tmprd >= 0) uclose(pl_tmprd);
+    pl_tmprd = otmprd;
     pl_k = ok;
     if (bg) { pid_top = pbase; return 0; }
     // the stages, all started: wait for each; the last one's status is the pipeline's

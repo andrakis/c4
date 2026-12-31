@@ -1265,10 +1265,10 @@ int ext2_unlink(struct e2fs *fs, int dir, char *name) {
 // over it: POSIX keeps the file till its last close) leaves its inode
 // with no links and its blocks where they are, on the superblock's list
 // of orphans as ext3 keeps it: s_last_orphan the first, each one's dtime
-// the next. At the last close the VFS frees it (ext2_orphan_drop). A
-// machine stopped before then: the check at its next mount frees what has
-// no links (e2_check), and a clean mount frees what the list still holds
-// (orphans_free) -- an unmount with one still open was forced
+// the next. At the last close the VFS frees it (ext2_orphan_drop). What
+// the list still holds at a mount is freed then (orphans_free): a machine
+// stopped before, or an unmount with one still open; after a stop the
+// check (e2_check) frees what has no links and was on no list
 static int sb_orphans(struct e2fs *fs) { return rd32(fs->sb + 232); }
 static void sb_orphans_set(struct e2fs *fs, int ino) { wr32(fs->sb + 232, ino); fs->sb_dirty = 1; }
 // NAME's entry removed from DIR, its file (not a directory) kept: a link
@@ -1727,6 +1727,9 @@ static void e2_check(struct e2fs *fs) {
         if (iget(fs, ino, ib) < 0) { ++ino; continue; }
         mode = i_mode(ib);
         used = mode && i_links(ib) > 0 && !rd32(ib + 20);
+        // a file with no links freed here (an orphan on no list): its
+        // dtime, or e2fsck finds a deleted inode with none
+        if (mode && !i_links(ib) && !rd32(ib + 20) && ino >= fs->first_ino) { wr32(ib + 20, e2_now(fs)); iput(fs, ino, ib); }
         if (ino < fs->first_ino && ino != E2_ROOT) { ck_st[ino] = 3; if (ino != 7) used = 0; }
         else if (used) ck_st[ino] = (mode & S_IFMT) == S_IFDIR ? 2 : 1;
         // its attribute block: marked once, however many inodes share it
@@ -1832,7 +1835,7 @@ static void e2_check(struct e2fs *fs) {
 struct e2fs *ext2_mount(int dev, int ro) {
     struct e2fs *fs;
     char *sb;
-    int i, inc, roc, n;
+    int i, inc, roc, n, unclean;
     i = 0;
     while (i < E2_MAXFS) {
         if (e2_mounts[i].used && e2_overlap(e2_mounts[i].dev, dev)) { klog("ext2: %s: mounted already, or a disk or partition it is on\n", blk_nm(dev)); return 0; }
@@ -1899,11 +1902,11 @@ struct e2fs *ext2_mount(int dev, int ro) {
     // a disk that takes discards: the blocks freed noted (plan-trim)
     if (!fs->ro && blk_can_discard(dev)) fs->trim = (int *)vfs_malloc(E2_TRIMS * 2 * sizeof(int));
     fs->used = 1;
-    // not unmounted cleanly: checked, and put right, before it is used --
-    // its orphans, with no links, freed with the rest the check finds
-    // unused; a clean one's orphans freed from their list
-    if (!fs->ro && !(rd16(sb + 58) & 1)) { e2_check(fs); if (sb_orphans(fs)) sb_orphans_set(fs, 0); }
-    else if (!fs->ro) orphans_free(fs);
+    // its orphans freed from their list (each given its dtime, as e2fsck
+    // wants a deleted inode); not unmounted cleanly: then checked, and put
+    // right, before it is used -- what has no links and was on no list
+    // freed with the rest the check finds unused
+    if (!fs->ro) { unclean = !(rd16(sb + 58) & 1); orphans_free(fs); if (unclean) e2_check(fs); }
     if (!fs->ro) {
         // mounted: not clean until it is unmounted, and counted
         wr16(sb + 58, rd16(sb + 58) & ~1);

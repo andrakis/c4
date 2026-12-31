@@ -71,5 +71,5 @@ test: done
 init: shell exited 0 after N syscalls
 sl4b: cache 'task' objsize 1688 perslab 16 slabs 1 allocs 34 frees 34 live 0
 sl4b: cache 'file' objsize 40 perslab 16 slabs 1 allocs 36 frees 36 live 0
-sl4b: cache 'vnode' objsize 392 perslab 8 slabs 6 allocs 50 frees 7 live 43
+sl4b: cache 'vnode' objsize 400 perslab 8 slabs 6 allocs 50 frees 7 live 43
 c4ix: shutdown complete, 0 tasks remain

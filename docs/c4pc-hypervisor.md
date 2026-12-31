@@ -108,6 +108,17 @@ are the plan.
   VM 0's INFO counts `sliceswaited`, slices skipped because the guest
   was still running elsewhere. `make test-c4pc-place` moves one seven
   times, four while it pings another, and every reply comes.
+- **A display's rings, counted** (c4pc-dispwatch, 2026-12-31). INFO has
+  `ring COMMANDS WORDS EVENTS WORDS` for VM 0 and for each guest with a
+  display: the commands drawn and the words they came in, the events put
+  and theirs. The guest's own counts of words never stop rising: the
+  control on Cyron passed 2^31 after about a day, mostly its screen
+  saver (about 20 presents a second, against 2 at rest). The host read
+  and wrote them as 32 bits then, and the desktop drew nothing again.
+  It now takes them whole, and keeps its own place in each ring;
+  `make test-c4pc-ringwrap` draws past 2^31 and 2^32. `vm info 0` also
+  says who has the control's display (`display holder ...`, from its
+  kernel's DISP_INFO, include/display.h).
 - **Where an attached game runs best** (2026-12-03, measured with `vm
   place` before choosing a policy; QEMU with KVM on helios, 4 processors:
   VM 0 on 0 and 1, the pool 2 and 3; `~/gate/hvplace/meas.sh`). Guest g

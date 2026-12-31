@@ -45,6 +45,8 @@
 int cepg_load(struct ce_be *be, struct pgw *c, int build, int quiet);
 int cepg_drop(struct pgw *c, int build, int quiet);
 extern int cepg_part;
+extern int cepg_index_first;
+extern int cepg_binary;
 int pgx_connect(struct pgw *c, char *host, int port, char *user, char *db);
 int pgx_query(char *sql);
 int pgx_int(int row, int field);
@@ -1826,6 +1828,8 @@ int main(int argc, char **argv) {
         else if (!ustrcmp(argv[k], "-U")) pguser = argv[k + 1];
         else if (!ustrcmp(argv[k], "-B")) pgdb = argv[k + 1];
         else if (!ustrcmp(argv[k], "--part") && uatoi(argv[k + 1]) >= 16) cepg_part = uatoi(argv[k + 1]);
+        else if (!ustrcmp(argv[k], "--copy") && (!ustrcmp(argv[k + 1], "binary") || !ustrcmp(argv[k + 1], "text"))) cepg_binary = !ustrcmp(argv[k + 1], "binary");
+        else if (!ustrcmp(argv[k], "--index-first") && (!ustrcmp(argv[k + 1], "yes") || !ustrcmp(argv[k + 1], "no"))) cepg_index_first = !ustrcmp(argv[k + 1], "yes");
         else return usage();
         opts[nopt++] = argv[k]; opts[nopt++] = argv[k + 1];
         k = k + 2;

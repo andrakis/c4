@@ -943,6 +943,7 @@ void gui_redraw_all(gui *g);
 int gui_thumb(gui *g, u32 *out, int w, int h);   /* the canvas shown, scaled (hv.c THUMB) */
 int gui_pointer(gui *g, int *x, int *y);
 void gui_stats(gui *g, u32 *commands, u32 *presents, u32 *events, u32 *flips);
+void gui_rings(gui *g, u32 *commands, uint64_t *cwords, u32 *events, uint64_t *ewords);
 /* the screen's modes (pc.c: screen.c's), the one it is in; one the guest
  * asked for (MODE), taken; the screens: which is shown, how many switches */
 void gui_set_modes(gui *g, const int *w, const int *h, int n, int cw, int ch);

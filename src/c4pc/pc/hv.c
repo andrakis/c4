@@ -1400,6 +1400,9 @@ static i32 info(int id, u32 addr, u32 len) {
     /* the last guest's screen VM 0's display drew (Machines' view), where, and how many times */
     if (view_id) { PUT("\nview "); NUM(view_id); PUT(" "); NUM((u32)view_x); PUT(" "); NUM((u32)view_y); PUT(" "); NUM((u32)view_w); PUT(" "); NUM((u32)view_h); }
     PUT("\nviewframes "); NUM(view_frames);
+    /* its display's rings: commands and their words, events and theirs (gui_rings) */
+    if (ctl->gui) { u32 rc, re; uint64_t rw, rew; gui_rings(ctl->gui, &rc, &rw, &re, &rew);
+      PUT("\nring "); NUM(rc); PUT(" "); NUM(rw); PUT(" "); NUM(re); PUT(" "); NUM(rew); }
     /* SCREEN (hvweb's view): asks, tiles, bytes, and the last and longest ask's time under the lock, in us */
     { u32 c = 0, t = 0; u64 by = 0;
       for (int k = 0; k < NVIEW; k++) { c += tviews[k].calls; t += tviews[k].tiles; by += tviews[k].bytes; }
@@ -1407,6 +1410,8 @@ static i32 info(int id, u32 addr, u32 len) {
       PUT("\nscreenlock "); NUM(screen_lock_last_us); PUT(" "); NUM(screen_lock_max_us);
       PUT(" "); NUM((u32)(screen_lock_sum_us / 1000)); PUT(" "); NUM((u32)(screen_sum_us / 1000)); PUT(" "); NUM(screen_packed); }
   }
+  if (id && vgui(v)) { u32 rc, re; uint64_t rw, rew; gui_rings(vgui(v), &rc, &rw, &re, &rew);
+    PUT("\nring "); NUM(rc); PUT(" "); NUM(rw); PUT(" "); NUM(re); PUT(" "); NUM(rew); }
   if (id && v->last) { PUT("\nkept "); NUM((u32)v->last_w); PUT(" "); NUM((u32)v->last_h); }
   if (id && v->state == S_RUN) { PUT("\nscreen "); PUT(text_shown(v) ? "text" : "display"); }
   /* its network card (net.c): frames in and out, bytes in and out, dropped;

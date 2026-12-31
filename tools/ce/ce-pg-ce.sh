@@ -27,6 +27,8 @@ ce pg init > /tmp/cep.out 2>&1
 echo "CEP reinit rc=$?"
 sed 's/^/CEP reinit: /' /tmp/cep.out
 ce pg 2>&1 | sed 's/^/CEP state2: /'
+# as after a boot: /var/log is in RAM, so PostgreSQL's log directory is gone (ce makes it again)
+ce pg stop > /dev/null 2>&1; rm -r /var/log/postgres
 ce on --roles db --backend pg > /tmp/cep.out 2>&1
 echo "CEP on rc=$?"
 sed 's/^/CEP on: /' /tmp/cep.out

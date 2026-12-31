@@ -82,6 +82,7 @@ struct gui {
   i32 ring_len, ring_base; u32 ring_space;
   int mb; u32 tg_at, tg_cap, th_at, th_cap; i32 seq;   /* the rings, by word index */
   u32 tg_slot, th_slot;                                /* where in each the host is (mb_send, mb_drain) */
+  uint64_t cmd_words, ev_words; u32 ev_sent;          /* the words through each ring, the skips too; events put (INFO's ring) */
   i32 evmask, irq_on, irq_count;
   i32 fb_base, fb_pitch, fb_mode;
   int size_req;
@@ -338,6 +339,8 @@ static int mb_send(gui *g, i32 type, const i32 *pl, int n) {
   for (int i = 0; i < n; i++) wrw(g, f + HDR + i, pl[i]);
   wrw(g, f, len);
   g->tg_slot = (u32)(at + len) >= cap ? (u32)(at + len) - cap : (u32)(at + len);
+  g->ev_words += (uint64_t)mb_used(g, head + len, rdq(g, at0 + 1));
+  g->ev_sent++;
   wrq(g, at0 + 1, head + len);
   return 1;
 }
@@ -345,7 +348,7 @@ static int mb_send(gui *g, i32 type, const i32 *pl, int n) {
  * g->frames; the words in all, or -1 for a corrupt ring */
 static i32 mb_drain(gui *g) {
   u32 at0 = g->th_at, cap = g->th_cap;
-  i64 head = rdq(g, at0 + 1), tail = rdq(g, at0 + 2);
+  i64 head = rdq(g, at0 + 1), tail = rdq(g, at0 + 2), tail0 = tail;
   u32 n = 0;
   /* more than the ring holds: the same words would come round again, and
    * what they are copied to would grow until its size wrapped */
@@ -372,6 +375,7 @@ static i32 mb_drain(gui *g) {
     g->th_slot = (u32)(at + len) >= cap ? (u32)(at + len) - cap : (u32)(at + len);
   }
   wrq(g, at0 + 2, tail);
+  g->cmd_words += mb_used(g, tail, tail0);
   return (i32)n;
 }
 
@@ -970,6 +974,12 @@ int gui_pointer(gui *g, int *x, int *y) {
 }
 void gui_stats(gui *g, u32 *commands, u32 *presents, u32 *events, u32 *flips) {
   *commands = g->commands; *presents = g->presents; *events = g->events; *flips = g->flips;
+}
+/* the rings' counts: commands drawn and the words they came in (the
+ * guest's count of words is past 2^31 after a day or so of a desktop's
+ * drawing: c4pc-dispwatch), events put and their words */
+void gui_rings(gui *g, u32 *commands, uint64_t *cwords, u32 *events, uint64_t *ewords) {
+  *commands = g->commands; *cwords = g->cmd_words; *events = g->ev_sent; *ewords = g->ev_words;
 }
 
 /* a register read or written by machine M's CPU (engine.c): its task's

@@ -36,9 +36,23 @@ export const FK = { READ: 1, WRITE: 2, FETCH: 4, PRESENT: 8, DMA: 32 };
 // use all of them, as without an MMU; a kernel takes away what it keeps.
 export const IOPM = { ROM: 1, DEV: 2, GUI: 4, SND: 8, LOCAL: 16, LOCALW: 32, ALL: 63 };
 
-// Virtual pages the arrays cache: 512 MB, the user window (UWIN, at 256
-// MB) and memory below it. Above it every access walks.
+// Virtual pages the arrays cache, the least: 512 MB. A machine's own reach
+// further, to the end of C4IX's user window (src/c4ix/mmu.c mmu_wbase): it
+// starts at 256 MB, or past memory larger than that at the next 256 MB, and
+// runs 256 MB, to 1 GB at least where it starts below (plan-bigva B1); so
+// 1 GB of pages for memory up to 768 MB, 1.75 GB for 1.5 GB, 2 GB at most.
+// A page past them walks the guest's tables on every access: until 2027-01
+// the arrays stopped at 512 MB, and memory of 512 MB or more, whose window
+// is all above it, ran at a half to a third of the speed (plan-cepg P6).
+// The C engine's arrays are sized the same way (src/c4pc/mmu.c mmu_new).
 export const LIMIT = 131072;
+export function mmuLimit(size) {
+  const W = 0x10000000;
+  let win = W;
+  if (size > W) win = Math.ceil(size / W) * W;
+  if (win > 0x70000000) win = 0x70000000;
+  return Math.max(LIMIT, Math.max(win + W, 0x40000000) >>> 12);
+}
 // Pages the stack window grows by, each way, when it is made, and the code
 // window: a program's whole text, so that its calls stay inside it
 const STACK_GROW = 16, CODE_GROW = 256;
@@ -113,12 +127,14 @@ export class DmaSpace {
 export class Mmu {
   constructor(m) {
     this.m = m;
-    this.rd = new Int32Array(LIMIT).fill(-1);
-    this.wr = new Int32Array(LIMIT).fill(-1);
-    this.ex = new Int32Array(LIMIT).fill(-1);
-    this.nx = new Uint8Array(LIMIT);       // 1: known not to be runnable (xPage), until a flush
+    // the pages cached: to the end of the user window for this machine's memory
+    const vlim = this.vlim = mmuLimit(m.arena ? m.arena.size : m.u8.length);
+    this.rd = new Int32Array(vlim).fill(-1);
+    this.wr = new Int32Array(vlim).fill(-1);
+    this.ex = new Int32Array(vlim).fill(-1);
+    this.nx = new Uint8Array(vlim);        // 1: known not to be runnable (xPage), until a flush
     this.cwins = new Int32Array(3 * CODE_WINS);   // lo, len, off of each code window kept
-    this.log = new Int32Array(LIMIT);
+    this.log = new Int32Array(vlim);
     this.nlog = 0;
     this.misses = 0;
     this.faults = 0;
@@ -150,7 +166,7 @@ export class Mmu {
 
   invlpg(va) {
     const v = va >>> 12;
-    if (v < LIMIT) { this.rd[v] = -1; this.wr[v] = -1; this.ex[v] = -1; this.nx[v] = 0; }
+    if (v < this.vlim) { this.rd[v] = -1; this.wr[v] = -1; this.ex[v] = -1; this.nx[v] = 0; }
     this.ncwins = 0;
     this.sLo = 0; this.sLen = 0; this.sOff = 0;
     this.cLo = 0; this.cLen = 0; this.cOff = 0;
@@ -230,7 +246,7 @@ export class Mmu {
     if (npte !== pte) this.m.i32[this.pteAt] = npte;
     this.misses++;
     const v = va >>> 12;
-    if (v < LIMIT) {
+    if (v < this.vlim) {
       // a frame the debugger watches is kept out (dbg.js wmark): its loads
       // or stores take the slow way, which looks
       const m = this.m, f = frame >>> 12;
@@ -247,7 +263,7 @@ export class Mmu {
 
   // V's entries are about to be set: logged, so that a flush clears them
   logv(v) {
-    if (this.nlog === LIMIT) {
+    if (this.nlog === this.vlim) {
       this.rd.fill(-1); this.wr.fill(-1); this.ex.fill(-1); this.nx.fill(0);
       this.nlog = 0;
     }
@@ -259,13 +275,13 @@ export class Mmu {
   xPage(va) {
     if ((va >>> 0) < 0x1000) return -1;
     const v = va >>> 12;
-    if (v < LIMIT) {
+    if (v < this.vlim) {
       if (this.ex[v] >= 0) return this.ex[v];
       if (this.nx[v]) return -1;
     }
     const pte = this.probe(va);
     if ((pte & (PTE.P | PTE.U | PTE.X)) !== (PTE.P | PTE.U | PTE.X)) {
-      if (v < LIMIT) {
+      if (v < this.vlim) {
         if (this.rd[v] < 0 && this.wr[v] < 0) this.logv(v);
         this.nx[v] = 1;
       }
@@ -277,7 +293,7 @@ export class Mmu {
   // The cached page, or a fill: the slow path's first step
   page(va, kind) {
     const v = va >>> 12;
-    if (v < LIMIT) {
+    if (v < this.vlim) {
       const p = kind === FK.READ ? this.rd[v] : kind === FK.WRITE ? this.wr[v] : this.ex[v];
       if (p >= 0) return p;
     }
@@ -584,7 +600,7 @@ export class Mmu {
   peek(pc) {
     if ((pc >>> 0) < 0x1000) return (pc >>> 0) === TLEV_ADDR ? OP.TLEV : -1;
     const v = pc >>> 12;
-    const p = v < LIMIT ? this.ex[v] : -1;
+    const p = v < this.vlim ? this.ex[v] : -1;
     return p >= 0 ? this.m.i32[(p | (pc & 4095)) >> 2] : -1;
   }
 
@@ -639,7 +655,7 @@ export class Mmu {
   rwPage(va) {
     if ((va >>> 0) < 0x1000) return -1;
     const v = va >>> 12;
-    if (v < LIMIT && this.wr[v] >= 0) return this.wr[v];
+    if (v < this.vlim && this.wr[v] >= 0) return this.wr[v];
     const pte = this.probe(va);
     if ((pte & (PTE.P | PTE.U | PTE.W)) !== (PTE.P | PTE.U | PTE.W)) return -1;
     return this.xlate(va, FK.WRITE);
@@ -801,23 +817,23 @@ export class Mmu {
   // the long way can start again from nothing and fault where it should.
   fpuUser(op, pa, pb, pr) {
     if (op === 21) return false;
-    const i32 = this.m.i32, rd = this.rd, wr = this.wr, bit = 1 << (op - 17);
+    const i32 = this.m.i32, rd = this.rd, wr = this.wr, vlim = rd.length, bit = 1 << (op - 17);
     let a = pa, ib = 0, ir = 0, v = 0, p = 0;
     if (FPU_A & bit) {
       if ((pa & 3) !== 0 || (pa & 4095) > 4088) return false;
-      v = pa >>> 12; p = v < LIMIT ? rd[v] : -1;
+      v = pa >>> 12; p = v < vlim ? rd[v] : -1;
       if (p < 0) return false;
       a = (p | (pa & 4095)) >> 2;
     }
     if (FPU_B & bit) {
       if ((pb & 3) !== 0 || (pb & 4095) > 4088) return false;
-      v = pb >>> 12; p = v < LIMIT ? rd[v] : -1;
+      v = pb >>> 12; p = v < vlim ? rd[v] : -1;
       if (p < 0) return false;
       ib = (p | (pb & 4095)) >> 2;
     }
     if (FPU_R & bit) {
       if ((pr & 3) !== 0 || (pr & 4095) > 4088) return false;
-      v = pr >>> 12; p = v < LIMIT ? wr[v] : -1;
+      v = pr >>> 12; p = v < vlim ? wr[v] : -1;
       if (p < 0) return false;
       ir = (p | (pr & 4095)) >> 2;
     }
@@ -827,7 +843,7 @@ export class Mmu {
 
   runUser(maxCycles) {
     const m = this.m, dev = m.dev, i32 = m.i32, u8 = m.u8;
-    const rd = this.rd, wr = this.wr;
+    const rd = this.rd, wr = this.wr, vlim = rd.length;
     if (dev.halted) return STOP.HALT;
     let pc = m.pc | 0, sp = m.sp | 0, bp = m.bp | 0, a = m.a | 0;
     let cycle = m.cycle;
@@ -920,7 +936,7 @@ export class Mmu {
         case 9:  /* LI  */
         case 95: /* LW: at 32 bits LI (docs/c4-32bit-access.md) */
         case 96: /* LWU */
-          v = a >>> 12; p = v < LIMIT ? rd[v] : -1;
+          v = a >>> 12; p = v < vlim ? rd[v] : -1;
           if (p >= 0 && (a & 3) === 0) a = i32[(p | (a & 4095)) >> 2];
           else {
             m.pc = pc - 4; m.sp = sp; m.bp = bp; m.a = a; m.cycle = cycle;
@@ -929,7 +945,7 @@ export class Mmu {
           }
           break;
         case 10: /* LC  */
-          v = a >>> 12; p = v < LIMIT ? rd[v] : -1;
+          v = a >>> 12; p = v < vlim ? rd[v] : -1;
           if (p >= 0) a = (u8[p | (a & 4095)] << 24) >> 24;
           else {
             m.pc = pc - 4; m.sp = sp; m.bp = bp; m.a = a; m.cycle = cycle;
@@ -940,7 +956,7 @@ export class Mmu {
         case 11: /* SI  */
         case 97: /* SW: SI */
           x = i32[(sp + sOff) >> 2];
-          v = x >>> 12; p = v < LIMIT ? wr[v] : -1;
+          v = x >>> 12; p = v < vlim ? wr[v] : -1;
           if (p >= 0 && (x & 3) === 0) { i32[(p | (x & 4095)) >> 2] = a; sp += 4; }
           else {
             m.pc = pc - 4; m.sp = sp; m.bp = bp; m.a = a; m.cycle = cycle;
@@ -955,7 +971,7 @@ export class Mmu {
           break;
         case 12: /* SC  */
           x = i32[(sp + sOff) >> 2];
-          v = x >>> 12; p = v < LIMIT ? wr[v] : -1;
+          v = x >>> 12; p = v < vlim ? wr[v] : -1;
           if (p >= 0) { u8[p | (x & 4095)] = a; sp += 4; }
           else {
             m.pc = pc - 4; m.sp = sp; m.bp = bp; m.a = a; m.cycle = cycle;
@@ -971,7 +987,7 @@ export class Mmu {
         // 16 bits: both bytes in one page, or the long way
         case 90: /* LH  */
         case 91: /* LHU */
-          v = a >>> 12; p = v < LIMIT ? rd[v] : -1;
+          v = a >>> 12; p = v < vlim ? rd[v] : -1;
           if (p >= 0 && (a & 4095) !== 4095) { y = p | (a & 4095); a = u8[y] | (u8[y + 1] << 8); }
           else {
             m.pc = pc - 4; m.sp = sp; m.bp = bp; m.a = a; m.cycle = cycle;
@@ -982,7 +998,7 @@ export class Mmu {
           break;
         case 92: /* SH  */
           x = i32[(sp + sOff) >> 2];
-          v = x >>> 12; p = v < LIMIT ? wr[v] : -1;
+          v = x >>> 12; p = v < vlim ? wr[v] : -1;
           if (p >= 0 && (x & 4095) !== 4095) { y = p | (x & 4095); u8[y] = a; u8[y + 1] = a >> 8; sp += 4; }
           else {
             m.pc = pc - 4; m.sp = sp; m.bp = bp; m.a = a; m.cycle = cycle;
@@ -997,7 +1013,7 @@ export class Mmu {
         case 93: /* LSR */ a = (i32[(sp + sOff) >> 2] >>> a) | 0; sp += 4; break;
         case 98: /* SXW: nothing at 32 bits */ break;
         case 94: /* LCU */
-          v = a >>> 12; p = v < LIMIT ? rd[v] : -1;
+          v = a >>> 12; p = v < vlim ? rd[v] : -1;
           if (p >= 0) a = u8[p | (a & 4095)];
           else {
             m.pc = pc - 4; m.sp = sp; m.bp = bp; m.a = a; m.cycle = cycle;
@@ -1035,7 +1051,7 @@ export class Mmu {
           break;
         case 80: /* LDG  */
           x = i32[(pc + cOff) >> 2];
-          v = x >>> 12; p = v < LIMIT ? rd[v] : -1;
+          v = x >>> 12; p = v < vlim ? rd[v] : -1;
           if (p >= 0 && (x & 3) === 0) a = i32[(p | (x & 4095)) >> 2];
           else {
             m.pc = pc - 4; m.sp = sp; m.bp = bp; m.a = a; m.cycle = cycle;
@@ -1056,7 +1072,7 @@ export class Mmu {
           break;
         case 82: /* PSHG */
           x = i32[(pc + cOff) >> 2];
-          v = x >>> 12; p = v < LIMIT ? rd[v] : -1;
+          v = x >>> 12; p = v < vlim ? rd[v] : -1;
           if (p >= 0 && (x & 3) === 0) a = i32[(p | (x & 4095)) >> 2];
           else {
             m.pc = pc - 4; m.sp = sp; m.bp = bp; m.a = a; m.cycle = cycle;
@@ -1068,7 +1084,7 @@ export class Mmu {
         case 83: /* LEAP */ a = (bp + (i32[(pc + cOff) >> 2] << 2)) | 0; pc += 4; sp -= 4; i32[(sp + sOff) >> 2] = a; break;
         case 84: /* IMMP */ a = i32[(pc + cOff) >> 2]; pc += 4; sp -= 4; i32[(sp + sOff) >> 2] = a; break;
         case 85: /* LIP  */
-          v = a >>> 12; p = v < LIMIT ? rd[v] : -1;
+          v = a >>> 12; p = v < vlim ? rd[v] : -1;
           if (p >= 0 && (a & 3) === 0) a = i32[(p | (a & 4095)) >> 2];
           else {
             m.pc = pc - 4; m.sp = sp; m.bp = bp; m.a = a; m.cycle = cycle;
@@ -1079,7 +1095,7 @@ export class Mmu {
           break;
         case 86: /* ADDL */
           x = (i32[(sp + sOff) >> 2] + a) | 0;
-          v = x >>> 12; p = v < LIMIT ? rd[v] : -1;
+          v = x >>> 12; p = v < vlim ? rd[v] : -1;
           if (p >= 0 && (x & 3) === 0) a = i32[(p | (x & 4095)) >> 2];
           else {
             m.pc = pc - 4; m.sp = sp; m.bp = bp; m.a = a; m.cycle = cycle;
@@ -1102,7 +1118,7 @@ export class Mmu {
 
         case 61: /* JSRI */
           x = i32[(pc + cOff) >> 2];
-          v = x >>> 12; p = v < LIMIT ? rd[v] : -1;
+          v = x >>> 12; p = v < vlim ? rd[v] : -1;
           if (p >= 0 && (x & 3) === 0) x = i32[(p | (x & 4095)) >> 2];
           else {
             m.pc = pc - 4; m.sp = sp; m.bp = bp; m.a = a; m.cycle = cycle;

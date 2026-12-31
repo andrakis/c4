@@ -22,3 +22,25 @@ One binary serves both backends:
 
 `cedb.sh GCCOUT OUT` runs on its own too, from c4's top folder. It unpacks the
 cross gcc once, into `.c4pc/or1kxgcc`.
+
+## The test
+
+`make test-c4pc-or1kce` is test-c4pc-or1kpg with `OR1K_CE=1`, full tier. It puts
+test-ce-pg's store on the guest's /home disk with this cedb, the check's SQL and
+ce-dbtest's quick list. The store has builds 1 and 2 (c4lc's tests compiled two
+ways) and build 3 (four 64-bit programs). In the guest, as tools/ce/ce-pg-run.sh
+does it in C4IX:
+- `cedb load` of each build, every table checked against the store;
+- a load of a build already there refused, build 2 dropped and loaded again;
+- the 725 requests answered by `cedb -1`, from PostgreSQL and from the store.
+Every answer is compared with the oracle's on the host.
+
+On talos at -Os in a 512 MB guest:
+
+| step | time |
+|---|---|
+| loads | 14, 10 and 27 s |
+| the 725 requests, from PostgreSQL | 57 s |
+| the 725 requests, from the store | 15 s |
+
+The whole test takes about 10 minutes once its products are built.

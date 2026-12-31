@@ -150,6 +150,7 @@ test-libjs-switch    quick  the page's switch (net.js, hvnet.js): node alone, se
 test-libjs-or1k-nat  full   needs=here  Linux on OpenRISC on the page's nat under node (or1k.js on the switch): its sysroot is ~/git/c4-or1k-sysroot, outside the tree
 test-c4pc-or1k       full   needs=kvm,here  Linux on OpenRISC in c4pc.elf's hidden --or1k, in QEMU (plan-or1k-c4pc.md B1-B7): its kernel is make or1k-kernel's (src/c4pc/or1k/kernel), its gcc make or1k-gcc's (src/c4pc/or1k/gcc), the files ~/git/c4-or1k-sysroot
 test-c4pc-or1kpg     full   needs=kvm,here  PostgreSQL 17 in Linux on OpenRISC, a 512 MB guest of c4pc64.elf's hypervisor in QEMU (plan-or1kpg O4): make or1k-pg's install (src/c4pc/or1k/pg) on its /home disk, made by mke2fs -d; initdb, the server, psql, regression batch A (C4IX's test-postgres's 21), pgbench, a stop; home.img clean after
+test-c4pc-or1kce     full   needs=kvm,here  the same, with the code engine's store in it (plan-or1kpg O5): test-ce-pg's store (builds 1-3), make or1k-cedb's cedb loading it in the guest, every table checked as test-ce-pg checks it, a drop and a reload, and ce-dbtest's quick list answered from PostgreSQL and from the store, every answer the oracle's
 test-dbg-core        quick  the debugger's core in libjs: breakpoints, stepping, the same run with them (plan-debugger D0)
 test-dbg-cli         quick  the debugger's wire and tools/c4dbg.mjs: a scripted session, ^C on a running C4IX (D1)
 test-dbg-c4pc        quick  the debugger in c4pc: the same session as libjs's, both engines stepped side by side (D2)

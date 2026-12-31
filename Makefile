@@ -4769,6 +4769,11 @@ PHONY += test-c4pc-or1k
 test-c4pc-or1kpg: c4pc64.elf .c4pc/disk.tar .c4pc/kernel/c4ix32.c4r or1k-set .c4pc/or1kpg/root.stamp
 	bash $(C4PC_TESTS)/test-c4pc-or1kpg.sh
 PHONY += test-c4pc-or1kpg
+# ... with the code engine's store in that PostgreSQL (plan-or1kpg O5): test-ce-pg's store,
+# make or1k-cedb's cedb loading it, every table checked, every answer the oracle's
+test-c4pc-or1kce: c4pc64.elf .c4pc/disk.tar .c4pc/kernel/c4ix32.c4r or1k-set .c4pc/or1kpg/root.stamp .c4pc/or1kce/cedb .c4pc/disk64.tar $(LC32_BIN)
+	OR1K_CE=1 bash $(C4PC_TESTS)/test-c4pc-or1kpg.sh
+PHONY += test-c4pc-or1kce
 # Dropbear on C4IX (docs/c4ix-ssh.md, S0): tools/db-build.sh's dropbearmulti,
 # dbkat and dbbench at 32 and 64 bits; dbkat's known answers and an ed25519
 # key from dropbearkey, whose fingerprint ssh-keygen must agree with, on

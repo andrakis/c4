@@ -91,10 +91,11 @@ run install make install DESTDIR="$D" ZIC="$ZIC"
 run install make -C src/test/regress install DESTDIR="$D" ZIC="$ZIC"
 # pg_regress and its files, for the guest's regression run (plan-or1kpg O4)
 mkdir -p "$D$P/lib/pgxs/src/test/regress" "$D$P/share/regress"
-cp src/test/regress/pg_regress "$D$P/bin/" 2>/dev/null || true
-cp -r src/test/regress/sql src/test/regress/expected src/test/regress/parallel_schedule src/test/regress/serial_schedule \
-  "$D$P/share/regress/" 2>/dev/null || true
-cp src/test/regress/regress.so "$D$P/lib/" 2>/dev/null || true
+# (data/ for test_setup's COPYs, resultmap for the platforms' other expected files)
+cp src/test/regress/pg_regress "$D$P/bin/" || die "no pg_regress"
+cp -r src/test/regress/sql src/test/regress/expected src/test/regress/data src/test/regress/parallel_schedule \
+  src/test/regress/resultmap "$D$P/share/regress/" || die "the regression tests' files are not all there"
+cp src/test/regress/regress.so "$D$P/lib/" || die "no regress.so"
 cp COPYRIGHT "$D$P/" || die "no COPYRIGHT"
 cd "$WORK"
 

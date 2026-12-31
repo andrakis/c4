@@ -4732,6 +4732,11 @@ PHONY += test-c4pc-net
 test-c4pc-or1k: c4pc.elf c4pc64.elf src/c4or1k/images/bootfs.idx src/c4or1k/images/bootfs.blob .c4pc/disk.tar .c4pc/kernel/c4ix32.c4r or1k-set
 	VMLINUX=$(if $(filter jor1k,$(C4OR1K_KERNEL)),$(VMLINUX),$(C4OR1K_KERNEL)) bash $(C4PC_TESTS)/test-c4pc-or1k.sh $(OR1K_STEPS)
 PHONY += test-c4pc-or1k
+# PostgreSQL in Linux on OpenRISC, a guest of c4pc64.elf's hypervisor (plan-or1kpg O4):
+# make or1k-pg's install (OR1K_PG_OPT) on the guest's /home disk, made by mke2fs -d
+test-c4pc-or1kpg: c4pc64.elf .c4pc/disk.tar .c4pc/kernel/c4ix32.c4r or1k-set .c4pc/or1kpg/root.stamp
+	bash $(C4PC_TESTS)/test-c4pc-or1kpg.sh
+PHONY += test-c4pc-or1kpg
 # Dropbear on C4IX (docs/c4ix-ssh.md, S0): tools/db-build.sh's dropbearmulti,
 # dbkat and dbbench at 32 and 64 bits; dbkat's known answers and an ed25519
 # key from dropbearkey, whose fingerprint ssh-keygen must agree with, on

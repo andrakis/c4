@@ -47,7 +47,8 @@ What configure finds (config.txt in the build):
 - `double` is soft-float: the toolchain has no hard float for it.
 
 Then it builds the server, the programs and `src/test/regress` (pg_regress,
-regress.so and the tests' files, for a regression run in the guest). It installs
+regress.so and the tests' files under `share/regress`: sql, expected, data,
+parallel_schedule and resultmap, for a regression run in the guest). It installs
 with DESTDIR, strips every ELF file, and drops static libraries and headers.
 
 | | -Os | -O2 |
@@ -70,6 +71,39 @@ SHA256SUMS, the gcc build and the level, as user.sh does: about 2 minutes on 8
 processors when it is not in the cache. It needs `postgresql-17.12.tar.bz2` and
 `zlib-1.2.8.tar.gz` in `OR1K_DL/userland` (their sha256s are in `SHA256SUMS`;
 PostgreSQL's from ftp.postgresql.org), and `zic` on the build machine.
+
+## The test
+
+`make test-c4pc-or1kpg` (tools/check.txt's full tier, KVM) runs it in Linux on
+OpenRISC as a 512 MB guest of c4pc64.elf's hypervisor in QEMU
+(`src/c4pc/tests/test-c4pc-or1kpg.sh`):
+- the install, relocated to `/home/pg`, on the guest's own `/home` disk, an ext2
+  image made by `mke2fs -d`, with an empty `/home/pgdata` (the image's
+  `/home/pgdata` and `/home/pglog` given to the guest's user, uid 1000);
+- the guest's script (`or1kpg-run.sh`) run with `vm send`, as its console's user:
+  - the loopback device up, through `su` to root, since the guest's rcS leaves it
+    down;
+  - initdb, with the settings of C4IX's PostgreSQL (16MB of shared buffers, 12
+    connections, 127.0.0.1, no unix socket);
+  - psql;
+  - regression batch A, the 21 tests C4IX's test-postgres runs;
+  - pgbench -i -s 1, then 20 s each of TPC-B and of `-S`;
+  - a stop;
+- home.img, read back from VM 0's disk, is clean by e2fsck, and keeps the logs.
+
+On talos the guest's times at -Os were:
+
+| step | time |
+|---|---|
+| initdb | 76 s |
+| batch A | 122 s |
+| pgbench -i | 39 s |
+
+TPC-B ran at 35 tps and `-S` at 183, one client each. The whole test takes about
+7 minutes.
+
+The hypervisor gives a Linux guest up to 512 MB (pc/hv.c). Before, the most was
+256 MB.
 
 ## Licence
 

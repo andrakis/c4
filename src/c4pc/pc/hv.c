@@ -882,9 +882,9 @@ static int start_or1k(int id) {
       hv_out("c4pc: hv: vm"); outn(id); hv_out(" "); hv_out(v->name); hv_out(": one Linux on OpenRISC at a time for now ("); hv_out(vms[j].name); hv_out(" runs)\n");
       return -4;
     }
-  /* its memory: a power of two, 32 to 256 MB */
+  /* its memory: a power of two, 32 to 512 MB (plan-or1kpg's pair: 512) */
   u32 mb = 32;
-  while (mb < v->mb && mb < 256) mb <<= 1;
+  while (mb < v->mb && mb < 512) mb <<= 1;
   if (pc_heap_free_bytes < ((mb + 48) << 20)) { hv_out("c4pc: hv: no room for vm"); outn(id); hv_out("'s memory\n"); return -2; }
   drive *cd = 0;
   for (int k = 0; k < ctl->dv->ndrives && !cd; k++) {

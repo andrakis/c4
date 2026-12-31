@@ -7,5 +7,6 @@ grandchildren: 7 8 9
 grandchildren: the child exited 7, ours is still 5
 free: the child's block whole after the parent freed its own y, the parent's new one 1
 200 forks: failed 0, the heap's use flat 1
+killed: a sleeper killed and not waited for lets its pipe go: read 0, its parent exited 0
 SIGCHLD ignored: 50 children unwaited, failed 0, waitpid then -1 ECHILD, the heap's use flat 1
 forktest: done

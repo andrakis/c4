@@ -1444,7 +1444,9 @@ void task_zombify(struct task *t, int code) {
     // while the writer is a zombie -- `cmd | cat` in a shell that waits
     // for both after, forktest's pipes. Only from its own context (exit,
     // its own fault or signal): one killed while it runs on another CPU
-    // may be in a syscall on one of them, and closes them when released.
+    // may be in a syscall on one of them, and one asleep in a syscall is
+    // on its own stack still: theirs close once no CPU is on it (task_shed,
+    // at the next safe point), not when they are reaped.
     // ... and its maps written back to their files now, from its memory, as
     // Linux's are at exit (mmap.c): the parent's read after its wait has them.
     // (A leader a thread's death takes: the thread is in its memory too.)

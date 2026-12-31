@@ -19,6 +19,7 @@
 #include <fcntl.h>
 #include <sys/wait.h>
 #include <signal.h>
+#include <poll.h>
 
 char *self = "/bin/forktest";
 int g = 1;                       // a global
@@ -211,6 +212,37 @@ static void test_many() {
     if (u1 - u0 >= 32) printf("  used %d KB before, %d after\n", u0, u1);
 }
 
+// A child killed while it sleeps lets its descriptors go as it dies, not
+// when it is waited for: here a child forks a sleeper holding a pipe's
+// write end, kills it and ends without waiting for it (perl's test.pl and
+// its watchdog), and the zombie's parent, a zombie too, is ours to wait
+// for, which we do only after the pipe's end of file -- as perl's TEST
+// does, which waited for ever (plan-perl P5, op/sub.t). Before that the
+// pipe stayed open, and poll's 20 s ran out.
+static void test_killedpipe() {
+    struct pollfd q;
+    int p[2], mid, s, st, e, n, r;
+    char c;
+    if (pipe(p) < 0) { printf("killed: no pipe\n"); return; }
+    if (!(mid = forked(&e))) {
+        close(p[0]);
+        if (!(s = fork())) { sleep(60); _exit(0); }
+        usleep(300000);                   // (it is asleep by now)
+        kill(s, SIGKILL);
+        _exit(0);
+    }
+    close(p[1]);
+    q.fd = p[0];
+    q.events = POLLIN;
+    q.revents = 0;
+    r = poll(&q, 1, 20000);
+    n = r > 0 ? read(p[0], &c, 1) : 0 - 1;
+    close(p[0]);
+    waitpid(mid, &st, 0);
+    printf("killed: a sleeper killed and not waited for lets its pipe go: read %d%s, its parent exited %d\n",
+           n, r == 0 ? " (poll's 20 s ran out: still held)" : "", WEXITSTATUS(st));
+}
+
 // SIGCHLD ignored: children that end leave no zombies (POSIX), so none
 // to wait for, and the memory each had is free again
 static void test_nocldwait() {
@@ -256,6 +288,7 @@ int main(int argc, char **argv) {
     test_grandchildren();
     test_free();
     test_many();
+    test_killedpipe();
     test_nocldwait();
     printf("forktest: done\n");
     return 0;

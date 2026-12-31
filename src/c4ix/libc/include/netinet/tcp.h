@@ -6,5 +6,8 @@
 #include "in.h"
 
 enum { TCP_NODELAY = 1, TCP_MAXSEG = 2 };
+// (macros of themselves, for a program that asks #ifdef: Perl's Socket)
+#define TCP_NODELAY TCP_NODELAY
+#define TCP_MAXSEG TCP_MAXSEG
 
 #endif

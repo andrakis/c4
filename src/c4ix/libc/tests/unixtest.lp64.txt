@@ -62,6 +62,8 @@ termx: ctermid /dev/tty /dev/tty
 perlx: SIG_BLOCK 0, SIG_UNBLOCK 1, SIG_SETMASK 2
 perlx: dirfd after a chdir: the directory opened
 perlx: times: user time counted
+perlx: strerror(EBUSY) Device or resource busy, strerror(ECANCELED) Operation canceled
+perlx: socket #defines: SOCK_STREAM 1, SO_REUSEADDR 2, IPPROTO_TCP 6, TCP_NODELAY 1
 waitpid: an alarm without SA_RESTART: handler ran 1, waitpid -1 EINTR, then the child 1 status 3
 waitpid: with SA_RESTART: handler ran 1, waitpid the child 1 status 3
 va_arg: 1 131 then -5000000000 7

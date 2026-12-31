@@ -36,6 +36,9 @@
 #include <sys/statvfs.h>
 #include <sys/file.h>
 #include <sys/times.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
 
 int ukill(int pid, int sig);       // libc4ix's, in libc.c4s; kill() is M7d's
 int ucloexec(int fd, int on);      // fcntl(F_SETFD) is M7d's
@@ -946,6 +949,14 @@ static void test_perlx(void) {
         gettimeofday(&b, 0);
     } while (t1.tms_utime <= t0.tms_utime && b.tv_sec - a.tv_sec < 10);
     printf("perlx: times: user time %s\n", t1.tms_utime > t0.tms_utime ? "counted" : "not counted");
+    printf("perlx: strerror(EBUSY) %s, strerror(ECANCELED) %s\n", strerror(EBUSY), strerror(ECANCELED));
+#if defined(SOCK_STREAM) && defined(SOL_SOCKET) && defined(SO_REUSEADDR) && defined(MSG_PEEK) && \
+    defined(SHUT_RDWR) && defined(SOMAXCONN) && defined(IPPROTO_TCP) && defined(IP_TTL) && defined(TCP_NODELAY)
+    printf("perlx: socket #defines: SOCK_STREAM %d, SO_REUSEADDR %d, IPPROTO_TCP %d, TCP_NODELAY %d\n",
+           SOCK_STREAM, SO_REUSEADDR, IPPROTO_TCP, TCP_NODELAY);
+#else
+    printf("perlx: no socket #defines\n");
+#endif
 }
 
 // an alarm whose handler has no SA_RESTART (perl's are so) cuts a waitpid

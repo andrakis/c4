@@ -31,6 +31,9 @@ JOBS=${JOBS:-3}
 G=${IMG_G--g}
 # lc64 as the Makefile has it (LC64_BIN = c4sc-host): IN OUT, flags before
 LC="./c4sc-host compile -O $G"
+# q CMD...: a compile or a link whose output is chatter unless it fails; then the
+# lines that say why (c4sc-host writes its errors on stdout) and the script stops
+q () { "$@" > $T/q.log || { echo "disk64: $1 ${@: -1} failed:"; grep -v '^;;' $T/q.log | tail -8; exit 1; }; rm -f $T/q.log; }
 LINK=./c4rlink
 say () { echo "disk64: $*"; }
 rm -rf "$OUT" "$T"
@@ -51,36 +54,36 @@ cp c4ix.c4r "$OUT/c4ix.c4r"
 # ---- the libraries -------------------------------------------------
 # static, for what runs before /lib is there (splash, vfsload)
 say "libraries: libc4ix and libarc, static and shared; libgui; libc"
-$LC -c -I src/c4ix/include src/c4ix/lib/libc4ix.c $T/libc4ix.c4o > /dev/null
-$LINK -r $T/libc4ix.c4o -o $T/libc4ix.c4l > /dev/null
+q $LC -c -I src/c4ix/include src/c4ix/lib/libc4ix.c $T/libc4ix.c4o
+q $LINK -r $T/libc4ix.c4o -o $T/libc4ix.c4l
 # libarc -mfuse, as src/c4ix/lib/BUILD.B4K and build-images.sh have it:
 # unpacking the root archive is a boot's one long job, and c4pc runs fused code
-$LC -mfuse -c -I src/c4ix/include src/c4ix/lib/archive.c $T/libarc.c4o > /dev/null
-$LINK -r $T/libarc.c4o -o $T/libarc.c4l > /dev/null
+q $LC -mfuse -c -I src/c4ix/include src/c4ix/lib/archive.c $T/libarc.c4o
+q $LINK -r $T/libarc.c4o -o $T/libarc.c4l
 # shared: -fpic, loaded once for every task (c4rlink -l), as on the 32-bit disk
 PIC="-fpic -c -D C4IX_SHARED -I src/c4ix/include"
-$LC $PIC src/c4ix/lib/libc4ix.c $T/s_libc4ix.c4o > /dev/null
-$LC $PIC src/c4ix/include/window.c $T/s_window.c4o > /dev/null
-$LC $PIC src/c4ix/include/wkapp.c $T/s_wkapp.c4o > /dev/null
-$LC $PIC src/c4ix/include/cpustat.c $T/s_cpustat.c4o > /dev/null
+q $LC $PIC src/c4ix/lib/libc4ix.c $T/s_libc4ix.c4o
+q $LC $PIC src/c4ix/include/window.c $T/s_window.c4o
+q $LC $PIC src/c4ix/include/wkapp.c $T/s_wkapp.c4o
+q $LC $PIC src/c4ix/include/cpustat.c $T/s_cpustat.c4o
 mkdir -p $T/lib
-$LINK -r $T/s_libc4ix.c4o $T/s_window.c4o $T/s_wkapp.c4o $T/s_cpustat.c4o -o $T/lib/libc4ix.c4s > /dev/null
-$LC $PIC -mfuse src/c4ix/lib/archive.c $T/s_arc.c4o > /dev/null
-$LINK -r $T/s_arc.c4o -o $T/lib/libarc.c4s > /dev/null
-$LC $PIC -I libjs/guest libjs/guest/gui.c $T/s_gui.c4o > /dev/null
-$LC $PIC -I libjs/guest libjs/guest/snd.c $T/s_snd.c4o > /dev/null
-$LINK -r $T/s_gui.c4o $T/s_snd.c4o -o $T/lib/libgui.c4s > /dev/null
+q $LINK -r $T/s_libc4ix.c4o $T/s_window.c4o $T/s_wkapp.c4o $T/s_cpustat.c4o -o $T/lib/libc4ix.c4s
+q $LC $PIC -mfuse src/c4ix/lib/archive.c $T/s_arc.c4o
+q $LINK -r $T/s_arc.c4o -o $T/lib/libarc.c4s
+q $LC $PIC -I libjs/guest libjs/guest/gui.c $T/s_gui.c4o
+q $LC $PIC -I libjs/guest libjs/guest/snd.c $T/s_snd.c4o
+q $LINK -r $T/s_gui.c4o $T/s_snd.c4o -o $T/lib/libgui.c4s
 par "-fno-builtin -fpic -c -I src/c4ix/libc/include -I src/c4ix/libc" libc_ src/c4ix/libc string stdlib stdio unix fp math net netdb posix wchar regcomp regexec tremem fnmatch users musl
 # musl's crypt, whose escapes (\x, octal) want -conforming
-$LC -conforming -fno-builtin -fpic -c -I src/c4ix/libc/include -I src/c4ix/libc src/c4ix/libc/crypt.c $T/libc_crypt.c4o > /dev/null
-$LC -fpic -c src/c4ix/libc/opcodes.c $T/libc_opcodes.c4o > /dev/null
-$LC -fpic -c -I src/c4ix/include src/c4ix/lib/libc4ix.c $T/libc_u.c4o > /dev/null
+q $LC -conforming -fno-builtin -fpic -c -I src/c4ix/libc/include -I src/c4ix/libc src/c4ix/libc/crypt.c $T/libc_crypt.c4o
+q $LC -fpic -c src/c4ix/libc/opcodes.c $T/libc_opcodes.c4o
+q $LC -fpic -c -I src/c4ix/include src/c4ix/lib/libc4ix.c $T/libc_u.c4o
 $LINK -r $T/libc_string.c4o $T/libc_stdlib.c4o $T/libc_stdio.c4o $T/libc_unix.c4o \
     $T/libc_fp.c4o $T/libc_math.c4o $T/libc_net.c4o $T/libc_netdb.c4o $T/libc_posix.c4o \
     $T/libc_wchar.c4o $T/libc_regcomp.c4o $T/libc_regexec.c4o $T/libc_tremem.c4o $T/libc_fnmatch.c4o $T/libc_crypt.c4o $T/libc_users.c4o $T/libc_musl.c4o $T/libc_opcodes.c4o $T/libc_u.c4o -o $T/lib/libc.c4s > /dev/null
 # libiconv, static, for what converts text (as build-images.sh's)
-$LC -conforming -fno-builtin -c -I src/c4ix/libc/include -I src/c4ix/libc src/c4ix/libc/iconv.c $T/iconv.c4o > /dev/null
-$LINK -r $T/iconv.c4o -o $T/lib/libiconv.c4l > /dev/null
+q $LC -conforming -fno-builtin -c -I src/c4ix/libc/include -I src/c4ix/libc src/c4ix/libc/iconv.c $T/iconv.c4o
+q $LINK -r $T/iconv.c4o -o $T/lib/libiconv.c4l
 for m in libc4ix libarc libgui libc; do cp $T/lib/$m.c4s "$OUT/c4ix-$m.c4s"; done
 
 # ---- the LP64 copies (plan-lp64 L5): the same compiles with -mlp64, in
@@ -88,41 +91,41 @@ for m in libc4ix libarc libgui libc; do cp $T/lib/$m.c4s "$OUT/c4ix-$m.c4s"; don
 say "the libraries' LP64 copies: libc4ix and libarc, static and shared; libc"
 LP=-mlp64
 mkdir -p $T/lp64 $T/lib/lp64
-$LC $LP -c -I src/c4ix/include src/c4ix/lib/libc4ix.c $T/lp64/libc4ix.c4o > /dev/null
-$LINK -r $T/lp64/libc4ix.c4o -o $T/lp64/libc4ix.c4l > /dev/null
-$LC $LP -mfuse -c -I src/c4ix/include src/c4ix/lib/archive.c $T/lp64/libarc.c4o > /dev/null
-$LINK -r $T/lp64/libarc.c4o -o $T/lp64/libarc.c4l > /dev/null
-$LC $LP $PIC src/c4ix/lib/libc4ix.c $T/lp64/s_libc4ix.c4o > /dev/null
-$LC $LP $PIC src/c4ix/include/window.c $T/lp64/s_window.c4o > /dev/null
-$LC $LP $PIC src/c4ix/include/wkapp.c $T/lp64/s_wkapp.c4o > /dev/null
-$LC $LP $PIC src/c4ix/include/cpustat.c $T/lp64/s_cpustat.c4o > /dev/null
-$LINK -r $T/lp64/s_libc4ix.c4o $T/lp64/s_window.c4o $T/lp64/s_wkapp.c4o $T/lp64/s_cpustat.c4o -o $T/lib/lp64/libc4ix.c4s > /dev/null
-$LC $LP $PIC -mfuse src/c4ix/lib/archive.c $T/lp64/s_arc.c4o > /dev/null
-$LINK -r $T/lp64/s_arc.c4o -o $T/lib/lp64/libarc.c4s > /dev/null
-$LC $LP $PIC -I libjs/guest libjs/guest/gui.c $T/lp64/s_gui.c4o > /dev/null
-$LC $LP $PIC -I libjs/guest libjs/guest/snd.c $T/lp64/s_snd.c4o > /dev/null
-$LINK -r $T/lp64/s_gui.c4o $T/lp64/s_snd.c4o -o $T/lib/lp64/libgui.c4s > /dev/null
+q $LC $LP -c -I src/c4ix/include src/c4ix/lib/libc4ix.c $T/lp64/libc4ix.c4o
+q $LINK -r $T/lp64/libc4ix.c4o -o $T/lp64/libc4ix.c4l
+q $LC $LP -mfuse -c -I src/c4ix/include src/c4ix/lib/archive.c $T/lp64/libarc.c4o
+q $LINK -r $T/lp64/libarc.c4o -o $T/lp64/libarc.c4l
+q $LC $LP $PIC src/c4ix/lib/libc4ix.c $T/lp64/s_libc4ix.c4o
+q $LC $LP $PIC src/c4ix/include/window.c $T/lp64/s_window.c4o
+q $LC $LP $PIC src/c4ix/include/wkapp.c $T/lp64/s_wkapp.c4o
+q $LC $LP $PIC src/c4ix/include/cpustat.c $T/lp64/s_cpustat.c4o
+q $LINK -r $T/lp64/s_libc4ix.c4o $T/lp64/s_window.c4o $T/lp64/s_wkapp.c4o $T/lp64/s_cpustat.c4o -o $T/lib/lp64/libc4ix.c4s
+q $LC $LP $PIC -mfuse src/c4ix/lib/archive.c $T/lp64/s_arc.c4o
+q $LINK -r $T/lp64/s_arc.c4o -o $T/lib/lp64/libarc.c4s
+q $LC $LP $PIC -I libjs/guest libjs/guest/gui.c $T/lp64/s_gui.c4o
+q $LC $LP $PIC -I libjs/guest libjs/guest/snd.c $T/lp64/s_snd.c4o
+q $LINK -r $T/lp64/s_gui.c4o $T/lp64/s_snd.c4o -o $T/lib/lp64/libgui.c4s
 par "$LP -fno-builtin -fpic -c -I src/c4ix/libc/include -I src/c4ix/libc" lp64/libc_ src/c4ix/libc string stdlib stdio unix fp math net netdb posix wchar regcomp regexec tremem fnmatch users musl
-$LC $LP -conforming -fno-builtin -fpic -c -I src/c4ix/libc/include -I src/c4ix/libc src/c4ix/libc/crypt.c $T/lp64/libc_crypt.c4o > /dev/null
-$LC $LP -fpic -c src/c4ix/libc/opcodes.c $T/lp64/libc_opcodes.c4o > /dev/null
-$LC $LP -fpic -c -I src/c4ix/include src/c4ix/lib/libc4ix.c $T/lp64/libc_u.c4o > /dev/null
+q $LC $LP -conforming -fno-builtin -fpic -c -I src/c4ix/libc/include -I src/c4ix/libc src/c4ix/libc/crypt.c $T/lp64/libc_crypt.c4o
+q $LC $LP -fpic -c src/c4ix/libc/opcodes.c $T/lp64/libc_opcodes.c4o
+q $LC $LP -fpic -c -I src/c4ix/include src/c4ix/lib/libc4ix.c $T/lp64/libc_u.c4o
 $LINK -r $(for m in string stdlib stdio unix fp math net netdb posix wchar regcomp regexec tremem fnmatch crypt users musl opcodes u; do echo $T/lp64/libc_$m.c4o; done) \
     -o $T/lib/lp64/libc.c4s > /dev/null
 for m in libc4ix libarc libgui libc; do cp $T/lib/lp64/$m.c4s "$OUT/c4ix-lp64-$m.c4s"; done
 # ... and libiconv's, static, for the LP64 programs that convert text (glib's
 # users: plan-lp64 L8c)
-$LC $LP -conforming -fno-builtin -c -I src/c4ix/libc/include -I src/c4ix/libc src/c4ix/libc/iconv.c $T/lp64/iconv.c4o > /dev/null
-$LINK -r $T/lp64/iconv.c4o -o $T/lib/lp64/libiconv.c4l > /dev/null
+q $LC $LP -conforming -fno-builtin -c -I src/c4ix/libc/include -I src/c4ix/libc src/c4ix/libc/iconv.c $T/lp64/iconv.c4o
+q $LINK -r $T/lp64/iconv.c4o -o $T/lib/lp64/libiconv.c4l
 
 # ---- the programs (build-images.sh's C4IX_USER and C4IX_ARC_USER) ----
 # (and the 32-bit disk's C4PC_IX_NEW, the Makefile's). The hypervisor's vm,
 # vmd (vm under another name) and detach too: c4pcw64.elf --hv makes the
 # 64-bit system the control, its guests 64-bit (test-c4pc-ce)
-C4IX_USER="hello uhello echo wc cat sh ps bench cycles ls mkdir top spin pin nice fmt gui b4ke cc dmesg free mount umount df cp mkfs chmod shutdown reboot c4si setup eject hostcp ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd c4exporter ln touch sntp mkfifo fstrim c4configure vm detach console sudo session"
+C4IX_USER="hello uhello echo wc cat sh ps bench cycles ls mkdir top spin pin nice fmt gui b4ke cc dmesg free mount umount df cp mkfs chmod shutdown reboot c4si setup eject hostcp ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd c4exporter ln touch sntp mkfifo fstrim c4configure vm detach console sudo session packages"
 C4IX_ARC_USER="tar gunzip crc32 splash persist pkg"
 say "programs: $C4IX_USER $C4IX_ARC_USER"
 par "-c -D C4IX_SHARED -I src/c4ix/include" u_ src/c4ix/user $C4IX_USER $(echo $C4IX_ARC_USER | sed 's/splash//')
-$LC -c -I src/c4ix/include src/c4ix/user/splash.c $T/u_splash.c4o > /dev/null
+q $LC -c -I src/c4ix/include src/c4ix/user/splash.c $T/u_splash.c4o
 for u in $C4IX_USER; do
     if [ $u = gui ]; then libs="-l $T/lib/libgui.c4s -l $T/lib/libc4ix.c4s"; else libs="-l $T/lib/libc4ix.c4s"; fi
     $LINK $T/u_$u.c4o $libs -o "$OUT/c4ix-$u.c4r" > /dev/null
@@ -136,22 +139,22 @@ done
 # cedb, the code engine's database server (docs/codeengine.md): src/c4ix/ce's
 # three modules, linked together (src/c4ix/user/BUILD.B4K)
 say "cedb"
-par "-c -D C4IX_SHARED -I src/c4ix/include" ce_ src/c4ix/ce ce_ces1 c4rx cedb ce ceimport
-$LINK $T/ce_ce_ces1.c4o $T/ce_c4rx.c4o $T/ce_cedb.c4o -l $T/lib/libc4ix.c4s -o "$OUT/c4ix-cedb.c4r" > /dev/null
+par "-c -D C4IX_SHARED -I src/c4ix/include" ce_ src/c4ix/ce ce_ces1 c4rx pgwire cepg cedb ce ceimport
+q $LINK $T/ce_ce_ces1.c4o $T/ce_c4rx.c4o $T/ce_pgwire.c4o $T/ce_cepg.c4o $T/ce_cedb.c4o -l $T/lib/libc4ix.c4s -o "$OUT/c4ix-cedb.c4r"
 # ... and ce, which runs it and httpd for the page (M1.6), and the page and
 # ceapi themselves, for the manifest's /var/ce (#@ce, below)
-$LINK $T/ce_ce.c4o -l $T/lib/libc4ix.c4s -o "$OUT/c4ix-ce.c4r" > /dev/null
+q $LINK $T/ce_ce.c4o -l $T/lib/libc4ix.c4s -o "$OUT/c4ix-ce.c4r"
 cp "$OUT/c4ix-vm.c4r" "$OUT/c4ix-vmd.c4r"
 # ... and ceimport, a build's images into the store here (M2.1; libarc's CRC)
-$LINK $T/ce_ceimport.c4o -l $T/lib/libarc.c4s -l $T/lib/libc4ix.c4s -o "$OUT/c4ix-ceimport.c4r" > /dev/null
+q $LINK $T/ce_ceimport.c4o -l $T/lib/libarc.c4s -l $T/lib/libc4ix.c4s -o "$OUT/c4ix-ceimport.c4r"
 for f in index.html ce.js ce-lib.js ce.css; do cp src/c4ix/ce/www/$f "$OUT/c4ix-ce-$f"; done
 cp src/c4ix/ce/api.lisp "$OUT/c4ix-ce-api.lisp"
 # /bin/c4sp, the Lisp for C4IX itself (docs/codeengine.md M1.3): c4sp.c with
 # C4IX's own files and its io:, net: and json: over libc4ix. (The 32-bit
 # disk's /bin/c4sp is still the C4KE image, c4sp.c4r, in TOOLS.)
 say "c4sp"
-$LC -c -D C4SP_C4IX=1 -D C4IX_SHARED -D __c4cc__=1 -D C4CC=1 -I include -I . -I src/c4ix/include src/c4sp/c4sp.c $T/u_c4sp.c4o > /dev/null
-$LINK $T/u_c4sp.c4o -l $T/lib/libc4ix.c4s -o "$OUT/c4ix-c4sp.c4r" > /dev/null
+q $LC -c -D C4SP_C4IX=1 -D C4IX_SHARED -D __c4cc__=1 -D C4CC=1 -I include -I . -I src/c4ix/include src/c4sp/c4sp.c $T/u_c4sp.c4o
+q $LINK $T/u_c4sp.c4o -l $T/lib/libc4ix.c4s -o "$OUT/c4ix-c4sp.c4r"
 # libc's tests of who may do what: files, root's calls, descriptors
 # and what a program hands the kernel (test-c4ix-perm, -priv, -fd and
 # -bound run them at both sizes), and of libc itself (test-c4ix-libc64)
@@ -159,9 +162,9 @@ LIBC_TESTS="permtest privtest fdtest mmaptest pipetest sptest libctest pictest u
 say "libc's tests: boundtest iconvtest $LIBC_TESTS"
 par "-fno-builtin -c -I src/c4ix/libc/include" t_ src/c4ix/libc/tests boundtest $LIBC_TESTS
 par "-conforming -fno-builtin -c -I src/c4ix/libc/include" t_ src/c4ix/libc/tests iconvtest
-$LINK $T/t_iconvtest.c4o $T/lib/libiconv.c4l -l $T/lib/libc.c4s -o "$OUT/c4ix-iconvtest.c4r" > /dev/null
-$LC -c src/c4ix/libc/tests/boundops.c $T/t_boundops.c4o > /dev/null
-$LINK $T/t_boundtest.c4o $T/t_boundops.c4o -l $T/lib/libc.c4s -o "$OUT/c4ix-boundtest.c4r" > /dev/null
+q $LINK $T/t_iconvtest.c4o $T/lib/libiconv.c4l -l $T/lib/libc.c4s -o "$OUT/c4ix-iconvtest.c4r"
+q $LC -c src/c4ix/libc/tests/boundops.c $T/t_boundops.c4o
+q $LINK $T/t_boundtest.c4o $T/t_boundops.c4o -l $T/lib/libc.c4s -o "$OUT/c4ix-boundtest.c4r"
 for u in $LIBC_TESTS; do $LINK $T/t_$u.c4o -l $T/lib/libc.c4s -o "$OUT/c4ix-$u.c4r" > /dev/null; done
 # ... and three of them LP64, against /lib/lp64/libc.c4s (plan-lp64 L5):
 # /bin/lp64-libctest, lp64-unixtest and lp64-nettest (test-c4ix-libc64)
@@ -171,17 +174,17 @@ for u in $LP64_TESTS; do $LINK $T/lp64/t_$u.c4o -l $T/lib/lp64/libc.c4s -o "$OUT
 # hvweb, the hypervisor on the web (plan-hvweb W1), against libc too
 say "hvweb"
 python3 -I tools/hvweb-www.py $T/hvweb-www.h $(ls src/c4ix/user/hvweb/* | sort)
-$LC -fno-builtin -c -I src/c4ix/libc/include -I $T src/c4ix/user/hvweb.c $T/u_hvweb.c4o > /dev/null
-$LINK $T/u_hvweb.c4o -l $T/lib/libc.c4s -o "$OUT/c4ix-hvweb.c4r" > /dev/null
+q $LC -fno-builtin -c -I src/c4ix/libc/include -I $T src/c4ix/user/hvweb.c $T/u_hvweb.c4o
+q $LINK $T/u_hvweb.c4o -l $T/lib/libc.c4s -o "$OUT/c4ix-hvweb.c4r"
 # the VFS loader, static (it lays out /lib)
-$LC -c -I src/c4ix/include src/c4ix/user/vfsload.c $T/u_vfsload.c4o > /dev/null
-$LINK $T/u_vfsload.c4o $T/libc4ix.c4l -o "$OUT/c4ix-vfsload.c4r" > /dev/null
+q $LC -c -I src/c4ix/include src/c4ix/user/vfsload.c $T/u_vfsload.c4o
+q $LINK $T/u_vfsload.c4o $T/libc4ix.c4l -o "$OUT/c4ix-vfsload.c4r"
 
 # ---- the desktop: its modules and the window kit's, linked together ----
 # PORTS_LP64=1 (plan-lp64 L8d): LP64 too (c4lc -mlp64, its words long),
 # against the LP64 copies of libgui, libarc and libc4ix (/lib/lp64), its
 # objects in $T/lp64
-DESKTOP="shell tools host term files taskmgr apps edit hl explore wall machines netmgr installer appwin"
+DESKTOP="shell tools host term files taskmgr apps edit hl explore wall machines netmgr installer pkgq pkggui appwin"
 WINKIT="draw ui wmcore dialog look95 look31 textgrid savers calc notepad clock"
 DL=; DO=d_; DLIB=$T/lib
 [ "${PORTS_LP64:-}" = 1 ] && { DL="-mlp64 "; DO=lp64/d_; DLIB=$T/lib/lp64; }
@@ -189,7 +192,7 @@ say "the desktop${DL:+ (LP64)}"
 DFLAGS="$DL-c -D C4IX_SHARED -I src/c4ix/include -I src/c4ix/user/desktop -I src/winkit"
 par "$DFLAGS" $DO src/c4ix/user/desktop $DESKTOP
 par "$DFLAGS" $DO src/winkit $WINKIT
-$LC $DL-c src/c4ix/libc/fp.c $T/${DO}fp.c4o > /dev/null
+q $LC $DL-c src/c4ix/libc/fp.c $T/${DO}fp.c4o
 $LINK $(for m in $DESKTOP $WINKIT fp; do echo $T/$DO$m.c4o; done) \
     -l $DLIB/libgui.c4s -l $DLIB/libarc.c4s -l $DLIB/libc4ix.c4s -o "$OUT/c4ix-desktop.c4r" > /dev/null
 
@@ -240,7 +243,7 @@ CCSRC="include/u0.h include/c4dos.h load-c4r.c src/c4cc/c4cc.c src/c4cc/asm-c4r.
 ./c4cc -o "$OUT/c4rlink.c4r" $CCSRC src/c4ke/bin/c4rlink.c > /dev/null
 
 # c4m as a C4IX program, as the 32-bit disk has it, and C4KE for it to boot
-$LC -P -I src/c4ix/include -I include -I . -D C4CC=1 -D __c4cc__=1 c4m.c "$OUT/c4ix-c4m.c4r" > /dev/null
+q $LC -P -I src/c4ix/include -I include -I . -D C4CC=1 -D __c4cc__=1 c4m.c "$OUT/c4ix-c4m.c4r"
 cp c4ke.c4r "$OUT/c4ke.c4r"
 
 # ---- the manifest: the 32-bit disk's, less what this disk has not ----

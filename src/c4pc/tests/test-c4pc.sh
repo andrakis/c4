@@ -280,6 +280,12 @@ bash src/c4pc/tests/test-c4ix-mv.sh || fail=1
 bash src/c4pc/tests/test-c4ix-longnames.sh || fail=1
 # Symbolic links (test-c4ix-links.sh): on a disk and in the RAM, 32 and 64 bits
 bash src/c4pc/tests/test-c4ix-links.sh || fail=1
+# Files open with no name (test-c4ix-openunlink.sh): unlink and rename over
+# an open file, on a disk and in the RAM, 32 and 64 bits
+bash src/c4pc/tests/test-c4ix-openunlink.sh || fail=1
+# ... by libc, another task's open file too (test-c4ix-unlinkopen.sh): 32 bits on both kernels, and 64
+if [ -z "${NO_W64:-}" ]; then bash src/c4pc/tests/test-c4ix-unlinkopen.sh || fail=1
+else UO_BITS=32 bash src/c4pc/tests/test-c4ix-unlinkopen.sh || fail=1; fi
 # File times, and the date set (test-c4ix-times.sh): 32 and 64 bits
 bash src/c4pc/tests/test-c4ix-times.sh || fail=1
 # Busybox's tail, against the host's, ftpd's timeout and ping's
@@ -359,6 +365,9 @@ bash src/c4pc/tests/test-c4ix-fifo.sh || fail=1
 bash src/c4pc/tests/test-c4ix-pipe.sh || fail=1
 # socketpair: both ways, shut, gone, fork and exec (test-c4ix-socketpair.sh): 32 and 64 bits
 bash src/c4pc/tests/test-c4ix-socketpair.sh || fail=1
+# Signals on CPU 1 with the CPUs at once (test-c4ix-cpu1sig.sh): 32 bits on
+# the 64-bit kernel, and 64
+if [ -z "${NO_W64:-}" ]; then bash src/c4pc/tests/test-c4ix-cpu1sig.sh || fail=1; fi
 # A disk's files, changed and then dropped from the cache
 # (test-c4ix-dropped.sh): 32 and 64 bits
 bash src/c4pc/tests/test-c4ix-dropped.sh || fail=1

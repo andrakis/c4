@@ -168,7 +168,9 @@ for (const b of builds) {
   ok(!m, `${B}: files' text and line starts (${n('files')} files, ${text.length} bytes)`, m);
   const flags = T.files.reduce((a, f) => { for (const [k, v] of Object.entries(FILEFLAG)) if (f.flags & v) a[k] = (a[k] || 0) + 1; return a; }, {});
   console.log(`        files: ${Object.entries(flags).map(([k, v]) => `${v} ${k}`).join(', ')}`);
-  ok(!flags.changed && !flags.missing, `${B}: no source changed or missing since it was compiled`);
+  // a file outside the tree, by an absolute path (gcc's libgcc, built elsewhere), may be missing here
+  const lost = T.files.filter(f => (f.flags & FILEFLAG.missing) && !s.str(f.path).startsWith('/')).length;
+  ok(!flags.changed && !lost, `${B}: no source of the tree changed or missing since it was compiled${flags.missing && !lost ? ` (${flags.missing} outside it, by an absolute path)` : ''}`);
 
   // nothing private; no games, unless build.txt says the build has them
   // (ce-import --games)

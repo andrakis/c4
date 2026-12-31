@@ -32,7 +32,9 @@ Licences
 - The Linux kernel: GNU GPL version 2. It is mainline Linux 5.8
   (kernel.org's linux-5.8.tar.xz, sha256 e7f75186aa0642114af8f19d99559937300ca27acaf7451b36d4f9b0f85cf1f5),
   configured and patched by jor1k's own 2020 recipe: its config, device
-  tree, OpenCores keyboard driver and four patches, unchanged. c4's
+  tree, OpenCores keyboard driver and four patches, unchanged, and one
+  line of c4's own after its config, CONFIG_SYSVIPC=y (System V IPC:
+  kernel/c4pc.config). c4's
   src/c4pc/or1k/kernel has those files and build.sh, which builds it
   with the or1k-linux-musl gcc 4.9.1 toolchain; two builds give the same
   bytes. Its sources are in https://github.com/andrakis/c4-or1k-sources.

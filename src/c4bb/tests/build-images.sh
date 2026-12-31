@@ -39,24 +39,44 @@ if [ ! -x ./$LC32_BIN ]; then
     echo "c4bb: ./$LC32_BIN is required (make $LC32_BIN, or C4LC32=interp)" >&2
     exit 1
 fi
+# c4lc writes its errors on stdout, with its chatter, and the callers send that to
+# /dev/null: so lc32 keeps it, and where the compile fails, says why on stderr
+# (without the ";;" chatter) before the build stops (set -e: the compile runs in an
+# if, which set -e lets fail, so that lc32 can say so first); where it works, its
+# stdout goes on as before
 lc32 () {
-    local r= c=
+    local r= c= log st
     [ "$1" = -R ] && { r=-R; shift; }
     [ "$1" = -c ] && { c="-c $2"; shift 2; }
+    log=$(mktemp "${TMPDIR:-/tmp}/c4bb-lc.XXXXXX") || return 1
     if [ $C4LC32 = interp ]; then
-        ./c4sp32 $r $c src/c4sp/lisp/c4lc.lisp "$@"
+        if ./c4sp32 $r $c src/c4sp/lisp/c4lc.lisp "$@" > "$log"; then st=0; else st=$?; fi
     else
-        ./c4sc-host32 $c compile "$@"
+        if ./c4sc-host32 $c compile "$@" > "$log"; then st=0; else st=$?; fi
     fi
+    if [ $st != 0 ]; then
+        echo "c4bb: c4lc did not compile ${@: -2:1}:" >&2
+        grep -v '^;;' "$log" | tail -8 >&2
+        rm -f "$log"; return $st
+    fi
+    cat "$log"; rm -f "$log"
 }
 # ... and c4opt-run.lisp, or its twin, c4sc-host32's opt mode:
 #   c4opt32 [-mfuse] in.c4r out.c4r
 c4opt32 () {
+    local log st
+    log=$(mktemp "${TMPDIR:-/tmp}/c4bb-opt.XXXXXX") || return 1
     if [ $C4LC32 = interp ]; then
-        ./c4sp32 src/c4sp/lisp/c4opt-run.lisp "$@"
+        if ./c4sp32 src/c4sp/lisp/c4opt-run.lisp "$@" > "$log"; then st=0; else st=$?; fi
     else
-        ./c4sc-host32 opt "$@"
+        if ./c4sc-host32 opt "$@" > "$log"; then st=0; else st=$?; fi
     fi
+    if [ $st != 0 ]; then
+        echo "c4bb: c4opt did not take ${@: -2:1}:" >&2
+        grep -v '^;;' "$log" | tail -8 >&2
+        rm -f "$log"; return $st
+    fi
+    cat "$log"; rm -f "$log"
 }
 # Progress: a line a stage, so a build says what it is doing. A long
 # loop's stage is one line, with each item named as it is done.
@@ -328,7 +348,7 @@ cp src/c4ke/include/service.h $DISK/
 C4IX_MODS="boot console va host sl4b task sched vfs sys c4ke loader mmu mmap blk ext2 net init"
 # (vm and detach: the hypervisor's, which the page has too: its "C4PC
 # hypervisor" system, libjs/hv.js; vmd is vm under another name)
-C4IX_USER="hello uhello echo wc cat sh ps bench cycles ls mkdir top spin pin nice fmt gui b4ke cc dmesg free mount umount df cp mkfs chmod shutdown reboot c4si setup ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd c4exporter threadtest vm detach ln touch sntp mkfifo fstrim c4configure console sudo session"
+C4IX_USER="hello uhello echo wc cat sh ps bench cycles ls mkdir top spin pin nice fmt gui b4ke cc dmesg free mount umount df cp mkfs chmod shutdown reboot c4si setup ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd c4exporter threadtest vm detach ln touch sntp mkfifo fstrim c4configure console sudo session packages"
 # userland that also links libarc (gzip and tar): the root archive's unpacker
 C4IX_ARC_USER="tar gunzip crc32 splash persist pkg"
 # c4sp arena, in cells. 8000000 was a guess with no measurement behind
@@ -551,15 +571,15 @@ if [ ! -f $OUT/c4ix32.c4r ] || [ ! -f $PB/c4ix.c4r ] || \
         keep $DISK/c4ix-$u.c4r bin/c4ix-$u.c4r
     done
     # cedb, the code engine's database server (docs/codeengine.md): src/c4ix/ce's
-    # three modules, linked together (BUILD.B4K's names for their objects)
+    # five modules, linked together (BUILD.B4K's names for their objects)
     item cedb
-    for m in ce_ces1:ce_ces1 c4rx:ce_c4rx cedb:cedb; do
+    for m in ce_ces1:ce_ces1 c4rx:ce_c4rx pgwire:ce_pgwire cepg:ce_cepg cedb:cedb; do
         lc32 -c $C4IX_CELLS -O $G -c -D C4IX_SHARED -I src/c4ix/include src/c4ix/ce/${m%%:*}.c .c4bb_ix_${m##*:}.c4o > /dev/null
         keep .c4bb_ix_${m##*:}.c4o user/${m##*:}.c4o
     done
-    ./c4rlink32 .c4bb_ix_ce_ces1.c4o .c4bb_ix_ce_c4rx.c4o .c4bb_ix_cedb.c4o -l .c4bb_lib/libc4ix.c4s -o $DISK/c4ix-cedb.c4r > /dev/null
+    ./c4rlink32 .c4bb_ix_ce_ces1.c4o .c4bb_ix_ce_c4rx.c4o .c4bb_ix_ce_pgwire.c4o .c4bb_ix_ce_cepg.c4o .c4bb_ix_cedb.c4o -l .c4bb_lib/libc4ix.c4s -o $DISK/c4ix-cedb.c4r > /dev/null
     keep $DISK/c4ix-cedb.c4r bin/c4ix-cedb.c4r
-    rm -f .c4bb_ix_ce_ces1.c4o .c4bb_ix_ce_c4rx.c4o .c4bb_ix_cedb.c4o
+    rm -f .c4bb_ix_ce_ces1.c4o .c4bb_ix_ce_c4rx.c4o .c4bb_ix_ce_pgwire.c4o .c4bb_ix_ce_cepg.c4o .c4bb_ix_cedb.c4o
     # vmd is vm, its argv[0] saying autostart (src/c4ix/user/vm.c)
     cp $DISK/c4ix-vm.c4r $DISK/c4ix-vmd.c4r
     keep $DISK/c4ix-vmd.c4r bin/c4ix-vmd.c4r
@@ -582,7 +602,7 @@ if [ ! -f $OUT/c4ix32.c4r ] || [ ! -f $PB/c4ix.c4r ] || \
     dobjs=""
     step "C4IX's desktop:"
     # (the C4IX shell's own, then the window kit's, src/winkit, which grin shares)
-    for m in shell tools host term files taskmgr apps edit hl explore wall machines netmgr installer appwin draw ui wmcore dialog look95 look31 textgrid savers calc notepad clock; do
+    for m in shell tools host term files taskmgr apps edit hl explore wall machines netmgr installer pkgq pkggui appwin draw ui wmcore dialog look95 look31 textgrid savers calc notepad clock; do
         item $m
         src=src/c4ix/user/desktop/$m.c
         [ -f $src ] || src=src/winkit/$m.c

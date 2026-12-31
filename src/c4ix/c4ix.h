@@ -434,7 +434,8 @@ extern int sched_halting;
 int sched_halt(int how, char *why);
 // SYS_DISPLAY's operations, and TAKE's flag (include/display.h)
 enum { DISP_TAKE = 0, DISP_STATE = 1, DISP_YIELD = 2, DISP_GIVE = 3, DISP_PIN = 4, DISP_PARKED = 5,
-       DISP_RESUME = 6, DISP_YIELDS = 1 };
+       DISP_RESUME = 6, DISP_INFO = 7, DISP_NOTE = 8,
+       DISP_RECLAIM = 9, DISP_YIELDS = 1 };
 // What SYS_STAT and SYS_FSTAT write, a word each, as many as the caller
 // asks for: SYS_STAT's callers from before M7c ask for none, which is
 // the first four.
@@ -726,6 +727,11 @@ struct vnode {
     int procx;
     int mmaps;                  // shared maps of it (mmap.c): its reads and writes look at them
     int ranext;                 // a disk's file: where its last read ended (vfs.c's read-ahead), -1 none
+    // A file whose last name went (unlink, a rename over it) while it was
+    // open or held: nameless, read and written through its descriptors
+    // as before, until the last of them closes (vn_release: POSIX's
+    // unlink). On a disk its inode waits on the orphan list (ext2_orphan)
+    int orphan;
 };
 enum { PX_PIDDIR = 1, PX_FDDIR = 2, PX_STAT = 3, PX_STATUS = 4, PX_CMDLINE = 5,
        PX_EXE = 6, PX_CWD = 7, PX_FD = 8, PX_SELF = 9, PX_MAPS = 10 };
@@ -1018,6 +1024,9 @@ int  ext2_link(struct e2fs *fs, int dir, char *name, int ino);
 int  ext2_symlink(struct e2fs *fs, int dir, char *name, char *target, int len);   // its inode, or 0
 int  ext2_mkfifo(struct e2fs *fs, int dir, char *name, int mode);                   // ... and so a FIFO (F6)
 int  ext2_rename(struct e2fs *fs, int olddir, char *oldname, int newdir, char *newname);
+int  ext2_rename2(struct e2fs *fs, int olddir, char *oldname, int newdir, char *newname, int keep);
+int  ext2_orphan(struct e2fs *fs, int dir, char *name);
+void ext2_orphan_drop(struct e2fs *fs, int ino);
 int  ext2_chmod(struct e2fs *fs, int ino, int mode);
 int  ext2_stat(struct e2fs *fs, int ino, int *out);   // mode, size, links, uid, gid, mtime, atime, ctime
 int  ext2_utime(struct e2fs *fs, int ino, int atime, int mtime);   // -1 leaves one as it is
@@ -1981,6 +1990,8 @@ int  uaccessn(int p, int count, int size, int w);   // ... COUNT things of SIZE 
 int  copyin(char *to, int from, int n);             // N bytes of the task's, into the kernel's: 1, or 0 not its
 int  copyout(int to, char *from, int n);
 int  mmu_still_has(struct task *t, int p, int n);   // ... are they in T's memory still
+int  uspace_read(struct task *t, int va, char *buf, int n);    // another task's memory, by its space (plan-procspace P2)
+int  uspace_write(struct task *t, int va, char *buf, int n);
 // ... and a syscall's three words of arguments, in the task's stack: a page
 // checked once, while the task runs here and nothing anywhere is unmapped
 // (mmu_mapgen), for the check is a fifth of what a syscall costs. Only for

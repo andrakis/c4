@@ -134,6 +134,10 @@
 //                                      makes the pieces its writes into holes
 //                                      need) started again if it is not
 //                                      running; vm info NAME says whether it is
+//   vm tasks NAME|ID                   a guest's tasks, as its kernel last put
+//                                      them for VM 0 (C_TASKS: docs/c4pc-vmtop.md):
+//                                      id, parent, user id, state, CPU, KB, CPU
+//                                      seconds, name, command line; how old they are
 //   vm log [NAME]                      c4pc's log: what it and the guests said;
 //                                      with NAME, that machine's console alone,
 //                                      as the hypervisor keeps it (its last
@@ -190,7 +194,7 @@ enum { C_NAME = 1, C_MB = 2, C_ARGS = 3, C_NEW = 4, C_START = 5, C_STOP = 6, C_A
        C_HOSTSYS = 29, C_RENAME = 31, C_INPUT = 33, C_VIEWREQ = 35, C_BOOTDEV = 36, C_OR1KMAP = 37,
        C_SPARSE = 39, C_ALLOC_ASK = 40, C_ALLOC_DONE = 41, C_SPHELD = 42, C_SPRESET = 43, C_SPGEN = 44,
        C_TRIMON = 45, C_PUNCH_ASK = 46, C_PUNCH_DONE = 47, C_SETUP = 48,
-       C_HOME = 49, C_HOMEGET = 50, C_HOMEGEN = 51 };   // (38: C_SCREEN, hvweb's; 45-47 plan-trim)
+       C_HOME = 49, C_HOMEGET = 50, C_HOMEGEN = 51, C_TASKS = 52 };   // (38: C_SCREEN, hvweb's; 45-47 plan-trim)
 enum { NET_NONE = 255 };
 enum { S_RUN = 2, S_PAUSE = 4 };
 enum { DISK_COUNT = 0x188, N_SYS = 5, N_IMG = 11, LOGW = 32768 };
@@ -210,7 +214,7 @@ enum { VM_TTY_SETSID = 13, VM_TTY_SID = 16 };
 // a system call by number (c4si.c's)
 static int ksys(int num, int a, int b, int c) { return __c4_opcode(c, b, a, num); }
 
-static char info_buf[512];
+static char info_buf[4096];   // the control's INFO is past 512 bytes
 static char cfg[2048];
 static char path_buf[256];
 static char args_buf[ARGW];
@@ -440,6 +444,14 @@ static void show(int id) {
     int k;
     if (hv(C_INFO, id, (int)info_buf, sizeof info_buf, 0) < 0) return;
     uprintf("%s", info_buf);
+    // the control's: who has its display, from its own kernel (DISP_INFO):
+    // a desktop that draws nothing tells here whether it stands aside, and
+    // for whom (include/display.h)
+    if (id == 0) {
+        k = udisplay(DISP_INFO, 0);
+        uprintf("%sdisplay holder %d%s prev %d want %d parked %d screen %d\n", info_buf[0] && info_buf[ustrlen(info_buf) - 1] != '\n' ? "\n" : "",
+                k, udisplay(DISP_INFO, 5) ? "" : " gone", udisplay(DISP_INFO, 1), udisplay(DISP_INFO, 2), udisplay(DISP_INFO, 3), udisplay(DISP_INFO, 4));
+    }
 }
 // An image of MB at PATH, its last SHORT bytes left off: 0, or 1
 static int mkimage(char *path, int mb, int short_) {
@@ -942,6 +954,53 @@ static int cfg_get(char *key, char *out, int w) {
         }
         while (*p && *p != 10) ++p;
         if (*p) ++p;
+    }
+    return 0;
+}
+
+// ---- vm tasks: a guest's tasks (C_TASKS 52, docs/c4pc-vmtop.md) ----
+// The hypervisor's 32-byte header, then the record its kernel put, which
+// the hypervisor checked and cleaned (names printable, NUL-ended), read
+// byte by byte: the same at either word
+enum { TK_HDR = 32, TK_BUF = 32 + 24576, TK_TRIES = 15 };
+static char tk_buf[TK_BUF];
+static int tk16(char *p) { return (p[0] & 255) | (p[1] & 255) << 8; }
+// (an i32: its sign at 64 bits too)
+static int tk32(char *p) { int v; v = tk16(p) | tk16(p + 2) << 16; if (sizeof(int) > 4 && ((v >> 31) & 1)) v = v - (1 << 31) * 2; return v; }
+static long long tk64(char *p) { return (long long)tk16(p) | (long long)tk16(p + 2) << 16 | (long long)tk16(p + 4) << 32 | (long long)tk16(p + 6) << 48; }
+// guest ID's (NAME's) tasks: 0, or 1 none reported. The ask wants them, so
+// a running guest's kernel puts them within its second: asked again a
+// few times meanwhile
+static int tasks_show(int id, char *name) {
+    int r, k, n, head, entry, st, cpms, tries, secs;
+    char *h, *e;
+    long long c;
+    if (id == 0) { ufprintf(STDERR, "vm: tasks: VM 0's own are top's and ps's\n"); return 1; }
+    tries = 0;
+    while (1) {
+        r = hv(C_TASKS, id, (int)tk_buf, TK_BUF, 0);
+        if (r < TK_HDR) { ufprintf(STDERR, "vm: tasks %s: no such machine (%d)\n", name, r); return 1; }
+        if (r > TK_HDR || tk32(tk_buf + 8) != S_RUN || ++tries > TK_TRIES) break;
+        umsleep(200);
+    }
+    st = tk32(tk_buf + 8);
+    if (r <= TK_HDR) {
+        uprintf("vm %d %s: no tasks reported (%s)\n", id, name, st == S_RUN ? "its kernel does not report them" : "not running");
+        return 1;
+    }
+    h = tk_buf + TK_HDR;
+    head = tk16(h + 4); entry = tk16(h + 6); n = tk32(h + 8); cpms = tk32(h + 28);
+    uprintf("vm %d %s: %d of %d tasks, %d-bit, %d CPUs, as of %d ms ago%s\n", id, name, n, tk32(h + 12), tk32(tk_buf + 12),
+            tk32(h + 24), tk32(tk_buf + 24) - tk32(tk_buf + 16), st == S_PAUSE ? ", paused" : "");
+    uprintf("  PID  PPID   UID S CPU      KB   CPU-S NAME             COMMAND\n");
+    k = 0;
+    while (k < n && TK_HDR + head + (k + 1) * entry <= r) {
+        e = h + head + k * entry;
+        c = tk64(e + 40) + tk64(e + 48);
+        secs = cpms > 0 ? (int)(c / ((long long)cpms * 1000)) : 0 - 1;
+        uprintf("%5d %5d %5d %c %3d %7d %7d %-16s %s\n", tk32(e), tk32(e + 4), tk32(e + 16), e[12], tk32(e + 24), tk32(e + 28),
+                secs, e + 56, e + 72);
+        ++k;
     }
     return 0;
 }
@@ -2179,7 +2238,7 @@ static int usage_to(int fd) {
     ufprintf(fd, "usage: vm [list | ls | help | new NAME KERNEL BOOT.tar MB [ARGS...] | disk ID IMAGE | cdrom ID ISO |\n");
     ufprintf(fd, "          start ID | stop ID [-f] | pause ID | resume ID | attach ID | detach | view NAME | delete NAME [-y] |\n");
     ufprintf(fd, "          rename OLD NEW | boot NAME disk [ROOT] | boot NAME archive | boots |\n");
-    ufprintf(fd, "          info ID | send ID TEXT | keys ID TEXT | place ID PROCESSOR | place auto|off |\n");
+    ufprintf(fd, "          info ID | tasks ID | send ID TEXT | keys ID TEXT | place ID PROCESSOR | place auto|off |\n");
     ufprintf(fd, "          forward [tcp|udp PORT ID:PORT2 [--keep]] | forward -d tcp|udp PORT | order NAME N|- |\n");
     ufprintf(fd, "          net [ID nat|none|NETWORK | ID lan [A.B.C.D/N[,GW[,DNS]]]] |\n");
     ufprintf(fd, "          network [add NAME A.B.C.D/N [outside|hostonly] | set NAME [A.B.C.D/N] [outside|hostonly] | del NAME] |\n");
@@ -2983,6 +3042,7 @@ int main(int argc, char **argv) {
         return 0;
     }
     else if (!ustrcmp(cmd, "info")) { show(id); helper_info(id, argv[2], disk_use(argv[2])); return 0; }
+    else if (!ustrcmp(cmd, "tasks")) return tasks_show(id, argv[2]);
     else return usage();
     if (k < 0) { ufprintf(STDERR, "vm: %s %d: no (%d)\n", cmd, id, k); return 1; }
     return 0;

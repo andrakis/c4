@@ -13,8 +13,8 @@ This file is the contract between its three parts, written before them:
 - **vmtop** (ports/btop, `btop_collect_hv.c`) and `vm tasks` read them.
 
 Status: the format was fixed here 2026-12-27, before the code; the call is in
-c4pc's hv.c and libjs's hv.js (V1, 2026-12-30); the guest kernel's reporter and
-vmtop are steps V2-V5 of the plan.
+c4pc's hv.c and libjs's hv.js (V1, 2026-12-30); C4IX's reporter and `vm tasks`
+(V2, 2026-12-30) are below; vmtop itself is steps V3-V5 of the plan.
 
 ## The call: C_TASKS (52)
 
@@ -133,6 +133,52 @@ reads them as they were cleaned.
 
 A guest can still misstate its own tasks: they are its kernel's word. It
 cannot touch another machine's slot, or read any.
+
+## The guest's reporter (C4IX's sched.c)
+
+C4IX's kernel, at both words, is the guest's side. sched_tick runs every ms
+under the lock, and once a second it calls `tr_tick`:
+- the first time, it looks at __c4_info()'s HVG bit: a machine that is not a
+  hypervisor's guest never looks again;
+- while VM 0 does not want its tasks, one call asks (A1 0);
+- while it does, the record is made from the task list, as SYS_CPUSTAT's
+  is, and put; the put's answer says whether VM 0 still wants them.
+
+So an unwatched guest pays one call a second, and a watched one a walk of
+its task list and a copy of at most 16 KB (64 + 128 x 128 bytes). The record
+is made in the kernel, so it is taken however stuck the guest's programs are.
+A hypervisor without call records, or without C_TASKS, never writes the
+record's answer: the kernel sees it unchanged and stops asking.
+
+The idle loop's nap is at most 100 ms, so the tick still comes on an idle
+guest. VM 0's read ends a guest's nap only when the guest was not wanted
+already, so the first put comes within a few ms of the first ask.
+
+The fields come from the task as /proc/N/status has them: State R for running
+or ready, Z for a zombie, D for a vfork parent, S for the rest. The command
+line is SYS_TASKARGS's (the name when there is none).
+
+An older C4IX kernel reports nothing, and VM 0 sees no record for it.
+
+## vm tasks
+
+`vm tasks NAME|ID`, in VM 0, prints a guest's last record:
+
+    vm 1 a: 7 of 7 tasks, 32-bit, 1 CPUs, as of 412 ms ago
+      PID  PPID   UID S CPU      KB   CPU-S NAME             COMMAND
+        3     0     0 S  -1     104       0 init             init
+       12     3     0 R   0      40      21 spin.c4r         /mnt/spin.c4r
+
+- CPU-S is the task's user + kernel cycles in seconds (cpms from the record).
+- A paused machine's line ends with `, paused`: its tasks as they were when
+  it paused.
+- The first ask of a running guest finds no record yet, so `vm tasks` asks
+  again, every 200 ms for up to 3 s, until one comes.
+- Without one it says why: `no tasks reported (its kernel does not report
+  them)` for a running guest, or `(not running)`.
+
+Names and command lines are printed as the hypervisor cleaned them, so a
+guest's terminal escapes never reach VM 0's terminal.
 
 ## Users
 

@@ -26,6 +26,13 @@
 #                                  on the 64-bit system (test-pkg.sh runlib32): OUT/old/
 #                                  (lib32-32 1-c4.1), new/ (lib32-32 and n32-32 1-c4.5,
 #                                  n32 needing base 1-c4.5), app/ (n32-32 alone)
+#   pkgcheck.py lib32guard OUT    small repositories for lib32-32's guard (test-pkg.sh
+#                                  runguard): OUT/plain/ (lib32-32 1-c4.5 as before the
+#                                  guard), guarded/ (lib32-32 depending on
+#                                  lib32-needs-new-pkg, the empty lib32-guard-32 that
+#                                  provides it and depends on lib32, and n32-32), arch/
+#                                  (those, app-32 depending on tool, and tool-32 and
+#                                  tool-64 providing it: an ix32 package's depends at ix32)
 #   pkgcheck.py has IMG PKG        every file PKG's +FILES names is in the ext2
 #                                  image IMG with those bytes; its links too;
 #                                  its records in /usr/lib/pkg/records are its members
@@ -89,6 +96,12 @@ if cmd == 'extra':
         ('+PKG', b'name: conflict\nversion: 1\narch: all\nsize: 10\nsummary: claims frotz-32\'s program\n'),
         ('+FILES', f'/usr/games/frotz/frotz.c4r {len(data)} {hashlib.sha256(data).hexdigest()}\n'.encode()),
         ('+LINKS', b''), ('+APPS', b''), ('usr/games/frotz/frotz.c4r', data)])
+    # a package for a machine this one is not (K3b): pkg install must refuse it
+    data = b'#!/bin/sh\necho or1k\n'
+    pack(os.path.join(out, 'otherarch.pkg'), [
+        ('+PKG', b'name: otherarch-or1k\nversion: 1\narch: or1k\nsize: 1\nsummary: an OpenRISC package, refused here\n'),
+        ('+FILES', f'/usr/bin/otherarch {len(data)} {hashlib.sha256(data).hexdigest()}\n'.encode()),
+        ('+LINKS', b''), ('+APPS', b''), ('usr/bin/otherarch', data)])
     t, ms = members(find(repo, 'advent-32'))
     mems = []
     for m in t.getmembers():
@@ -130,7 +143,7 @@ if cmd == 'extra':
     data = open(os.path.join(newer, 'ix32', fn), 'rb').read()
     open(os.path.join(newer, 'INDEX'), 'w').write(man + f'kb: {(size + 1023) // 1024}\nfile: ix32/{fn}\n'
                                                    f'sha256: {hashlib.sha256(data).hexdigest()}\n')
-    print('pkgcheck: conflict.pkg, damaged.pkg, bad/ and newer/ in', out)
+    print('pkgcheck: conflict.pkg, damaged.pkg, otherarch.pkg, bad/ and newer/ in', out)
 elif cmd == 'bump':
     repo, out, name, path, text = sys.argv[2:7]
     src = find(repo, name)
@@ -260,6 +273,39 @@ elif cmd == 'lib32req':
     for d in ('new', 'app'):
         make(d, 'n32', '1-c4.5', {'/usr/share/l32test/n32.txt': b'n32 five\n'}, 'needs-base: 1-c4.5\nprovides: n32\n')
     print('pkgcheck: old/, new/ and app/ in', out)
+elif cmd == 'lib32guard':
+    # repositories for lib32-32's guard (mkpkg.py LIB32_GUARD): a pkg from
+    # before compat32 C6 puts lib32-32's files at /lib; guarded, it finds
+    # neither lib32-needs-new-pkg nor lib32 at ix64 and refuses
+    out = sys.argv[2]
+    def make(d, name, arch, ver, files, extra=''):
+        os.makedirs(os.path.join(out, d, arch), exist_ok=True)
+        size = sum(len(b) for b in files.values())
+        man = f'name: {name}\nversion: {ver}\narch: {arch}\nsummary: {name} for the lib32 guard test\n{extra}size: {size}\n'
+        lst = ''.join(f'{p} {len(b)} {hashlib.sha256(b).hexdigest()}\n' for p, b in sorted(files.items()))
+        fn = os.path.join(out, d, arch, f'{name}_{ver}_{arch}.pkg')
+        pack(fn, [('+PKG', man.encode()), ('+FILES', lst.encode()), ('+LINKS', b''), ('+APPS', b'')] +
+             [(p.lstrip('/'), b) for p, b in sorted(files.items())])
+        same = ''.join(l for l in man.splitlines(True) if not l.startswith('version: ')) + lst
+        idx = os.path.join(out, d, 'INDEX')
+        was = open(idx).read().rstrip('\n') + '\n\n' if os.path.exists(idx) else ''
+        open(idx, 'w').write(was + man + f'kb: {(size + 1023) // 1024}\ncontent: {hashlib.sha256(same.encode()).hexdigest()}\n'
+                             f'file: {arch}/{os.path.basename(fn)}\nsha256: {hashlib.sha256(open(fn, "rb").read()).hexdigest()}\n')
+    for d in ('plain', 'guarded', 'arch'):
+        shutil.rmtree(os.path.join(out, d), ignore_errors=True)
+    lib = {'/lib/l32test.txt': b'lib32 five\n'}
+    make('plain', 'lib32-32', 'ix32', '1-c4.5', lib, 'provides: lib32\n')
+    make('guarded', 'lib32-32', 'ix32', '1-c4.5', lib, 'depends: lib32-needs-new-pkg\nprovides: lib32\n')
+    make('guarded', 'lib32-guard-32', 'ix32', '1-c4.5', {}, 'depends: lib32\nprovides: lib32-needs-new-pkg lib32-guard\n')
+    make('guarded', 'n32-32', 'ix32', '1-c4.5', {'/usr/share/l32test/n32.txt': b'n32 five\n'}, 'provides: n32\n')
+    # an ix32 package whose depends a 32-bit and a 64-bit package both provide:
+    # lib32-32 comes in first (lib32_for), and tool must still be found at ix32
+    make('arch', 'lib32-32', 'ix32', '1-c4.5', lib, 'depends: lib32-needs-new-pkg\nprovides: lib32\n')
+    make('arch', 'lib32-guard-32', 'ix32', '1-c4.5', {}, 'depends: lib32\nprovides: lib32-needs-new-pkg lib32-guard\n')
+    make('arch', 'tool-32', 'ix32', '1-c4.5', {'/usr/share/l32test/tool.txt': b'tool 32\n'}, 'provides: tool\n')
+    make('arch', 'tool-64', 'ix64', '1-c4.5', {'/usr/share/l32test/tool.txt': b'tool 64\n'}, 'provides: tool\n')
+    make('arch', 'app-32', 'ix32', '1-c4.5', {'/usr/share/l32test/app.txt': b'app 32\n'}, 'depends: tool\nprovides: app\n')
+    print('pkgcheck: plain/, guarded/ and arch/ in', out)
 elif cmd in ('has', 'gone'):
     img, pkg = sys.argv[2], sys.argv[3]
     t, ms = members(pkg)

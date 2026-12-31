@@ -48,7 +48,7 @@ build() {
     ./c4rlink -r $o/s_gui.c4o $o/s_snd.c4o -o $o/libgui.c4s > /dev/null || return 1
   done
   cp $D64/c4ix-libarc.c4s $W/o/libarc.c4s; cp $D64/c4ix-lp64-libarc.c4s $W/o/lp64/libarc.c4s
-  local mods="shell tools host term files taskmgr apps edit hl explore wall machines netmgr installer appwin draw ui wmcore dialog look95 look31 textgrid savers calc notepad clock" m src
+  local mods="shell tools host term files taskmgr apps edit hl explore wall machines netmgr installer pkgq pkggui appwin draw ui wmcore dialog look95 look31 textgrid savers calc notepad clock" m src
   lp=; o=$W/o; [ -n "$DLP" ] && { lp=-mlp64; o=$W/o/lp64; }
   for m in $mods; do
     src=src/c4ix/user/desktop/$m.c; [ -f $src ] || src=src/winkit/$m.c

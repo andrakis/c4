@@ -170,6 +170,21 @@ the VFS's machinery for those carries over:
   yet, leaves the file nameless till that name is listed or the file is
   closed. stat's link count is the inode's. FIFOs and symbolic links with
   two names are still two vnodes. `test-c4ix-diskspeed` holds it.
+- A file open with no name (2026-12-31, plan-perl P5). unlink of a file's
+  last name while it is open, or its bytes held, and a rename over it,
+  were refused with EBUSY: Perl's temporary files, which it unlinks
+  while it has them open, and `perl -i`, which renames its new file over
+  the one it is reading, failed. Now the name goes and the file stays,
+  an orphan with no name, read and written through its descriptors till
+  the last of them closes (vfs.c vn_orphan, vn_orphan_gone), in the RAM
+  and on a disk; fstat's link count is 0. On a disk the inode keeps its
+  blocks with no links, on the superblock's list of orphans as ext3
+  keeps it (`s_last_orphan`, each inode's dtime the next: ext2_orphan),
+  and is freed at the last close (ext2_orphan_drop). What changes in RAM
+  is not written to it. A machine stopped with one open: the check at
+  the next mount frees what has no links, and a clean mount (an unmount
+  that was forced) frees what the list holds. An open directory still
+  cannot go. `test-c4ix-openunlink` holds it.
 - Times (2026-12-13, docs/c4ix-files.md F2): a disk's file has its
   inode's mtime, atime and ctime (ext2_stat's last three words), and utime
   writes them (ext2_utime). ext2 stamped what it changed with the date

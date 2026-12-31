@@ -168,6 +168,50 @@ tabs); a message box; resizable windows (drag the bottom-right corner).
   way, received yellow and sent red, scaled to the largest; and the sockets
   as `netstat` lists them; all `SYS_NETCTL`'s, read each second). The status
   bar says the memory in use on every page.
+- **Packages** (Go > Packages, or `packages` in a Terminal; `pkggui.c` and
+  `pkgq.c`, plan-pkggui P3): the packages by category (All, Installed,
+  Updates, then the INDEX's groups: Games and its kinds, Tools, Development,
+  Desktop, Services, System, Source code, Collections), a list with a column
+  each for the name, the version installed, the newest, the size and the
+  summary (a header sorts by it), a search of names and summaries (Ctrl+F,
+  or type in the list), and the chosen package's About, Dependencies
+  (Needs, Recommends, Required by) and Files (each with its size). Any user
+  may look: pkg says everything (`pkg -C -P show` at once, from the copies
+  kept on the machine, then `pkg -P show`, which fetches what is stale;
+  Refresh, F5: `pkg update`). A banner says when the list is old because a
+  repository could not be reached, and why. To change packages: mark them
+  (Space, a double click, or the right-click menu: Install, Remove, Upgrade,
+  Reinstall, Unmark; Delete marks a removal), then Apply: pkg works out the
+  plan as the user (`pkg -n -P`), the window shows it -- what each mark
+  brings and takes, "needed" for what pkg adds, the download and the disk,
+  and anything pkg refuses, with its reason -- and OK runs it as the
+  administrator (P4): root's desktop runs pkg itself; anyone else's runs
+  `doas pkg -P -y ...` on a pty of the desktop's own, typing the password
+  from the window's box when doas asks (doas.conf's `persist` then spares
+  asking again for five minutes). The run shows each package and its
+  progress; a new kernel offers a restart, never forced. A user doas has no
+  rule for sees why the marks are refused (/etc/doas.conf); the window will
+  not close while packages are changing. **Upgrade all** (P5) marks every
+  update, held packages aside, then Apply. A package held by `pkg revert`
+  says so (an h in the list) and its About has **Lift the hold**: `pkg revert
+  --undo` planned and applied the same way. A package whose repository cannot
+  be reached now (its list a kept copy) is grey, its About says it needs the
+  network, and a plan that would fetch it is refused, saying so; the window
+  remembers a repository that did not answer until a fetch from it works
+  (Refresh: `pkg update`, then the list fetched again).
+  - Keys (P6): Tab and Shift+Tab move between the categories, the list,
+    the details and the search, the pane that has them outlined or lit;
+    in the list Up, Down, Page Up, Page Down, Home and End choose, Space
+    marks, Delete marks a removal, Shift+F10 or the menu key opens the
+    row's menu (with Lift the hold for a held package), Enter is Apply,
+    and typing searches; in the details the same keys scroll, Left and
+    Right change the tab (Ctrl+Tab from anywhere), and Enter on a held
+    package's About lifts the hold; Esc goes back to the list. F5 or
+    Ctrl+R is Refresh, Ctrl+G Upgrade all, Ctrl+Z Undo marks, Ctrl+F the
+    search (Synaptic's keys). On the plan Enter is OK and Esc Cancel.
+  - At 640x480 the window is 600 wide: the search field narrows and the
+    status line says the shorter of its words; at 1024x768 and up it is
+    940 by 660.
   - A task's memory is its image (code, data, the constructor and
     destructor lists), its stack, its copies of the shared libraries'
     data, and what it allocated (`ualloc`, or `malloc` behind protected

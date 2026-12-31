@@ -43,30 +43,31 @@ struct fdent {
  * kernel mode a user address is reached through the window (uwin, udir).
  * dma: where [addr, addr + len) is, one run of memory, or -1. PIN: the
  * device may keep the address, so C4IX must not move the pages. */
-static i64 dma(machine *m, u32 addr, i32 len, int write, int pin) {
+static i64 dma(machine *m, uword addr, i32 len, int write, int pin) {
   if (m->dma_ctx) return eng_of(m)->mmu_dma_check(m->dma_ctx, addr, len, write, pin);
   if (m->uwin && addr >= m->uwin) {
     if (m->udir) return eng_of(m)->kernel_phys(m, m->udir, addr, pin);
-    u32 off = addr - m->uwin;
+    uword off = addr - m->uwin;
     return off < m->size ? (i64)off : -1;
   }
-  return addr;
+  return (i64)addr;
 }
 /* a page the kernel's map has put out to swap, where kernel mode hands a
  * device a user address: 1 and the host's copy of it (0: a slot never
- * written, zeros, unless WRITE, which makes it); 0 if it is not out */
-static int dma_swapped(machine *m, u32 va, int write, u8 **page) {
+ * written, zeros, unless WRITE, which makes it); 0 if it is not out. The
+ * slot is the entry's bits from 12: 40 of them in an 8-byte entry (B2) */
+static int dma_swapped(machine *m, uword va, int write, u8 **page) {
   if (m->dma_ctx || !m->udir) return 0;
-  i32 pte = (i32)eng_of(m)->kernel_pte(m, m->udir, va);
+  i64 pte = eng_of(m)->kernel_pte(m, m->udir, va);
   if ((pte & 1) || !(pte & PTE_SWAP)) return 0;
-  u32 slot = (u32)pte >> 12;
+  uint64_t slot = ((uint64_t)pte >> 12) & (eng_of(m)->wb == 8 ? 0xffffffffffULL : 0xfffffULL);
   if (slot >= m->dv->swap_slots) return 0;
-  *page = swap_page(m, slot, write);
+  *page = swap_page(m, (u32)slot, write);
   return 1;
 }
-static int dma_plain(machine *m, u32 addr) { return !m->dma_ctx && !(m->uwin && addr >= m->uwin); }
+static int dma_plain(machine *m, uword addr) { return !m->dma_ctx && !(m->uwin && addr >= m->uwin); }
 /* a copy of LEN bytes at addr, a page at a time: how many (short past the end) */
-static u32 dma_read(machine *m, u32 addr, u32 len, u8 *out) {
+static u32 dma_read(machine *m, uword addr, u32 len, u8 *out) {
   if (dma_plain(m, addr)) {
     if (addr >= m->size) return 0;
     if (len > m->size - addr) len = m->size - addr;
@@ -74,7 +75,7 @@ static u32 dma_read(machine *m, u32 addr, u32 len, u8 *out) {
     return len;
   }
   for (u32 k = 0; k < len;) {
-    u32 va = addr + k, r = len - k < 4096 - (va & 4095) ? len - k : 4096 - (va & 4095);
+    uword va = addr + k; u32 r = len - k < 4096 - (u32)(va & 4095) ? len - k : 4096 - (u32)(va & 4095);
     i64 p = dma(m, va, (i32)r, 0, 0);
     if (p >= 0 && p + r <= m->size) memcpy(out + k, m->u8 + p, r);
     else {
@@ -87,7 +88,7 @@ static u32 dma_read(machine *m, u32 addr, u32 len, u8 *out) {
   return len;
 }
 /* ... and LEN bytes written there: how many were (short where memory ends) */
-static u32 dma_write(machine *m, u32 addr, const u8 *b, u32 len) {
+static u32 dma_write(machine *m, uword addr, const u8 *b, u32 len) {
   if (dma_plain(m, addr)) {
     if (addr >= m->size) return 0;
     if (len > m->size - addr) len = m->size - addr;
@@ -96,7 +97,7 @@ static u32 dma_write(machine *m, u32 addr, const u8 *b, u32 len) {
     return len;
   }
   for (u32 k = 0; k < len;) {
-    u32 va = addr + k, r = len - k < 4096 - (va & 4095) ? len - k : 4096 - (va & 4095);
+    uword va = addr + k; u32 r = len - k < 4096 - (u32)(va & 4095) ? len - k : 4096 - (u32)(va & 4095);
     i64 p = dma(m, va, (i32)r, 1, 0);
     if (p >= 0 && p + r <= m->size) { if (m->dbg_wpw) eng_of(m)->dbg_wrange(m, (u32)p, r, 1, DBG_HOW_DEV); memcpy(m->u8 + p, b + k, r); }
     else {
@@ -114,10 +115,10 @@ static u32 dma_write(machine *m, u32 addr, const u8 *b, u32 len) {
  * be: pc/hv.c probes a command's answer buffer before the command does
  * anything, so the store C4IX runs again once the page is mapped runs the
  * command once, not a second time after it acted */
-int dev_dma_probe(machine *m, u32 addr, u32 len, int write) {
+int dev_dma_probe(machine *m, uword addr, u32 len, int write) {
   if (dma_plain(m, addr)) return addr < m->size && len <= m->size - addr;
   for (u32 k = 0; k < len;) {
-    u32 va = addr + k, r = len - k < 4096 - (va & 4095) ? len - k : 4096 - (va & 4095);
+    uword va = addr + k; u32 r = len - k < 4096 - (u32)(va & 4095) ? len - k : 4096 - (u32)(va & 4095);
     i64 p = dma(m, va, (i32)r, write, 0);
     if (!(p >= 0 && p + r <= m->size)) { u8 *pg; if (!dma_swapped(m, va, 0, &pg)) return 0; }
     k += r;
@@ -126,12 +127,12 @@ int dev_dma_probe(machine *m, u32 addr, u32 len, int write) {
 }
 /* LEN bytes into a machine's memory at ADDR, as a device writes them
  * (pc/hv.c: VM 0's answers): how many were */
-u32 dev_dma_write(machine *m, u32 addr, const u8 *b, u32 len) { return dma_write(m, addr, b, len); }
-u32 dma_cstring(machine *m, u32 addr, char *out, u32 max) {
+u32 dev_dma_write(machine *m, uword addr, const u8 *b, u32 len) { return dma_write(m, addr, b, len); }
+u32 dma_cstring(machine *m, uword addr, char *out, u32 max) {
   u32 n = 0;
   i64 p = -1;
   for (u32 k = 0; k < max; k++) {
-    u32 va = addr + k;
+    uword va = addr + k;
     if (p < 0 || (va & 4095) == 0) { p = dma(m, va, 1, 0, 1); if (p < 0 || p >= m->size) break; }
     else p++;
     u8 b = m->u8[p];
@@ -857,8 +858,8 @@ void dev_write32(machine *m, u32 addr, i32 val) {
 }
 
 /* for the display (gui.c) */
-i64 dev_dma(machine *m, u32 addr, i32 len, int write, int pin) { return dma(m, addr, len, write, pin); }
-u32 dev_dma_read(machine *m, u32 addr, u32 len, u8 *out) { return dma_read(m, addr, len, out); }
+i64 dev_dma(machine *m, uword addr, i32 len, int write, int pin) { return dma(m, addr, len, write, pin); }
+u32 dev_dma_read(machine *m, uword addr, u32 len, u8 *out) { return dma_read(m, addr, len, out); }
 
 /* ---- the block devices (docs/c4ix-ext2.md 1) ----
  * A command moves BLK_NSECT sectors at BLK_LBA of the selected device

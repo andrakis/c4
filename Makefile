@@ -4205,6 +4205,15 @@ C4PC_W32_CFLAGS := $(C4PC_BARE64_CFLAGS) -Werror=incompatible-pointer-types -Wer
 test-c4pc-compat-engine: .c4pc/compat-test
 	.c4pc/compat-test < /dev/null
 PHONY += test-c4pc-compat-engine
+# the 64-bit engine's third level and its ASID-tagged TLB, with no C4IX
+# (plan-bigva B2, levels-test.c): tables made by hand, a task at 40 GB with
+# its stack at 1 GB - 4 KB, two spaces at one address, MMU_VTOP, a 32-bit
+# task on three levels; seconds, and nothing but the engine built
+.c4pc/levels-test: $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS)) $(C4PC_TESTS)/levels-test.c $(C4PC_SRC)/host.c $(C4PC_HDRS) .c4pc/fontfallback.c .c4pc/opltables.c .c4pc/w32h.o
+	$(NATIVE_CC) $(C4PC_CFLAGS) -DC4PC_W64 -DC4PC_MIXED -I$(C4PC_SRC) $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS)) $(C4PC_TESTS)/levels-test.c .c4pc/fontfallback.c .c4pc/opltables.c .c4pc/w32h.o -o $@ -lm -pthread
+test-c4pc-levels: .c4pc/levels-test
+	.c4pc/levels-test < /dev/null
+PHONY += test-c4pc-levels
 # ... and a 32-bit program on the 64-bit C4IX (plan-compat32 C2): built by
 # the 32-bit c4lc, run by c4pc-host64w beside a 64-bit one
 test-c4ix-compat32: c4pc-host64w c4ix.c4r $(LC32_BIN) .c4pc/disk64.tar src/c4ix/tests/compat32-hello.c src/c4ix/tests/compat32-calls.c src/c4ix/tests/compat32-more.c src/c4ix/tests/compat32-libc.c
@@ -4212,6 +4221,13 @@ test-c4ix-compat32: c4pc-host64w c4ix.c4r $(LC32_BIN) .c4pc/disk64.tar src/c4ix/
 PHONY += test-c4ix-compat32
 # ... and the 32-bit Doom on it, with a display and sound (C5): the images'
 # 32-bit c4ix-doom.c4r and libc4ix.c4s, the games' shareware WAD
+# ... and its signals on CPU 1 while the CPUs run at once, 32 and 64 bits
+# (test-c4ix-cpu1sig.sh): a handler's first run there asked CPU 0 through
+# records the engine's 32-bit copy laid out otherwise, and CPU 1 waited for
+# ever (PostgreSQL's fast shutdown at 2 CPUs); test-c4pc runs it too
+test-c4ix-cpu1sig: c4pc-host64w c4ix.c4r $(LC32_BIN) $(LC64_BIN) $(C4RLINK) c4bb-images .c4pc/disk64.tar src/c4ix/tests/cpu1sig.c
+	bash $(C4PC_TESTS)/test-c4ix-cpu1sig.sh < /dev/null
+PHONY += test-c4ix-cpu1sig
 test-c4ix-compat32-doom: c4pc-host64w c4ix.c4r .c4pc/disk64.tar
 	bash $(C4PC_TESTS)/test-c4ix-compat32-doom.sh < /dev/null
 PHONY += test-c4ix-compat32-doom
@@ -4221,6 +4237,11 @@ PHONY += test-c4ix-compat32-doom
 test-c4pc-forkmem: c4pc-host64w c4ix.c4r .c4pc/disk64.tar c4pc-host c4sc-host c4rlink $(C4PC_IMAGES_DEP)
 	bash $(C4PC_TESTS)/test-c4pc-forkmem.sh < /dev/null
 PHONY += test-c4pc-forkmem
+# the display's command ring past 2^31 words (64-bit C4IX) and 2^32 (32-bit): its counts
+# whole and each side's own place in it (c4pc-dispwatch; the Cyron control's frozen desktop)
+test-c4pc-ringwrap: c4pc-host c4pc-host64w c4ix.c4r .c4pc/disk64.tar c4sc-host c4rlink c4sc-host32 c4rlink32 $(C4PC_IMAGES_DEP)
+	bash $(C4PC_TESTS)/test-c4pc-ringwrap.sh < /dev/null
+PHONY += test-c4pc-ringwrap
 # the window's room after a big map went: a task's big map at the window's top,
 # so that a 380 MB map fits a 512 MB window after a 128 MB one (src/c4pc/tests/test-c4ix-mapgap.sh)
 test-c4ix-mapgap: c4pc-host64w c4ix.c4r .c4pc/disk64.tar c4sc-host c4rlink
@@ -4277,7 +4298,7 @@ C4PC.COM: $(C4PC_SRC)/dos/start.S $(C4PC_SRC)/dos/c4pcload.c $(C4PC_SRC)/dos/com
 # C4IX's programs this tree has that a C4PC_IMAGES built from another may
 # not (mount, umount, df, cp: the CD's), built as build-images.sh builds
 # them, and laid on the boot disk over its own, named in its manifest's BIN_ALL
-C4PC_IX_NEW := mount umount df cp mkfs chmod shutdown reboot c4si setup cc nice pin hostcp top vm detach eject ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd c4exporter ln ls touch sntp mkfifo fstrim c4configure console sudo session
+C4PC_IX_NEW := mount umount df cp mkfs chmod shutdown reboot c4si setup cc nice pin hostcp top vm detach eject ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd c4exporter ln ls touch sntp mkfifo fstrim c4configure console sudo session packages
 # What these are built with, by what it is and not by its date: a compiler or
 # a linker made again and different makes every program of .c4pc/bin and
 # .c4pc/lib again. Until 2026-12-18 none of them named it, and an ISO for
@@ -4299,33 +4320,40 @@ C4IX_UHDRS := $(wildcard $(SRCS)/c4ix/include/*.h)
 .c4pc/bin/c4ix-vmd.c4r: .c4pc/bin/c4ix-vm.c4r
 	cp $< $@
 # pkg (docs/c4ix-packages.md) reads packages with libarc, the images'
+# tools/c4q LOG: c4sc-host's errors (on its stdout) shown when a compile below fails;
+# each rule removes its image first, so that a failed compile leaves none behind
+
 .c4pc/bin/c4ix-pkg.c4r: $(SRCS)/c4ix/user/pkg.c $(C4IX_UHDRS) .c4pc/cc32.id .c4pc/lib/libc4ix.c4s $(C4PC_IMAGES_DEP) .c4pc/images.from
+	rm -f $@
 	mkdir -p .c4pc/bin
-	./c4sc-host32 -c 400000 compile -O -c -D C4IX_SHARED -I $(SRCS)/c4ix/include $< .c4pc/u_pkg.c4o > /dev/null
+	tools/c4q .c4pc/u_pkg.c4o.log ./c4sc-host32 -c 400000 compile -O -c -D C4IX_SHARED -I $(SRCS)/c4ix/include $< .c4pc/u_pkg.c4o
 	./c4rlink32 .c4pc/u_pkg.c4o -l $(C4PC_IMAGES)/build/lib/libarc.c4s -l .c4pc/lib/libc4ix.c4s -o $@ > /dev/null
 	rm -f .c4pc/u_pkg.c4o
 .c4pc/bin/c4ix-%.c4r: $(SRCS)/c4ix/user/%.c $(C4IX_UHDRS) .c4pc/cc32.id .c4pc/lib/libc4ix.c4s $(C4PC_IMAGES_DEP) .c4pc/images.from
+	rm -f $@
 	mkdir -p .c4pc/bin
-	./c4sc-host32 -c 400000 compile -O -c -D C4IX_SHARED -I $(SRCS)/c4ix/include $< .c4pc/u_$*.c4o > /dev/null
+	tools/c4q .c4pc/u_$*.c4o.log ./c4sc-host32 -c 400000 compile -O -c -D C4IX_SHARED -I $(SRCS)/c4ix/include $< .c4pc/u_$*.c4o
 	./c4rlink32 .c4pc/u_$*.c4o -l .c4pc/lib/libc4ix.c4s -o $@ > /dev/null
 	rm -f .c4pc/u_$*.c4o
 # the desktop as this tree has it (its Install C4IX), built as
 # build-images.sh builds it: its modules and the window kit's, libc's fp.c,
 # against the images' libgui and libarc and this tree's libc4ix
-C4PC_DESK_MODS := shell tools host term files taskmgr apps edit hl explore wall machines netmgr installer appwin draw ui wmcore dialog look95 look31 textgrid savers calc notepad clock
+C4PC_DESK_MODS := shell tools host term files taskmgr apps edit hl explore wall machines netmgr installer pkgq pkggui appwin draw ui wmcore dialog look95 look31 textgrid savers calc notepad clock
 .c4pc/bin/c4ix-desktop.c4r: $(wildcard $(SRCS)/c4ix/user/desktop/*.c $(SRCS)/c4ix/user/desktop/*.h $(SRCS)/winkit/*.c $(SRCS)/winkit/*.h) $(C4IX_UHDRS) .c4pc/cc32.id .c4pc/lib/libc4ix.c4s $(C4PC_IMAGES_DEP) .c4pc/images.from
+	rm -f $@
 	mkdir -p .c4pc/bin .c4pc/desk
 	for m in $(C4PC_DESK_MODS); do src=$(SRCS)/c4ix/user/desktop/$$m.c; [ -f $$src ] || src=$(SRCS)/winkit/$$m.c; \
-	  ./c4sc-host32 -c 400000 compile -O -c -D C4IX_SHARED -I $(SRCS)/c4ix/include -I $(SRCS)/c4ix/user/desktop -I $(SRCS)/winkit $$src .c4pc/desk/$$m.c4o > /dev/null || exit 1; done
-	./c4sc-host32 -c 400000 compile -O -c $(SRCS)/c4ix/libc/fp.c .c4pc/desk/fp.c4o > /dev/null
+	  tools/c4q .c4pc/desk/$$m.c4o.log ./c4sc-host32 -c 400000 compile -O -c -D C4IX_SHARED -I $(SRCS)/c4ix/include -I $(SRCS)/c4ix/user/desktop -I $(SRCS)/winkit $$src .c4pc/desk/$$m.c4o || exit 1; done
+	tools/c4q .c4pc/desk/fp.c4o.log ./c4sc-host32 -c 400000 compile -O -c $(SRCS)/c4ix/libc/fp.c .c4pc/desk/fp.c4o
 	./c4rlink32 $(patsubst %,.c4pc/desk/%.c4o,$(C4PC_DESK_MODS)) .c4pc/desk/fp.c4o -l $(C4PC_IMAGES)/build/lib/libgui.c4s -l $(C4PC_IMAGES)/build/lib/libarc.c4s -l .c4pc/lib/libc4ix.c4s -o $@ > /dev/null
 # libc4ix, the user library, as this tree has it -- what its programs above
 # call is there (ustrncmp, upathjoin, uslurp ...) -- built as build-images.sh
 # builds the shared one, and on the boot disk over the images' own: a
 # program finds it at run time as /lib/libc4ix.c4s
 .c4pc/lib/libc4ix.c4s: $(SRCS)/c4ix/lib/libc4ix.c $(C4IX_UHDRS) .c4pc/cc32.id $(SRCS)/c4ix/include/window.c $(SRCS)/c4ix/include/wkapp.c $(SRCS)/c4ix/include/cpustat.c
+	rm -f $@
 	mkdir -p .c4pc/lib
-	for m in lib/libc4ix include/window include/wkapp include/cpustat; do ./c4sc-host32 -c 400000 compile -O -fpic -c -D C4IX_SHARED -I $(SRCS)/c4ix/include $(SRCS)/c4ix/$$m.c .c4pc/lib/s_$${m#*/}.c4o > /dev/null || exit 1; done
+	for m in lib/libc4ix include/window include/wkapp include/cpustat; do tools/c4q .c4pc/lib/s_$${m#*/}.c4o.log ./c4sc-host32 -c 400000 compile -O -fpic -c -D C4IX_SHARED -I $(SRCS)/c4ix/include $(SRCS)/c4ix/$$m.c .c4pc/lib/s_$${m#*/}.c4o || exit 1; done
 	./c4rlink32 -r .c4pc/lib/s_libc4ix.c4o .c4pc/lib/s_window.c4o .c4pc/lib/s_wkapp.c4o .c4pc/lib/s_cpustat.c4o -o $@ > /dev/null
 # libc as this tree has it -- its sockets (N5) are in no other tree's
 # images -- built as build-images.sh builds the shared one, and on the boot
@@ -4335,21 +4363,24 @@ C4PC_DESK_MODS := shell tools host term files taskmgr apps edit hl explore wall 
 C4PC_LIBC := string stdlib stdio unix fp math net netdb posix wchar regcomp regexec tremem fnmatch crypt users musl
 .c4pc/lib/libc.c4s: .c4pc/cc32.id $(patsubst %,$(SRCS)/c4ix/libc/%.c,$(C4PC_LIBC)) $(wildcard $(SRCS)/c4ix/libc/musl/*) $(SRCS)/c4ix/libc/opcodes.c $(SRCS)/c4ix/libc/sys.h \
 		$(wildcard $(SRCS)/c4ix/libc/include/*.h $(SRCS)/c4ix/libc/include/*/*.h) $(SRCS)/c4ix/lib/libc4ix.c $(SRCS)/c4ix/include/c4ix_user.h $(SRCS)/c4ix/include/c4ix_fmt.h
+	rm -f $@
 	mkdir -p .c4pc/lib
 	for m in $(C4PC_LIBC); do ./c4sc-host32 -c 400000 compile -O $$([ $$m = crypt ] && echo -conforming) -fno-builtin -fpic -c -I $(SRCS)/c4ix/libc/include -I $(SRCS)/c4ix/libc \
 	  $(SRCS)/c4ix/libc/$$m.c .c4pc/lib/c_$$m.c4o > /dev/null || exit 1; done
-	./c4sc-host32 -c 400000 compile -O -fpic -c $(SRCS)/c4ix/libc/opcodes.c .c4pc/lib/c_opcodes.c4o > /dev/null
-	./c4sc-host32 -c 400000 compile -O -fpic -c -I $(SRCS)/c4ix/include $(SRCS)/c4ix/lib/libc4ix.c .c4pc/lib/c_u.c4o > /dev/null
+	tools/c4q .c4pc/lib/c_opcodes.c4o.log ./c4sc-host32 -c 400000 compile -O -fpic -c $(SRCS)/c4ix/libc/opcodes.c .c4pc/lib/c_opcodes.c4o
+	tools/c4q .c4pc/lib/c_u.c4o.log ./c4sc-host32 -c 400000 compile -O -fpic -c -I $(SRCS)/c4ix/include $(SRCS)/c4ix/lib/libc4ix.c .c4pc/lib/c_u.c4o
 	./c4rlink32 -r $(patsubst %,.c4pc/lib/c_%.c4o,$(C4PC_LIBC) opcodes u) -o $@ > /dev/null
 # ... and longls (test-c4ix-longnames): libc's dirent, names whole (plan-longnames M2)
 .c4pc/bin/c4ix-longls.c4r: $(SRCS)/c4ix/libc/tests/longls.c .c4pc/cc32.id .c4pc/lib/libc.c4s
+	rm -f $@
 	mkdir -p .c4pc/bin
-	./c4sc-host32 -c 400000 compile -O -fno-builtin -c -I $(SRCS)/c4ix/libc/include $< .c4pc/u_longls.c4o > /dev/null
+	tools/c4q .c4pc/u_longls.c4o.log ./c4sc-host32 -c 400000 compile -O -fno-builtin -c -I $(SRCS)/c4ix/libc/include $< .c4pc/u_longls.c4o
 	./c4rlink32 .c4pc/u_longls.c4o -l .c4pc/lib/libc.c4s -o $@ > /dev/null
 	rm -f .c4pc/u_longls.c4o
 .c4pc/bin/c4ix-nettest.c4r: $(SRCS)/c4ix/libc/tests/nettest.c .c4pc/cc32.id .c4pc/lib/libc.c4s
+	rm -f $@
 	mkdir -p .c4pc/bin
-	./c4sc-host32 -c 400000 compile -O -fno-builtin -c -I $(SRCS)/c4ix/libc/include $< .c4pc/u_nettest.c4o > /dev/null
+	tools/c4q .c4pc/u_nettest.c4o.log ./c4sc-host32 -c 400000 compile -O -fno-builtin -c -I $(SRCS)/c4ix/libc/include $< .c4pc/u_nettest.c4o
 	./c4rlink32 .c4pc/u_nettest.c4o -l .c4pc/lib/libc.c4s -o $@ > /dev/null
 	rm -f .c4pc/u_nettest.c4o
 # hvweb, the hypervisor on the web (plan-hvweb W1, docs/c4pc-hvweb.md):
@@ -4360,8 +4391,9 @@ HVWEB_WWW := $(sort $(wildcard $(SRCS)/c4ix/user/hvweb/*))
 	mkdir -p .c4pc
 	python3 -I tools/hvweb-www.py $@ $(HVWEB_WWW)
 .c4pc/bin/c4ix-hvweb.c4r: $(SRCS)/c4ix/user/hvweb.c .c4pc/hvweb-www.h .c4pc/cc32.id .c4pc/lib/libc.c4s
+	rm -f $@
 	mkdir -p .c4pc/bin
-	./c4sc-host32 -c 400000 compile -O -fno-builtin -c -I $(SRCS)/c4ix/libc/include -I .c4pc $< .c4pc/u_hvweb.c4o > /dev/null
+	tools/c4q .c4pc/u_hvweb.c4o.log ./c4sc-host32 -c 400000 compile -O -fno-builtin -c -I $(SRCS)/c4ix/libc/include -I .c4pc $< .c4pc/u_hvweb.c4o
 	./c4rlink32 .c4pc/u_hvweb.c4o -l .c4pc/lib/libc.c4s -o $@ > /dev/null
 	rm -f .c4pc/u_hvweb.c4o
 # ... and Busybox's network applets (docs/busybox-port.md), /bin/busybox,
@@ -4407,10 +4439,11 @@ BB_SRCS := third_party/busybox/FILES $(wildcard third_party/busybox/*/*.[ch] thi
 # against libjs)
 C4PC_IX_MODS := boot console va host sl4b task sched vfs sys c4ke loader mmu mmap blk ext2 net init
 .c4pc/kernel/c4ix32.c4r: .c4pc/cc32.id $(patsubst %,$(SRCS)/c4ix/%.c,$(C4PC_IX_MODS)) $(SRCS)/c4ix/c4ix.h $(SRCS)/c4ix/include/c4ix_fmt.h
+	rm -f $@
 	mkdir -p .c4pc/kernel
 	@# C4IX_LFS: a disk's files past 2 GB (docs/c4ix-lfs.md): a guest's disk
 	@# image is one (plan-2gb A2). libjs's kernel (build-images.sh) has not
-	for m in $(C4PC_IX_MODS); do ./c4sc-host32 -c 400000 compile -O -D C4IX_LFS -c -I $(SRCS)/c4ix $(SRCS)/c4ix/$$m.c .c4pc/kernel/$$m.c4o > /dev/null || exit 1; done
+	for m in $(C4PC_IX_MODS); do tools/c4q .c4pc/kernel/$$m.c4o.log ./c4sc-host32 -c 400000 compile -O -D C4IX_LFS -c -I $(SRCS)/c4ix $(SRCS)/c4ix/$$m.c .c4pc/kernel/$$m.c4o || exit 1; done
 	./c4rlink32 $(patsubst %,.c4pc/kernel/%.c4o,$(C4PC_IX_MODS)) -o $@ > /dev/null
 # The boot disk as one archive, for a loader to hand c4pc as a module
 .c4pc/disk.tar: $(C4PC_IMAGES_DEP) $(patsubst %,.c4pc/bin/c4ix-%.c4r,$(C4PC_IX_NEW)) .c4pc/bin/c4ix-vmd.c4r .c4pc/bin/c4ix-desktop.c4r .c4pc/bin/c4ix-pkg.c4r .c4pc/lib/libc4ix.c4s \
@@ -4589,6 +4622,24 @@ OR1K_USER_FILES := $(filter-out %/README.md %/remove.txt,$(wildcard $(C4PC_SRC)/
 	bash $(C4PC_SRC)/or1k/userland/user.sh $(OR1K_DL) .c4pc/or1kgcc $(C4OR1K_SYSROOT) .c4pc/or1kuser
 or1k-user: .c4pc/or1kuser/root.stamp
 PHONY += or1k-user
+# PostgreSQL 17.12 for the guests (src/c4pc/or1k/pg/README.md), cross-built by or1k-gcc's
+# cross gcc, cached like the rest (pg.sh; about 2 minutes when not in the cache): for the
+# package postgres-or1k (plan-or1kpkg) and plan-or1kpg's comparison, not the guests' set.
+# OR1K_PG_OPT: -Os (C4IX's PostgreSQL's level) or -O2
+OR1K_PG_OPT ?= -Os
+OR1K_PG_FILES := $(filter-out %/README.md,$(wildcard $(C4PC_SRC)/or1k/pg/*))
+# .c4pc/or1kpg-opt.txt names the level in .c4pc/or1kpg, so a change of level remakes it
+$(shell mkdir -p .c4pc; [ "$$(cat .c4pc/or1kpg-opt.txt 2>/dev/null)" = "$(OR1K_PG_OPT)" ] || echo "$(OR1K_PG_OPT)" > .c4pc/or1kpg-opt.txt)
+.c4pc/or1kpg/root.stamp: $(OR1K_PG_FILES) .c4pc/or1kgcc/root.stamp .c4pc/or1kpg-opt.txt
+	bash $(C4PC_SRC)/or1k/pg/pg.sh $(OR1K_DL) .c4pc/or1kgcc $(OR1K_PG_OPT) .c4pc/or1kpg
+or1k-pg: .c4pc/or1kpg/root.stamp
+PHONY += or1k-pg
+# cedb for Linux on OpenRISC (plan-or1kpg O3, src/c4pc/or1k/ce): tools/ce/cedb-host.sh's
+# own build with the guests' cross gcc (make or1k-gcc's), static, serving on every address
+.c4pc/or1kce/cedb: $(C4PC_SRC)/or1k/ce/cedb.sh tools/ce/cedb-host.sh tools/ce/ce-host.h $(wildcard src/c4ix/ce/*.c src/c4ix/ce/*.h) .c4pc/or1kgcc/root.stamp
+	bash $(C4PC_SRC)/or1k/ce/cedb.sh .c4pc/or1kgcc $@
+or1k-cedb: .c4pc/or1kce/cedb
+PHONY += or1k-cedb
 c4pc.iso: $(wildcard .c4pc/efi/efiboot.img) c4pc.elf c4pc64.elf .c4pc/diskz.tar .c4pc/kernel/c4ix32.c4r $(C4PC_IMAGES_DEP) $(C4PC_SRC)/pc/grub.cfg tools/mkpkg.py $(wildcard pkgs/*.txt) \
           .c4pc/grub/c4pc-core.img $(C4PC_SRC)/pc/grub-disk.cfg $(C4PC_ISO64) .c4pc/c4dos.tar \
           c4ke.c4r c4dos-clock.c4r .c4pc/c4ke64.tar .c4pc/c4dos64.tar $(C4PC_OR1K_DEP) $(C4PC_FONTS_DEP) | c4ix-pkgs
@@ -4720,6 +4771,16 @@ PHONY += test-c4pc-net
 test-c4pc-or1k: c4pc.elf c4pc64.elf src/c4or1k/images/bootfs.idx src/c4or1k/images/bootfs.blob .c4pc/disk.tar .c4pc/kernel/c4ix32.c4r or1k-set
 	VMLINUX=$(if $(filter jor1k,$(C4OR1K_KERNEL)),$(VMLINUX),$(C4OR1K_KERNEL)) bash $(C4PC_TESTS)/test-c4pc-or1k.sh $(OR1K_STEPS)
 PHONY += test-c4pc-or1k
+# PostgreSQL in Linux on OpenRISC, a guest of c4pc64.elf's hypervisor (plan-or1kpg O4):
+# make or1k-pg's install (OR1K_PG_OPT) on the guest's /home disk, made by mke2fs -d
+test-c4pc-or1kpg: c4pc64.elf .c4pc/disk.tar .c4pc/kernel/c4ix32.c4r or1k-set .c4pc/or1kpg/root.stamp
+	bash $(C4PC_TESTS)/test-c4pc-or1kpg.sh
+PHONY += test-c4pc-or1kpg
+# ... with the code engine's store in that PostgreSQL (plan-or1kpg O5): test-ce-pg's store,
+# make or1k-cedb's cedb loading it, every table checked, every answer the oracle's
+test-c4pc-or1kce: c4pc64.elf .c4pc/disk.tar .c4pc/kernel/c4ix32.c4r or1k-set .c4pc/or1kpg/root.stamp .c4pc/or1kce/cedb .c4pc/disk64.tar $(LC32_BIN)
+	OR1K_CE=1 bash $(C4PC_TESTS)/test-c4pc-or1kpg.sh
+PHONY += test-c4pc-or1kce
 # Dropbear on C4IX (docs/c4ix-ssh.md, S0): tools/db-build.sh's dropbearmulti,
 # dbkat and dbbench at 32 and 64 bits; dbkat's known answers and an ed25519
 # key from dropbearkey, whose fingerprint ssh-keygen must agree with, on
@@ -4833,6 +4894,26 @@ PHONY += test-ce-lisp
 test-pgwire: $(LC64_BIN) $(LC32_BIN)
 	bash tools/ce/test-pgwire.sh
 PHONY += test-pgwire
+# plan-cepg P2: `cedb load` and `cedb drop` against a real PostgreSQL (the postgres
+# port's tree, PG_TREE) in 32-bit C4IX under c4pc-host, as test-postgres runs it:
+# three builds loaded, every table of each checked row for row against the CES1
+# store (tools/ce/ce-pgcheck.mjs), a drop and a reload; P3: cedb -b pg answering
+# ce-dbtest's quick list there, every answer the oracle's, and cedb from the store
+# the same, both timed. CE_PGSQL= another tree
+test-ce-pg: postgres-built c4bb-images c4pc-host .c4pc/disk64.tar $(LC32_BIN)
+	CE_PGSQL=$${CE_PGSQL:-$(PG_TREE)} bash tools/ce/test-ce-pg.sh
+PHONY += test-ce-pg
+# ... in 64-bit C4IX: the 32-bit PostgreSQL through compat32, a 64-bit cedb (Cyron's db)
+test-ce-pg64: postgres-built c4bb-images c4pc-host64w c4ix.c4r .c4pc/disk64.tar $(LC64_BIN) $(C4RLINK) $(LC32_BIN)
+	CE_PG64=1 CE_PGSQL=$${CE_PGSQL:-$(PG_TREE)} bash tools/ce/test-ce-pg.sh
+PHONY += test-ce-pg64
+# plan-cegcc C0: gcc's C4 target writes source maps (c4-gcc c4-maps): the probe
+# tools/ce/gccmap-probe.c at -O0, -O2, -Os with -g and -g0, objects and images,
+# read by libjs/c4r.js; -g changing only the trailer; the -O2 image imported
+# and ce-check'd. Needs C4_GCC
+test-gcc-maps:
+	bash tools/ce/test-gcc-maps.sh
+PHONY += test-gcc-maps
 # the calls c4rlink leaves out of an image (its STUB chunk, docs/c4-explorer.md
 # 2.7) through libjs/c4r.js, the host importer, cedb's answers (ce-oracle.mjs)
 # and the page: "call to empty I_StartFrame removed by c4rlink" at the ADJ 0
@@ -4908,6 +4989,23 @@ PHONY += test-c4ix-longnames
 test-c4ix-links: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_TESTS)/test-c4ix-links.sh
 PHONY += test-c4ix-links
+# files open with no name (test-c4ix-openunlink.sh, which test-c4pc runs too;
+# docs/c4ix-ext2.md): unlink of an open file and a rename over one, on an
+# ext2 disk and in the RAM, at 32 bits and 64; the space back at the close,
+# the disk's orphan list after a stop, freed at the next mount; e2fsck checks
+test-c4ix-openunlink: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_TESTS)/test-c4ix-openunlink.sh
+PHONY += test-c4ix-openunlink
+# ... and by libc: a file another task has open unlinked (PostgreSQL's pid file,
+# which pg_ctl had open to look: "server does not shut down"), read and written
+# after, 200 KB read back; 32 bits on both kernels and through compat32, 64
+# (test-c4ix-unlinkopen.sh); test-c4pc runs it too
+test-c4ix-unlinkopen: c4pc-host c4pc-host64w c4ix.c4r $(LC32_BIN) $(LC64_BIN) $(C4RLINK) c4bb-images .c4pc/disk64.tar src/c4ix/tests/unlinkopen.c
+	bash $(C4PC_TESTS)/test-c4ix-unlinkopen.sh < /dev/null
+PHONY += test-c4ix-unlinkopen
+test-c4ix-unlinkopen32: c4pc-host $(LC32_BIN) c4bb-images src/c4ix/tests/unlinkopen.c
+	UO_BITS=32 bash $(C4PC_TESTS)/test-c4ix-unlinkopen.sh < /dev/null
+PHONY += test-c4ix-unlinkopen32
 # file times and the date set (test-c4ix-times.sh, which test-c4pc runs too;
 # docs/c4ix-files.md F2): a Linux-dated disk, touch, ls -l, date -s, 32 and
 # 64 bits; debugfs and e2fsck check the disk. SNTP is test-c4pc-outside's
@@ -5205,6 +5303,12 @@ PHONY += test-c4ix-nonroot
 test-c4ix-session: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_TESTS)/test-c4ix-session.sh
 PHONY += test-c4ix-session
+# the desktop's Packages window (test-c4ix-packages.sh; plan-pkggui P3): a
+# folder repository and a kept list of one that cannot be reached; alice's
+# desktop, bob's and root's; marks applied through doas (P4); at 32 and 64 bits
+test-c4ix-packages: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar c4ix-pkgs
+	bash $(C4PC_TESTS)/test-c4ix-packages.sh
+PHONY += test-c4ix-packages
 # pipes' bound (test-c4ix-pipe.sh, which test-c4pc runs too; docs/c4ix-files.md
 # "Pipes"): pipetest against what it prints under Linux -- 64 KB held, EAGAIN,
 # EPIPE, a writer far ahead of a slow reader, PIPE_BUF whole between two
@@ -5365,6 +5469,10 @@ PHONY += test-c4pc-spflush
 test-c4pc-tasks: c4pc.elf c4pc.iso c4sc-host32 c4rlink32
 	bash $(C4PC_TESTS)/test-c4pc-tasks.sh
 PHONY += test-c4pc-tasks
+# guests' kernels report their tasks to VM 0, `vm tasks` shows them: 32- and 64-bit guests, an older kernel's (plan-vmtop V2)
+test-c4pc-vmtasks: c4pcw64.elf c4ix.c4r .c4pc/kernel/c4ix32.c4r c4pc.iso .c4pc/disk64.tar c4sc-host32 c4rlink32
+	bash $(C4PC_TESTS)/test-c4pc-vmtasks.sh
+PHONY += test-c4pc-vmtasks
 # the PC's SATA disks (pc/ahci.c; plan-fastdisk D2): copies, an install, q35 booting it
 test-c4pc-ahci: c4pc.elf c4pcw64.elf c4pc.iso .c4pc/lib/libc4ix.c4s libc4ix.c4s
 	bash $(C4PC_TESTS)/test-c4pc-ahci.sh
@@ -5708,7 +5816,7 @@ $(C4IX_ARC_PROGS): c4ix-%.c4r: $(LC64_BIN) $(C4RLINK) $(C4LC_LISP) libarc.c4l li
 # The desktop is several modules (docs/c4ix-desktop.md): each is compiled
 # on its own, then all are linked with libc4ix, like the kernel. WINKIT's
 # are the window kit's (src/winkit), which grin shares.
-C4IX_DESKTOP := shell tools host term files taskmgr apps edit hl explore wall machines netmgr installer appwin
+C4IX_DESKTOP := shell tools host term files taskmgr apps edit hl explore wall machines netmgr installer pkgq pkggui appwin
 WINKIT := draw ui wmcore dialog look95 look31 textgrid savers calc notepad clock
 C4IX_DESKTOP_SRC := $(C4IX_DESKTOP:%=$(C4IX_SRC)/user/desktop/%.c) $(C4IX_SRC)/user/desktop/*.h libjs/guest/gui.h \
                     $(WINKIT:%=src/winkit/%.c) $(wildcard src/winkit/*.h) $(C4IX_SRC)/include/cpustat.h $(C4IX_SRC)/include/c4ix_accel.h $(C4IX_SRC)/libc/fp.c
@@ -5768,7 +5876,7 @@ C4IX_PROGS := c4ix-hello.c4r c4ix-uhello.c4r c4ix-echo.c4r c4ix-wc.c4r \
               c4ix-spin.c4r c4ix-pin.c4r c4ix-nice.c4r c4ix-fmt.c4r c4ix-gui.c4r c4ix-desktop.c4r \
               c4ix-b4ke.c4r c4ix-cc.c4r c4ix-dmesg.c4r c4ix-free.c4r c4ix-mount.c4r c4ix-umount.c4r \
               c4ix-df.c4r c4ix-cp.c4r c4ix-mkfs.c4r c4ix-chmod.c4r \
-              c4ix-shutdown.c4r c4ix-reboot.c4r c4ix-c4si.c4r c4ix-hostname.c4r c4ix-stty.c4r c4ix-ln.c4r c4ix-touch.c4r c4ix-sntp.c4r c4ix-mkfifo.c4r c4ix-fstrim.c4r c4ix-c4configure.c4r c4ix-console.c4r c4ix-sudo.c4r c4ix-session.c4r $(C4IX_ARC_PROGS)
+              c4ix-shutdown.c4r c4ix-reboot.c4r c4ix-c4si.c4r c4ix-hostname.c4r c4ix-stty.c4r c4ix-ln.c4r c4ix-touch.c4r c4ix-sntp.c4r c4ix-mkfifo.c4r c4ix-fstrim.c4r c4ix-c4configure.c4r c4ix-console.c4r c4ix-sudo.c4r c4ix-session.c4r c4ix-packages.c4r $(C4IX_ARC_PROGS)
 # test-c4pc64.sh's (c4pc64-test-deps, above): the programs, and the
 # library ls loads beside them
 c4pc64-progs: $(C4IX_PROGS) libc4ix.c4s
@@ -6441,6 +6549,18 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	   ./c4m32 load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-lp64b-32.txt || exit 1; \
 	   echo "  lp64b ok, gcc -m64's int, literals, ?: and sizeof at 64 bits, gcc -m32's at 32: c4lc $$fl"; \
 	 done
+	# a main with three parameters (c4lc-design 14.55): warned of by the Lisp,
+	# lc64 and lc32, as main is called with argc and argv only; a two-argument
+	# main (lp64b's) is not
+	@./c4sp src/c4sp/lisp/c4lc.lisp -P $(TESTS)/c4lc_main3.c .c4lc_b.c4r > .c4lc_w.txt || exit 1; \
+	 grep -q "warning: main has more than two parameters" .c4lc_w.txt || exit 1; \
+	 $(call lc64,) -P $(TESTS)/c4lc_main3.c .c4lc_b.c4r > .c4lc_w.txt || exit 1; \
+	 grep -q "warning: main has more than two parameters" .c4lc_w.txt || exit 1; \
+	 $(call lc32,) -P $(TESTS)/c4lc_main3.c .c4lc_b.c4r > .c4lc_w.txt || exit 1; \
+	 grep -q "warning: main has more than two parameters" .c4lc_w.txt || exit 1; \
+	 $(call lc32,) -P $(TESTS)/c4lc_lp64b.c .c4lc_b.c4r > .c4lc_w.txt || exit 1; \
+	 ! grep -q "main has" .c4lc_w.txt || exit 1; \
+	 echo "  main3 ok, a three-parameter main warned of: c4lc, lc64, lc32"
 	# -mlp64's builtins (plan-lp64 L6): malloc, realloc, memset, memcpy and
 	# __builtin_alloca give a whole pointer, typed as one, and __c4_opcode a
 	# long: sizeof and arithmetic on the result as gcc's, and no warning for

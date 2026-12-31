@@ -73,8 +73,14 @@ let m = info(t);
 // heap's by that much (never above it), and it, with what is kept, holds
 // all that is free: no fixed slack that stops holding once the frames in
 // use pass the next block.
+// What is free beside it is the heap's own holes too, as its books have
+// them: the boot's vfsload, gone, leaves one where its memory was, with
+// the kernel's vnodes it made below it -- 1180 K, and 1520 K once the
+// manifest had plan-shtools' 80 more names (2026-12-31). One piece is the
+// biggest block as the heap has it, the rest the holes the heap has.
+const apart = () => { const n = h.largest(); let s = h.top - h.brk; for (const r of h.large) s += r.len; return K(s - n); };
 const oneBlock = (largest, kept, free, slack) => largest <= K(h.largest()) + slack && largest + kept + slack >= K(h.largest()) &&
-  largest + kept + slack >= free;
+  largest + kept + apart() + slack >= free;
 check(m.heap === K(h.end - h.base) && near(m.used, K(h.used), USED_SLACK) && oneBlock(m.largest, m.sparse || 0, m.free, 256) &&
   near(m.free, m.heap - m.used, 1) && m.swap > 0 && m.frames >= 0,
   `/proc/meminfo has the heap's size, use and biggest block (${m.heap} K, ${m.used} K, ${m.largest} K)`, t);

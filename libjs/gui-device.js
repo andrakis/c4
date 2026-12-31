@@ -416,7 +416,8 @@ export class GuiDevice {
     if (a.dmaCtx || !this.ringSpace) { this.blitOf(p, type); return; }
     if (!this.ringDma) this.ringDma = new DmaSpace(a);
     this.ringDma.ptbr = this.ringSpace;
-    this.ringDma.udir = a.udir;
+    // (the pins: kernel mode's UDIR as the CPU at the device has it)
+    this.ringDma.udir = a.kudir ? a.kudir() : a.udir;
     a.dmaCtx = this.ringDma;
     try { this.blitOf(p, type); }
     catch (e) { if (e !== FAULT) throw e; this.lostCommands++; }

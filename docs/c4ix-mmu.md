@@ -503,7 +503,13 @@ own reads and writes of a shared map's object, or of a page it made for
 itself (PROT_NONE), from whoever writes the file (`mm_wb`, `mm_fill`,
 `mm_put`); `uspace_read`'s page that is out on swap -- it has the kernel's
 map in UDIR for that moment (`mmu_kreach`, `mmu_kreach_end`). Before P3
-UDIR was always the kernel's map. The loop's inline loads and stores
+UDIR was always the kernel's map, the same on every CPU; now a device that
+kernel mode hands a user address goes by the UDIR of the CPU at it (libjs:
+`arena.js kudir`, the machine at the devices, or the asker's that par.js
+passes; c4pc: the asking CPU's own machine, par.c), not by one all CPUs
+share -- which was the last one written, another CPU's task's space, and
+a file read on CPU 1 landed nowhere (test-c4ix-smp, the root archive).
+The loop's inline loads and stores
 stop at the window; `ld32` and the rest, `cstring` and the block opcodes
 take it. So a pointer a task passes in a syscall is one the kernel follows
 as it always did, and nothing in its syscalls changed; and an address the

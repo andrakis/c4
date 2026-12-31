@@ -17,7 +17,7 @@
 // A fault is precise: the registers the trap saves are the faulting
 // instruction's, before it changed any, so the instruction can run again.
 
-import { TLEV_ADDR, kernelPhys } from '../src/c4bb/sim/arena.js';
+import { TLEV_ADDR, kernelPhys, pteWord, PTE_PIN } from '../src/c4bb/sim/arena.js';
 import { fpuFloat, fpuDouble, FPU_A, FPU_B, FPU_R } from '../src/c4bb/sim/fpu.js';
 import { OP, STOP, TRAP, CPU_HALT_ADDR, LOCAL_BASE, LOCAL_END, C4I_MMU, MMU_BASE, MMU_END,
          hasOperand, isRom, isPlainOp } from './c4m.js';
@@ -65,7 +65,9 @@ export function pteOf(i32, size, ptbr, va) {
 // ptbr: every page of it user mode's to read (and write, if write), one
 // run of memory, and the physical address of addr returned. Else -1, and
 // dmaBad says where it went wrong and dmaBadPte what the entry there was.
-// UDIR, the kernel's map: its pages are pinned there (0: not pinned).
+// UDIR, the kernel's map: its pages are pinned there (0: not pinned), and
+// in the space walked (plan-procspace P3: the kernel goes by a page's own
+// space's entry).
 let dmaBad = 0, dmaBadPte = 0;
 export function dmaPhys(i32, size, ptbr, addr, len, write, udir = 0) {
   addr = addr >>> 0;
@@ -85,7 +87,11 @@ export function dmaPhys(i32, size, ptbr, addr, len, write, udir = 0) {
   // a page a device has used stays in memory (C4IX keeps it out of swap);
   // one it was refused has not been used, and the kernel may still move
   // it (mmu_contig makes a block one run for the device that was refused)
-  if (udir) for (let va = addr & -4096; va < end; va += 4096) kernelPhys(i32, size, udir, va);
+  if (udir) for (let va = addr & -4096; va < end; va += 4096) {
+    kernelPhys(i32, size, udir, va);
+    const w = pteWord(i32, size, ptbr, va);
+    if (w >= 0 && !(i32[w] & PTE_PIN)) i32[w] = i32[w] | PTE_PIN;
+  }
   return pa;
 }
 const dmaKind = write => (write ? FK.WRITE : FK.READ) | FK.DMA | (dmaBadPte & PTE.P ? FK.PRESENT : 0);

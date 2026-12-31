@@ -31,12 +31,22 @@
 //
 // C4IX only: a program for the bare machine as well must know where it
 // is before it asks (Wolfenstein 3D's plat-c4ix.c does).
+//
+// Seen from outside (the control's INFO, `vm info 0`): udisplay(DISP_INFO, K)
+// is K 0 who has it, 1 who gave way to it, 2 who asks, 3 how many are
+// parked, 4 the screen shown, 5 1 if who has it is a live task (or nobody
+// has it: 0). DISP_NOTE puts the caller's word on the kernel's log: 1 it
+// stands aside, 0 it has the display back. DISP_RECLAIM, for the desktop
+// standing aside: when the task that has the display is gone, or nobody
+// has it, the display is the caller's (1), and the kernel's log says so;
+// 0 while a live task has it.
 
 // libjs's display, taken from the desktop and given back (include/display.h)
 #ifndef __C4IX_DISPLAY_H
 #define __C4IX_DISPLAY_H 1
 enum { DISP_TAKE = 0, DISP_STATE = 1, DISP_YIELD = 2, DISP_GIVE = 3, DISP_PIN = 4, DISP_PARKED = 5,
-       DISP_RESUME = 6, DISP_YIELDS = 1 };
+       DISP_RESUME = 6, DISP_INFO = 7, DISP_NOTE = 8,
+       DISP_RECLAIM = 9, DISP_YIELDS = 1 };
 int  udisplay(int op, int flags);
 int  udisplay_take(int flags);
 void udisplay_give();

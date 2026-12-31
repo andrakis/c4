@@ -21,7 +21,11 @@ int futimes(int fd, struct timeval *tv);
 // the date set (CLOCK_REALTIME's: date -s, sntp)
 int settimeofday(const struct timeval *tv, const struct timezone *tz);
 struct itimerval { struct timeval it_interval; struct timeval it_value; };
-enum { ITIMER_REAL = 0, ITIMER_VIRTUAL = 1, ITIMER_PROF = 2 };
+// #defines, not an enum, so that a program's #if sees them: Time::HiRes
+// has its ualarm from setitimer only "#if defined(ITIMER_REAL)"
+#define ITIMER_REAL 0
+#define ITIMER_VIRTUAL 1
+#define ITIMER_PROF 2
 int setitimer(int which, const struct itimerval *nv, struct itimerval *ov);
 int getitimer(int which, struct itimerval *cur);
 // BSD's timeval arithmetic, as glibc has it

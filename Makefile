@@ -4205,6 +4205,15 @@ C4PC_W32_CFLAGS := $(C4PC_BARE64_CFLAGS) -Werror=incompatible-pointer-types -Wer
 test-c4pc-compat-engine: .c4pc/compat-test
 	.c4pc/compat-test < /dev/null
 PHONY += test-c4pc-compat-engine
+# the 64-bit engine's third level and its ASID-tagged TLB, with no C4IX
+# (plan-bigva B2, levels-test.c): tables made by hand, a task at 40 GB with
+# its stack at 1 GB - 4 KB, two spaces at one address, MMU_VTOP, a 32-bit
+# task on three levels; seconds, and nothing but the engine built
+.c4pc/levels-test: $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS)) $(C4PC_TESTS)/levels-test.c $(C4PC_SRC)/host.c $(C4PC_HDRS) .c4pc/fontfallback.c .c4pc/opltables.c .c4pc/w32h.o
+	$(NATIVE_CC) $(C4PC_CFLAGS) -DC4PC_W64 -DC4PC_MIXED -I$(C4PC_SRC) $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS)) $(C4PC_TESTS)/levels-test.c .c4pc/fontfallback.c .c4pc/opltables.c .c4pc/w32h.o -o $@ -lm -pthread
+test-c4pc-levels: .c4pc/levels-test
+	.c4pc/levels-test < /dev/null
+PHONY += test-c4pc-levels
 # ... and a 32-bit program on the 64-bit C4IX (plan-compat32 C2): built by
 # the 32-bit c4lc, run by c4pc-host64w beside a 64-bit one
 test-c4ix-compat32: c4pc-host64w c4ix.c4r $(LC32_BIN) .c4pc/disk64.tar src/c4ix/tests/compat32-hello.c src/c4ix/tests/compat32-calls.c src/c4ix/tests/compat32-more.c src/c4ix/tests/compat32-libc.c
@@ -4221,6 +4230,11 @@ PHONY += test-c4ix-compat32-doom
 test-c4pc-forkmem: c4pc-host64w c4ix.c4r .c4pc/disk64.tar c4pc-host c4sc-host c4rlink $(C4PC_IMAGES_DEP)
 	bash $(C4PC_TESTS)/test-c4pc-forkmem.sh < /dev/null
 PHONY += test-c4pc-forkmem
+# the display's command ring past 2^31 words (64-bit C4IX) and 2^32 (32-bit): its counts
+# whole and each side's own place in it (c4pc-dispwatch; the Cyron control's frozen desktop)
+test-c4pc-ringwrap: c4pc-host c4pc-host64w c4ix.c4r .c4pc/disk64.tar c4sc-host c4rlink c4sc-host32 c4rlink32 $(C4PC_IMAGES_DEP)
+	bash $(C4PC_TESTS)/test-c4pc-ringwrap.sh < /dev/null
+PHONY += test-c4pc-ringwrap
 # the window's room after a big map went: a task's big map at the window's top,
 # so that a 380 MB map fits a 512 MB window after a 128 MB one (src/c4pc/tests/test-c4ix-mapgap.sh)
 test-c4ix-mapgap: c4pc-host64w c4ix.c4r .c4pc/disk64.tar c4sc-host c4rlink
@@ -4299,14 +4313,19 @@ C4IX_UHDRS := $(wildcard $(SRCS)/c4ix/include/*.h)
 .c4pc/bin/c4ix-vmd.c4r: .c4pc/bin/c4ix-vm.c4r
 	cp $< $@
 # pkg (docs/c4ix-packages.md) reads packages with libarc, the images'
+# tools/c4q LOG: c4sc-host's errors (on its stdout) shown when a compile below fails;
+# each rule removes its image first, so that a failed compile leaves none behind
+
 .c4pc/bin/c4ix-pkg.c4r: $(SRCS)/c4ix/user/pkg.c $(C4IX_UHDRS) .c4pc/cc32.id .c4pc/lib/libc4ix.c4s $(C4PC_IMAGES_DEP) .c4pc/images.from
+	rm -f $@
 	mkdir -p .c4pc/bin
-	./c4sc-host32 -c 400000 compile -O -c -D C4IX_SHARED -I $(SRCS)/c4ix/include $< .c4pc/u_pkg.c4o > /dev/null
+	tools/c4q .c4pc/u_pkg.c4o.log ./c4sc-host32 -c 400000 compile -O -c -D C4IX_SHARED -I $(SRCS)/c4ix/include $< .c4pc/u_pkg.c4o
 	./c4rlink32 .c4pc/u_pkg.c4o -l $(C4PC_IMAGES)/build/lib/libarc.c4s -l .c4pc/lib/libc4ix.c4s -o $@ > /dev/null
 	rm -f .c4pc/u_pkg.c4o
 .c4pc/bin/c4ix-%.c4r: $(SRCS)/c4ix/user/%.c $(C4IX_UHDRS) .c4pc/cc32.id .c4pc/lib/libc4ix.c4s $(C4PC_IMAGES_DEP) .c4pc/images.from
+	rm -f $@
 	mkdir -p .c4pc/bin
-	./c4sc-host32 -c 400000 compile -O -c -D C4IX_SHARED -I $(SRCS)/c4ix/include $< .c4pc/u_$*.c4o > /dev/null
+	tools/c4q .c4pc/u_$*.c4o.log ./c4sc-host32 -c 400000 compile -O -c -D C4IX_SHARED -I $(SRCS)/c4ix/include $< .c4pc/u_$*.c4o
 	./c4rlink32 .c4pc/u_$*.c4o -l .c4pc/lib/libc4ix.c4s -o $@ > /dev/null
 	rm -f .c4pc/u_$*.c4o
 # the desktop as this tree has it (its Install C4IX), built as
@@ -4314,18 +4333,20 @@ C4IX_UHDRS := $(wildcard $(SRCS)/c4ix/include/*.h)
 # against the images' libgui and libarc and this tree's libc4ix
 C4PC_DESK_MODS := shell tools host term files taskmgr apps edit hl explore wall machines netmgr installer pkgq pkggui appwin draw ui wmcore dialog look95 look31 textgrid savers calc notepad clock
 .c4pc/bin/c4ix-desktop.c4r: $(wildcard $(SRCS)/c4ix/user/desktop/*.c $(SRCS)/c4ix/user/desktop/*.h $(SRCS)/winkit/*.c $(SRCS)/winkit/*.h) $(C4IX_UHDRS) .c4pc/cc32.id .c4pc/lib/libc4ix.c4s $(C4PC_IMAGES_DEP) .c4pc/images.from
+	rm -f $@
 	mkdir -p .c4pc/bin .c4pc/desk
 	for m in $(C4PC_DESK_MODS); do src=$(SRCS)/c4ix/user/desktop/$$m.c; [ -f $$src ] || src=$(SRCS)/winkit/$$m.c; \
-	  ./c4sc-host32 -c 400000 compile -O -c -D C4IX_SHARED -I $(SRCS)/c4ix/include -I $(SRCS)/c4ix/user/desktop -I $(SRCS)/winkit $$src .c4pc/desk/$$m.c4o > /dev/null || exit 1; done
-	./c4sc-host32 -c 400000 compile -O -c $(SRCS)/c4ix/libc/fp.c .c4pc/desk/fp.c4o > /dev/null
+	  tools/c4q .c4pc/desk/$$m.c4o.log ./c4sc-host32 -c 400000 compile -O -c -D C4IX_SHARED -I $(SRCS)/c4ix/include -I $(SRCS)/c4ix/user/desktop -I $(SRCS)/winkit $$src .c4pc/desk/$$m.c4o || exit 1; done
+	tools/c4q .c4pc/desk/fp.c4o.log ./c4sc-host32 -c 400000 compile -O -c $(SRCS)/c4ix/libc/fp.c .c4pc/desk/fp.c4o
 	./c4rlink32 $(patsubst %,.c4pc/desk/%.c4o,$(C4PC_DESK_MODS)) .c4pc/desk/fp.c4o -l $(C4PC_IMAGES)/build/lib/libgui.c4s -l $(C4PC_IMAGES)/build/lib/libarc.c4s -l .c4pc/lib/libc4ix.c4s -o $@ > /dev/null
 # libc4ix, the user library, as this tree has it -- what its programs above
 # call is there (ustrncmp, upathjoin, uslurp ...) -- built as build-images.sh
 # builds the shared one, and on the boot disk over the images' own: a
 # program finds it at run time as /lib/libc4ix.c4s
 .c4pc/lib/libc4ix.c4s: $(SRCS)/c4ix/lib/libc4ix.c $(C4IX_UHDRS) .c4pc/cc32.id $(SRCS)/c4ix/include/window.c $(SRCS)/c4ix/include/wkapp.c $(SRCS)/c4ix/include/cpustat.c
+	rm -f $@
 	mkdir -p .c4pc/lib
-	for m in lib/libc4ix include/window include/wkapp include/cpustat; do ./c4sc-host32 -c 400000 compile -O -fpic -c -D C4IX_SHARED -I $(SRCS)/c4ix/include $(SRCS)/c4ix/$$m.c .c4pc/lib/s_$${m#*/}.c4o > /dev/null || exit 1; done
+	for m in lib/libc4ix include/window include/wkapp include/cpustat; do tools/c4q .c4pc/lib/s_$${m#*/}.c4o.log ./c4sc-host32 -c 400000 compile -O -fpic -c -D C4IX_SHARED -I $(SRCS)/c4ix/include $(SRCS)/c4ix/$$m.c .c4pc/lib/s_$${m#*/}.c4o || exit 1; done
 	./c4rlink32 -r .c4pc/lib/s_libc4ix.c4o .c4pc/lib/s_window.c4o .c4pc/lib/s_wkapp.c4o .c4pc/lib/s_cpustat.c4o -o $@ > /dev/null
 # libc as this tree has it -- its sockets (N5) are in no other tree's
 # images -- built as build-images.sh builds the shared one, and on the boot
@@ -4335,21 +4356,24 @@ C4PC_DESK_MODS := shell tools host term files taskmgr apps edit hl explore wall 
 C4PC_LIBC := string stdlib stdio unix fp math net netdb posix wchar regcomp regexec tremem fnmatch crypt users musl
 .c4pc/lib/libc.c4s: .c4pc/cc32.id $(patsubst %,$(SRCS)/c4ix/libc/%.c,$(C4PC_LIBC)) $(wildcard $(SRCS)/c4ix/libc/musl/*) $(SRCS)/c4ix/libc/opcodes.c $(SRCS)/c4ix/libc/sys.h \
 		$(wildcard $(SRCS)/c4ix/libc/include/*.h $(SRCS)/c4ix/libc/include/*/*.h) $(SRCS)/c4ix/lib/libc4ix.c $(SRCS)/c4ix/include/c4ix_user.h $(SRCS)/c4ix/include/c4ix_fmt.h
+	rm -f $@
 	mkdir -p .c4pc/lib
 	for m in $(C4PC_LIBC); do ./c4sc-host32 -c 400000 compile -O $$([ $$m = crypt ] && echo -conforming) -fno-builtin -fpic -c -I $(SRCS)/c4ix/libc/include -I $(SRCS)/c4ix/libc \
 	  $(SRCS)/c4ix/libc/$$m.c .c4pc/lib/c_$$m.c4o > /dev/null || exit 1; done
-	./c4sc-host32 -c 400000 compile -O -fpic -c $(SRCS)/c4ix/libc/opcodes.c .c4pc/lib/c_opcodes.c4o > /dev/null
-	./c4sc-host32 -c 400000 compile -O -fpic -c -I $(SRCS)/c4ix/include $(SRCS)/c4ix/lib/libc4ix.c .c4pc/lib/c_u.c4o > /dev/null
+	tools/c4q .c4pc/lib/c_opcodes.c4o.log ./c4sc-host32 -c 400000 compile -O -fpic -c $(SRCS)/c4ix/libc/opcodes.c .c4pc/lib/c_opcodes.c4o
+	tools/c4q .c4pc/lib/c_u.c4o.log ./c4sc-host32 -c 400000 compile -O -fpic -c -I $(SRCS)/c4ix/include $(SRCS)/c4ix/lib/libc4ix.c .c4pc/lib/c_u.c4o
 	./c4rlink32 -r $(patsubst %,.c4pc/lib/c_%.c4o,$(C4PC_LIBC) opcodes u) -o $@ > /dev/null
 # ... and longls (test-c4ix-longnames): libc's dirent, names whole (plan-longnames M2)
 .c4pc/bin/c4ix-longls.c4r: $(SRCS)/c4ix/libc/tests/longls.c .c4pc/cc32.id .c4pc/lib/libc.c4s
+	rm -f $@
 	mkdir -p .c4pc/bin
-	./c4sc-host32 -c 400000 compile -O -fno-builtin -c -I $(SRCS)/c4ix/libc/include $< .c4pc/u_longls.c4o > /dev/null
+	tools/c4q .c4pc/u_longls.c4o.log ./c4sc-host32 -c 400000 compile -O -fno-builtin -c -I $(SRCS)/c4ix/libc/include $< .c4pc/u_longls.c4o
 	./c4rlink32 .c4pc/u_longls.c4o -l .c4pc/lib/libc.c4s -o $@ > /dev/null
 	rm -f .c4pc/u_longls.c4o
 .c4pc/bin/c4ix-nettest.c4r: $(SRCS)/c4ix/libc/tests/nettest.c .c4pc/cc32.id .c4pc/lib/libc.c4s
+	rm -f $@
 	mkdir -p .c4pc/bin
-	./c4sc-host32 -c 400000 compile -O -fno-builtin -c -I $(SRCS)/c4ix/libc/include $< .c4pc/u_nettest.c4o > /dev/null
+	tools/c4q .c4pc/u_nettest.c4o.log ./c4sc-host32 -c 400000 compile -O -fno-builtin -c -I $(SRCS)/c4ix/libc/include $< .c4pc/u_nettest.c4o
 	./c4rlink32 .c4pc/u_nettest.c4o -l .c4pc/lib/libc.c4s -o $@ > /dev/null
 	rm -f .c4pc/u_nettest.c4o
 # hvweb, the hypervisor on the web (plan-hvweb W1, docs/c4pc-hvweb.md):
@@ -4360,8 +4384,9 @@ HVWEB_WWW := $(sort $(wildcard $(SRCS)/c4ix/user/hvweb/*))
 	mkdir -p .c4pc
 	python3 -I tools/hvweb-www.py $@ $(HVWEB_WWW)
 .c4pc/bin/c4ix-hvweb.c4r: $(SRCS)/c4ix/user/hvweb.c .c4pc/hvweb-www.h .c4pc/cc32.id .c4pc/lib/libc.c4s
+	rm -f $@
 	mkdir -p .c4pc/bin
-	./c4sc-host32 -c 400000 compile -O -fno-builtin -c -I $(SRCS)/c4ix/libc/include -I .c4pc $< .c4pc/u_hvweb.c4o > /dev/null
+	tools/c4q .c4pc/u_hvweb.c4o.log ./c4sc-host32 -c 400000 compile -O -fno-builtin -c -I $(SRCS)/c4ix/libc/include -I .c4pc $< .c4pc/u_hvweb.c4o
 	./c4rlink32 .c4pc/u_hvweb.c4o -l .c4pc/lib/libc.c4s -o $@ > /dev/null
 	rm -f .c4pc/u_hvweb.c4o
 # ... and Busybox's network applets (docs/busybox-port.md), /bin/busybox,
@@ -4407,10 +4432,11 @@ BB_SRCS := third_party/busybox/FILES $(wildcard third_party/busybox/*/*.[ch] thi
 # against libjs)
 C4PC_IX_MODS := boot console va host sl4b task sched vfs sys c4ke loader mmu mmap blk ext2 net init
 .c4pc/kernel/c4ix32.c4r: .c4pc/cc32.id $(patsubst %,$(SRCS)/c4ix/%.c,$(C4PC_IX_MODS)) $(SRCS)/c4ix/c4ix.h $(SRCS)/c4ix/include/c4ix_fmt.h
+	rm -f $@
 	mkdir -p .c4pc/kernel
 	@# C4IX_LFS: a disk's files past 2 GB (docs/c4ix-lfs.md): a guest's disk
 	@# image is one (plan-2gb A2). libjs's kernel (build-images.sh) has not
-	for m in $(C4PC_IX_MODS); do ./c4sc-host32 -c 400000 compile -O -D C4IX_LFS -c -I $(SRCS)/c4ix $(SRCS)/c4ix/$$m.c .c4pc/kernel/$$m.c4o > /dev/null || exit 1; done
+	for m in $(C4PC_IX_MODS); do tools/c4q .c4pc/kernel/$$m.c4o.log ./c4sc-host32 -c 400000 compile -O -D C4IX_LFS -c -I $(SRCS)/c4ix $(SRCS)/c4ix/$$m.c .c4pc/kernel/$$m.c4o || exit 1; done
 	./c4rlink32 $(patsubst %,.c4pc/kernel/%.c4o,$(C4PC_IX_MODS)) -o $@ > /dev/null
 # The boot disk as one archive, for a loader to hand c4pc as a module
 .c4pc/disk.tar: $(C4PC_IMAGES_DEP) $(patsubst %,.c4pc/bin/c4ix-%.c4r,$(C4PC_IX_NEW)) .c4pc/bin/c4ix-vmd.c4r .c4pc/bin/c4ix-desktop.c4r .c4pc/bin/c4ix-pkg.c4r .c4pc/lib/libc4ix.c4s \

@@ -199,6 +199,19 @@ tabs); a message box; resizable windows (drag the bottom-right corner).
   network, and a plan that would fetch it is refused, saying so; the window
   remembers a repository that did not answer until a fetch from it works
   (Refresh: `pkg update`, then the list fetched again).
+  - Keys (P6): Tab and Shift+Tab move between the categories, the list,
+    the details and the search, the pane that has them outlined or lit;
+    in the list Up, Down, Page Up, Page Down, Home and End choose, Space
+    marks, Delete marks a removal, Shift+F10 or the menu key opens the
+    row's menu (with Lift the hold for a held package), Enter is Apply,
+    and typing searches; in the details the same keys scroll, Left and
+    Right change the tab (Ctrl+Tab from anywhere), and Enter on a held
+    package's About lifts the hold; Esc goes back to the list. F5 or
+    Ctrl+R is Refresh, Ctrl+G Upgrade all, Ctrl+Z Undo marks, Ctrl+F the
+    search (Synaptic's keys). On the plan Enter is OK and Esc Cancel.
+  - At 640x480 the window is 600 wide: the search field narrows and the
+    status line says the shorter of its words; at 1024x768 and up it is
+    940 by 660.
   - A task's memory is its image (code, data, the constructor and
     destructor lists), its stack, its copies of the shared libraries'
     data, and what it allocated (`ualloc`, or `malloc` behind protected

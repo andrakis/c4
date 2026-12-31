@@ -1494,6 +1494,17 @@ static int disp_resume(int me, int id) {
     return 1;
 }
 
+// a live task: there, and not dead
+static int disp_live(int id) {
+    struct task *w;
+    return id && (w = task_get(id)) && w->state != TS_ZOMBIE;
+}
+// the hand-over's state, on the kernel's log (WHO, WHAT: the occasion)
+static void disp_say(char *who, int id, char *what) {
+    klog("display: %s (task %d) %s: holder %d%s, gave way %d, asks %d, parked %d\n", who, id, what,
+         disp_holder, disp_holder && !disp_live(disp_holder) ? " (gone)" : "", disp_prev, disp_want, disp_npark);
+}
+
 // TAKE: 1 it is the caller's, 0 ask again soon, -1 no. STATE: 0 the
 // caller has it, 1 it has it and another asks, 2 it has not. YIELD: 1 it
 // passed to the one asking. GIVE: it goes back to who gave way, if anyone.
@@ -1534,6 +1545,34 @@ static int sys_display(struct task *t, int op, int flags) {
     if (op == DISP_GIVE) { sys_display_drop(me); return 0; }
     if (op == DISP_PARKED) return flags >= 0 && flags < disp_npark ? disp_park[flags] : 0;
     if (op == DISP_RESUME) return disp_resume(me, flags);
+    // INFO: the state, read from outside (vm info 0); NOTE and RECLAIM: the
+    // desktop standing aside, on the log, and taking back a display its
+    // holder left without giving it up (include/display.h)
+    if (op == DISP_INFO) {
+        if (flags == 0) return disp_holder;
+        if (flags == 1) return disp_prev;
+        if (flags == 2) return disp_want;
+        if (flags == 3) return disp_npark;
+        if (flags == 4) return disp_shown;
+        if (flags == 5) return !disp_holder || disp_live(disp_holder);
+        return -1;
+    }
+    if (op == DISP_NOTE) { disp_say(t->name, me, flags == 1 ? "stands aside" : flags == 0 ? "has the display back" : "notes"); return 0; }
+    if (op == DISP_RECLAIM) {
+        if (!task_isroot(t) && CRED(t)->ruid != seat_uid) return -1;
+        if (disp_holder == me) return 1;
+        if (disp_holder && disp_live(disp_holder)) return 0;
+        disp_say(t->name, me, disp_holder ? "takes the display back from a task that is gone" : "takes the display back: nobody has it");
+        if (disp_holder) sys_display_drop(disp_holder);
+        if (disp_holder != me) {
+            if (disp_prev == me) { disp_prev = 0; }
+            if (disp_holder && !disp_live(disp_holder)) disp_holder = 0;
+            if (!disp_holder) { disp_holder = me; disp_hyields = DISP_YIELDS; disp_hscr = disp_shown; }
+        }
+        disp_arm();
+        disp_say(t->name, me, "after");
+        return disp_holder == me;
+    }
     return -1;
 }
 

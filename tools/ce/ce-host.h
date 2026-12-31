@@ -82,7 +82,9 @@ static int __time(void) {
 }
 static void umsleep(int ms) { usleep((useconds_t)ms * 1000); }
 
-// TCP: on 127.0.0.1 only, this being a tool for working on cedb
+// TCP: on 127.0.0.1 only, this being a tool for working on cedb; with -D
+// CE_HOST_ANY on every address, for a cedb built for another machine (a
+// guest whose cedb a bench on its host asks: plan-or1kpg)
 static int ubind(int fd, int port) {
     struct sockaddr_in a;
     int one;
@@ -91,7 +93,11 @@ static int ubind(int fd, int port) {
     memset(&a, 0, sizeof a);
     a.sin_family = AF_INET;
     a.sin_port = htons((unsigned short)port);
+#ifdef CE_HOST_ANY
+    a.sin_addr.s_addr = htonl(0);
+#else
     a.sin_addr.s_addr = htonl(0x7f000001);
+#endif
     return bind(fd, (struct sockaddr *)&a, sizeof a) ? -1 : 0;
 }
 static int ulisten(int fd, int n) { return listen(fd, n) ? -1 : 0; }

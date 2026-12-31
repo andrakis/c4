@@ -28,15 +28,17 @@ Q="-h 127.0.0.1 -U postgres"
 P "psql $Q -d postgres -X -q -c 'CREATE ROLE cedb LOGIN' -c \"CREATE DATABASE ce OWNER cedb ENCODING 'SQL_ASCII' TEMPLATE template0 LC_COLLATE 'C' LC_CTYPE 'C'\""
 echo "PG createdb rc=$?"
 check() { P "psql -h 127.0.0.1 -U cedb -d ce -X -At -f /mnt/a/check.sql" 2>&1 | sed "s/^CHK /CHK $1 /"; }
+# the images' and patch tables' parts (/mnt/a/part.txt: small, so that every blob has several)
+PART=$(cat /mnt/a/part.txt)
 for b in $(cat /mnt/a/builds.txt); do
   t0=$(date +%s)
-  /mnt/a/cedb.c4r load $b -D /mnt/a/db > /mnt/a/pglog/load$b.out 2>&1
+  /mnt/a/cedb.c4r load $b -D /mnt/a/db --part $PART > /mnt/a/pglog/load$b.out 2>&1
   echo "CE load $b rc=$? $(( $(date +%s) - t0 )) s"
   sed "s/^/CE load $b: /" /mnt/a/pglog/load$b.out | tail -12
 done
 check 1
 set -- $(cat /mnt/a/builds.txt); b=$1
-/mnt/a/cedb.c4r load $b -D /mnt/a/db > /mnt/a/pglog/again.out 2>&1
+/mnt/a/cedb.c4r load $b -D /mnt/a/db --part $PART > /mnt/a/pglog/again.out 2>&1
 echo "CE again rc=$? $(grep -c 'never rewritten' /mnt/a/pglog/again.out)"
 d=$(cat /mnt/a/drop.txt)
 /mnt/a/cedb.c4r drop $d > /mnt/a/pglog/drop.out 2>&1
@@ -44,7 +46,7 @@ echo "CE drop $d rc=$?"
 check 2
 /mnt/a/cedb.c4r drop 99 > /mnt/a/pglog/drop99.out 2>&1
 echo "CE drop99 rc=$? $(grep -c 'is not in the database' /mnt/a/pglog/drop99.out)"
-/mnt/a/cedb.c4r load $d -D /mnt/a/db > /mnt/a/pglog/reload.out 2>&1
+/mnt/a/cedb.c4r load $d -D /mnt/a/db --part $PART > /mnt/a/pglog/reload.out 2>&1
 echo "CE reload $d rc=$?"
 check 3
 for be in pg ces1; do

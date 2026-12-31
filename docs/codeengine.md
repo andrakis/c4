@@ -965,6 +965,7 @@ pgw_quote(OUT, MAX, S)   E'...'      pgw_unhex(HEX, N, OUT)   a bytea's text    
 
 ```
 cedb load N [-D DIR] [-P HOST:PORT] [-U USER] [-B DATABASE]    build N of the CES1 store into PostgreSQL
+     [--part BYTES] [--copy binary|text] [--index-first yes|no]
 cedb drop N [-P HOST:PORT] [-U USER] [-B DATABASE]             build N taken out
 ```
 
@@ -986,8 +987,19 @@ The defaults are 127.0.0.1:5432, user `cedb` and database `ce`. The database sho
   `ce_texts` holds each stored source text with its line starts (an int4 array), by CRC
   and size.
 - **A load** reads the build through the CES1 backend and sends it with COPY, in one
-  transaction. The `ce_builds` row comes last, then ANALYZE. A build already loaded is
-  refused, as builds are never rewritten.
+  transaction, the tables made in it when one is missing. The `ce_builds` row comes last,
+  then ANALYZE. A build already loaded is refused, as builds are never rewritten.
+  - **COPY's binary format** by default (`--copy text` the other): PostgreSQL parses no
+    numbers and no hex.
+  - **The new blobs and texts** get their ids in one query (`nextval` over
+    `generate_series`), and go in one COPY each, not one a blob.
+  - **On a first load**, with no indexes yet, the indexes are made after the data, a sort
+    each (`--index-first yes`: before it, as every later load does).
+  - Measured in test-ce-pg64's machine, the biggest build alone into a fresh database: 651 s
+    as before, 472 s with the indexes after, 413 s binary too. WAL (`wal_level minimal`) and
+    shared_buffers made no difference. The rest is PostgreSQL's own work a row, which only
+    fewer rows would cut: every later load still keeps the indexes up row by row (a table
+    a build would let it make them after too).
 - **A drop** deletes the build's rows, then the blobs and texts no build uses now.
 
 Measured in test-ce-pg (32-bit C4IX under c4pc-host at its default speed), loads took
@@ -1016,8 +1028,10 @@ request asked while PostgreSQL is not there answers 500 with its reason.
   as one that sorts after, so cedb's and c4rx's binary searches find the window and stop
   at its end (`c4rx_prep`, the one hook c4rx has for this). Records are kept by build,
   table and id between requests, up to 60,000 of them.
-- **Images and patch tables** are fetched a part at a time (the part holding an offset is
-  `part = OFF / psize`) and kept, by blob across builds, in an LRU cache of `-c` KB.
+- **Images and patch tables** are fetched 64 KB at a time, a slice of the part holding the
+  offset (`part = OFF / psize`, then `substring`), and kept, by blob across builds, in an LRU
+  cache of `-c` KB. Whole 1 MB parts were 2 MB of hex for a few hundred bytes of code: on
+  Cyron's db, slices took the warm request list from 368 s to 240 s.
 - **`ce_strs`** holds the CES1 strings that are still handles: a reference's target to an
   external name (from code or data) or a stub's, kinds 5, 10 and 11. `cedb load` writes it.
 - **A build dropped and loaded again** with the same id is found by its `loaded` time:

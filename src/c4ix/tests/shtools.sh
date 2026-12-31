@@ -14,6 +14,11 @@ D=$(cd "$(dirname "$0")" && pwd)
 # WORK must not exist yet: nothing is removed
 mkdir "$W" && cd "$W" || { echo "shtools: $W is there already"; exit 1; }
 n=0; bad=0
+# the helpers (mkdir -p, wc -l, sed, cut ...) Busybox's: C4IX's own mkdir, wc and
+# the rest come first on its PATH and are not these. pwd, kill and test are
+# /bin's by their paths in C4IX (P3), env's on a host
+P0=$PATH
+if [ -n "${SHTOOLS_HOST:-}" ]; then P3="env "; else P3=/bin/; PATH=/usr/busybox/mmu/bin:/usr/busybox/bin:$PATH; fi
 t() {
     name=$1; want=$2; shift 2
     got=$(eval "$*" 2>&1)
@@ -26,10 +31,10 @@ printf 'one\ntwo\nthree\nfour\nfive\n' > five.txt
 printf 'hello\n' > hello.txt
 
 # the three that were builtins only
-t pwd "W/p/q" 'mkdir -p p/q && cd p/q && env pwd | sed "s|^$W|W|"'
-t test-num yes 'env test 3 -gt 2 && echo yes'
-t test-file "d${nl}f" 'env [ -d p ] && echo d; env [ -f hello.txt ] && echo f; env [ -f p ] || true'
-t kill "143" 'sleep 30 & p=$!; env kill $p; wait $p; echo $?'
+t pwd "W/p/q" 'mkdir -p p/q && cd p/q && ${P3}pwd | sed "s|^$W|W|"'
+t test-num yes '${P3}test 3 -gt 2 && echo yes'
+t test-file "d${nl}f" '${P3}[ -d p ] && echo d; ${P3}[ -f hello.txt ] && echo f; ${P3}[ -f p ] || true'
+t kill "143" 'sleep 30 & p=$!; ${P3}kill $p; wait $p; echo $?'
 # killall only in C4IX: on a host it would end every sleep of its user's
 [ -n "${SHTOOLS_HOST:-}" ] ||
 t killall "143" 'sleep 31 & p=$!; usleep 200000; killall -q sleep; wait $p; echo $?'
@@ -87,4 +92,7 @@ t unzip "zip says hello" 'mkdir -p z && cd z && unzip -q "$D/shtools.zip" && cat
 t cpio "hello" 'mkdir -p ci co && cp hello.txt ci/ && (cd ci && echo hello.txt | cpio -o -H newc 2>/dev/null) > a.cpio && cd co && cpio -i < ../a.cpio 2>/dev/null && cat hello.txt'
 t patch "one${nl}TWO${nl}three" 'head -3 five.txt > p1.txt; sed "s/two/TWO/" p1.txt > p2.txt; diff -u p1.txt p2.txt > p.diff; patch p1.txt < p.diff > /dev/null && cat p1.txt'
 
+# every new name on the default PATH (C4IX's: /bin, then /usr/bin)
+[ -n "${SHTOOLS_HOST:-}" ] ||
+t onpath "" 'for c in pwd kill test dd du cksum sum md5sum sha1sum sha256sum sha512sum base64 nohup tty yes nproc printenv which time truncate link unlink tac rev fold paste nl expand unexpand split strings hexdump xxd watch cal factor tsort usleep logname shuf gzip zcat bzip2 bunzip2 bzcat unxz xzcat unzip cpio patch killall; do PATH=$P0 command -v $c > /dev/null || echo "no $c"; done'
 echo "shtools: $n ok, $bad failed"

@@ -104,6 +104,14 @@
 #include "libbb.h"
 #include "common_bufsiz.h"
 
+/* a block's most bytes: half of size_t's range. C4IX's size_t is signed,
+ * so ((size_t)-1L)/2 is 0 there, and every bs= was "not in 1..0 range" */
+#ifdef __c4__
+# define DD_BS_MAX ((size_t)LONG_MAX)
+#else
+# define DD_BS_MAX (((size_t)-1L)/2)
+#endif
+
 /* This is a NOEXEC applet. Be very careful! */
 
 
@@ -429,11 +437,11 @@ int dd_main(int argc UNUSED_PARAM, char **argv)
 #if ENABLE_FEATURE_DD_IBS_OBS
 		if (what == OP_ibs) {
 			/* Must fit into positive ssize_t */
-			ibs = xatoul_range_sfx(val, 1, ((size_t)-1L)/2, cwbkMG_suffixes);
+			ibs = xatoul_range_sfx(val, 1, DD_BS_MAX, cwbkMG_suffixes);
 			/*continue;*/
 		}
 		if (what == OP_obs) {
-			obs = xatoul_range_sfx(val, 1, ((size_t)-1L)/2, cwbkMG_suffixes);
+			obs = xatoul_range_sfx(val, 1, DD_BS_MAX, cwbkMG_suffixes);
 			/*continue;*/
 		}
 		if (what == OP_conv) {
@@ -450,7 +458,7 @@ int dd_main(int argc UNUSED_PARAM, char **argv)
 		}
 #endif
 		if (what == OP_bs) {
-			ibs = xatoul_range_sfx(val, 1, ((size_t)-1L)/2, cwbkMG_suffixes);
+			ibs = xatoul_range_sfx(val, 1, DD_BS_MAX, cwbkMG_suffixes);
 			obs = ibs;
 			/*continue;*/
 		}

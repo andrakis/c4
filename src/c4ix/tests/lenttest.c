@@ -80,6 +80,7 @@ int main(int argc, char **argv) {
     char buf[32];
     char *av[3];
     char *p, *q;
+    long v;
     int fd[2], s0, pid, n, k, i, bad, st[2], v1, v2, v3, v4, sum, mmu;
     if (argc > 1 && !ustrcmp(argv[1], "child")) return child();
     mmu = argc > 1 && !ustrcmp(argv[1], "mmu");
@@ -102,7 +103,9 @@ int main(int argc, char **argv) {
     while (n < 31 && (k = uread(fd[0], buf + n, 1)) == 1 && buf[n] != 10) ++n;
     buf[n] = 0;
     p = (char *)uatoi(buf);
-    if (!p || umapfrom((int)p, N) < 0) { uprintf("lent: could not map the child's block (%s)\n", buf); return 1; }
+    // (read where umapfrom says it is here: plan-procspace P4)
+    if (!p || (v = umapfrom((long)p, N)) == 0 - 1) { uprintf("lent: could not map the child's block (%s)\n", buf); return 1; }
+    p = (char *)v;
     v1 = used_kb();
     // ended, not reaped; then its next safe points come and go
     k = 0;

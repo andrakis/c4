@@ -171,11 +171,12 @@ int  uroot(char *me, char *what);
 // all three ids, root's way back checked gone (plan-nonroot.md NR1). 0, or -1
 int  udropto(char *name);
 // N bytes at ADDR, a program's this task started (or one they started),
-// readable here too, at the same address: under the MMU each task's memory
-// is its own, and the desktop draws a window's framebuffer from the
-// program's (umapfrom, docs/c4ix-mmu.md 9). 0, or -1 if it is not one's.
-// Without the MMU there is nothing to do, and it says 0.
-int  umapfrom(long addr, int n);
+// readable here too: under the MMU each task's memory is its own, and the
+// desktop draws a window's framebuffer from the program's (umapfrom,
+// docs/c4ix-mmu.md 9). The address here of ADDR's byte -- not ADDR itself
+// once each space has addresses of its own (plan-procspace P4, Q8b) -- or
+// -1 if it is not one's. Without the MMU there is nothing to do: ADDR.
+long umapfrom(long addr, int n);
 // Give task pid -- one this task started, or one they started -- this
 // task's descriptor fd as its descriptor to, as udup2 would there: what to
 // was is closed. The desktop gives a program run in the background from a

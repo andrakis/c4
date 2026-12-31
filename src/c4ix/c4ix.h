@@ -1879,7 +1879,7 @@ enum { MMU_IOPM_USER = 4 | 8 | 16 };
 int  umalloc_stack(int n);             // umalloc, and a guard page below it
 int  mmu_ioperm(struct task *t, int bits);   // SYS_IOPERM
 void mmu_iopm(struct task *t);         // page 0 as T's ids have it now, on this CPU (U3)
-int  mmu_mapfrom(struct task *t, int va, int n);   // SYS_MAPFROM
+int  mmu_mapfrom(struct task *t, int va, int n);   // SYS_MAPFROM: the view's address, or -1
 // mmap (mmap.c): SYS_MMAN's calls; T's maps written back where WB and they can
 // be, and let go of (its exit, execve, reaping); a fork's child given its
 // parent's (0: no memory); what a write of VN puts in its shared maps, and

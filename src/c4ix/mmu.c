@@ -1232,7 +1232,8 @@ static int mmu_raw(int np);
 static int mmu_contig(struct urgn *r);
 
 // SYS_MAPFROM: N bytes at VA, the memory of a task T started (or one its
-// tasks did), readable in T's space too, at the same address -- user
+// tasks did), readable in T's space too: the address there of VA's byte
+// (umapfrom), or -1. The view is at the same address -- user
 // addresses are handed out from one set of books (mmu_win), so it is free
 // there, but where T's own books say otherwise (a fork's copies, which
 // share addresses: refused). What a compositor
@@ -1240,7 +1241,9 @@ static int mmu_contig(struct urgn *r);
 // memory, by handing the display that address (GUI_BLIT8), which the
 // display checks against the desktop's space. The pages are pinned, so
 // they stay where they are, and leave T's space when their owner frees
-// them (mmu_release). Without the MMU there is nothing to do.
+// them (mmu_release). Without the MMU there is nothing to do, and the
+// address is VA. (plan-procspace P4: the view address its own, Q8b, when
+// each space has addresses of its own; until then VA.)
 static int mmu_ancestor(struct task *a, struct task *t) {
     int n;
     n = 0;
@@ -1291,10 +1294,11 @@ static int mmu_objmove(struct urgn *r, int va, struct fchunk *from, int out);
 int mmu_mapfrom(struct task *t, int va, int n) {
     struct urgn *r;
     int *d, *e;
-    int end, k;
+    int end, k, at;
+    at = va;
     // without the MMU there is no mapping to make, but the memory is lent
     // all the same: its owner keeps it until it is reaped (task_lend)
-    if (!mmu_on) { task_lend(t, va, n); return 0; }
+    if (!mmu_on) { task_lend(t, va, n); return va; }
     t = mmu_root(t);
     if (!t || t->privs != PRIV_USER || n <= 0 || !mmu_uoff) return -1;
     d = mmu_dir_of(t);
@@ -1328,7 +1332,7 @@ int mmu_mapfrom(struct task *t, int va, int n) {
         }
         va = r->va + r->npages * MMU_PAGE;
     }
-    return 0;
+    return at;
 }
 
 // A region of N bytes, unowned and unmapped: the kernel's until adopted.

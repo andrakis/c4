@@ -220,7 +220,7 @@ int udropto(char *name) {
     return 0 - 1;
 }
 int uioperm(int bits)                 { return __c4ix_syscall(SYS_IOPERM, bits, 0, 0); }
-int umapfrom(long addr, int n)        { return __c4ix_syscall(SYS_MAPFROM, addr, n, 0); }
+long umapfrom(long addr, int n)       { return __c4ix_syscall(SYS_MAPFROM, addr, n, 0); }
 int ufdgive(int pid, int fd, int to)  { return __c4ix_syscall(SYS_FDGIVE, pid, fd, to); }
 
 int spawn(char *path, int argc, char **argv) {

@@ -354,11 +354,34 @@ int mmu_mapgen;                 // bumped after anything is unmapped (uaccess_ar
 
 int mmu_map(int *dir, int va, int pa, int n, int flags) {
     int *e;
-    int k, np;
+    int k, np, j, m;
     np = (n + (va & (MMU_PAGE - 1)) + MMU_PAGE - 1) / MMU_PAGE;
     va = va & ~(MMU_PAGE - 1);
     pa = pa & ~(MMU_PAGE - 1);
     k = 0;
+    // emptied a table at a time, and only what a TLB may have forgotten: a
+    // lazy block's space has every page's slot (plan-procspace P3, mmu_rmap),
+    // and unmapping it page by page, each entry looked up and invalidated,
+    // was 0.15% of a compile's cycles
+    if (!flags) {
+        while (k < np) {
+            m = MMU_PTES - ((va >> 12) & (MMU_PTES - 1));
+            if (m > np - k) m = np - k;
+            if ((e = MMU_PTE0(dir, va))) {
+                j = 0;
+                while (j < m) {
+                    if (e[j] & PTE_P) { e[j] = 0; *(int *)MMU_INVLPG = va + j * MMU_PAGE; }
+                    else e[j] = 0;
+                    ++j;
+                }
+            }
+            va = va + m * MMU_PAGE;
+            k = k + m;
+        }
+        if (smp_ncpu > 1) __c4_fadd((int)&mmu_mapgen, 1);
+        else ++mmu_mapgen;
+        return 1;
+    }
     while (k < np) {
         if (!(e = mmu_pte(dir, va, flags != 0))) { if (flags) return 0; }
         else {
@@ -657,16 +680,11 @@ static void mmu_kmap(struct urgn *r, int on) {
 // same word, and what tears a region down (mmu_frames_release, mmu_mapdrop,
 // mmu_unalias) still reads it there. mmu_homecheck says, once, on the
 // console, where the two part.
+#define MMU_HOMEDIR(r) ((r)->kd ? (r)->kd : (r)->dir && (r)->dir != mmu_dir && (r)->map != 2 && (r)->kind != UR_SLAB ? (r)->dir : mmu_kdir)
 static int *mmu_home(struct urgn *r, int va) {
-    if (r->kd) return MMU_PTE0(r->kd, va);
-    if (r->dir && r->dir != mmu_dir && r->map != 2 && r->kind != UR_SLAB) return MMU_PTE0(r->dir, va);
-    return MMU_PTE0(mmu_kdir, va);
-}
-
-// ... the word there, 0 for none
-static int mmu_hword(struct urgn *r, int va) {
-    int *h;
-    return (h = mmu_home(r, va)) ? *h : 0;
+    int *d;
+    d = MMU_HOMEDIR(r);
+    return MMU_PTE0(d, va);
 }
 
 // Do R's page's home and the kernel's map say the same of the page at VA?
@@ -700,11 +718,11 @@ static int mmu_pinned(struct urgn *r, int va, int *e) {
 
 // Is R's page at VA out?
 static int mmu_isout(struct urgn *r, int va) {
-    int w;
+    int *h, *d;
     if (!mmu_kdir) return 0;
-    mmu_homecheck(r, va, "out?");
-    w = mmu_hword(r, va);
-    return !(w & PTE_P) && (w & PTE_SWAP);
+    d = MMU_HOMEDIR(r);
+    h = MMU_PTE0(d, va);
+    return h && !(*h & PTE_P) && (*h & PTE_SWAP);
 }
 
 // What a region is called by its users: its base, past its guard page
@@ -1073,18 +1091,26 @@ static struct urgn *mmu_lazy(int n) {
 // there was no memory for the tables that takes
 static int mmu_rmap(struct urgn *r, int flags) {
     int *e, *u;
-    int k, ok;
+    int k, n, j, va, ok;
     ok = 1;
     if (flags) r->dir = mmu_dir_of(r->owner);
     if (r->dir && (!flags || !r->lazy)) mmu_map(r->dir, r->va, r->base, r->npages * MMU_PAGE, flags);
     if (flags && r->lazy && r->dir && r->dir != mmu_dir) {
+        // a table at a time: a big block is thousands of pages, given often
         k = 0;
         while (ok && k < r->npages) {
-            if ((e = MMU_PTE0(mmu_kdir, r->va + k * MMU_PAGE)) && !(*e & PTE_P) && (*e & PTE_SWAP)) {
-                if ((u = mmu_pte(r->dir, r->va + k * MMU_PAGE, 1))) *u = *e & ~(PTE_ALIAS | PTE_PIN);
-                else ok = 0;
+            va = r->va + k * MMU_PAGE;
+            n = MMU_PTES - ((va >> 12) & (MMU_PTES - 1));
+            if (n > r->npages - k) n = r->npages - k;
+            if ((e = MMU_PTE0(mmu_kdir, va))) {
+                if (!(u = mmu_pte(r->dir, va, 1))) ok = 0;
+                j = 0;
+                while (ok && j < n) {
+                    if (!(e[j] & PTE_P) && (e[j] & PTE_SWAP)) u[j] = e[j] & ~(PTE_ALIAS | PTE_PIN);
+                    ++j;
+                }
             }
-            ++k;
+            k = k + n;
         }
     }
     if (!flags) r->dir = 0;
@@ -2741,12 +2767,14 @@ static int mmu_pageout(struct urgn *r, int va) {
 // want another page too, which putting this one out to bring in would go
 // round for ever.
 static int mmu_pagein(struct urgn *r, int va, int keep, int evict) {
-    int *e, *u;
-    int f, s, fl, w;
-    // out, its home says (its space's entry, or the kernel's map's: mmu_home)
+    int *e, *u, *h;
+    int f, s, fl;
+    // out, its home says (its space's entry, or the kernel's map's: mmu_home),
+    // which the kernel's map agrees with (mmu_homecheck: here, where its slot
+    // is used, and not each time a fault asks, which was 0.9% of a compile's
+    // cycles)
+    if (!(h = mmu_home(r, va)) || (*h & PTE_P) || !(*h & PTE_SWAP) || !(e = MMU_PTE0(mmu_kdir, va))) return 1;
     mmu_homecheck(r, va, "in");
-    w = mmu_hword(r, va);
-    if ((w & PTE_P) || !(w & PTE_SWAP) || !(e = MMU_PTE0(mmu_kdir, va))) return 1;
     // the table it is mapped with first, where making one may put pages
     // out -- which a frame taken for it would not live through (none of
     // them this one, which is out already); without one it comes in
@@ -2757,7 +2785,7 @@ static int mmu_pagein(struct urgn *r, int va, int keep, int evict) {
     if (!(f = mmu_fget(r->vs, va, keep, evict))) return 0;
     // (the word again: making a table or taking a frame does not put this
     // page out, but reads it after them, as the kernel's map was read)
-    s = mmu_hword(r, va) >> 12 & 0xfffff;
+    s = *h >> 12 & 0xfffff;
     mmu_sop(SWAP_IN, s, f);
     mmu_sput(s);
     // (a fork's page that had never been touched stays marked: mmu_fork)
@@ -2779,7 +2807,7 @@ static int mmu_bringin(struct urgn *r, int va) {
     int *e;
     int k, n, end, fresh, c0;
     va = va & ~(MMU_PAGE - 1);
-    fresh = (mmu_hword(r, va) & PTE_ZERO) != 0;
+    fresh = (e = mmu_home(r, va)) && (*e & PTE_ZERO);
     c0 = __c4_cycles();
     if (!mmu_pagein(r, va, va, 1)) { mmu_pgcyc = mmu_pgcyc + (__c4_cycles() - c0); return 0; }
     n = 1;
@@ -3322,8 +3350,9 @@ static int mmu_out(struct urgn *r, int va) {
 // used (PTE_PIN). Two turns round memory find one if any can go: the first
 // clears what the second finds.
 static int mmu_clock(int keep, int want) {
+    struct vspace *vs;
     struct urgn *r;
-    int *e, *u;
+    int *e, *u, *d;
     int i, n, seen, va;
     if (!mmu_swapok || !sched_has_bkl()) return 0;
     // (allocation takes the kernel lock from the first page out: said before it,
@@ -3338,7 +3367,10 @@ static int mmu_clock(int keep, int want) {
         // a frame of a block of frames that a user page has (mmu_fput
         // forgets its address as it is freed)
         if (!mmu_fc[i] || !(va = mmu_fva[i]) || (va >= keep && va < keep + SWAP_AHEAD * MMU_PAGE)) continue;
-        r = mmu_frgn(i);
+        // (mmu_frgn, mmu_home and mmu_pinned written out: the hand passes
+        // thousands of frames for each page that goes)
+        vs = (struct vspace *)mmu_fvs[i];
+        r = vs && va >= mmu_uoff && va - mmu_uoff < vs->npages * MMU_PAGE ? MMU_VRGN(vs, va) : 0;
         if (!mmu_canout(r)) {
             // the rest of the region's own block, which is all R's
             while (r && mmu_chand < mmu_npages && mmu_pg[mmu_chand] == (int)r) { ++mmu_chand; ++seen; }
@@ -3346,10 +3378,12 @@ static int mmu_clock(int keep, int want) {
         }
         // the page's frame still, as the kernel's map has it (not a fork's
         // copies' address: each names its own frames)
-        if (!(e = MMU_PTE0(mmu_kdir, va)) || !(*e & PTE_P) || (*e & PTE_ALIAS) || (*e & ~(MMU_PAGE - 1)) != i << 12 || mmu_pinned(r, va, e)) continue;
+        if (!(e = MMU_PTE0(mmu_kdir, va)) || !(*e & PTE_P) || (*e & (PTE_ALIAS | PTE_PIN)) || (*e & ~(MMU_PAGE - 1)) != i << 12) continue;
+        d = MMU_HOMEDIR(r);
+        u = MMU_PTE0(d, va);
+        if (u && (*u & PTE_PIN)) continue;
         // a shared map's page: mapped in each of its views' spaces
         if (r->map == 2) { if (mmu_objout(r, va)) ++n; continue; }
-        u = mmu_home(r, va);
         if (u && u != e && (*u & PTE_A)) {
             *u = *u & ~PTE_A;
             *(int *)MMU_INVLPG = va;

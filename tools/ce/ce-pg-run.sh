@@ -60,5 +60,8 @@ P "psql -h 127.0.0.1 -U cedb -d ce -X -At -c \"select pg_database_size('ce')\"" 
 du -s /mnt/a/pgdata | sed 's/^/CE du /'
 free | sed 's/^/CE free /' | head -3
 P "pg_ctl -D /mnt/a/pgdata -w -t 600 -m fast stop" > /dev/null 2>&1
-echo "PG stop rc=$?"
+# the server's end waited for here, a minute at most: under compat32 pg_ctl's own wait has been
+# seen to give up at once ("server does not shut down"), the server ending a moment after
+n=0; while [ -e /mnt/a/pgdata/postmaster.pid ] && [ $n -lt 60 ]; do sleep 1; n=$((n + 1)); done
+if [ -e /mnt/a/pgdata/postmaster.pid ]; then echo "PG stop rc=1"; else echo "PG stop rc=0"; fi
 tail -5 /mnt/a/pglog/pg.log | sed 's/^/PG log: /'

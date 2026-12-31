@@ -300,11 +300,18 @@ static int pg_running() {
     return pid > 0 && alive(pid, "postgres") ? pid : 0;
 }
 static int pg_ready() { char p[128]; ustrcpy(p, PGDATA); ustrcat(p, "/PG_VERSION"); return kind(p) == 2; }
+static int pwent(char *name, int *uid, int *gid);
 static int pg_start() {
     char c[300];
-    int pid;
+    int pid, uid, gid;
     if ((pid = pg_running())) return 0;
     if (!pg_ready()) { ufprintf(STDERR, "%s: no PostgreSQL in %s (ce pg init)\n", me, PGDATA); return -1; }
+    // its log's directory, made again: /var/log is in RAM, gone at every boot
+    if (kind(PGLOG) != 1) {
+        if (dir("/var/log") < 0 || dir(PGLOG) < 0 || pwent("postgres", &uid, &gid) < 0 || uchown(PGLOG, uid, gid, 0) < 0) {
+            ufprintf(STDERR, "%s: cannot make %s for postgres\n", me, PGLOG); return -1;
+        }
+    }
     ustrcpy(c, "pg_ctl -D "); ustrcat(c, PGDATA); ustrcat(c, " -l "); ustrcat(c, PGLOG); ustrcat(c, "/pg.log -w -t 900 start > /dev/null");
     if (pg_su(c) != 0 || !(pid = pg_running())) { ufprintf(STDERR, "%s: PostgreSQL did not start (%s/pg.log says why)\n", me, PGLOG); return -1; }
     uprintf("%s: PostgreSQL started (task %d, %s)\n", me, pid, c_pg);
@@ -312,10 +319,15 @@ static int pg_start() {
 }
 static int pg_stop() {
     char c[200];
-    int pid;
+    int pid, k;
     if (!(pid = pg_running())) return 0;
-    ustrcpy(c, "pg_ctl -D "); ustrcat(c, PGDATA); ustrcat(c, " -w -t 600 -m fast stop > /dev/null");
-    if (pg_su(c) != 0 || pg_running()) { ufprintf(STDERR, "%s: PostgreSQL did not stop (task %d)\n", me, pid); return -1; }
+    ustrcpy(c, "pg_ctl -D "); ustrcat(c, PGDATA); ustrcat(c, " -w -t 600 -m fast stop > /dev/null 2>&1");
+    pg_su(c);
+    // its end waited for here, a minute at most: pg_ctl's own wait has been seen to give up at
+    // once under compat32 ("server does not shut down"), the server stopping a moment after
+    k = 0;
+    while (pg_running() && k < 600) { umsleep(100); ++k; }
+    if (pg_running()) { ufprintf(STDERR, "%s: PostgreSQL did not stop (task %d)\n", me, pid); return -1; }
     uprintf("%s: stopped PostgreSQL (task %d)\n", me, pid);
     return 1;
 }

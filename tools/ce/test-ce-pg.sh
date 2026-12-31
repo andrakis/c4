@@ -18,6 +18,8 @@
 # ce pg load, ce on --backend pg answering on 7070, ce stop taking PostgreSQL down with it.
 #   CE_PGSQL=DIR   the postgres install tree (bin, share, lib: the port's build.py --stage)
 #   CE_KEEP=1      keep the work folder (.c4pc/cepg, .c4pc/cepg64)
+#   CE_PG_RUN=FILE the machine runs FILE in place of tools/ce/ce-pg-run.sh (measuring:
+#                  the checks then fail, and its console is out.txt; CE_KEEP=1 keeps it)
 #   CE_LIB32=DIR   test-ce-pg64's /lib32 from DIR (libc.c4s, libc4ix.c4s, libarc.c4s, libgui.c4s:
 #                  the lib32-32 package's lib/), not from the images' disk
 set -u
@@ -84,7 +86,7 @@ echo "1 2 3" > $W/disk/builds.txt; echo 2 > $W/disk/drop.txt
 Q=--quick; [ "${CE_ALL:-}" = 1 ] && Q=
 node tools/ce/ce-dbtest.mjs --requests $W/disk/req.txt $W/disk/db $Q > /dev/null || { bad "ce-dbtest --requests"; exit 1; }
 cp -a $PGSQL/bin $PGSQL/share $PGSQL/lib $W/disk/pg/
-cp tools/ce/ce-pg-run.sh $W/disk/run.sh
+cp ${CE_PG_RUN:-tools/ce/ce-pg-run.sh} $W/disk/run.sh
 mke2fs -q -t ext2 -b 4096 -N 200000 -d $W/disk $W/disk.img 1024M || exit 1
 rm -rf $W/disk/pg
 RUNCE=; [ -n "${CE_PG64:-}" ] && RUNCE="ash /mnt/a/run-ce.sh < /dev/null 2>&1\n"
@@ -124,7 +126,7 @@ if [ -n "${CE_PG64:-}" ]; then
   cep "ce pg load 1 ($(grep '^CEP load rc=0' $W/out.txt | sed 's/.* rc=0 //'))" '^CEP load rc=0' load
   cep "ce pg load 1 again: refused" '^CEP again rc=1 1$' again
   cep "ce pg init on a cluster there, running: fine" '^CEP reinit rc=0' reinit
-  cep "ce on --roles db --backend pg" '^CEP on rc=0' on
+  cep "ce on --roles db --backend pg, PostgreSQL stopped and its log directory gone (as after a boot)" '^CEP on rc=0' on
   cep "... cedb on 7070 answering from PostgreSQL" '^CEP ping: {"cedb":1,"backend":"pg","build":1}' ping
   cep "... a build's images from it" '^CEP images: {"build":1,"items":\[{"id":0,' images
   cep "... ce.conf: backend = pg" '^CEP conf: backend = pg' conf

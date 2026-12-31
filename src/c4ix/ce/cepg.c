@@ -18,11 +18,12 @@
 #include "ce_backend.h"
 #include "pgwire.h"
 
-int cepg_schema(struct pgw *c);
+int cepg_schema(struct pgw *c, int what);
 int cepg_load(struct ce_be *be, struct pgw *c, int build, int quiet);
 int cepg_drop(struct pgw *c, int build, int quiet);
 
-// the tables and their indexes, made if not there (cedb load does this first)
+// the tables and their indexes, made if not there (cedb load: the tables first, in its
+// transaction; the indexes before the data, or after it on a first load)
 static char *schema[] = {
     "CREATE TABLE IF NOT EXISTS ce_builds (id int4 PRIMARY KEY, info text NOT NULL, loaded timestamptz NOT NULL DEFAULT now())",
     // a blob's part PART of PSIZE bytes (the last shorter), each row with the blob's kind, CRC and size
@@ -62,12 +63,15 @@ static char *schema[] = {
     0 };
 
 int cepg_part = 1048576;                  // a blob's part, bytes (cedb load --part)
+int cepg_index_first;                     // cedb load --index-first: never after the data
 
-int cepg_schema(struct pgw *c) {
-    int k;
+// WHAT 1: the tables (their primary keys with them), 2: the other indexes, 3: both
+int cepg_schema(struct pgw *c, int what) {
+    int k, ix;
     k = 0;
     while (schema[k]) {
-        if (pgw_query(c, schema[k]) < 0) return -1;
+        ix = ustarts(schema[k], "CREATE INDEX");
+        if ((ix ? 2 : 1) & what) { if (pgw_query(c, schema[k]) < 0) return -1; }
         ++k;
     }
     return 0;
@@ -91,10 +95,36 @@ static void cput(struct pgw *c, char *s, int n) {
     }
 }
 static void cch(struct pgw *c, int ch) { char b[1]; b[0] = ch; cput(c, b, 1); }
+// COPY's binary format (cedb load --copy binary): each row its field count, each field its
+// length and bytes (an int4 4 bytes, big-endian; text and bytea as they are), so that
+// PostgreSQL parses no text. CBIN: this COPY's; CNF: its fields a row; CFRESH: at a row's start
+int cepg_binary = 1;                      // (binary: 13% faster to load than text, test-ce-pg64's measure)
+static int cbin, cnf, cfresh;
+static void b32(struct pgw *c, int v) { char b[4]; b[0] = (v >> 24) & 255; b[1] = (v >> 16) & 255; b[2] = (v >> 8) & 255; b[3] = v & 255; cput(c, b, 4); }
+static void b16(struct pgw *c, int v) { char b[2]; b[0] = (v >> 8) & 255; b[1] = v & 255; cput(c, b, 2); }
+static void crow(struct pgw *c) { if (cfresh) { b16(c, cnf); cfresh = 0; } }
+// a COPY begun: SQL (binary where ALLOWBIN and --copy binary), NF fields a row: 0, or -1
+static int cbegin(struct pgw *c, char *sql, int nf, int allowbin) {
+    char q[200];
+    cbin = allowbin && cepg_binary; cnf = nf; cfresh = 1;
+    ustrcpy(q, sql);
+    if (cbin) ustrcat(q, " (FORMAT binary)");
+    if (pgw_copyin(c, q) < 0) return -1;
+    cn = 0; cfail = 0;
+    if (cbin) { cput(c, "PGCOPY\n\377\r\n\0", 11); b32(c, 0); b32(c, 0); }
+    return 0;
+}
+// and ended: 0, or -1
+static int cend(struct pgw *c) {
+    if (cbin) b16(c, -1);
+    cflush(c);
+    return cfail || pgw_copyend(c) < 0 ? -1 : 0;
+}
 // a number, signed, then the column's end (a tab, or the line's newline)
 static void cnum(struct pgw *c, int v, int end) {
     char t[24], o[26];
     int n, k, neg;
+    if (cbin) { crow(c); b32(c, 4); b32(c, v); if (end == '\n') cfresh = 1; return; }
     neg = v < 0; n = 0;
     if (neg) v = 0 - v;
     do { t[n++] = '0' + v % 10; v = v / 10; } while (v > 0);
@@ -107,6 +137,7 @@ static void cnum(struct pgw *c, int v, int end) {
 // text, escaped for COPY's text format (backslash, tab, newline, return), then END
 static void cstr(struct pgw *c, char *s, int n, int end) {
     int k;
+    if (cbin) { crow(c); b32(c, n); cput(c, s, n); if (end == '\n') cfresh = 1; return; }
     k = 0;
     while (k < n) {
         if (s[k] == '\\') cput(c, "\\\\", 2);
@@ -118,10 +149,19 @@ static void cstr(struct pgw *c, char *s, int n, int end) {
     }
     cch(c, end);
 }
-// bytes as a bytea's text in COPY ("\\x" then hex: COPY reads the backslash escaped)
+// a NULL, then END
+static void cnull(struct pgw *c, int end) {
+    if (cbin) { crow(c); b32(c, -1); if (end == '\n') cfresh = 1; return; }
+    cput(c, "\\N", 2); cch(c, end);
+}
+// a bytea field of N bytes, the row's last, begun (its bytes by chex, then cbend)
+static void cbbegin(struct pgw *c, int n) { if (cbin) { crow(c); b32(c, n); } else cput(c, "\\\\x", 3); }
+static void cbend(struct pgw *c) { if (cbin) cfresh = 1; else cch(c, '\n'); }
+// bytes as a bytea's text in COPY ("\\x" then hex: COPY reads the backslash escaped), or as they are
 static void chex(struct pgw *c, char *s, int n) {
     char h[64];
     int k, j;
+    if (cbin) { cput(c, s, n); return; }
     k = 0;
     while (k < n) {
         j = 0;
@@ -220,18 +260,16 @@ static void sortints(int *a, int n) {
     }
 }
 
-// blob ID (KIND, CRC, SIZE bytes) into ce_blobparts, a row a part of cepg_part bytes (one
-// row, empty, for an empty blob): its bytes PB's, or (PB 0) image K's read through BE into
-// BUF (32 KB at a time). 0, -1 (the database), -2 (the image cannot be read)
-static int putblob(struct ce_be *be, struct pgw *c, int id, int kind, int crc, int size, int k, char *pb, char *buf) {
+// blob ID (KIND, CRC, SIZE bytes) into the COPY of ce_blobparts begun, a row a part of
+// cepg_part bytes (one row, empty, for an empty blob): its bytes PB's, or (PB 0) image K's
+// read through BE into BUF (32 KB at a time). 0, or -2 (the image cannot be read)
+static int putparts(struct ce_be *be, struct pgw *c, int id, int kind, int crc, int size, int k, char *pb, char *buf) {
     int part, at, n, j, t;
-    if (pgw_copyin(c, "COPY ce_blobparts (id, part, psize, kind, crc, size, bytes) FROM STDIN") < 0) return -1;
-    cn = 0; cfail = 0;
     part = 0; at = 0;
     do {
         n = size - at < cepg_part ? size - at : cepg_part;
         cnum(c, id, '\t'); cnum(c, part, '\t'); cnum(c, cepg_part, '\t'); cnum(c, kind, '\t'); cnum(c, crc, '\t'); cnum(c, size, '\t');
-        cput(c, "\\\\x", 3);
+        cbbegin(c, n);
         if (pb) chex(c, pb + at, n);
         else {
             j = 0;
@@ -242,13 +280,45 @@ static int putblob(struct ce_be *be, struct pgw *c, int id, int kind, int crc, i
                 j = j + t;
             }
         }
-        cch(c, '\n');
+        cbend(c);
         at = at + n; ++part;
     } while (at < size);
-    cflush(c);
-    if (cfail || pgw_copyend(c) < 0) return -1;
     return 0;
 }
+// image K's patch table (its run of patch.rec, 3 u32s each: addr, type, val, little-endian)
+// into a buffer of its own: its bytes (*N of them), or 0
+static char *patchtab(struct ce_be *be, int *r, int *nb) {
+    char *pb;
+    int n, j, w, t, p[CE_MAXFIELDS];
+    n = r[IM_NPATCH];
+    if (!(pb = (char *)malloc(n * 12 + 4))) return 0;
+    j = 0;
+    while (j < n) {
+        be->rec(CE_PATCHES, r[IM_PATCH0] + j, p);
+        w = 0;
+        while (w < 3) {
+            t = p[PT_ADDR + w];
+            pb[12 * j + 4 * w] = t & 255; pb[12 * j + 4 * w + 1] = (t >> 8) & 255;
+            pb[12 * j + 4 * w + 2] = (t >> 16) & 255; pb[12 * j + 4 * w + 3] = (t >> 24) & 255;
+            ++w;
+        }
+        ++j;
+    }
+    *nb = n * 12;
+    return pb;
+}
+// N new ids from SEQ, in one query, into IDS: 0, or -1
+static int newids(struct pgw *c, char *seq, int n, int *ids) {
+    char q[160];
+    int k;
+    if (!n) return 0;
+    ustrcpy(q, "SELECT nextval('"); ustrcat(q, seq); ustrcat(q, "') FROM generate_series(1, "); uitoa(n, q + ustrlen(q)); ustrcat(q, ")");
+    if (pgw_query(c, q) < 0 || c->nr != n) return -1;
+    k = 0; while (k < n) { ids[k] = uatoi(pgw_val(c, k, 0)); ++k; }
+    return 0;
+}
+// a key's id: the database's, or (a new one's, -2 and below) the Nth of NEW's
+static int realid(int id, int *nw) { return id < -1 ? nw[-2 - id] : id; }
 
 // the plain tables: build, (a position,) then each field, a name's handle as its text
 static char *tq[7] = { "COPY ce_imgfiles FROM STDIN", "COPY ce_funcs FROM STDIN", "COPY ce_syms FROM STDIN",
@@ -258,17 +328,32 @@ static int tt[7] = { CE_IMGFILES, CE_FUNCS, CE_SYMS, CE_ROWS, CE_REFS, CE_LOCALS
 static int tf[7] = { IF_N, FN_N, SY_N, RW_N, RF_N, 4, NM_N };
 
 int cepg_load(struct ce_be *be, struct pgw *c, int build, int quiet) {
-    int n, k, j, t, f, r[CE_MAXFIELDS], p[CE_MAXFIELDS], w, x, pos, nn, *imblob, *impatch, *ftext, nim, nfi, id, size, crc, a, b, nl, *hs;
+    int n, k, j, t, f, r[CE_MAXFIELDS], x, pos, nn, *imblob, *impatch, *ftext, nim, nfi, id, crc, a, b, nl, *hs, later;
+    int nb, *bk, *bkind, *bcrc, *bsize, *bid, nt, *tk, *tid;
     char *info, *buf, *pb;
     if (be->use(build) < 0) { ufprintf(STDERR, "cedb: build %d: %s\n", build, ce_err); return -1; }
     info = (char *)malloc(4096);
     cb = (char *)malloc(CB);
     if (!info || !cb) { ufprintf(STDERR, "cedb: no memory\n"); return -1; }
     if (be->info(build, info, 4096) < 0) { ufprintf(STDERR, "cedb: build %d: no build.txt\n", build); return -1; }
-    if (cepg_schema(c) < 0) return failed(c, "the schema");
-    if (q1(c, "SELECT 1 FROM ce_builds WHERE id = ", build, "") < 0) return failed(c, "ce_builds");
-    if (c->nr) { ufprintf(STDERR, "cedb: build %d is in the database already; builds are never rewritten (cedb drop it first)\n", build); return -1; }
+    // the tables in the load's own transaction: a table it makes, with wal_level minimal,
+    // is filled with no WAL
     if (pgw_query(c, "BEGIN") < 0) return failed(c, "BEGIN");
+    // (made only when one is missing: each statement is dear)
+    if (pgw_query(c, "SELECT count(*) FROM pg_tables WHERE tablename IN ('ce_builds', 'ce_blobparts', 'ce_texts', 'ce_images', 'ce_files', 'ce_imgfiles',"
+                     " 'ce_funcs', 'ce_syms', 'ce_rows', 'ce_refs', 'ce_locals', 'ce_names', 'ce_strs')") < 0) return failed(c, "the tables");
+    if (uatoi(pgw_val(c, 0, 0)) != 13 && cepg_schema(c, 1) < 0) return failed(c, "the schema");
+    if (q1(c, "SELECT 1 FROM ce_builds WHERE id = ", build, "") < 0) return failed(c, "ce_builds");
+    if (c->nr) {
+        ufprintf(STDERR, "cedb: build %d is in the database already; builds are never rewritten (cedb drop it first)\n", build);
+        pgw_query(c, "ROLLBACK");
+        return -1;
+    }
+    // the indexes: when they are not there yet (a first load), made after the data, a sort
+    // each, not kept up row by row (cedb load --index-first: before it, as later loads)
+    if (pgw_query(c, "SELECT count(*) FROM pg_indexes WHERE indexname = 'ce_rows_off'") < 0) return failed(c, "the indexes");
+    later = !cepg_index_first && uatoi(pgw_val(c, 0, 0)) == 0;
+    if (!later && cepg_schema(c, 2) < 0) return failed(c, "the indexes");
     // the blobs and texts there already, by key
     nkeys = 0;
     if (pgw_query(c, "SELECT kind, crc, size, id FROM ce_blobparts WHERE part = 0") < 0) return failed(c, "ce_blobparts");
@@ -279,92 +364,105 @@ int cepg_load(struct ce_be *be, struct pgw *c, int build, int quiet) {
     imblob = (int *)malloc((nim + 1) * sizeof(int)); impatch = (int *)malloc((nim + 1) * sizeof(int));
     ftext = (int *)malloc((nfi + 1) * sizeof(int));
     buf = (char *)malloc(65536);
-    if (!imblob || !impatch || !ftext || !buf) { ufprintf(STDERR, "cedb: no memory\n"); return failed(c, "memory"); }
+    // the new blobs (two an image at most) and texts: which image or file, kind, CRC, size, id
+    bk = (int *)malloc((2 * nim + 1) * sizeof(int)); bkind = (int *)malloc((2 * nim + 1) * sizeof(int));
+    bcrc = (int *)malloc((2 * nim + 1) * sizeof(int)); bsize = (int *)malloc((2 * nim + 1) * sizeof(int));
+    bid = (int *)malloc((2 * nim + 1) * sizeof(int));
+    tk = (int *)malloc((nfi + 1) * sizeof(int)); tid = (int *)malloc((nfi + 1) * sizeof(int));
+    if (!imblob || !impatch || !ftext || !buf || !bk || !bkind || !bcrc || !bsize || !bid || !tk || !tid) { ufprintf(STDERR, "cedb: no memory\n"); return failed(c, "memory"); }
 
-    // each image, and its patch table, as a blob (or the one there already)
+    // each image, and its patch table, as a blob (or the one there already): first which are
+    // new (a key of its own, -2 and below, until the ids come), then their ids in one query,
+    // then all of them in one COPY. A statement costs PostgreSQL far more than a row here
+    nb = 0;
     k = 0;
     while (k < nim) {
         be->rec(CE_IMAGES, k, r);
-        size = r[IM_SIZE]; crc = r[IM_CRC];
-        if ((id = haveblob(0, crc, size)) < 0) {
-            if ((id = nextid(c, "ce_blob_ids")) < 0) return failed(c, "a blob's id");
-            if ((t = putblob(be, c, id, 0, crc, size, k, 0, buf)) == -2) { ufprintf(STDERR, "cedb: image %d cannot be read\n", k); return failed(c, "an image"); }
-            if (t < 0) return failed(c, "an image's blob");
-            addkey(0, crc, size, id);
+        if ((id = haveblob(0, r[IM_CRC], r[IM_SIZE])) == -1) {
+            id = -2 - nb; addkey(0, r[IM_CRC], r[IM_SIZE], id);
+            bk[nb] = k; bkind[nb] = 0; bcrc[nb] = r[IM_CRC]; bsize[nb] = r[IM_SIZE]; ++nb;
         }
         imblob[k] = id;
-        // the patch table: the image's run of patch.rec, 3 u32s (addr, type, val), little-endian
-        n = r[IM_NPATCH];
-        pb = (char *)malloc(n * 12 + 4);
-        if (!pb) return failed(c, "memory");
-        j = 0;
-        while (j < n) {
-            be->rec(CE_PATCHES, r[IM_PATCH0] + j, p);
-            w = 0;
-            while (w < 3) {
-                t = p[PT_ADDR + w];
-                pb[12 * j + 4 * w] = t & 255; pb[12 * j + 4 * w + 1] = (t >> 8) & 255;
-                pb[12 * j + 4 * w + 2] = (t >> 16) & 255; pb[12 * j + 4 * w + 3] = (t >> 24) & 255;
-                ++w;
-            }
-            ++j;
-        }
-        crc = crc32_(pb, n * 12);
-        if ((id = haveblob(1, crc, n * 12)) < 0) {
-            if ((id = nextid(c, "ce_blob_ids")) < 0) return failed(c, "a blob's id");
-            if (putblob(be, c, id, 1, crc, n * 12, 0, pb, buf) < 0) return failed(c, "a patch table's blob");
-            addkey(1, crc, n * 12, id);
-        }
+        if (!(pb = patchtab(be, r, &n))) return failed(c, "memory");
+        crc = crc32_(pb, n);
         free(pb);
+        if ((id = haveblob(1, crc, n)) == -1) {
+            id = -2 - nb; addkey(1, crc, n, id);
+            bk[nb] = k; bkind[nb] = 1; bcrc[nb] = crc; bsize[nb] = n; ++nb;
+        }
         impatch[k] = id;
         ++k;
     }
+    if (newids(c, "ce_blob_ids", nb, bid) < 0) return failed(c, "the blobs' ids");
+    if (nb) {
+        if (cbegin(c, "COPY ce_blobparts (id, part, psize, kind, crc, size, bytes) FROM STDIN", 7, 1) < 0) return failed(c, "COPY ce_blobparts");
+        j = 0;
+        while (j < nb) {
+            be->rec(CE_IMAGES, bk[j], r);
+            if (bkind[j] == 0) {
+                if (putparts(be, c, bid[j], 0, bcrc[j], bsize[j], bk[j], 0, buf) < 0) { ufprintf(STDERR, "cedb: image %d cannot be read\n", bk[j]); return failed(c, "an image"); }
+            } else {
+                if (!(pb = patchtab(be, r, &n))) return failed(c, "memory");
+                putparts(be, c, bid[j], 1, bcrc[j], bsize[j], 0, pb, buf);
+                free(pb);
+            }
+            ++j;
+        }
+        if (cend(c) < 0) return failed(c, "ce_blobparts");
+    }
+    k = 0; while (k < nim) { imblob[k] = realid(imblob[k], bid); impatch[k] = realid(impatch[k], bid); ++k; }
     say_(quiet, "images: ", uitoa(nim, num));
 
-    // each stored source text, once (its line starts beside it)
+    // each stored source text, once (its line starts beside it): which are new, their ids, one COPY
+    nt = 0;
     k = 0;
     while (k < nfi) {
         be->rec(CE_FILES, k, r);
         ftext[k] = -1;
         if (r[FI_FLAGS] & FF_TEXT) {
-            if ((id = haveblob(2, r[FI_CRC], r[FI_TEXTLEN])) < 0) {
-                if ((id = nextid(c, "ce_texts_id_seq")) < 0) return failed(c, "ce_texts' id");
-                if (pgw_copyin(c, "COPY ce_texts (id, crc, size, body, lines) FROM STDIN") < 0) return failed(c, "COPY ce_texts");
-                cn = 0; cfail = 0;
-                cnum(c, id, '\t'); cnum(c, r[FI_CRC], '\t'); cnum(c, r[FI_TEXTLEN], '\t');
-                j = 0;
-                while (j < r[FI_TEXTLEN]) {
-                    t = be->text(r[FI_TEXT] + j, buf, r[FI_TEXTLEN] - j < 32768 ? r[FI_TEXTLEN] - j : 32768);
-                    if (t <= 0) break;
-                    a = 0;
-                    while (a < t) {                                  // escaped as cstr does, without its end
-                        if (buf[a] == '\\') cput(c, "\\\\", 2);
-                        else if (buf[a] == '\t') cput(c, "\\t", 2);
-                        else if (buf[a] == '\n') cput(c, "\\n", 2);
-                        else if (buf[a] == '\r') cput(c, "\\r", 2);
-                        else cput(c, buf + a, 1);
-                        ++a;
-                    }
-                    j = j + t;
-                }
-                cch(c, '\t'); cch(c, '{');
-                nl = r[FI_NLINES];
-                b = 0;
-                while (b < nl) { cnum(c, be->line(r[FI_LINE0] + b), b + 1 < nl ? ',' : '}'); ++b; }
-                if (!nl) cch(c, '}');
-                cch(c, '\n'); cflush(c);
-                if (cfail || pgw_copyend(c) < 0) return failed(c, "a source text");
-                addkey(2, r[FI_CRC], r[FI_TEXTLEN], id);
-            }
+            if ((id = haveblob(2, r[FI_CRC], r[FI_TEXTLEN])) == -1) { id = -2 - nt; addkey(2, r[FI_CRC], r[FI_TEXTLEN], id); tk[nt++] = k; }
             ftext[k] = id;
         }
         ++k;
     }
+    if (newids(c, "ce_texts_id_seq", nt, tid) < 0) return failed(c, "the texts' ids");
+    if (nt) {
+        // (text always: its lines are an int4[], whose binary form is PostgreSQL's array's)
+        if (cbegin(c, "COPY ce_texts (id, crc, size, body, lines) FROM STDIN", 5, 0) < 0) return failed(c, "COPY ce_texts");
+        x = 0;
+        while (x < nt) {
+            be->rec(CE_FILES, tk[x], r);
+            cnum(c, tid[x], '\t'); cnum(c, r[FI_CRC], '\t'); cnum(c, r[FI_TEXTLEN], '\t');
+            j = 0;
+            while (j < r[FI_TEXTLEN]) {
+                t = be->text(r[FI_TEXT] + j, buf, r[FI_TEXTLEN] - j < 32768 ? r[FI_TEXTLEN] - j : 32768);
+                if (t <= 0) break;
+                a = 0;
+                while (a < t) {                                  // escaped as cstr does, without its end
+                    if (buf[a] == '\\') cput(c, "\\\\", 2);
+                    else if (buf[a] == '\t') cput(c, "\\t", 2);
+                    else if (buf[a] == '\n') cput(c, "\\n", 2);
+                    else if (buf[a] == '\r') cput(c, "\\r", 2);
+                    else cput(c, buf + a, 1);
+                    ++a;
+                }
+                j = j + t;
+            }
+            cch(c, '\t'); cch(c, '{');
+            nl = r[FI_NLINES];
+            b = 0;
+            while (b < nl) { cnum(c, be->line(r[FI_LINE0] + b), b + 1 < nl ? ',' : '}'); ++b; }
+            if (!nl) cch(c, '}');
+            cch(c, '\n');
+            ++x;
+        }
+        if (cend(c) < 0) return failed(c, "ce_texts");
+    }
+    k = 0; while (k < nfi) { if (ftext[k] != -1) ftext[k] = realid(ftext[k], tid); ++k; }
     say_(quiet, "files: ", uitoa(nfi, num));
 
     // the tables, a COPY each
-    if (pgw_copyin(c, "COPY ce_images FROM STDIN") < 0) return failed(c, "COPY ce_images");
-    cn = 0; cfail = 0;
+    if (cbegin(c, "COPY ce_images FROM STDIN", 3 + (IM_N - IM_SIZE) + 2, 1) < 0) return failed(c, "COPY ce_images");
     k = 0;
     while (k < nim) {
         be->rec(CE_IMAGES, k, r);
@@ -374,30 +472,27 @@ int cepg_load(struct ce_be *be, struct pgw *c, int build, int quiet) {
         cnum(c, imblob[k], '\t'); cnum(c, impatch[k], '\n');
         ++k;
     }
-    cflush(c);
-    if (cfail || pgw_copyend(c) < 0) return failed(c, "ce_images");
+    if (cend(c) < 0) return failed(c, "ce_images");
 
-    if (pgw_copyin(c, "COPY ce_files FROM STDIN") < 0) return failed(c, "COPY ce_files");
-    cn = 0; cfail = 0;
+    if (cbegin(c, "COPY ce_files FROM STDIN", 9, 1) < 0) return failed(c, "COPY ce_files");
     k = 0;
     while (k < nfi) {
         be->rec(CE_FILES, k, r);
         cnum(c, build, '\t'); cnum(c, r[FI_ID], '\t');
         n = be->str(r[FI_PATH], sb, 1100); cstr(c, sb, n, '\t');
         cnum(c, r[FI_SIZE], '\t'); cnum(c, r[FI_CRC], '\t'); cnum(c, r[FI_FLAGS], '\t');
-        if (ftext[k] < 0) cput(c, "\\N\t", 3); else cnum(c, ftext[k], '\t');
+        if (ftext[k] < 0) cnull(c, '\t'); else cnum(c, ftext[k], '\t');
         cnum(c, r[FI_TEXTLEN], '\t'); cnum(c, r[FI_NLINES], '\n');
         ++k;
     }
-    cflush(c);
-    if (cfail || pgw_copyend(c) < 0) return failed(c, "ce_files");
+    if (cend(c) < 0) return failed(c, "ce_files");
 
     // the plain tables
     {
         x = 0;
         while (x < 7) {
-            if (pgw_copyin(c, tq[x]) < 0) return failed(c, tq[x]);
-            cn = 0; cfail = 0;
+            pos = tt[x] == CE_ROWS || tt[x] == CE_REFS || tt[x] == CE_NAMES;
+            if (cbegin(c, tq[x], 1 + pos + tf[x] + (tt[x] == CE_FUNCS), 1) < 0) return failed(c, tq[x]);
             nn = be->count(tt[x]);
             k = 0;
             while (k < nn && !cfail) {
@@ -423,8 +518,7 @@ int cepg_load(struct ce_be *be, struct pgw *c, int build, int quiet) {
                 }
                 ++k;
             }
-            cflush(c);
-            if (cfail || pgw_copyend(c) < 0) return failed(c, tq[x]);
+            if (cend(c) < 0) return failed(c, tq[x]);
             say_(quiet, tn[x], uitoa(nn, num));
             ++x;
         }
@@ -441,8 +535,7 @@ int cepg_load(struct ce_be *be, struct pgw *c, int build, int quiet) {
         ++k;
     }
     sortints(hs, n);
-    if (pgw_copyin(c, "COPY ce_strs (build, s, name) FROM STDIN") < 0) return failed(c, "COPY ce_strs");
-    cn = 0; cfail = 0;
+    if (cbegin(c, "COPY ce_strs (build, s, name) FROM STDIN", 3, 1) < 0) return failed(c, "COPY ce_strs");
     k = 0; j = 0;
     while (k < n) {
         if (!k || hs[k] != hs[k - 1]) {
@@ -452,16 +545,18 @@ int cepg_load(struct ce_be *be, struct pgw *c, int build, int quiet) {
         }
         ++k;
     }
-    cflush(c);
     free((char *)hs);
-    if (cfail || pgw_copyend(c) < 0) return failed(c, "ce_strs");
+    if (cend(c) < 0) return failed(c, "ce_strs");
     say_(quiet, "strs: ", uitoa(j, num));
 
     // the build, last: it is loaded when this row is there and the transaction ends
-    if (pgw_copyin(c, "COPY ce_builds (id, info) FROM STDIN") < 0) return failed(c, "COPY ce_builds");
-    cn = 0; cfail = 0;
-    cnum(c, build, '\t'); cstr(c, info, ustrlen(info), '\n'); cflush(c);
-    if (cfail || pgw_copyend(c) < 0) return failed(c, "ce_builds");
+    if (later) {
+        if (cepg_schema(c, 2) < 0) return failed(c, "the indexes");
+        say_(quiet, "indexes: made after the data", 0);
+    }
+    if (cbegin(c, "COPY ce_builds (id, info) FROM STDIN", 2, 1) < 0) return failed(c, "COPY ce_builds");
+    cnum(c, build, '\t'); cstr(c, info, ustrlen(info), '\n');
+    if (cend(c) < 0) return failed(c, "ce_builds");
     if (pgw_query(c, "COMMIT") < 0) return failed(c, "COMMIT");
     if (pgw_query(c, "ANALYZE") < 0) ufprintf(STDERR, "cedb: ANALYZE: %s\n", c->err);
     free(info); free(buf); free((char *)imblob); free((char *)impatch); free((char *)ftext);
@@ -878,9 +973,13 @@ int pgx_imagebypath(char *path) {
     return pgx_int(0, 0);
 }
 
-// ---- the blobs: images and patch tables, a part at a time, LRU ----
-// A part kept is (blob, its start in the blob, its bytes); a blob's part size is its rows'
-// psize, which the query divides by, so that the part holding any offset is one row.
+// ---- the blobs: images and patch tables, a slice at a time, LRU ----
+// A slice kept is (blob, its start in the blob, its bytes): SLICE bytes of a part, from a
+// multiple of SLICE in it (all of a part smaller). A blob's part size is its rows' psize, which
+// the query divides by, so that the part holding any offset is one row, and substring takes
+// the slice from it (cheap: STORAGE EXTERNAL). A function's code is a few hundred bytes; a
+// whole 1 MB part was 2 MB of hex to send and decode, and four of them filled the cache.
+enum { SLICE = 65536 };
 enum { NBLOB = 256 };
 static int blid[NBLOB], blat[NBLOB], blsz[NBLOB], bltick[NBLOB], nblob, btick, btotal;
 static char *bldat[NBLOB];
@@ -895,8 +994,9 @@ static char *px_part(int id, int off, int *at, int *len) {
         }
         ++k;
     }
-    pq_start(); pq_s("SELECT part * psize, bytes FROM ce_blobparts WHERE id = "); pq_n(id);
-    pq_s(" AND part = "); pq_n(off); pq_s(" / psize");
+    pq_start(); pq_s("SELECT part * psize + ("); pq_n(off); pq_s(" - part * psize) / "); pq_n(SLICE); pq_s(" * "); pq_n(SLICE);
+    pq_s(", substring(bytes FROM ("); pq_n(off); pq_s(" - part * psize) / "); pq_n(SLICE); pq_s(" * "); pq_n(SLICE); pq_s(" + 1 FOR "); pq_n(SLICE);
+    pq_s(") FROM ce_blobparts WHERE id = "); pq_n(id); pq_s(" AND part = "); pq_n(off); pq_s(" / psize");
     if (pqrun() < 0 || pxc->nr != 1 || !(v = pgw_val(pxc, 0, 1))) return 0;
     l = pgw_len(pxc, 0, 1);
     n = (l - 2) / 2;

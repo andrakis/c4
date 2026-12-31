@@ -736,6 +736,22 @@ Not needed after all: `memrchr`, `strverscmp`, `strsignal`, and
 | `0031-less-lineno-word` | `less` keeps each line's number in the `sizeof(uint32_t)` bytes before it, not 4: C4IX's `uint32_t` is a word, 8 bytes at 64 bits, and the store wrote over the line's first 4 bytes, so every line showed empty |
 | `0026-ar-size-limit-unsigned` | `ar`'s size limit `MAX10CHARS`, `UINT_MAX-1` in an enum, compared as a `long long` literal (4294967294 at 32 bits): an enum constant is an `int` (C99 6.7.2.2), so it was -2, and with plan-2gb A4's 8-byte `off_t` at 32 bits every member was "bigger than ar can handle" (gcc makes the constant unsigned) |
 
+The re-vendor of 2026-12-31 (plan-shtools, the user's three groups) added,
+to both builds: `pwd`, `kill`, `killall` and `test` (with `[` and `[[`),
+which `c4ix-sh` has only as builtins, and a builtin is not what a program
+can run (perl's `` `pwd` `` and `Cwd`'s `/bin/pwd`, `find -exec test`,
+`xargs kill`): those three and `[` are in `/bin`. In `/usr/bin`: `dd`, `du`,
+`cksum`, `sum`, `md5sum`, `sha1sum`, `sha256sum`, `sha512sum`, `base64`,
+`nohup`, `tty`, `yes`, `nproc`, `printenv`, `which`, `time`, `truncate`,
+`link`, `unlink`, `tac`, `rev`, `fold`, `paste`, `nl`, `expand`, `unexpand`,
+`split`, `strings`, `hexdump`, `xxd`, `watch`, `cal`, `factor`, `tsort`,
+`usleep`, `logname`, `shuf`, and `gzip`, `zcat`, `bzip2`, `bunzip2`, `bzcat`,
+`unxz`, `xzcat`, `unzip`, `cpio` and `patch`. `gunzip` stays C4IX's
+`/bin/gunzip` (Busybox's is in `/usr/busybox/bin`). Busybox has no `join` or
+`pathchk`. `test-c4ix-shtools` runs each on fixed inputs at 32 and 64 bits
+(`src/c4ix/tests/shtools.sh`, by `/bin/ash`; `shtools.xz` and `shtools.zip`
+are its data, which nothing in C4IX makes).
+
 The re-vendor of 2026-12-27 (plan-shell D11) added `timeout`, `seq`, `less`,
 `uptime`, `reset`, `clear` and `stty` to both builds (`src/tests/bbport/bb-config.sh`),
 in `/usr/bin` from the NOMMU one, with `/usr/bin/more` a script that runs

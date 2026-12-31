@@ -53,7 +53,7 @@ const pte = (d, v) => { if (!d) return null; const p = i32[(d >> 2) + ((v >>> 22
 dump = msg => {
   console.log(msg, 'sim', vm.dev.simMs());
   const va = parseInt(/0x([0-9a-f]+) \(/.exec(msg)[1], 16) & ~4095;
-  // the window's books: mmu_win, a struct vspace (vpg, vbits, vnext, hand, npages: plan-procspace P1)
+  // the window's books: mmu_win, a struct vspace (vpg, vbits, vnext, npages: plan-procspace P1)
   const win = sym('mmu_win') >> 2;
   const uoff = g('mmu_uoff'), vpg = i32[win], kdir = g('mmu_kdir');
   const idx = (va - uoff) >> 12;

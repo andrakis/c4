@@ -1287,10 +1287,18 @@ static int link_dsyms(char *path, struct c4r_mod *mods, int n, int k, int *idx, 
     return bad;
 }
 
-// is ADDR inside M's data?
+// is ADDR inside M's data? A user address is compared with the user address
+// of M's data, from its region's record (mmu_uva), and not looked up in the
+// running task's space: that is the spawner's, and M's is the new task's
+// (plan-procspace P2, X4)
 static int mod_is_data(struct c4r_mod *m, int addr) {
-    addr = mmu_phys(addr);
-    return addr >= (int)m->data && addr < (int)m->data + m->memsz + 8;
+    int d, u;
+    d = (int)m->data;
+    if (mmu_uoff && addr >= mmu_uoff) {
+        if ((u = mmu_uva(d)) != d) d = u;
+        else addr = mmu_phys(addr);
+    }
+    return addr >= d && addr < d + m->memsz + 8;
 }
 
 // A cached library keeps its file for as long as the machine runs, and

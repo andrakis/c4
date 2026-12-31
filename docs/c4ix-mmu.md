@@ -491,10 +491,19 @@ P1): each page's region (`vpg`), the pages handed out (`vbits`), where
 the next search starts (`vnext`) and the space's pages (`npages`). There is one so far, `mmu_win`, every task's; a region
 keeps the space its addresses are in (`urgn.vs`), and `MMU_VS(t)` names
 a task's. plan-procspace gives each process one of its own. Every task's pages are at their own user addresses in the
-task's space, and at the same ones in **the kernel's map** (`mmu_kdir`,
-UDIR), which maps every user address there is: kernel mode, which runs
-untranslated, reaches a user address through it (libjs's user window,
-`c4m.js kpa`) as readily as its own. The loop's inline loads and stores
+task's space, and at the same ones in **the kernel's map** (`mmu_kdir`),
+which maps every user address there is. Kernel mode, which runs
+untranslated, reaches a user address through the directory in each CPU's
+**UDIR** register (0x534; libjs's user window, `c4m.js kpa`) as readily as
+its own: since plan-procspace P3 that is the running task's own directory,
+written at each switch beside PTBR (`mmu_switch`), and for a kernel task,
+or a task whose space could not be made, the kernel's map. Where the
+kernel reaches by user address what may not be the running task's -- mmap's
+own reads and writes of a shared map's object, or of a page it made for
+itself (PROT_NONE), from whoever writes the file (`mm_wb`, `mm_fill`,
+`mm_put`); `uspace_read`'s page that is out on swap -- it has the kernel's
+map in UDIR for that moment (`mmu_kreach`, `mmu_kreach_end`). Before P3
+UDIR was always the kernel's map. The loop's inline loads and stores
 stop at the window; `ld32` and the rest, `cstring` and the block opcodes
 take it. So a pointer a task passes in a syscall is one the kernel follows
 as it always did, and nothing in its syscalls changed; and an address the
@@ -1057,13 +1066,18 @@ block). Swap's decisions go by the home: whether a page is out
 never touched (`mmu_bringin`), whether a device holds it (`mmu_pinned`),
 an mmap page's state (`mmu_mapstate`, `mmu_mapsplit`).
 
-Until kernel mode reaches a task's memory through that task's own
-directory (UDIR written at each switch, the step after this one), it
-still goes through the kernel's map, so every change of a page's state is
-written there too, the same word, and what tears a region down
-(`mmu_frames_release`, `mmu_mapdrop`, `mmu_unalias`) still reads its
-slots there. `mmu_homecheck` compares the two wherever swap decides, and
-says once, on the console, where they part:
+Kernel mode reaches the running task's memory through its own directory
+(UDIR, above), so the engine finds a page of it that is out by the slot
+in the task's own entry (`kswap`), and a device's use pins that entry
+(`kernel_phys`, and the entry of the space a device walked: `dma_phys`,
+`mmu.js dmaPhys`). A shared map's object page is pinned in whichever view
+a device used it through, so swap and compaction look at every view's
+entry before they take it (`mmu_objunmap`). The kernel's map stays whole
+until P4 ends it: every change of a page's state is written there too,
+the same word, a kernel task and `mmu_kreach` go by it, and what tears a
+region down (`mmu_frames_release`, `mmu_mapdrop`, `mmu_unalias`) still
+reads its slots there. `mmu_homecheck` compares the two wherever a page
+comes back in, and says once, on the console, where they part:
 
     mmu: in: the page at 0x... of task N's region: its space has ..., the kernel's map ... (plan-procspace P3)
 
@@ -1107,8 +1121,10 @@ task's own directory has at such a page. That directory is a register of
 each CPU's, **TDIR** (0x538), which `mmu_switch` writes: the task's
 directory for a user task, 0 for a kernel task. So a syscall that follows
 the child's pointer reaches the child's copy, and the parent's reaches
-the parent's. (par.js passes the asker's TDIR with its UDIR; the pin bit
-stays in the kernel's map's entry.) The kernel finds the region at such
+the parent's. (par.js passes the asker's TDIR with its UDIR.) Since UDIR
+became the running task's own directory (P3) a syscall's reach finds its
+own copy there directly; TDIR is what a kernel task, or `mmu_kreach`, on
+the kernel's map, goes by. The kernel finds the region at such
 an address in the task's own list (`mmu_rgn_in`, `mmu_mine`).
 
 Pages that share an address neither move nor go out (`MMU_RCAN` leaves

@@ -154,7 +154,18 @@ static int mm_pte(int prot) { return !prot ? 0 : PTE_P | PTE_U | ((prot & PROT_W
 // them in one write, through a description of its own made for it and not
 // kept (one kept open to write would hold a disk's file in RAM for as long
 // as the map lasts: vfs.c, "a disk's big files"). 0, or -EIO
+static int mm_wb1(struct task *t, struct umap *m, int a, int n);
 static int mm_wb(struct task *t, struct umap *m, int a, int n) {
+    int o, r;
+    // (the pages by their user addresses, through the kernel's map, whoever
+    // is running: mmu_kreach)
+    if (!MM_WB(m) || !m->b->sum) return 0;
+    o = mmu_kreach();
+    r = mm_wb1(t, m, a, n);
+    mmu_kreach_end(o);
+    return r;
+}
+static int mm_wb1(struct task *t, struct umap *m, int a, int n) {
     struct file *wf;
     c4off at, end;
     int p, q, k, h, *s, r;
@@ -192,8 +203,18 @@ static int mm_wb(struct task *t, struct umap *m, int a, int n) {
     return r;
 }
 
-// M's pages from A, N bytes, as its file has them: zeros past its end
+// M's pages from A, N bytes, as its file has them: zeros past its end. (By
+// their user addresses, through the kernel's map: a page made for the
+// kernel alone, PROT_NONE, is not in the task's own space: mmu_kreach)
+static int mm_fill1(struct umap *m, int a, int n);
 static int mm_fill(struct umap *m, int a, int n) {
+    int o, r;
+    o = mmu_kreach();
+    r = mm_fill1(m, a, n);
+    mmu_kreach_end(o);
+    return r;
+}
+static int mm_fill1(struct umap *m, int a, int n) {
     c4off at, end;
     int k;
     memset((char *)a, 0, n);
@@ -981,7 +1002,11 @@ int mm_prefork(struct task *t) {
 // made, each reached and its sum taken again (one not made yet will be read
 // from the file, which has them already)
 static void mm_put(struct task *t, struct umap *m, int d, char *src, int n) {
-    int a, k;
+    int a, k, o;
+    // (an object's pages, at their user addresses, through the kernel's map:
+    // the writer need have no view of them, mmu_kreach. SRC, the writer's
+    // own buffer, is reached there too, as it was before plan-procspace P3)
+    o = mmu_kreach();
     while (n > 0) {
         a = d & ~(MM_PAGE - 1);
         k = a + MM_PAGE - d < n ? a + MM_PAGE - d : n;
@@ -993,6 +1018,7 @@ static void mm_put(struct task *t, struct umap *m, int d, char *src, int n) {
         if (src) src = src + k;
         n = n - k;
     }
+    mmu_kreach_end(o);
 }
 
 // What a file's reads, writes, cuts and syncs look at: under the window, its

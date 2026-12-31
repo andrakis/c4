@@ -286,6 +286,9 @@ bash src/c4pc/tests/test-c4ix-openunlink.sh || fail=1
 # ... by libc, another task's open file too (test-c4ix-unlinkopen.sh): 32 bits on both kernels, and 64
 if [ -z "${NO_W64:-}" ]; then bash src/c4pc/tests/test-c4ix-unlinkopen.sh || fail=1
 else UO_BITS=32 bash src/c4pc/tests/test-c4ix-unlinkopen.sh || fail=1; fi
+# plan-shtools' Busybox programs (test-c4ix-shtools.sh): 32 bits, and 64
+if [ -z "${NO_W64:-}" ]; then bash src/c4pc/tests/test-c4ix-shtools.sh || fail=1
+else SH_BITS=32 bash src/c4pc/tests/test-c4ix-shtools.sh || fail=1; fi
 # File times, and the date set (test-c4ix-times.sh): 32 and 64 bits
 bash src/c4pc/tests/test-c4ix-times.sh || fail=1
 # Busybox's tail, against the host's, ftpd's timeout and ping's

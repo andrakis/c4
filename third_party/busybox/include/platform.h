@@ -200,7 +200,10 @@
 # error "Can't determine endianness"
 #endif
 
-#if ULONG_MAX > 0xffffffff
+/* ... and on C4IX at either word: libc's bswap_64 (byteswap.h) is a macro
+ * for both, and bb_bswap_64.c is a unit the host builds bb-vendor.sh
+ * takes its list from never link */
+#if ULONG_MAX > 0xffffffff || defined(__c4__)
 /* inline 64-bit bswap only on 64-bit arches */
 # define bb_bswap_64(x) bswap_64(x)
 #endif
@@ -273,15 +276,42 @@ typedef uint64_t bb__aliased_uint64_t FIX_ALIASING;
 #endif
 
 /* Unaligned, fixed-endian accessors */
+#ifdef __c4__
+/* C4IX (c4lc): no statement expressions, and uint32_t is a word, 8 bytes
+ * at 64 bits, which a 4-byte memcpy fills only half of: the four bytes put
+ * together as little and big endian say */
+static uint32_t bb_get_le32_c4(const void *p)
+{
+	const unsigned char *b = (const unsigned char *)p;
+	return (uint32_t)b[0] | ((uint32_t)b[1] << 8) | ((uint32_t)b[2] << 16) | ((uint32_t)b[3] << 24);
+}
+static uint32_t bb_get_be32_c4(const void *p)
+{
+	const unsigned char *b = (const unsigned char *)p;
+	return ((uint32_t)b[0] << 24) | ((uint32_t)b[1] << 16) | ((uint32_t)b[2] << 8) | (uint32_t)b[3];
+}
+# define get_unaligned_le32(buf) bb_get_le32_c4(buf)
+# define get_unaligned_be32(buf) bb_get_be32_c4(buf)
+/* ... and what reads 4 bytes into a uint32_t (gunzip's trailer, od and
+ * hexdump's dump.c, open_transformer): all of the word set (little endian,
+ * libc's endian.h) */
+# undef move_from_unaligned32
+# define move_from_unaligned32(v, u32p) ((v) = bb_get_le32_c4(u32p))
+#else
 #define get_unaligned_le32(buf) ({ uint32_t v; move_from_unaligned32(v, buf); SWAP_LE32(v); })
 #define get_unaligned_be32(buf) ({ uint32_t v; move_from_unaligned32(v, buf); SWAP_BE32(v); })
+#endif
 #define put_unaligned_le32(val, buf) move_to_unaligned32(buf, SWAP_LE32(val))
 #define put_unaligned_be32(val, buf) move_to_unaligned32(buf, SWAP_BE32(val))
 
 /* unxz needs an aligned fixed-endian accessor.
  * (however, the compiler does not realize it's aligned, the cast is still necessary)
  */
+#ifdef __c4__
+# define get_le32(u32p) bb_get_le32_c4(u32p)
+#else
 #define get_le32(u32p) ({ uint32_t v = *(bb__aliased_uint32_t*)(u32p); SWAP_LE32(v); })
+#endif
 
 
 /* ---- Size-saving "small" ints (arch-dependent) ----------- */

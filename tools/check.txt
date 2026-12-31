@@ -186,6 +186,7 @@ test-compat32-table  quick  needs=python  src/c4ix/compat32.tab against sys.c's 
 test-c4pc-compat-engine quick  a 32-bit task on the 64-bit engine's MMU, no C4IX: tables, traps and a fault by hand at each word (plan-compat32 C1); seconds
 test-c4pc-levels quick  the 64-bit engine's three levels and ASID-tagged TLB, no C4IX: a task at 40 GB, two spaces at one address, VTOP, a 32-bit task (plan-bigva B2); seconds
 test-c4ix-compat32   quick  a 32-bit program on the 64-bit C4IX under c4pc-host64w, beside a 64-bit one (plan-compat32 C2); seconds
+test-c4pc-atom1      quick  CAS, XCHG and FADD as instructions on one CPU: bare, and in C4IX at both words, c4pc-host, c4pc-host64w and libjs (plan-pgaccel A1); seconds
 test-c4ix-compat32-doom full   needs=games,python  the 32-bit Doom in a 32-bit task on the 64-bit C4IX, its frame and sound (plan-compat32 C5); needs c4bb-images
 test-c4pc-forkmem    full   needs=e2fsprogs  a 64-bit C4IX past 768 MB of memory, two-page directories: fork, swap and mmap at -m 1024 and 1536; laid out in 1.75 GB past it; --all-memory as before; 32-bit unchanged (plan-bigva); needs c4bb-images; a few minutes
 test-c4pc-ringwrap   full   needs=e2fsprogs  the display's command ring past 2^31 words (64-bit C4IX) and 2^32 (32-bit) in c4pc-host64w and c4pc-host: every word read, the last frame shown (c4pc-dispwatch, the Cyron control's frozen desktop); needs c4bb-images; under a minute
@@ -222,6 +223,8 @@ test-c4ix-mv         in     of=test-c4pc
 test-c4ix-openunlink in     of=test-c4pc
 test-c4ix-unlinkopen in     of=test-c4pc  by libc: a file unlinked open, and one another task has open (PostgreSQL's pid file and pg_ctl), in RAM and on ext2, e2fsck after; 32 bits on both kernels and through compat32, 64; a minute
 test-c4ix-unlinkopen32 in   of=test-c4pc  the same, 32 bits alone (NO_W64)
+test-c4ix-shtools    in     of=test-c4pc  plan-shtools' Busybox programs: pwd, kill and test as programs, the small text and file tools, the sums, gzip/bzip2/xz/unzip/cpio and patch on fixed inputs, by /bin/ash; 32 and 64 bits; a minute
+test-c4ix-shtools32  in     of=test-c4pc  the same, 32 bits alone (NO_W64)
 test-c4ix-perm       in     of=test-c4pc
 test-c4ix-priv       in     of=test-c4pc
 test-c4ix-procpid    in     of=test-c4pc

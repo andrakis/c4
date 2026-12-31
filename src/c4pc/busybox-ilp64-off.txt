@@ -1,0 +1,10 @@
+# busybox-ilp64-off.txt -- Busybox's applets that are wrong where int is a
+# word (ILP64, 64-bit c4lc's default; plan-lp64): md5sum, sha1sum and
+# sha256sum hash in 32-bit arithmetic that has to wrap, and gzip's crc and
+# trailer the same (test-c4ix-shtools, 2026-12-31). The 64-bit disk
+# (src/c4pc/disk64.sh) leaves their names out of /usr/bin and
+# /usr/busybox/bin unless PORTS_LP64=1 builds its Busybox LP64, where they
+# are right; test-c4ix-shtools checks them there and their absence here.
+# Take a name out once its applet is right at ILP64, and the file once
+# LP64 is the 64-bit disk's default (docs/busybox-port.md).
+md5sum sha1sum sha256sum gzip zcat gunzip

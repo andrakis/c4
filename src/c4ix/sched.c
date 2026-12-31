@@ -1345,7 +1345,9 @@ static void task_group_end(struct task *l, int code) {
 // would (smp.c smp_op: CAS's word at sp[2], what it expects at sp[1],
 // the new value at sp[0]; XCHG's and FADD's word at sp[1], the value at
 // sp[0]); the word as it was. A thread library uses them unasked
-// (docs/c4ix-threads.md).
+// (docs/c4ix-threads.md). c4pc and libjs run them themselves on one CPU
+// now (smp.c smp_atomic, plan-pgaccel A1), so this is for engines that
+// still trap: c4bb's board, and the engines from before.
 // A 32-bit program's words, 4 bytes each, sign-extended; and one stored (plan-compat32)
 static int sched_rd4(int a) {
     char *p;
@@ -1442,7 +1444,9 @@ void task_zombify(struct task *t, int code) {
     // while the writer is a zombie -- `cmd | cat` in a shell that waits
     // for both after, forktest's pipes. Only from its own context (exit,
     // its own fault or signal): one killed while it runs on another CPU
-    // may be in a syscall on one of them, and closes them when released.
+    // may be in a syscall on one of them, and one asleep in a syscall is
+    // on its own stack still: theirs close once no CPU is on it (task_shed,
+    // at the next safe point), not when they are reaped.
     // ... and its maps written back to their files now, from its memory, as
     // Linux's are at exit (mmap.c): the parent's read after its wait has them.
     // (A leader a thread's death takes: the thread is in its memory too.)

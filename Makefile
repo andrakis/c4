@@ -4627,6 +4627,12 @@ $(shell mkdir -p .c4pc; [ "$$(cat .c4pc/or1kpg-opt.txt 2>/dev/null)" = "$(OR1K_P
 	bash $(C4PC_SRC)/or1k/pg/pg.sh $(OR1K_DL) .c4pc/or1kgcc $(OR1K_PG_OPT) .c4pc/or1kpg
 or1k-pg: .c4pc/or1kpg/root.stamp
 PHONY += or1k-pg
+# cedb for Linux on OpenRISC (plan-or1kpg O3, src/c4pc/or1k/ce): tools/ce/cedb-host.sh's
+# own build with the guests' cross gcc (make or1k-gcc's), static, serving on every address
+.c4pc/or1kce/cedb: $(C4PC_SRC)/or1k/ce/cedb.sh tools/ce/cedb-host.sh tools/ce/ce-host.h $(wildcard src/c4ix/ce/*.c src/c4ix/ce/*.h) .c4pc/or1kgcc/root.stamp
+	bash $(C4PC_SRC)/or1k/ce/cedb.sh .c4pc/or1kgcc $@
+or1k-cedb: .c4pc/or1kce/cedb
+PHONY += or1k-cedb
 c4pc.iso: $(wildcard .c4pc/efi/efiboot.img) c4pc.elf c4pc64.elf .c4pc/diskz.tar .c4pc/kernel/c4ix32.c4r $(C4PC_IMAGES_DEP) $(C4PC_SRC)/pc/grub.cfg tools/mkpkg.py $(wildcard pkgs/*.txt) \
           .c4pc/grub/c4pc-core.img $(C4PC_SRC)/pc/grub-disk.cfg $(C4PC_ISO64) .c4pc/c4dos.tar \
           c4ke.c4r c4dos-clock.c4r .c4pc/c4ke64.tar .c4pc/c4dos64.tar $(C4PC_OR1K_DEP) $(C4PC_FONTS_DEP) | c4ix-pkgs
@@ -4763,6 +4769,11 @@ PHONY += test-c4pc-or1k
 test-c4pc-or1kpg: c4pc64.elf .c4pc/disk.tar .c4pc/kernel/c4ix32.c4r or1k-set .c4pc/or1kpg/root.stamp
 	bash $(C4PC_TESTS)/test-c4pc-or1kpg.sh
 PHONY += test-c4pc-or1kpg
+# ... with the code engine's store in that PostgreSQL (plan-or1kpg O5): test-ce-pg's store,
+# make or1k-cedb's cedb loading it, every table checked, every answer the oracle's
+test-c4pc-or1kce: c4pc64.elf .c4pc/disk.tar .c4pc/kernel/c4ix32.c4r or1k-set .c4pc/or1kpg/root.stamp .c4pc/or1kce/cedb .c4pc/disk64.tar $(LC32_BIN)
+	OR1K_CE=1 bash $(C4PC_TESTS)/test-c4pc-or1kpg.sh
+PHONY += test-c4pc-or1kce
 # Dropbear on C4IX (docs/c4ix-ssh.md, S0): tools/db-build.sh's dropbearmulti,
 # dbkat and dbbench at 32 and 64 bits; dbkat's known answers and an ed25519
 # key from dropbearkey, whose fingerprint ssh-keygen must agree with, on

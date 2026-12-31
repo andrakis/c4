@@ -43,6 +43,48 @@ echo "PG pgbench-S rc=$?"
 grep -E '^tps|transactions actually processed|failed|^latency' $L/bench-s.out | sed 's/^/PG pgbench-S: /'
 t pgbench_S
 psql $Q -d bench -X -At -c "select pg_database_size('bench')" | sed 's/^/PG size: /'
+# the code engine's store (test-c4pc-or1kce, plan-or1kpg O5), as tools/ce/ce-pg-run.sh runs it
+# in C4IX: /home/ce's cedb loading /home/ce/db's builds into a database ce, each step
+# checked (the checks' lines to $L/chkN.txt), and its requests answered both ways into
+# $L/ans-pg.txt and $L/ans-ces1.txt; every line for the host starts CE
+if [ -d /home/ce ]; then
+  C=/home/ce
+  psql $Q -d postgres -X -q -c 'CREATE ROLE cedb LOGIN' -c "CREATE DATABASE ce OWNER cedb ENCODING 'SQL_ASCII' TEMPLATE template0 LC_COLLATE 'C' LC_CTYPE 'C'"
+  echo "PG createdb rc=$?"
+  check () { psql -h 127.0.0.1 -U cedb -d ce -X -At -f $C/check.sql > $L/chk$1.txt 2>&1; }
+  PART=$(cat $C/part.txt)
+  t ce_begin
+  for b in $(cat $C/builds.txt); do
+    t0=$(date +%s)
+    $C/cedb load $b -D $C/db --part $PART > $L/load$b.out 2>&1
+    echo "CE load $b rc=$? $(( $(date +%s) - t0 )) s"
+  done
+  t ce_load
+  check 1
+  set -- $(cat $C/builds.txt); b=$1
+  $C/cedb load $b -D $C/db --part $PART > $L/again.out 2>&1
+  echo "CE again rc=$? $(grep -c 'never rewritten' $L/again.out)"
+  d=$(cat $C/drop.txt)
+  $C/cedb drop $d > $L/drop.out 2>&1
+  echo "CE drop $d rc=$?"
+  check 2
+  $C/cedb drop 99 > $L/drop99.out 2>&1
+  echo "CE drop99 rc=$? $(grep -c 'is not in the database' $L/drop99.out)"
+  $C/cedb load $d -D $C/db --part $PART > $L/reload.out 2>&1
+  echo "CE reload $d rc=$?"
+  check 3
+  t ce_checks
+  for be in pg ces1; do
+    t0=$(date +%s)
+    if [ $be = pg ]; then $C/cedb -1 -b pg - < $C/req.txt > $L/ans-pg.txt 2> $L/serve-pg.err
+    else $C/cedb -1 -D $C/db - < $C/req.txt > $L/ans-ces1.txt 2> $L/serve-ces1.err; fi
+    echo "CE serve $be rc=$? $(( $(date +%s) - t0 )) s"
+    head -3 $L/serve-$be.err | sed "s/^/CE serve $be: /"
+  done
+  t ce_serve
+  psql -h 127.0.0.1 -U cedb -d ce -X -At -c "select pg_database_size('ce')" | sed 's/^/CE size /'
+  du -s $D | sed 's/^/CE du /'
+fi
 pg_ctl -D $D -w -t 600 -m fast stop > $L/stop.out 2>&1
 echo "PG stop rc=$?"
 t stop

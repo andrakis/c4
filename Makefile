@@ -4219,6 +4219,12 @@ PHONY += test-c4pc-levels
 test-c4ix-compat32: c4pc-host64w c4ix.c4r $(LC32_BIN) .c4pc/disk64.tar src/c4ix/tests/compat32-hello.c src/c4ix/tests/compat32-calls.c src/c4ix/tests/compat32-more.c src/c4ix/tests/compat32-libc.c
 	bash $(C4PC_TESTS)/test-c4ix-compat32.sh < /dev/null
 PHONY += test-c4ix-compat32
+# CAS, XCHG and FADD as instructions on a machine of one CPU, bare and in
+# C4IX at both words, under c4pc-host, c4pc-host64w and libjs (plan-pgaccel
+# A1; test-c4pc-atom1.sh); seconds
+test-c4pc-atom1: c4pc-host c4pc-host64w c4ix.c4r c4sc-host c4sc-host32 c4bb-images .c4pc/disk64.tar src/c4pc/tests/atom-bare.c src/c4ix/tests/atomtest.c
+	bash $(C4PC_TESTS)/test-c4pc-atom1.sh < /dev/null
+PHONY += test-c4pc-atom1
 # ... and the 32-bit Doom on it, with a display and sound (C5): the images'
 # 32-bit c4ix-doom.c4r and libc4ix.c4s, the games' shareware WAD
 test-c4ix-compat32-doom: c4pc-host64w c4ix.c4r .c4pc/disk64.tar

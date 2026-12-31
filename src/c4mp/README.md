@@ -118,6 +118,8 @@ arrive as `TRAP_ILLOP`, so a kernel can emulate them.
 | 77 | `SXI` | emitted by c4lc `-mcisc` | `*(int *)(base + index * 8) = a`, base and index popped. |
 | 78 | `TRAW` | `__c4_termraw(on)` | Put fd 0 in or out of raw mode (`tcsetattr`/`cfmakeraw`). Returns 1 if raw mode is on. A no-op returning 0 when stdin is not a tty. Restored at exit and on SIGTERM/SIGHUP. |
 
+c4mp has the three atomics only with `-cpus`. c4pc and libjs run `CAS`, `XCHG` and `FADD` on a machine with no CPUs too (plan-pgaccel A1); the other processor opcodes still need CPUs there.
+
 There is no lost-wakeup race between `CWAI`'s test and its park: it is one
 instruction, and instructions are atomic here. The atomics are plain
 read-modify-writes for the same reason.

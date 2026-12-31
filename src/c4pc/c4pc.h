@@ -677,6 +677,7 @@ typedef struct par par;
 smp *smp_new(machine *m0, int n, i32 quantum);
 int smp_run(smp *s, i64 max_cycles);
 int smp_op(machine *m, word op);        /* CPUI ... IPI, on the CPU that runs it */
+int smp_atomic(machine *m, word op);    /* CAS, XCHG, FADD: with CPUs or without */
 i64 machine_clock(machine *m);         /* the machine's cycles: the round robin's with CPUs */
 void smp_cpu_reset(machine *m);        /* as at power-on, and when a CPU is started */
 /* the parallel engine (par.c): the CPUs other than 0 on the host's own,

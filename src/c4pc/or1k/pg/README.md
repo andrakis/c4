@@ -68,7 +68,11 @@ bash src/c4pc/or1k/pg/build.sh DL XGCC.tar.gz -Os OUT
 
 pg.sh caches each build in `OR1K_DL/build/pg-KEY`, keyed by build.sh,
 SHA256SUMS, the gcc build and the level, as user.sh does: about 2 minutes on 8
-processors when it is not in the cache. It needs `postgresql-17.12.tar.bz2` and
+processors when it is not in the cache. It builds in `~/or1k-pg-KEY`, a folder
+whose name is fixed for each key. Two builds of a key by the same user are then
+the same bytes. configure records the build's paths in pg_config, postgres,
+Makefile.global and the .pc files, so a different `$HOME` gives different bytes
+in those files. It needs `postgresql-17.12.tar.bz2` and
 `zlib-1.2.8.tar.gz` in `OR1K_DL/userland` (their sha256s are in `SHA256SUMS`;
 PostgreSQL's from ftp.postgresql.org), and `zic` on the build machine.
 

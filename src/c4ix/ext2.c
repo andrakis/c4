@@ -1259,6 +1259,69 @@ int ext2_unlink(struct e2fs *fs, int dir, char *name) {
     else links_add(fs, ino, 0 - 1);
     return 0;
 }
+// ---- files open with no name ----
+//
+// A file's last name removed while it is still open (unlink, a rename
+// over it: POSIX keeps the file till its last close) leaves its inode
+// with no links and its blocks where they are, on the superblock's list
+// of orphans as ext3 keeps it: s_last_orphan the first, each one's dtime
+// the next. At the last close the VFS frees it (ext2_orphan_drop). A
+// machine stopped before then: the check at its next mount frees what has
+// no links (e2_check), and a clean mount frees what the list still holds
+// (orphans_free) -- an unmount with one still open was forced
+static int sb_orphans(struct e2fs *fs) { return rd32(fs->sb + 232); }
+static void sb_orphans_set(struct e2fs *fs, int ino) { wr32(fs->sb + 232, ino); fs->sb_dirty = 1; }
+// NAME's entry removed from DIR, its file (not a directory) kept: a link
+// fewer where it has others, else on the orphan list. 0, or -1
+int ext2_orphan(struct e2fs *fs, int dir, char *name) {
+    char ib[256];
+    int ino;
+    if (fs->ro || !e2_cmp(name, ".") || !e2_cmp(name, "..")) return 0 - 1;
+    if (!(ino = ext2_lookup(fs, dir, name)) || iget(fs, ino, ib) < 0) return 0 - 1;
+    if ((i_mode(ib) & S_IFMT) == S_IFDIR) return 0 - 1;
+    if (!dir_remove(fs, dir, name)) return 0 - 1;
+    if (i_links(ib) > 1) return links_add(fs, ino, 0 - 1);
+    wr16(ib + 26, 0);
+    wr32(ib + 12, e2_now(fs));                  // ctime
+    wr32(ib + 20, sb_orphans(fs));              // dtime: the list's next
+    if (iput(fs, ino, ib) < 0) return 0 - 1;
+    sb_orphans_set(fs, ino);
+    return 0;
+}
+// orphan INO's last close: off the list, and freed as an unlinked file is
+void ext2_orphan_drop(struct e2fs *fs, int ino) {
+    char ib[256], pb[256];
+    int p, nx, n;
+    if (fs->ro || iget(fs, ino, ib) < 0 || !i_mode(ib) || i_links(ib)) return;
+    nx = rd32(ib + 20);
+    if (sb_orphans(fs) == ino) sb_orphans_set(fs, nx);
+    else {
+        p = sb_orphans(fs); n = 0;
+        while (p && n < fs->inodes && iget(fs, p, pb) >= 0) {
+            if (rd32(pb + 20) == ino) { wr32(pb + 20, nx); iput(fs, p, pb); break; }
+            p = rd32(pb + 20);
+            ++n;
+        }
+    }
+    inode_drop(fs, ino);
+}
+// a clean mount's orphans, left by an unmount that did not wait: freed
+static void orphans_free(struct e2fs *fs) {
+    char ib[256];
+    int ino, n;
+    n = 0;
+    while ((ino = sb_orphans(fs)) && n < fs->inodes) {
+        // not an orphan (a list someone else broke): the rest left to e2fsck
+        if (ino < fs->first_ino || iget(fs, ino, ib) < 0 || !i_mode(ib) || i_links(ib)) break;
+        sb_orphans_set(fs, rd32(ib + 20));
+        inode_drop(fs, ino);
+        ++n;
+    }
+    if (sb_orphans(fs)) sb_orphans_set(fs, 0);
+    if (n) klog("ext2: %s: %d files left open with no name freed\n", blk_nm(fs->dev), n);
+    if (fs->sb_dirty) e2_flush(fs);
+}
+
 // a second name NAME in DIR for inode INO (not a directory). 0, or -1
 int ext2_link(struct e2fs *fs, int dir, char *name, int ino) {
     char ib[256];
@@ -1269,13 +1332,17 @@ int ext2_link(struct e2fs *fs, int dir, char *name, int ino) {
 // OLDNAME in OLDDIR named NEWNAME in NEWDIR; one there already (a file,
 // or an empty directory) goes. 0, or -1
 int ext2_rename(struct e2fs *fs, int olddir, char *oldname, int newdir, char *newname) {
+    return ext2_rename2(fs, olddir, oldname, newdir, newname, 0);
+}
+// ... with KEEP, the file NEWNAME named kept, open, as ext2_orphan keeps one
+int ext2_rename2(struct e2fs *fs, int olddir, char *oldname, int newdir, char *newname, int keep) {
     char ib[256];
     int ino, isdir, t;
     if (fs->ro || !(ino = ext2_lookup(fs, olddir, oldname)) || iget(fs, ino, ib) < 0) return 0 - 1;
     isdir = (i_mode(ib) & S_IFMT) == S_IFDIR;
     if ((t = ext2_lookup(fs, newdir, newname))) {
         if (t == ino) return 0;
-        if (ext2_unlink(fs, newdir, newname) < 0) return 0 - 1;
+        if ((keep ? ext2_orphan(fs, newdir, newname) : ext2_unlink(fs, newdir, newname)) < 0) return 0 - 1;
     }
     if (dir_add(fs, newdir, newname, ino, i_ftype(ib)) < 0) return 0 - 1;
     dir_remove(fs, olddir, oldname);
@@ -1832,8 +1899,11 @@ struct e2fs *ext2_mount(int dev, int ro) {
     // a disk that takes discards: the blocks freed noted (plan-trim)
     if (!fs->ro && blk_can_discard(dev)) fs->trim = (int *)vfs_malloc(E2_TRIMS * 2 * sizeof(int));
     fs->used = 1;
-    // not unmounted cleanly: checked, and put right, before it is used
-    if (!fs->ro && !(rd16(sb + 58) & 1)) e2_check(fs);
+    // not unmounted cleanly: checked, and put right, before it is used --
+    // its orphans, with no links, freed with the rest the check finds
+    // unused; a clean one's orphans freed from their list
+    if (!fs->ro && !(rd16(sb + 58) & 1)) { e2_check(fs); if (sb_orphans(fs)) sb_orphans_set(fs, 0); }
+    else if (!fs->ro) orphans_free(fs);
     if (!fs->ro) {
         // mounted: not clean until it is unmounted, and counted
         wr16(sb + 58, rd16(sb + 58) & ~1);

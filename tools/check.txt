@@ -215,6 +215,7 @@ test-c4ix-locks      in     of=test-c4pc
 test-c4ix-longnames  in     of=test-c4pc
 test-c4ix-modes      in     of=test-c4pc
 test-c4ix-mv         in     of=test-c4pc
+test-c4ix-openunlink in     of=test-c4pc
 test-c4ix-perm       in     of=test-c4pc
 test-c4ix-priv       in     of=test-c4pc
 test-c4ix-procpid    in     of=test-c4pc

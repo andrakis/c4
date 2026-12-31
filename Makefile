@@ -4949,6 +4949,13 @@ PHONY += test-c4ix-longnames
 test-c4ix-links: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_TESTS)/test-c4ix-links.sh
 PHONY += test-c4ix-links
+# files open with no name (test-c4ix-openunlink.sh, which test-c4pc runs too;
+# docs/c4ix-ext2.md): unlink of an open file and a rename over one, on an
+# ext2 disk and in the RAM, at 32 bits and 64; the space back at the close,
+# the disk's orphan list after a stop, freed at the next mount; e2fsck checks
+test-c4ix-openunlink: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_TESTS)/test-c4ix-openunlink.sh
+PHONY += test-c4ix-openunlink
 # file times and the date set (test-c4ix-times.sh, which test-c4pc runs too;
 # docs/c4ix-files.md F2): a Linux-dated disk, touch, ls -l, date -s, 32 and
 # 64 bits; debugfs and e2fsck check the disk. SNTP is test-c4pc-outside's

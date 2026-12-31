@@ -1,0 +1,15 @@
+C4IX: time's default format is written out, getenv("TIME") ? getenv("TIME")
+for gcc's ?: with its middle left out, which c4lc does not take
+(C99 has no such form). plan-shtools, 2026-12-31.
+
+--- a/miscutils/time.c
++++ b/miscutils/time.c
+@@ -436,7 +436,7 @@
+ {
+ 	resource_t res;
+ 	/* $TIME has lowest prio (-v,-p,-f FMT override it) */
+-	const char *output_format = getenv("TIME") ? : default_format;
++	const char *output_format = getenv("TIME") ? getenv("TIME") : default_format;
+ 	char *output_filename;
+ 	int output_fd;
+ 	int opt;

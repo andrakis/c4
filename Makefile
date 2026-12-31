@@ -4284,7 +4284,7 @@ SFTP_SRCS := third_party/openssh/FILES $(shell find third_party/openssh -name "*
 CA_ROOTS := third_party/ca-certificates/ca-certificates.crt
 BR_SRCS := third_party/bearssl/FILES $(shell find third_party/bearssl/src third_party/bearssl/inc -name "*.[ch]") \
 	$(wildcard $(SRCS)/c4ix/tls/*.[ch]) $(SRCS)/c4ix/include/c4ix_accel.h tools/br-build.sh
-.c4pc/disk64.tar: c4ix.c4r c4sc.c4r c4cc cpp.c4r c4ke.c4r $(LC64_BIN) $(C4RLINK) $(C4LC_LISP) $(C4PC_SRC)/disk64.sh $(C4PC_D64_SRCS) $(DB_SRCS) tools/db-build.sh \
+.c4pc/disk64.tar: c4ix.c4r c4sc.c4r c4cc cpp.c4r c4ke.c4r $(LC64_BIN) $(C4RLINK) $(C4LC_LISP) $(C4PC_SRC)/disk64.sh $(C4PC_SRC)/busybox-ilp64-off.txt $(C4PC_D64_SRCS) $(DB_SRCS) tools/db-build.sh \
                   $(DOAS_SRCS) tools/doas-build.sh \
                   $(SFTP_SRCS) tools/sftp-build.sh $(BR_SRCS) $(CA_ROOTS) $(wildcard ports/*/c4-images.sh ports/*/*.[ch] ports/*/c4/headers.txt ports/*/c4/include/*.h) tools/port-headers.sh \
                   third_party/busybox/FILES $(wildcard third_party/busybox/*/*.[ch] third_party/busybox/*/*/*.[ch]) \
@@ -5012,6 +5012,15 @@ PHONY += test-c4ix-unlinkopen
 test-c4ix-unlinkopen32: c4pc-host $(LC32_BIN) c4bb-images src/c4ix/tests/unlinkopen.c
 	UO_BITS=32 bash $(C4PC_TESTS)/test-c4ix-unlinkopen.sh < /dev/null
 PHONY += test-c4ix-unlinkopen32
+# plan-shtools' programs in C4IX (test-c4ix-shtools.sh, src/c4ix/tests/shtools.sh):
+# pwd, kill and test as programs, the small text and file tools, the sums, the
+# archives and patch, on fixed inputs; 32 and 64 bits; test-c4pc runs it too
+test-c4ix-shtools: c4pc-host c4pc-host64w c4ix.c4r c4bb-images .c4pc/disk64.tar src/c4ix/tests/shtools.sh
+	bash $(C4PC_TESTS)/test-c4ix-shtools.sh < /dev/null
+PHONY += test-c4ix-shtools
+test-c4ix-shtools32: c4pc-host c4bb-images src/c4ix/tests/shtools.sh
+	SH_BITS=32 bash $(C4PC_TESTS)/test-c4ix-shtools.sh < /dev/null
+PHONY += test-c4ix-shtools32
 # file times and the date set (test-c4ix-times.sh, which test-c4pc runs too;
 # docs/c4ix-files.md F2): a Linux-dated disk, touch, ls -l, date -s, 32 and
 # 64 bits; debugfs and e2fsck check the disk. SNTP is test-c4pc-outside's

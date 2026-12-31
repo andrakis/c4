@@ -441,6 +441,7 @@ int  ttyname_r(int fd, char *buf, int n);
 // the login's name: $LOGNAME, which login and sshd set, else the user's
 // (users.c), else 0
 char *getlogin();
+int   getlogin_r(char *buf, size_t n);   // 0, or ERANGE / the errno
 // the machine's name (netdb.c; netdb.h has them too): unistd.h's, as POSIX has it
 int  gethostname(char *name, size_t len);
 int  sethostname(const char *name, size_t len);

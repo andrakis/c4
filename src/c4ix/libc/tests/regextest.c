@@ -29,6 +29,7 @@
 #include <time.h>
 #include <termios.h>
 #include <locale.h>
+#include <sched.h>
 #include <langinfo.h>
 #include <search.h>
 #include <utime.h>
@@ -605,6 +606,20 @@ int main(int argc, char **argv) {
     printf("c4ix: getlogin %s, NAME_MAX %d, sysconf open %ld, pathconf name %ld", getlogin(), NAME_MAX,
            sysconf(_SC_OPEN_MAX), pathconf("/tmp", _PC_NAME_MAX));
     printf("; wcwidth %d %d %d %d %d\n", wcwidth(0x4e00), wcwidth(0x301), wcwidth(0xfffe), wcwidth(0x1f600), wcwidth(0x100));
+    // getlogin_r and sched_getaffinity (Busybox's logname and nproc, plan-shtools)
+    {
+        char lb[16];
+        unsigned char am[8];
+        int a, b, c, bits;
+        a = getlogin_r(lb, sizeof(lb));
+        b = getlogin_r(lb + 8, 3);
+        c = sched_getaffinity(0, sizeof(am), am);
+        bits = 0;
+        k = 0;
+        while (k < 64) { if (am[k / 8] & (1 << (k % 8))) ++bits; ++k; }
+        printf("c4ix: getlogin_r %d %s, a short buffer %s; sched_getaffinity %d, its processors sysconf's %d\n",
+               a, a ? "?" : lb, b == ERANGE ? "ERANGE" : "?", c, bits == sysconf(_SC_NPROCESSORS_ONLN));
+    }
     // musl's macros for control characters, libc's own table of which was
     // built wrong while c4lc read \r as 10 and \f as 'f'
     {

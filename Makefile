@@ -4595,7 +4595,9 @@ PHONY += or1k-user
 # OR1K_PG_OPT: -Os (C4IX's PostgreSQL's level) or -O2
 OR1K_PG_OPT ?= -Os
 OR1K_PG_FILES := $(filter-out %/README.md,$(wildcard $(C4PC_SRC)/or1k/pg/*))
-.c4pc/or1kpg/root.stamp: $(OR1K_PG_FILES) .c4pc/or1kgcc/root.stamp
+# .c4pc/or1kpg-opt.txt names the level in .c4pc/or1kpg, so a change of level remakes it
+$(shell mkdir -p .c4pc; [ "$$(cat .c4pc/or1kpg-opt.txt 2>/dev/null)" = "$(OR1K_PG_OPT)" ] || echo "$(OR1K_PG_OPT)" > .c4pc/or1kpg-opt.txt)
+.c4pc/or1kpg/root.stamp: $(OR1K_PG_FILES) .c4pc/or1kgcc/root.stamp .c4pc/or1kpg-opt.txt
 	bash $(C4PC_SRC)/or1k/pg/pg.sh $(OR1K_DL) .c4pc/or1kgcc $(OR1K_PG_OPT) .c4pc/or1kpg
 or1k-pg: .c4pc/or1kpg/root.stamp
 PHONY += or1k-pg

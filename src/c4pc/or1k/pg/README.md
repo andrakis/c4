@@ -21,10 +21,19 @@ guests have libz.so.1 from the same release). Then it configures PostgreSQL:
 - `/opt/pgsql`: packages install under /opt, on the guest's own disk, since the
   guest's root forgets everything at a stop (plan-or1kpkg Q2).
 - The libraries left out are those C4IX's build leaves out.
-- **One answer is given to configure**, where musl 1.1.6 differs from what
-  PostgreSQL 17 expects: `ac_cv_func_syncfs=no`. musl before 1.1.20 declares
-  `syncfs()` void, not int, so PostgreSQL syncs file by file, as on a system
-  without it.
+- **Three answers are given to configure**:
+  - `ac_cv_func_syncfs=no`, where musl 1.1.6 differs from what PostgreSQL 17
+    expects. musl before 1.1.20 declares `syncfs()` void, not int, so
+    PostgreSQL syncs file by file, as on a system without it.
+  - `-Wl,--export-dynamic` and `-Wl,--as-needed` are taken as working.
+    configure tries each by running a program, which a cross build cannot do,
+    so it assumes no. Without `--export-dynamic` the server exports none of
+    its functions, and its loadable modules cannot load: initdb fails at the
+    snowball dictionaries. The build checks that `postgres` exports `palloc`.
+- build.sh unsets make's MAKELEVEL and MAKEFLAGS. Run from c4's `make or1k-pg`,
+  PostgreSQL's make would otherwise not be the top level, and its
+  Makefile.global makes the generated headers (`utils/errcodes.h` and others)
+  only there.
 - The time zones are compiled by the build machine's `zic` (PostgreSQL's own is
   cross-built and cannot run there).
 

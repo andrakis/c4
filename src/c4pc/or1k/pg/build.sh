@@ -14,6 +14,10 @@
 # compiled by this machine's zic (PostgreSQL's own, cross-built, cannot run here). It builds
 # in WORK (default a new folder under $HOME), removed at the end unless KEEP=1.
 set -u
+# run from c4's make (make or1k-pg), PostgreSQL's own make must still be the top level:
+# its Makefile.global builds the generated headers (utils/errcodes.h ...) only when
+# MAKELEVEL is 0, and the outer make's MAKEFLAGS would carry its options and jobserver
+unset MAKELEVEL MAKEFLAGS MFLAGS MAKEOVERRIDES
 K=$(cd "$(dirname "$0")" && pwd)
 [ $# = 4 ] || { sed -n '2,/^set -u/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 2; }
 DL=$(cd "$1" && pwd) || exit 1
@@ -66,7 +70,12 @@ CONF=(--build="$(gcc -dumpmachine)" --host=$H --prefix=$P
 # configure's answers where musl 1.1.6 differs from what PostgreSQL 17 expects:
 # - syncfs: musl before 1.1.20 declares it void, not int, so it is taken as absent and
 #   PostgreSQL syncs file by file, as on a system without it
-PGAC=(ac_cv_func_syncfs=no)
+# - the linker flags configure tries by running a program, which a cross build cannot (it
+#   assumes no): --export-dynamic, without which the server's loadable modules (plpgsql,
+#   the snowball dictionaries initdb loads) cannot find its symbols; and --as-needed, as a
+#   native Linux build has
+PGAC=(ac_cv_func_syncfs=no pgac_cv_prog_cc_LDFLAGS_EX_BE__Wl___export_dynamic=yes
+      pgac_cv_prog_cc_LDFLAGS__Wl___as_needed=yes)
 run configure env "${PGAC[@]}" CC=$H-gcc AR=$H-ar RANLIB=$H-ranlib STRIP=$H-strip \
   CFLAGS="$OPT" CPPFLAGS="-I$S/usr/include" \
   LDFLAGS="-L$S/usr/lib -Wl,-rpath-link,$S/usr/lib -Wl,-rpath-link,$WORK/tc/$H/$H/lib" \
@@ -99,6 +108,8 @@ done
 ( cd "$D" && tar --sort=name --mtime=2026-12-31T00:00:00Z --owner=0 --group=0 --numeric-owner -cf - opt | gzip -n9 ) > "$OUT/root.tar.gz"
 $H-readelf -h "$D$P/bin/postgres" | grep -E 'Class|Data|Machine' | tee -a "$OUT/steps.txt"
 $H-readelf -S "$D$P/bin/postgres" | grep -q '\.symtab' && die "postgres is not stripped"
+$H-readelf --dyn-syms -W "$D$P/bin/postgres" | awk '$7 != "UND" && $8 == "palloc"' | grep -q . ||
+  die "postgres does not export its symbols (palloc): its modules would not load"
 $H-readelf -d "$D$P/bin/postgres" | grep NEEDED | tee -a "$OUT/steps.txt"
 du -sh "$D$P" | tee -a "$OUT/steps.txt"
 ls -l "$OUT/root.tar.gz" | tee -a "$OUT/steps.txt"

@@ -1444,9 +1444,12 @@ test-c4sc-chain: c4sc-host c4sp $(C4M)
 # preprocessor refused c4.h's function-like macro named without an
 # argument list until 0628331, which lets it stand for itself, and the
 # rule was not changed.
+# the c4sp headers c4sc-main.c includes: a change to one (gc.h's arena
+# ceiling, plan-perl P6) must remake the disk's c4sc, not only the host's
+C4SC_SP_H := $(patsubst %,src/c4sp/include/%.h,cell gc cells atoms read stdlib eval)
 C4SC_UNITS := opt lex pp parse c4r tree gen
 c4sc.c4r: $(LC64_BIN) $(C4LC_LISP) $(C4RLINK) $(C4SC_GEN) src/c4sc/c4sc-main.c \
-          src/c4sc/body.h src/c4sc/host.h src/c4sc/scrt.h
+          src/c4sc/body.h src/c4sc/host.h src/c4sc/scrt.h $(C4SC_SP_H)
 	$(PREPROC_LC) -DC4SP_DOS=1 src/c4sc/c4sc-main.c > .c4sc_main.c
 	$(call lc64,) -O -c .c4sc_main.c .c4sc_o_main.c4o > /dev/null
 	@for u in $(C4SC_UNITS); do \
@@ -1526,7 +1529,7 @@ test-c4sc-self: c4sc-self $(C4SC_GEN)
 # three of the ten fused opcodes -- so the unfused image is kept as
 # well, and that is the one the byte-identity check uses.
 c4sc32.c4r: $(LC32_BIN) c4rlink32 $(C4LC_LISP) $(C4SC_GEN) src/c4sc/c4sc-main.c \
-            src/c4sc/body.h src/c4sc/host.h src/c4sc/scrt.h
+            src/c4sc/body.h src/c4sc/host.h src/c4sc/scrt.h $(C4SC_SP_H)
 	$(PREPROC_LC) -DC4SP_DOS=1 src/c4sc/c4sc-main.c > .c4sc32_main.c
 	$(call lc32,-R -c 33554432) -O -c .c4sc32_main.c .c4sc32_o_main.c4o > /dev/null
 	@for u in $(C4SC_UNITS); do \

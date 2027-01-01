@@ -206,8 +206,10 @@ static int run(char *prog, int argc, char **argv) {
 
 // c4sc's -C: the most cells its arena may grow to, as a number, or 0 for
 // none. It is what memory has free as c4sc starts, the files' cache with
-// it (the cache gives way), less 32 MB for the rest: c4sc's own strings
-// and tables, make, the shell. Swap is not counted. Without it the arena,
+// it (the cache gives way), less an eighth of that, or 32 MB where that is
+// more, for the rest: c4sc's own strings and tables, make, the shell (an
+// eighth, so that a 32 or 64 MB machine keeps most of its memory for the
+// compiler, as it had before there was a ceiling). Swap is not counted. Without it the arena,
 // which grows to four times what is live, grew into swap until a plain
 // malloc failed: perl's regcomp.c, 6 to 8 million cells live, in a 256 MB
 // machine and in a 512 MB one (plan-perl P6, 2027-01-01). 0 when
@@ -237,7 +239,7 @@ static char *cellcap() {
     }
     if (fr < 0) return 0;
     if (ca > 0) fr = fr + ca;
-    fr = fr - 32768;                            // KB
+    fr = fr - (fr / 8 < 32768 ? fr / 8 : 32768);    // KB
     // cells of four words; at least the arena's first block, 400000
     v = fr / (4 * (int)sizeof(int)) * 1024;
     if (v < 400000) v = 400000;

@@ -292,7 +292,11 @@ static void power_off(int status) {
   outw(0x4004, 0x3400);              /* VirtualBox's */
   for (;;) __asm__ volatile("cli; hlt");
 }
-void plat_fatal(const char *msg) { hvt_fatal(msg); con_puts(msg); con_puts("\n"); power_off(70); for (;;) ; }
+/* the PC stops: what c4pc cannot go on from (its own boot, VM 0's own
+ * machine, a test's vm trace fatal). Elsewhere -- an hv command, a guest's
+ * start or turn -- plat_fatal fails that alone (pc/soft.h) */
+void plat_fatal_hard(const char *msg) { hvt_fatal(msg); con_puts(msg); con_puts("\n"); power_off(70); for (;;) ; }
+void plat_fatal(const char *msg) { extern void soft_fail(const char *); soft_fail(msg); plat_fatal_hard(msg); }
 
 /* ---- the clock: the TSC where it keeps time, else the PIT's ticks ----
  * The PIT's channel 0 interrupts at 1 kHz (cpu_init), and counting them
@@ -947,7 +951,19 @@ void isr(struct regs *r) {
       "no FPU", "double fault", "FPU segment", "bad TSS", "no segment", "stack fault", "general protection",
       "page fault", "?", "x87 error", "alignment", "machine check", "SIMD" };
     { hvl l; hvt_begin(&l, "c4pc: CPU exception "); hvt_n(&l, (i64)r->vec); hvt_s(&l, " ("); hvt_s(&l, r->vec < 20 ? names[r->vec] : "?");
-      hvt_s(&l, ") at eip "); hvt_x(&l, (uint64_t)r->eip); hvt_s(&l, ", error "); hvt_x(&l, (uint64_t)r->err); l.b[l.n] = 0; hvt_fatal(l.b + 4); }
+      hvt_s(&l, ") at eip "); hvt_x(&l, (uint64_t)r->eip); hvt_s(&l, ", error "); hvt_x(&l, (uint64_t)r->err); l.b[l.n] = 0;
+      const char *why = l.b; for (int sp = 0; *why && sp < 4; why++) if (*why == ' ') sp++;   /* past "hvt SEQ MS cK " */
+      /* in a guest's turn (pc/soft.h): that guest stopped, the PC goes on.
+       * Not a double fault, an NMI or a machine check: the processor's own */
+      if (r->vec != 2 && r->vec != 8 && r->vec != 18) {
+        extern int soft_fail_slice(const char *); extern int plat_self(void);
+        static char keep[32][128];           /* (the message outlives this frame: the jump leaves it) */
+        int k = plat_self() & 31, n = 0;
+        while (why[n] && n < 127) { keep[k][n] = why[n]; n++; }
+        keep[k][n] = 0;
+        soft_fail_slice(keep[k]);
+      }
+      hvt_fatal(why); }
     con_puts("\nc4pc: CPU exception ");
     con_dec(r->vec); con_puts(" ("); con_puts(r->vec < 20 ? names[r->vec] : "?");
     con_puts(") at eip "); con_hex((u32)r->eip); con_puts(", error "); con_hex((u32)r->err);

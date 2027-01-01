@@ -1448,7 +1448,7 @@ static int up(char *name) {
     // a C4DOS machine's home drive, B: (home_path: /vm/NAME/home.tar)
     hk = home_path(name, cd);
     if (hk && home_give(id, name, cd)) { hv(C_DELETE, id, 0, 0, 0); return 1; }
-    if (hv(C_START, id, 0, 0, 0) < 0) { ufprintf(STDERR, "vm: %s did not start: not memory enough for its %s MB (vm log says)\n", name, mb); hv(C_DELETE, id, 0, 0, 0); return 1; }
+    if (hv(C_START, id, 0, 0, 0) < 0) { ufprintf(STDERR, "vm: %s did not start: not memory enough for its %s MB now; the rest runs on (vm trace says why)\n", name, mb); hv(C_DELETE, id, 0, 0, 0); return 1; }
     uprintf("vm %d: %s up, %s MB%s%s\n", id, name, mb, cfg_get("disk", disk, 128) ? ", hd0 " : "", cfg_get("disk", disk, 128) ? disk : "");
     fwd_kept(id, name);
     if (hk && hv(C_HOMEGEN, id, 0, 0, 0) >= 0) { home_stop(name); home_spawn(name); }
@@ -1850,6 +1850,23 @@ static int trace(int argc, char **argv) {
         lv = hv(C_TRACE, argv[2][0] - '0', 0, 0, 0);
         if (lv < 0) { ufprintf(STDERR, "vm: no trace (an older c4pc?)\n"); return 1; }
         uprintf("vm: trace level %c (was %d)\n", argv[2][0], lv);
+        return 0;
+    }
+    // (--hv-trace-test, for test-c4pc-hvtrace) the Nth allocation from now in a
+    // KIND (command, start, turn) section fails; a guest's next turn faults
+    if (argc >= 5 && !ustrcmp(argv[2], "fail")) {
+        lv = !ustrcmp(argv[3], "command") ? 1 : !ustrcmp(argv[3], "start") ? 2 : !ustrcmp(argv[3], "turn") ? 3 : 0;
+        if (!lv) return usage();
+        n = argc > 5 ? find(argv[5]) : 0;
+        if (n < 0) n = 0;                               // not made yet (a start): any machine's
+        if (lv == 1 && argc > 5) n = uatoi(argv[5]);   // a command's number
+        if (hv(C_TRACE, -10, lv, uatoi(argv[4]), n) < 0) { ufprintf(STDERR, "vm: trace fail: refused (c4pc not started --hv-trace-test)\n"); return 1; }
+        uprintf("vm: the allocation %s from now in a %s fails\n", argv[4], argv[3]);
+        return 0;
+    }
+    if (argc == 4 && !ustrcmp(argv[2], "fault")) {
+        if ((n = find(argv[3])) <= 0 || hv(C_TRACE, -11, n, 0, 0) < 0) { ufprintf(STDERR, "vm: trace fault: refused\n"); return 1; }
+        uprintf("vm: %s's next turn faults\n", argv[3]);
         return 0;
     }
     if (argc != 2) return usage();
@@ -3078,6 +3095,7 @@ int main(int argc, char **argv) {
     else if (!ustrcmp(cmd, "info")) { show(id); helper_info(id, argv[2], disk_use(argv[2])); return 0; }
     else if (!ustrcmp(cmd, "tasks")) return tasks_show(id, argv[2]);
     else return usage();
+    if (k == -2) { ufprintf(STDERR, "vm: %s %d: no: not memory enough for it now, and nothing else changed (vm trace says more)\n", cmd, id); return 1; }
     if (k < 0) { ufprintf(STDERR, "vm: %s %d: no (%d)\n", cmd, id, k); return 1; }
     return 0;
 }

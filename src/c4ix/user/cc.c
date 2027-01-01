@@ -238,8 +238,13 @@ static char *cellcap() {
         else if (!ustrcmp(name, "cached")) ca = v;
     }
     if (fr < 0) return 0;
-    if (ca > 0) fr = fr + ca;
-    fr = fr - (fr / 8 < 32768 ? fr / 8 : 32768);    // KB
+    // Free memory only, and a quarter of it left to the compiler's own
+    // strings and code: the file cache (cached) is given back only as the
+    // kernel's allocations find none, and with it counted, and an eighth
+    // (at most 32 MB) left over, the arena took the rest and perl's
+    // re_exec.c stopped "out of memory copying string" in a 512 MB
+    // machine after six units had filled the cache (plan-perl P6, B)
+    fr = fr - fr / 4;    // KB
     // cells of four words; at least the arena's first block, 400000
     v = fr / (4 * (int)sizeof(int)) * 1024;
     if (v < 400000) v = 400000;

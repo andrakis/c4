@@ -225,7 +225,8 @@ def bin_names():
         m = re.match(r'^(BIN_ALL|TOOLS|USERS) = (.*)', l)
         if m:
             names.update(m.group(2).split())
-        m = re.match(r'^\s+([A-Za-z0-9_.+-]+): ', l)
+        # ... and a block's names ([ too: test's other name, plan-shtools)
+        m = re.match(r'^\s+([A-Za-z0-9_.+\[-]+): ', l)
         if m:
             names.add(m.group(1))
     return names

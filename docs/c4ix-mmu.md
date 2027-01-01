@@ -364,11 +364,22 @@ draws what other programs made: the desktop shows a window's 8-bit canvas
 by handing the display the program's framebuffer and palette (GUI_BLIT8),
 which the display checks against the desktop's space (section 11). So a
 task may map memory of a task it started, or one its tasks did -- the
-window's shell's program -- read-only into its own space, at the same
-address (user addresses are the machine's, so it is free there). The
-region is pinned, so it stays where it is, and leaves the borrower's
-space when its owner frees it; a small block's chunk is what is lent.
-The desktop borrows a canvas's memory before it draws it.
+window's shell's program -- read-only into its own space, at a view
+address of its own, which `umapfrom` returns for the first byte (each
+space hands out its own addresses, so the lender's is likely the
+borrower's own memory). All the regions the bytes are in get one view, a
+run of the borrower's addresses handed out for it and nobody's region
+(`MMU_VRES` in its books), and asking again for memory already lent to it
+returns the same view: the desktop asks at each draw. Since every program
+may have memory at ADDR, `umapfrom_pid` (SYS_MAPFROM's third argument)
+says whose: the program PID, or one PID started -- the desktop a window's
+program, the Terminal its shell's -- where `umapfrom` takes any the
+borrower started, and either needs just one to have the bytes. Some of the regions
+lent already and some not, or lent with views apart, is -1. The region is
+pinned, so it stays where it is, and leaves the borrower's space, the
+view's addresses its books' again, when its owner frees it; a small
+block's chunk is what is lent. The desktop borrows a canvas's memory
+before it draws it.
 
 A vfork child runs in its parent's space, with its own stack mapped into
 it, because it is using the parent's memory until it execs; then it gets
@@ -493,18 +504,29 @@ each made as a page under it is first used and kept until the space goes
 (`vroot`; the window's all made at boot), where the next search starts
 (`vnext`) and the space's pages (`npages`): a few hundred bytes to a few
 KB for a process. Each process has its own (`MMU_VS(t)`, made with its
-directory), with its regions in them, a fork's copies among them; the
-window's (`mmu_win`) still hand out every address, so that a region made
-for a task before it is the task's has an address nobody else has, and
-they count the spaces using each page (two or more where a fork's copies
-share it: `mmu_vhold`), so that it is handed out again only when the last
-has gone. A region keeps the books it is in (`urgn.vs`). Every task's
-pages are at their own user addresses in the task's space, and named
-there alone (its home, below). What every space has at the same address
--- a shared map's object, a library's code, the slot pages -- and a region
-made for a task that is not its yet are **the zone's** (`mmu_zdir`, a
-directory of their own; plan-procspace P4, where until then the kernel's
-map, `mmu_kdir`, mapped every user address there was). Kernel mode, which
+directory), with its regions in them, a fork's copies among them, and
+hands out its own addresses: two spaces may each have a page at one
+address, and only the owner's books say whose a region at a user address
+is (plan-procspace P4). A region keeps the books it is in (`urgn.vs`), and
+the books their directory (`vspace.dir`). Every task's pages are at their
+own user addresses in the task's space, and named there alone (its home,
+below). Below every space's own addresses is **the zone**, a quarter of
+the window and 64 MB at least (`MMU_ZPAGES`), at the same addresses in
+every space and handed out by the window's books (`mmu_win`) alone: a
+shared map's object, a library's `-fpic` code (moved there once the
+loader knows it is, `umalloc_tozone`), the slot pages, and lent memory
+its owner gave up (`mmu_lent_keep`, moved to an address of the zone's).
+Their pages' home is the zone's map (`mmu_zdir`, a directory of its own;
+until plan-procspace P4 the kernel's map, `mmu_kdir`, mapped every user
+address there was). What the kernel makes for a task that is not a user
+task yet -- a program being loaded, its stack, its arguments -- is made in
+the space it is going to have: `task_spawn_priv` and execve make that
+space first (`mmu_space_new`), the kernel's allocations go into it while
+the program loads (`mmu_load_into`: their addresses from its books, their
+home its map), and the task takes it (`mmu_space_take`). An execve's new
+image is in a new space; the old one goes whole, with the stack the
+handler stood on, at the CPU's next trap (`mmu_retired`), or once the
+last region in it has gone (a thread's stack whose task is not reaped). Kernel mode, which
 runs untranslated, reaches a user address through the directory in each
 CPU's **UDIR** register (0x534; libjs's user window, `c4m.js kpa`) as
 readily as its own: since plan-procspace P3 that is the running task's own
@@ -562,7 +584,11 @@ page fault it would have taken itself, with FK_DMA in FINFO:
 
 -- an IOMMU's check. Given by the kernel, an address is found the way the
 kernel finds it (the window). The display's ring keeps the space that
-attached it, for the frames the host drains on its own. A page a device
+attached it, for the frames the host drains on its own, and the host drops
+the ring when its page in that space is not the one it was: the kernel,
+which cannot tell whose space a ring is in (every space has its own
+addresses, and every user task may attach one), detaches it at a region's
+release only where the ring is in the zone (plan-procspace P4). A page a device
 is given the address of is **pinned**: the host sets PTE_PIN (0x200) in
 the entry of the space it walked -- the task's own for its access, and
 kernel mode's (UDIR, the running task's) for the kernel's -- which is the
@@ -1078,17 +1104,21 @@ them first.
 What says where a page of a region is, is its home (`mmu_home`): the
 entry of the space the region is mapped in, its owner's -- a fork's
 copy's is its child's -- or, for what no one space has (a shared map's
-object, a library's code, a region nobody owns yet or any more), the
-zone's map's (`mmu_zdir`); a small block's slab's page is its chunk's.
+object, a library's code, a region nobody owns any more), the zone's
+map's (`mmu_zdir`), and for a region made for a task that is not its yet,
+the map of the space it is made in (`MMU_NDIR`); a small block's slab's
+page is its chunk's.
 The entry has its frame, mapped; or, out on swap or never touched, not
 present with its slot (`PTE_SWAP`, and `PTE_ZERO` for a page never
 touched); or, not present and no slot, the frame of a page that is not to
 be mapped (a stack's guard page, a map's page that is PROT_NONE, a page
 taken out of its space while it moves); and `PTE_PIN` where a device has
-used it. A region made for a task is the zone's until it is given
+used it. A region made for a task is nobody's until it is given
 (`mmu_give`, `mmu_rmap`): its tables in the owner's space are made first
 (no memory for them, and it is not given), its frames or, for a lazy
-block, its slots then move into them, and it goes into its owner's books.
+block, its slots then move into them -- made in the owner's space already,
+as almost every region is, they are there, and only its flags change --
+and it is in its owner's books.
 Swap, the faults, the moves and the frees all go by the home: whether a
 page is out (`mmu_isout`), the slot it comes back from (`mmu_pagein`),
 whether it was never touched (`mmu_bringin`), whether a device holds it,
@@ -1138,11 +1168,10 @@ Each copy is a region of the child's, in the child's books and mapped
 and named in the child's space alone, at the parent's addresses
 (plan-procspace P4): a syscall that follows the child's pointer reaches
 the child's copy through its own space (UDIR), and swap, the movers and
-the frees go by its home like any other region's. The window's books count
-one more space using each of its pages (`mmu_vhold`), so that the addresses
-are handed out again only when the last of them has gone; and while more
-than one space uses them, neither the copy's pages nor the parent's go out
-or move (`mmu_forked`, in `mmu_canout` and `mmu_canmove`), as before: a
+the frees go by its home like any other region's. A region and its copies
+count how many of them there are (`urgn.fk`), and while there are more
+than one, neither the copy's pages nor the parent's go out or move
+(`mmu_forked`, in `mmu_canout` and `mmu_canmove`), as before: a
 child that ends soon -- most do, at an exec -- had its pages and its
 parent's moved up the heap at every other task's end (forktest on threads:
 41 blocks moved where 3 had been, and the heap's use not flat). Blocks are freed by their task
@@ -1227,15 +1256,19 @@ c4pc, the ISO, the page):
   free (`mmu_objgrow`; a new object leaves 16 MB of the window's next
   addresses alone after it, `MMU_OBJGAP`, so that there usually are); where
   they are another's, or another object of the file is in the way, the
-  map is ENOMEM, and so is one the window has no addresses for -- the
-  window is every task's memory and swap together, 256 MB.
+  map is ENOMEM, and so is one the zone has no addresses for: objects are
+  made in the zone (plan-procspace P4), a quarter of the window.
 - **MAP_FIXED with MAP_SHARED** makes the object at the addresses asked
-  for: at free window addresses, or over the caller's own private maps,
-  which go (a region split where the range starts and ends,
-  `mmu_mapsplit`: a shared file mapped into part of a PROT_NONE
-  reservation). At the file's pages' own address it is a view of them.
-  EINVAL where the file's pages are at another address already, where the
-  addresses are another's, or where a fork's copies share them.
+  for: at free addresses, or over the caller's own private maps, which go
+  (a region split where the range starts and ends, `mmu_mapsplit`: a
+  shared file mapped into part of a PROT_NONE reservation). At the file's
+  pages' own address it is a view of them. Past the zone those addresses
+  are the caller's own: the object takes them in the window's books (no
+  other such object may have them) and in each viewing space's books
+  (`mmu_viewat`), so that the space hands none of them out while it views
+  it; another space that has memory of its own there cannot view it
+  (ENOMEM). EINVAL where the file's pages are at another address already,
+  where the addresses are another's, or where a fork's copies share them.
 - **An object's pages go out and move** as a task's do, with every space
   that has one told. The object keeps a list of its views (each task's
   pieces of it, `mblk.views`, kept as views are made and go, with the
@@ -1596,13 +1629,10 @@ compare costs depends on the machine and the V8 that runs it.
 
 ## 13. Left undone
 
-- **Every task's addresses are apart**, from one window of 256 MB,
-  rather than each task having the same ones (0x00400000 on Linux):
-  each task's are in its own space and books, but the window's books hand
-  them all out, so a region made for a task before it is the task's, or
-  a borrowed canvas, has an address no one else has. fork's copies alone
-  share addresses, each in its child's own space ("fork" above).
-  plan-procspace P4's next part gives each space its own. A fork copies everything at the call;
+- **A program's addresses are not the same each time it runs**
+  (0x00400000 on Linux): each space hands out its own, from past the
+  zone, in the order the program and its loader ask for them. A fork
+  copies everything at the call;
   copy-on-write would make it cheap, if a fork-heavy program shows the
   need. Busybox's httpd built with the MMU, forking for each connection,
   serves about 85 times as many requests as the build that re-executes

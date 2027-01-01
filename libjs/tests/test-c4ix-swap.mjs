@@ -173,6 +173,16 @@ const spaces = () => {
   while (t && n++ < 4096) { const d = kw(t + oDir) & -4096; if (d && !ds.includes(d)) ds.push(d); t = kw(t + oNext); }
   return ds;
 };
+// ... task ID's alone: each space hands out its own addresses (plan-procspace
+// P4 part 2), so two holders' blocks may well be at one address, each in its own
+const spaceOf = id => {
+  spaces();
+  if (DBG < 0) return 0;
+  const oNext = kw(DBG + 4 * 8), oId = kw(DBG + 4 * 9), oDir = kw(DBG + 4 * 13);
+  let t = kw(kw(DBG + 4 * 7)), n = 0;
+  while (t && n++ < 4096) { if (kw(t + oId) === id) return kw(t + oDir) & -4096; t = kw(t + oNext); }
+  return 0;
+};
 boot(vm, new Uint8Array(readFileSync(process.env.C4IX_IMAGE || join(ROOT, 'c4ix32.c4r'))), ['c4ix32.c4r']);
 const text = (from = 0) => Buffer.from(out.slice(from)).toString('latin1');
 // On threads (PARALLEL=1) CPU 0 sleeps and parks for real, and answers
@@ -269,15 +279,14 @@ check(new RegExp(`hog \\d+: ${HOG} MB intact`).test(t), `the hog has ${HOG} MB o
 // (user addresses are handed out in order), word j of it seed + i + j * 7
 const firsts = [...text(h0).matchAll(/(?:hold|spin) (\d+): \d+ MB filled, the first at (0x[0-9a-f]+)/g)].map(m => ({ task: m[1], va: parseInt(m[2], 16) }));
 let seen = null;
-for (const d of spaces()) {
+for (const f of firsts) {
+  const d = spaceOf(Number(f.task));
+  if (!d) continue;
   inSpace(d, () => {
-    for (const f of firsts) {
-      for (let i = 0; i < HOLD && !seen; i++) {
-        for (let p = f.va + i * 0x100000; p < f.va + (i + 1) * 0x100000; p += 4096) {
-          if (vm.kswap(p) >= 0) { seen = { task: f.task, block: f.va + i * 0x100000, p, i, d }; break; }
-        }
+    for (let i = 0; i < HOLD && !seen; i++) {
+      for (let p = f.va + i * 0x100000; p < f.va + (i + 1) * 0x100000; p += 4096) {
+        if (vm.kswap(p) >= 0) { seen = { task: f.task, block: f.va + i * 0x100000, p, i, d }; break; }
       }
-      if (seen) break;
     }
   });
   if (seen) break;

@@ -555,8 +555,10 @@ static void gfx_draw(struct term *t, int ox, int oy) {
             // a window's own program's, by its pid (plan-compat32)
             pw = n >= 6 && (g[7] == 4 || g[7] == 8) ? g[7] : term_pw(t->pid);
             // (each read where umapfrom says it is in the desktop's space:
-            // not the program's own address, plan-procspace P4)
-            if ((fv = umapfrom(g[2], g[5] * g[4])) != 0 - 1 && (pv = umapfrom(g[6], 256 * pw)) != 0 - 1)
+            // not the program's own address, plan-procspace P4; a program of
+            // this window's shell's, by its pid, since every program may
+            // have memory at that address)
+            if ((fv = umapfrom_pid(t->pid, g[2], g[5] * g[4])) != 0 - 1 && (pv = umapfrom_pid(t->pid, g[6], 256 * pw)) != 0 - 1)
                 d_blit8(ox, oy, g[3], g[4], (char *)fv, g[5], (int *)(pv | (pw == 4 && sizeof(long) == 8 ? 1 : 0)), t->gw, t->gh);
             else d_rect(ox, oy, t->gw, t->gh, 0);
         }

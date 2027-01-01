@@ -173,10 +173,14 @@ int  udropto(char *name);
 // N bytes at ADDR, a program's this task started (or one they started),
 // readable here too: under the MMU each task's memory is its own, and the
 // desktop draws a window's framebuffer from the program's (umapfrom,
-// docs/c4ix-mmu.md 9). The address here of ADDR's byte -- not ADDR itself
-// once each space has addresses of its own (plan-procspace P4, Q8b) -- or
-// -1 if it is not one's. Without the MMU there is nothing to do: ADDR.
+// docs/c4ix-mmu.md 9). The address here of ADDR's byte -- not ADDR itself:
+// each space has addresses of its own (plan-procspace P4, Q8b) -- or -1 if
+// it is not one's. Without the MMU there is nothing to do: ADDR. Every
+// program may have something at ADDR, so umapfrom_pid says whose: task PID
+// (one this task started, or one they started) or one PID started; the
+// bytes must be one program's there. umapfrom: any, where just one has them.
 long umapfrom(long addr, int n);
+long umapfrom_pid(int pid, long addr, int n);
 // Give task pid -- one this task started, or one they started -- this
 // task's descriptor fd as its descriptor to, as udup2 would there: what to
 // was is closed. The desktop gives a program run in the background from a

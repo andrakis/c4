@@ -1371,6 +1371,7 @@ struct task {
     int  ngroups;
     int  groups[CR_NGROUPS];
     int  mmvs;                 // under the MMU, its space's books (mmu.c struct vspace): with mmdir
+    int  mmload;               // ... the space what the kernel makes for a task is made in meanwhile (mmu_load_into)
 };
 // a task's wait_for while it waits on a futex: no task's id
 enum { FX_WAIT = -1000 };
@@ -1879,7 +1880,8 @@ enum { MMU_IOPM_USER = 4 | 8 | 16 };
 int  umalloc_stack(int n);             // umalloc, and a guard page below it
 int  mmu_ioperm(struct task *t, int bits);   // SYS_IOPERM
 void mmu_iopm(struct task *t);         // page 0 as T's ids have it now, on this CPU (U3)
-int  mmu_mapfrom(struct task *t, int va, int n);   // SYS_MAPFROM: the view's address, or -1
+int  mmu_mapfrom(struct task *t, int va, int n, int pid);   // SYS_MAPFROM: the view's address, or -1
+int  mmu_viewat(struct task *t, int va, int n, int on);   // a shared map's view there in T's space (ON 0: gone): 0 where T has its own
 // mmap (mmap.c): SYS_MMAN's calls; T's maps written back where WB and they can
 // be, and let go of (its exit, execve, reaping); a fork's child given its
 // parent's (0: no memory); what a write of VN puts in its shared maps, and
@@ -1936,7 +1938,16 @@ extern int loader_uva;
 extern int loader_check;   // --relocheck: the host's relocation held to the C's (loader.c reloc_run)
 extern int loader_memmax;  // one program's data at most: 256 MB, or half the user window (mmu.c), or --data-max (init.c)
 int  umalloc(int n);
+int  umalloc_tozone(int p, int n);     // a -fpic library's code moved where every space has it
 void ufree(int p);
+// A space made before its task (plan-procspace P4): a spawn's, an execve's
+// new image's. What the kernel makes for a task while VS is loaded into
+// (umalloc) is made in it; T takes it, or nobody does and it is dropped.
+// An execve's leftovers go at this CPU's next trap (mmu_retired).
+int  mmu_space_new();                  // 0: none (no window, no memory)
+int  mmu_load_into(int vs);            // what it was, to put back
+void mmu_space_take(struct task *t, int vs);   // T 0: dropped, no task took it
+void mmu_retired();
 // ... T's region at P (where a fork's copies share the address, the one
 // that is T's; T 0: none of those)
 void utfree(struct task *t, int p);

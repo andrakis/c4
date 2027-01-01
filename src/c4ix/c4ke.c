@@ -333,7 +333,7 @@ static int ck_privs_in(int p, struct task *caller) {
 int ck_argv_copy(struct task *t, int argc, char **argv) {
     char **vec;
     char *blob, *p;
-    int i, n, bytes;
+    int i, n, bytes, o;
 
     // a copy made before (task_spawn's, under the MMU) goes
     if (t->argv_vec) utfree(t, t->argv_vec);
@@ -349,9 +349,14 @@ int ck_argv_copy(struct task *t, int argc, char **argv) {
         else bytes = bytes + 1;
         ++i;
     }
-    // the task's to read: its own pages under the MMU (mmu.c)
-    if (!(vec = (char **)umalloc((argc + 1) * sizeof(int)))) return 0;
-    if (!(blob = (char *)umalloc(bytes))) { ufree((int)vec); return 0; }
+    // the task's to read: its own pages under the MMU, in its own space
+    // whoever makes them (mmu.c)
+    o = mmu_load_into(t->mmvs);
+    vec = (char **)umalloc((argc + 1) * sizeof(int));
+    blob = vec ? (char *)umalloc(bytes) : 0;
+    mmu_load_into(o);
+    if (!vec) return 0;
+    if (!blob) { ufree((int)vec); return 0; }
 
     p = blob;
     i = 0;

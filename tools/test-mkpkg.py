@@ -225,7 +225,7 @@ for arch, disk in (('ix32', DISK32), ('ix64', DISK64)):
     if not disk or '--no-system' in argv:
         continue
     held = set()
-    pfiles, plinks, pdeps = {}, {}, {}
+    pfiles, plinks, pdeps, prov = {}, {}, {}, {}
     for st in idx:
         if st['arch'] not in (arch, 'all'):
             continue
@@ -236,6 +236,8 @@ for arch, disk in (('ix32', DISK32), ('ix64', DISK64)):
         pfiles[st['name']] = {unesc(l.split()[0]) for l in rd('+FILES').split('\n') if l}
         plinks[st['name']] = [tuple(unesc(x) for x in l.split()[:2]) for l in rd('+LINKS').split('\n') if l]
         pdeps[st['name']] = [d.split(':')[0] for d in st.get('depends', '').split()]
+        for p in st.get('provides', '').split():
+            prov.setdefault(p.split(':')[0], []).append(st['name'])
     # what a link names is in its package, or in one that package needs: pkg
     # cannot make it otherwise, and stops (/bin/adduser was base's, 2026-12-16,
     # and /bin/busybox not)
@@ -252,7 +254,10 @@ for arch, disk in (('ix32', DISK32), ('ix64', DISK64)):
             for x in pdeps[d]:
                 if x == 'pkg-new-second':   # pkg.c's is_guard: for an older pkg to stop at
                     continue
-                got = [y for y in (x, x + '-' + arch[2:]) if y in pfiles]
+                # by its name (at this arch), or what provides it
+                # (lib32-needs-new-pkg: lib32-guard-32, mkpkg.py LIB32_GUARD)
+                got = [y for y in (x, x + '-' + arch[2:]) if y in pfiles] or \
+                      [y for y in prov.get(x, []) if y in pfiles]
                 todo += got
                 if not got:
                     unmet.append(x)

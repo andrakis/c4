@@ -323,7 +323,11 @@ def tree_entries(top):
 
 def tree_pkgs(desc, sts, frm, tree):
     repo = os.path.join(args.root, frm)
-    count, mtime = git_count(repo), git_time(repo)
+    # the version from the port's commits, asked only when a staged tree is
+    # there: a tree made by hand needs its port checked out, and where neither
+    # is (perl's port is no submodule of c4pc; gate g55 stopped "ports/perl:
+    # not a git checkout") the packages are left out like any missing tree
+    count = mtime = None
     for st in sts:
         if 'package' not in st:
             die(f'{desc}: a stanza with no package:')
@@ -339,6 +343,8 @@ def tree_pkgs(desc, sts, frm, tree):
             print(f'mkpkg: {desc}: no staged tree {tree}/{arch} (make it by hand, make NAME-built): '
                   + ' '.join(st['package'] for st in mine) + f' left out at {arch}')
             continue
+        if count is None:
+            count, mtime = git_count(repo), git_time(repo)
         inner = tree_entries(top)
         taken = set()
         for p in sts[0].get('skip', '').split():

@@ -34,6 +34,11 @@
 #                  compiles and links at once, or a compile in the tree's
 #                  top folder, BUILT_PRECOMPILE's, is C4IX's c99's). Its make
 #                  fails at the first link of them, so BUILT_K=1 with it
+#   BUILT_XSONLY=1  (perl, with BUILT_PRECOMPILE and BUILT_RECORD: make
+#                  perl-cc-kit) C4_XSONLY for c4/build.sh: miniperl, then
+#                  the static extensions only, no stage; the disk is kept
+#                  for perlcc.py's kit, which needs their compiles written
+#                  down and their generated sources
 #   BUILT_REPLAY=1  with BUILT_REUSE=1, after a BUILT_RECORD session:
 #                  replay.py runs the compiles written down on the host
 #                  (c99-host: C4IX's compiler, the same objects), writes the
@@ -59,6 +64,7 @@ for t in mke2fs debugfs; do command -v $t > /dev/null || { echo "built: no $t (e
 C="BUILT_CACHE=/mnt/a/config.cache "
 [ "${BUILT_K:-0}" = 1 ] && C="${C}MAKEFLAGS=k "
 [ "${BUILT_RECORD:-0}" = 1 ] && C="${C}BUILT_RECORD_TOP=/mnt/a/$N "
+[ "${BUILT_XSONLY:-0}" = 1 ] && C="${C}C4_XSONLY=1 "
 if [ "${BUILT_REUSE:-0}" = 1 ] && [ -f $W/disk.img ]; then
   # the last run's disk, its objects and all, with c4/build.sh as it is now:
   # for trying fixes to the build, never for the build a package is made from
@@ -128,6 +134,10 @@ debugfs -R "dump /build.log $OUT/build32.log" $W/disk.img > /dev/null 2>&1
 debugfs -R "dump /config.cache .c4pc/built-work/$N.cache.new" $W/disk.img > /dev/null 2>&1
 [ -s .c4pc/built-work/$N.cache.new ] && mv .c4pc/built-work/$N.cache.new .c4pc/built-work/$N.cache
 [ "$rc" = 0 ] || { echo "built: $N's build failed: $OUT/build32.log, $W/session.txt"; tail -15 $OUT/build32.log 2>/dev/null; echo "built: the disk is kept for a look: $W/disk.img (debugfs; the next run removes it)"; exit 1; }
+if [ "${BUILT_XSONLY:-0}" = 1 ]; then
+  echo "built: BUILT_XSONLY: no stage; the disk is kept for perlcc.py kit: $W/disk.img"
+  exit 0
+fi
 rm -rf $OUT/ix32 $W/stage
 debugfs -R "rdump /stage $W" $W/disk.img > /dev/null 2>&1
 [ -d $W/stage ] || { echo "built: no /stage on the disk"; exit 1; }

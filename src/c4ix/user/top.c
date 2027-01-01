@@ -387,7 +387,8 @@ static void t_order(struct cpusample *b) {
 // What the screen shows of samples A and B
 static void t_compute(struct cpusample *a, struct cpusample *b) {
     int k, n;
-    int info[TASKINFO_WORDS], i;
+    long info[TASKINFO_WORDS];
+    int i;
     // whose each task is, asked once some is not root's: cpustat does not say
     users = 0;
     k = 0;

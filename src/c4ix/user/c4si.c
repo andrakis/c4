@@ -236,7 +236,7 @@ static char root3[64], dev3[8];        // partition 3's --root: UUID=..., or hdN
 static int p3start;                    // its first sector
 static char *iroot = "/mnt/install";   // where pkg, /boot's files and the records go (/mnt/other: partition 3)
 
-static int ksys(int num, int a, int b, int c) { return __c4_opcode(c, b, a, num); }
+static int ksys(int num, long a, long b, long c) { return __c4_opcode(c, b, a, num); }
 // COUNT sectors (to 64) at LBA of device DEV, from (WRITE) or into BUF.
 // A write to any disk but the one chosen (TARGET) is refused: the safety
 // every other part of c4si leans on
@@ -258,7 +258,7 @@ static int parts_end(int sectors, int guest) {
 static int blkio(int dev, int lba, int count, char *b, int write) {
     if (write && dev != target) { ufprintf(STDERR, "c4si: refused: a write to disk %d, not the one chosen\n", dev); return 0 - 1; }
     if (write && dry) return 0;
-    return ksys(SYS_BLKIO, dev + (write ? 256 : 0) + (count - 1) * 65536, lba, (int)b);
+    return ksys(SYS_BLKIO, dev + (write ? 256 : 0) + (count - 1) * 65536, lba, (long)b);
 }
 static void put32(char *p, int v) { p[0] = v & 255; p[1] = (v >> 8) & 255; p[2] = (v >> 16) & 255; p[3] = (v >> 24) & 255; }
 static int get32(char *p) { return (p[0] & 255) + (p[1] & 255) * 256 + (p[2] & 255) * 65536 + (p[3] & 255) * 16777216; }
@@ -392,13 +392,13 @@ static int line_is(char *p, char *want) {
     return !*want && (*p == 10 || *p == 13 || !*p);
 }
 static int is_file(char *path, int *size) {
-    int st[4];
+    long st[4];
     if (ustat(path, st) < 0 || st[0] != 2) return 0;
     *size = st[1];
     return 1;
 }
 static int is_dir(char *path) {
-    int st[4];
+    long st[4];
     return ustat(path, st) >= 0 && st[0] == 1;
 }
 static int run(char *path, int argc, char **av) {
@@ -768,7 +768,7 @@ static int boot_disc() {
     int n, k, size;
     if (is_file("/mnt/c4pc/boot/grub/c4pc-core.img", &size)) return 1;
     if (is_file("/mnt/cdrom/boot/grub/c4pc-core.img", &size)) { ustrcpy(src, "/mnt/cdrom"); return 1; }
-    n = *(int *)DISK_COUNT;
+    n = *(long *)DISK_COUNT;
     k = 2;
     while (k < n && k < 10) {
         name[0] = '0' + k; name[1] = ':'; ustrcpy(name + 2, ".c4pc-drive");
@@ -809,7 +809,7 @@ static char info_buf[1024];
 static int ctl_bridged() {
     char *q;
     if (!(__c4_info() & C4I_HV)) return 0;
-    if (hv_call(C_INFO, 0, (int)info_buf, sizeof info_buf - 1, 0) < 0) return 0;
+    if (hv_call(C_INFO, 0, (long)info_buf, sizeof info_buf - 1, 0) < 0) return 0;
     info_buf[sizeof info_buf - 1] = 0;
     q = info_buf;
     while (*q) {
@@ -920,7 +920,8 @@ static int skip_top(char *name) {
 // the KB under DIR, counted to each component, and its files
 static void size_tree(char *dir, int top) {
     char name[NAMEW], sub[PATHW];
-    int i, k, c, st[4];
+    int i, k, c;
+    long st[4];
     i = 0;
     while ((k = udirent(dir, i, name)) >= 0) {
         ++i;
@@ -942,7 +943,8 @@ static void size_chosen() {
 // of the same paths under TO do (one kept takes none)
 static int size_need(char *from, char *to, int top) {
     char name[NAMEW], a[PATHW], b[PATHW];
-    int i, k, kb, st[4], ot[4];
+    int i, k, kb;
+    long st[4], ot[4];
     kb = 0;
     i = 0;
     while ((k = udirent(from, i, name)) >= 0) {
@@ -973,8 +975,9 @@ static void said(char *path) {
 // of them where c4si wrote B (OURS), else only the mode, and only where
 // B's is the default, 0755 a directory's, 0644 a file's. The owner first:
 // giving a file away takes its setuid bit off.
-static void like(char *b, int *st, int ours) {
-    int o[ST_WORDS], tv[4], m, dir;
+static void like(char *b, long *st, int ours) {
+    long o[ST_WORDS], tv[4];
+    int m, dir;
     if (ustat2(b, o, ST_WORDS) < 0) return;
     dir = st[ST_TYPE] == 1;
     m = st[ST_MODE] & 4095;
@@ -988,7 +991,8 @@ static void like(char *b, int *st, int ours) {
 }
 // the symbolic link A made again at B, holding the same path. 0, or -1
 static int copy_link(char *a, char *b) {
-    int n, o[4];
+    int n;
+    long o[4];
     if ((n = ureadlink(a, line, PATHW - 1)) < 0) return 0 - 1;
     line[n] = 0;
     if (ulstat2(b, o, 1) == 0 && o[0] != 1) uunlink(b);
@@ -999,7 +1003,8 @@ static int copy_link(char *a, char *b) {
 // the disk has already left as it is
 static int copy_tree(char *from, char *to, int top) {
     char name[NAMEW], a[PATHW], b[PATHW];
-    int i, k, c, made, st[ST_WORDS], ot[4];
+    int i, k, c, made;
+    long st[ST_WORDS], ot[4];
     i = 0;
     while ((k = udirent(from, i | UREADDIR_KINDS, name)) >= 0) {     // 2 a symbolic link
         ++i;
@@ -1205,11 +1210,12 @@ static char *ipstr(char *o, int a) {
 // the card and its address: 1 with one, else 0 and net_why. DHCP's lease
 // may come a few seconds into the boot: waited for, up to 15 s
 static int net_up() {
-    int v[NI_WORDS], t;
+    long v[NI_WORDS];
+    int t;
     net_card = 0; net_ip = 0; net_gw = 0;
     t = 0;
     while (1) {
-        if (ksys(SYS_NETCTL, 0, (int)v, NI_WORDS) < NI_WORDS || !v[NI_UP]) {
+        if (ksys(SYS_NETCTL, 0, (long)v, NI_WORDS) < NI_WORDS || !v[NI_UP]) {
             ustrcpy(net_why, "this PC has no network card C4IX knows (c4pc's: an Intel e1000 or a DEC 21140/21143, or the hypervisor's)");
             return 0;
         }
@@ -1384,7 +1390,9 @@ static void uncache(char *name) {
 static int pkg_run(char *cmd, char *repo) {
     char *in, *bad;
     char *av[NPKGS + 16], *p, t[PATHW];
-    int n, k, c, id, p2[2], s1, got, len, i, total, off, dl_all, dl_done, dl_now, pk;
+    int n, k, c, id;
+    long p2[2];
+    int s1, got, len, i, total, off, dl_all, dl_done, dl_now, pk;
     in = pkg_in; bad = pkg_bad;
     n = 0;
     av[n++] = "pkg"; av[n++] = "-R"; av[n++] = iroot;
@@ -1630,26 +1638,28 @@ static char *TWO_ETC = "hostname passwd shadow group doas.conf rc pkg.conf pkg/r
 // upgrade its packages and /boot only, its own files kept. 0, or 1
 static int put_other(char *disk, int d) {
     char repo[PATHW], a[PATHW], b[PATHW], name[NAMEW], t[16], *p;
-    int k, st[ST_WORDS], i;
+    int k;
+    long st[ST_WORDS];
+    int i;
     umkdir("/mnt/other");
-    if (ksys(SYS_MOUNT, 8 + d * 4 + 2, (int)"/mnt/other", 0) < 0) return fail("partition 3 could not be mounted at /mnt/other (dmesg says why)");
+    if (ksys(SYS_MOUNT, 8 + d * 4 + 2, (long)"/mnt/other", 0) < 0) return fail("partition 3 could not be mounted at /mnt/other (dmesg says why)");
     ustrcpy(buf, "the "); ustrcat(buf, uitoa(ow, t)); ustrcat(buf, "-bit system beside it, ");
     ustrcat(buf, uitoa(kb_two / 1024, t)); ustrcat(buf, " MB in packages, onto "); ustrcat(buf, dev3);
     if (upgrade) ustrcat(buf, ", over what is there");
     step("copy", buf);
     other_word(1);
-    if (other_marks()) { other_word(0); ksys(SYS_UMOUNT, (int)"/mnt/other", 0, 0); return fail(line); }
+    if (other_marks()) { other_word(0); ksys(SYS_UMOUNT, (long)"/mnt/other", 0, 0); return fail(line); }
     if (two_none[0]) { ustrcpy(buf, "the other system has no package of: "); ustrcat(buf, two_none); ustrcat(buf, " (left out of it)"); warn(buf); }
     join(repo, src, "pkgs");
     kb_pre = kb_done; kb_post = 0;
-    if (pkg_run("install", repo)) { other_word(0); ksys(SYS_UMOUNT, (int)"/mnt/other", 0, 0); return 1; }
+    if (pkg_run("install", repo)) { other_word(0); ksys(SYS_UMOUNT, (long)"/mnt/other", 0, 0); return 1; }
     umkdir("/mnt/other/tmp"); uchmod("/mnt/other/tmp", 1023);
     umkdir("/mnt/other/mnt"); umkdir("/mnt/other/boot");
     // its c4pc and kernel, for the menu's entries of its word
     k = 0;
     while (k < nchosen) {
         if (uatoi(v_word[v_order[k]]) == ow && (boot_file(v_machine[v_order[k]]) < 0 || boot_file(v_module[v_order[k]]) < 0)) {
-            other_word(0); ksys(SYS_UMOUNT, (int)"/mnt/other", 0, 0);
+            other_word(0); ksys(SYS_UMOUNT, (long)"/mnt/other", 0, 0);
             return fail("the other system's c4pc or kernel could not be copied into its /boot");
         }
         ++k;
@@ -1680,14 +1690,14 @@ static int put_other(char *disk, int d) {
         }
     }
     ksys(SYS_SYNC, 0, 0, 0);
-    if (ksys(SYS_UMOUNT, (int)"/mnt/other", 0, 0) < 0) warn("/mnt/other could not be unmounted: partition 3 is written, but shut down before you boot from it");
+    if (ksys(SYS_UMOUNT, (long)"/mnt/other", 0, 0) < 0) warn("/mnt/other could not be unmounted: partition 3 is written, but shut down before you boot from it");
     return 0;
 }
 
 // is task ID a shell (c4ix-sh): persist -d, the desktop boot's daemon
 // (init's "persist -d 60 &"), is; the boot's unpacking never is
 static int shell_task(int id) {
-    int info[TASKINFO_WORDS];
+    long info[TASKINFO_WORDS];
     int i;
     i = 0;
     while (utaskinfo(i, info)) { if (info[0] == id) return !ustrncmp((char *)(info + 8), "c4ix-sh", 7); ++i; }
@@ -1698,7 +1708,7 @@ static int shell_task(int id) {
 // wait for it, or the disk would get half the tree (a persist the shell
 // started is the daemon, which runs on: not waited for)
 static void wait_unpack() {
-    int info[TASKINFO_WORDS];
+    long info[TASKINFO_WORDS];
     int i, busy, s;
     s = 0;
     for (;;) {
@@ -2091,7 +2101,8 @@ static int write_apps() {
 // the date, YYYY-MM-DD, into O (from the days since 1970: H. Hinnant's
 // civil_from_days)
 static char *date(char *o) {
-    int t[2], z, era, doe, yoe, y, doy, mp, d, m;
+    long t[2];
+    int z, era, doe, yoe, y, doy, mp, d, m;
     char n[12];
     if (uclock(0, t) < 0) return ustpcpy(o, "unknown");
     z = t[0] / 86400 + 719468;
@@ -2144,7 +2155,9 @@ static char *rec;                      // "C PATH SIZE\n" a file, C its componen
 static int recn;
 static void rec_tree(char *dir, int top) {
     char name[NAMEW], sub[PATHW], *rel, t[16];
-    int i, k, c, st[4], n;
+    int i, k, c;
+    long st[4];
+    int n;
     i = 0;
     while ((k = udirent(dir, i, name)) >= 0) {
         ++i;
@@ -2367,7 +2380,7 @@ static int put_system1(char *disk, int d, int p1, char *dev1, int guest);
 // again without a reboot ("the disk ... is mounted" before 2026-12-23)
 static int put_system(char *disk, int d, int p1, char *dev1, int guest) {
     int r;
-    if ((r = put_system1(disk, d, p1, dev1, guest)) != 0) ksys(SYS_UMOUNT, (int)"/mnt/install", 0, 0);
+    if ((r = put_system1(disk, d, p1, dev1, guest)) != 0) ksys(SYS_UMOUNT, (long)"/mnt/install", 0, 0);
     return r;
 }
 static int put_system1(char *disk, int d, int p1, char *dev1, int guest) {
@@ -2453,7 +2466,7 @@ static int put_system1(char *disk, int d, int p1, char *dev1, int guest) {
     }
     step("finish", "writing everything out");
     ksys(SYS_SYNC, 0, 0, 0);
-    if (ksys(SYS_UMOUNT, (int)"/mnt/install", 0, 0) < 0) warn("/mnt/install could not be unmounted: it is written, but shut down before you boot from it");
+    if (ksys(SYS_UMOUNT, (long)"/mnt/install", 0, 0) < 0) warn("/mnt/install could not be unmounted: it is written, but shut down before you boot from it");
     if (a_eject && !guest) {
         if (cd_mounted) { av[0] = "umount"; av[1] = "/mnt/c4pc"; av[2] = 0; run("/bin/umount", 2, av); }
         av[0] = "eject"; av[1] = 0;
@@ -2464,7 +2477,7 @@ static int put_system1(char *disk, int d, int p1, char *dev1, int guest) {
     // / on DEV1 (the hypervisor asked: its answer says)
     asked = 0;
     if (guest && !ustrcmp(disk, "hd0")) {
-        asked = hv_call(C_BOOTDEV, 1, (int)dev1, ustrlen(dev1), 0) >= 0;
+        asked = hv_call(C_BOOTDEV, 1, (long)dev1, ustrlen(dev1), 0) >= 0;
         if (progress) uprintf("@boots %s\n", asked ? "disk" : "ask");
     } else if (guest && progress) uprintf("@boots other\n");
     if (repo && progress) uprintf("@repo%s %s\n", repo == 3 ? "-after" : "", repo_at);
@@ -2567,7 +2580,9 @@ static int ask_yes(char *what) {
 // with the disk's table kept, and the system put over what is there
 static int up_main(char *disk, int d, int yes, int guest, int hvdef) {
     char dev1[8], *p, comps[1024], hadv[512];
-    int k, n, i, coresz, p1start, need, freekb, fs[8], has3, had3;      // statfs writes 7 words
+    int k, n, i, coresz, p1start, need, freekb;      // statfs writes 7 words
+    long fs[8];
+    int has3, had3;
     ustrcpy(dev1, disk); ustrcpy(dev1 + 3, "p1");
     if (blkio(d, 0, 1, mbr, 0) < 0) return fail("the disk's first sector cannot be read");
     p = mbr + 446;
@@ -2580,9 +2595,9 @@ static int up_main(char *disk, int d, int yes, int guest, int hvdef) {
     had3 = 0;
     umkdir("/mnt");
     umkdir("/mnt/install");
-    if (ksys(SYS_MOUNT, 8 + d * 4, (int)"/mnt/install", 0) < 0) return fail("partition 1 could not be mounted (not ext2? dmesg says why): the disk is as it was");
+    if (ksys(SYS_MOUNT, 8 + d * 4, (long)"/mnt/install", 0) < 0) return fail("partition 1 could not be mounted (not ext2? dmesg says why): the disk is as it was");
     if (!is_dir("/mnt/install/bin") || !is_dir("/mnt/install/etc")) {
-        ksys(SYS_UMOUNT, (int)"/mnt/install", 0, 0);
+        ksys(SYS_UMOUNT, (long)"/mnt/install", 0, 0);
         return fail("partition 1 has no installed C4IX on it (no /bin, /etc): nothing to upgrade");
     }
     // the disk's default, and its system's word (the 64-bit menu boots c4pcw64.elf)
@@ -2602,7 +2617,7 @@ static int up_main(char *disk, int d, int yes, int guest, int hvdef) {
         }
         k = menu_is64(buf);
         if (k != (word == 64)) {
-            ksys(SYS_UMOUNT, (int)"/mnt/install", 0, 0);
+            ksys(SYS_UMOUNT, (long)"/mnt/install", 0, 0);
             ustrcpy(line, "the disk has the other system (its word): upgrade it from the CD's entry of that word; the disk is as it was");
             return fail(line);
         }
@@ -2625,13 +2640,13 @@ static int up_main(char *disk, int d, int yes, int guest, int hvdef) {
     // two systems: both upgraded, the other's on partition 3 as it was
     if (had3 && has3 && !guest) two = 1;
     else if (two) {
-        ksys(SYS_UMOUNT, (int)"/mnt/install", 0, 0);
+        ksys(SYS_UMOUNT, (long)"/mnt/install", 0, 0);
         return fail("versions= names the other system's, and the disk has it not beside this one (partition 3): an install puts it there; the disk is as it was");
     }
     if (answered && a_comps[0] && ustrcmp(comps, "all") && ustrlen(comps) + ustrlen(a_comps) + 2 < 1024) { ustrcat(comps, " "); ustrcat(comps, a_comps); }
-    if (choose(comps)) { ksys(SYS_UMOUNT, (int)"/mnt/install", 0, 0); return 1; }
+    if (choose(comps)) { ksys(SYS_UMOUNT, (long)"/mnt/install", 0, 0); return 1; }
     if (two && (!bypkg || two_size())) {
-        ksys(SYS_UMOUNT, (int)"/mnt/install", 0, 0);
+        ksys(SYS_UMOUNT, (long)"/mnt/install", 0, 0);
         return bypkg ? 1 : fail("the other system is upgraded from the packages, and these have not every component: the disk is as it was");
     }
     // less what the answers take off, unless something left needs it
@@ -2651,19 +2666,19 @@ static int up_main(char *disk, int d, int yes, int guest, int hvdef) {
     // the entries the disk's menu had (install.conf), else every one (a disk
     // from before the installer, whose menu had them all)
     if (!answered || !a_vers[0]) {
-        if (a_menu >= 0) { if (menu_versions(a_menu == 1, hvdef)) { ksys(SYS_UMOUNT, (int)"/mnt/install", 0, 0); return 1; } }
+        if (a_menu >= 0) { if (menu_versions(a_menu == 1, hvdef)) { ksys(SYS_UMOUNT, (long)"/mnt/install", 0, 0); return 1; } }
         else if (!hadv[0] || !had_versions(hadv)) legacy_versions(hvdef);
     }
     size_chosen();
     need = (bypkg ? pkg_need() : size_need("/", "/mnt/install", 1)) + 8192;
     freekb = 0 - 1;
-    if (ksys(SYS_STATFS, (int)"/mnt/install", (int)fs, 0) >= 0 && fs[0] > 0)
+    if (ksys(SYS_STATFS, (long)"/mnt/install", (long)fs, 0) >= 0 && fs[0] > 0)
         freekb = fs[0] >= 1024 ? fs[2] * (fs[0] / 1024) : fs[2] / (1024 / fs[0]);
     if (freekb >= 0 && need + 4096 > freekb) {
-        ksys(SYS_UMOUNT, (int)"/mnt/install", 0, 0);
+        ksys(SYS_UMOUNT, (long)"/mnt/install", 0, 0);
         return fail("partition 1 has not room for the upgrade (it needs more than it has free): the disk is as it was");
     }
-    if (dry) { ksys(SYS_UMOUNT, (int)"/mnt/install", 0, 0); uprintf("@plan upgrade %s need %d free %d\n", disk, need, freekb); return 0; }
+    if (dry) { ksys(SYS_UMOUNT, (long)"/mnt/install", 0, 0); uprintf("@plan upgrade %s need %d free %d\n", disk, need, freekb); return 0; }
     if (!progress) {
         uprintf("\n");
         uprintf("  c4si -u: C4IX (%d-bit) on %s brought up to this system.\n", word, dev1);
@@ -2677,8 +2692,8 @@ static int up_main(char *disk, int d, int yes, int guest, int hvdef) {
         if (hvdef) uprintf("  It boots the C4PC hypervisor first, and Machines' systems are updated.\n");
         uprintf("\n");
     }
-    if (!yes && !ask_yes("upgrade the disk")) { ksys(SYS_UMOUNT, (int)"/mnt/install", 0, 0); uprintf("c4si: stopped; %s is as it was\n", disk); return 1; }
-    ksys(SYS_UMOUNT, (int)"/mnt/install", 0, 0);
+    if (!yes && !ask_yes("upgrade the disk")) { ksys(SYS_UMOUNT, (long)"/mnt/install", 0, 0); uprintf("c4si: stopped; %s is as it was\n", disk); return 1; }
+    ksys(SYS_UMOUNT, (long)"/mnt/install", 0, 0);
     // GRUB: core.img into the sectors before partition 1, boot.img's code
     // into sector 0 with the disk's signature and table as they are
     if (!guest) {
@@ -2691,7 +2706,7 @@ static int up_main(char *disk, int d, int yes, int guest, int hvdef) {
         while (i < 440) { mbr[i] = buf[i]; ++i; }
         if (put_grub(d, coresz, mbr)) return 1;
     }
-    if (ksys(SYS_MOUNT, 8 + d * 4, (int)"/mnt/install", 0) < 0) return fail("partition 1 could not be mounted again (dmesg says why)");
+    if (ksys(SYS_MOUNT, 8 + d * 4, (long)"/mnt/install", 0) < 0) return fail("partition 1 could not be mounted again (dmesg says why)");
     return put_system(disk, d, p1start, dev1, guest);
 }
 
@@ -2743,7 +2758,7 @@ static int probe() {
             people = 0 - 1;
             if (t1 == 0x83 && !disk_busy(nm)) {
                 umkdir("/mnt"); umkdir("/mnt/probe");
-                if (ksys(SYS_MOUNT, 8 + d * 4, (int)"/mnt/probe", 1) >= 0) {
+                if (ksys(SYS_MOUNT, 8 + d * 4, (long)"/mnt/probe", 1) >= 0) {
                     if (is_dir("/mnt/probe/bin") && is_dir("/mnt/probe/etc") && is_file("/mnt/probe/boot/grub/grub.cfg", &size)) {
                         ustrcpy(sys, "c4ix32");
                         if ((k = uslurp("/mnt/probe/boot/grub/grub.cfg", buf, BUFSZ - 1)) > 0) {
@@ -2754,7 +2769,7 @@ static int probe() {
                         // its people (decision 11: an upgrade offers the account to a disk with none)
                         if ((k = uslurp("/mnt/probe/etc/passwd", buf, BUFSZ - 1)) > 0) { buf[k] = 0; people = count_people(buf); }
                     }
-                    ksys(SYS_UMOUNT, (int)"/mnt/probe", 0, 0);
+                    ksys(SYS_UMOUNT, (long)"/mnt/probe", 0, 0);
                 }
             }
             uprintf("@disk %s %d %s %s %s\n", nm, sectors, fl, sys, model);
@@ -2826,7 +2841,7 @@ int main(int argc, char **argv) {
     int k, yes, d, sectors, ro, p1, n, coresz, i, store, swmb, guest, hvdef, probing, sw, probe_src;
     if (!uroot("c4si", "install C4IX on a disk")) return 1;
     if (__c4_info() & C4I_MMU) uioperm(UIOPERM_DEV);
-    word = sizeof(int) * 8;
+    word = sizeof(long) * 8;
     ow = 96 - word; iword = word;
     yes = 0; disk = "hd0"; swmb = 0 - 1; ans = 0; probing = 0; probe_src = 0;
     // the hypervisor's: a guest of it, or its control machine (VM 0)
@@ -3009,7 +3024,7 @@ int main(int argc, char **argv) {
     }
     // the store's disk given up: a block device now (c4pc's store.c)
     if (store) {
-        *(int *)DISK_EJECT = 1;
+        *(long *)DISK_EJECT = 1;
         if ((k = disk_size(disk, &ro)) < 0) return fail("the store's disk was not given up as a disk (dmesg, and c4pc's log, say why)");
         sectors = k;
         p1 = (parts_end(sectors, guest) - START - swmb * 2048) / 2048 * 2048;
@@ -3059,10 +3074,10 @@ int main(int argc, char **argv) {
     if (esp_at && put_esp(d)) return 1;
     ustrcpy(dev1, disk); ustrcpy(dev1 + 3, "p1");
     step("mkfs", "an ext2 filesystem on partition 1");
-    if (ksys(SYS_MKFS, 8 + d * 4, 0, (int)"C4IX") < 0) return fail("partition 1 could not be made ext2 (dmesg says why)");
-    if (two && ksys(SYS_MKFS, 8 + d * 4 + 2, 0, (int)(ow == 64 ? "C4IX64" : "C4IX32")) < 0) return fail("partition 3 could not be made ext2 (dmesg says why)");
+    if (ksys(SYS_MKFS, 8 + d * 4, 0, (long)"C4IX") < 0) return fail("partition 1 could not be made ext2 (dmesg says why)");
+    if (two && ksys(SYS_MKFS, 8 + d * 4 + 2, 0, (long)(ow == 64 ? "C4IX64" : "C4IX32")) < 0) return fail("partition 3 could not be made ext2 (dmesg says why)");
     umkdir("/mnt");
     umkdir("/mnt/install");
-    if (ksys(SYS_MOUNT, 8 + d * 4, (int)"/mnt/install", 0) < 0) return fail("partition 1 could not be mounted at /mnt/install (dmesg says why)");
+    if (ksys(SYS_MOUNT, 8 + d * 4, (long)"/mnt/install", 0) < 0) return fail("partition 1 could not be mounted at /mnt/install (dmesg says why)");
     return put_system(disk, d, START, dev1, guest);
 }

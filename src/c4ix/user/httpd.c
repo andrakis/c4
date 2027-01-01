@@ -257,7 +257,7 @@ static void jfail(int k, int code, char *msg) {
 
 // upstream U let go: its fds closed, its child killed (and waited for)
 static void updown(int u) {
-    int st[2];
+    long st[2];
     if (u_w[u] >= 0) uclose(u_w[u]);
     if (u_rd[u] >= 0 && u_rd[u] != u_w[u]) uclose(u_rd[u]);
     u_w[u] = 0 - 1; u_rd[u] = 0 - 1;
@@ -271,7 +271,9 @@ static void updown(int u) {
 
 // a pipe upstream's child started, its standard input and output ours
 static void upstart(int u) {
-    int r, a[2], b[2], s0, s1;
+    int r;
+    long a[2], b[2];
+    int s0, s1;
     r = u_r[u];
     u_born[u] = __time();
     u_t[u] = u_born[u];
@@ -494,7 +496,8 @@ static int addroute(char *arg) {
 // a request in K's buffer: its answer begun
 static void answer(int k) {
     char path[PATHMAX], file[PATHMAX * 2], *r, *p, *m;
-    int st[4], body, n;
+    long st[4];
+    int body, n;
     r = c_rq + k * RQ;
     c_st[k] = C_SEND;
     c_ff[k] = 0 - 1;
@@ -755,15 +758,15 @@ static void sendsome(int k) {
 // root no more: www (plan-nonroot.md NR1), or nobody, with no group but
 // nogroup, where /etc/passwd has no www (a system's /etc from before NR1,
 // kept by its upgrades)
-int __c4ix_sys(int num, int a, int b, int c);      // libc4ix: any call
+long __c4ix_sys(int num, long a, long b, long c);   // libc4ix: any call
 static int drop() {
-    int id[3], g[1];
+    long id[3], g[1];
     if (ugeteuid()) return 1;
     if (udropto("www") == 0) return 1;
     g[0] = 65534;
     id[0] = 65534; id[1] = 65534; id[2] = 65534;
-    return __c4ix_sys(SYS_CRED, CR_SETGROUPS, (int)g, 1) == 0 && __c4ix_sys(SYS_CRED, CR_SETRESGID, (int)id, 0) == 0 &&
-           __c4ix_sys(SYS_CRED, CR_SETRESUID, (int)id, 0) == 0 && ugeteuid() == 65534;
+    return __c4ix_sys(SYS_CRED, CR_SETGROUPS, (long)g, 1) == 0 && __c4ix_sys(SYS_CRED, CR_SETRESGID, (long)id, 0) == 0 &&
+           __c4ix_sys(SYS_CRED, CR_SETRESUID, (long)id, 0) == 0 && ugeteuid() == 65534;
 }
 
 static void usage() {
@@ -772,9 +775,12 @@ static void usage() {
 }
 
 int main(int argc, char **argv) {
-    int p[POLL_MAX * 3], who[POLL_MAX];
+    long p[POLL_MAX * 3];
+    int who[POLL_MAX];
     char *cargv[24];
-    int port, k, n, i, st[4], now, ev, bg, limit, busy, nconn, u;
+    int port, k, n, i;
+    long st[4];
+    int now, ev, bg, limit, busy, nconn, u;
     port = 80; root = "/var/www"; quiet = 0; bg = 0; limit = 0; qmax = QDEF;
     // the arguments, and the same but -d for the copy -d starts
     cargv[0] = "httpd";

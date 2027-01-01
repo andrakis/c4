@@ -67,7 +67,8 @@ static int usage() {
 // /bin/NAME, /usr/bin/NAME, /usr/games/bin/NAME, c4ix-NAME.c4r, NAME,
 // NAME.c4r
 static int run(char *name, int argc, char **argv) {
-    int i, form, pid, st[4];
+    int i, form, pid;
+    long st[4];
     char *p;
     i = 0;
     while (name[i] && name[i] != '/' && name[i] != '.') ++i;

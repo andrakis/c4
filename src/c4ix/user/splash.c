@@ -58,10 +58,11 @@ static void ramp_init() {
     }
 }
 
-// The logo as 0xRRGGBB words, or 0
-static int *load(char *path, int *pw, int *ph) {
+// The logo as 0xRRGGBB words (longs: the display's), or 0
+static long *load(char *path, int *pw, int *ph) {
     char *gz, *d, *pix;
-    int glen, dlen, w, h, n, i, lut[256], *px;
+    int glen, dlen, w, h, n, i, lut[256];
+    long *px;
     if (!(gz = arc_readfile(path, &glen))) return 0;
     if (arc_gunzip(gz, glen, &d, &dlen) < 0) return 0;
     if (dlen < 10 || d[0] != 'C' || d[1] != '4' || d[2] != 'P' || d[3] != '8') return 0;
@@ -75,7 +76,7 @@ static int *load(char *path, int *pw, int *ph) {
         ++i;
     }
     pix = d + 10 + 3 * n;
-    if (!(px = (int *)ualloc(w * h * sizeof(int)))) return 0;
+    if (!(px = (long *)ualloc(w * h * sizeof(long)))) return 0;
     i = 0;
     while (i < w * h) { px[i] = lut[pix[i] & 255]; ++i; }
     *pw = w; *ph = h;
@@ -84,7 +85,8 @@ static int *load(char *path, int *pw, int *ph) {
 
 // Is task PID still there? (A zombie has finished.)
 static int alive(int pid) {
-    int i, info[32];
+    int i;
+    long info[32];
     i = 0;
     while (utaskinfo(i, info)) {
         if (info[0] == pid) return info[2] != 3;    // TS_ZOMBIE
@@ -98,9 +100,10 @@ static void s_cpy(char *d, char *s) { while (*s) { *d = *s; ++d; ++s; } *d = 0; 
 static void s_cat(char *d, char *s) { while (*d) ++d; s_cpy(d, s); }
 // PX (W x H) covering a canvas of SW x SH at its own proportions, cut
 // evenly where it is past an edge: a new picture, or 0
-static int *cover(int *px, int w, int h) {
-    int *out, x, y, dw, dh, ox, oy, sx, sy;
-    if (!(out = (int *)ualloc(SW * SH * sizeof(int)))) return 0;
+static long *cover(long *px, int w, int h) {
+    long *out;
+    int x, y, dw, dh, ox, oy, sx, sy;
+    if (!(out = (long *)ualloc(SW * SH * sizeof(long)))) return 0;
     if (SW * h >= SH * w) { dw = SW; dh = h * SW / w; } else { dh = SH; dw = w * SH / h; }
     ox = (dw - SW) / 2; oy = (dh - SH) / 2;
     y = 0;
@@ -117,7 +120,8 @@ static int *cover(int *px, int w, int h) {
     return out;
 }
 int main(int argc, char **argv) {
-    int *region, *px, ev[4], pid, i, w, h, phase, k, x, sw, sh, wide, given;
+    long *region, *px;
+    int ev[4], pid, i, w, h, phase, k, x, sw, sh, wide, given;
     char *image;
     char path[64];
     pid = 0; given = 0;
@@ -130,7 +134,7 @@ int main(int argc, char **argv) {
     }
     if (!gui_present()) { uprintf("splash: not fitted\n"); return 0; }
     // the screen's shape: the canvas's, and the picture's
-    sw = *(int *)GUI_W; sh = *(int *)GUI_H;
+    sw = *(long *)GUI_W; sh = *(long *)GUI_H;
     if (sw < 320 || sh < 200) { sw = 800; sh = 600; }
     SH = SW * sh / sw;
     if (SH < 400) SH = 400;

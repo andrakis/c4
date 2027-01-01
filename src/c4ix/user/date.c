@@ -15,7 +15,8 @@ static char *days[7] = { "Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed" };
 static char *months[12] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
 
 int main(int argc, char **argv) {
-    int ts[2], s, f[7];
+    long ts[2], s;
+    int f[7];
 
     if (argc == 3 && !ustrcmp(argv[1], "-s")) {
         if ((s = uparsedate(argv[2])) < 0) { ufprintf(STDERR, "date: %s: not a date (@SECS, YYYY-MM-DD, YYYY-MM-DD HH:MM[:SS])\n", argv[2]); return 1; }
@@ -30,7 +31,7 @@ int main(int argc, char **argv) {
     }
     if (uclock(0, ts) < 0) { ufprintf(STDERR, "date: this machine has no date\n"); return 1; }
     s = ts[0];
-    if (argc == 2 && !ustrcmp(argv[1], "+%s")) { uprintf("%d\n", s); return 0; }
+    if (argc == 2 && !ustrcmp(argv[1], "+%s")) { uprintf("%ld\n", s); return 0; }
     ucivil(s, f);
     uprintf("%s %s %2d %02d:%02d:%02d UTC %d\n", days[(f[6] + 3) % 7], months[f[1] - 1], f[2],
             f[3], f[4], f[5], f[0]);

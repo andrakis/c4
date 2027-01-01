@@ -71,7 +71,7 @@ static void nopath(char *path, int r) {
 // a line of ls -l for PATH, shown as NAME
 static void ls_long(char *path, char *name) {
     char m[12], t[C4IX_PATH_MAX], d[24];
-    int st[ST_WORDS], n, r;
+    long st[ST_WORDS]; int n, r;
     if ((r = ulstat2(path, st, ST_WORDS)) < 0) { nopath(path, r); return; }
     modestr(st[ST_MODE], m);
     datestr(st[ST_WTIME], d);
@@ -106,13 +106,13 @@ static void ls_dir(char *path, char *shown) {
 // a directory ls lists inside, not as a line of its own (with -l, a link
 // to one is a line)
 static int listed_inside(char *p) {
-    int st[4];
+    long st[4];
     if (longf && ulstat2(p, st, 1) == 0 && st[0] == 4) return 0;
     return ustat(p, st) == 0 && st[0] == 1;
 }
 
 int main(int argc, char **argv) {
-    int k, st[4], many, a, ts[2], r;
+    int k; long st[4]; int many, a, r; long ts[2];
 
     a = 1;
     longf = 0;

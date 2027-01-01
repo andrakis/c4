@@ -29,7 +29,7 @@
 
 // gui-demo.c is c4cc's too, which has no preprocessor: the taking and the
 // giving back go round its attach and detach here
-static int gui_take(int *region, int bytes, int w, int h) {
+static int gui_take(long *region, int bytes, int w, int h) {
     if (!udisplay_take(0)) { uprintf("gui: a program has the display\n"); return 0; }
     if (gui_attach(region, bytes, w, h)) return 1;
     udisplay_give();

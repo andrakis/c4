@@ -10,6 +10,6 @@ int main(int argc, char **argv) {
     if (!uroot("detach", "detach the machine")) return 1;
     if (__c4_info() & C4I_MMU) uioperm(UIOPERM_DEV);
     if (!(__c4_info() & (C4I_HV | C4I_HVG))) { ufprintf(STDERR, "detach: not a machine of the hypervisor's\n"); return 1; }
-    *(int *)R_CMD = C_DETACH;
+    *(long *)R_CMD = C_DETACH;
     return 0;
 }

@@ -10,7 +10,7 @@
 
 enum { SYS_CHMOD = 253 };
 
-static int ksys(int num, int a, int b, int c) { return __c4_opcode(c, b, a, num); }
+static int ksys(int num, long a, long b, long c) { return __c4_opcode(c, b, a, num); }
 
 int main(int argc, char **argv) {
     char *p;
@@ -27,7 +27,7 @@ int main(int argc, char **argv) {
     bad = 0;
     k = 2;
     while (k < argc) {
-        if (ksys(SYS_CHMOD, (int)argv[k], mode, 0) < 0) { ufprintf(STDERR, "chmod: %s: cannot\n", argv[k]); bad = 1; }
+        if (ksys(SYS_CHMOD, (long)argv[k], mode, 0) < 0) { ufprintf(STDERR, "chmod: %s: cannot\n", argv[k]); bad = 1; }
         ++k;
     }
     return bad;

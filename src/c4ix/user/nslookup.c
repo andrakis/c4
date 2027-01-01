@@ -12,7 +12,8 @@
 #include "c4ix_net.h"
 
 int main(int argc, char **argv) {
-    int v[NI_WORDS], ip, dns;
+    long v[NI_WORDS];
+    int ip, dns;
     char a[20], b[20];
     if (argc < 2 || argc > 3) { ufprintf(STDERR, "usage: nslookup NAME [SERVER]\n"); return 2; }
     dns = 0;

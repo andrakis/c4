@@ -29,7 +29,7 @@ static int bufn;
 static int rec, nofollow;
 
 static int isdir(char *p) {
-    int st[4];
+    long st[4];
     return ustat(p, st) == 0 && st[0] == 1;
 }
 // the last component of P
@@ -71,13 +71,14 @@ static int copy_file(char *src, char *dst) {
 static int copy(char *src, char *dst);
 // is P a symbolic link
 static int islink(char *p) {
-    int st[4];
+    long st[4];
     return ulstat2(p, st, 1) == 0 && st[0] == 4;
 }
 // the link SRC made again at DST, holding the same path; what DST was goes
 static int copy_link(char *src, char *dst) {
     char t[PATHW];
-    int n, st[4];
+    int n;
+    long st[4];
     if ((n = ureadlink(src, t, PATHW - 1)) < 0) { ufprintf(STDERR, "cp: cannot read the link %s\n", src); return 1; }
     t[n] = 0;
     // a file or a link there goes; a directory stays, and the link fails
@@ -101,11 +102,11 @@ static int copy_dir(char *src, char *dst) {
 }
 // is P a FIFO (F6)
 static int isfifo(char *p) {
-    int st[ST_WORDS];
+    long st[ST_WORDS];
     return ustat2(p, st, ST_WORDS) == 0 && (st[ST_MODE] & 61440) == 4096;
 }
 static int copy(char *src, char *dst) {
-    int st[ST_WORDS];
+    long st[ST_WORDS];
     if ((rec || nofollow) && islink(src)) return copy_link(src, dst);
     // a FIFO: reading it would wait for a writer. Under -r it is made again
     if (isfifo(src)) {

@@ -22,7 +22,7 @@ enum { BUF = 4096, NAME_MAX = UNAME_BUF, PATHW = C4IX_PATH_MAX, SYS_UMOUNT = 249
 static char tab[BUF];
 static char proc[BUF];
 
-static int ksys(int num, int a, int b, int c) { return __c4_opcode(c, b, a, num); }
+static int ksys(int num, long a, long b, long c) { return __c4_opcode(c, b, a, num); }
 // a disk's mount (/proc/mounts) by its directory or its disk, let go: 1
 // done, -1 refused (busy, or files the full disk could not take), 0 not one
 static int disk_umount(char *want) {
@@ -40,7 +40,7 @@ static int disk_umount(char *want) {
         at = p; while (*p && *p != ' ') ++p; if (*p) { *p = 0; ++p; }
         while (*p && *p != 10) ++p; if (*p) ++p;
         if (!ustrcmp(want, dev) || !ustrcmp(want, at)) {
-            if ((r = ksys(SYS_UMOUNT, (int)at, 0, 0)) == 0 - 2) {
+            if ((r = ksys(SYS_UMOUNT, (long)at, 0, 0)) == 0 - 2) {
                 ufprintf(STDERR, "umount: %s: files there could not be written back (the disk is full: dmesg names them); remove them or make room, then umount again\n", at);
                 return 0 - 1;
             }
@@ -141,7 +141,7 @@ int main(int argc, char **argv) {
     }
     if (!keep && !ustrcmp(kind, "cdrom") && (__c4_info() & C4I_C4MJS)) {
         if (__c4_info() & C4I_MMU) uioperm(UIOPERM_DEV);
-        *(int *)DISK_EJECT = k;
+        *(long *)DISK_EJECT = k;
         uprintf("umount: %s let go; drive %d's disc ejected\n", d, k);
     } else uprintf("umount: %s let go\n", d);
     return 0;

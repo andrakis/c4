@@ -280,7 +280,8 @@ static int feorder(int a, int b) { return fecmp(a, b); }
 
 // ---- files on this machine ----
 static char *slurp(char *path, int *len) {
-    int st[4], n;
+    long st[4];
+    int n;
     char *b;
     if (ustat(path, st) < 0 || st[0] != 2) return 0;
     b = xalloc(st[1] + 1);
@@ -1179,7 +1180,9 @@ static int usage() {
 
 int main(int argc, char **argv) {
     char path[600], tmp[400], fin[400], snap[400], line[600], bits[32], *b, *p, *q, *lines, *bt, *tb_;
-    int i, k, n, *ord, len, psid, nskip, do_gc, ntext, st[4], f, sid, nls, tlen, tcap, *mid;
+    int i, k, n, *ord, len, psid, nskip, do_gc, ntext;
+    long st[4];
+    int f, sid, nls, tlen, tcap, *mid;
     struct vec tx;
     struct tab *x;
 

@@ -10,7 +10,9 @@
 #include "c4ix_user.h"
 
 int main(int argc, char **argv) {
-    int a, j, nocreate, which, t, tv[4], st[ST_WORDS], bad, fd, r;
+    int a, j, nocreate, which, t;
+    long tv[4], st[ST_WORDS];
+    int bad, fd, r;
     char *ref, *date;
     nocreate = 0; which = 3; ref = 0; date = 0;
     a = 1;

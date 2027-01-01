@@ -44,7 +44,8 @@ static void file_of(char *out, int port, char *ext) {
 
 // task PID there and not ended
 static int alive(int pid) {
-    int info[TASKINFO_WORDS], i;
+    long info[TASKINFO_WORDS];
+    int i;
     i = 0;
     while (utaskinfo(i, info)) {
         if (info[0] == pid) return info[2] != TS_ZOMBIE;
@@ -149,7 +150,7 @@ static int root_password() {
 
 // this machine's address, and what its network is, said
 static void say_where(int port, int anon) {
-    int v[NI_WORDS];
+    long v[NI_WORDS];
     char a[20], url[40], *p;
     url[0] = 0;
     if (port != 21) { url[0] = ':'; uitoa(port, url + 1); }
@@ -171,7 +172,9 @@ static void say_where(int port, int anon) {
 
 int main(int argc, char **argv) {
     char dir[256], bin[64], tcpsvd[80], ftpd[80], logf[40], pidf[40], line[300], n[12], *av[12], *p;
-    int i, port, ro, anon, stop, status, mmu, st[4], pid, fd, k, ac, s0, s1, s2, pw;
+    int i, port, ro, anon, stop, status, mmu;
+    long st[4];
+    int pid, fd, k, ac, s0, s1, s2, pw;
 
     port = 0; ro = 0; anon = 0; stop = 0; status = 0;
     dir[0] = 0;

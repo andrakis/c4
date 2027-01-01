@@ -30,7 +30,8 @@ char *num (int v) {
 }
 
 int main (int argc, char **argv) {
-	int *region, *ev, *mx, *my, x, y, dx, dy, frame, limit, running, marks, i, gx, mouse_x, mouse_y, keys, clicks, c;
+	long *region;
+	int *ev, *mx, *my, x, y, dx, dy, frame, limit, running, marks, i, gx, mouse_x, mouse_y, keys, clicks, c;
 	char *s;
 
 	if (!gui_present()) { printf("gui: not fitted\n"); return 0; }

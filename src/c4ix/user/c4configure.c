@@ -42,7 +42,8 @@ static char *cat3(char *a, char *b, char *c) {
 
 // all of file P, *len its size; 0 if it cannot be read
 static char *slurp(char *p, int *len) {
-    int st[4], fd, k, n;
+    long st[4];
+    int fd, k, n;
     char *b;
     if (ustat(p, st) < 0 || st[0] != 2) return 0;
     if ((fd = uopen(p, O_RD)) < 0) return 0;
@@ -56,7 +57,8 @@ static char *slurp(char *p, int *len) {
 
 // P, a package's NAME (config.guess or config.sub), made C4IX's own copy
 static void refresh(char *p, char *name) {
-    int st[4], n, m, fd, k, w;
+    long st[4];
+    int n, m, fd, k, w;
     char *ours, *theirs;
     if (ustat(p, st) < 0 || st[0] != 2) return;
     if (!(ours = slurp(cat3(MISC, name, ""), &n))) {
@@ -107,7 +109,9 @@ static int isvar(char *e, char *name) {
 }
 
 int main(int argc, char **argv) {
-    int st[4], i, k, r, n, dt, pid, ws[2];
+    long st[4];
+    int i, k, r, n, dt, pid;
+    long ws[2];
     char name[PATHW], **env, **old, **av, *path, *cc, *s;
     int site;
 

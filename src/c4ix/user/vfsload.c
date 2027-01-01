@@ -230,7 +230,7 @@ void split_lines(char *raw) {
     char *p, *lineStart;
     int indent;
 
-    g_line_text = (char **)valloc_or_exit(MAX_LINES * sizeof(int));
+    g_line_text = (char **)valloc_or_exit(MAX_LINES * sizeof(char *));
     g_line_indent = (int *)valloc_or_exit(MAX_LINES * sizeof(int));
     g_nlines = 0;
 
@@ -311,8 +311,8 @@ void split_words_into(char *s, char *name) {
 void extract_vars() {
     int src, dst, eq;
 
-    g_var_name = (char **)valloc_or_exit(MAX_VARS * sizeof(int));
-    g_var_words = (char **)valloc_or_exit(MAX_VARS * MAX_WORDS * sizeof(int));
+    g_var_name = (char **)valloc_or_exit(MAX_VARS * sizeof(char *));
+    g_var_words = (char **)valloc_or_exit(MAX_VARS * MAX_WORDS * sizeof(char *));
     g_var_wordcount = (int *)valloc_or_exit(MAX_VARS * sizeof(int));
     g_nvars = 0;
 
@@ -857,7 +857,9 @@ static char *itoa10(int v) {
 }
 
 void unpack_archives() {
-    int v, j, n, st[4], pid, sp, rc;
+    int v, j, n;
+    long st[4];
+    int pid, sp, rc;
     char *name;
     char **targv;
     char **sargv;
@@ -866,7 +868,7 @@ void unpack_archives() {
     --v;
     // one task for them all, as the last session's changes go over the
     // last of them
-    targv = (char **)valloc_or_exit((g_var_wordcount[v] + 3) * sizeof(int));
+    targv = (char **)valloc_or_exit((g_var_wordcount[v] + 3) * sizeof(char *));
     targv[0] = "c4ix-persist.c4r"; targv[1] = "boot";
     n = 2;
     j = 0;
@@ -892,7 +894,7 @@ void unpack_archives() {
     }
     if (!g_wait) { uprintf("vfsload: unpacking %s in the background as task %d\n", name, pid); return; }
     uprintf("vfsload: unpacking %s as task %d, and waiting for it\n", name, pid);
-    sargv = (char **)valloc_or_exit(4 * sizeof(int));
+    sargv = (char **)valloc_or_exit(4 * sizeof(char *));
     sargv[0] = "c4ix-splash.c4r"; sargv[1] = "-p"; sargv[2] = itoa10(pid); sargv[3] = 0;
     sp = spawn(sargv[0], 3, sargv);
     rc = uwait(pid);
@@ -916,7 +918,8 @@ void unpack_archives() {
 // which have no time of their own, by it and not 1970. No such file (an
 // older image) or 0: nothing, as before.
 void image_date() {
-    int v, fd, n, i, d[2];
+    int v, fd, n, i;
+    long d[2];
     char *name, *path;
     char buf[24];
     v = archives_var();
@@ -957,11 +960,11 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    g_entry_path = (char **)valloc_or_exit(MAX_ENTRIES * sizeof(int));
-    g_entry_value = (char **)valloc_or_exit(MAX_ENTRIES * sizeof(int));
+    g_entry_path = (char **)valloc_or_exit(MAX_ENTRIES * sizeof(char *));
+    g_entry_value = (char **)valloc_or_exit(MAX_ENTRIES * sizeof(char *));
     g_entry_is_ilink = (int *)valloc_or_exit(MAX_ENTRIES * sizeof(int));
     g_nentries = 0;
-    g_subst = (char **)valloc_or_exit(MAX_SUBST * sizeof(int));
+    g_subst = (char **)valloc_or_exit(MAX_SUBST * sizeof(char *));
     g_subst_depth = 0;
 
     load_sizes();

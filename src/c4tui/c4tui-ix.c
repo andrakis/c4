@@ -12,7 +12,7 @@
 #include "c4ix_user.h"
 
 int tui_rawhow;     // 1: ESC _ T r sent; 2: the pty's termios changed
-int tui_ptyw[76];   // the pty's termios as it was (UTW_WORDS), then as it is made
+long tui_ptyw[76];  // the pty's termios as it was (UTW_WORDS), then as it is made
 
 int tui_emit (char *b) { write(STDOUT, b, tui_strlen(b)); return 0; }
 void tui_out (char *s) { write(STDOUT, s, tui_strlen(s)); }

@@ -47,7 +47,8 @@
 #   - a line of C typed into cat, with octal and hex escapes, built by cc
 #     the same way: it prints C's values ("\033" is 27, '\x1b' 27);
 #   - a shared library copied over is loaded again (loader.c's shlib_find):
-#     junk over /lib/libc.c4s and busybox does not run; the library back,
+#     junk over /lib/libc.c4s (/lib/lp64/libc.c4s for an LP64 Busybox,
+#     C4_BB_LIBC) and busybox does not run; the library back,
 #     it does; copied over again while cached, it still does;
 #   - `spin 100000` (25 minutes of ticks), and Ctrl+C: the prompt comes back
 #     (the shell, the session's leader, is spared; S1);
@@ -439,7 +440,11 @@ if ok:
     # first load went on being given out until a reboot, and on c4pi a
     # new /bin/sh, needing the new libc4ix's uptyattr, could not load.
     # Busybox loads /lib/libc.c4s: junk there, it does not run; the file
-    # back, it does; copied over again while cached, it still does
+    # back, it does; copied over again while cached, it still does. An LP64
+    # Busybox (PORTS_LP64=1, plan-lp64 L6) loads /lib/lp64/libc.c4s: test-ssh.sh
+    # reads which from the disk's image (its format byte, 4 for LP64) and
+    # says it in C4_BB_LIBC
+    lib = os.environ.get('C4_BB_LIBC', '/lib/libc.c4s').encode()
     def bb(name, want):
         send(b'busybox echo libc-here\r')
         ok = expect(PROMPT, 60)
@@ -448,15 +453,15 @@ if ok:
     send(b'busybox echo libc-here\r')
     ok = expect(PROMPT, 60)
     if ok and re.search(rb'^libc-here\r?$', before, re.M):
-        send(b'cp /lib/libc.c4s /tmp/libc.keep\r')
+        send(b'cp ' + lib + b' /tmp/libc.keep\r')
         expect(PROMPT, 60)
-        send(b'echo junk > /lib/libc.c4s\r')
+        send(b'echo junk > ' + lib + b'\r')
         expect(PROMPT, 30)
-        bb('junk copied over /lib/libc.c4s: busybox does not load the cached one', False)
-        send(b'cp /tmp/libc.keep /lib/libc.c4s\r')
+        bb('junk copied over %s: busybox does not load the cached one' % lib.decode(), False)
+        send(b'cp /tmp/libc.keep ' + lib + b'\r')
         expect(PROMPT, 60)
         bb('... the library back: busybox runs', True)
-        send(b'cp /tmp/libc.keep /lib/libc.c4s\r')
+        send(b'cp /tmp/libc.keep ' + lib + b'\r')
         expect(PROMPT, 60)
         bb('... copied over again while cached: busybox runs on the new copy', True)
     else:

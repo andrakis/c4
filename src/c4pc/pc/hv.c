@@ -147,6 +147,7 @@ static void outn(i64 v) { char b[24]; int k = 0; uint64_t x = v < 0 ? (uint64_t)
  * debugger reads hvt_ring and hvt_len by name, as a dump can */
 volatile int hvt_level = 1;
 int hvt_test;                           /* --hv-trace-test: vm trace fatal stops the PC (test-c4pc-hvtrace) */
+static i64 hvt_fatal_at;               /* ... in a while: when (vm trace fatal SECONDS) */
 enum { HVT_RING = 65536 };
 char hvt_ring[HVT_RING];
 volatile u32 hvt_len;                  /* bytes written all told: the ring holds the last HVT_RING */
@@ -200,7 +201,7 @@ void hvt_end(hvl *l) {
    * console's (con_put's under it too); the PC stopping writes without */
   if (hvt_level >= 2) { lk(1); pc_com1_raw(l->b, l->n); lk(-1); }
 }
-void hvt_say(const char *ev, const char *s) { if (hvt_level <= 0) return; hvl l; hvt_begin(&l, ev); hvt_s(&l, s); hvt_end(&l); }
+void hvt_say(const char *ev, const char *s) { if (hvt_level <= 0) return; hvl l; hvt_begin(&l, ev); hvt_s(&l, " "); hvt_s(&l, s); hvt_end(&l); }
 static void raw_s(const char *s) { int n = 0; while (s[n]) n++; pc_com1_raw(s, n); }
 /* the ring's last LINES lines, raw to COM1 (the PC stopping, a stall) */
 static void hvt_dump(int lines) {
@@ -213,6 +214,24 @@ static void hvt_dump(int lines) {
   for (; k < end; k++) { b[bn++] = hvt_ring[k % HVT_RING]; if (b[bn - 1] == '\n' || bn == (int)sizeof b) { pc_com1_raw(b, bn); bn = 0; } }
   if (bn) pc_com1_raw(b, bn);
   raw_s("hvt: (end of the trace)\n");
+}
+/* the ring's last LINES lines into OUT (MAX bytes at most), each as "  SEQ
+ * MS cK ..." cut at 120 characters: the stopped PC's screen (pc.c
+ * pc_halt_show). No lock: the ring is plain memory. How many bytes */
+int hvt_tail(char *out, int max, int lines) {
+  u32 end = hvt_len, have = end < HVT_RING ? end : HVT_RING, from = end - have, k = end;
+  int n = 0, seen = 0;
+  while (k > from && seen <= lines) { k--; if (hvt_ring[k % HVT_RING] == '\n') seen++; }
+  if (seen > lines) k++;
+  if (k == end) { const char *no = "  (no trace lines: vm trace 0, or nothing done yet)\n"; while (*no && n < max - 1) out[n++] = *no++; return n; }
+  int col = 0;
+  for (; k < end && n < max - 2; k++) {
+    char c = hvt_ring[k % HVT_RING];
+    if (col == 0) { out[n++] = ' '; out[n++] = ' '; col = 2; if (k + 4 < end && hvt_ring[k % HVT_RING] == 'h' && hvt_ring[(k + 3) % HVT_RING] == ' ') { k += 3; continue; } }
+    if (c == '\n') { out[n++] = '\n'; col = 0; continue; }
+    if (col < 120 && n < max - 2) { out[n++] = c; col++; }
+  }
+  return n;
 }
 /* what stops the PC: its reason through the trace, whatever its level,
  * then the last lines and the heap on COM1 -- the only place a halted PC
@@ -338,7 +357,7 @@ int soft_inject(void) {
   soft *x = soft_cur[soft_me()];
   if (!x || x->dead || x->kind != inj_kind || (inj_id && x->id != inj_id)) return 0;
   if (__atomic_sub_fetch(&inj_n, 1, __ATOMIC_SEQ_CST) != 0) return 0;
-  hvt_say("inject: ", "an allocation fails on purpose (vm trace fail)");
+  hvt_say("inject:", "an allocation fails on purpose (vm trace fail)");
   return 1;
 }
 static const char *SOFT_KIND[] = { "?", "command", "start", "turn" };
@@ -2245,6 +2264,7 @@ static i32 command_x(machine *m, i32 c, const i32 *args) {
     if (a[0] == -2) return hvt_level;
     if (a[0] == -3) { hvt_len = 0; hvt_polled = 0; return 0; }
     if (a[0] == -4) return (i32)hvt_polled;
+    if (a[0] == -9 && hvt_test && a[1] > 0) { hvt_fatal_at = plat_now_ms() + (i64)a[1] * 1000; return 0; }   /* in A1 s (hv_run: a guest may be attached by then) */
     if (a[0] == -9 && hvt_test) { extern void plat_fatal_hard(const char *); plat_fatal_hard("c4pc: hv: stopped by vm trace fatal (--hv-trace-test)"); }
     if (a[0] == -10 && hvt_test && a[1] >= SOFT_CMD && a[1] <= SOFT_SLICE && a[2] > 0) { inj_kind = a[1]; inj_id = a[3]; inj_n = a[2]; return 0; }
     if (a[0] == -11 && hvt_test && a[1] > 0 && a[1] < HV_MAX) { inj_fault = a[1]; return 0; }
@@ -3237,6 +3257,7 @@ static void sp_tick(void) {
 static int hv_run_(void) {
   int busy = 0;
   hvt_beat(0);
+  if (hvt_fatal_at && plat_now_ms() >= hvt_fatal_at) { extern void plat_fatal_hard(const char *); hvt_fatal_at = 0; plat_fatal_hard("c4pc: hv: stopped by vm trace fatal (--hv-trace-test)"); }
   i64 now = plat_now_ms();
   report();
   sp_tick();

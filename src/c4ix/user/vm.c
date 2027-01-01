@@ -1864,6 +1864,11 @@ static int trace(int argc, char **argv) {
         uprintf("vm: the allocation %s from now in a %s fails\n", argv[4], argv[3]);
         return 0;
     }
+    if (argc == 4 && !ustrcmp(argv[2], "fatal")) {
+        if (hv(C_TRACE, -9, uatoi(argv[3]), 0, 0) < 0) { ufprintf(STDERR, "vm: trace fatal: refused\n"); return 1; }
+        uprintf("vm: trace fatal in %s s\n", argv[3]);
+        return 0;
+    }
     if (argc == 4 && !ustrcmp(argv[2], "fault")) {
         if ((n = find(argv[3])) <= 0 || hv(C_TRACE, -11, n, 0, 0) < 0) { ufprintf(STDERR, "vm: trace fault: refused\n"); return 1; }
         uprintf("vm: %s's next turn faults\n", argv[3]);

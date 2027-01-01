@@ -10,6 +10,8 @@
 #   - t's turn with an allocation failing (a file it opens), and with a CPU exception in c4pc
 #     (vm trace fault t): t stopped, status 70
 #   - then t up again, and the heap's free memory where it was before the failures
+#   - last, a stop of c4pc's own (vm trace fatal) at VM 0's text console: the halt
+#     screen on the display (QEMU's screendump), the PC held stopped
 # Needs c4pcw64.elf, c4pc.iso, .c4pc/disk64/c4ix.c4r and .c4pc/disk64.tar, and QEMU with KVM.
 #   HVT_ELF, HVT_ISO, HVT_KERNEL, HVT_DISK   other files than those (a trial)
 set -u
@@ -54,7 +56,7 @@ mapfile -t steps < <(
   printf '%s\n' "note:fault" "send:vm up t\\n" "expect:t: c4ix-sh" "sleep:3" "send:vm trace fault t\\n" "expect:next turn faults" "expect:t halted, status 70" "sleep:2"; alive fault
   printf '%s\n' "note:again" "send:vm up t\\n" "expect:t: c4ix-sh" "sleep:3" "send:vm send t echo t-\"again\"\\n" "expect:t: t-again" \
     "send:vm stop t\\n" "expect:t halted" "sleep:3" "note:heap after" "send:vm list\\n" "expect:control" "sleep:2" \
-    "send:shutdown\\n" "sleep:30")
+    "note:halt" "send:vm trace fatal\\n" "expect:what failed is on the screen" "sleep:2" "mon:screendump $PWD/$W/halt.ppm" "sleep:2")
 QSER_T=240 QSER_MON=$W/mon.sock python3 src/c4pc/tests/qser.py $W/ser.sock $W/s.txt "${steps[@]}" > $W/qser.out
 st=$?
 kill $q 2> /dev/null; wait $q 2> /dev/null
@@ -83,6 +85,7 @@ nd=$(wc -l < $W/dels.txt); lo=$(sort -n $W/dels.txt | head -1)
 [ -n "$f0" ] && [ "$nd" -ge 8 ] && [ $((f0 - lo)) -le 4 ] && ok "the heap: $f0 MB free before the failures, at least $lo MB after each of $nd" || bad "the heap: before '$f0', after ($(tr '\n' ' ' < $W/dels.txt)) MB"
 sed -n '1,/^@@ heap after$/p' $L | grep -aqE "other processors parked|Halting" && { bad "the PC stopped:"; grep -aE "other processors parked|Halting" $L | head -3; }
 grep -aqE "panic" $L && { bad "a panic:"; grep -a panic $L | head -3; }
+hs=$(python3 src/c4pc/tests/halt-screen.py $W/halt.ppm 2>&1) && ok "a stop of c4pc's own: the halt screen on the display, at VM 0's text console ($hs)" || bad "the halt screen ($hs)"
 [ $fail = 0 ] && [ -z "${C4_KEEP_SCRATCH:-}" ] && rm -rf "$W"
 [ $fail = 0 ] && echo "test-c4pc-hvsoft: passed" || echo "test-c4pc-hvsoft: FAILED (the serial log: $L)"
 exit $fail

@@ -13,8 +13,9 @@
 #   - each step of a start in the trace, in order, with its processor; each command
 #     with its answer; `vm trace` shows the ring; at level 2 each line on COM1 too,
 #     at level 0 none
-#   - vm trace fatal (--hv-trace-test): the PC stops as plat_fatal stops it, and
-#     COM1 has the reason, the trace's last lines and the heap
+#   - vm trace fatal (--hv-trace-test), w attached to the screen: the PC stops as
+#     plat_fatal stops it, COM1 has the reason, the trace's last lines and the heap,
+#     and the screen (QEMU's screendump) the halt screen, painted over w's
 # Needs c4pcw64.elf, c4pc.iso, .c4pc/disk64/c4ix.c4r and .c4pc/disk64.tar (make
 # c4pc.iso), and QEMU with KVM.
 #   QEMU=path    the emulator
@@ -59,11 +60,12 @@ mapfile -t steps < <(
   printf '%s\n' "note:level 0" "send:vm trace 0\\n" "expect:trace level 0" "sleep:1"; up s; down s
   printf '%s\n' "send:vm trace 2\\n" "expect:trace level 2" "note:level 2" "sleep:1"
   printf '%s\n' "send:vm trace\\n" "expect:polled commands not kept" "sleep:2"
-  printf '%s\n' "note:fatal" "send:vm trace fatal\\n" "expect:(end of the trace)")
+  printf '%s\n' "note:fatal" "send:vm trace fatal 8\\n" "expect:trace fatal in 8 s" "send:vm attach w\\n" "sleep:2" "expect:(end of the trace)" "expect:what failed is on the screen" "sleep:2" \
+    "mon:screendump $PWD/$W/halt.ppm" "sleep:2")
 QSER_T=300 QSER_MON=$W/mon.sock python3 src/c4pc/tests/qser.py $W/ser.sock $W/s.txt "${steps[@]}" > $W/qser.out
 st=$?
-for k in $(seq 30); do kill -0 $q 2> /dev/null || break; sleep 1; done
-kill -0 $q 2> /dev/null && { gone=0; kill $q; } || gone=1
+sleep 2
+kill -0 $q 2> /dev/null && { held=1; kill $q; } || held=0
 wait $q 2> /dev/null
 cat $W/qser.out
 tr -d '\r' < $W/s.txt > $W/s.lf
@@ -112,11 +114,15 @@ sed -n '/^@@ level 0$/,/^@@ level 2$/p' $L | grep -a "^hvt " | grep -avE "^hvt [
 [ ! -s $W/l0.txt ] && ok "level 0: no line" || bad "level 0: $(wc -l < $W/l0.txt) lines ($(head -1 $W/l0.txt))"
 has "level 2 said" "c0 level 2"
 grep -qaE "^vm: trace level 2; [0-9]+ polled commands not kept" $L && ok "vm trace: the ring shown, its level and the polled commands' count" || bad "vm trace's last line"
-grep -a -A400 "^c4ix@control:/\$ vm trace$" $L | grep -qaE "^hvt [0-9]+ [0-9]+ c0 start vm$id_r r: 768 MB" && ok "vm trace: r's start in the ring" || bad "vm trace: r's start not in what it showed"
+grep -a -A400 -E "^(c4ix@control:/\\$ )?vm trace$" $L | grep -qaE "^hvt [0-9]+ [0-9]+ c0 start vm$id_r r: 768 MB" && ok "vm trace: r's start in the ring" || bad "vm trace: r's start not in what it showed"
 # the PC stopped: the reason, the last lines, the heap on COM1
 has "fatal: the reason, with the heap" "fatal: c4pc: hv: stopped by vm trace fatal \\(--hv-trace-test\\); heap: low free"
 grep -qaF "hvt: the trace's last lines:" $L && grep -qaF "hvt: (end of the trace)" $L && ok "fatal: the trace's last lines on COM1" || bad "fatal: no dump of the trace"
-[ $gone = 1 ] && ok "fatal: the PC stopped" || bad "fatal: QEMU still ran 30 s after"
+grep -qaF "c4pc: stopped; what failed is on the screen" $L && [ $held = 1 ] && ok "fatal: the PC stopped, and stays so (no power-off taking the reason with it)" || bad "fatal: the PC did not stay stopped (held $held)"
+hs=$(python3 src/c4pc/tests/halt-screen.py $W/halt.ppm 2>&1) && ok "fatal: the halt screen on the display, over the attached guest's ($(echo $hs | tr '\n' ' '))" || bad "fatal: the screen ($hs)"
+sed -n '/^hvt: on the screen:$/,/^hvt: (end of the screen)$/p' $L > $W/screen.txt
+grep -qaF "What failed:  c4pc: hv: stopped by vm trace fatal (--hv-trace-test)" $W/screen.txt && grep -qaE "^When: +20[0-9][0-9]-[01][0-9]-[0-3][0-9] [0-2][0-9]:[0-5][0-9]" $W/screen.txt && grep -qaE "cmd ATTACH\(7\) 1 0 0 0 \(w running\)" $W/screen.txt \
+  && ok "fatal: the screen says what failed, when, and the last trace lines (the attach among them)" || bad "fatal: the screen's text ($(head -5 $W/screen.txt | tr '\n' '|'))"
 grep -aqE "CPU exception|out of host memory|did not boot|panic" $L && { bad "an exception, no memory, or a panic:"; grep -aE "CPU exception|out of host memory|did not boot|panic" $L | head -5; }
 [ $fail = 0 ] && [ -z "${C4_KEEP_SCRATCH:-}" ] && rm -rf "$W"
 [ $fail = 0 ] && echo "test-c4pc-hvtrace: passed" || echo "test-c4pc-hvtrace: FAILED (the serial log: $L)"

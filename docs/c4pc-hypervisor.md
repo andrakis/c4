@@ -801,6 +801,34 @@ processor's, and these jump back to the innermost section instead:
 - **VM 0 ending** (shutdown, reboot), and `vm trace fatal` (a test's, with
   `--hv-trace-test` only).
 
+**A stop shows its reason on the screen.** The user: 'if it chooses that
+it must, that should be left clearly indicated on the machine display, so
+we can see why'. Each stop of c4pc's own (statuses 70 to 77: plat_fatal,
+a CPU exception, a boot refused) paints a dark red panel over the whole
+display, however the display is being used: the text console, the
+desktop, or a guest attached. It shows:
+
+- what failed;
+- when, by the PC's clock, and how long after c4pc started;
+- the hypervisor trace's last 30 lines: what it was doing.
+
+How it paints:
+
+- Straight into the framebuffer, or the VGA's text without one
+  (pc.c `pc_halt_show`, screen.c `screen_halt_paint`).
+- It takes no lock and no memory: its 8 x 16 letters are made at boot
+  from the face c4pc draws in.
+- It paints once before the other processors are parked and once after.
+  Processor 0 is parked too, so its loop can't paint over the panel.
+
+Then the PC stays stopped with the panel on screen. It doesn't power off,
+because a powered-off VM, as on QEMU, VirtualBox and VMware, takes its
+reason with it (`--halt-off`: off all the same). COM1 has the same, and
+the trace.
+
+VM 0's own end, asked for (shutdown, reboot, its program's exit
+status), powers off as before.
+
 `vm trace fail command|start|turn N [ID]` and `vm trace fault ID` (with
 `--hv-trace-test`) make one fail on purpose. test-c4pc-hvsoft does each,
 and checks VM 0 and a running guest after every one.

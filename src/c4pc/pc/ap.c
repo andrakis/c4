@@ -103,11 +103,15 @@ int pc_lock_report(char *out, int max) {
   return n;
 }
 int pc_lock_depth(void) { int me = plat_self(); return __atomic_load_n(&dl_owner, __ATOMIC_ACQUIRE) == me ? dl_depth[me] : 0; }
+/* who holds it now, -1 none (hv.c's stall watch, from the tick: no lock taken) */
+int pc_lock_owner(void) { return __atomic_load_n(&dl_owner, __ATOMIC_RELAXED); }
 static int ncpu = 1;
 static volatile int apic_id[MAXCPU];
 static volatile int up[MAXCPU];
 static void (*volatile fn_of[MAXCPU])(int);
 static volatile int sleeping[MAXCPU];
+/* whether processor K waits in a hlt now (hv.c's stall watch) */
+int pc_cpu_sleeping(int k) { return k >= 0 && k < MAXCPU && sleeping[k]; }
 static volatile i32 deadline[MAXCPU];        /* plat_now_ms's, 0: none */
 static double idle_us[MAXCPU];               /* each one's time waiting (HOST's pidleN) */
 /* processor k's time waiting, ms (0 is pc.c's own) */

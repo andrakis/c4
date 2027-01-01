@@ -747,6 +747,7 @@ u32 dma_cstring(machine *m, uword addr, char *out, u32 max);
 
 /* the MMU (mmu.c) */
 mmu *mmu_new(machine *m);              /* fitted, off until the guest turns it on */
+void mmu_free(machine *m);             /* ... and its tables given back (a halted guest: pc/hv.c release) */
 void mmu_reset(mmu *u);
 void mmu_rethrow(mmu *u);              /* the fault u has recorded, raised (par.c) */
 int mmu_run(mmu *u, i64 max_cycles);
@@ -987,6 +988,7 @@ struct engops {
   i64 (*mmu_ptbr)(mmu *u);
   void (*dbg_wacc)(machine *m, uint64_t pa, u32 n, int acc, int how);
   void (*dbg_wrange)(machine *m, uint64_t pa, uint64_t n, int acc, int how);
+  void (*mmu_free)(machine *m);
 };
 extern const struct engops eng_ops;    /* this copy's */
 /* M's engine: its word's. engops.c's own (weak) is eng_ops; the

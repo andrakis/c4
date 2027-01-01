@@ -30,6 +30,7 @@
 #include "../snd.h"
 #include "hvor1k.h"
 #include "tiles.h"
+#include "hvt.h"
 
 extern u32 pc_heap_free_bytes;
 int pc_room(u32 bytes, u32 spare);      /* pc/libc.c: above 4 GB, or below with SPARE left */
@@ -50,7 +51,8 @@ enum { C_NAME = 1, C_MB = 2, C_ARGS = 3, C_NEW = 4, C_START = 5, C_STOP = 6, C_A
        C_TRIMON = 45, C_PUNCH_ASK = 46, C_PUNCH_DONE = 47,      /* a sparse image's discards (plan-trim) */
        C_SETUP = 48,                    /* a machine made from one record (plan-spflush) */
        C_HOME = 49, C_HOMEGET = 50, C_HOMEGEN = 51,     /* a C4DOS guest's home drive, B: (home_*) */
-       C_TASKS = 52 };                  /* a guest's tasks, for VM 0's vmtop (docs/c4pc-vmtop.md) */
+       C_TASKS = 52,                    /* a guest's tasks, for VM 0's vmtop (docs/c4pc-vmtop.md) */
+       C_TRACE = 53 };                  /* the trace (hvt.h): its level, or its lines (vm trace) */
 enum { S_FREE, S_MADE, S_RUN, S_HALT, S_PAUSE };
 /* what a machine is: c4m's (K_C4), or Linux on OpenRISC 1000 (K_OR1K, plan
  * B: pc/hvor1k.c's c4or1k; it has no machine, m is 0). One K_OR1K runs at a
@@ -107,6 +109,7 @@ typedef struct vm {
   const struct engops *e;              /* K_C4: its engine, its word's (eng_for); 0 until made */
   u8 *tk; u32 tk_len;                  /* TASKS: its kernel's last task record, cleaned (tk_clean); 0 bytes: none */
   i64 tk_put, tk_want;                 /* ... when it was put (0: none), and VM 0 wants them until (plat_now_ms) */
+  int hvt_first;                       /* started, its first slice not yet run (the trace's "first slice") */
 } vm;
 static vm vms[HV_MAX];                 /* [0]: the control machine, VM 0 */
 static void tk_drop(vm *g);            /* (a guest's tasks dropped: C_TASKS, below) */
@@ -136,6 +139,138 @@ static machine *cm;
 void hv_out(const char *s);            /* pc.c: to the serial line alone */
 
 static void outn(i64 v) { char b[24]; int k = 0; uint64_t x = v < 0 ? (uint64_t)-v : (uint64_t)v; do b[k++] = (char)('0' + x % 10); while (x /= 10); if (v < 0) b[k++] = '-'; char o[24]; int n = 0; while (k) o[n++] = b[--k]; o[n] = 0; hv_out(o); }
+
+/* ---- the trace (hvt.h; docs/c4pc-hypervisor.md "The trace") ----
+ * The ring is plain memory: a line's room is taken by one atomic add, so
+ * a processor that stopped mid-line holds nothing up. Not static: the
+ * debugger reads hvt_ring and hvt_len by name, as a dump can */
+volatile int hvt_level = 1;
+int hvt_test;                           /* --hv-trace-test: vm trace fatal stops the PC (test-c4pc-hvtrace) */
+enum { HVT_RING = 65536 };
+char hvt_ring[HVT_RING];
+volatile u32 hvt_len;                  /* bytes written all told: the ring holds the last HVT_RING */
+static volatile u32 hvt_seq;
+static u32 hvt_polled;                 /* polled commands not recorded (below level 3) */
+static volatile i32 hvt_in_cmd, hvt_in_id;   /* the command being done now (0: none), its A0 */
+static volatile i64 hvt_in_at;             /* ... since (the stall watch says what processor 0 is in) */
+static volatile u32 hvt_beats[32];     /* each processor's loop, gone round (hvt_beat) */
+extern int plat_self(void);
+extern int pc_arena_soft;
+u32 pc_heap_low_largest(void), pc_heap_high_largest(void), pc_heap_largest_nolock(int high);
+extern uint64_t pc_heap_high_bytes;
+void hvt_s(hvl *l, const char *s) { while (s && *s && l->n < (int)sizeof l->b - 2) l->b[l->n++] = *s++; }
+void hvt_n(hvl *l, i64 v) {
+  char t[24]; int k = 0; uint64_t x = v < 0 ? (uint64_t)-v : (uint64_t)v;
+  do t[k++] = (char)('0' + x % 10); while (x /= 10);
+  if (v < 0) t[k++] = '-';
+  while (k && l->n < (int)sizeof l->b - 2) l->b[l->n++] = t[--k];
+}
+void hvt_x(hvl *l, uint64_t v) {
+  hvt_s(l, "0x");
+  int d = 60; while (d > 0 && !((v >> d) & 15)) d -= 4;
+  for (; d >= 0 && l->n < (int)sizeof l->b - 2; d -= 4) l->b[l->n++] = "0123456789abcdef"[(v >> d) & 15];
+}
+void hvt_mb(hvl *l, uint64_t b) {
+  if (b >= (1u << 20)) { hvt_n(l, (i64)(b >> 20)); hvt_s(l, " MB"); } else { hvt_n(l, (i64)(b >> 10)); hvt_s(l, " KB"); }
+}
+void hvt_begin(hvl *l, const char *ev) {
+  l->n = 0;
+  hvt_s(l, "hvt "); hvt_n(l, (i64)__atomic_add_fetch(&hvt_seq, 1, __ATOMIC_RELAXED));
+  hvt_s(l, " "); hvt_n(l, plat_now_ms()); hvt_s(l, " c"); hvt_n(l, plat_self()); hvt_s(l, " "); hvt_s(l, ev);
+}
+/* the heap, as the arenas see it. NOLOCK: the PC stopping, or the tick --
+ * the allocator's lock may be held by a processor that never lets go */
+static void heap_(hvl *l, int nolock) {
+  hvt_s(l, "; heap: low free "); hvt_mb(l, pc_heap_free_bytes);
+  hvt_s(l, ", largest "); hvt_mb(l, nolock ? pc_heap_largest_nolock(0) : pc_heap_low_largest());
+  hvt_s(l, "; high free "); hvt_mb(l, pc_heap_high_bytes);
+  hvt_s(l, ", largest "); hvt_mb(l, nolock ? pc_heap_largest_nolock(1) : pc_heap_high_largest());
+}
+void hvt_heap(hvl *l) { heap_(l, 0); }
+static void hvt_put(const hvl *l) {
+  u32 at = __atomic_fetch_add(&hvt_len, (u32)l->n, __ATOMIC_RELAXED);
+  for (int k = 0; k < l->n; k++) hvt_ring[(at + (u32)k) % HVT_RING] = l->b[k];
+}
+void hvt_end(hvl *l) {
+  if (hvt_level <= 0) return;
+  l->b[l->n++] = '\n';
+  hvt_put(l);
+  /* COM1 under the device lock, so that a line is not cut by the
+   * console's (con_put's under it too); the PC stopping writes without */
+  if (hvt_level >= 2) { lk(1); pc_com1_raw(l->b, l->n); lk(-1); }
+}
+void hvt_say(const char *ev, const char *s) { if (hvt_level <= 0) return; hvl l; hvt_begin(&l, ev); hvt_s(&l, s); hvt_end(&l); }
+static void raw_s(const char *s) { int n = 0; while (s[n]) n++; pc_com1_raw(s, n); }
+/* the ring's last LINES lines, raw to COM1 (the PC stopping, a stall) */
+static void hvt_dump(int lines) {
+  u32 end = hvt_len, have = end < HVT_RING ? end : HVT_RING, from = end - have;
+  u32 k = end; int n = 0;
+  while (k > from && n <= lines) { k--; if (hvt_ring[k % HVT_RING] == '\n') n++; }
+  if (n > lines) k++;
+  raw_s("hvt: the trace's last lines:\n");
+  char b[256]; int bn = 0;              /* (a line at a time: each a line of its own on COM1) */
+  for (; k < end; k++) { b[bn++] = hvt_ring[k % HVT_RING]; if (b[bn - 1] == '\n' || bn == (int)sizeof b) { pc_com1_raw(b, bn); bn = 0; } }
+  if (bn) pc_com1_raw(b, bn);
+  raw_s("hvt: (end of the trace)\n");
+}
+/* what stops the PC: its reason through the trace, whatever its level,
+ * then the last lines and the heap on COM1 -- the only place a halted PC
+ * can still be read from (Hyper-V's screen is processor 0's loop's) */
+void hvt_fatal(const char *why) {
+  static volatile int once;
+  if (__atomic_exchange_n(&once, 1, __ATOMIC_SEQ_CST)) return;
+  hvl l; hvt_begin(&l, "fatal: "); hvt_s(&l, why); heap_(&l, 1);
+  l.b[l.n++] = '\n';
+  hvt_put(&l);
+  hvt_dump(64);
+}
+void hvt_beat(int k) { if (k >= 0 && k < 32) hvt_beats[k]++; }
+static const char *CMD_NAME[] = { "?", "NAME", "MB", "ARGS", "NEW", "START", "STOP", "ATTACH", "DETACH", "STATE", "INFO",
+  "DELETE", "DISK", "ATTACHED", "CDROM", "SEND", "THUMB", "LOG", "PAUSE", "RESUME", "SWAP", "HOST", "PLACE", "FORWARD",
+  "NETMODE", "BOOTMAP", "NETDEF", "NETDEL", "NETINFO", "HOSTSYS", "MYNAME", "RENAME", "SETHOST", "INPUT", "VIEW",
+  "VIEWREQ", "BOOTDEV", "OR1KMAP", "SCREEN", "SPARSE", "ALLOC_ASK", "ALLOC_DONE", "SPHELD", "SPRESET", "SPGEN", "TRIMON",
+  "PUNCH_ASK", "PUNCH_DONE", "SETUP", "HOME", "HOMEGET", "HOMEGEN", "TASKS", "TRACE" };
+/* processor 0's tick (pc.c's isr, every ms): once when its loop -- VM 0's
+ * and the guests' turns there -- has not gone round for 10 s: each
+ * processor's beats and whether it sleeps, who holds the device lock, the
+ * heap, the last lines. Raw, no lock taken: it runs in an interrupt, and
+ * what it tells of may hold any lock */
+void hvt_tick(void) {
+  static u32 last_beat, said; static i64 since;
+  if (hvt_level <= 0 || plat_self() != 0) return;
+  i64 now = plat_now_ms();
+  u32 b = hvt_beats[0];
+  if (b != last_beat || !since) { last_beat = b; since = now; said = 0; return; }
+  if (said || now - since < 10000) return;
+  said = 1;
+  extern int pc_lock_owner(void), pc_cpu_sleeping(int);
+  hvl l; hvt_begin(&l, "stall: processor 0's loop has not gone round for 10 s; beats");
+  for (int k = 0; k < 32; k++) if (hvt_beats[k] || k == 0) { hvt_s(&l, " c"); hvt_n(&l, k); hvt_s(&l, " "); hvt_n(&l, hvt_beats[k]); if (pc_cpu_sleeping(k)) hvt_s(&l, "z"); }
+  hvt_s(&l, "; the device lock: "); { int o = pc_lock_owner(); if (o < 0) hvt_s(&l, "free"); else { hvt_s(&l, "processor "); hvt_n(&l, o); } }
+  { i32 c = hvt_in_cmd; if (c > 0 && c <= C_TRACE) { hvt_s(&l, "; in "); hvt_s(&l, CMD_NAME[c]); hvt_s(&l, " "); hvt_n(&l, hvt_in_id); hvt_s(&l, " for "); hvt_n(&l, now - hvt_in_at); hvt_s(&l, " ms"); } }
+  heap_(&l, 1);
+  l.b[l.n++] = '\n';
+  hvt_put(&l);
+  pc_com1_raw(l.b, l.n);
+  hvt_dump(32);
+}
+/* the commands asked again and again (hvweb, vmtop, vm list, a sparse
+ * disk's helper, a guest's kernel; VM 0's BOOTDEV, which every vm run
+ * asks): counted, not recorded, below level 3 */
+static int polled(i32 c, int me) {
+  if (c == C_BOOTDEV && !me) return 1;
+  switch (c) {
+    case C_STATE: case C_INFO: case C_ATTACHED: case C_THUMB: case C_LOG: case C_HOST: case C_NETINFO: case C_MYNAME:
+    case C_SETHOST: case C_INPUT: case C_VIEW: case C_VIEWREQ: case C_SCREEN: case C_ALLOC_ASK: case C_ALLOC_DONE:
+    case C_SPHELD: case C_SPGEN: case C_PUNCH_ASK: case C_PUNCH_DONE: case C_HOMEGEN: case C_TASKS: case C_TRACE: return 1;
+  }
+  return 0;
+}
+/* a line about guest ID: "EV vmID NAME" and the rest to come */
+static void hvt_vm(hvl *l, const char *ev, int id) {
+  hvt_begin(l, ev); hvt_s(l, " vm"); hvt_n(l, id);
+  if (id >= 0 && id < HV_MAX) { hvt_s(l, " "); hvt_s(l, id ? vms[id].name : "control"); }
+}
 
 static int vm_of(machine *m) { int id = m->dv->hv_id; return id >= 0 && id < HV_MAX ? id : 0; }
 
@@ -575,8 +710,14 @@ static void release(vm *v) {
   if (m->dv->nblk && dev_blk_flush(m->dv->blk, m->dv->nblk)) { hv_out("c4pc: hv: "); hv_out(v->name); hv_out("'s disks could not be flushed\n"); }
   net_detach(m);
   xfree(m->u8); m->u8 = 0;
+  /* its MMUs' tables, CPU 0's and the others' (4-9 MB each): kept, every
+   * start's leaked, and walled off its arena's hole (engine.c machine_new) */
+  { const struct engops *e = E(v);
+    if (m->smp) for (int k = 1; k < m->smp->n; k++) if (m->smp->cpu[k]->mmu) e->mmu_free(m->smp->cpu[k]);
+    if (m->mmu) e->mmu_free(m); }
   if (m->gui) { extern void gui_release(gui *g); gui_release(m->gui); m->gui = 0; }
   if (m->snd) { snd_free(m->snd); m->snd = 0; }
+  hvl l; hvt_vm(&l, "released", (int)(v - vms)); hvt_s(&l, ": its memory given back"); hvt_heap(&l); hvt_end(&l);
 }
 /* the pool's processor with the fewest machines on it, or 0 */
 /* the pool's processors a guest of several CPUs has to itself (its CPU k
@@ -642,6 +783,7 @@ static int hv_move(int id, int k) {
   v->nap_until = 0;
   lk(-1);
   wake(k); wake(was);
+  { hvl l; hvt_vm(&l, "moved", id); hvt_s(&l, " from processor "); hvt_n(&l, was); hvt_s(&l, " to "); hvt_n(&l, k); hvt_end(&l); }
   hv_out("c4pc: hv: vm"); outn(id); hv_out(" "); hv_out(v->name); hv_out(" moved from processor "); outn(was);
   hv_out(" to "); outn(k); hv_out("\n");
   return 0;
@@ -993,7 +1135,16 @@ static int start(int id) {
    * memory there (c4pc64), or below with 48 MB left for c4pc */
   u32 need = 1u << 20;
   while (need < (v->mb << 20) && need < (1u << 31)) need <<= 1;
-  if (pc_heap_free_bytes < (16u << 20) || !pc_room(need, 48u << 20)) { hv_out("c4pc: hv: no room for vm"); outn(id); hv_out("'s memory\n"); return -2; }
+  { hvl l; hvt_vm(&l, "start", id); hvt_s(&l, ": "); hvt_n(&l, v->mb); hvt_s(&l, " MB, its arena "); hvt_mb(&l, need);
+    hvt_s(&l, ", cpus "); hvt_n(&l, v->cpus); hvt_s(&l, v->bootdisk ? ", from its disk" : ", from its archive"); hvt_heap(&l); hvt_end(&l); }
+  /* its arena first, before its drives and its machine take anything:
+   * the hole a halted guest's arena left is often just its size */
+  extern int pc_arena_ahead(size_t); extern void pc_arena_drop(void);
+  if (pc_heap_free_bytes < (16u << 20) || !pc_room(need, 48u << 20) || !pc_arena_ahead(need)) {
+    hv_out("c4pc: hv: no room for vm"); outn(id); hv_out("'s memory\n");
+    hvl l; hvt_vm(&l, "start", id); hvt_s(&l, ": no room for its arena"); hvt_heap(&l); hvt_end(&l);
+    return -2;
+  }
   v->drives[0] = drive_new(0);
   if (v->tar && !v->bootdisk) drive_add_tar(v->drives[0], v->tar, v->tar_len);
   v->drives[0]->kind = "boot";
@@ -1005,7 +1156,20 @@ static int start(int id) {
     nd = 3;
   }
   const struct engops *e = E(v);
+  /* its arena asked softly: none is "no room", never the PC stopped */
+  pc_arena_soft = 1;
   machine *m = e->machine_new(v->mb << 20, v->drives, nd, hv_mhz);
+  pc_arena_soft = 0;
+  pc_arena_drop();                      /* (not taken: not its size) */
+  if (!m) {
+    hv_out("c4pc: hv: no room for vm"); outn(id); hv_out("'s memory (no one block of it free)\n");
+    hvl l; hvt_vm(&l, "start", id); hvt_s(&l, ": its arena not taken"); hvt_heap(&l); hvt_end(&l);
+    return -2;
+  }
+  { hvl l; hvt_vm(&l, "start", id); hvt_s(&l, ": arena at "); hvt_x(&l, (uint64_t)(uintptr_t)m->u8); hvt_s(&l, ", "); hvt_n(&l, e->wbits); hvt_s(&l, "-bit engine");
+    hvt_s(&l, ", drives "); hvt_n(&l, nd); if (v->disk) { hvt_s(&l, ", disk "); hvt_mb(&l, (uint64_t)v->disk->sectors * 512); }
+    if (v->swap) { hvt_s(&l, ", swap "); hvt_mb(&l, (uint64_t)v->swap->sectors * 512); } if (v->cd || v->pc_cd) hvt_s(&l, ", a CD");
+    hvt_end(&l); }
   m->dv->hv_id = id;                    /* its engine, from here on (eng_of) */
   m->on_byte = guest_byte;
   m->accel = m->osaccel = 1;
@@ -1027,6 +1191,11 @@ static int start(int id) {
   /* its processor; its CPUs, in turns there, hold their accelerators'
    * writes in that processor's place (accel.h acc_k), apart from VM 0's */
   v->cpu = gotp ? procs[0] : pick_cpu(id);
+  { hvl l; hvt_vm(&l, "start", id); hvt_s(&l, ": mmu "); hvt_s(&l, m->mmu ? "yes" : "no");
+    hvt_s(&l, gotp ? "; its CPUs on processors" : "; processor "); if (gotp) for (int k = 0; k < v->cpus; k++) { hvt_s(&l, " "); hvt_n(&l, procs[k]); } else hvt_n(&l, v->cpu);
+    hvt_s(&l, "; placement "); hvt_s(&l, place_auto ? "auto" : "off"); hvt_s(&l, "; the pool "); hvt_n(&l, pool_lo); hvt_s(&l, "-"); hvt_n(&l, pool_hi - 1);
+    hvt_s(&l, ", on each:"); for (int k = pool_lo; k < pool_hi; k++) { hvt_s(&l, " "); hvt_n(&l, k); hvt_s(&l, ":"); hvt_n(&l, guests_on(k, id)); if (owner[k]) { hvt_s(&l, "/vm"); hvt_n(&l, owner[k]); } }
+    hvt_heap(&l); hvt_end(&l); }
   m->acc_k = v->cpu;
   if (m->smp) for (int k = 0; k < m->smp->n; k++) m->smp->cpu[k]->acc_k = gotp ? procs[k] : v->cpu;
   m->gui = gui_new(m, hv_w, hv_h);
@@ -1053,10 +1222,16 @@ static int start(int id) {
     while (*p && *p != ' ') p++;
   }
   argv[argc] = 0;
-  if (e->machine_boot(m, v->img, v->img_len, argc, argv)) { unclaim(id); hv_out("c4pc: hv: vm"); outn(id); hv_out(" did not boot\n"); return -3; }
+  { hvl l; hvt_vm(&l, "start", id); hvt_s(&l, ": booting its image, "); hvt_mb(&l, v->img_len); hvt_s(&l, ", args"); for (int k = 1; k < argc; k++) { hvt_s(&l, " "); hvt_s(&l, argv[k]); } hvt_end(&l); }
+  if (e->machine_boot(m, v->img, v->img_len, argc, argv)) {
+    unclaim(id); hv_out("c4pc: hv: vm"); outn(id); hv_out(" did not boot\n"); hvt_say("start", "did not boot");
+    { machine *was = v->m; v->m = m; release(v); v->m = was; }   /* its arena given back (until 2027-01-01 kept for good) */
+    return -3;
+  }
   v->par = 0;
   if (gotp) {
     /* its CPUs past 0 started on theirs, waiting for C4IX to start them */
+    hvt_say("start", "par_start_on: its CPUs past 0 to their processors");
     e->par_start_on(m->smp, procs);
     v->par = 1;
     for (int k = 0; k < v->cpus && k < 8; k++) v->procs[k] = procs[k];
@@ -1066,6 +1241,8 @@ static int start(int id) {
   __atomic_thread_fence(__ATOMIC_SEQ_CST);
   __atomic_store_n(&v->state, S_RUN, __ATOMIC_RELEASE);     /* its processor's worker may take it now */
   glog(v, "c4pc: started\n");
+  { hvl l; hvt_vm(&l, "started", id); hvt_s(&l, ": running, on processor "); hvt_n(&l, v->cpu); hvt_heap(&l); hvt_end(&l); }
+  v->hvt_first = 1;                     /* (its first slice not seen yet: hvt "first slice") */
   hv_out("c4pc: hv: vm"); outn(id); hv_out(" "); hv_out(v->name); hv_out(" started, "); outn(v->mb); hv_out(" MB");
   if ((uint64_t)(uintptr_t)m->u8 >> 32) hv_out(" above 4 GB");
   if (v->par) {
@@ -1752,6 +1929,7 @@ static int answer_buf(i32 c, const i32 *a, int me, u32 *addr, u32 *len) {
     case C_BOOTDEV: if (me != 0) return 0; at = (u32)a[0]; n = (u32)a[1] > 64 ? 64 : (u32)a[1]; break;
     case C_VIEWREQ: if (a[1]) return 0; at = (u32)a[0]; n = (u32)a[2] > 64 ? 64 : (u32)a[2]; break;
     case C_TASKS: if (me != 0) return 0; at = (u32)a[1]; n = a[2] < 0 ? 0 : (u32)a[2] > TK_HDR + TK_MAX ? TK_HDR + TK_MAX : (u32)a[2]; break;
+    case C_TRACE: if (a[0] != -1) return 0; at = (u32)a[1]; n = a[2] < 0 ? 0 : (u32)a[2] > 65536 ? 65536 : (u32)a[2]; break;
     default: return 0;
   }
   *addr = at; *len = n;
@@ -1768,9 +1946,9 @@ static i32 new_machine(const char *name, const char *args, u32 mb, int mmu, int 
   vm *g = &vms[id];
   memset(g, 0, sizeof *g);
   g->kind = kind;
-  if (g->kind != K_OR1K && !(g->img = ctl_copy(img, ilen))) return -2;
+  if (g->kind != K_OR1K && !(g->img = ctl_copy(img, ilen))) { hvl l; hvt_vm(&l, "make", id); hvt_s(&l, ": no memory for its image, "); hvt_mb(&l, ilen); hvt_heap(&l); hvt_end(&l); return -2; }
   if (g->kind != K_OR1K) g->e = eng_for(g->img, ilen);   /* its engine: its kernel's word's */
-  if (tlen && !(g->tar = ctl_copy(tar, tlen))) { xfree(g->img); g->img = 0; return -2; }
+  if (tlen && !(g->tar = ctl_copy(tar, tlen))) { xfree(g->img); g->img = 0; hvl l; hvt_vm(&l, "make", id); hvt_s(&l, ": no memory for its archive, "); hvt_mb(&l, tlen); hvt_heap(&l); hvt_end(&l); return -2; }
   g->img_len = ilen; g->tar_len = tlen;
   memcpy(g->name, name[0] ? name : "guest", sizeof g->name < sizeof pend_name ? sizeof g->name : sizeof pend_name);
   g->name[sizeof g->name - 1] = 0;
@@ -1780,13 +1958,38 @@ static i32 new_machine(const char *name, const char *args, u32 mb, int mmu, int 
   g->state = S_MADE;
   if (g->kind == K_OR1K) g->cpus = 1;
   hv_out("c4pc: hv: vm"); outn(id); hv_out(" "); hv_out(g->name); hv_out(" made\n");
+  { hvl l; hvt_vm(&l, "made", id); hvt_s(&l, ": "); hvt_n(&l, mb); hvt_s(&l, " MB, cpus "); hvt_n(&l, cpus);
+    hvt_s(&l, ", image "); hvt_mb(&l, ilen); if (g->e) { hvt_s(&l, " ("); hvt_n(&l, g->e->wbits); hvt_s(&l, "-bit)"); }
+    hvt_s(&l, ", archive "); hvt_mb(&l, tlen); hvt_heap(&l); hvt_end(&l); }
   return id;
 }
 /* command C with ARGS (four words): the window's own (A0-A3), or a call
  * record's (hv_record) */
 static i32 command_a(machine *m, i32 c, const i32 *args);
+static i32 command_x(machine *m, i32 c, const i32 *args);
 static i32 command(machine *m, i32 c) { return command_a(m, c, win(m)); }
+/* each command through the trace: what was asked, by whom, the answer
+ * and how long it took (the polled ones counted, below level 3) */
 static i32 command_a(machine *m, i32 c, const i32 *args) {
+  int me = vm_of(m);
+  if (hvt_level <= 0 || (hvt_level < 3 && polled(c, me))) { if (hvt_level > 0) hvt_polled++; return command_x(m, c, args); }
+  i64 t0 = plat_now_ms();
+  i32 a0 = args[0], a1 = args[1], a2 = args[2], a3 = args[3];
+  hvt_in_at = t0; hvt_in_id = a0; hvt_in_cmd = c;
+  i32 r = command_x(m, c, args);
+  hvt_in_cmd = 0;
+  hvl l; hvt_begin(&l, "cmd ");
+  hvt_s(&l, c > 0 && c <= C_TRACE ? CMD_NAME[c] : "?"); hvt_s(&l, "("); hvt_n(&l, c); hvt_s(&l, ")");
+  if (me) { hvt_s(&l, " from vm"); hvt_n(&l, me); }
+  hvt_s(&l, " "); hvt_n(&l, a0); hvt_s(&l, " "); hvt_n(&l, a1); hvt_s(&l, " "); hvt_n(&l, a2); hvt_s(&l, " "); hvt_n(&l, a3);
+  if (c == C_NAME) { hvt_s(&l, " '"); hvt_s(&l, pend_name); hvt_s(&l, "'"); }
+  if (a0 > 0 && a0 < HV_MAX && c != C_NAME && c != C_MB && c != C_ARGS && c != C_TRACE) { hvt_s(&l, " ("); hvt_s(&l, vms[a0].name); hvt_s(&l, " "); hvt_s(&l, STATE_NAME[vms[a0].state]); hvt_s(&l, ")"); }
+  hvt_s(&l, " -> "); hvt_n(&l, r);
+  hvt_s(&l, " ("); hvt_n(&l, plat_now_ms() - t0); hvt_s(&l, " ms)");
+  hvt_end(&l);
+  return r;
+}
+static i32 command_x(machine *m, i32 c, const i32 *args) {
   int me = vm_of(m);
   cm = m;
   vm *v = &vms[me]; (void)v;
@@ -1864,6 +2067,21 @@ static i32 command_a(machine *m, i32 c, const i32 *args) {
     return tk_wanted(g, now, 0);
   }
   if (me != 0) return -1;              /* the rest are the control machine's */
+  /* the trace (hvt.h): A0 0-3 its level (the old one back); -1 its last
+   * A2 bytes at most into A1 of VM 0's memory (how many); -2 its level;
+   * -3 emptied; -4 how many polled commands it did not record */
+  if (c == C_TRACE) {
+    if (a[0] >= 0 && a[0] <= 3) { int was = hvt_level; hvt_level = a[0]; hvl l; hvt_begin(&l, "level "); hvt_n(&l, a[0]); hvt_end(&l); return was; }
+    if (a[0] == -2) return hvt_level;
+    if (a[0] == -3) { hvt_len = 0; hvt_polled = 0; return 0; }
+    if (a[0] == -4) return (i32)hvt_polled;
+    if (a[0] == -9 && hvt_test) plat_fatal("c4pc: hv: stopped by vm trace fatal (--hv-trace-test)");
+    if (a[0] != -1 || a[2] <= 0) return -1;
+    u32 end = hvt_len, have = end < HVT_RING ? end : HVT_RING, n = (u32)a[2] < have ? (u32)a[2] : have;
+    static char out[HVT_RING];
+    for (u32 k = 0; k < n; k++) out[k] = hvt_ring[(end - n + k) % HVT_RING];
+    return dev_dma_write(m, (u32)a[1], (const u8 *)out, n) == n ? (i32)n : -1;
+  }
   switch (c) {
     case C_NAME: ctl_string((u32)a[0], pend_name, sizeof pend_name); return 0;
     /* A0 MB of memory; A1 its MMU: 1 one, 2 none, 0 as c4pc's --mmu */
@@ -1977,6 +2195,8 @@ static i32 command_a(machine *m, i32 c, const i32 *args) {
        * halted machine's, and a C4IX shutting down may pause again (it writes) */
       if (a[1] || !g->sigh[15]) { g->halted = 1; g->status = 0; }
       else g->pending_signal = 15;
+      { hvl l; hvt_vm(&l, "stop", a[0]); hvt_s(&l, a[1] ? ": at once (-f)" : !g->sigh[15] ? ": at once (no SIGTERM handler)" : ": SIGTERM, to shut down");
+        hvt_s(&l, "; on processor "); hvt_n(&l, vms[a[0]].cpu); if (vms[a[0]].par) hvt_s(&l, " (its CPUs on their own)"); hvt_end(&l); }
       __atomic_thread_fence(__ATOMIC_SEQ_CST);
       if (vms[a[0]].state == S_PAUSE) resume(a[0]);
       vms[a[0]].nap_until = 0;
@@ -2418,6 +2638,7 @@ static i32 command_a(machine *m, i32 c, const i32 *args) {
       g->home = 0; g->home_gen = 0;      /* (home_tar kept with it: the drive's files may point into it) */
       g->state = S_FREE;
       net_forget(a[0]);                  /* a new machine with its id starts inside (NAT) */
+      { hvl l; hvt_vm(&l, "deleted", a[0]); hvt_heap(&l); hvt_end(&l); }
       return 0;
     }
     /* machine A0's home drive, B: (home_*, VM 0's alone, the machine made
@@ -2606,7 +2827,8 @@ void pc_audio(void);                    /* pc.c: the card under VM 0's, polled *
 static void guest_ap(int k) {
   for (;;) {
     /* a CPU of a guest's of several, given to this processor: run until its end */
-    if (ap_take(k)) continue;
+    if (ap_take(k)) { hvl l; hvt_begin(&l, "a guest's CPU ended its run on processor "); hvt_n(&l, k); hvt_end(&l); continue; }
+    hvt_beat(k);
     int seen = __atomic_load_n(&ap_kick[k], __ATOMIC_SEQ_CST), ran = 0;
     i64 now = plat_now_ms(), soon = now + 100;
     for (int id = 1; id < HV_MAX; id++) {
@@ -2627,6 +2849,7 @@ static void guest_ap(int k) {
       if (!m->halted && v->nap_until > now) { if (v->nap_until < soon) soon = v->nap_until; continue; }
       if (!slice_take(v, k, 0)) continue;
       if (v->slept_at) { v->idle_ms += now - v->slept_at; v->slept_at = 0; }
+      if (v->hvt_first) { v->hvt_first = 0; hvl l; hvt_vm(&l, "first slice", id); hvt_s(&l, " on processor "); hvt_n(&l, k); hvt_end(&l); }
       int r = m->halted ? STOP_HALT : E(v)->machine_run(m, (i64)m->cycles_per_ms * 4);
       ran = 1;
       /* its CPU 0 of several on processors of their own: napping or parked
@@ -2823,6 +3046,7 @@ static void sp_tick(void) {
 }
 static int hv_run_(void) {
   int busy = 0;
+  hvt_beat(0);
   i64 now = plat_now_ms();
   report();
   sp_tick();
@@ -2853,7 +3077,10 @@ static int hv_run_(void) {
      * (guest_ap): held, it kept every other machine's devices waiting */
     int r;
     if (m->halted) r = STOP_HALT;
-    else { int d = eng_lock_mark(); eng_lock_back(0); r = E(v)->machine_run(m, (i64)m->cycles_per_ms * 4); while (eng_lock_mark() < d) lk(1); }
+    else {
+      if (v->hvt_first) { v->hvt_first = 0; hvl l; hvt_vm(&l, "first slice", id); hvt_s(&l, " on processor 0"); hvt_end(&l); }
+      int d = eng_lock_mark(); eng_lock_back(0); r = E(v)->machine_run(m, (i64)m->cycles_per_ms * 4); while (eng_lock_mark() < d) lk(1);
+    }
     busy = 1;
     pc_audio();                     /* the card kept fed between guests' slices */
     if (m->gui) gui_tick(m->gui);
@@ -2862,6 +3089,7 @@ static int hv_run_(void) {
       tk_drop(v);                     /* its tasks gone with it */
       if (v->ll) guest_byte(m, '\n');
       hv_out("c4pc: hv: vm"); outn(id); hv_out(" "); hv_out(v->name); hv_out(" halted, status "); outn(v->status); hv_out("\n");
+      { hvl l; hvt_vm(&l, "halted", id); hvt_s(&l, ": status "); hvt_n(&l, v->status); if (v->par) hvt_s(&l, "; its other CPUs told to stop"); hvt_end(&l); }
       glog(v, v->status == 82 ? "c4pc: halted to restart\n" : "c4pc: halted\n");
       int back = attached == id;
       if (back) hv_attach(0);
@@ -2874,7 +3102,7 @@ static int hv_run_(void) {
         i64 t0 = plat_now_ms();
         while (E(v)->par_aps(m->smp) && plat_now_ms() - t0 < 3000) __builtin_ia32_pause();
         while (eng_lock_mark() < d) lk(1);
-        if (E(v)->par_aps(m->smp)) { hv_out("c4pc: hv: vm"); outn(id); hv_out("'s other CPUs did not stop: its memory kept\n"); v->par = 0; unclaim(id); continue; }
+        if (E(v)->par_aps(m->smp)) { hv_out("c4pc: hv: vm"); outn(id); hv_out("'s other CPUs did not stop: its memory kept\n"); hvt_say("halted", "its other CPUs did not stop in 3 s: its memory KEPT (never given back)"); v->par = 0; unclaim(id); continue; }
         v->par = 0;
       }
       unclaim(id);

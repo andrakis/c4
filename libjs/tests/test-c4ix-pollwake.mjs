@@ -7,13 +7,16 @@
 // at 1 (plan-pgaccel, db32). Now a pipe's write or read (sched_pipewake) and
 // a socket's change (sched_netgen) wake the pollers they made ready, and tell
 // an idle CPU that may run them (sched_pollwake). So here, over a pipe and
-// over a TCP connection on 127.0.0.1, with both ends in poll():
+// over a TCP connection on 127.0.0.1, with both ends in poll (upoll):
 //   - a stream of a few MB, the writer polling for room, the reader for data;
 //   - round trips of one byte;
 // each with both ends on CPU 0, then the writer on CPU 0 and the reader on
-// CPU 1. Every byte must arrive as it was sent, no poll may run out its 5 s,
-// and across CPUs may take at most about twice the time on one (it was 5 to
-// 10 times). rqlost stays 0. PARALLEL=0: on simulated CPUs.
+// CPU 1. Every byte must arrive as it was sent and no poll may run out its
+// 5 s. A round trip must take under 1.5 ms on average, on one CPU or across
+// two: each end's poll waited for the next ms's look before, 2 ms a round trip
+// even on one CPU (1,013 to 1,149 ms for 500), against 61 to 374 now. A stream
+// is kept going by a full pipe, not by the wake, and is only checked for its
+// bytes. rqlost stays 0. PARALLEL=0: on simulated CPUs.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
@@ -31,72 +34,63 @@ class LazyDisk extends Map {
     const b = new Uint8Array(readFileSync(join(ROOT, 'disk', n))); super.set(n, b); return b; }
 }
 const files = new LazyDisk(index);
-files.set('pl.c', new TextEncoder().encode(`#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <unistd.h>
-#include <poll.h>
-#include <sys/socket.h>
-#include <netinet/in.h>
-#include <arpa/inet.h>
-#include <sys/wait.h>
-// pl s|q p|t WMASK RMASK N: a stream of N KB (s), or N round trips of a byte
+files.set('pl.c', new TextEncoder().encode(`#include "c4ix_user.h"
+#include "c4ix_net.h"
+// pl s|q p|t WMASK RMASK N: a stream of N blocks of 4 KB (s), or N round trips of a byte
 // (q), over pipes (p) or a TCP connection on 127.0.0.1 (t); the writer on the
-// CPUs in WMASK, the reader on those in RMASK; both ends wait in poll
-int uaffinity(int id, int mask);
+// CPUs in WMASK, the reader on those in RMASK; both ends wait in upoll
 int polls, timeouts;
+
+int num(char *s) {
+    int v;
+    v = 0;
+    while (*s >= '0' && *s <= '9') { v = v * 10 + *s - '0'; ++s; }
+    return v;
+}
 
 // poll FD for EV, 5 s at most
 void waitfor(int fd, int ev) {
-    struct pollfd p;
-    int r;
-    p.fd = fd; p.events = ev; p.revents = 0;
+    long p[3];
+    p[0] = fd; p[1] = ev; p[2] = 0;
     ++polls;
-    r = poll(&p, 1, 5000);
-    if (r == 0) ++timeouts;
+    if (upoll(p, 1, 5000) == 0) ++timeouts;
 }
 
 int main(int argc, char **argv) {
-    int a[2], b[2], rd, wr, prd, pwr, l, c, n, i, k, got, bad, kb, pid, st;
-    char buf[4096], one;
-    struct sockaddr_in sa;
-    socklen_t sl;
+    long a[2], b[2], st[2];
+    int rd, wr, prd, pwr, l, c, n, i, k, got, bad, kb, pid, port;
+    char buf[4096], one[4];
     if (argc < 6) return 2;
-    n = atoi(argv[5]);
+    n = num(argv[5]);
     if (argv[2][0] == 'p') {
-        if (pipe(a) < 0 || pipe(b) < 0) { printf("pl: pipe failed\\n"); return 1; }
+        if (upipe(a) < 0 || upipe(b) < 0) { uprintf("pl: pipe failed\\n"); return 1; }
         // the writer writes a[1], reads b[0]; the reader reads a[0], writes b[1]
         wr = a[1]; prd = b[0]; rd = a[0]; pwr = b[1];
     } else {
-        l = socket(AF_INET, SOCK_STREAM, 0);
-        memset(&sa, 0, sizeof(sa));
-        sa.sin_family = AF_INET;
-        sa.sin_addr.s_addr = htonl(0x7f000001);
-        sa.sin_port = 0;
-        if (l < 0 || bind(l, (struct sockaddr *)&sa, sizeof(sa)) < 0 || listen(l, 1) < 0) { printf("pl: listen failed\\n"); return 1; }
-        sl = sizeof(sa);
-        getsockname(l, (struct sockaddr *)&sa, &sl);
-        c = socket(AF_INET, SOCK_STREAM, 0);
-        if (c < 0 || connect(c, (struct sockaddr *)&sa, sizeof(sa)) < 0) { printf("pl: connect failed\\n"); return 1; }
-        sl = sizeof(sa);
-        if ((k = accept(l, (struct sockaddr *)&sa, &sl)) < 0) { printf("pl: accept failed\\n"); return 1; }
-        close(l);
+        l = usocket(SOCK_TCP);
+        if (l < 0 || (port = ubind(l, 0)) <= 0 || ulisten(l, 1) < 0) { uprintf("pl: listen failed\\n"); return 1; }
+        c = usocket(SOCK_TCP);
+        if (c < 0 || uconnect(c, 2130706433, port) < 0) { uprintf("pl: connect failed\\n"); return 1; }
+        if ((k = uaccept(l, 0, 0)) < 0) { uprintf("pl: accept failed\\n"); return 1; }
+        uclose(l);
         wr = c; prd = c; rd = k; pwr = k;
     }
-    pid = fork();
-    if (pid < 0) { printf("pl: fork failed\\n"); return 1; }
+    pid = ufork();
+    if (pid < 0) { uprintf("pl: fork failed\\n"); return 1; }
     if (pid == 0) {
         // the writer
-        uaffinity(0, atoi(argv[3]));
+        uaffinity(0, num(argv[3]));
+        // (a socket's fd is left open on both sides: the writer's shutdown ends the stream)
+        if (argv[2][0] == 'p') { uclose(rd); uclose(pwr); }
         if (argv[1][0] == 's') {
             kb = 0;
             while (kb < n) {
                 i = 0;
-                while (i < 4096) { buf[i] = (char)((kb * 4096 + i) * 7); ++i; }
+                while (i < 4096) { buf[i] = (kb * 4096 + i) * 7; ++i; }
                 i = 0;
                 while (i < 4096) {
-                    waitfor(wr, POLLOUT);
-                    if ((k = write(wr, buf + i, 4096 - i)) <= 0) _exit(3);
+                    waitfor(wr, POLL_OUT);
+                    if ((k = write(wr, buf + i, 4096 - i)) <= 0) uexit(3);
                     i = i + k;
                 }
                 ++kb;
@@ -104,44 +98,45 @@ int main(int argc, char **argv) {
         } else {
             i = 0;
             while (i < n) {
-                one = (char)i;
-                if (write(wr, &one, 1) != 1) _exit(3);
-                waitfor(prd, POLLIN);
-                if (read(prd, &one, 1) != 1 || one != (char)(i + 1)) _exit(4);
+                one[0] = i;
+                if (write(wr, one, 1) != 1) uexit(3);
+                waitfor(prd, POLL_IN);
+                if (uread(prd, one, 1) != 1 || (one[0] & 255) != ((i + 1) & 255)) uexit(4);
                 ++i;
             }
         }
-        close(wr);
-        if (timeouts) _exit(5);
-        _exit(0);
+        if (argv[2][0] == 't') ushutdown(wr);
+        uclose(wr);
+        if (timeouts) uexit(5);
+        uexit(0);
     }
     // the reader
-    uaffinity(0, atoi(argv[4]));
+    uaffinity(0, num(argv[4]));
     // the writer's ends closed here, so that its close is the end of the stream
-    close(wr);
-    if (argv[2][0] == 'p') close(prd);
+    if (argv[2][0] == 'p') { uclose(wr); uclose(prd); }
     got = 0; bad = 0;
     if (argv[1][0] == 's') {
         while (1) {
-            waitfor(rd, POLLIN);
-            if ((k = read(rd, buf, 4096)) <= 0) break;
+            waitfor(rd, POLL_IN);
+            if ((k = uread(rd, buf, 4096)) <= 0) break;
             i = 0;
-            while (i < k) { if (buf[i] != (char)((got + i) * 7)) ++bad; ++i; }
+            while (i < k) { if ((buf[i] & 255) != (((got + i) * 7) & 255)) ++bad; ++i; }
             got = got + k;
         }
     } else {
         while (got < n) {
-            waitfor(rd, POLLIN);
-            if (read(rd, &one, 1) != 1) break;
-            if (one != (char)got) ++bad;
-            one = (char)(got + 1);
-            if (write(pwr, &one, 1) != 1) break;
+            waitfor(rd, POLL_IN);
+            if (uread(rd, one, 1) != 1) break;
+            if ((one[0] & 255) != (got & 255)) ++bad;
+            one[0] = got + 1;
+            if (write(pwr, one, 1) != 1) break;
             ++got;
         }
     }
-    waitpid(pid, &st, 0);
-    printf("pl %s %s: %d %s, %d bad, %d polls, %d timed out, writer %d\\n", argv[1], argv[2], got,
-           argv[1][0] == 's' ? "bytes" : "rounds", bad, polls, timeouts, WIFEXITED(st) ? WEXITSTATUS(st) : 99);
+    st[0] = 99; st[1] = 0;
+    uwaitpid(pid, st, 0);
+    uprintf("pl %s %s: %d %s, %d bad, %d polls, %d timed out, writer %d\\n", argv[1], argv[2], got,
+            argv[1][0] == 's' ? "bytes" : "rounds", bad, polls, timeouts, (int)st[0]);
     return 0;
 }
 `));
@@ -179,8 +174,9 @@ const runFor = (c, re, budget, ms = 600000) => { const n0 = out.length, t0 = Dat
 until(() => /c4ix@[a-z0-9-]+:\/\$/.test(text()), 30000);
 const unpack = (/unpacking c4ix-root\.tgz in the background as task (\d+)/.exec(text()) || [])[1] || 7;
 runFor(`wait ${unpack}`, new RegExp(`\\[${unpack}\\] done`), 5000000);
-let t = runFor('cc -o /tmp/pl.c4r pl.c', /c4rlink: wrote|error|did not compile/, 5000000);
+let t = runFor('cc -l c4ix -o /tmp/pl.c4r pl.c', /c4rlink: wrote|error|did not compile/, 5000000);
 check(/c4rlink: wrote/.test(t) && !/error|did not compile/i.test(t), 'pl.c compiles inside C4IX', t);
+if (fail) { console.log('test-c4ix-pollwake: FAILED'); process.exit(1); }
 
 const KB = +(process.env.POLLWAKE_KB || 2048), ROUNDS = +(process.env.POLLWAKE_ROUNDS || 500);
 const run = (what, over, w, r, n) => {
@@ -192,14 +188,14 @@ const run = (what, over, w, r, n) => {
   return { s, ms, m };
 };
 for (const [over, name] of [['p', 'a pipe'], ['t', 'TCP on 127.0.0.1']]) {
-  for (const [what, n, unit, want] of [['s', KB, 'KB streamed', KB * 1024], ['q', ROUNDS, 'round trips', ROUNDS]]) {
-    const one = run(what, over, 1, 1, n), two = run(what, over, 1, 2, n);
-    for (const [x, where] of [[one, 'on CPU 0'], [two, 'from CPU 0 to CPU 1']]) {
-      console.log(`test-c4ix-pollwake: ${name}, ${n} ${unit} ${where}: ${x.m ? x.m[0] : 'no report'}, ${x.ms} machine ms`);
+  for (const [what, n, unit, want] of [['s', KB >> 2, `${KB} KB streamed`, (KB >> 2) * 4096], ['q', ROUNDS, `${ROUNDS} round trips`, ROUNDS]]) {
+    for (const [w, r, where] of [[1, 1, 'on CPU 0'], [1, 2, 'from CPU 0 to CPU 1']]) {
+      const x = run(what, over, w, r, n);
+      console.log(`test-c4ix-pollwake: ${name}, ${unit} ${where}: ${x.m ? x.m[0] : 'no report'}, ${x.ms} machine ms`);
       check(x.m && +x.m[1] === want && x.m[2] === '0' && x.m[5] === '0', `${name}: every ${what === 's' ? 'byte' : 'round trip'} arrives as sent, ${where}`, x.s);
       check(x.m && x.m[4] === '0', `${name}: no poll runs out its time, ${where}`, x.s);
+      if (what === 'q') check(x.ms < 1.5 * n, `${name}: a round trip takes under 1.5 ms, ${where} (${(x.ms / n).toFixed(2)} ms)`);
     }
-    check(two.ms <= 2 * one.ms + 100, `${name}: ${unit} across CPUs take at most twice the time on one (${two.ms} ms against ${one.ms})`);
   }
 }
 const f = runFor('cat /proc/meminfo\necho @@mem@@', /^@@mem@@\n/m, 200000);

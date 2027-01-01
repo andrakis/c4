@@ -1133,6 +1133,12 @@ static int *mmu_home(struct urgn *r, int va) {
 }
 // ... the frame an entry names, mapped or not: 0 for none (out, or nothing)
 #define MMU_EFRAME(e) ((*(e) & PTE_SWAP) && !(*(e) & PTE_P) ? 0 : *(e) & ~(MMU_PAGE - 1))
+// A page a fork's copies share, read-only till one writes it: copy-on-write
+// (mmu_cow, plan-procspace P7). The bit the engines knew as PTE_ALIAS, which
+// they look at only with MMU_TDIR set, and nothing sets it since P4
+#define PTE_COW PTE_ALIAS
+static int mmu_cow(struct urgn *r, int va);
+static int *mmu_fref;          // each frame's holders past the first (below)
 
 // Is R's page at VA out?
 static int mmu_isout(struct urgn *r, int va) {
@@ -1529,6 +1535,10 @@ int mmu_mapfrom(struct task *t, int va, int n, int pid) {
         } else {
             if (r->peer[0] && r->peer[1]) return 0 - 1;   // lent to two already
             if (r->swapped && !mmu_bringall(r)) return 0 - 1;
+            // (pages a fork's copies share: its own, which the view keeps, P7)
+            k = 0;
+            while (k < r->npages && mmu_cow(r, r->va + k * MMU_PAGE)) ++k;
+            if (k < r->npages) return 0 - 1;
             fresh = 1;
         }
         p = r->va + r->npages * MMU_PAGE;
@@ -2612,6 +2622,8 @@ int uaccess(int p, int n, int w) {
     va = p & ~(MMU_PAGE - 1);
     d = MMU_DIR(t);
     while (va < end) {
+        // (a page a fork's copies share, to be written: its own copy first, P7)
+        if (w && (e = MMU_PTE0(d, va)) && (*e & PTE_COW) && !mmu_cow(mmu_rgn_in(va, t), va)) return 0;
         if ((!(e = MMU_PTE0(d, va)) || (*e & need) != need) &&
             (!mmu_fetch(t, va) || !(e = MMU_PTE0(d, va)) || (*e & need) != need)) return 0;
         va = va + MMU_PAGE;
@@ -2666,8 +2678,10 @@ static int uspace_copy(struct task *t, int va, char *buf, int n, int w) {
         run = MMU_PAGE - (va & (MMU_PAGE - 1));
         if (run > n) run = n;
         if (!(r = mmu_rgn_in(va, t)) || (r->owner && r->owner != mmu_root(t) && !r->shared)) return 0;
-        // by its home (mmu_home): its frame, mapped or not
+        // by its home (mmu_home): its frame, mapped or not (written: its own
+        // copy first, where a fork's copies share it)
         if (!(h = mmu_home(r, va & ~(MMU_PAGE - 1))) || !*h) return 0;
+        if (w && (*h & PTE_COW) && (!mmu_cow(r, va) || !(h = mmu_home(r, va & ~(MMU_PAGE - 1))))) return 0;
         if ((f = MMU_EFRAME(h))) {
             f = f | (va & (MMU_PAGE - 1));
             if (w) memcpy((char *)f, buf, run); else memcpy(buf, (char *)f, run);
@@ -2946,14 +2960,17 @@ void mmu_init() {
         memset((char *)mmu_fc, 0, mmu_npages * sizeof(int));
         memset((char *)mmu_fva, 0, mmu_npages * sizeof(int));
         memset((char *)mmu_fvs, 0, mmu_npages * sizeof(int));
+        // each frame's holders past the first (copy-on-write, P7): none, and
+        // a fork copies everything, where there is no memory for them
+        if ((mmu_fref = (int *)malloc(mmu_npages * sizeof(int)))) memset((char *)mmu_fref, 0, mmu_npages * sizeof(int));
         mmu_uoff = base;
     }
     mmu_on = 1;
     klog("mmu: 4 KB pages, %d of them; each user task has a space of its own, its own pages and the shared code\n",
         mmu_npages);
     if (mmu_uoff) klog("mmu: user addresses are %d MB from 0x%08x, none of them the kernel's or physical\n", MMU_WINPAGES / 256, mmu_uoff);
-    if (MMU_L3) klog("mmu: three levels of tables, a space to %d GB\n", mmu_reach >> 30);
     else klog("mmu: memory reaches past 0x%08x: user addresses are physical ones\n", MMU_WLAST);
+    if (MMU_L3) klog("mmu: three levels of tables, a space to %d GB\n", mmu_reach >> 30);
     // one program's data: half the window, and no less than it always had
     // (loader.c; --data-max MB changes it, init.c)
     if (mmu_uoff && MMU_WINPAGES / 2 * MMU_PAGE > loader_memmax) loader_memmax = MMU_WINPAGES / 2 * MMU_PAGE;
@@ -3069,6 +3086,17 @@ void mmu_fault(struct task *t, int va) {
     r = t ? mmu_rgn_in(va, t) : 0;
     root = mmu_root(t);
     if (r && (info & MMU_FK_DMA) && (info & MMU_FK_PRESENT) && r->owner == root && mmu_contig(r)) return;
+    // A store to a page a fork's copies share (PTE_COW): its own copy, and the
+    // access runs again -- the task's, or a device's for it (plan-procspace P7)
+    if (r && (info & MMU_FK_WRITE) && r->owner == root && !r->map && (e = mmu_home(r, va & ~(MMU_PAGE - 1))) &&
+        (*e & PTE_P) && (*e & PTE_COW)) {
+        if (mmu_cow(r, va)) return;
+        kprintf("c4ix: task %d (%s): no memory for its own copy of a page it shares at 0x%08x; killed\n", t->id, t->name, va);
+        t->killsig = C4IX_SIGSEGV;
+        TF_SET(t, TF_SIG);
+        task_exit(-1);
+        return;
+    }
     // A map's page (mmap.c): made, brought back or mapped as its map says, or,
     // where the map says no -- a hole munmap left, PROT_NONE, a store to a page
     // not to be written -- the task is killed below, as for any fault
@@ -3166,7 +3194,7 @@ void mmu_fault(struct task *t, int va) {
     // programs never do this, and are killed for it below.
     if (r && t->ckabi && (info & MMU_FK_WRITE) && !(info & MMU_FK_DMA) && r->code &&
         r->owner == root && r->dir && (e = MMU_PTE0(r->dir, va)) &&
-        (*e & (PTE_P | PTE_U)) == (PTE_P | PTE_U) && !(*e & PTE_W)) {
+        (*e & (PTE_P | PTE_U)) == (PTE_P | PTE_U) && !(*e & (PTE_W | PTE_COW))) {
         *e = *e | PTE_W;
         *(int *)MMU_INVLPG = va;
         klog("mmu: task %d (%s), a C4KE program, writes its own code: the page at 0x%08x made writable\n",
@@ -3273,6 +3301,23 @@ static struct urgn *mmu_frgn(int i) {
     if (!(va = mmu_fva[i]) || !(vs = (struct vspace *)mmu_fvs[i]) || va < mmu_uoff || va - mmu_uoff >= vs->npages * MMU_PAGE) return 0;
     return MMU_VRGN(vs, va);
 }
+
+// ---- copy-on-write (plan-procspace P7) ----
+//
+// A fork's copy of a heap block, an image's data, its arguments and its code
+// is the parent's frames, not copies of them (mmu_cowcopy): each is mapped in
+// both spaces, read-only, and counted (mmu_fref: how many regions hold it
+// past the first), and a writable one is marked PTE_COW. A store to one --
+// the task's own, a device's, or the kernel's for it (uaccess, uspace_copy)
+// -- takes a copy of its own first (mmu_cow), and the last to hold a frame
+// has it to write. Code is never written, so it stays shared, one run of
+// frames, as the engine wants it (MMU_WHOLE); but a C4KE program's, which it
+// may write, is copied at the fork, as a stack is, and so is a block a
+// device has pinned or another task borrows. While a fork's copies live their
+// pages neither go out nor move (mmu_forked), so a shared frame's reverse map
+// (mmu_fva, mmu_fvs) may name any of them; where it names one that has gone
+// it is emptied (mmu_fputv), and that frame stays where it is until its
+// region goes.
 
 // A frame back to its block; a block with none in use, back to the heap
 static void mmu_fput(int pa) {
@@ -3418,6 +3463,25 @@ static int mmu_ftake(struct vspace *vs, int va, struct fchunk *skip, int pool) {
 
 // ... and, but for a page brought in only because it follows the one a
 // fault wanted (EVICT 0), from pages put out
+// A frame given up by a region in books VS: one holder fewer where a fork's
+// copies share it (it stays, and its reverse map forgets VS), else back to its
+// block (mmu_fput)
+static void mmu_fputv(int pa, struct vspace *vs) {
+    int i;
+    i = pa >> 12;
+    if (mmu_fref && mmu_fref[i]) {
+        klock_take(mmu_flock);
+        if (mmu_fref[i]) {
+            --mmu_fref[i];
+            if (mmu_fvs[i] == (int)vs) { mmu_fva[i] = 0; mmu_fvs[i] = 0; }
+            klock_drop(mmu_flock);
+            return;
+        }
+        klock_drop(mmu_flock);
+    }
+    mmu_fput(pa);
+}
+
 static int mmu_fget(struct vspace *vs, int va, int keep, int evict) {
     int f, room;
     room = 0;
@@ -3450,11 +3514,48 @@ static void mmu_frames_release(struct urgn *r, int *d) {
     while (k < r->npages) {
         if ((e = MMU_PTE0(d, r->va + k * MMU_PAGE))) {
             if (!(*e & PTE_P) && (*e & PTE_SWAP)) { mmu_sop(SWAP_DROP, *e >> 12 & 0xfffff, 0); mmu_sput(*e >> 12 & 0xfffff); }
-            else if ((f = *e & ~(MMU_PAGE - 1))) mmu_fput(f);
+            else if ((f = *e & ~(MMU_PAGE - 1))) mmu_fputv(f, r->vs);
             *e = 0;
         }
         ++k;
     }
+}
+
+// R's page at VA, marked PTE_COW, made its own to write: a copy of the frame
+// a fork's copies share, or that frame, where the others have let it go. 0:
+// no memory for the copy. (The copy is made before the count is, while
+// nobody writes the frame: the last holder writes it only once this one has
+// counted itself out.)
+static int mmu_cow(struct urgn *r, int va) {
+    int *e;
+    int f, g, i, own, fl;
+    va = va & ~(MMU_PAGE - 1);
+    if (!r || !mmu_fref || !(e = mmu_home(r, va)) || !(*e & PTE_P) || !(*e & PTE_COW)) return 1;
+    f = *e & ~(MMU_PAGE - 1);
+    i = f >> 12;
+    g = 0;
+    if (mmu_fref[i] && !(g = mmu_fget(r->vs, va, va, 1))) return 0;
+    if (g) memcpy((char *)g, (char *)f, MMU_PAGE);
+    klock_take(mmu_flock);
+    own = !mmu_fref[i];
+    if (!own) {
+        --mmu_fref[i];
+        if (mmu_fvs[i] == (int)r->vs) { mmu_fva[i] = 0; mmu_fvs[i] = 0; }
+    }
+    klock_drop(mmu_flock);
+    fl = (*e & (MMU_PAGE - 1) & ~(PTE_COW | PTE_A | PTE_D)) | PTE_W;
+    if (own) {
+        if (g) mmu_fput(g);
+        if (!mmu_fva[i]) { mmu_fva[i] = va; mmu_fvs[i] = (int)r->vs; }
+        *e = f | fl;
+        *(int *)MMU_INVLPG = va;
+        return 1;
+    }
+    *e = g | (fl & ~PTE_PIN);
+    *(int *)MMU_INVLPG = va;
+    // (another CPU running this space -- a thread -- forgets the old frame)
+    if (smp_ncpu > 1) mmu_shootdown((int)MMU_HOMEDIR(r));
+    return 1;
 }
 
 // ---- swap ----
@@ -5079,11 +5180,115 @@ static void mmu_copyfree(int *d, int va, int np, int base) {
         f = base ? base + k * MMU_PAGE : 0;
         if ((u = MMU_PTE0(d, va + k * MMU_PAGE))) {
             if (!base) f = MMU_EFRAME(u);
+            // (a copy-on-write copy's slot for a page never touched)
+            if (!base && !(*u & PTE_P) && (*u & PTE_SWAP)) mmu_sput(*u >> 12 & 0xfffff);
             *u = 0;
         }
-        if (f) mmu_fput(f);
+        // (and a frame it shared: one holder fewer, mmu_fputv)
+        if (f) mmu_fputv(f, 0);
         ++k;
     }
+}
+
+// May R's copy be copy-on-write (mmu_cowcopy), not a copy now (mmu_copy)? A
+// block's: a heap's, an image's data, its arguments, code -- but not a
+// stack's (one run, its guard), a map's, a chunk's (its slabs' frames),
+// nor one a device has pinned or another task borrows, nor a C4KE program's
+// code, which it may write (mmu_fault)
+static int mmu_cowok(struct urgn *r) {
+    int *e;
+    int k;
+    if (!mmu_fref || r->kind != UR_BLOCK || r->map || r->guard || r->shared || r->peer[0] || r->peer[1]) return 0;
+    if ((r->code || (r->flags & PTE_X)) && r->owner && r->owner->ckabi) return 0;
+    k = 0;
+    while (k < r->npages) {
+        if ((e = mmu_home(r, r->va + k * MMU_PAGE)) && (*e & PTE_P) && ((*e & PTE_PIN) || ((r->flags & PTE_X) && (*e & PTE_W)))) return 0;
+        ++k;
+    }
+    return 1;
+}
+
+// R's copy for C, whose space is D, copy-on-write: R's frames, each counted
+// one holder more and mapped in both spaces read-only (PTE_COW where R may
+// write it); a page never touched a slot of C's own (zeros, PTE_ZERO), or a
+// frame of zeros where swap has none; a page its space names but has not
+// mapped (moving), a copy now. 0 if there is not the memory. P's other CPUs
+// forget the write access (mmu_fork)
+static struct urgn *mmu_cowcopy(struct urgn *r, struct task *c, int *d) {
+    struct urgn *n;
+    int *e, *u;
+    int k, va, f, fl, s, ok;
+    if (!(n = (struct urgn *)sl4b_alloc(mmu_rcache))) return 0;
+    if (!r->fk && (r->fk = (int *)malloc(sizeof(int)))) *r->fk = 1;
+    if (!r->fk) { sl4b_free(mmu_rcache, (char *)n); return 0; }
+    memcpy((char *)n, (char *)r, sizeof(struct urgn));
+    n->vs = MMU_VS(c);
+    n->raw = 0;
+    n->base = 0;
+    n->lazy = 1;
+    n->owner = c;
+    n->dir = d;
+    n->shared = 0;
+    n->swapped = 0;
+    n->peer[0] = 0;
+    n->peer[1] = 0;
+    n->pva[0] = 0;
+    n->pva[1] = 0;
+    n->next = 0;
+    n->snext = 0;
+    ok = 1;
+    k = 0;
+    while (k < r->npages) {
+        va = r->va + k * MMU_PAGE;
+        // a page of P's out on swap in first
+        e = mmu_home(r, va);
+        if (e && !(*e & PTE_P) && (*e & PTE_SWAP) && !(*e & PTE_ZERO)) {
+            if (!mmu_pagein(r, va, va, 1)) { ok = 0; break; }
+            e = mmu_home(r, va);
+        }
+        if (!(u = mmu_pte(d, va, 1))) { ok = 0; break; }
+        if (e && !(*e & PTE_P) && (*e & PTE_SWAP)) {
+            // never touched: zeros for C too
+            if ((s = mmu_salloc()) >= 0) { *u = (s << 12) | PTE_SWAP | PTE_ZERO; ++n->swapped; }
+            else if ((f = mmu_fget(n->vs, va, va, 1))) { memset((char *)f, 0, MMU_PAGE); *u = f | r->flags; }
+            else { ok = 0; break; }
+        } else if (e && (f = MMU_EFRAME(e)) && !(*e & PTE_P)) {
+            // named, not mapped (on its way elsewhere): a copy of its own
+            if (!(s = mmu_fget(n->vs, va, va, 1))) { ok = 0; break; }
+            memcpy((char *)s, (char *)f, MMU_PAGE);
+            *u = s;
+        } else if (e && (f = MMU_EFRAME(e))) {
+            klock_take(mmu_flock);
+            ++mmu_fref[f >> 12];
+            klock_drop(mmu_flock);
+            fl = *e & (MMU_PAGE - 1) & ~(PTE_A | PTE_D | PTE_PIN);
+            if (fl & (PTE_W | PTE_COW)) {
+                fl = (fl & ~PTE_W) | PTE_COW;
+                *e = (*e & ~PTE_W) | PTE_COW;
+                *(int *)MMU_INVLPG = va;
+            }
+            *u = f | fl;
+        }
+        ++k;
+    }
+    // into C's books, one more of them
+    if (ok) {
+        klock_take(mmu_ulock);
+        if (!mmu_vput(n->vs, r->va, r->npages, (int)n)) ok = 0;
+        else {
+            ++*n->fk;
+            n->vs = 0;
+            mmu_vsto(n, MMU_VS(c));
+        }
+        klock_drop(mmu_ulock);
+    }
+    if (!ok) {
+        mmu_copyfree(d, r->va, r->npages, 0);
+        sl4b_free(mmu_rcache, (char *)n);
+        return 0;
+    }
+    MMU_RCAN(n);
+    return n;
 }
 
 // R's copy for C, whose space is D: 0 if there is not the memory
@@ -5254,7 +5459,7 @@ int mmu_fork(struct task *p, struct task *c) {
     while (ok && (r || whole)) {
         if (!r) { whole = 0; r = (struct urgn *)p->urgns; continue; }
         if (r->kind != UR_SLAB && !r->shared && (MMU_WHOLE(r) && r->npages > 1) == whole) {
-            if (!(n = mmu_copy(r, c, d))) ok = 0;
+            if (!(n = mmu_cowok(r) ? mmu_cowcopy(r, c, d) : mmu_copy(r, c, d))) ok = 0;
             else {
                 klock_take(mmu_ulock);
                 *tail = n;
@@ -5288,6 +5493,12 @@ int mmu_fork(struct task *p, struct task *c) {
             r = r->snext;
         }
         ++k;
+    }
+    // P's pages a copy-on-write copy shares are read-only now: its other CPUs
+    // (its threads) forget that they could write them
+    if (smp_ncpu > 1) {
+        __c4_fadd((int)&mmu_mapgen, 1);
+        mmu_shootdown((int)pd);
     }
     if (!nopage) TF_CLR(p, TF_NOPAGE);
     return ok;

@@ -96,6 +96,30 @@ static void test_copies() {
            !strcmp(small, "parent"), all(big, 65536, 'b'), all(lazy, 262144, 0), WEXITSTATUS(st));
 }
 
+// The kernel's writes for the child: read() into a block the child has of
+// its parent's (the same frames, copy-on-write since plan-procspace P7) goes
+// into the child's own, and the parent's is as it was
+static void test_kwrite() {
+    int pid, st, e, fds[2], ok;
+    char buf[100];
+    memset(big, 'k', 65536);
+    if (pipe(fds) < 0) { printf("kwrite: pipe failed\n"); return; }
+    if (!(pid = forked(&e))) {
+        close(fds[1]);
+        ok = read(fds[0], big + 4096, 100) == 100 && big[4096] == 'p' && big[4195] == 'p' && big[4196] == 'k' && big[0] == 'k' && all(big + 8192, 65536 - 8192, 'k');
+        printf("kwrite: the child's read() went into its own copy %d\n", ok);
+        fflush(stdout);
+        _exit(ok ? 0 : 1);
+    }
+    close(fds[0]);
+    if (pid < 0) { close(fds[1]); printf("kwrite: fork failed %d\n", e); return; }
+    memset(buf, 'p', 100);
+    write(fds[1], buf, 100);
+    close(fds[1]);
+    waitpid(pid, &st, 0);
+    printf("kwrite: the parent's block is as it was %d, the child exited %d\n", all(big, 65536, 'k'), WEXITSTATUS(st));
+}
+
 // A pipe each way: the descriptors are shared, the memory is not
 static void test_pipes() {
     int to[2], from[2], pid, st, e, n, k;
@@ -251,6 +275,7 @@ int main(int argc, char **argv) {
     if (!pid) _exit(0);
     waitpid(pid, &e, 0);
     test_copies();
+    test_kwrite();
     test_pipes();
     test_wait();
     test_grandchildren();

@@ -1,5 +1,7 @@
 copies: the child saw the parent's 1, and has its own
 copies: the parent's are as they were 1 1 1 1 1, the child exited 0
+kwrite: the child's read() went into its own copy 1
+kwrite: the parent's block is as it was 1, the child exited 0
 pipes: the child answered pong:ping
 wait: the child 1 (its own pid, and we its parent) exited 1 status 42
 exec: a forked child execs, and exits 13

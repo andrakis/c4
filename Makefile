@@ -5546,7 +5546,7 @@ test-c4pc-clock: c4pc.elf c4pc.iso c4pc-host c4sc-host32 c4rlink32
 	bash $(C4PC_TESTS)/test-c4pc-clock.sh
 PHONY += test-c4pc-clock
 # c4pc-host's clock: the real one by default, the cycle clock on asking (host.c --clock)
-test-c4pc-guestclock: c4bb-images c4pc-host c4sc-host32 c4rlink32 .c4pc/lib/libc4ix.c4s
+test-c4pc-guestclock: c4bb-images c4pc-host c4cc32 c4sc-host32 c4rlink32 .c4pc/lib/libc4ix.c4s
 	bash $(C4PC_TESTS)/test-c4pc-guestclock.sh < /dev/null
 PHONY += test-c4pc-guestclock
 # Machines' view of a machine (docs/c4pc-hypervisor.md, "Machines' view"):

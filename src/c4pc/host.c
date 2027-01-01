@@ -1112,16 +1112,23 @@ int main(int argc, char **argv) {
     }
     /* --clock wall with no card: the same, the rest of the nap on the real
      * clock (what -i and piped stdin waited above is gone from it already),
-     * ended early by a key at -i; a display looks every 10 ms. Without
-     * this the machine wakes, finds its nap not over, and naps again, a
-     * CPU's worth spent doing it */
+     * until it ends or the PIT is due, ended early by a key at -i, a
+     * SIGTERM or the debugger; a display is drawn every 10 ms of it. The
+     * nap's USLP is over when the machine runs again, so a program that
+     * naps once (a bare one) must not run before its time: waiting 100 ms
+     * and no more, as --net does for C4IX, which naps again, cut a bare
+     * program's 1 s to 100 ms. Without a wait at all the machine wakes,
+     * finds its nap not over, and naps again, a CPU's worth spent on it */
     if (m->dv->wall && r == STOP_SLEEP && !m->halted) {
-      i64 now = guest_now_ms(m), w = m->dv->wall_base + m->dv->nap_until - now;
-      if (m->pit_ms && m->pit_next - now < w) w = m->pit_next - now;
-      if (w > (m->gui ? 10 : 100)) w = m->gui ? 10 : 100;
-      if (w > 0 && !kbd_pending(m)) {
+      for (;;) {
+        i64 now = guest_now_ms(m), w = m->dv->wall_base + m->dv->nap_until - now;
+        if (m->pit_ms && m->pit_next - now < w) w = m->pit_next - now;
+        if (w <= 0 || kbd_pending(m) || host_terms != terms_seen) break;
+        if (w > (m->gui ? 10 : 100)) w = m->gui ? 10 : 100;
         struct pollfd kf = { inter && !m->rx_eof ? 0 : -1, POLLIN, 0 };
-        if (poll(&kf, 1, (int)w) > 0 && (kf.revents & (POLLIN | POLLHUP))) keys_in(m);
+        if (poll(&kf, 1, (int)w) > 0 && (kf.revents & (POLLIN | POLLHUP))) { keys_in(m); break; }
+        if (m->gui) { gui_tick(m->gui); if (gev_at < ngev && gevs[gev_at].ms <= machine_sim_ms(m)) break; }   /* an event due: the loop's run_events takes it */
+        if (dsrv) { dbg_poll(0); if (dbg_pause_req(dsrv)) break; }
       }
       continue;
     }

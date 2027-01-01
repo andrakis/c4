@@ -155,7 +155,9 @@ pokes 0x500 otherwise, because on native c4m that address is memory.
     0x5C4 LEVELS  r/w the 64-bit tables' levels (plan-bigva B2): 3, three of
                   512 entries, 9 + 9 + 9 + 12 bits, 512 GB (DIRPAGES does
                   not apply); else two, as at reset. Reads back 0x100 | the
-                  levels. A write flushes
+                  levels. A write flushes. C4IX writes 3 at boot where it
+                  takes (mmu_l3, plan-procspace P5), and a directory is one
+                  page of 512 entries of 1 GB then
     0x5C8 VTOP    r/w with three levels, where user addresses end: a page
                   multiple, 0 (or past 512 GB) for the reach. Nothing at or
                   past it is mapped, for user mode, kernel mode (UDIR) or a
@@ -487,21 +489,26 @@ and a walk reads them with plain loads.
 **User addresses** (stage 6, 7). User mode's addresses are a window
 (UWIN) above memory, and none is physical. It runs from its base to 1 GB,
 256 MB at the least (plan-bigva B1: 768 MB under 256 MB of memory, 512 MB
-under 512 MB; before, always 256 MB), and one program's data may be half
-of it, 256 MB at the least (`--data-max MB` at boot says otherwise). It
+under 512 MB; before, always 256 MB) -- on a 64-bit machine that walks
+three levels of tables (MMU_LEVELS, plan-procspace P5), to 512 GB, at any
+memory size, with each space's end there (MMU_VTOP), a 32-bit program's at
+2 GB -- and one program's data may be half of it, 256 MB at the least
+(`--data-max MB` at boot says otherwise). It
 starts at 0x10000000 where
 memory fits below 256 MB, else from the next 256 MB boundary past its end
 (`mmu_wbase`: 512 MB of memory, 0x20000000; 1 GB, 0x40000000), up to
 memory of 1792 MB, the window ending by 0x80000000, since an address is
 an int and the kernel tells a user address by its being at or above the
 window (on the 64-bit word, 768 MB, the end at 1 GB, which two levels of
-tables cover). An allocator of its own hands them out a run of pages
+tables cover; with three, any memory, where 32-bit programs are refused if
+the window starts at 2 GB or more: `--all-memory` past 1792 MB). An allocator of its own hands them out a run of pages
 at a time (`mmu_valloc`), so a region keeps its user address while its
 memory moves. Its books are a space's (`struct vspace`, plan-procspace
 P1, P4): each page's region, in leaves of 16 pages under mid blocks of
 4 MB (with how many of their pages are handed out) under tops of 256 MB,
+in blocks of 64 tops (16 GB) under a root of 32 (512 GB: plan-procspace P5),
 each made as a page under it is first used and kept until the space goes
-(`vroot`; the window's all made at boot), where the next search starts
+(`vroot`; the window's zone all made at boot), where the next search starts
 (`vnext`) and the space's pages (`npages`): a few hundred bytes to a few
 KB for a process. Each process has its own (`MMU_VS(t)`, made with its
 directory), with its regions in them, a fork's copies among them, and
@@ -511,7 +518,8 @@ is (plan-procspace P4). A region keeps the books it is in (`urgn.vs`), and
 the books their directory (`vspace.dir`). Every task's pages are at their
 own user addresses in the task's space, and named there alone (its home,
 below). Below every space's own addresses is **the zone**, a quarter of
-the window and 64 MB at least (`MMU_ZPAGES`), at the same addresses in
+the window (of what is below 2 GB, where the window starts there: a
+32-bit program's end), 64 MB at least and 512 MB at most (`MMU_ZPAGES`), at the same addresses in
 every space and handed out by the window's books (`mmu_win`) alone: a
 shared map's object, a library's `-fpic` code (moved there once the
 loader knows it is, `umalloc_tozone`), the slot pages, and lent memory
@@ -562,7 +570,8 @@ constructors, destructors, libraries' data and slots; argv and the
 environment's pointers; the forged frame, which `mmu_adopt` rewrites; the
 entry page; a vfork child's stack; what `umem_alloc` gives. A region is
 found by either (`mmu_rgn`). Memory too big for a window above it keeps
-the identity map, and no swap. On the 64-bit word that is memory past
+the identity map, and no swap; with three levels of tables there is none
+(plan-procspace P5). On the 64-bit word with two levels that is memory past
 768 MB, and there user memory stays below 1 GB, as far as two levels of
 tables reach: a block the heap would give past it is refused (malloc
 then returns 0), the tables are never asked for an address past it, and
@@ -1257,7 +1266,7 @@ c4pc, the ISO, the page):
   addresses alone after it, `MMU_OBJGAP`, so that there usually are); where
   they are another's, or another object of the file is in the way, the
   map is ENOMEM, and so is one the zone has no addresses for: objects are
-  made in the zone (plan-procspace P4), a quarter of the window.
+  made in the zone (plan-procspace P4), 64 to 512 MB.
 - **MAP_FIXED with MAP_SHARED** makes the object at the addresses asked
   for: at free addresses, or over the caller's own private maps, which go
   (a region split where the range starts and ends, `mmu_mapsplit`: a

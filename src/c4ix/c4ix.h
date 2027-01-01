@@ -1800,6 +1800,12 @@ enum {
 // them so (an older c4pc's page 0 is memory there, and reads back what was
 // written: one page, 1 GB). At reset 1 (mmu.c mmu_dir2)
 enum { MMU_DIRPAGES = 0x5c0, MMU_DIRMARK = 0x100 };
+// ... three levels at 64 bits (plan-bigva B2, plan-procspace P5): LEVELS 3,
+// a directory page of 512 entries of 1 GB over mid tables of 2 MB, 512 GB;
+// reads back MMU_DIRMARK | 3 where the machine walks them so. VEND: where
+// user addresses end then, a page multiple (c4pc's MMU_VTOP). At reset two
+// levels (mmu.c mmu_l3)
+enum { MMU_LEVELS = 0x5c4, MMU_VEND = 0x5c8 };
 // Where user addresses start: a user page is mapped at its physical
 // address plus this, and kernel mode reaches it at either (libjs's user
 // window). Memory larger than it keeps the identity map.

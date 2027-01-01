@@ -519,7 +519,8 @@ the books their directory (`vspace.dir`). Every task's pages are at their
 own user addresses in the task's space, and named there alone (its home,
 below). Below every space's own addresses is **the zone**, a quarter of
 the window (of what is below 2 GB, where the window starts there: a
-32-bit program's end), 64 MB at least and 512 MB at most (`MMU_ZPAGES`), at the same addresses in
+32-bit program's end), 64 MB at least and 1 GB at most (`MMU_ZPAGES`; its
+books, made whole at boot, are 2.1 MB at the most at 64 bits), at the same addresses in
 every space and handed out by the window's books (`mmu_win`) alone: a
 shared map's object, a library's `-fpic` code (moved there once the
 loader knows it is, `umalloc_tozone`), the slot pages, and lent memory
@@ -1266,7 +1267,7 @@ c4pc, the ISO, the page):
   addresses alone after it, `MMU_OBJGAP`, so that there usually are); where
   they are another's, or another object of the file is in the way, the
   map is ENOMEM, and so is one the zone has no addresses for: objects are
-  made in the zone (plan-procspace P4), 64 to 512 MB.
+  made in the zone (plan-procspace P4), 64 MB to 1 GB.
 - **MAP_FIXED with MAP_SHARED** makes the object at the addresses asked
   for: at free addresses, or over the caller's own private maps, which go
   (a region split where the range starts and ends, `mmu_mapsplit`: a

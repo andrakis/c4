@@ -138,7 +138,7 @@ struct vspace mmu_win;
 #define MMU_VS(t) ((t) && mmu_root(t)->mmvs ? (struct vspace *)mmu_root(t)->mmvs : &mmu_win)
 enum { MMU_VRES = 1 };
 // the zone's pages, from the window's base (mmu_init)
-enum { MMU_ZMIN = 16384, MMU_ZMAX = 131072 };
+enum { MMU_ZMIN = 16384, MMU_ZMAX = 262144 };
 static int mmu_zpages;
 #define MMU_ZPAGES mmu_zpages
 // ... is user address VA in it?
@@ -2903,7 +2903,7 @@ void mmu_init() {
         if (n < MMU_CHUNK) n = MMU_CHUNK;
         if (n > MMU_WINPAGES / MMU_PTES) n = MMU_WINPAGES / MMU_PTES;
         n = n + 1;
-        // the zone: a quarter of it, 64 MB at least and 512 MB at most
+        // the zone: a quarter of it, 64 MB at least and 1 GB at most
         // (plan-procspace Q8a, P5), the window's books' alone; each space
         // hands out the rest. Under 2 GB where the window starts there, a
         // quarter of what is below 2 GB: a 32-bit task's end (MMU_W32END)

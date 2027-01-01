@@ -178,7 +178,8 @@ int  udropto(char *name);
 // it is not one's. Without the MMU there is nothing to do: ADDR. Every
 // program may have something at ADDR, so umapfrom_pid says whose: task PID
 // (one this task started, or one they started) or one PID started; the
-// bytes must be one program's there. umapfrom: any, where just one has them.
+// bytes must be one program's there. -1 too where PID is not one this task
+// started, or has gone. umapfrom: any, where just one has them.
 long umapfrom(long addr, int n);
 long umapfrom_pid(int pid, long addr, int n);
 // Give task pid -- one this task started, or one they started -- this

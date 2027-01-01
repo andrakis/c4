@@ -13,7 +13,8 @@ description: Perl 5.40.5 as /usr/bin/perl, with its library in /usr/lib/perl5
  encoding and via layers, List::Util, Data::Dumper, Storable, Digest::MD5
  and SHA, Time::HiRes, Unicode::Normalize, B and the rest of plan-perl's
  list) and its tools (perldoc, prove, cpan, h2xs, xsubpp ...). 32-bit, with
- 32-bit integers. Built inside C4IX by its own Configure and make (make
- perl-built, plan-perl.md); the fork andrakis/c4-perl is its source.
+ 32-bit integers. Built inside C4IX by its own Configure and make, its
+ compiles done on the host by the same compiler (make perl-built-dev,
+ plan-perl.md); the fork andrakis/c4-perl is its source.
 licence: Artistic-1.0-Perl OR GPL-1.0-or-later
 publish: no

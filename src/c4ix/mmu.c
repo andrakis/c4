@@ -132,6 +132,8 @@ struct vspace {
     int *dir;                  // the space's directory (the window's: the zone's map)
     int lo;                    // the first page it hands out: past the zone (a process's), 1 (the window's)
     int top;                   // ... and the page past the last: its end (a process's), the zone's (the window's)
+    int used;                  // its pages from LO to TOP handed out: the room left, /proc/meminfo's space (mmu_room)
+    int used;                  // its pages from LO to TOP handed out: the room left, /proc/meminfo's space (mmu_room)
     struct vspace *rnext;      // an execve's old space, waiting for this CPU's next trap (mmu_retired)
 };
 struct vspace mmu_win;
@@ -613,11 +615,11 @@ static int mmu_vtabs(struct vspace *vs, int i, int np) {
 // What mmu_vrange does to each page's word that has a leaf, a leaf at a time:
 // made V (VR_SET; 0: free); V's (VR_RES; 0: handed out, nobody's); free
 // (VR_FREE); free, where it is V's (VR_DEL; 0: whoever's). Its mid block's
-// count kept.
+// count kept, and the space's of those from LO to TOP (vspace.used)
 enum { VR_SET, VR_RES, VR_FREE, VR_DEL };
 static void mmu_vrange(struct vspace *vs, int i, int np, int op, int v) {
     int *t, *m, *l;
-    int k, n, x;
+    int k, n, x, y, a, b;
     if (op == VR_RES && !v) v = MMU_VRES;
     while (np > 0) {
         n = MMU_VLEAF - (i & (MMU_VLEAF - 1));
@@ -625,16 +627,18 @@ static void mmu_vrange(struct vspace *vs, int i, int np, int op, int v) {
         if (i >= 0 && i < vs->npages && (t = (int *)MMU_VT(vs, i)) && (m = (int *)t[(i >> MMU_VMSH) & (MMU_VTOP - 1)]) &&
             (l = (int *)m[1 + ((i >> MMU_VLSH) & (MMU_VMID - 1))])) {
             l = l + (i & (MMU_VLEAF - 1));
+            // (the leaf's pages K from A to B - 1 are from LO to TOP)
+            a = vs->lo - i; b = vs->top - i;
             k = 0;
             while (k < n) {
                 x = l[k];
-                if (op == VR_SET || op == VR_RES) {
-                    if (!x && v) ++*m;
-                    else if (x && !v) --*m;
-                    l[k] = v;
-                } else if (op == VR_FREE) {
-                    if (x) { l[k] = 0; --*m; }
-                } else if (x && (!v || x == v)) { l[k] = 0; --*m; }
+                if (op == VR_SET || op == VR_RES) y = v;
+                else if (op == VR_FREE) y = 0;
+                else if (x && (!v || x == v)) y = 0;
+                else y = x;
+                if (!x && y) { ++*m; if (k >= a && k < b) ++vs->used; }
+                else if (x && !y) { --*m; if (k >= a && k < b) --vs->used; }
+                l[k] = y;
                 ++k;
             }
         }
@@ -648,8 +652,8 @@ static void mmu_vset(struct vspace *vs, int i, int v) {
     int *w, *m;
     if (!(w = mmu_vw(vs, i))) return;
     m = mmu_vmid(vs, i);
-    if (!*w && v) ++*m;
-    else if (*w && !v) --*m;
+    if (!*w && v) { ++*m; if (i >= vs->lo && i < vs->top) ++vs->used; }
+    else if (*w && !v) { --*m; if (i >= vs->lo && i < vs->top) --vs->used; }
     *w = v;
 }
 
@@ -5151,6 +5155,58 @@ void mmu_counts(int *c) {
         k = k->anext;
     }
     klock_drop(mmu_flock);
+}
+
+// The longest run of VS's free pages from LO to TOP. A block of tops,
+// a top, a mid or a leaf not made is that many pages free, and a mid's
+// pages none or all handed out are passed at once: a 64-bit space's
+// 512 GB, mostly never used, is a few dozen looks (under mmu_ulock)
+static int mmu_vrun(struct vspace *vs) {
+    int *s, *t, *m, *l;
+    int i, e, run, best;
+    i = vs->lo; run = 0; best = 0;
+    while (i < vs->top) {
+        e = 0; l = 0;
+        if (!(s = (int *)vs->vroot[i >> MMU_VSSH])) e = ((i >> MMU_VSSH) + 1) << MMU_VSSH;
+        else if (!(t = (int *)s[(i >> MMU_VTSH) & (MMU_VSUP - 1)])) e = ((i >> MMU_VTSH) + 1) << MMU_VTSH;
+        else if (!(m = (int *)t[(i >> MMU_VMSH) & (MMU_VTOP - 1)]) || !*m) e = ((i >> MMU_VMSH) + 1) << MMU_VMSH;
+        else if (*m == MMU_VMPAGES) {
+            if (run > best) best = run;
+            run = 0;
+            i = ((i >> MMU_VMSH) + 1) << MMU_VMSH;
+            continue;
+        } else if (!(l = (int *)m[1 + ((i >> MMU_VLSH) & (MMU_VMID - 1))])) e = ((i >> MMU_VLSH) + 1) << MMU_VLSH;
+        if (e) {
+            if (e > vs->top) e = vs->top;
+            run = run + e - i;
+            i = e;
+            continue;
+        }
+        if (l[i & (MMU_VLEAF - 1)]) { if (run > best) best = run; run = 0; } else ++run;
+        ++i;
+    }
+    return run > best ? run : best;
+}
+
+// /proc/meminfo's space and spacerun (vfs.c): the KB of addresses the
+// calling task's space has left to hand out, and of the longest run of
+// them, into *RUN: what the biggest block it could still map is. A
+// program sizing its memory by what is free (cc's c4sc -C) can ask for
+// more than its addresses hold: a 32-bit C4IX of 512 MB has 384 MB of
+// them past the zone (plan-procspace P4). -1 without a window.
+int mmu_room(int *run) {
+    struct task *t;
+    struct vspace *vs;
+    int n;
+    *run = 0 - 1;
+    if (!mmu_on || !mmu_uoff) return 0 - 1;
+    t = sched_current();
+    vs = t && (t = mmu_root(t)) && t->privs == PRIV_USER ? MMU_VS(t) : &mmu_win;
+    klock_take(mmu_ulock);
+    n = vs->top - vs->lo - vs->used;
+    *run = mmu_vrun(vs) * (MMU_PAGE / 1024);
+    klock_drop(mmu_ulock);
+    return n < 0 ? 0 : n * (MMU_PAGE / 1024);
 }
 
 // ---- fork ----

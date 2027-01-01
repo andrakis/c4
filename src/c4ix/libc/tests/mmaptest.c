@@ -18,6 +18,8 @@
 //                         last page written and read back, and where they
 //                         are: a 32-bit program's end below 2 GB, a 64-bit
 //                         one's past it (test-c4ix-space.sh, plan-procspace P6)
+//   mmaptest room MB      /proc/meminfo's space and spacerun, with a map of MB
+//                         and after it (test-c4ix-space.sh)
 //   mmaptest peer FILE    what the "procs" case runs: another program with
 //                         FILE mapped, which waits for the first's store
 //                         and answers it
@@ -866,6 +868,48 @@ static int space(int mb, int n) {
     return 0;
 }
 
+// /proc/meminfo's line NAME's value, or -1
+static long mi_kb(char *name) {
+    char b[1024], *p;
+    int fd, n, k;
+    if ((fd = open("/proc/meminfo", O_RDONLY)) < 0) return -1;
+    n = read(fd, b, sizeof(b) - 1);
+    close(fd);
+    if (n <= 0) return -1;
+    b[n] = 0;
+    k = strlen(name);
+    p = b;
+    while (*p) {
+        if (!strncmp(p, name, k) && p[k] == ' ') return atol(p + k + 1);
+        while (*p && *p != '\n') ++p;
+        if (*p) ++p;
+    }
+    return -1;
+}
+
+// The room in this process's space (/proc/meminfo's space and spacerun):
+// what a map of MB takes from it, and gives back (test-c4ix-space.sh)
+static int room(int mb) {
+    char *p;
+    long a, ar, b, br, c, cr, n1;
+    n1 = (long)mb << 20;
+    a = mi_kb("space"); ar = mi_kb("spacerun");
+    printf("room: space %ld KB, its longest run %ld KB\n", a, ar);
+    if (a < 0 || ar < 0) { printf("room: no space line\n"); return 1; }
+    p = mmap(0, n1, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (p == MAP_FAILED) { printf("room: map of %d MB: %s\n", mb, ename(errno)); return 1; }
+    p[0] = 1;
+    b = mi_kb("space"); br = mi_kb("spacerun");
+    munmap(p, n1);
+    c = mi_kb("space"); cr = mi_kb("spacerun");
+    printf("room: with a map of %d MB, space %ld KB, run %ld KB; after it, %ld KB, run %ld KB\n", mb, b, br, c, cr);
+    // (give or take a MB: the program's own heap may grow between)
+    printf("room: the run within the space: %s\n", ar > 0 && ar <= a && br <= b && cr <= c ? "yes" : "NO");
+    printf("room: the map takes its size: %s\n", a - b >= (long)mb * 1024 && a - b <= (long)mb * 1024 + 1024 ? "yes" : "NO");
+    printf("room: and gives it back: %s\n", c <= a + 1024 && c >= a - 1024 ? "yes" : "NO");
+    return 0;
+}
+
 static char selfbuf[512];
 int main(int argc, char **argv) {
     char *dir;
@@ -873,6 +917,7 @@ int main(int argc, char **argv) {
     if (argc == 3 && !strcmp(argv[1], "peer")) return peer(argv[2]);
     if (argc == 3 && !strncmp(argv[1], "big", 3)) return big(argv[1], argv[2]);
     if (argc == 4 && !strcmp(argv[1], "space")) return space(atoi(argv[2]), atoi(argv[3]));
+    if (argc == 3 && !strcmp(argv[1], "room")) return room(atoi(argv[2]));
     if (argc != 2 && !(argc == 3 && (!strcmp(argv[2], "nofork") || !strcmp(argv[2], "noshare")))) { printf("usage: mmaptest DIR [nofork | noshare]\n"); return 2; }
     if (argc == 3 && !strcmp(argv[2], "noshare")) shares = 0;
     dir = argv[1];

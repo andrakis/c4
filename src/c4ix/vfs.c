@@ -271,7 +271,9 @@ static void vfs_proc(struct vnode *vn) {
     // host; and under the MMU the heap's blocks of single frames, every
     // block of frames, how many, the frames in use in them and the blocks
     // less than an eighth in use (mmu_counts), and swap: its slots, the pages out
-    // and in since boot, the tasks load control holds, the pages moved in memory
+    // and in since boot, the tasks load control holds, the pages moved in memory;
+    // and under the MMU, of the reading process's own space, the addresses left
+    // to hand out and the longest run of them (space, spacerun: mmu_room)
     // /proc/diskinfo: what each disk is, as the machine says, "hd0 primary
     // master, QEMU HARDDISK" a line ("hd0" alone where it says nothing):
     // the installer's list of disks (blk.c, blk_model)
@@ -328,7 +330,7 @@ static void vfs_proc(struct vnode *vn) {
         return;
     }
     if (vn->name[0] == 'm') {
-        if (!vn_grow(vn, 704)) return;
+        if (!vn_grow(vn, 768)) return;
         r[0] = 0; r[1] = 0;
         vfs_ramuse(rootdir, r);
         mmu_counts(c);
@@ -353,6 +355,10 @@ static void vfs_proc(struct vnode *vn) {
             n = vfs_kv(vn->data, n, "nblocks ", c[7]);
             n = vfs_kv(vn->data, n, "inuse ", c[8] / 1024);
             n = vfs_kv(vn->data, n, "sparse ", c[9] / 1024);
+            if ((k = mmu_room(&ms)) >= 0) {
+                n = vfs_kv(vn->data, n, "space ", k);
+                n = vfs_kv(vn->data, n, "spacerun ", ms);
+            }
         }
         if (c[1] > 0) {
             n = vfs_kv(vn->data, n, "swap ", c[1] * 4);

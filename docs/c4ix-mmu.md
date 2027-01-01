@@ -21,6 +21,36 @@ stacks, arguments and small blocks that move, and the kernel's own
 memory tidied (11-05), and a device's copy that reaches a page that is
 out (`dmaSwapped`, 11-13). The MMU is still off by default for use.
 
+STATUS (2027-01-02, plan-procspace P1-P6): every process has an address
+space of its own, and hands out its own addresses. The model, in short
+(each part in section 11 and its subsections):
+
+- **Its space.** A process's directory and its books (`struct vspace`:
+  each page's region, under leaves, mids, tops and a root), from the
+  window's base above memory to its end: 512 GB at 64 bits where the
+  machine walks three levels of tables (MMU_LEVELS, P5), else 2 GB at
+  most; a 32-bit program's (plan-compat32) ends at 2 GB, its ints'
+  reach. Threads share it; a vfork child uses its parent's until it execs.
+- **The zone.** The window's first quarter, 64 MB to 1 GB, at the same
+  addresses in every space: shared maps' objects, `-fpic` libraries' code,
+  the slot pages, lent memory its owner gave up. Its pages' home is the
+  zone's map, which is a kernel task's way into user addresses too.
+- **Kernel mode** reaches the running task's addresses through its own
+  directory (UDIR, written at each switch, P3), another task's by naming
+  its space (`uspace_copy`) or by frame (mmap).
+- **Loading.** What the kernel makes for a program it loads -- image,
+  libraries' data, stack, arguments -- is made in the space the program
+  will have (`mmu_load_into`); execve's new image has a new space, the old
+  one freed at the CPU's next trap (P4).
+- **fork** copies every region into the child's own space at the same
+  addresses; a region and its copies count how many there are, and while
+  there are more than one their pages neither go out nor move (P4).
+  Copy-on-write is plan-procspace P7.
+- **Lending** (`umapfrom`, `umapfrom_pid`) maps another program's pages
+  read-only at addresses of the borrower's own (P4, Q8b).
+- **Swap, compaction and the devices** go by a page's home and a reverse
+  map from frames to (space, address) (P3).
+
 C4IX runs every task in one flat arena. Its protected mode (c4m's `mode`
 register, `sys_pmviolation` in `src/c4ix/sys.c`) stops a user task from
 running the host's IO opcodes, but not from storing anywhere: a wild

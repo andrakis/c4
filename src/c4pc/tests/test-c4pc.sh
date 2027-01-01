@@ -314,6 +314,8 @@ bash src/c4pc/tests/test-c4ix-lent.sh || fail=1
 bash src/c4pc/tests/test-c4ix-blit32.sh || fail=1
 # app windows on the 64-bit desktop, a 64-bit program's and a 32-bit one's (test-c4ix-appwin.sh)
 bash src/c4pc/tests/test-c4ix-appwin.sh || fail=1
+# a space per process to its end: a 64-bit program's past 2 GB, a 32-bit one's below (test-c4ix-space.sh)
+bash src/c4pc/tests/test-c4ix-space.sh || fail=1
 # #! scripts: interpreters, from execve and spawn (test-c4ix-shebang.sh)
 bash src/c4pc/tests/test-c4ix-shebang.sh || fail=1
 # a program past the old 32 MB image limit, at 32 and 64 bits (test-c4ix-bigimage.sh)

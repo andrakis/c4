@@ -14,6 +14,10 @@
 //   bigviews FILE, bigrace FILE
 //                         maps of a file bigger than the memory
 //                         (test-c4ix-mmapswap.sh): each says one line
+//   mmaptest space MB N   N anonymous maps of MB each, kept, each's first and
+//                         last page written and read back, and where they
+//                         are: a 32-bit program's end below 2 GB, a 64-bit
+//                         one's past it (test-c4ix-space.sh, plan-procspace P6)
 //   mmaptest peer FILE    what the "procs" case runs: another program with
 //                         FILE mapped, which waits for the first's store
 //                         and answers it
@@ -830,12 +834,45 @@ static int big(char *mode, char *name) {
     return 0;
 }
 
+// where a map that ends at E (its last byte E - 1) is: below 2 GB, past it,
+// or past 4 GB
+static char *sp_where(long e) {
+    e = e - 1;
+    if ((e >> 16) >> 16) return "past 4";
+    return (unsigned long)e >= 0x80000000UL ? "past 2" : "below 2";
+}
+
+// N maps of MB each, one after another until one is refused: each's place,
+// and the highest end of them
+static int space(int mb, int n) {
+    char *p;
+    long n1, hi, e;
+    int i, kept;
+    hi = 0;
+    n1 = (long)mb << 20;
+    i = 0;
+    while (i < n) {
+        p = mmap(0, n1, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (p == MAP_FAILED) { printf("space: map %d of %d MB: %s\n", i, mb, ename(errno)); break; }
+        p[0] = (char)(i + 1);
+        p[n1 - 1] = (char)(i + 2);
+        kept = p[0] == (char)(i + 1) && p[n1 - 1] == (char)(i + 2);
+        e = (long)p + n1;
+        if (e > hi) hi = e;
+        printf("space: map %d of %d MB, its ends kept: %s, %s GB (0x%lx)\n", i, mb, kept ? "yes" : "NO", sp_where(e), (unsigned long)p);
+        ++i;
+    }
+    printf("space: %d maps of %d MB; the highest ends %s GB\n", i, mb, sp_where(hi));
+    return 0;
+}
+
 static char selfbuf[512];
 int main(int argc, char **argv) {
     char *dir;
     int pid, st;
     if (argc == 3 && !strcmp(argv[1], "peer")) return peer(argv[2]);
     if (argc == 3 && !strncmp(argv[1], "big", 3)) return big(argv[1], argv[2]);
+    if (argc == 4 && !strcmp(argv[1], "space")) return space(atoi(argv[2]), atoi(argv[3]));
     if (argc != 2 && !(argc == 3 && (!strcmp(argv[2], "nofork") || !strcmp(argv[2], "noshare")))) { printf("usage: mmaptest DIR [nofork | noshare]\n"); return 2; }
     if (argc == 3 && !strcmp(argv[2], "noshare")) shares = 0;
     dir = argv[1];

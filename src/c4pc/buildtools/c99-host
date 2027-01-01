@@ -1,0 +1,50 @@
+#!/bin/bash
+# c99-host -- C4IX's c99 (src/c4ix/user/cc.c) on the host, for compiling
+# and preprocessing only: the same compiler (c4sc-host32, c4lc compiled for
+# the host: what C4IX's c4sc32.c4r is) with cc.c's predefines and flags
+# (its gargs), so an object it writes is the one C4IX's `c99 -c` would.
+# built.sh puts it first on PATH as `c99` for BUILT_PRECOMPILE (plan-perl
+# §3) and BUILT_REPLAY: a development build's objects made in seconds,
+# C4IX's make finding them up to date. Linking and everything else stay
+# C4IX's: -c, and -E (c4sc's cpp mode, as cc.c's gcpp: what a port's
+# makedepend runs), only. -E's text names C4IX's own headers as C4IX has
+# them (/usr/include/libc, not the tree's folder), and a source read from
+# stdin (-) as <stdin>.
+#   C4_TREE  the c4-pc tree (its c4sc-host32 and libc headers)
+set -u
+T=${C4_TREE:?C4_TREE: the c4-pc tree}
+fl=(); mode=; out=; src=
+while [ $# -gt 0 ]; do
+  case $1 in
+    -c) mode=c ;;
+    -E) mode=E ;;
+    -o) out=$2; shift ;;
+    -o?*) out=${1#-o} ;;
+    -D|-U|-I) fl+=("$1" "$2"); shift ;;
+    -D?*|-U?*|-I?*) fl+=("${1:0:2}" "${1:2}") ;;
+    -O*|-g|-f*|-m*) fl+=("$1") ;;
+    *.c|-) [ -z "$src" ] || { echo "c99-host: one source at a time" >&2; exit 2; }; src=$1 ;;
+    *) echo "c99-host: $1: not taken (compiling and -E only)" >&2; exit 2 ;;
+  esac
+  shift
+done
+P=(-D __C4IX__=1 -D __c4ix__=1 -D __unix__=1 -D __unix=1 -D __STDC__=1 -D __STDC_VERSION__=199901L)
+I="$T/src/c4ix/libc/include"
+if [ "$mode" = E ]; then
+  [ -n "$src" ] || { echo "c99-host: -E SOURCE (or -)" >&2; exit 2; }
+  tmp=
+  if [ "$src" = - ]; then
+    tmp=$(mktemp --suffix=.c ./.c99host.XXXXXX) || exit 1
+    cat > "$tmp"; src=$tmp
+  fi
+  "$T/c4sc-host32" -c 400000 cpp -conforming -fno-builtin "${P[@]}" "${fl[@]}" -I "$I" "$src" \
+    | sed -e "s|$I|/usr/include/libc|g" ${tmp:+-e "s|\"$tmp\"|\"<stdin>\"|g"} \
+    > "${out:-/dev/stdout}"
+  r=${PIPESTATUS[0]}
+  [ -z "$tmp" ] || rm -f "$tmp"
+  exit $r
+fi
+[ "$mode" = c ] && [ -n "$src" ] && [ "$src" != - ] || { echo "c99-host: -c SOURCE or -E only" >&2; exit 2; }
+[ -n "$out" ] || { out=$(basename "$src"); out=${out%.c}.o; }
+exec "$T/c4sc-host32" -c 400000 compile -P -conforming -fno-builtin \
+  "${P[@]}" "${fl[@]}" -I "$I" -c "$src" "$out"

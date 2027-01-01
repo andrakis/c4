@@ -79,6 +79,11 @@ int main(int argc, char **argv) {
     step("copydata3", pgw_copydata(&c, big, 70000));
     step("copyend", pgw_copyend(&c));
     step("copied", pgw_query(&c, "SELECT copy")); sums("copied");
+    // a COPY given up in its middle (CopyFail): the server's error, and the connection still answers
+    step("copyin2", pgw_copyin(&c, "COPY t FROM STDIN"));
+    step("copydata4", pgw_copydata(&c, "3\tthree\n", 8));
+    step("copyfail", pgw_copyfail(&c, "image 3 cannot be read"));
+    step("afterfail", pgw_query(&c, "SELECT 1")); vals();
     step("notcopy", pgw_copyin(&c, "SELECT 1"));
     step("unasked", pgw_query(&c, "COPY u FROM STDIN"));
     step("after", pgw_query(&c, "SELECT 1")); vals();

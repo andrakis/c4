@@ -170,7 +170,9 @@ const fault = (what, re) => {
   return t;
 };
 if (stage >= 2) fault('kernel', /page fault: write to 0x00002000 \(the kernel's image, not mapped\).*killed/);
-if (stage >= 3 && m) fault(`poke ${m[2]}`, new RegExp(`page fault: write to 0x0*${m[2].slice(2)} \\(task wild\\.c4r, not mapped\\).*killed`));
+// (the victim's word is no address of the poker's own space: nobody's
+// there, plan-procspace P4)
+if (stage >= 3 && m) fault(`poke ${m[2]}`, new RegExp(`page fault: write to 0x0*${m[2].slice(2)} \\(nobody's, not mapped\\).*killed`));
 if (stage >= 4) {
   fault('stack', /page fault: write to 0x[0-9a-f]+ \(the stack guard of task wild\.c4r, not mapped\).*killed/);
   fault('text', /page fault: write to 0x[0-9a-f]+ \(task wild\.c4r, not allowed\).*killed/);
@@ -179,7 +181,7 @@ if (stage >= 4) {
 if (stage >= 5) {
   fault('null', /page fault: read of 0x00000004 \(page 0, not allowed\).*killed/);
   fault('ring 0x2000', /page fault: a device's write to 0x00002000 \(the kernel's image, not mapped\).*killed/);
-  if (m) fault(`ring ${m[2]}`, new RegExp(`page fault: a device's write to 0x0*${m[2].slice(2)} \\(task wild\\.c4r, not mapped\\).*killed`));
+  if (m) fault(`ring ${m[2]}`, new RegExp(`page fault: a device's write to 0x0*${m[2].slice(2)} \\(nobody's, not mapped\\).*killed`));
   fault('disk 0x2000', /page fault: a device's read of 0x00002000 \(the kernel's image, not mapped\).*killed/);
 }
 if (stage >= 6 && m) {

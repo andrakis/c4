@@ -39,6 +39,9 @@ const steps = [
   S('copyin', 0, 0, 0, '', '', 1), S('copydata1', 0, 0, 0, '', '', 1), S('copydata2', 0, 0, 0, '', '', 1), S('copydata3', 0, 0, 0, '', '', 1),
   S('copyend', 0, 0, 0, 'COPY 3', '', 1),
   S('copied', 0, 1, 1, 'SELECT 1', '', 1, `sum\tcopied\t${sum([copied])}`),
+  S('copyin2', 0, 0, 0, '', '', 1), S('copydata4', 0, 0, 0, '', '', 1),
+  S('copyfail', -1, 0, 0, '', /^ERROR 57014: COPY from stdin failed: image 3 cannot be read$/, 1),
+  S('afterfail', 0, 1, 1, 'SELECT 1', '', 1, 'val\t0\t0\t31\t1'),
   S('notcopy', -1, 1, 1, 'SELECT 1', /^not a COPY \.\.\. FROM STDIN$/, 1),
   S('unasked', -1, 0, 0, '', /^ERROR 57014: COPY from stdin failed: pgw_query does not copy: pgw_copyin$/, 1),
   S('after', 0, 1, 1, 'SELECT 1', '', 1, 'val\t0\t0\t31\t1',
@@ -92,7 +95,7 @@ for (const arg of process.argv.slice(2)) {
   }
   if (i < lines.length) no(`${lines.length - i} lines more than wanted: ${JSON.stringify(lines[i])}`);
   if (bad) { fail = 1; console.log(`  FAIL  ${label}: ${bad} wrong`); }
-  else console.log(`  ok    ${label}: ${steps.length} steps against fake-pg, every line as wanted (trust, MD5, cleartext, SCRAM refused, rows, NULLs, bytea, ${MANY} rows, a ${BIG}-byte value, COPY, errors, a dropped connection, answers a few bytes at a time)`);
+  else console.log(`  ok    ${label}: ${steps.length} steps against fake-pg, every line as wanted (trust, MD5, cleartext, SCRAM refused, rows, NULLs, bytea, ${MANY} rows, a ${BIG}-byte value, COPY, a COPY given up, errors, a dropped connection, answers a few bytes at a time)`);
 }
 srv.close();
 process.exit(fail);

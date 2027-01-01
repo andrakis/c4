@@ -47,9 +47,25 @@ static int posted(u32 a) {
   return 0;
 }
 
+/* A record every copy of the engine reads: in c4pcw64.elf and
+ * c4pc-host64w the 32-bit copy (C4PC_WSECOND) runs a 32-bit task's user
+ * mode on the 64-bit machine's CPUs, and asks CPU 0 through the same par
+ * as the 64-bit copy does. Its words are the 64-bit one's: as a word they
+ * were 4 bytes in that copy, a CPU's record 24 bytes shorter, and CPU 1's
+ * request (ask, a 32-bit program's __opcode -- libc's signal trampoline's
+ * first look, the first time a handler runs) went where CPU 0 never
+ * looks. CPU 1 waited for its answer for ever, the task "run" there with
+ * its cycles stopped: PostgreSQL's postmaster and checkpointer at 2 CPUs
+ * (plan-cepg P5). tools/c4pc-w32.sh checks the two copies lay par out
+ * alike. */
+#if WB == 8 || defined(C4PC_WSECOND)
+typedef i64 pword;
+#else
+typedef word pword;
+#endif
 typedef struct pcpu {
   volatile int state, ipi, req, kick, woke;
-  volatile word entry, stack, wait_addr, wait_val, pc; volatile i32 cycles;
+  volatile pword entry, stack, wait_addr, wait_val, pc; volatile i32 cycles;
   void (*fn)(machine *, void *); void *arg;
   /* its posted writes: CPU 0's head, the next to apply; its own tail */
   volatile u32 pq_head, pq_tail; int pq_new;

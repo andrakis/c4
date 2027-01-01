@@ -20,7 +20,11 @@
 # expired, each with fetch's reason; pkg.conf's ca line, its https line
 # refused and its http line still used; an http repository that sends pkg
 # to https (as Lodestar does) followed there. Booted again with no date
-# (--date 0): pkg says so, skips only the dates, and updates.
+# (--date 0): pkg says so, skips only the dates, and updates. And a user's
+# plan is root's (plan-pkggui P6, the Packages window's Apply): advent-32
+# installed on the machine itself, then `pkg -n -P upgrade` from the newer
+# https repository, as root and as alice (her INDEX fetched into her own
+# ~/.cache/pkg), say the same @need and @total lines.
 set -u
 IMAGES=${PKG_IMAGES:-${C4PC_IMAGES:-src/c4bb/images}}
 REPO=.c4pc/pkgs
@@ -119,6 +123,9 @@ printf '%s\n' 'mount hd0 /mnt/t' "busybox wget -q -O /bin/pkg $U/pkg32.c4r" \
   "pkg -R /mnt/u --ca $CA --repo $S/repo -P install games-text" \
   "pkg -R /mnt/u --ca $CA --repo $S/newer upgrade" 'pkg -R /mnt/u list' \
   "pkg --ca $CA --repo $S/tampered update" \
+  'adduser -D alice' "pkg --ca $CA --repo $S/repo -y install advent-32" \
+  'echo ==plan' "pkg --ca $CA --repo $S/newer -n -P upgrade" \
+  'echo ==userplan' "su alice -c 'pkg --ca $CA --repo $S/newer -n -P upgrade'" 'echo ==plandone' \
   'echo ==refused' "pkg --repo $S/repo update" \
   'echo ==expired' "pkg --ca $CA --repo $X/repo update" \
   'echo ==conf' "busybox wget -q -O /etc/pkg.conf $U/pkg.conf" 'pkg update' \
@@ -156,6 +163,12 @@ grep -qE "^pkg: [1-9][0-9]* packages in 2 repositories$" $W/conf.txt && grep -q 
   ok "pkg.conf: its ca line read, the https line refused, the http line used" || bad "pkg.conf's lines: $(grep '^pkg:' $W/conf.txt | tr '\n' '|')"
 grep -q "sends pkg to $S/repo/INDEX" $W/redirect.txt && grep -qE "^pkg: [1-9][0-9]* packages in 1 repositories$" $W/redirect.txt &&
   ok "an http repository that sends pkg to https: followed there" || bad "the redirect to https: $(grep '^pkg:' $W/redirect.txt | tr '\n' '|')"
+# a user's plan: root's (the plan lines alone; a user's has no others)
+plan () { awk -v a="^==$1\$" -v b="^==$2\$" '$0 ~ b {exit} f {print} $0 ~ a {f = 1}' $o | grep -E '^@(need|remove|total) ' ; }
+plan plan userplan > $W/plan-root.txt; plan userplan plandone > $W/plan-user.txt
+grep -q "^@need advent-32 " $W/plan-root.txt && cmp -s $W/plan-root.txt $W/plan-user.txt &&
+  ok "a user's pkg -n -P upgrade over https: root's plan ($(grep -c . $W/plan-root.txt) lines)" ||
+  bad "a user's upgrade plan: root's $(tr '\n' '|' < $W/plan-root.txt) hers $(tr '\n' '|' < $W/plan-user.txt)"
 grep -q "GET /repo/ix32/bsdgames-32_" $W/good.log && grep -q "GET /redirect/0" $W/redir.log && ok "the https server saw the packages asked for" || bad "the https server's log"
 # with no date: pkg says so, and checks the rest of the certificate
 printf '%s\n' "busybox wget -q -O /bin/pkg $U/pkg32.c4r" 'mkdir /etc/pkg' 'mkdir /etc/pkg/keys' \

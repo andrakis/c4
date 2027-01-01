@@ -30,7 +30,10 @@ docs/c4ix-design.md (2026-11-05 and 2026-11-14).
   | 75 | `IPI` | `__c4_ipi(cpu)` | raise `HIRQ_IPI` on another CPU |
 
   Each CPU has its own trap handler, cycle interval and protected-mode bit.
-  `C4I_SMP` (0x100) announces it. The guest tests `smp0`, `smp1` and
+  `C4I_SMP` (0x100) announces it. On c4pc and libjs, `CAS`, `XCHG` and
+  `FADD` are instructions on a machine of one CPU too (plan-pgaccel A1,
+  2026-12-31); before that they trapped there, and C4IX ran each one in the
+  trap (`sched.c` `sched_atomic`, kept for engines that still trap). The guest tests `smp0`, `smp1` and
   `deadlock` exercise all of it.
 - **But c4mp only simulates SMP.** Every CPU runs round-robin in one host
   thread, so every instruction is atomic and a run is deterministic. Its

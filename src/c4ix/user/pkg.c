@@ -23,6 +23,9 @@
 //   pkg repair              every program 0755, /bin's and the packages', and
 //                           busybox-suid (su, passwd) setuid
 //   pkg verify [NAME]       files changed or missing since they were installed
+//   pkg selftest [FILE]     the signature and hash checks, accelerated and in
+//                           plain C (RFC 8032's vectors); FILE's SHA-256 and
+//                           its FILE.sig timed both ways
 //   pkg revert              the sets the repositories keep (sets/LIST), newest
 //                           first, the one held at marked
 //   pkg revert SET [-n]     every installed package to its version in SET (a
@@ -137,10 +140,22 @@
 #include "c4ix_accel.h"
 #include "c4ix_net.h"
 
+// the plain C of SHA-512 and Ed25519 (plan-or1kpkg K0): pkg checks an
+// INDEX.sig whether or not the machine has its crypto accelerators on
+// (page &osaccel=0, the desktop's Settings, c4pc --no-osaccel). In this
+// unit, so pkg still calls nothing libc4ix got after 2026-12-14 (above).
+// Its px_* need M32, set at the top of main before anything else.
+static int M32;                   // 0xffffffff at either word size
+#include "pxcrypt.h"
+
 enum { PATHW = 512, LINEW = 1024, MAXREPO = 8, MAXPKG = 256, MAXIDX = 1024, CHUNK = 65536, SYS_STATFS = 251 };
 
 static char *me = "pkg";
 // what the system's packages depend on, the first and the later (above)
+// the machine's crypto accelerators, 0 where there are none, they are off, or
+// pkg selftest asks for the plain C (px_force)
+static int px_force;
+static int cxb() { return px_force ? 0 : cx_find(); }
 static int is_guard(char *n) { return !ustrcmp(n, "pkg-new-first") || !ustrcmp(n, "pkg-new-second"); }
 static char *recdir = "/usr/lib/pkg/records";  // the records, under ROOT (find_records)
 static char root[PATHW];          // -R, "" for this system
@@ -166,8 +181,6 @@ static int reading;               // this command changes nothing (main)
 static int refresh;               // pkg update: fetched, a fresh kept copy or not
 
 // ---------------------------------------------------------------- small things
-
-static int M32;                   // 0xffffffff at either word size
 
 static void out(char *s) { write(STDOUT, s, ustrlen(s)); }
 static void err(char *s) { write(STDERR, s, ustrlen(s)); }
@@ -336,7 +349,7 @@ static void sh_c(char *p, int nblk) {
 static void sh_blocks(char *p, int n) {
     int b;
     if (n <= 0) return;
-    if ((b = cx_find())) { cx_sha256(b, sh_st, p, n); return; }
+    if ((b = cxb())) { cx_sha256(b, sh_st, p, n); return; }
     sh_c(p, n);
 }
 
@@ -415,8 +428,9 @@ static int sha_file(char *path, char *hex) {
 // "ed25519 KEYID PUB" (64 hex digits) in a file NAME.pub. Checked as RFC
 // 8032 says: S below L, h = SHA-512(R || A || INDEX) mod L, and [S]B - [h]A
 // is R -- the point arithmetic by the machine's accelerator
-// (cx_ed25519_check, c4ix_accel.h), SHA-512 by its cx_sha512. A machine
-// without them cannot check, and says so (--insecure: directories only).
+// (cx_ed25519_check, c4ix_accel.h) and SHA-512 by its cx_sha512 where they
+// are on, else by pxcrypt.h's plain C, to the same bytes (plan-or1kpkg K0;
+// until 2026-12-31 a machine without them could not check, and said so).
 
 static char s5_st[64];            // SHA-512's eight 64-bit words, low byte first
 static char s5_buf[128];
@@ -427,6 +441,12 @@ static char S5_IV[64] = {
     0x2b, 0xf8, 0x94, 0xfe, 0x72, 0xf3, 0x6e, 0x3c, 0xf1, 0x36, 0x1d, 0x5f, 0x3a, 0xf5, 0x4f, 0xa5,
     0xd1, 0x82, 0xe6, 0xad, 0x7f, 0x52, 0x0e, 0x51, 0x1f, 0x6c, 0x3e, 0x2b, 0x8c, 0x68, 0x05, 0x9b,
     0x6b, 0xbd, 0x41, 0xfb, 0xab, 0xd9, 0x83, 0x1f, 0x79, 0x21, 0x7e, 0x13, 0x19, 0xcd, 0xe0, 0x5b };
+
+// N 128-byte blocks at P into s5_st: the accelerator B, or the plain C where B is 0
+static void s5_blocks(int b, char *p, int n) {
+    if (b) cx_sha512(b, s5_st, p, n);
+    else px_sha512(s5_st, p, n);
+}
 
 static void s5_init() { memcpy(s5_st, S5_IV, 64); s5_n = s5_len = 0; }
 
@@ -439,11 +459,11 @@ static void s5_add(int b, char *p, int n) {
         memcpy(s5_buf + s5_n, p, k);
         s5_n = s5_n + k; p = p + k; n = n - k;
         if (s5_n < 128) return;
-        cx_sha512(b, s5_st, s5_buf, 1);
+        s5_blocks(b, s5_buf, 1);
         s5_n = 0;
     }
     k = n / 128;
-    if (k) cx_sha512(b, s5_st, p, k);
+    if (k) s5_blocks(b, p, k);
     p = p + k * 128; n = n - k * 128;
     if (n) { memcpy(s5_buf, p, n); s5_n = n; }
 }
@@ -546,36 +566,132 @@ static int find_key(char *keyid, char *a) {
     return 0 - 1;
 }
 
+// SIG (64 bytes, R then S) on the bytes of PATH (or the N bytes at MSG where
+// PATH is 0) by the key A (32 bytes): 1 good, 0 bad, -1 S not below L, -2 A no
+// point, -3 PATH unreadable. B: the accelerator, or 0 for the plain C
+static int sig_ok(int b, char *sig, char *a, char *path, char *msg, int mn) {
+    char h[64], hr[32], out[32], *buf;
+    int fd, n, k;
+    k = 31;
+    while (k >= 0 && (sig[32 + k] & 255) == (ED_L[k] & 255)) --k;
+    if (k < 0 || (sig[32 + k] & 255) > (ED_L[k] & 255)) return 0 - 1;
+    s5_init();
+    s5_add(b, sig, 32);
+    s5_add(b, a, 32);
+    if (path) {
+        if ((fd = uopen(path, O_RD)) < 0) return 0 - 3;
+        buf = malloc(CHUNK);
+        while ((n = uread(fd, buf, CHUNK)) > 0) s5_add(b, buf, n);
+        uclose(fd);
+        free(buf);
+    } else if (mn > 0) s5_add(b, msg, mn);
+    s5_end(b, h);
+    mod_l(h, hr);
+    if (b) k = cx_ed25519_check(b, out, sig + 32, hr, a);
+    else k = px_ed25519_check(out, sig + 32, hr, a);
+    if (k < 0) return 0 - 2;
+    return memcmp(out, sig, 32) ? 0 : 1;
+}
+
 // INDEX at PATH against SIGPATH: 1 good, 0 bad (said why)
 static int sig_good(char *path, char *sigpath, char *repo) {
-    char *s, *p, w[160], keyid[80], sig[64], a[32], h[64], hr[32], out[32], *buf;
-    int b, fd, n, k;
+    char *s, *p, w[160], keyid[80], sig[64], a[32];
+    int r;
     if (!(s = slurp(sigpath, 0))) { fail(repo, "has no INDEX.sig: an unsigned repository is refused", 0); return 0; }
     p = s;
     if (!word(&p, w, 160) || ustrcmp(w, "ed25519") || !word(&p, keyid, 80) || word(&p, w, 160) != 128 || unhex(w, sig, 64) < 0) {
         fail(repo, "INDEX.sig is not \"ed25519 KEYID SIGNATURE\"", 0); return 0;
     }
     if (find_key(keyid, a) < 0) { fail(repo, "is signed by a key /etc/pkg/keys has not: ", keyid); return 0; }
-    if (!(b = cx_find())) { fail(repo, "cannot be checked: this machine has no crypto accelerators (cx_ed25519_check)", 0); return 0; }
-    // S below L
-    k = 31;
-    while (k >= 0 && (sig[32 + k] & 255) == (ED_L[k] & 255)) --k;
-    if (k < 0 || (sig[32 + k] & 255) > (ED_L[k] & 255)) { fail(repo, "INDEX.sig is not a valid signature", 0); return 0; }
-    s5_init();
-    s5_add(b, sig, 32);
-    s5_add(b, a, 32);
-    if ((fd = uopen(path, O_RD)) < 0) return 0;
-    buf = malloc(CHUNK);
-    while ((n = uread(fd, buf, CHUNK)) > 0) s5_add(b, buf, n);
-    uclose(fd);
-    free(buf);
-    s5_end(b, h);
-    mod_l(h, hr);
-    if (cx_ed25519_check(b, out, sig + 32, hr, a) < 0 || memcmp(out, sig, 32)) {
+    r = sig_ok(cxb(), sig, a, path, 0, 0);
+    if (r == 0 - 1) { fail(repo, "INDEX.sig is not a valid signature", 0); return 0; }
+    if (r == 0 - 3) return 0;
+    if (r != 1) {
         fail(repo, "INDEX's signature is wrong: the INDEX was changed, or not signed by that key", 0);
         return 0;
     }
     return 1;
+}
+
+// ---------------------------------------------------------------- selftest
+//
+// pkg selftest [FILE]: the checks pkg relies on, by the accelerator (where
+// there is one) and by the plain C (plan-or1kpkg K0): RFC 8032's Ed25519
+// tests 1-3, a changed message refused, SHA-256 and SHA-512 of "abc". With
+// FILE: its SHA-256 timed both ways, and where FILE.sig is beside it and
+// /etc/pkg/keys has its key, its signature checked and timed both ways.
+// Lines "selftest: ...", then "selftest: N failed"; status 1 if any failed.
+
+static char *ST_PUB[3] = {
+    "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+    "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+    "fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025" };
+static char *ST_SIG[3] = {
+    "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b",
+    "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00",
+    "6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a" };
+static char *ST_MSG[3] = { "", "72", "af82" };
+
+static int st_failed;
+
+static void st_line(char *what, char *how, int good) {
+    uprintf("selftest: %s %s: %s\n", what, how, good ? "ok" : "FAILED");
+    if (!good) ++st_failed;
+}
+
+// milliseconds since the start
+static int st_ms() { long t[2]; if (uclock(1, t) < 0) return 0; return (int)(t[0] * 1000 + t[1] / 1000000); }
+
+static int selftest(char *file) {
+    char a[32], sig[64], msg[4], hex[65], h[64], *how, *s, *p, w[160], keyid[80], sigpath[PATHW];
+    int pass, b, k, n, t0, ms, r;
+    st_failed = 0;
+    b = cx_find();
+    uprintf("selftest: the crypto accelerators are %s\n", b ? "on" : "off or absent: the plain C only");
+    pass = b ? 0 : 1;
+    while (pass < 2) {
+        px_force = pass;
+        b = cxb();
+        how = b ? "(accelerated)" : "(plain C)";
+        k = 0;
+        while (k < 3) {
+            unhex(ST_PUB[k], a, 32); unhex(ST_SIG[k], sig, 64);
+            n = ustrlen(ST_MSG[k]) / 2; unhex(ST_MSG[k], msg, n);
+            ustrcpy(w, "rfc8032 test 1"); w[13] = '1' + k;
+            st_line(w, how, sig_ok(b, sig, a, 0, msg, n) == 1);
+            ++k;
+        }
+        // test 2's signature on test 3's message
+        unhex(ST_PUB[1], a, 32); unhex(ST_SIG[1], sig, 64); unhex(ST_MSG[2], msg, 2);
+        st_line("a changed message refused", how, sig_ok(b, sig, a, 0, msg, 2) == 0);
+        sh_init(); sh_add("abc", 3); sh_end(hex);
+        st_line("sha256 abc", how, !ustrcmp(hex, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+        s5_init(); s5_add(b, "abc", 3); s5_end(b, h);
+        p = "0123456789abcdef";
+        k = 0; while (k < 32) { hex[2 * k] = p[(h[k] >> 4) & 15]; hex[2 * k + 1] = p[h[k] & 15]; ++k; }
+        hex[64] = 0;
+        st_line("sha512 abc", how, !ustrcmp(hex, "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a"));
+        if (file) {
+            t0 = st_ms(); n = sha_file(file, hex); ms = st_ms() - t0;
+            if (n < 0) { uprintf("selftest: %s: cannot be read\n", file); ++st_failed; }
+            else uprintf("selftest: sha256 of %s (%d bytes) %s: %d ms\n", file, n, how, ms);
+            ustrcpy(sigpath, file); ustrcat(sigpath, ".sig");
+            if ((s = slurp(sigpath, 0))) {
+                p = s;
+                if (word(&p, w, 160) && !ustrcmp(w, "ed25519") && word(&p, keyid, 80) && word(&p, w, 160) == 128
+                    && unhex(w, sig, 64) == 0 && find_key(keyid, a) == 0) {
+                    t0 = st_ms(); r = sig_ok(b, sig, a, file, 0, 0); ms = st_ms() - t0;
+                    uprintf("selftest: the signature of %s %s: %s, %d ms\n", file, how, r == 1 ? "good" : "BAD", ms);
+                    if (r != 1) ++st_failed;
+                } else uprintf("selftest: %s: no key for it in /etc/pkg/keys, not checked\n", sigpath);
+                free(s);
+            }
+        }
+        ++pass;
+    }
+    px_force = 0;
+    uprintf("selftest: %d failed\n", st_failed);
+    return st_failed ? 1 : 0;
 }
 
 // ---------------------------------------------------------------- manifests
@@ -1735,6 +1851,19 @@ static int is32on64(char *st) {
 
 static int add_plan(char *st, char *file, int top);
 
+// 1 where this system can run ST's package: its arch is the one pkg installs
+// for (want_arch: the system's, or --arch), all, or ix32 where the 64-bit
+// kernel runs 32-bit programs; as pkg info's "fits:" says (plan-or1kpkg K3b,
+// 2026-12-31). find() takes a name at any arch first, and until then nothing
+// stopped another machine's package (an or1k one, from a --repo pointed at
+// another arch's repository) going in by its name
+static int arch_fits(char *st) {
+    char a[16];
+    field(st, "arch", a, 16);
+    if (!ustrcmp(a, want_arch) || !ustrcmp(a, "all")) return 1;
+    return sizeof(long) == 8 && !ustrcmp(a, "ix32") && compat32();
+}
+
 // NAME's depends and recommends into the plan first, then NAME
 static int want(char *name, int top, int optional) {
     char arch[16];
@@ -1817,9 +1946,15 @@ static int lib32_for(char *st) {
 }
 
 static int add_plan(char *st, char *file, int top) {
-    char name[256], deps[LINEW], w[256], v[256], *p, *inst;
+    char name[256], deps[LINEW], w[256], v[256], was[8], a[16], *p, *inst;
     field(st, "name", name, 256);
     if (planned(name)) return 0;
+    if (!arch_fits(st)) {
+        field(st, "arch", w, 256);
+        ustpcpy(ustpcpy(ustpcpy(v, "is for "), w), ", which this system cannot run (it installs ");
+        ustrcat(v, want_arch);
+        return fail(name, v, ")");
+    }
     if (top && (inst = installed(name))) {
         field(inst, "version", v, 256);
         field(st, "version", w, 256);
@@ -1833,20 +1968,28 @@ static int add_plan(char *st, char *file, int top) {
     visit_st[nvisit++] = st;
     field(st, "depends", deps, LINEW);
     p = deps;
-    // an ix32 package on the 64-bit system: its depends at ix32, and lib32
-    // (not the 32-bit system's base: its libraries alone, at /lib32)
+    // each package's depends at its own arch: an ix32 package's on the
+    // 64-bit system at ix32, another's at the system's, one of arch all's at
+    // its caller's. The caller's is put back on the way out, whatever was
+    // planned in between (lib32_for's lib32-32, a depends's own depends):
+    // before 2026-12-31 that set the system's, and the rest of an ix32
+    // package's depends were found at ix64
+    ustrcpy(was, dep_arch);
+    field(st, "arch", a, 16);
+    if (is32on64(st)) ustrcpy(dep_arch, "ix32");
+    else if (ustrcmp(a, "all")) dep_arch[0] = 0;
+    // an ix32 package on the 64-bit system: lib32 (not the 32-bit system's
+    // base: its libraries alone, at /lib32)
     if (is32on64(st)) {
-        ustrcpy(dep_arch, "ix32");
         field(st, "provides", v, 256);
-        if (!in_list(v, "lib32") && lib32_for(st) < 0) { dep_arch[0] = 0; --nvisit; return 0 - 1; }
+        if (!in_list(v, "lib32") && lib32_for(st) < 0) { ustrcpy(dep_arch, was); --nvisit; return 0 - 1; }
     }
     while (word(&p, w, 256)) {
         if (is32on64(st) && !ustrcmp(w, "base")) continue;   // lib32 is its base here
-        if (want(w, 0, 0) < 0) { dep_arch[0] = 0; --nvisit; return 0 - 1; }
+        if (want(w, 0, 0) < 0) { ustrcpy(dep_arch, was); --nvisit; return 0 - 1; }
     }
-    dep_arch[0] = 0;
     --nvisit;
-    if (nplan >= MAXPKG) return fail(name, "too many packages at once", 0);
+    if (nplan >= MAXPKG) { ustrcpy(dep_arch, was); return fail(name, "too many packages at once", 0); }
     plan_st[nplan] = st;
     plan_file[nplan] = file;
     ++nplan;
@@ -1857,6 +2000,7 @@ static int add_plan(char *st, char *file, int top) {
         p = deps;
         while (word(&p, w, 256)) want(w, 0, 1);
     }
+    ustrcpy(dep_arch, was);
     return 0;
 }
 
@@ -3035,7 +3179,7 @@ static void show_stanza(char *st, char *repo) {
     field(st, "arch", a, 16);
     uprintf("repo: %s\n", repo);
     if (!ustrcmp(a, want_arch) || !ustrcmp(a, "all")) out("fits: yes\n");
-    else if (sizeof(long) == 8 && !ustrcmp(a, "ix32") && compat32()) out("fits: compat32\n");
+    else if (arch_fits(st)) out("fits: compat32\n");
     else out("fits: no\n");
     if ((s = installed(n))) { field(s, "version", v, 256); uprintf("installed: %s\n", v); free(s); }
     else if (provided(n)) out("installed: disk\n");
@@ -3912,7 +4056,7 @@ static int usage() {
     err("usage: pkg [-R ROOT] [--repo DIR|URL]... [--ca FILE] [--arch ix32|ix64] [-P] [-n] [-C] [-y] [-f] [--no-recommends] COMMAND ...\n"
         "  install|add NAME[:ARCH]|FILE.pkg...   remove|del NAME...   upgrade [NAME...]   update   repair\n"
         "  list [-a]   search WORD   info NAME|FILE.pkg   show [NAME...]   files [-l] NAME   owner PATH   verify [NAME]\n"
-        "  revert [SET [-n] | --undo]   repo [--https | --http | --off]\n");
+        "  revert [SET [-n] | --undo]   repo [--https | --http | --off]   selftest [FILE]\n");
     return 2;
 }
 
@@ -3968,6 +4112,7 @@ static int run(char *cmd, int argc, char **argv, int i) {
     if (!ustrcmp(cmd, "files") && i < argc) return files(argv[i]) < 0;
     if (!ustrcmp(cmd, "owner") && i < argc) return owner(argv[i]) < 0;
     if (!ustrcmp(cmd, "verify")) return verify(i < argc ? argv[i] : 0);
+    if (!ustrcmp(cmd, "selftest")) return selftest(i < argc ? argv[i] : 0);
     return usage();
 }
 

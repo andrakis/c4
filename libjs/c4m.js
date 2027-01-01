@@ -643,6 +643,27 @@ export class Machine {
     return STOP.HALT;
   }
 
+  // CAS, XCHG and FADD (70-72), the word as it was in a: plain
+  // read-modify-writes, with CPUs (smpOp) or on a machine of one, which
+  // runs them too (sys; plan-pgaccel A1: they trapped there, and C4IX did
+  // them in the trap, at some 2,000 instructions each). As smp.c's
+  // smp_atomic: a CAS that does not match stores nothing, and the store is
+  // the last thing that can fault, with a set after it, so an instruction a
+  // fault stopped runs again from the start as if for the first time.
+  atomicOp(op) {
+    const sp = this.sp;
+    if (op === OP.CAS) {
+      const t = this.ld32(sp + 8), v = this.ld32(t);
+      if (v === this.ld32(sp + 4)) this.st32(t, this.ld32(sp));
+      this.a = v;
+    } else {
+      const t = this.ld32(sp + 4), v = this.ld32(t);
+      this.st32(t, op === OP.XCHG ? this.ld32(sp) : (v + this.ld32(sp)) | 0);
+      this.a = v;
+    }
+    return STOP.BUDGET;
+  }
+
   // c4mp's processor opcodes (66-75), when the machine has CPUs. Their
   // arguments are on the stack as a syscall's are, the last pushed on
   // top; c4lc emits the ADJ after. Unguarded in protected mode, as c4mp
@@ -657,24 +678,7 @@ export class Machine {
       case OP.CPUN: this.a = smp.n; return STOP.BUDGET;
       case OP.CPUS: this.a = smp.start(this.ld32(sp + 8), this.ld32(sp + 4), this.ld32(sp)); return STOP.BUDGET;
       case OP.CPUH: this.cpuState = 'halt'; return STOP.CPUHALT;
-      case OP.CAS: {
-        const t = this.ld32(sp + 8), v = this.ld32(t);
-        if (v === this.ld32(sp + 4)) this.st32(t, this.ld32(sp));
-        this.a = v;
-        return STOP.BUDGET;
-      }
-      case OP.XCHG: {
-        const t = this.ld32(sp + 4), v = this.ld32(t);
-        this.st32(t, this.ld32(sp));
-        this.a = v;
-        return STOP.BUDGET;
-      }
-      case OP.FADD: {
-        const t = this.ld32(sp + 4), v = this.ld32(t);
-        this.st32(t, (v + this.ld32(sp)) | 0);
-        this.a = v;
-        return STOP.BUDGET;
-      }
+      case OP.CAS: case OP.XCHG: case OP.FADD: return this.atomicOp(op);
       case OP.CWAI: {
         // park while *addr is still val: 1 if it already is not, 0 once woken
         const t = this.ld32(sp + 4), val = this.ld32(sp);
@@ -694,13 +698,16 @@ export class Machine {
   // The rare opcodes, on the register fields. Returns a STOP code;
   // BUDGET means carry on.
   sys(op) {
-    const dev = this.dev, sp = this.sp;
+    const dev = this.dev, sp = this.sp | 0;
     // Under the MMU, the opcodes that run the machine rather than the
     // task are the kernel's: starting, halting and waking CPUs, IPIs,
     // and the cycle interrupt's configuration (docs/c4ix-mmu.md 6)
     if (this.vm && (op === OP.C4CF || (op >= OP.CPUS && op <= OP.CPUH) || (op >= OP.CWAI && op <= OP.IPI)))
       return this.pmTrap(op);
     if (op >= OP.CPUI && op <= OP.IPI && this.smp) return this.smpOp(op);
+    // CAS, XCHG and FADD on a machine of one CPU: instructions here too
+    // (atomicOp), not the trap they were (plan-pgaccel A1)
+    if (op >= OP.CAS && op <= OP.FADD) return this.atomicOp(op);
     switch (op) {
       case OP.OPEN:
         if (this.mode) return this.pmTrap(op);
@@ -1279,7 +1286,7 @@ export class Machine {
           nextChk = this.boundary(cycle, nextIrq);
           nextIrq = this.bNextIrq;
           if (this.bFired) {
-            pc = this.pc; sp = this.sp; bp = this.bp; a = this.a;
+            pc = this.pc | 0; sp = this.sp | 0; bp = this.bp | 0; a = this.a | 0;
             interval = this.cycleInterval | 0;
             chk = this.needChecks();
           }
@@ -1460,7 +1467,7 @@ export class Machine {
               this.emitString(`${nm(OP.OPCD)} does not support opcodes requiring arguments (${nm(op)} given)\n`);
               this.trap(TRAP.OPV, op, this.trapHandler);
               this.cycleInterval = 0; this.mode = 0;
-              pc = this.pc; sp = this.sp; bp = this.bp; a = this.a;
+              pc = this.pc | 0; sp = this.sp | 0; bp = this.bp | 0; a = this.a | 0;
               interval = 0; nextIrq = 0;
               chk = this.needChecks(); nextChk = 0; lim = -1;
               a = cycle | 0;                        // C4CY
@@ -1469,7 +1476,7 @@ export class Machine {
             if (isPlainOp(op)) {
               this.pc = pc; this.sp = sp; this.bp = bp; this.a = a; this.cycle = cycle;
               this.opcd(op);
-              pc = this.pc; sp = this.sp; bp = this.bp; a = this.a;
+              pc = this.pc | 0; sp = this.sp | 0; bp = this.bp | 0; a = this.a | 0;
               if (dev.halted) { stop = STOP.HALT; break loop; }
               interval = this.cycleInterval | 0;
               nextIrq = interval > 0 ? (Math.floor(cycle / interval) + 1) * interval : 0;
@@ -1490,7 +1497,7 @@ export class Machine {
                 break;
               }
               if ((x - 17) >>> 0 < 10 && !this.noFpu && this.fpuPlain(x, sp, glo)) {
-                a = this.fpuV;
+                a = this.fpuV | 0;
                 break;
               }
             }
@@ -1500,7 +1507,7 @@ export class Machine {
             // Everything else: syscalls, traps, TLEV, custom opcodes.
             this.pc = pc; this.sp = sp; this.bp = bp; this.a = a; this.cycle = cycle;
             const s = this.sys(op);
-            pc = this.pc; sp = this.sp; bp = this.bp; a = this.a;
+            pc = this.pc | 0; sp = this.sp | 0; bp = this.bp | 0; a = this.a | 0;
             cycle = this.cycle;
             interval = this.cycleInterval | 0;
             nextIrq = interval > 0 ? (Math.floor(cycle / interval) + 1) * interval : 0;

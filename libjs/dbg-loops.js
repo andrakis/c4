@@ -149,10 +149,10 @@ const LOOK_K = '\n      if ((bpk[pc >>> 12] | wst[0]) !== 0 && dbg.atK(this, pc,
 // taken branch, a trap -- and its (from, to) goes in. After boundary(), so
 // an interrupt's entry is from the instruction before it to the handler.
 // The ring's word 130 keeps the last instruction's pc between runs.
-const RING_AT = (fetch) => [fetch,
-  '      rx = pc - ipc;\n' +
-  '      if (rx !== 4 && rx !== 8 && rx !== 0) { rx = rg[128]; rg[rx] = ipc; rg[rx + 1] = pc; rg[128] = (rx + 2) & 127; if (rg[129] < 64) rg[129]++; }\n' +
-  '      ipc = pc;\n' + fetch];
+const RING_AT = (fetch, pc = 'pc') => [fetch,
+  `      rx = ${pc} - ipc;\n` +
+  `      if (rx !== 4 && rx !== 8 && rx !== 0) { rx = rg[128]; rg[rx] = ipc; rg[rx + 1] = ${pc}; rg[128] = (rx + 2) & 127; if (rg[129] < 64) rg[129]++; }\n` +
+  `      ipc = ${pc};\n` + fetch];
 const LOCALS = 'const wst = dbg.wst, wpw = dbg.wpageW, wpr = dbg.wpageR, rg = RG; let ipc = rg[130], rx = 0;';
 
 // Machine.runPlain: every guest's loop, and C4IX's kernel mode. A load or
@@ -187,16 +187,18 @@ export const runPlainDbg = loopCopy(Machine.prototype.runPlain, 'runPlainDbg', [
 // an identity map, each with the look and the ring; their addresses are
 // the task's virtual ones, and their breakpoints the user page table's
 // (dbg.js atU). A watched frame is never in the MMU's arrays (mmu.js
-// xlate), so its loads and stores take the slow way here already.
-const LOOK_U = '\n      if ((bpu[pc >>> 12] | wst[0]) !== 0 && dbg.atU(m, pc, sp, bp, a, cycle, ipc)) { stop = STOP.DEBUG; break loop; }';
+// xlate), so its loads and stores take the slow way here already. The
+// loops keep pc, sp and bp relative to the user window's base (W): the look
+// and the ring are given them real.
+const LOOK_U = '\n      if ((bpu[((pc + W) | 0) >>> 12] | wst[0]) !== 0 && dbg.atU(m, (pc + W) | 0, (sp + W) | 0, (bp + W) | 0, a, cycle, ipc)) { stop = STOP.DEBUG; break loop; }';
 const userEdits = fetch => [
   ['    m.vm = true;\n\n    loop: for (;;) {',
    '    m.vm = true;\n    const dbg = m.dbg, bpu = dbg.bpageU; ' + LOCALS.replace('RG', 'm.ring') + '\n\n    loop: for (;;) {' + LOOK_U],
-  RING_AT(fetch),
-  ['    m.cycle = cycle;\n    this.sLo = sLo;', '    rg[130] = ipc;\n    m.cycle = cycle;\n    this.sLo = sLo;'],
+  RING_AT(fetch, '((pc + W) | 0)'),
+  ['    m.cycle = cycle;\n    this.sLo = (sLo + W) | 0;', '    rg[130] = ipc;\n    m.cycle = cycle;\n    this.sLo = (sLo + W) | 0;'],
 ];
-export const runUserDbg = runPlainDbg && loopCopy(Mmu.prototype.runUser, 'runUserDbg', userEdits('      op = i32[(pc + cOff) >> 2];\n      pc += 4;\n'));
-export const runUserIdDbg = runPlainDbg && runUserId ? loopCopy(runUserId, 'runUserIdDbg', userEdits('      op = i32[pc >> 2];\n      pc += 4;\n')) : null;
+export const runUserDbg = runPlainDbg && loopCopy(Mmu.prototype.runUser, 'runUserDbg', userEdits('      op = i32[(pc >> 2) + cOff];\n      pc = (pc + 4) | 0;\n'));
+export const runUserIdDbg = runPlainDbg && runUserId ? loopCopy(runUserId, 'runUserIdDbg', userEdits('      op = i32[(pc >> 2)];\n      pc = (pc + 4) | 0;\n')) : null;
 
 // Mmu.run, the dispatcher between the loops, calling the copies: made from
 // its text too, so that it hands over between them exactly as it does

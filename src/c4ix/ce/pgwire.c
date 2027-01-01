@@ -412,6 +412,14 @@ int pgw_copyend(struct pgw *c) {
     if (pgsend(c)) return -1;
     return answers(c, 0);
 }
+// (anything else in the middle of a COPY, a Query among them, is a protocol error to the
+// server, which then ends the connection: "protocol synchronization was lost")
+int pgw_copyfail(struct pgw *c, char *why) {
+    begin(c, 'f'); putstr(c, why);
+    if (pgsend(c)) return -1;
+    answers(c, 0);
+    return -1;
+}
 
 void pgw_close(struct pgw *c) {
     if (c->fd >= 0) { begin(c, 'X'); pgsend(c); if (c->fd >= 0) uclose(c->fd); }

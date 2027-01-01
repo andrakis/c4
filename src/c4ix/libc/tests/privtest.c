@@ -227,6 +227,7 @@ static void copy_suid() {
 static void mapped(char *what, char *path) {
     char *a[4], fdn[8];
     int p[2], pid, va;
+    long r;
     pipe(p);
     sprintf(fdn, "%d", p[1]);
     a[0] = path; a[1] = "hold"; a[2] = fdn; a[3] = 0;
@@ -235,7 +236,9 @@ static void mapped(char *what, char *path) {
     va = 0;
     read(p[0], (char *)&va, sizeof(int));
     close(p[0]);
-    raw(what, __c4ix_sys(K_MAPFROM, va, 64, 0));
+    // (an address, mapped: said as 0; -1 refused)
+    r = __c4ix_sys(K_MAPFROM, va, 64, 0);
+    raw(what, r == 0 - 1 ? 0 - 1 : r ? 0 : 0 - 2);
     stop(pid);
 }
 // page 0's word at ADDR read by a child as UID, which first, as root, asks

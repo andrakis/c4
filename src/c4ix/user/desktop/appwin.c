@@ -362,12 +362,15 @@ void app_unlock(struct win *w);
 // ---- lending ---------------------------------------------------------------------------
 //
 // The one place that knows what borrowing a program's memory is (SYS_MAPFROM):
-// its pages readable in the desktop's space, at the same address, since user
-// addresses are the machine's. plan-procspace changes that: the desktop's
-// address for them will be what this answers. 0: not lent.
+// its pages readable in the desktop's space, at the address umapfrom answers
+// (plan-procspace P4: not the program's own, since each space has addresses
+// of its own), the window's program's by its pid: every program may have
+// memory at ADDR. The desktop's address for them; 0: not lent.
 static long app_lend(int pid, long addr, int n) {
+    long v;
     if (!addr || n <= 0) return 0;
-    return umapfrom(addr, n) == 0 ? addr : 0;
+    v = umapfrom_pid(pid, addr, n);
+    return v == 0 - 1 ? 0 : v;
 }
 
 // ---- records -------------------------------------------------------------------------

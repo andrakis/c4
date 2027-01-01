@@ -34,6 +34,15 @@ enum {
    * here, which reads back what was written: the kernel tells them apart),
    * 0 on a 32-bit machine (C4IX mmu.c mmu_dir2) */
   MMU_DIRPAGES = 0x5c0, MMU_DIRMARK = 0x100,
+  /* plan-bigva B2, the 64-bit machine's alone (a 32-bit one reads them 0):
+   * LEVELS, 3 for three levels of 512 entries (9 + 9 + 9 + 12 bits, 512 GB),
+   * else two, as at reset; reads back the levels with the mark, as DIRPAGES.
+   * VTOP, with three: where user addresses end (a page multiple; 0, or past
+   * 512 GB: there). ASID: the space the next PTBR is, 0-4095 (ASID_MASK),
+   * whose translations past the arrays (stlb) a PTBR write keeps from then
+   * on; with ASID_FLUSH, that space's are dropped first, as when the kernel
+   * gives the number to another space. Reads back the running ASID */
+  MMU_LEVELS = 0x5c4, MMU_VTOP = 0x5c8, MMU_ASID = 0x5cc,
 };
 enum { PTE_P = 1, PTE_W = 2, PTE_U = 4, PTE_X = 8, PTE_A = 0x20, PTE_D = 0x40 };
 /* what a fault was (FINFO): the access, and whether the page was there.
@@ -108,8 +117,21 @@ __attribute__((noreturn, noinline)) static void fault(mmu *u) {
  * were, and the code the same */
 #if WB == 8 && !defined(C4PC_WSECOND)
 #define DIR2(m) ((m)->mmu && (m)->mmu->dir2)
+#define T64(m) 1
 #elif !defined(C4PC_WSECOND)
 #define DIR2(m) 0
+#define T64(m) 0
+#endif
+/* three levels (MMU_LEVELS 3): 64-bit tables only; and where user addresses
+ * end then (MMU_VTOP, 0 for the reach). A 32-bit machine has two always */
+#if WB == 8 || defined(C4PC_WSECOND)
+#define HAS_STLB 1
+#define LEVELS3(m) (T64(m) && (m)->mmu && (m)->mmu->levels > 2)
+#define VA_REACH3 ((uint64_t)1 << 39)
+#define VA_TOP3(m) ((m)->mmu->vtop ? (m)->mmu->vtop : VA_REACH3)
+#else
+#define HAS_STLB 0
+#define LEVELS3(m) 0
 #endif
 #ifdef C4PC_WSECOND
 #define T64(m) ((m)->mmu && (m)->mmu->pte64)
@@ -119,7 +141,8 @@ __attribute__((noreturn, noinline)) static void fault(mmu *u) {
 #define PT_DSHIFT(m) (24 - PT_SH(m))
 /* two levels of 8-byte entries reach 1 GB (a third, plan-bigva, more: its
  * walk is one function for both copies then, levels from the MMU) */
-#define VA_OK(m, va) (!T64(m) || (m)->mmu->levels > 2 || ((uword)(va) >> (30 + (m)->mmu->dir2)) == 0)
+#define VA_OK(m, va) (!T64(m) ? ((uint64_t)(va) >> 32) == 0 : LEVELS3(m) ? (uint64_t)(va) < VA_TOP3(m) : \
+                       ((uint64_t)(va) >> (30 + (m)->mmu->dir2)) == 0)
 #define ENT(m, i) (T64(m) ? ((const int64_t *)(m)->u8)[i] : (int64_t)(m)->w[i])
 #define ENT_SET(m, i, v) do { if (T64(m)) ((int64_t *)(m)->u8)[i] = (v); else (m)->w[i] = (word)(v); } while (0)
 #define ENT_N(m) ((m)->size >> PT_SH(m))
@@ -128,9 +151,9 @@ __attribute__((noreturn, noinline)) static void fault(mmu *u) {
 #define PT_N(m) (4096 / WB)
 #define PT_DSHIFT(m) (22 - (WB >> 3))
 #if WB == 8
-#define VA_OK(m, va) (((uword)(va) >> (30 + DIR2(m))) == 0)
+#define VA_OK(m, va) (LEVELS3(m) ? (uint64_t)(va) < VA_TOP3(m) : ((uint64_t)(va) >> (30 + DIR2(m))) == 0)
 #else
-#define VA_OK(m, va) 1
+#define VA_OK(m, va) (((uint64_t)(va) >> 32) == 0)
 #endif
 #define ENT(m, i) ((m)->w[i])
 #define ENT_SET(m, i, v) ((m)->w[i] = (v))
@@ -146,17 +169,36 @@ __attribute__((noreturn, noinline)) static void fault(mmu *u) {
 static inline wfield rdw(machine *m, uword idx) { return idx < ENT_N(m) ? ENT(m, idx) : 0; }
 
 /* ---------------------------------------------------------------- */
-/* the kernel's map (arena.js): the word of the entry for va in the space
- * whose directory is at dir, or -1 */
-i64 pte_word(machine *m, u32 dir, u32 va) {
+/* The walk, every one of them (plan-bigva B2): the index of va's entry, in
+ * the tables' entries, in the space whose directory is at dir; -1 where a
+ * level has nothing, or va is past the space's reach. Two levels, as
+ * PDE_AT and PTE_AT have them; three at 64 bits with MMU_LEVELS 3, a
+ * directory page of 1 GB entries over pages of 2 MB ones, over the tables */
+static inline uword next_table(machine *m, wfield e) {
+  u32 t = (uword)e & ~4095u;
+  return (e & 1) && (i64)t + 4096 <= m->size ? t : 0;
+}
+static inline __attribute__((always_inline)) i64 walk(machine *m, u32 dir, uva va) {
   if (!dir || !VA_OK(m, va)) return -1;
-  wfield pde = rdw(m, PDE_AT(m, dir, va));
-  if (!(pde & 1)) return -1;
-  u32 pt = (uword)pde & ~4095u;
-  if ((i64)pt + 4096 > m->size) return -1;
+  uword pt;
+#if HAS_STLB
+  if (LEVELS3(m)) {
+    uword mid = next_table(m, rdw(m, ((uword)dir >> 3) + (uword)((va >> 30) & 511)));
+    if (!mid) return -1;
+    pt = next_table(m, rdw(m, (mid >> 3) + (uword)((va >> 21) & 511)));
+    if (!pt) return -1;
+    return (i64)((pt >> 3) + (uword)((va >> 12) & 511));
+  }
+#endif
+  pt = next_table(m, rdw(m, PDE_AT(m, dir, va)));
+  if (!pt) return -1;
   return PTE_AT(m, pt, va);
 }
-word kernel_pte(machine *m, u32 udir, u32 x) {
+
+/* the kernel's map (arena.js): the word of the entry for va in the space
+ * whose directory is at dir, or -1 */
+i64 pte_word(machine *m, u32 dir, uva va) { return walk(m, dir, va); }
+word kernel_pte(machine *m, u32 udir, uva x) {
   i64 w = pte_word(m, udir, x);
   return w < 0 ? 0 : ENT(m, w);
 }
@@ -164,7 +206,7 @@ word kernel_pte(machine *m, u32 udir, u32 x) {
  * unless PIN is 0; -1 if it maps nothing there. A page the map marks
  * PTE_ALIAS (a fork's copies) is where the running task's own directory
  * (tdir) has it, if it has it; the pin is the kernel's map's */
-i64 kernel_phys(machine *m, u32 udir, u32 x, int pin) {
+i64 kernel_phys(machine *m, u32 udir, uva x, int pin) {
   i64 w = pte_word(m, udir, x);
   if (w < 0) return -1;
   wfield pte = ENT(m, w), f = pte;
@@ -178,44 +220,117 @@ i64 kernel_phys(machine *m, u32 udir, u32 x, int pin) {
 }
 
 /* the entry for va in the space at ptbr: 0 when there is none */
-static wfield pte_of(machine *m, u32 ptbr, u32 va) {
-  if (!ptbr || !VA_OK(m, va)) return 0;
-  wfield pde = rdw(m, PDE_AT(m, ptbr, va));
-  if (!(pde & 1)) return 0;
-  u32 pt = (uword)pde & ~4095u;
-  if ((i64)pt + 4096 > m->size) return 0;
-  return ENT(m, PTE_AT(m, pt, va));
+static wfield pte_of(machine *m, u32 ptbr, uva va) {
+  i64 w = walk(m, ptbr, va);
+  return w < 0 ? 0 : ENT(m, w);
 }
 
 /* Where [addr, addr + len) is, for a device, in the space at ptbr: every
  * page of it user mode's to read (and write), one run of memory, and the
  * physical address of addr returned. Else -1, and dma_bad says where it
  * went wrong and dma_bad_pte what the entry there was. UDIR: the kernel's
- * map, whose pages a device's use pins (0: not pinned) */
-static u32 dma_bad; static wfield dma_bad_pte;
-static i64 dma_phys(machine *m, u32 ptbr, u32 addr, word len, int write, u32 udir) {
+ * map, whose pages a device's use pins (0: not pinned), and so are the
+ * entries of the space walked (plan-procspace P3: the kernel goes by a
+ * page's own space's entry) */
+static uva dma_bad; static wfield dma_bad_pte;
+static i64 dma_phys(machine *m, u32 ptbr, uva addr, word len, int write, u32 udir) {
   if (len < 1) len = 1;
-  i64 end = (i64)addr + len;
-  if (addr < 0x1000 || end > 0x100000000LL) { dma_bad = addr; dma_bad_pte = 0; return -1; }
+  uint64_t end = addr + (uint64_t)len;
+  /* user addresses end at the tables' reach: 4 GB with 4-byte entries, the
+   * 64-bit tables' far end (512 GB) else, where the walk refuses what is
+   * past its own (B2: it was 4 GB at either) */
+  uint64_t top = T64(m) ? (uint64_t)1 << 39 : (uint64_t)1 << 32;
+  if (addr < 0x1000 || end > top || end < addr) { dma_bad = addr; dma_bad_pte = 0; return -1; }
   wfield need = PTE_P | PTE_U | (write ? PTE_W : 0);
   i64 pa = -1; u32 next = 0;
-  /* from addr's page, as a signed word (mmu.js's addr & -4096) */
-  for (i64 va = (word)(addr & ~4095u); va < end; va += 4096) {
-    wfield pte = pte_of(m, ptbr, (uword)va); u32 f = (uword)pte & ~4095u;
+  for (uint64_t va = addr & ~(uint64_t)4095; va < end; va += 4096) {
+    wfield pte = pte_of(m, ptbr, va); u32 f = (uword)pte & ~4095u;
     if ((pte & need) != need || (i64)f + 4096 > m->size || (pa >= 0 && f != next)) {
-      dma_bad = va < addr ? addr : (uword)va; dma_bad_pte = pte; return -1;
+      dma_bad = va < addr ? addr : (uva)va; dma_bad_pte = pte; return -1;
     }
-    if (pa < 0) pa = f | (addr & 4095);
+    if (pa < 0) pa = f | (u32)(addr & 4095);
     next = f + 4096;
   }
   /* a page a device has used stays in memory (C4IX keeps it out of swap) */
-  if (udir) for (i64 va = (word)(addr & ~4095u); va < end; va += 4096) kernel_phys(m, udir, (uword)va, 1);
+  if (udir) for (uint64_t va = addr & ~(uint64_t)4095; va < end; va += 4096) {
+    kernel_phys(m, udir, va, 1);
+    i64 w = walk(m, ptbr, (uva)va);
+    if (w >= 0 && !(ENT(m, w) & PTE_PIN)) ENT_SET(m, w, ENT(m, w) | PTE_PIN);
+  }
   return pa;
 }
 static word dma_kind(int write) { return (write ? FK_WRITE : FK_READ) | FK_DMA | (dma_bad_pte & PTE_P ? FK_PRESENT : 0); }
 
 /* ---------------------------------------------------------------- */
+/* The translations past the arrays (plan-bigva B2): virtual pages from
+ * LIMIT up, in a table of STLB_SETS sets of STLB_WAYS, made on the first
+ * one (most machines never have one: 1 MB a CPU). An entry is a page's
+ * frame and what it may be used for (STLB_R, _W, _X, as the arrays have
+ * it, and STLB_NX, known not runnable), tagged with the generation of
+ * the space it was filled in: cgen, the running ASID's. A flush of every
+ * space moves floor past every generation handed out, one of a space gives
+ * it a new one, and neither touches the table. A generation is never
+ * handed out twice, so an entry needs no ASID of its own; when they wear
+ * round the table is cleared */
+#if HAS_STLB
+enum { STLB_SETS = 16384, STLB_WAYS = 4, STLB_R = 1, STLB_W = 2, STLB_X = 4, STLB_NX = 8 };
+enum { ASID_MASK = 0xfff, ASID_FLUSH = 0x1000 };
+#define STLB_SET(v) ((u32)((v) ^ ((v) >> 14)) & (STLB_SETS - 1))
+static u32 stlb_newgen(mmu *u) {
+  if (u->gen >= 0xfffffff0u) {
+    if (u->stlb) memset(u->stlb, 0, (size_t)STLB_SETS * STLB_WAYS * sizeof *u->stlb + STLB_SETS);
+    memset(u->agen, 0, (ASID_MASK + 1) * sizeof *u->agen);
+    u->gen = 0; u->floor = 0;
+  }
+  return ++u->gen;
+}
+/* the running ASID's generation, a new one if it has none since the last flush of all */
+static void stlb_cur(mmu *u) {
+  u32 g = u->agen[u->asid];
+  if (g <= u->floor) { g = stlb_newgen(u); u->agen[u->asid] = g; }
+  u->cgen = g;
+}
+static void stlb_flush_all(mmu *u) { u->floor = u->gen; stlb_cur(u); }
+static inline struct stlb_e *stlb_find(mmu *u, uword v) {
+  if (!u->stlb) return 0;
+  struct stlb_e *e = u->stlb + (size_t)STLB_SET(v) * STLB_WAYS;
+  for (int k = 0; k < STLB_WAYS; k++) if (e[k].vpn == (u32)v && e[k].gen == u->cgen) return e + k;
+  return 0;
+}
+/* page v may also be used for RIGHTS, at frame (-1: not known, an NX's).
+ * A new entry takes a way no generation can use any more (0, or one a flush
+ * of all passed), else the set's next in turn: each set keeps its own turn
+ * (a byte after the entries), so that two spaces filling the same pages
+ * take a way each, and do not take each other's */
+static void stlb_put(mmu *u, uword v, word frame, u32 rights) {
+  if (!u->stlb) u->stlb = xmalloc((size_t)STLB_SETS * STLB_WAYS * sizeof *u->stlb + STLB_SETS);
+  struct stlb_e *e = stlb_find(u, v);
+  if (!e) {
+    u32 set = STLB_SET(v);
+    struct stlb_e *s = u->stlb + (size_t)set * STLB_WAYS;
+    for (int k = 0; k < STLB_WAYS && !e; k++) if (s[k].gen <= u->floor) e = s + k;
+    if (!e) { u8 *turn = (u8 *)(u->stlb + (size_t)STLB_SETS * STLB_WAYS) + set; e = s + (*turn & (STLB_WAYS - 1)); *turn = (u8)(*turn + 1); }
+    e->vpn = (u32)v; e->gen = u->cgen; e->frame = -1; e->rights = 0;
+  }
+  e->rights |= rights;
+  if (frame >= 0) e->frame = (i32)frame;
+}
+/* the frame cached for v, for RIGHT; -1 if none (or, for STLB_X, -2: known not runnable) */
+static inline word stlb_get(mmu *u, uword v, u32 right) {
+  struct stlb_e *e = stlb_find(u, v);
+  if (!e) return -1;
+  if (e->rights & right) return e->frame;
+  return right == STLB_X && (e->rights & STLB_NX) ? -2 : -1;
+}
+static void stlb_drop(mmu *u, uword v) { struct stlb_e *e = stlb_find(u, v); if (e) e->gen = 0; }
+#endif
+
 static void flush(mmu *u);
+#if HAS_STLB
+static void flush_arrays(mmu *u);
+#else
+#define flush_arrays flush             /* the arrays are all there is */
+#endif
 static void reset(mmu *u) {
   u->on = 0;
   u->m->uwin = 0; u->m->udir = 0;
@@ -223,6 +338,9 @@ static void reset(mmu *u) {
   u->ptbr = 0; u->ksp = 0; u->iopm = IOPM_ALL;
   u->faddr = 0; u->finfo = 0; u->fpc = 0;
   u->ncwins = 0;
+#if HAS_STLB
+  u->asid = 0; u->tagged = 0;
+#endif
   flush(u);
 }
 
@@ -232,13 +350,14 @@ void mmu_rethrow(mmu *u) { fault(u); }
 /* off, as at power-on and when a CPU is started (smp.c) */
 void mmu_reset(mmu *u) { reset(u); }
 
-/* plan-bigva: a 64-bit C4IX puts its user window above memory, under the 2 GB
- * its two-page directories let two levels reach (MMU_DIRPAGES; src/c4ix/mmu.c
- * mmu_wbase). With more than 1.75 GB there is no room for one, and its user
- * addresses are physical: no fork, swap or mmap. So a 64-bit machine with an
- * MMU is laid out in its first 1.75 GB, and says so, until the third level
- * (plan-bigva B2, B3) puts the window higher. --all-memory (c4pc-host, c4pc's
- * arguments) keeps all of it. Once, outside c4pcw64.elf's 32-bit copy */
+/* plan-bigva: a 64-bit C4IX puts its user window above memory. With three
+ * levels (MMU_LEVELS, plan-procspace P5) it is there at any memory size, to
+ * 512 GB, but a 32-bit program's addresses end at 2 GB (they are ints), and
+ * the window must start below that for it (src/c4ix/mmu.c mmu_wbase); with
+ * two-page directories (MMU_DIRPAGES) the window must end by 2 GB. So a
+ * 64-bit machine with an MMU is laid out in its first 1.75 GB, and says so
+ * (plan-procspace Q5). --all-memory (c4pc-host, c4pc's arguments) keeps all
+ * of it: no 32-bit programs then. Once, outside c4pcw64.elf's 32-bit copy */
 #ifndef C4PC_WSECOND
 int mmu_all_memory;
 #endif
@@ -256,8 +375,8 @@ static void fit_window(machine *m) {
   if (mmu_all_memory || m->size <= MMU_FIT) return;
   machine_emits(m, "c4pc: the 64-bit C4IX uses 1792 MB of this machine's ");
   machine_emits(m, mb_str(b, m->size >> 20));
-  machine_emits(m, " MB, so that its user window fits under the 2 GB its page tables reach "
-                   "(fork, swap and mmap need it); --all-memory keeps all of it, with no window\n");
+  machine_emits(m, " MB, so that its user window starts under 2 GB, where 32-bit programs' "
+                   "addresses end; --all-memory keeps all of it, with no 32-bit programs\n");
   m->size = MMU_FIT;
   m->stack_top = MMU_FIT - ARGS_RESERVE;
 }
@@ -298,13 +417,25 @@ mmu *mmu_new(machine *m) {
   for (u32 v = 0; v < LIMIT; v++) u->rd[v] = u->wr[v] = u->ex[v] = -1;
   u->nx = xmalloc(LIMIT);
   u->log = xmalloc(LIMIT * 4);
+#if HAS_STLB
+  u->agen = xmalloc((ASID_MASK + 1) * sizeof *u->agen);
+  stlb_cur(u);
+#endif
   m->mmu = u;
   reset(u);
   return u;
 }
 
 void mmu_forget(mmu *u) { flush(u); }
+#if HAS_STLB
+/* every translation: the arrays', and past them every space's */
 static void flush(mmu *u) {
+  flush_arrays(u);
+  stlb_flush_all(u);
+}
+#endif
+/* the arrays' (and the windows'): what a PTBR write clears, whatever the ASID */
+static void flush_arrays(mmu *u) {
   for (u32 k = 0; k < u->nlog; k++) { i32 v = u->log[k]; u->rd[v] = -1; u->wr[v] = -1; u->ex[v] = -1; u->nx[v] = 0; }
   u->nlog = 0;
   u->ncwins = 0;
@@ -315,6 +446,9 @@ static void flush(mmu *u) {
 static void invlpg(mmu *u, word va) {
   uword v = (uword)va >> 12;
   if (v < LIMIT) { u->rd[v] = -1; u->wr[v] = -1; u->ex[v] = -1; u->nx[v] = 0; }
+#if HAS_STLB
+  else stlb_drop(u, v);
+#endif
   u->ncwins = 0;
   u->s_lo = u->s_len = u->s_off = 0;
   u->c_lo = u->c_len = u->c_off = 0;
@@ -344,6 +478,9 @@ word mmu_read32(mmu *u, word x) {
 #endif
 #if WB == 8 && !defined(C4PC_WSECOND)
     case MMU_DIRPAGES: return MMU_DIRMARK | (u->dir2 ? 2 : 1);
+    case MMU_LEVELS: return MMU_DIRMARK | (u->levels > 2 ? 3 : 2);
+    case MMU_VTOP: return (word)u->vtop;
+    case MMU_ASID: return (word)u->asid;
 #endif
   }
   return 0;
@@ -352,7 +489,13 @@ void mmu_write32(mmu *u, word x, word v) {
   machine *m = u->m;
   switch (x & ~3) {
     case MMU_CTL: u->on = (v & 1) != 0; flush(u); return;
+    /* a PTBR write clears the arrays; past them, every space's too, until
+     * the kernel names its spaces (MMU_ASID), and then none */
+#if HAS_STLB
+    case MMU_PTBR: u->ptbr = v & ~4095; if (u->tagged) flush_arrays(u); else flush(u); return;
+#else
     case MMU_PTBR: u->ptbr = v & ~4095; flush(u); return;
+#endif
     case MMU_KSP: u->ksp = v & ~3; return;
     case MMU_INVLPG: invlpg(u, v); return;
     case MMU_FLUSH: flush(u); return;
@@ -369,23 +512,34 @@ void mmu_write32(mmu *u, word x, word v) {
 #endif
 #if WB == 8 && !defined(C4PC_WSECOND)
     case MMU_DIRPAGES: u->dir2 = v == 2; flush(u); return;
+    case MMU_LEVELS: u->levels = v == 3 ? 3 : 2; flush(u); return;
+    case MMU_VTOP: {
+      uint64_t t = (uint64_t)v & ~(uint64_t)4095;
+      u->vtop = t >= VA_REACH3 ? 0 : t;
+      flush(u);
+      return;
+    }
+    case MMU_ASID: {
+      u32 a = (u32)v & ASID_MASK;
+      u->tagged = 1;
+      if (v & ASID_FLUSH) u->agen[a] = 0;
+      /* the arrays are no space's: another space's ASID clears them, as its PTBR will */
+      if (a != u->asid) flush_arrays(u);
+      u->asid = a;
+      stlb_cur(u);
+      return;
+    }
 #endif
   }
 }
 
 /* ---------------------------------------------------------------- */
 /* translation: the entry for va, without side effects (0: none) */
-static wfield probe(mmu *u, u32 va) {
+static wfield probe(mmu *u, uva va) {
   machine *m = u->m;
-  u32 pd = (uword)u->ptbr;
-  u->pte_at = -1;
-  if (!pd || !VA_OK(m, va)) return 0;
-  wfield pde = rdw(m, PDE_AT(m, pd, va));
-  if (!(pde & 1)) return 0;
-  u32 pt = (uword)pde & ~4095u;
-  if ((i64)pt + 4096 > m->size) return 0;
-  u->pte_at = (word)PTE_AT(m, pt, va);
-  return ENT(m, u->pte_at);
+  i64 w = walk(m, (u32)(uword)u->ptbr, va);
+  u->pte_at = (word)w;
+  return w < 0 ? 0 : ENT(m, w);
 }
 
 /* v's entries are about to be set: logged, so that a flush clears them */
@@ -428,6 +582,15 @@ static word xlate(mmu *u, word va, int kind) {
     if (set_w) u->wr[v] = (word)frame;
     if (npte & PTE_X) u->ex[v] = (word)frame;
   }
+#if HAS_STLB
+  else {
+    u32 f = (frame >> 12) & 0xfffff;
+    int set_r = !m->dbg_wpr || !m->dbg_wpr[f];
+    int set_w = (npte & (PTE_W | PTE_D)) == (PTE_W | PTE_D) && (!m->dbg_wpw || !m->dbg_wpw[f]);
+    u32 r = (set_r ? STLB_R : 0) | (set_w ? STLB_W : 0) | (npte & PTE_X ? STLB_X : 0);
+    if (r) stlb_put(u, v, (word)frame, r);
+  }
+#endif
   return (word)frame;
 }
 
@@ -440,12 +603,22 @@ static word x_page(mmu *u, word va) {
     if (u->ex[v] >= 0) return u->ex[v];
     if (u->nx[v]) return -1;
   }
+#if HAS_STLB
+  else {
+    word p = stlb_get(u, v, STLB_X);
+    if (p >= 0) return p;
+    if (p == -2) return -1;
+  }
+#endif
   wfield pte = probe(u, (uword)va);
   if ((pte & (PTE_P | PTE_U | PTE_X)) != (PTE_P | PTE_U | PTE_X)) {
     if (v < LIMIT) {
       if (u->rd[v] < 0 && u->wr[v] < 0) logv(u, v);
       u->nx[v] = 1;
     }
+#if HAS_STLB
+    else stlb_put(u, v, -1, STLB_NX);
+#endif
     return -1;
   }
   return xlate(u, va, FK_FETCH);
@@ -458,6 +631,12 @@ static word page(mmu *u, word va, int kind) {
     word p = kind == FK_READ ? u->rd[v] : kind == FK_WRITE ? u->wr[v] : u->ex[v];
     if (p >= 0) return p;
   }
+#if HAS_STLB
+  else {
+    word p = stlb_get(u, v, kind == FK_READ ? STLB_R : kind == FK_WRITE ? STLB_W : STLB_X);
+    if (p >= 0) return p;
+  }
+#endif
   return xlate(u, va, kind);
 }
 
@@ -509,16 +688,16 @@ static void refuse(mmu *u, word va, int kind) {
 int mmu_dma_transit;
 u32 mmu_dma_refused;
 static u32 dma_checks;
-static u8 dma_moved[1u << 17];          /* a bit a page of 4 GB: refused once */
-static int dma_transit(u32 addr) {
-  u32 pg = addr >> 12;
+static u8 dma_moved[1u << 17];          /* a bit a page of 4 GB (past it, the page 4 GB lower's): refused once */
+static int dma_transit(uva addr) {
+  u32 pg = (u32)(addr >> 12) & 0xfffff;
   if (mmu_dma_transit == 1) return 1;
   if (__atomic_load_n(&dma_moved[pg >> 3], __ATOMIC_RELAXED) & (1u << (pg & 7))) return 0;
   if (__atomic_add_fetch(&dma_checks, 1, __ATOMIC_RELAXED) % (u32)mmu_dma_transit) return 0;
   return !(__atomic_fetch_or(&dma_moved[pg >> 3], (u8)(1u << (pg & 7)), __ATOMIC_RELAXED) & (1u << (pg & 7)));
 }
 #endif
-i64 mmu_dma_check(mmu *u, u32 addr, i32 len, int write, int pin) {
+i64 mmu_dma_check(mmu *u, uva addr, i32 len, int write, int pin) {
   machine *m = u->m;
   i64 pa = dma_phys(m, (uword)u->ptbr, addr, len, write, pin ? m->udir : 0);
 #ifndef C4PC_WSECOND
@@ -838,6 +1017,9 @@ word mmu_peek(mmu *u, word pc) {
   if ((uword)pc < 0x1000) return (uword)pc == TLEV_ADDR ? OP_TLEV : -1;
   uword v = (uword)pc >> 12;
   word p = v < LIMIT ? u->ex[v] : -1;
+#if HAS_STLB
+  if (v >= LIMIT) p = stlb_get(u, v, STLB_X);
+#endif
   return p >= 0 ? u->m->w[((uword)p | ((uword)pc & 4095)) >> WSH] : -1;
 }
 
@@ -852,6 +1034,9 @@ static word rw_page(mmu *u, word va) {
   if ((uword)va < 0x1000) return -1;
   uword v = (uword)va >> 12;
   if (v < LIMIT && u->wr[v] >= 0) return u->wr[v];
+#if HAS_STLB
+  if (v >= LIMIT) { word p = stlb_get(u, v, STLB_W); if (p >= 0) return p; }
+#endif
   word pte = probe(u, (uword)va);
   if ((pte & (PTE_P | PTE_U | PTE_W)) != (PTE_P | PTE_U | PTE_W)) return -1;
   return xlate(u, va, FK_WRITE);
@@ -1144,5 +1329,5 @@ word mmu_frame(mmu *u, word va, int write) {
 
 /* [addr, addr + len) in the space at ptbr, one run of memory, or -1: no
  * fault (the display's ring drained by the host, gui-device.js ringDma) */
-i64 mmu_dma_space(machine *m, u32 ptbr, u32 addr, i32 len, int write) { return dma_phys(m, ptbr, addr, len, write, 0); }
+i64 mmu_dma_space(machine *m, u32 ptbr, uva addr, i32 len, int write) { return dma_phys(m, ptbr, addr, len, write, 0); }
 word mmu_ptbr(mmu *u) { return u->ptbr; }

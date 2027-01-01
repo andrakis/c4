@@ -268,6 +268,11 @@ void d_icon(int kind, int x, int y) {
         gui_rect(x + 6, y, 4, 5, 0x2050c0);
         gui_rect(x + 3, y + 5, 10, 1, 0x2050c0); gui_rect(x + 4, y + 6, 8, 1, 0x2050c0);
         gui_rect(x + 5, y + 7, 6, 1, 0x2050c0); gui_rect(x + 6, y + 8, 4, 1, 0x2050c0);
+    } else if (kind == ICON_PKGS) {
+        // a parcel and its tape (Packages)
+        gui_rect(x + 3, y + 1, 10, 4, 0xd8b070); gui_recto(x + 3, y + 1, 10, 4, 0x704818);
+        gui_rect(x + 1, y + 5, 14, 10, 0xc89858); gui_recto(x + 1, y + 5, 14, 10, 0x704818);
+        gui_rect(x + 7, y + 1, 2, 14, 0xf0e0b0);
     } else if (kind == ICON_CLOCK) {
         gui_disc(x + 8, y + 8, 7, 0x000000); gui_disc(x + 8, y + 8, 6, 0xffffff);
         gui_line(x + 8, y + 8, x + 8, y + 4, 0x000000); gui_line(x + 8, y + 8, x + 11, y + 8, 0x000000);

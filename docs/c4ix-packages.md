@@ -348,7 +348,9 @@ either.
 
 **32-bit packages on the 64-bit system.** Where a name has no ix64
 package and the kernel says `compat32`, pkg installs the ix32 one. Its
-dependencies are found at ix32 too. It brings `lib32-32` with it, the
+dependencies are found at ix32 too (each package's at its own arch: a 64-bit
+one it brings in has its own found at ix64, one of arch `all` at its
+caller's). It brings `lib32-32` with it, the
 32-bit base's shared libraries, in place of base. Any path under `/lib/`
 in a 32-bit package goes to `/lib32/`, in the files it installs and in
 its records. A 32-bit program's loader looks for its libraries there.
@@ -361,6 +363,46 @@ and pkg says so (`pkg: lib32-32 1-c4.2500 first: doom-32 needs lib32
 1-c4.2500 (this system has 1-c4.2402)`). Where no repository has one new
 enough, pkg refuses and names both. `-f` installs anyway, with a warning,
 and `pkg verify` names the package that needs a newer lib32.
+
+**Old pkgs and lib32-32.** A pkg from before compat32 (2026-12-27) finds a
+package by its name whatever its arch, and puts its files where its list
+says: `pkg install lib32-32` there would put the 32-bit libraries at `/lib`,
+over the 64-bit system's own. So `lib32-32` depends on `lib32-needs-new-pkg`,
+which only `lib32-guard-32` provides: a package with no files, which depends
+on `lib32` in turn. Such a pkg looks a dependency up at the running system's
+arch, ix64, where no package has either name, and refuses: `pkg:
+lib32-needs-new-pkg: no repository has it` (or `pkg: lib32: ...` for the
+guard alone). This pkg looks a 32-bit package's dependencies up at ix32 and
+installs both. An old system upgrades base first (`pkg upgrade base-64`),
+which brings a pkg that puts lib32 at `/lib32`. mkpkg makes the guard beside
+`lib32-32`; `make test-pkg` (its guard part) builds the pkg of 2026-12-25 from
+git and shows both: an unguarded `lib32-32` going to `/lib`, a guarded one
+refused.
+
+**The Packages window** (plan-pkggui P3-P6): the desktop's Go > Packages, or
+`packages` in its Terminal, shows what `pkg show` says, by category, with each
+package's About, Dependencies and Files (`pkg files`), and changes packages
+through pkg alone; docs/c4ix-desktop.md says how it looks and its keys. What
+it runs (`pkgq.c`), each read through a pipe while the desktop goes on:
+
+| when | the command | as |
+|---|---|---|
+| it opens | `pkg -C -P show`, then `pkg -P show` | the user |
+| Refresh | `pkg -P update`, then `pkg -P show` | the user |
+| a package's Files | `pkg -P files NAME` (installed: its record; else its list) | the user |
+| Apply, Upgrade all | `pkg -n -P remove/install/upgrade NAMES`, `pkg -n -P -f install` for a reinstall | the user |
+| Lift the hold | `pkg -n -P revert --undo` | the user |
+| OK on the plan | the same without `-n`, with `-y`: removals, installs, upgrades, reinstalls | root: `doas [-n] /bin/pkg ...` on a pty |
+
+The user's runs need nothing of root's (P1: kept copies, `~/.cache/pkg`).
+The real ones are root's: root's desktop runs pkg itself; anyone else's runs
+doas on a pty of the desktop's own (`desk_admin_spawn`, shell.c), where doas
+asks for the password and the window types the one its box took, kept only
+while the changes run. The window reads the `-P` lines: `@index` for its
+banner and which packages need the network, the stanzas for its list,
+`@need`, `@remove` and `@total` for the plan, `@fetch`, `@pkg`,
+`@progress`, `@done`, `@error` and `@restart` for the run. Install C4IX's
+`c4si` goes through doas on a pty the same way (docs/c4ix-users.md).
 
 **Looking without root** (plan-pkggui P1, 2026-12-30). Anyone may look:
 `list`, `search`, `info`, `show`, `files`, `owner`, `verify`, `revert`

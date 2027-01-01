@@ -1,5 +1,5 @@
 #!/bin/bash
-# test-pkg.sh [32|64|base|cd|qemu|desk|all] -- pkg, C4IX's packages (docs/c4ix-packages.md),
+# test-pkg.sh [32|64|base|lib32|guard|cd|qemu|desk|all] -- pkg, C4IX's packages (docs/c4ix-packages.md),
 # in C4IX on c4pc-host: the 32-bit system (c4pc-host) and the 64-bit one
 # (c4pc-host64w). make test-pkg.
 #
@@ -25,7 +25,20 @@
 # which has no doom-64, the 32-bit doom-32 with lib32 (the 32-bit system's
 # libraries, at /lib32), as this system runs 32-bit programs (plan-compat32
 # C6); doom-shareware (arch all) taken.
+# plain (plan-or1kpkg K0): pkg selftest (RFC 8032's Ed25519 vectors, SHA-256
+# and SHA-512), the INDEX's signature and a big package's SHA-256 timed, at 32
+# and 64 bits, with the machine's crypto accelerators on and then off
+# (--no-osaccel), and the repository read with them off: pkg's plain C.
+# PKG_HOST_FLAGS: more flags for every c4pc-host run (--no-osaccel: all of
+# test-pkg with the accelerators off).
+# guard: lib32-32 depends on lib32-needs-new-pkg, which only the empty
+# lib32-guard-32 provides (mkpkg.py): today's pkg installs both; the pkg of
+# 2026-12-25 (OLDREV64, built from git as disk64.sh builds pkg, finding a
+# name as every pkg before compat32 C6 does) puts an unguarded lib32-32 at
+# /lib, and refuses a guarded one, and the guard alone, naming what it lacks;
+# app-32, whose depends tool-32 and tool-64 both provide, takes tool-32.
 set -u
+HOSTF=${PKG_HOST_FLAGS:-}
 WHICH=${1:-all}
 IMAGES=${PKG_IMAGES:-${C4PC_IMAGES:-src/c4bb/images}}
 REPO=.c4pc/pkgs
@@ -45,6 +58,19 @@ for b in 32 64; do
   python3 -I $HERE/pkgcheck.py basereq $W/repo/nb$b $b > /dev/null || { echo "test-pkg: pkgcheck basereq failed"; exit 1; }
 done
 python3 -I $HERE/pkgcheck.py lib32req $W/repo/l32 > /dev/null || { echo "test-pkg: pkgcheck lib32req failed"; exit 1; }
+python3 -I $HERE/pkgcheck.py lib32guard $W/repo/l32g > /dev/null || { echo "test-pkg: pkgcheck lib32guard failed"; exit 1; }
+# the 64-bit pkg of 2026-12-25 (the CD c4pc-18e2ed59's): its name lookup is
+# every pkg's before compat32 C6 (6a5060d3). Built as disk64.sh builds pkg,
+# against the disk's libraries under their /lib names
+OLDREV64=${OLDREV64:-18e2ed59}
+old64=no
+if [ -f .c4pc/disk64/c4ix-libarc.c4s ] && git cat-file -e $OLDREV64:src/c4ix/user/pkg.c 2> /dev/null; then
+  mkdir -p $W/old64/lib
+  cp .c4pc/disk64/c4ix-libarc.c4s $W/old64/lib/libarc.c4s; cp .c4pc/disk64/c4ix-libc4ix.c4s $W/old64/lib/libc4ix.c4s
+  git show $OLDREV64:src/c4ix/user/pkg.c > $W/old64/pkg.c
+  ./c4sc-host compile -O -c -D C4IX_SHARED -I src/c4ix/include $W/old64/pkg.c $W/old64/pkg.c4o > $W/old64/log.txt 2>&1 &&
+    ./c4rlink $W/old64/pkg.c4o -l $W/old64/lib/libarc.c4s -l $W/old64/lib/libc4ix.c4s -o $W/repo/old64.c4r >> $W/old64/log.txt 2>&1 && old64=yes
+fi
 cp .c4pc/bin/c4ix-pkg.c4r $W/repo/pkg32.c4r
 # the key the packages' INDEX may be signed with (PKG_SIGN), for /etc/pkg/keys
 cp src/c4ix/pkg-keys/c4pkg.pub $W/repo/c4pkg.pub
@@ -69,6 +95,7 @@ run32 () {
     'pkg -R /mnt/t install /mnt/r/extra/conflict.pkg' \
     'pkg -R /mnt/t --repo /mnt/r/extra/bad install doom-shareware' \
     'pkg -R /mnt/t remove advent-32' 'pkg -R /mnt/t install /mnt/r/extra/damaged.pkg' \
+    'pkg -R /mnt/t install /mnt/r/extra/otherarch.pkg' \
     'pkg -R /mnt/t --repo /mnt/r install advent' \
     'echo changed > /mnt/t/usr/games/advent/advent.c4r' \
     'pkg -R /mnt/t verify' 'pkg -R /mnt/t remove advent-32' \
@@ -79,7 +106,7 @@ run32 () {
     'pkg owner /usr/games/bin/tdoom' 'echo ==E' 'ls -l /usr/games/bin/doom /usr/games/bin/tdoom /usr/games/doom/doom.c4r' 'echo ==F' \
     'pkg remove doom-32' 'echo ==B' 'pkg list' 'pkg remove doom-shareware' 'echo ==C' 'pkg list' 'echo ==D' \
     'cd /' 'umount /mnt/t' 'umount /mnt/r' 'exit' > $W/in32.txt
-  timeout 1800 ./c4pc-host --mmu -m 192 -d $IMAGES/disk --disk $W/repo.img --disk $W/t32.img $IMAGES/c4ix32.c4r < $W/in32.txt > $W/out32.txt 2>&1
+  timeout 1800 ./c4pc-host $HOSTF --mmu -m 192 -d $IMAGES/disk --disk $W/repo.img --disk $W/t32.img $IMAGES/c4ix32.c4r < $W/in32.txt > $W/out32.txt 2>&1
   o=$W/out32.txt
   tr -d '\r' < $o > $o.t && mv $o.t $o
   grepo $o "i bsdgames-32:ix32" && grepo $o "i zork:all" && ok "list: what was installed, games-text's members" || bad "list"
@@ -104,6 +131,8 @@ run32 () {
   grepo $o "/usr/games/frotz/frotz.c4r belongs to frotz-32" && ok "a package claiming frotz-32's file: refused" || bad "the conflicting package"
   grepo $o "is not the package INDEX names" && ok "a package whose SHA-256 is not INDEX's: refused" || bad "INDEX's SHA-256"
   grepo $o "the package is damaged" && ok "a damaged package: refused" || bad "the damaged package"
+  grepo $o "otherarch-or1k: is for or1k, which this system cannot run (it installs ix32)" && ! grep -q "^i otherarch" $o \
+    && ok "a package for another machine (or1k): refused" || bad "the or1k package (K3b)"
   grepo $o "/usr/games/advent/advent.c4r has changed" && ok "verify: a changed file found" || bad "verify: the changed file"
   grepo $o "kept /usr/games/advent/advent.c4r: changed since it was installed" && ok "remove: the changed file kept" || bad "remove: the changed file"
   sec () { awk -v a="==$1" -v b="==$2" '$0==a{on=1;next} $0==b{on=0} on' $o; }
@@ -154,12 +183,13 @@ run64 () {
     'pkg -R /mnt/t --repo /mnt/r -P install vi btop' 'pkg -R /mnt/t --repo /mnt/r install doom' \
     'pkg -R /mnt/t --repo /mnt/r install doom-shareware' 'pkg -R /mnt/t list' 'pkg -R /mnt/t verify' 'pkg -R /mnt/t files lib32-32' \
     'cd /' 'umount /mnt/t' 'umount /mnt/r' 'exit' > $W/in64.txt
-  timeout 1800 ./c4pc-host64w --mmu -m 192 -d .c4pc/disk64 --disk $W/repo.img --disk $W/t64.img .c4pc/disk64/c4ix.c4r < $W/in64.txt > $W/out64.txt 2>&1
+  timeout 1800 ./c4pc-host64w $HOSTF --mmu -m 192 -d .c4pc/disk64 --disk $W/repo.img --disk $W/t64.img .c4pc/disk64/c4ix.c4r < $W/in64.txt > $W/out64.txt 2>&1
   o=$W/out64.txt
   tr -d '\r' < $o > $o.t && mv $o.t $o
   grep -qx "@done vi-64" $o && grep -qx "@done btop-64" $o && ok "vi and btop: vi-64 and btop-64" || bad "vi and btop at 64 bits"
   grepo $o "doom: no 64-bit package; the 32-bit one" && grepo $o "installing doom-32" && ok "doom: the 32-bit doom-32, as this system runs 32-bit programs" || bad "doom at 64 bits"
   grepo $o "installing lib32-32" && ok "... with lib32-32, the 32-bit system's libraries" || bad "no lib32-32 with doom-32"
+  grepo $o "installing lib32-guard-32" && ok "... and lib32-guard-32, which keeps lib32-32 from a pkg before compat32" || bad "no lib32-guard-32 with doom-32"
   grep -aq "^/lib32/libc4ix.c4s" $o && ! grep -aq "^/lib/libc4ix.c4s" $o && ok "lib32-32's records: its libraries at /lib32" || bad "lib32-32's files ($(grep -a "lib.*libc4ix" $o | head -2 | tr '\n' ' '))"
   python3 -I $HERE/pkgcheck.py cat $W/t64.img /lib32/libc4ix.c4s 2> /dev/null | head -c 3 | grep -q C4R && ok "/lib32/libc4ix.c4s on the target, a 32-bit library" || bad "no /lib32/libc4ix.c4s on the target"
   grepo $o "i doom-shareware:all" && ok "doom-shareware, arch all: installed" || bad "doom-shareware at 64 bits"
@@ -188,7 +218,7 @@ runlib32 () {
     "pkg -R /mnt/t --repo $r/old -f install lib32-32:ix32" 'pkg -R /mnt/t verify' 'echo ==5' \
     "pkg -R /mnt/t remove n32-32" "pkg -R /mnt/t --repo $r/old --repo $r/app -f install n32" 'pkg -R /mnt/t list' 'echo ==6' \
     'cd /' 'umount /mnt/u' 'umount /mnt/t' 'umount /mnt/r' 'exit' > $W/inl.txt
-  timeout 900 ./c4pc-host64w --mmu -m 192 -d .c4pc/disk64 --disk $W/repo.img --disk $W/tl.img --disk $W/tm.img .c4pc/disk64/c4ix.c4r < $W/inl.txt > $W/outl.txt 2>&1
+  timeout 900 ./c4pc-host64w $HOSTF --mmu -m 192 -d .c4pc/disk64 --disk $W/repo.img --disk $W/tl.img --disk $W/tm.img .c4pc/disk64/c4ix.c4r < $W/inl.txt > $W/outl.txt 2>&1
   local o=$W/outl.txt
   tr -d '\r' < $o > $o.t && mv $o.t $o
   sec () { awk -v a="==$1" -v b="==$2" '$0==a{on=1;next} $0==b{on=0} on' $o; }
@@ -206,6 +236,65 @@ runlib32 () {
   sec 5 6 | grep -qF "pkg: warning: n32-32 needs lib32 1-c4.5 or newer, and this system has lib32-32 1-c4.1: installed anyway (-f)" \
     && sec 5 6 | grep -qE "^i n32-32:ix32 1-c4.5 " && sec 5 6 | grep -qE "^i lib32-32:ix32 1-c4.1 " \
     && ok "-f: installed with the old lib32, with a warning naming the gap" || bad "-f: $(sec 5 6 | grep -v '^$' | head -4 | tr '\n' ' ')"
+}
+
+# lib32-32's guard (mkpkg.py LIB32_GUARD), with pkgcheck.py lib32guard's
+# small repositories: the real INDEX's lib32-32 depends on it; this pkg
+# installs a guarded lib32-32 with lib32-guard-32, and n32-32 with both; the
+# pkg of 2026-12-25 puts an unguarded lib32-32 at /lib (what the guard is
+# for), refuses a guarded one (by name, and as lib32-32:ix32) naming
+# lib32-needs-new-pkg, and the guard alone naming lib32, leaving the target empty
+runguard () {
+  echo "  ---   lib32-32's guard against a pkg from before compat32, 64 bits (c4pc-host64w)"
+  awk 'BEGIN{RS=""} /^name: lib32-32\n/' $REPO/INDEX | grep -qE "^depends: (.* )?lib32-needs-new-pkg( |$)" &&
+    awk 'BEGIN{RS=""} /^name: lib32-guard-32\n/' $REPO/INDEX | grep -q "^provides: lib32-needs-new-pkg" \
+    && ok "the INDEX: lib32-32 depends on lib32-needs-new-pkg, which lib32-guard-32 provides" || bad "the INDEX has no lib32 guard"
+  [ -f $W/repo/pkg64.c4r ] || { bad "no .c4pc/disk64/c4ix-pkg.c4r"; return; }
+  [ $old64 = yes ] || echo "  skip  the pkg of 2026-12-25: not built ($(tail -2 $W/old64/log.txt 2> /dev/null | tr '\n' ' '))"
+  local g=/mnt/r/l32g i n want=3
+  for i in a b c d e; do mke2fs -q -t ext2 -b 1024 $W/tg$i.img 8M; done
+  # one target at a time at /mnt/t: the kernel mounts four ext2 disks at most
+  {
+    printf '%s\n' 'mount hd0 /mnt/r' 'cp /mnt/r/pkg64.c4r /bin/pkg' \
+      'mount hd1 /mnt/t' 'echo ==new1' "pkg -R /mnt/t --repo $g/guarded install lib32-32" 'pkg -R /mnt/t list' 'umount /mnt/t' \
+      'mount hd2 /mnt/t' 'echo ==new2' "pkg -R /mnt/t --repo $g/guarded install n32" 'pkg -R /mnt/t list' 'umount /mnt/t' \
+      'mount hd5 /mnt/t' 'echo ==arch' "pkg -R /mnt/t --repo $g/arch install app" 'pkg -R /mnt/t list' 'umount /mnt/t'
+    [ $old64 = yes ] && printf '%s\n' 'cp /mnt/r/old64.c4r /tmp/old' \
+      'mount hd3 /mnt/t' 'echo ==old1' "/tmp/old -R /mnt/t --repo $g/plain install lib32-32" 'umount /mnt/t' \
+      'mount hd4 /mnt/t' 'echo ==old2' "/tmp/old -R /mnt/t --repo $g/guarded install lib32-32" "/tmp/old -R /mnt/t --repo $g/guarded install lib32-32:ix32" \
+      'echo ==old3' "/tmp/old -R /mnt/t --repo $g/guarded install lib32-guard-32" 'umount /mnt/t'
+    printf '%s\n' 'echo ==end' 'cd /' 'umount /mnt/r' 'exit'
+  } > $W/ing.txt
+  timeout 900 ./c4pc-host64w $HOSTF --mmu -m 192 -d .c4pc/disk64 --disk $W/repo.img --disk $W/tga.img --disk $W/tgb.img \
+    --disk $W/tgc.img --disk $W/tgd.img --disk $W/tge.img .c4pc/disk64/c4ix.c4r < $W/ing.txt > $W/outg.txt 2>&1
+  local o=$W/outg.txt
+  tr -d '\r' < $o > $o.t && mv $o.t $o
+  [ $old64 = yes ] && want=$((want + 2))
+  n=$(grep -cE '^mount: hd[1-9] on /mnt/t, nosuid$' $o)
+  [ "$n" = $want ] && ok "the $want targets, each mounted in turn at /mnt/t" || bad "the targets: $n of $want mounted at /mnt/t"
+  # the lines after ==NAME, up to the next ==
+  sec () { awk -v m="==$1" '/^==[a-z0-9]+$/ { if (on) exit; on = ($0 == m); next } on' $o; }
+  sec new1 | grep -qE "^i lib32-guard-32:ix32 1-c4.5 " && sec new1 | grep -qE "^i lib32-32:ix32 1-c4.5 " &&
+    python3 -I $HERE/pkgcheck.py cat $W/tga.img /lib32/l32test.txt 2> /dev/null | grep -qx "lib32 five" \
+    && ok "this pkg: a guarded lib32-32 with lib32-guard-32, its file at /lib32" || bad "this pkg, lib32-32: $(sec new1 | grep -v '^$' | tail -4 | tr '\n' ' ')"
+  sec new2 | grep -qE "^i n32-32:ix32 " && sec new2 | grep -qE "^i lib32-32:ix32 " && sec new2 | grep -qE "^i lib32-guard-32:ix32 " \
+    && ok "... and n32-32 with lib32-32 and the guard" || bad "this pkg, n32: $(sec new2 | grep -v '^$' | tail -4 | tr '\n' ' ')"
+  # app into a blank target, so that lib32-32 comes in with it: the case of
+  # 2026-12-31 (lib32_for's add_plan reset dep_arch, and tool was tool-64)
+  sec arch | grep -qE "^i tool-32:ix32 1-c4.5 " && ! sec arch | grep -qE "^i tool-64:" && sec arch | grep -qE "^i app-32:ix32 " &&
+    python3 -I $HERE/pkgcheck.py cat $W/tge.img /usr/share/l32test/tool.txt 2> /dev/null | grep -qx "tool 32" \
+    && ok "app-32's depends, tool, at ix32: tool-32, not tool-64, after lib32-32 came in" || bad "app-32's depends: $(sec arch | grep -E '^i |installing' | tr '\n' ' ')"
+  [ $old64 = yes ] || return
+  sec old1 | grep -qF "installing lib32-32" && python3 -I $HERE/pkgcheck.py cat $W/tgc.img /lib/l32test.txt 2> /dev/null | grep -qx "lib32 five" \
+    && ok "the pkg of 2026-12-25: an unguarded lib32-32 goes to /lib, over the system's own (why the guard is there)" \
+    || bad "the old pkg, unguarded: $(sec old1 | grep -v '^$' | tail -3 | tr '\n' ' ')"
+  [ "$(sec old2 | grep -cxF "pkg: lib32-needs-new-pkg: no repository has it")" = 2 ] && ! sec old2 | grep -q "installing" \
+    && ok "... a guarded one refused, by name and as lib32-32:ix32: \"pkg: lib32-needs-new-pkg: no repository has it\"" \
+    || bad "the old pkg, guarded: $(sec old2 | grep -v '^$' | tail -4 | tr '\n' ' ')"
+  sec old3 | grep -qxF "pkg: lib32: no repository has it" && ! sec old3 | grep -q "installing" \
+    && ok "... and the guard alone: \"pkg: lib32: no repository has it\"" || bad "the old pkg, the guard alone: $(sec old3 | grep -v '^$' | tail -3 | tr '\n' ' ')"
+  { python3 -I $HERE/pkgcheck.py cat $W/tgd.img /lib/l32test.txt; python3 -I $HERE/pkgcheck.py cat $W/tgd.img /lib32/l32test.txt; } 2> /dev/null | grep -q "lib32 five" \
+    && bad "the old pkg put a file of lib32-32's on the guarded target" || ok "... the guarded target left without lib32-32's file"
 }
 
 # The base a package needs (needs-base:, pkg.c's base_first), at 32 and at
@@ -238,7 +327,7 @@ runbase () {
     "pkg -R /mnt/u --repo $r/new -f install nb" 'pkg -R /mnt/u list' 'echo ==12' \
     'cd /' 'umount /mnt/u' 'umount /mnt/t' 'umount /mnt/r' 'exit' > $W/inb$b.txt
   mke2fs -q -t ext2 -b 1024 $W/tu$b.img 16M
-  timeout 900 $host --mmu -m 192 -d $disk --disk $W/repo.img --disk $W/tb$b.img --disk $W/tu$b.img $kern < $W/inb$b.txt > $W/outb$b.txt 2>&1
+  timeout 900 $host $HOSTF --mmu -m 192 -d $disk --disk $W/repo.img --disk $W/tb$b.img --disk $W/tu$b.img $kern < $W/inb$b.txt > $W/outb$b.txt 2>&1
   local o=$W/outb$b.txt
   tr -d '\r' < $o > $o.t && mv $o.t $o
   sec () { awk -v a="==$1" -v b="==$2" '$0==a{on=1;next} $0==b{on=0} on' $o; }
@@ -295,7 +384,7 @@ runcd () {
   printf '%s\n' 'mount hd0 /mnt/r' 'mount hd1 /mnt/t' 'cp /mnt/r/pkg32.c4r /bin/pkg' "${KEYIN[@]}" \
     'pkg --repo /mnt/c4pc/pkgs list -a' 'pkg -R /mnt/t --repo /mnt/c4pc/pkgs install games-text' 'pkg -R /mnt/t list' \
     'cd /' 'umount /mnt/t' 'umount /mnt/r' 'exit' > $W/incd.txt
-  timeout 1800 ./c4pc-host --mmu -m 192 -d $IMAGES/disk --cdrom c4pc.iso --disk $W/repo.img --disk $W/tcd.img $IMAGES/c4ix32.c4r < $W/incd.txt > $W/outcd.txt 2>&1
+  timeout 1800 ./c4pc-host $HOSTF --mmu -m 192 -d $IMAGES/disk --cdrom c4pc.iso --disk $W/repo.img --disk $W/tcd.img $IMAGES/c4ix32.c4r < $W/incd.txt > $W/outcd.txt 2>&1
   o=$W/outcd.txt
   tr -d '\r' < $o > $o.t && mv $o.t $o
   grep -qE "^  bsdgames-32:ix32 " $o && grep -qE "^  doom-shareware:all " $o && ok "list -a from the CD: its packages (the disc mounted by pkg)" || bad "list -a from the CD"
@@ -376,7 +465,7 @@ rundesk () {
     echo "81500 shot $W/desk-2.png"
     echo "82000 quit"
   } > $ev
-  timeout 900 ./c4pc-host -s --mmu -m 256 --gui 800x600 --events $ev --texts $W/desk-texts.txt \
+  timeout 900 ./c4pc-host $HOSTF -s --mmu -m 256 --gui 800x600 --events $ev --texts $W/desk-texts.txt \
     --tar .c4pc/disk.tar --disk $W/repo.img .c4pc/kernel/c4ix32.c4r --desktop > $W/desk.out 2> $W/desk.err
   local t=$W/desk-texts.txt
   # each opening of Accessories draws its rows together: the first's and the last's
@@ -389,7 +478,57 @@ rundesk () {
     || ok "Go > Accessories after pkg remove vi-32, the desktop still running: btop, no vi"
 }
 
-case $WHICH in 32) run32 ;; 64) run64 ;; base) runbase 32; runbase 64 ;; lib32) runlib32 ;; cd) runcd ;; qemu) runqemu ;; desk) rundesk ;;
-  *) run32; run64; runbase 32; runbase 64; runlib32; runcd; runqemu; rundesk ;; esac
+# pkg's crypto with the accelerators on and off (plan-or1kpkg K0)
+runplain () {
+  local b host disk kern big how f o P=$W/plain
+  # a repository of its own, signed by a key made here (as mkpkg --sign signs):
+  # the INDEX, its signature, the key, the biggest package, and pkg itself
+  rm -rf $P && mkdir -p $P/r
+  openssl genpkey -algorithm ed25519 -out $P/test.pem 2> /dev/null || { bad "openssl: no Ed25519 key"; return; }
+  local pub kid
+  pub=$(openssl pkey -in $P/test.pem -pubout -outform DER | tail -c 32 | od -An -tx1 | tr -d ' \n')
+  kid=$(python3 -I -c 'import hashlib, sys; print(hashlib.sha256(bytes.fromhex(sys.argv[1])).hexdigest()[:16])' $pub)
+  cp $REPO/INDEX $P/r/INDEX
+  echo "ed25519 $kid $(openssl pkeyutl -sign -rawin -inkey $P/test.pem -in $P/r/INDEX | od -An -tx1 | tr -d ' \n')" > $P/r/INDEX.sig
+  echo "ed25519 $kid $pub" > $P/r/test.pub
+  big=$(cd $REPO && ls -S */*.pkg | head -1)
+  cp $REPO/$big $P/r/big.pkg
+  cp $W/repo/pkg32.c4r $P/r/; [ -f $W/repo/pkg64.c4r ] && cp $W/repo/pkg64.c4r $P/r/
+  mke2fs -q -t ext2 -b 4096 -d $P/r $P/plain.img $(( $(du -sm $P/r | cut -f1) * 5 / 4 + 16 ))M
+  echo "  ---   pkg's crypto: its own repository, signed by a key made now ($kid); big.pkg is $big, $(stat -c %s $P/r/big.pkg) bytes"
+  for b in 32 64; do
+    if [ $b = 32 ]; then host=./c4pc-host disk=$IMAGES/disk kern=$IMAGES/c4ix32.c4r
+    else host=./c4pc-host64w disk=.c4pc/disk64 kern=.c4pc/disk64/c4ix.c4r
+         [ -f $W/repo/pkg64.c4r ] || { bad "no .c4pc/disk64/c4ix-pkg.c4r"; continue; }; fi
+    for how in on off; do
+      echo "  ---   pkg's crypto, $b bits, accelerators $how"
+      f=; [ $how = off ] && f=--no-osaccel
+      o=$W/outp$b$how.txt
+      printf '%s\n' 'mount hd0 /mnt/r' "cp /mnt/r/pkg$b.c4r /bin/pkg" 'mkdir /etc/pkg' 'mkdir /etc/pkg/keys' \
+        'cp /mnt/r/test.pub /etc/pkg/keys/test.pub' \
+        'pkg selftest /mnt/r/INDEX' 'pkg selftest /mnt/r/big.pkg' 'echo ==I' 'pkg --repo /mnt/r info zork' 'echo ==J' \
+        'cd /' 'umount /mnt/r' 'exit' > $W/inp$b$how.txt
+      timeout 900 $host $HOSTF $f --mmu -m 192 -d $disk --disk $P/plain.img $kern < $W/inp$b$how.txt > $o 2>&1
+      tr -d '\r' < $o > $o.t && mv $o.t $o
+      [ "$(grep -c '^selftest: 0 failed$' $o)" = 2 ] && ok "$b bits, $how: pkg selftest, every check" \
+        || bad "$b bits, $how: pkg selftest: $(grep 'FAILED\|failed' $o | head -3 | tr '\n' ' ')"
+      if [ $how = off ]; then
+        grepo $o "selftest: the crypto accelerators are off or absent" && ! grepo $o "(accelerated)" \
+          && ok "$b bits, off: only the plain C" || bad "$b bits, off: the accelerators were not off"
+      else
+        grepo $o "(accelerated): ok" && grepo $o "(plain C): ok" && ok "$b bits, on: accelerated and plain C, the same results" \
+          || bad "$b bits, on: not both ways"
+      fi
+      grepo $o "the signature of /mnt/r/INDEX (plain C): good" && ok "$b bits, $how: the INDEX's signature checks in plain C" \
+        || bad "$b bits, $how: the INDEX's signature in plain C"
+      awk '/^==I$/{on=1;next} /^==J$/{on=0} on' $o | grep -qx "name: zork" && ! grepo $o "cannot be checked" \
+        && ok "$b bits, $how: the repository read, its signature checked" || bad "$b bits, $how: pkg info zork from the repository"
+      grep -E "^selftest: (sha256 of|the signature of) .* ms$" $o | sed "s/^selftest: /  time  $b bits, $how: /"
+    done
+  done
+}
+
+case $WHICH in 32) run32 ;; 64) run64 ;; base) runbase 32; runbase 64 ;; lib32) runlib32 ;; guard) runguard ;; plain) runplain ;; cd) runcd ;; qemu) runqemu ;; desk) rundesk ;;
+  *) run32; run64; runbase 32; runbase 64; runlib32; runguard; runplain; runcd; runqemu; rundesk ;; esac
 [ $fail = 0 ] && [ -z "${C4_KEEP_SCRATCH:-}" ] && rm -rf "$W"   # passed: its scratch goes (failed, or C4_KEEP_SCRATCH=1: kept, for a look)
 [ $fail = 0 ] && echo "test-pkg: OK" || { echo "test-pkg: FAILED (logs in $W)"; exit 1; }

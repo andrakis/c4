@@ -434,7 +434,8 @@ extern int sched_halting;
 int sched_halt(int how, char *why);
 // SYS_DISPLAY's operations, and TAKE's flag (include/display.h)
 enum { DISP_TAKE = 0, DISP_STATE = 1, DISP_YIELD = 2, DISP_GIVE = 3, DISP_PIN = 4, DISP_PARKED = 5,
-       DISP_RESUME = 6, DISP_YIELDS = 1 };
+       DISP_RESUME = 6, DISP_INFO = 7, DISP_NOTE = 8,
+       DISP_RECLAIM = 9, DISP_YIELDS = 1 };
 // What SYS_STAT and SYS_FSTAT write, a word each, as many as the caller
 // asks for: SYS_STAT's callers from before M7c ask for none, which is
 // the first four.
@@ -726,6 +727,11 @@ struct vnode {
     int procx;
     int mmaps;                  // shared maps of it (mmap.c): its reads and writes look at them
     int ranext;                 // a disk's file: where its last read ended (vfs.c's read-ahead), -1 none
+    // A file whose last name went (unlink, a rename over it) while it was
+    // open or held: nameless, read and written through its descriptors
+    // as before, until the last of them closes (vn_release: POSIX's
+    // unlink). On a disk its inode waits on the orphan list (ext2_orphan)
+    int orphan;
 };
 enum { PX_PIDDIR = 1, PX_FDDIR = 2, PX_STAT = 3, PX_STATUS = 4, PX_CMDLINE = 5,
        PX_EXE = 6, PX_CWD = 7, PX_FD = 8, PX_SELF = 9, PX_MAPS = 10 };
@@ -1018,6 +1024,9 @@ int  ext2_link(struct e2fs *fs, int dir, char *name, int ino);
 int  ext2_symlink(struct e2fs *fs, int dir, char *name, char *target, int len);   // its inode, or 0
 int  ext2_mkfifo(struct e2fs *fs, int dir, char *name, int mode);                   // ... and so a FIFO (F6)
 int  ext2_rename(struct e2fs *fs, int olddir, char *oldname, int newdir, char *newname);
+int  ext2_rename2(struct e2fs *fs, int olddir, char *oldname, int newdir, char *newname, int keep);
+int  ext2_orphan(struct e2fs *fs, int dir, char *name);
+void ext2_orphan_drop(struct e2fs *fs, int ino);
 int  ext2_chmod(struct e2fs *fs, int ino, int mode);
 int  ext2_stat(struct e2fs *fs, int ino, int *out);   // mode, size, links, uid, gid, mtime, atime, ctime
 int  ext2_utime(struct e2fs *fs, int ino, int atime, int mtime);   // -1 leaves one as it is
@@ -1370,6 +1379,8 @@ struct task {
     int  rgid, egid, sgid;
     int  ngroups;
     int  groups[CR_NGROUPS];
+    int  mmvs;                 // under the MMU, its space's books (mmu.c struct vspace): with mmdir
+    int  mmload;               // ... the space what the kernel makes for a task is made in meanwhile (mmu_load_into)
 };
 // a task's wait_for while it waits on a futex: no task's id
 enum { FX_WAIT = -1000 };
@@ -1798,6 +1809,12 @@ enum {
 // them so (an older c4pc's page 0 is memory there, and reads back what was
 // written: one page, 1 GB). At reset 1 (mmu.c mmu_dir2)
 enum { MMU_DIRPAGES = 0x5c0, MMU_DIRMARK = 0x100 };
+// ... three levels at 64 bits (plan-bigva B2, plan-procspace P5): LEVELS 3,
+// a directory page of 512 entries of 1 GB over mid tables of 2 MB, 512 GB;
+// reads back MMU_DIRMARK | 3 where the machine walks them so. VEND: where
+// user addresses end then, a page multiple (c4pc's MMU_VTOP). At reset two
+// levels (mmu.c mmu_l3)
+enum { MMU_LEVELS = 0x5c4, MMU_VEND = 0x5c8 };
 // Where user addresses start: a user page is mapped at its physical
 // address plus this, and kernel mode reaches it at either (libjs's user
 // window). Memory larger than it keeps the identity map.
@@ -1808,16 +1825,17 @@ enum { MMU_UWIN_BASE = 0x10000000 };   // the window's lowest start
 // ones (MMU_DIRPAGES) reach 2 GB, and then 32 bits' rule holds (mmu.c
 // MMU_WLAST). A sizeof c4lc folds, as MMU_DSHIFT
 #define MMU_UWIN_LAST (0x70000000 - (sizeof(int) >> 3) * 0x40000000)
-// A page table entry's bit the host sets in the kernel's map (UDIR) on a
-// page the kernel or a device has used: it never goes to swap
+// A page table entry's bit the host sets on a page the kernel or a device
+// has used, in the space it walked (kernel mode's: UDIR): it never goes to swap
 enum { PTE_PIN = 0x200 };
-// ... and the bit, in the kernel's map, of a page put out to swap: not
-// present, and the host's slot for it in the entry's upper 20 bits
+// ... and the bit, in a page's own space's entry (mmu.c, "a page's home"),
+// of a page put out to swap: not present, and the host's slot for it in the
+// entry's upper 20 bits
 enum { PTE_SWAP = 0x400 };
-// ... and of a page whose user address other spaces have too, each its
-// own frame there: a fork's copies (mmu.c mmu_fork). Kernel mode reaches
-// it where the running task's own directory (MMU_TDIR) has it, else as
-// the map has it. Such a page neither moves nor goes out.
+// ... and of a page whose user address other spaces have too, each its own
+// frame there, which the host takes from the running task's directory
+// (MMU_TDIR). The engines keep it; C4IX no longer marks any (plan-procspace
+// P4: a fork's copies are each in their own space alone).
 enum { PTE_ALIAS = 0x100 };
 // A page; a CPU's stack for the traps that come from user mode
 enum { MMU_PAGE = 4096, MMU_KSTACK = 262144 };
@@ -1844,6 +1862,7 @@ void c4ix_dbg_loaded(struct task *t);
 void c4ix_dbg_gone(struct task *t);
 int  mmu_uva(int p);                   // a user region's memory as user mode sees it (else P)
 int  mmu_phys(int p);                  // ... and as it is in memory
+int  mmu_kva(struct task *t, int va);  // the kernel's address of T's map's byte at VA, its page made or brought in (mmap.c; 0: none)
 void mmu_init();                       // at boot: tables, and on
 extern int sched_bkl[2];               // the kernel lock (sched.c)
 #define sched_has_bkl() (smp_ncpu < 2 || sched_bkl[0] == cpu_self->id + 1)   // this CPU holds it
@@ -1876,7 +1895,8 @@ enum { MMU_IOPM_USER = 4 | 8 | 16 };
 int  umalloc_stack(int n);             // umalloc, and a guard page below it
 int  mmu_ioperm(struct task *t, int bits);   // SYS_IOPERM
 void mmu_iopm(struct task *t);         // page 0 as T's ids have it now, on this CPU (U3)
-int  mmu_mapfrom(struct task *t, int va, int n);   // SYS_MAPFROM
+int  mmu_mapfrom(struct task *t, int va, int n, int pid);   // SYS_MAPFROM: the view's address, or -1
+int  mmu_viewat(struct task *t, int va, int n, int on);   // a shared map's view there in T's space (ON 0: gone): 0 where T has its own
 // mmap (mmap.c): SYS_MMAN's calls; T's maps written back where WB and they can
 // be, and let go of (its exit, execve, reaping); a fork's child given its
 // parent's (0: no memory); what a write of VN puts in its shared maps, and
@@ -1933,7 +1953,16 @@ extern int loader_uva;
 extern int loader_check;   // --relocheck: the host's relocation held to the C's (loader.c reloc_run)
 extern int loader_memmax;  // one program's data at most: 256 MB, or half the user window (mmu.c), or --data-max (init.c)
 int  umalloc(int n);
+int  umalloc_tozone(int p, int n);     // a -fpic library's code moved where every space has it
 void ufree(int p);
+// A space made before its task (plan-procspace P4): a spawn's, an execve's
+// new image's. What the kernel makes for a task while VS is loaded into
+// (umalloc) is made in it; T takes it, or nobody does and it is dropped.
+// An execve's leftovers go at this CPU's next trap (mmu_retired).
+int  mmu_space_new();                  // 0: none (no window, no memory)
+int  mmu_load_into(int vs);            // what it was, to put back
+void mmu_space_take(struct task *t, int vs);   // T 0: dropped, no task took it
+void mmu_retired();
 // ... T's region at P (where a fork's copies share the address, the one
 // that is T's; T 0: none of those)
 void utfree(struct task *t, int p);
@@ -1981,6 +2010,8 @@ int  uaccessn(int p, int count, int size, int w);   // ... COUNT things of SIZE 
 int  copyin(char *to, int from, int n);             // N bytes of the task's, into the kernel's: 1, or 0 not its
 int  copyout(int to, char *from, int n);
 int  mmu_still_has(struct task *t, int p, int n);   // ... are they in T's memory still
+int  uspace_read(struct task *t, int va, char *buf, int n);    // another task's memory, by its space (plan-procspace P2)
+int  uspace_write(struct task *t, int va, char *buf, int n);
 // ... and a syscall's three words of arguments, in the task's stack: a page
 // checked once, while the task runs here and nothing anywhere is unmapped
 // (mmu_mapgen), for the check is a fifth of what a syscall costs. Only for

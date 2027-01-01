@@ -735,6 +735,35 @@ Not needed after all: `memrchr`, `strverscmp`, `strsignal`, and
 | `0030-less-keys-desktop-terminal` | `less`'s keys where the terminal is no pty: C4IX's libc names any such terminal `/dev/tty` (the console, the desktop Terminal's pipes, which have no `/dev/tty` of their own), so there they are a `dup` of stdin when stdin is that terminal (`less FILE` puts the file on fd 0) |
 | `0031-less-lineno-word` | `less` keeps each line's number in the `sizeof(uint32_t)` bytes before it, not 4: C4IX's `uint32_t` is a word, 8 bytes at 64 bits, and the store wrote over the line's first 4 bytes, so every line showed empty |
 | `0026-ar-size-limit-unsigned` | `ar`'s size limit `MAX10CHARS`, `UINT_MAX-1` in an enum, compared as a `long long` literal (4294967294 at 32 bits): an enum constant is an `int` (C99 6.7.2.2), so it was -2, and with plan-2gb A4's 8-byte `off_t` at 32 bits every member was "bigger than ar can handle" (gcc makes the constant unsigned) |
+| `0033-time-elvis` | `time`'s default format, `getenv("TIME") ? : default_format`, written out: c4lc does not take gcc's `?:` with its middle left out ("bad expression"; C99 has no such form). plan-shtools, 2026-12-31 |
+| `0034-platform-le32-c4lc` | `get_unaligned_le32`, `get_unaligned_be32`, `get_le32` and `move_from_unaligned32` put the four bytes together, in functions: they were gcc statement expressions (unxz's `xz_dec_stream.c`: "bad expression"), and C4IX's `uint32_t` is a word, 8 bytes at 64 bits, which their 4-byte `memcpy` filled only half of (gunzip's trailer, `od` and `hexdump`); and `bb_bswap_64` is libc's `bswap_64` at 32 bits too (`sha512sum`): `bb_bswap_64.c` is no unit the 64-bit host builds link. plan-shtools, 2026-12-31 |
+| `0035-dd-bs-max-signed-size` | `dd`'s largest block is `LONG_MAX`: C4IX's `size_t` is signed, so `((size_t)-1L)/2` was 0 and every `bs=` was "not in 1..0 range". plan-shtools, 2026-12-31 |
+| `0036-unzip-headers-c4lc` | `unzip`'s local, central-directory and end-of-directory headers filled field by field from the bytes read (`FIX_ENDIANNESS_*`): c4lc has no packed structs, so the fields were not at their bytes' offsets, and `uint32_t` is 8 bytes at 64 bits; the central directory's fields copied into the local header's one by one; the `BUG` size checks left out. plan-shtools, 2026-12-31 |
+
+The re-vendor of 2026-12-31 (plan-shtools, the user's three groups) added,
+to both builds: `pwd`, `kill`, `killall` and `test` (with `[` and `[[`),
+which `c4ix-sh` has only as builtins, and a builtin is not what a program
+can run (perl's `` `pwd` `` and `Cwd`'s `/bin/pwd`, `find -exec test`,
+`xargs kill`): those three and `[` are in `/bin`. In `/usr/bin`: `dd`, `du`,
+`cksum`, `sum`, `md5sum`, `sha1sum`, `sha256sum`, `sha512sum`, `base64`,
+`nohup`, `tty`, `yes`, `nproc`, `printenv`, `which`, `time`, `truncate`,
+`link`, `unlink`, `tac`, `rev`, `fold`, `paste`, `nl`, `expand`, `unexpand`,
+`split`, `strings`, `hexdump`, `xxd`, `watch`, `cal`, `factor`, `tsort`,
+`usleep`, `logname`, `shuf`, and `gzip`, `zcat`, `bzip2`, `bunzip2`, `bzcat`,
+`unxz`, `xzcat`, `unzip`, `cpio` and `patch`. `gunzip` stays C4IX's
+`/bin/gunzip` (Busybox's is in `/usr/busybox/bin`). Busybox has no `join` or
+`pathchk`. `test-c4ix-shtools` runs each on fixed inputs at 32 and 64 bits
+(`src/c4ix/tests/shtools.sh`, by `/bin/ash`; `shtools.xz` and `shtools.zip`
+are its data, which nothing in C4IX makes).
+
+At 64 bits with ILP64, c4lc's default (`int` a word: plan-lp64), `md5sum`,
+`sha1sum`, `sha256sum`, `gzip` and `zcat` (and Busybox's own `gunzip`) are
+wrong: their hashes and crc are 32-bit arithmetic that has to wrap. So the
+default 64-bit disk leaves their names out (`src/c4pc/busybox-ilp64-off.txt`,
+read by `src/c4pc/disk64.sh` and `test-c4ix-shtools`, which checks that
+they are absent there); with `PORTS_LP64=1`, Busybox LP64, they are in and
+right (`make PORTS_LP64=1 test-c4ix-shtools`). Put them back -- take the
+file away -- when LP64 is the 64-bit disk's default.
 
 The re-vendor of 2026-12-27 (plan-shell D11) added `timeout`, `seq`, `less`,
 `uptime`, `reset`, `clear` and `stty` to both builds (`src/tests/bbport/bb-config.sh`),

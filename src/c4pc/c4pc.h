@@ -75,6 +75,14 @@ typedef int64_t wfield;
 #else
 typedef word wfield;
 #endif
+/* a user address where the MMU's tables may be the 64-bit kind (plan-bigva
+ * B2): 64 bits in both of c4pcw64.elf's copies, so that the engines' table
+ * (struct engops) is one type for both; a 32-bit-only build's is its word */
+#if WB == 8 || defined(C4PC_WSECOND)
+typedef uint64_t uva;
+#else
+typedef uint32_t uva;
+#endif
 /* a word's bytes, low first, at p */
 static inline word word_le(const uint8_t *p) {
   uword v = 0;
@@ -354,13 +362,21 @@ typedef struct blkdev {
 /* ---- the MMU's registers, a window at 0x500 (mmu.c, libjs/mmu.js) ---- */
 #define MMU_BASE  0x500
 #define MMU_END   0x540
-/* ... and its second window, after the world's: MMU_DIRPAGES (mmu.c) */
+/* ... and its second window, after the world's: MMU_DIRPAGES, MMU_LEVELS,
+ * MMU_VTOP, MMU_ASID (mmu.c) */
 #define MMU2_BASE 0x5c0
 #define MMU2_END  0x5e0
 /* a C4IX page table entry's bits the host looks at (src/c4bb/sim/arena.js) */
 #define PTE_PIN   0x200
 #define PTE_SWAP  0x400
 #define PTE_ALIAS 0x100   /* ... a fork's: the running task's directory (tdir) has its frame */
+/* ... and a page out's swap slot, its bits from 12: 20 of them in a 4-byte
+ * entry, 40 in an 8-byte one (plan-bigva B2) */
+#if WB == 8
+#define PTE_SLOT_MASK ((uint64_t)0xffffffffffULL)
+#else
+#define PTE_SLOT_MASK 0xfffffu
+#endif
 
 /* ---- a file's bytes: shared by the drive that holds it and every fd
  * open on it, freed when the last lets go (a file the ramdisk brought
@@ -473,6 +489,19 @@ typedef struct mmu {
    * levels reach 2 GB (MMU_DIRPAGES 2, C4IX's mmu_dir2); 0 at reset: one
    * page, 1 GB, as every kernel before it */
   int dir2;
+  /* plan-bigva B2 (64-bit tables only; c4pcw64.elf's 32-bit copy walks
+   * them too): levels, 2 or 3 (MMU_LEVELS; above); vtop, the end of user
+   * addresses with three, 0 for their reach, 512 GB (MMU_VTOP). Pages past
+   * the arrays (limit) are cached in stlb, a 4-way table of STLB_SETS sets
+   * made on first use, its entries tagged by a generation of the space's
+   * ASID (MMU_ASID): asid the running one, agen each ASID's generation,
+   * cgen asid's own now, gen the last handed out, floor the last flush of
+   * them all (an entry is good when its gen is cgen and cgen is past
+   * floor). tagged: the kernel has written MMU_ASID since the reset, so a
+   * PTBR write leaves stlb alone; until then it flushes it, as the arrays */
+  uint64_t vtop;
+  struct stlb_e { u32 vpn, gen; i32 frame; u32 rights; } *stlb;
+  u32 *agen; u32 asid, cgen, gen, floor; int tagged;
 #endif
 } mmu;
 
@@ -648,6 +677,7 @@ typedef struct par par;
 smp *smp_new(machine *m0, int n, i32 quantum);
 int smp_run(smp *s, i64 max_cycles);
 int smp_op(machine *m, word op);        /* CPUI ... IPI, on the CPU that runs it */
+int smp_atomic(machine *m, word op);    /* CAS, XCHG, FADD: with CPUs or without */
 i64 machine_clock(machine *m);         /* the machine's cycles: the round robin's with CPUs */
 void smp_cpu_reset(machine *m);        /* as at power-on, and when a CPU is started */
 /* the parallel engine (par.c): the CPUs other than 0 on the host's own,
@@ -713,7 +743,7 @@ int dev_opcode_by_name(const char *name);
 void dev_con_bytes(machine *m, const u8 *b, u32 n);
 /* the bytes at addr up to a NUL, at most max, as a C string (static buffer
  * of the caller's) */
-u32 dma_cstring(machine *m, u32 addr, char *out, u32 max);
+u32 dma_cstring(machine *m, uword addr, char *out, u32 max);
 
 /* the MMU (mmu.c) */
 mmu *mmu_new(machine *m);              /* fitted, off until the guest turns it on */
@@ -745,11 +775,11 @@ word mmu_phys(mmu *u, word x);       /* an atomic's word: its physical address, 
 void mmu_st8(mmu *u, word x, word v);
 int mmu_block(mmu *u, word op);         /* MSET, MCMP, MCPY in user mode */
 word mmu_peek(mmu *u, word pc);
-i64 mmu_dma_check(mmu *u, u32 addr, i32 len, int write, int pin);
+i64 mmu_dma_check(mmu *u, uva addr, i32 len, int write, int pin);
 /* the kernel's map of user addresses (arena.js pteWord, kernelPte, kernelPhys) */
-i64 pte_word(machine *m, u32 dir, u32 va);
-word kernel_pte(machine *m, u32 udir, u32 x);
-i64 kernel_phys(machine *m, u32 udir, u32 x, int pin);
+i64 pte_word(machine *m, u32 dir, uva va);
+word kernel_pte(machine *m, u32 udir, uva x);
+i64 kernel_phys(machine *m, u32 udir, uva x, int pin);
 
 /* the engine's, for mmu.c and the devices: a word's load and store at
  * any address (m_ld32 and m_st32 are their names on the 32-bit machine) */
@@ -914,6 +944,7 @@ void gui_redraw_all(gui *g);
 int gui_thumb(gui *g, u32 *out, int w, int h);   /* the canvas shown, scaled (hv.c THUMB) */
 int gui_pointer(gui *g, int *x, int *y);
 void gui_stats(gui *g, u32 *commands, u32 *presents, u32 *events, u32 *flips);
+void gui_rings(gui *g, u32 *commands, uint64_t *cwords, u32 *events, uint64_t *ewords);
 /* the screen's modes (pc.c: screen.c's), the one it is in; one the guest
  * asked for (MODE), taken; the screens: which is shown, how many switches */
 void gui_set_modes(gui *g, const int *w, const int *h, int n, int cw, int ch);
@@ -922,11 +953,11 @@ void gui_mode_now(gui *g, int w, int h);
 int gui_screen(gui *g);
 u32 gui_switches(gui *g);
 /* memory as a device reaches it (dev.c), and a space's own (mmu.c) */
-i64 dev_dma(machine *m, u32 addr, i32 len, int write, int pin);
-u32 dev_dma_read(machine *m, u32 addr, u32 len, u8 *out);
-u32 dev_dma_write(machine *m, u32 addr, const u8 *b, u32 len);
-int dev_dma_probe(machine *m, u32 addr, u32 len, int write);   /* a user task's: its page fault now */
-i64 mmu_dma_space(machine *m, u32 ptbr, u32 addr, i32 len, int write);
+i64 dev_dma(machine *m, uword addr, i32 len, int write, int pin);
+u32 dev_dma_read(machine *m, uword addr, u32 len, u8 *out);
+u32 dev_dma_write(machine *m, uword addr, const u8 *b, u32 len);
+int dev_dma_probe(machine *m, uword addr, u32 len, int write);   /* a user task's: its page fault now */
+i64 mmu_dma_space(machine *m, u32 ptbr, uva addr, i32 len, int write);
 word mmu_ptbr(mmu *u);
 /* ---- a machine's engine (engops.c; plan-mixedword) ----
  * what the devices, the platform and the hypervisor ask of a machine's
@@ -948,10 +979,11 @@ struct engops {
   int (*par_after)(smp *s, int r, i32 *status);
   void (*par_shutdown)(smp *s);
   i64 (*machine_clock)(machine *m);
-  i64 (*kernel_phys)(machine *m, u32 udir, u32 x, int pin);
-  i64 (*kernel_pte)(machine *m, u32 udir, u32 x);
-  i64 (*mmu_dma_check)(mmu *u, u32 addr, i32 len, int write, int pin);
-  i64 (*mmu_dma_space)(machine *m, u32 ptbr, u32 addr, i32 len, int write);
+  /* user addresses: uva, one type in both copies (plan-bigva B2) */
+  i64 (*kernel_phys)(machine *m, u32 udir, uva x, int pin);
+  i64 (*kernel_pte)(machine *m, u32 udir, uva x);
+  i64 (*mmu_dma_check)(mmu *u, uva addr, i32 len, int write, int pin);
+  i64 (*mmu_dma_space)(machine *m, u32 ptbr, uva addr, i32 len, int write);
   i64 (*mmu_ptbr)(mmu *u);
   void (*dbg_wacc)(machine *m, uint64_t pa, u32 n, int acc, int how);
   void (*dbg_wrange)(machine *m, uint64_t pa, uint64_t n, int acc, int how);

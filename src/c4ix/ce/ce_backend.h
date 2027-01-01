@@ -5,7 +5,11 @@
 // above this, so another database is one more file beside ce_ces1.c that
 // fills in a struct ce_be, and test-ce-db runs against it (cedb -b NAME).
 
+#ifdef CE_HOST
+#include "ce-host.h"          // built on a host to work on it (tools/ce/cedb-host.sh)
+#else
 #include "c4ix_user.h"
+#endif
 
 // the tables, and each one's fields in order (CES1's files, ces1.mjs's TABLES)
 enum { CE_IMAGES, CE_FILES, CE_IMGFILES, CE_FUNCS, CE_SYMS, CE_ROWS, CE_REFS, CE_PATCHES, CE_LOCALS,
@@ -60,7 +64,12 @@ struct ce_be {
 };
 
 extern struct ce_be ce_ces1;
+extern struct ce_be ce_pgx;               // cepg.c: PostgreSQL's (cedb -b pg)
 extern char ce_err[256];
+// cedb.c's: moved on whenever a backend finds a build changed under it (one
+// dropped and loaded again with the same id), so that what cedb keeps
+// between requests (CMP's sides) is worked out again
+extern int ce_gen;
 
 // cedb.c's: unsigned order of two fields as read
 int ce_ucmp(int a, int b);
@@ -80,6 +89,10 @@ struct c4rx {
     int W, dataoff;                       // the image's word in bytes, where its data starts in the file
 };
 int c4rx_decode(struct ce_be *be, int func, struct c4rx *x, int names);
+// 0, or a backend's way to function FUNC's references (of image record IM),
+// called before c4rx_decode reads them: cedb -b pg's one query, which puts
+// them where its CE_REFS records come from. 0, or -1 (they cannot be read)
+extern int (*c4rx_prep)(struct ce_be *be, int func, int *im);
 void c4rx_free(struct c4rx *x);
 int c4rx_text(struct ce_be *be, struct c4rx *x, int k, char *out, int max);
 char *c4rx_opname(int op, char *out);

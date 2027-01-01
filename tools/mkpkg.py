@@ -597,6 +597,8 @@ def comp_match(pat, path):
 # and left every program 0644, so that a system whose base it upgraded found
 # no /bin/sh to run at its next boot)
 GUARD = 'pkg-new-second'
+# what lib32-32 depends on, which only lib32-guard-32 provides (below, "lib32")
+LIB32_GUARD = 'lib32-needs-new-pkg'
 # calls: one past the last system call the system's libraries know (c4ix.h's
 # SYS_TOP), which pkg holds against the running kernel's (pkg.c, hold_back)
 m = re.search(r'^\s*SYS_TOP\s*=\s*(\d+)', open(os.path.join(args.root, 'src', 'c4ix', 'c4ix.h')).read(), re.M)
@@ -775,7 +777,25 @@ if not args.no_system:
                 if pkgabi.is_lib(ipath):
                     l32.links[ipath] = t
             if l32.files:
+                # a pkg from before compat32 C6 (2026-12-27) finds lib32-32 by its
+                # name at any arch and puts its files where they say, /lib: over
+                # the 64-bit system's own libraries. So lib32-32 depends on a name
+                # only an ix32 package provides. pkg looks a package's depends up
+                # at its arch since C6 (ix32 here), and before it at the running
+                # system's (ix64), where no package has the name: such a pkg
+                # refuses, saying "lib32-needs-new-pkg: no repository has it".
+                # lib32-guard-32, which provides it, holds no file, the one
+                # package made with none; its own depends (lib32) keep the old pkg
+                # from it too (docs/c4ix-packages.md, "Old pkgs and lib32-32").
+                # And GUARD, as every package of the system's (test-pkg-keep.sh)
+                l32.st['depends'] = GUARD + ' ' + LIB32_GUARD
                 pkgs.append(l32)
+                pkgs.append(Pkg({'package': 'lib32-guard', 'group': 'system', 'provides': LIB32_GUARD, 'depends': 'lib32',
+                                 'summary': 'Keeps lib32-32 from a pkg too old to put it at /lib32',
+                                 'description': 'No files: what lib32-32 depends on. A pkg from before 2026-12-27 would'
+                                                ' put lib32-32\'s libraries at /lib, over the 64-bit system\'s own; it'
+                                                ' cannot find this package, and refuses both. Upgrade base first.',
+                                 'licence': 'none', 'publish': 'yes'}, arch, f'1-c4.{c4count}', c4time))
 
 # ---- the groups: packages that only depend ----
 groups_txt = [d for d in args.descs if os.path.basename(d) == 'groups.txt']

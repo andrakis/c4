@@ -6,7 +6,7 @@
  * file's, the same types at either word. */
 #include "c4pc.h"
 
-static i64 eo_kernel_pte(machine *m, u32 udir, u32 x) { return kernel_pte(m, udir, x); }
+static i64 eo_kernel_pte(machine *m, u32 udir, uva x) { return kernel_pte(m, udir, x); }
 static i64 eo_mmu_ptbr(mmu *u) { return mmu_ptbr(u); }
 static void eo_dbg_wacc(machine *m, uint64_t pa, u32 n, int acc, int how) { dbg_wacc(m, (uword)pa, n, acc, how); }
 static void eo_dbg_wrange(machine *m, uint64_t pa, uint64_t n, int acc, int how) { dbg_wrange(m, (uword)pa, (uword)n, acc, how); }

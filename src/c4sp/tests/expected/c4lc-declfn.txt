@@ -7,4 +7,5 @@ bye, calls 22
 hello, calls 23
 bye, calls 33
 sizes: 1 1
+probe: 1
 version 3, calls 33

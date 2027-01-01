@@ -90,10 +90,12 @@ export class Arena {
     this.watch = null;
     // The user window (libjs/c4m.js kpa): kernel mode hands a device a
     // user task's address as readily as its own. 0: none. udir: the
-    // kernel's map of user addresses, 0 for none (an offset, then).
+    // directory it goes by, 0 for none (an offset, then): the last any
+    // CPU wrote, each CPU's own being its machine's (kudir).
     this.uwin = 0;
     this.udir = 0;
     this.dmaTdir = -1;
+    this.dmaUdir = -1;
   }
 
   // The running task's directory, where a page of the window is marked
@@ -103,6 +105,16 @@ export class Arena {
     if (this.dmaTdir >= 0) return this.dmaTdir;
     const m = this.io && this.io.machine;
     return m ? m.tdir | 0 : 0;
+  }
+  // ... and kernel mode's way into user addresses there (UDIR): since
+  // plan-procspace P3 each CPU's is its running task's own directory, so
+  // the CPU at the device's (Devices.machine), or the asker's while par.js
+  // serves another CPU's request (dmaUdir, -1 for none); with neither, the
+  // last any CPU wrote (udir)
+  kudir() {
+    if (this.dmaUdir >= 0) return this.dmaUdir;
+    const m = this.io && this.io.machine;
+    return m && m.udir !== undefined ? m.udir | 0 : this.udir;
   }
 
   // ---- what devices do at an address the guest gave them ----
@@ -123,7 +135,8 @@ export class Arena {
     addr = addr >>> 0;
     if (this.dmaCtx) return this.dmaCtx.dmaCheck(addr, len, write, pin);
     if (this.uwin && addr >= this.uwin) {
-      if (this.udir) return kernelPhys(this.i32, this.size, this.udir, addr, pin, this.ktdir());
+      const ud = this.kudir();
+      if (ud) return kernelPhys(this.i32, this.size, ud, addr, pin, this.ktdir());
       const off = addr - this.uwin;
       return off < this.size ? off : -1;
     }
@@ -187,8 +200,9 @@ export class Arena {
   // unless WRITE, which makes it); null if it is not out.
   dmaSwapped(va, write = false) {
     const io = this.io;
-    if (this.dmaCtx || !this.udir || !io || !io.swapPages) return null;
-    const pte = kernelPte(this.i32, this.size, this.udir, va);
+    const ud = this.kudir();
+    if (this.dmaCtx || !ud || !io || !io.swapPages) return null;
+    const pte = kernelPte(this.i32, this.size, ud, va);
     if ((pte & 1) || !(pte & PTE_SWAP)) return null;
     const slot = pte >>> 12;
     let page = io.swapPages.get(slot) || null;

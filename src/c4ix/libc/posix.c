@@ -758,6 +758,18 @@ int tcflush(int fd, int q) {
     return isatty(fd) ? 0 : -1;
 }
 int tcdrain(int fd) { return isatty(fd) ? 0 : -1; }
+int tcflow(int fd, int action) {
+    if (action < TCOOFF || action > TCION) { errno = EINVAL; return -1; }
+    return isatty(fd) ? 0 : -1;
+}
+int tcsendbreak(int fd, int duration) { return isatty(fd) ? 0 : -1; }
+// ctermid: the controlling terminal by the name POSIX allows for it
+char *ctermid(char *s) {
+    static char b[L_ctermid];
+    if (!s) s = b;
+    strcpy(s, "/dev/tty");
+    return s;
+}
 
 int ttyname_r(int fd, char *buf, int n) {
     char t[24];
@@ -903,6 +915,14 @@ char *getlogin() {
     errno = ENXIO;
     return 0;
 }
+// ... into BUF, of N bytes (Busybox's logname): 0, or the errno
+int getlogin_r(char *buf, size_t n) {
+    char *s;
+    if (!(s = getlogin())) return errno;
+    if (strlen(s) >= n) return ERANGE;
+    strcpy(buf, s);
+    return 0;
+}
 
 // ---- the system's limits ----
 static long ncpus() {
@@ -910,6 +930,20 @@ static long ncpus() {
     // task slot 0 is there whenever this runs; its record says the machine's processors
     if (__c4ix_sys(KS_TASKINFO, 0, (long)out, 0) > 0 && out[21] > 0) return out[21];
     return 1;
+}
+// The processors a task may run on (sched.h; Busybox's nproc): all of the
+// machine's, the first N bits of MASK, its other SIZE bytes 0. C4IX
+// keeps no affinity a program sets. 0, or -1 (EINVAL: too small for them)
+int sched_getaffinity(int pid, size_t size, void *mask) {
+    unsigned char *m;
+    long k, i;
+    k = ncpus();
+    if (size * 8 < k) { errno = EINVAL; return 0 - 1; }
+    m = (unsigned char *)mask;
+    memset(m, 0, size);
+    i = 0;
+    while (i < k) { m[i / 8] = m[i / 8] | (1 << (i % 8)); ++i; }
+    return 0;
 }
 long sysconf(int name) {
     switch (name) {

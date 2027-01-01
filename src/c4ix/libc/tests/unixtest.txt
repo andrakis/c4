@@ -55,6 +55,10 @@ exitflush: exit, the file never closed: 2500 bytes
 exitflush: atexit, the file never closed: 2500 bytes
 exitflush: the atexit function on return from main: atexit ran
 exitflush: fflush(0) 0, the file 3 bytes
+termx: ITIMER_REAL 0, TCSANOW 0, TCOON 1
+termx: on a file, tcflow -1 ENOTTY, tcsendbreak -1
+termx: a bad action -1 EINVAL
+termx: ctermid /dev/tty /dev/tty
 va_arg: 1 131 then -5000000000 7
 va_end: 1(2,15000) 2(3,15000) 3(4,15000) 4(5,15000) 5(6,15000) 6(0,15000)
  many: a b c d e f g h i j k l m n o p q r s t u v w x y z A B C D E F G H I J K L M N

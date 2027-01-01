@@ -29,6 +29,8 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <sys/time.h>
+#include <termios.h>
+#include <sys/time.h>
 #include <signal.h>
 #include <poll.h>
 #include <sys/statvfs.h>
@@ -885,6 +887,28 @@ static void test_exitflush() {
     unlink("/tmp/ut-flush0");
 }
 
+// tcflow, tcsendbreak and ctermid (plan-perl P4); ITIMER_REAL and the
+// termios constants are #defines, as a program's #if needs
+static void test_termx(void) {
+    char b[L_ctermid];
+    int fd, a, s;
+    fd = open("/tmp/ut-term", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+#if defined(ITIMER_REAL) && defined(TCSANOW) && defined(TCOON)
+    printf("termx: ITIMER_REAL %d, TCSANOW %d, TCOON %d\n", ITIMER_REAL, TCSANOW, TCOON);
+#else
+    printf("termx: no #defines\n");
+#endif
+    a = tcflow(fd, TCOON);
+    s = tcsendbreak(fd, 0);
+    printf("termx: on a file, tcflow %d %s, tcsendbreak %d\n", a, errno == ENOTTY ? "ENOTTY" : "?", s);
+    errno = 0;
+    a = tcflow(0, 9);
+    printf("termx: a bad action %d %s\n", a, errno == EINVAL ? "EINVAL" : "?");
+    printf("termx: ctermid %s %s\n", ctermid(b), ctermid(0));
+    close(fd);
+    unlink("/tmp/ut-term");
+}
+
 int main(int argc, char **argv) {
     int ok;
     if (argc >= 3 && !strcmp(argv[1], "lockprobe")) return lockprobe(argv[2]);
@@ -920,6 +944,7 @@ int main(int argc, char **argv) {
     test_pollerr();
     test_poll_eintr();
     test_exitflush();
+    test_termx();
     va_wide("va_arg", 1, 131LL, "then", -5000000000LL, 7);
     va_nest("va_end", 1, 2, 3, 4, 5, 6, 0, 0);
     va_many("many:", "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t",

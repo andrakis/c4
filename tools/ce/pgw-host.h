@@ -35,4 +35,8 @@ static long uresolve(char *s) {
     if (inet_aton(s, &a)) return (long)ntohl(a.s_addr);
     return 0;
 }
+// cedb's units built with int a word (tools/ce/cedb-host.sh, CE_ILP64=1): pgwire.c too
+#if defined(CE_ILP64) && !defined(CE_HOST_H)
+#define int long
+#endif
 #endif

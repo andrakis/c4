@@ -53,44 +53,145 @@ static char *answers_path = "/tmp/installer.answers";
 static int cfd = 0 - 1, cpid = 0 - 1, ceof;
 static char cbuf[4096];
 static int clen;
-static int child_start(char **av, int n) {
+// c4si is root's. As a user it runs through doas on a pty of the desktop's
+// (shell.c, desk_admin_spawn: the same call as the Packages window's
+// changes), doas's controlling terminal, where doas asks for the password
+// and the window types it. The password: where doas asks for it each time
+// (doas.conf without persist) the one the desktop's box took, kept while the
+// window is open and wiped when it closes; with persist none (doas -n), and
+// asked for again in a box of the window's when the five minutes are over.
+enum { A_IPW = 96, CA_NONE = 0, CA_NEED = 1, CA_BAD = 2, CA_DENIED = 3 };
+static char ipw[130], ipw_box[130];
+static int cpty, cpw_sent, cauth, cdone, cst, cask;
+static char cav_s[1200];
+static char *cav[24];
+static int cav_n;
+static int child_spawn() {
     long p[2];
-    int s1, s2;
+    int s1, s2, k, n;
+    char *dv[28];
+    cpw_sent = 0; cauth = CA_NONE; cdone = 0; cst = 0 - 1; ceof = 0; clen = 0; cask = 0;
+    if (ugeteuid()) {
+        n = 0;
+        dv[n++] = "doas";
+        if (!ipw[0]) dv[n++] = "-n";
+        dv[n++] = "/bin/c4si";
+        k = 1;
+        while (k < cav_n) dv[n++] = cav[k++];
+        dv[n] = 0;
+        cpty = 1;
+        if ((cpid = desk_admin_spawn(dv, &cfd)) <= 0) { cpid = 0 - 1; cfd = 0 - 1; return 0 - 1; }
+        return 0;
+    }
+    cpty = 0;
     if (upipe(p) < 0) return 0 - 1;
     ucloexec(p[0], 1);
     s1 = udup(1); s2 = udup(2);
     ucloexec(s1, 1); ucloexec(s2, 1);
     udup2(p[1], 1); udup2(p[1], 2); uclose(p[1]);
-    // c4si is root's: as a user, through doas (the desktop asked for the
-    // administrator first, and persist lets this one through: shell.c, NR5b)
-    if (ugeteuid()) {
-        char *dv[24];
-        int k;
-        dv[0] = "doas"; dv[1] = "-n"; dv[2] = "/bin/c4si";
-        k = 1;
-        while (k < n && k < 21) { dv[k + 2] = av[k]; ++k; }
-        dv[k + 2] = 0;
-        cpid = spawn("/bin/doas", k + 2, dv);
-    } else cpid = spawn("/bin/c4si", n, av);
+    cpid = spawn("/bin/c4si", cav_n, cav);
     udup2(s1, 1); udup2(s2, 2); uclose(s1); uclose(s2);
     if (cpid < 0) { uclose(p[0]); return 0 - 1; }
-    cfd = p[0]; ceof = 0; clen = 0;
+    cfd = p[0];
     return 0;
+}
+// c4si with AV (N words, AV[0] "c4si"): its words kept, for a second start
+// once doas has its password
+static int child_start(char **av, int n) {
+    int k, at, l;
+    at = 0; cav_n = 0;
+    k = 0;
+    while (k < n && k < 21) {
+        l = ustrlen(av[k]);
+        if (at + l + 1 > 1200) break;
+        memcpy(cav_s + at, av[k], l + 1);
+        cav[cav_n++] = cav_s + at;
+        at = at + l + 1;
+        ++k;
+    }
+    cav[cav_n] = 0;
+    return child_spawn();
+}
+// 1 if S has W in it, case aside
+static int c_has(char *s, char *w) {
+    int n, k;
+    n = ustrlen(w);
+    while (*s) {
+        k = 0;
+        while (k < n && s[k] && utolower(s[k]) == utolower(w[k])) ++k;
+        if (k == n) return 1;
+        ++s;
+    }
+    return 0;
+}
+// a line of doas's own on the pty: what it means kept, and 1 (not c4si's)
+static int doas_line(char *l) {
+    if (!cpty) return 0;
+    // the end of the password's line, once it was typed
+    if (!l[0] && cpw_sent == 1) { cpw_sent = 2; return 1; }
+    if (c_has(l, "authentication required")) { cauth = CA_NEED; return 1; }
+    if (c_has(l, "authentication failed")) { cauth = CA_BAD; return 1; }
+    if (c_has(l, "doas: ") && c_has(l, "not permitted")) { cauth = CA_DENIED; return 1; }
+    // its record of the command ("alice ran command ... as root"), its prompt
+    return c_has(l, " ran command ") || c_has(l, "password:");
 }
 // the next whole line into OUT: 1; 0 none yet; -1 the child has ended
 static int child_line(char *out, int max) {
     int i, k, n, a;
+    long st[2];
+    char *say;
     while (1) {
+        if (cask) return 0;                // the password box is up
         i = 0; while (i < clen && cbuf[i] != 10) ++i;
         if (i < clen || ceof || clen >= 4095) {
-            if (i == clen && clen == 0) return 0 - 1;
+            if (i == clen && clen == 0) {
+                // doas would not run it as it was: its password asked for
+                // (a box, then c4si again), or what it said as c4si's words
+                if (cauth == CA_NEED || cauth == CA_BAD) {
+                    if (cfd >= 0) uclose(cfd);
+                    cfd = 0 - 1;
+                    cask = 1;
+                    ipw_box[0] = 0;
+                    wk_passbox(iwin, A_IPW, "Administrator", cauth == CA_BAD ? "Wrong password. c4si is the administrator's: your password:"
+                                                                             : "c4si is the administrator's: doas asks for your password again.", ipw_box, 129);
+                    return 0;
+                }
+                if (cauth == CA_DENIED) {
+                    cauth = CA_NONE;
+                    say = "c4si: doas says you may not act as the administrator (/etc/doas.conf: the wheel group)\n";
+                    clen = ustrlen(say); memcpy(cbuf, say, clen);
+                    continue;
+                }
+                return 0 - 1;
+            }
             k = 0; while (k < i && k < max - 1) { out[k] = cbuf[k]; ++k; }
             while (k > 0 && out[k - 1] == 13) --k;
             out[k] = 0;
             if (i < clen) ++i;
             k = 0; while (i + k < clen) { cbuf[k] = cbuf[i + k]; ++k; }
             clen = k;
+            if (doas_line(out)) continue;
             return 1;
+        }
+        if (cpty) {
+            // doas asks without a newline: the password typed once it has
+            cbuf[clen] = 0;
+            if (ipw[0] && !cpw_sent && c_has(cbuf, "password:")) {
+                write(cfd, ipw, ustrlen(ipw));
+                write(cfd, "\n", 1);
+                cpw_sent = 1;
+                clen = 0;
+            }
+            n = cfd >= 0 ? uread(cfd, cbuf + clen, 4095 - clen) : 0;
+            if (n > 0) { clen = clen + n; continue; }
+            if (cdone) { ceof = 1; continue; }
+            st[0] = 0; st[1] = 0;
+            if (uwaitpid(cpid, st, UWNOHANG) != cpid) return 0;
+            // ended: what it wrote before then read, the next time round
+            cst = st[1] ? 0 - 1 : st[0];
+            cpid = 0 - 1;
+            cdone = 1;
+            continue;
         }
         a = uavail(cfd);
         if (a == 0) return 0;
@@ -104,9 +205,29 @@ static int child_end() {
     int st;
     if (cfd >= 0) uclose(cfd);
     cfd = 0 - 1;
-    st = cpid >= 0 ? uwait(cpid) : 0 - 1;
+    st = cpid >= 0 ? uwait(cpid) : cpty ? cst : 0 - 1;
     cpid = 0 - 1;
+    cask = 0;
     return st;
+}
+// the password the desktop's box took for Install C4IX, where doas asks
+// for it each time (shell.c's admin_answer): kept while the window is open
+void installer_pw(char *pw) { ui_ncpy(ipw, pw, 130); }
+// the window's own box answered: c4si again with that password, or what
+// doas would not do said as c4si's words
+static void pw_answer(int yes) {
+    char *say;
+    if (!cask) return;
+    cask = 0;
+    if (yes && ipw_box[0]) {
+        ui_ncpy(ipw, ipw_box, 130);
+        memset(ipw_box, 0, 130);
+        if (child_spawn() == 0) return;
+        say = "c4si: doas could not be started\n";
+    } else say = "c4si: the administrator's password was not given\n";
+    memset(ipw_box, 0, 130);
+    cauth = CA_NONE; cdone = 1; ceof = 1; cpid = 0 - 1; cst = 0 - 1;
+    clen = ustrlen(say); memcpy(cbuf, say, clen);
 }
 
 // ---- small things ----
@@ -1810,11 +1931,17 @@ int installer_ask_close(struct win *w) {
 }
 void installer_close(struct win *w) {
     if (cpid >= 0) { ukill(cpid, SIGTERM); child_end(); }
+    else if (cfd >= 0) child_end();
+    cask = 0;
+    memset(ipw, 0, 130); memset(ipw_box, 0, 130);
     job = J_NONE;
     iwin = 0;
     if (quit_after) { out("closed", 0); desk_quit(); }
 }
-void installer_answer(struct win *w, int action, int yes) { mark_win_dirty(w); }
+void installer_answer(struct win *w, int action, int yes) {
+    if (action == A_IPW) pw_answer(yes);
+    mark_win_dirty(w);
+}
 // Shut Down or Restart from Go while it installs: asked to wait (1: taken)
 int installer_before_power(char *cmd) {
     struct win *w;

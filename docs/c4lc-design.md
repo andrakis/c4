@@ -3476,3 +3476,55 @@ with and without the mask. Each is held to glibc's output, at 32 bits (MMU
 on and off) and at 64 bits (test-c4ix-libc64). perl 5.40 doesn't need this:
 its JMPENV_PUSH is `switch (setjmp(...))`. flex's `x = setjmp()`, which its
 fork rewrote, would compile unchanged now.
+
+### 14.53 A function returning a function pointer, its name in parentheses (plan-perl P2, 2026-12-30)
+
+`void *(*(p()))() { return &NAME; }` is perl's Configure's probe of every
+function: about 400 of them. p is a function returning a pointer to a
+function returning `void *`, written with its name and parameter list in
+parentheses. 14.38's p:fnretfn read `T (*f(A))(B)` only, so c4lc said
+"expected ) in a function pointer declarator". Configure then took every
+function for missing: sigaction, snprintf, readlink, copysign and the
+rest. p:fnretfn? and p:fnretfn now take the parenthesized name too.
+c4lc_declfn.c has the probe's form (gcc's answer). c4fc is unchanged, as
+it was for 14.38.
+
+### 14.54 `c ? p : NULL`, and `*fp` as a value (plan-perl P3, 2026-12-30)
+
+`?:` took its type from its second branch unless the usual arithmetic
+conversions applied, so `c ? p : NULL` was a `void *` and `c ? p : 0` an
+int. C (6.5.15p6) gives both p's type: a null pointer constant takes the
+other operand's. perl's `OpSIBLING(o)` is
+`(0 + (o)->op_moresib ? (o)->op_sibparent : NULL)`, and a member of it was
+"not a struct" (builtin.c, op.c, peep.c, sv.c, universal.c). g:npcarm?
+(a pointer first, then `0` or `0` cast to a pointer) makes the result the
+pointer's type, in g:condtype and g:condexpr. It's a word either way, so
+only the type changes, never the code. `(c ? ip : 0) + 1` is now scaled by
+ip's element, as C has it.
+
+`*fp` of a function pointer, used as a value (`if (*tab->Pushed && ...)`,
+perlio.c), was a "bad dereference". It is a function designator, which
+becomes the pointer again: fp's value and type (g:derefty, and g:expr's
+deref). A call `(*fp)(x)` was already read as a call through fp.
+The rule needs fp typed as a function pointer. At 32 bits a function
+pointer with parameters is one, and so is every function pointer under
+-mlp64 (perl's builds). Without -mlp64 at 64 bits (ILP64), p:fnsig types
+an int-returning function pointer with no floating-point parameters as a
+plain int, so `*fp` of one is still refused.
+
+c4lc_cnull.c (test-c4lc-vla) holds both to gcc's output at 32 and 64 bits.
+
+### 14.55 A main with more than two parameters is warned of (plan-perl P3, 2026-12-30)
+
+C4IX's start-up calls main with argc and argv, as c4's loaders do. A c4
+function finds its parameters from the last one it declares (the first is
+the deepest of the words its caller pushed), so a
+`main(int argc, char **argv, char **env)` takes argc as argv, and its own
+caller's word as argc. Nothing failed at compile time or at the call:
+miniperl read address 3, its argc, as `argv[0]` (perl's
+NO_ENV_ARRAY_IN_MAIN is the port's fix). g:function now prints
+`warning: main has more than two parameters: ...` for one. It's a
+warning, not an error: the object is unchanged, and a main that reads
+none of its parameters still works.
+c4fc gives no warnings, and is unchanged. c4lc_main3.c (test-c4lc)
+holds the Lisp, lc64 and lc32 to it.

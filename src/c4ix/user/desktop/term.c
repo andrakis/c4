@@ -444,6 +444,8 @@ static void apc(char *ctx, char *abuf, int alen) {
     if (op == 'O') { if (n && nums[0] > 0 && !t->ended && in_tree(nums[0], t->pid)) term_adopt(nums[0], s); return; }
     // ... or a connection, for app windows (wkapp.c): made once the feed is done
     if (op == 'A') { if (n >= 3 && nums[0] > 0 && !t->ho_pid) { t->ho_pid = nums[0]; t->ho_in = nums[1]; t->ho_out = nums[2]; } return; }
+    // ... or one of the desktop's own windows: `packages` asks for Packages (pkggui.c)
+    if (op == 'W') { if (s && ui_eq(s, "packages")) pkgs_open(); return; }
     if (!t->gfx) return;
     // a menu bar: a program's own window's only (a Terminal has its own)
     if (op == 'M' || op == 'I') { if (t->bare) prog_menu(t, op, n ? nums[0] : 0, s); return; }
@@ -519,6 +521,7 @@ static void gfx_draw(struct term *t, int ox, int oy) {
     int i;
     long *g;
     int n, op, fb, clip, pw;
+    long fv, pv;
     // The last framebuffer covers the whole canvas, and what came before
     // it: drawn from there, with no black under it, and what follows it
     // kept to the canvas (only the canvas is drawn again after a frame)
@@ -551,8 +554,12 @@ static void gfx_draw(struct term *t, int ox, int oy) {
             // Its palette's words are its own: as it says (a sixth field), or
             // a window's own program's, by its pid (plan-compat32)
             pw = n >= 6 && (g[7] == 4 || g[7] == 8) ? g[7] : term_pw(t->pid);
-            if (umapfrom(g[2], g[5] * g[4]) == 0 && umapfrom(g[6], 256 * pw) == 0)
-                d_blit8(ox, oy, g[3], g[4], (char *)g[2], g[5], (int *)(g[6] | (pw == 4 && sizeof(long) == 8 ? 1 : 0)), t->gw, t->gh);
+            // (each read where umapfrom says it is in the desktop's space:
+            // not the program's own address, plan-procspace P4; a program of
+            // this window's shell's, by its pid, since every program may
+            // have memory at that address)
+            if ((fv = umapfrom_pid(t->pid, g[2], g[5] * g[4])) != 0 - 1 && (pv = umapfrom_pid(t->pid, g[6], 256 * pw)) != 0 - 1)
+                d_blit8(ox, oy, g[3], g[4], (char *)fv, g[5], (int *)(pv | (pw == 4 && sizeof(long) == 8 ? 1 : 0)), t->gw, t->gh);
             else d_rect(ox, oy, t->gw, t->gh, 0);
         }
         if (g[0] < 2) break;

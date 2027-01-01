@@ -126,6 +126,40 @@ static i32 ipi(smp *s, word id) {
   return 1;
 }
 
+/* CAS, XCHG and FADD (70-72), the word as it was in a: plain
+ * read-modify-writes, as every instruction here is atomic -- in the round
+ * robin, and on a machine of one CPU, which runs them too (sys, engine.c;
+ * plan-pgaccel A1: they trapped there, and C4IX did them in the trap, at
+ * some 2,000 instructions each). CAS's word at sp[2], what it expects at
+ * sp[1], the new value at sp[0]; XCHG's and FADD's word at sp[1], the
+ * value at sp[0]. A CAS that does not match stores nothing. The store is
+ * the last thing that can fault, and a is set after it, so an instruction
+ * a fault stopped runs again from the start as if for the first time. */
+int smp_atomic(machine *m, word op) {
+  word sp = m->sp;
+  switch (op) {
+    case OP_CAS: {
+      word t = m_ldw(m, sp + 2 * WB), v = m_ldw(m, t);
+      if (v == m_ldw(m, sp + WB)) m_stw(m, t, m_ldw(m, sp));
+      m->a = v;
+      break;
+    }
+    case OP_XCHG: {
+      word t = m_ldw(m, sp + WB), v = m_ldw(m, t);
+      m_stw(m, t, m_ldw(m, sp));
+      m->a = v;
+      break;
+    }
+    case OP_FADD: {
+      word t = m_ldw(m, sp + WB), v = m_ldw(m, t);
+      m_stw(m, t, (word)((uword)v + (uword)m_ldw(m, sp)));
+      m->a = v;
+      break;
+    }
+  }
+  return STOP_BUDGET;
+}
+
 /* c4mp's processor opcodes (66-75): their arguments on the stack as a
  * syscall's are, the last pushed on top (c4m.js smpOp) */
 int smp_op(machine *m, word op) {
@@ -138,24 +172,7 @@ int smp_op(machine *m, word op) {
     case OP_CPUN: m->a = s->n; return STOP_BUDGET;
     case OP_CPUS: m->a = start(s, m_ldw(m, sp + 2 * WB), m_ldw(m, sp + WB), m_ldw(m, sp)); return STOP_BUDGET;
     case OP_CPUH: m->cpu_state = CPU_HALT; return STOP_CPUHALT;
-    case OP_CAS: {
-      word t = m_ldw(m, sp + 2 * WB), v = m_ldw(m, t);
-      if (v == m_ldw(m, sp + WB)) m_stw(m, t, m_ldw(m, sp));
-      m->a = v;
-      return STOP_BUDGET;
-    }
-    case OP_XCHG: {
-      word t = m_ldw(m, sp + WB), v = m_ldw(m, t);
-      m_stw(m, t, m_ldw(m, sp));
-      m->a = v;
-      return STOP_BUDGET;
-    }
-    case OP_FADD: {
-      word t = m_ldw(m, sp + WB), v = m_ldw(m, t);
-      m_stw(m, t, (word)((uword)v + (uword)m_ldw(m, sp)));
-      m->a = v;
-      return STOP_BUDGET;
-    }
+    case OP_CAS: case OP_XCHG: case OP_FADD: return smp_atomic(m, op);
     case OP_CWAI: {
       /* park while *addr is still val: 1 if it already is not, 0 once woken */
       word t = m_ldw(m, sp + WB), val = m_ldw(m, sp);

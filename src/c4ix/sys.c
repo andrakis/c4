@@ -1107,20 +1107,32 @@ static int sys_execve(char *path, char **argv, char **envp) {
 static int sys_execimg(struct task *t, struct task *l, char *path, char *named, char **argv, char **envp) {
     struct c4r_image img;
     char *name;
-    int argc, av, ad, ev, ed, ostack, ok, uva, xm, xu, xg;
+    int argc, av, ad, ev, ed, ostack, ok, uva, xm, xu, xg, vs, ol;
 
+    // the new image in a new space (X5), made before it is the task's: the
+    // old one goes whole once it is (mmu_space_take)
+    vs = mmu_space_new();
+    ol = vs ? mmu_load_into(vs) : 0;
     uva = loader_uva;              // (loader.c: a load may be inside another)
     loader_uva = mmu_on;
     ok = c4r_load(path, &img);
     loader_uva = uva;
     // not the caller's to run (U2): EACCES
-    if (!ok) return loader_err == SPAWN_ACCES ? -13 : -1;
+    if (!ok) {
+        if (vs) { mmu_load_into(ol); mmu_space_take(0, vs); }
+        return loader_err == SPAWN_ACCES ? -13 : -1;
+    }
     xm = loader_xmode; xu = loader_xuid; xg = loader_xgid;
-    if ((argc = task_strvec(argv, -1, &av, &ad)) < 0) { c4r_unload(&img); return -1; }
+    if ((argc = task_strvec(argv, -1, &av, &ad)) < 0) {
+        c4r_unload(&img);
+        if (vs) { mmu_load_into(ol); mmu_space_take(0, vs); }
+        return -1;
+    }
     task_set_cmdline(t, argc, argv);
     if (task_strvec(envp, -1, &ev, &ed) < 0) {
         if (av) { ufree(av); ufree(ad); }
         c4r_unload(&img);
+        if (vs) { mmu_load_into(ol); mmu_space_take(0, vs); }
         return -1;
     }
     // a thread's: the image loads, so the program is its now
@@ -1136,10 +1148,12 @@ static int sys_execimg(struct task *t, struct task *l, char *path, char *named, 
     else sched_next_stack_words = t->stack_words;
     ok = sched_forge(t, img.entry, argc, av);
     sched_next_stack_words = 0;
+    if (vs) mmu_load_into(ol);
     if (!ok) {
         if (av) { ufree(av); ufree(ad); }
         if (ev) { ufree(ev); ufree(ed); }
         c4r_unload(&img);
+        if (vs) mmu_space_take(0, vs);
         return -1;
     }
     sys_task_name(t, named);
@@ -1173,12 +1187,14 @@ static int sys_execimg(struct task *t, struct task *l, char *path, char *named, 
     t->img_libs = img.libs;
     t->img_nlibs = img.nlibs;
     t->img_bytes = img.bytes;
-    if (ostack) { sched_stale_stack = ostack; sched_stale_owner = t->id; }
+    // (in a new space, the old stack goes with the old space's last: mmu_retired)
+    if (ostack && !vs) { sched_stale_stack = ostack; sched_stale_owner = t->id; }
     // the new image, stack and arguments are its own, and it starts in
     // a page of its own (mmu.c)
     // the new image's word, which may not be the old one's (plan-compat32)
     t->w32 = img.w32;
     mmu_wmode(t);
+    mmu_space_take(t, vs);
     mmu_adopt(t);
     // no memory for the page it starts in: the old image is gone, so it ends
     if (!mmu_user_entry(t) || (t->w32 && !mmu_compat_start(t))) {
@@ -1494,6 +1510,17 @@ static int disp_resume(int me, int id) {
     return 1;
 }
 
+// a live task: there, and not dead
+static int disp_live(int id) {
+    struct task *w;
+    return id && (w = task_get(id)) && w->state != TS_ZOMBIE;
+}
+// the hand-over's state, on the kernel's log (WHO, WHAT: the occasion)
+static void disp_say(char *who, int id, char *what) {
+    klog("display: %s (task %d) %s: holder %d%s, gave way %d, asks %d, parked %d\n", who, id, what,
+         disp_holder, disp_holder && !disp_live(disp_holder) ? " (gone)" : "", disp_prev, disp_want, disp_npark);
+}
+
 // TAKE: 1 it is the caller's, 0 ask again soon, -1 no. STATE: 0 the
 // caller has it, 1 it has it and another asks, 2 it has not. YIELD: 1 it
 // passed to the one asking. GIVE: it goes back to who gave way, if anyone.
@@ -1534,6 +1561,34 @@ static int sys_display(struct task *t, int op, int flags) {
     if (op == DISP_GIVE) { sys_display_drop(me); return 0; }
     if (op == DISP_PARKED) return flags >= 0 && flags < disp_npark ? disp_park[flags] : 0;
     if (op == DISP_RESUME) return disp_resume(me, flags);
+    // INFO: the state, read from outside (vm info 0); NOTE and RECLAIM: the
+    // desktop standing aside, on the log, and taking back a display its
+    // holder left without giving it up (include/display.h)
+    if (op == DISP_INFO) {
+        if (flags == 0) return disp_holder;
+        if (flags == 1) return disp_prev;
+        if (flags == 2) return disp_want;
+        if (flags == 3) return disp_npark;
+        if (flags == 4) return disp_shown;
+        if (flags == 5) return !disp_holder || disp_live(disp_holder);
+        return -1;
+    }
+    if (op == DISP_NOTE) { disp_say(t->name, me, flags == 1 ? "stands aside" : flags == 0 ? "has the display back" : "notes"); return 0; }
+    if (op == DISP_RECLAIM) {
+        if (!task_isroot(t) && CRED(t)->ruid != seat_uid) return -1;
+        if (disp_holder == me) return 1;
+        if (disp_holder && disp_live(disp_holder)) return 0;
+        disp_say(t->name, me, disp_holder ? "takes the display back from a task that is gone" : "takes the display back: nobody has it");
+        if (disp_holder) sys_display_drop(disp_holder);
+        if (disp_holder != me) {
+            if (disp_prev == me) { disp_prev = 0; }
+            if (disp_holder && !disp_live(disp_holder)) disp_holder = 0;
+            if (!disp_holder) { disp_holder = me; disp_hyields = DISP_YIELDS; disp_hscr = disp_shown; }
+        }
+        disp_arm();
+        disp_say(t->name, me, "after");
+        return disp_holder == me;
+    }
     return -1;
 }
 
@@ -2780,7 +2835,7 @@ static int sys_call(int num, int *u, int *pre) {
     // c4bb's device registers, which a user task does not get unless it
     // asks (docs/c4ix-mmu.md 7). Nothing to do without the MMU.
     case SYS_IOPERM:   return mmu_ioperm(t, args[0]);
-    case SYS_MAPFROM:  return mmu_mapfrom(t, args[0], args[1]);
+    case SYS_MAPFROM:  return mmu_mapfrom(t, args[0], args[1], args[2]);
     case SYS_FDGIVE:   return sys_fdgive(t, args[0], args[1], args[2]);
     case SYS_GETPID:   return t ? t->id : -1;
     // Freed with the task if it does not free it itself (task.c)

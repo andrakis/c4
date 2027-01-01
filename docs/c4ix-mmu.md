@@ -152,6 +152,25 @@ pokes 0x500 otherwise, because on native c4m that address is memory.
                   Reads back 0x100 | the pages, a mark plain memory cannot
                   give. In a second window of its own, 0x5C0-0x5DF, after
                   the world's; a 64-bit machine's only. A write flushes
+    0x5C4 LEVELS  r/w the 64-bit tables' levels (plan-bigva B2): 3, three of
+                  512 entries, 9 + 9 + 9 + 12 bits, 512 GB (DIRPAGES does
+                  not apply); else two, as at reset. Reads back 0x100 | the
+                  levels. A write flushes. C4IX writes 3 at boot where it
+                  takes (mmu_l3, plan-procspace P5), and a directory is one
+                  page of 512 entries of 1 GB then
+    0x5C8 VTOP    r/w with three levels, where user addresses end: a page
+                  multiple, 0 (or past 512 GB) for the reach. Nothing at or
+                  past it is mapped, for user mode, kernel mode (UDIR) or a
+                  device. A write flushes
+    0x5CC ASID    r/w the space the next PTBR is, 0-4095 (bits 0-11); with
+                  bit 12 (ASID_FLUSH) that space's translations are dropped
+                  first, as when the kernel gives the number to another
+                  space. Once the kernel has written it, a PTBR write keeps
+                  the translations past the arrays (section 5) of every
+                  space, each under its own number; until then it drops
+                  them, as before. Changing it clears the arrays, which are
+                  no space's. INVLPG drops the running space's page, FLUSH
+                  every space's. Reads back the running ASID
 
 ## 5. The TLB: a JS-side cache of translations
 
@@ -166,8 +185,15 @@ translation is not cached or not allowed:
     else -> slow path: page 0, an unaligned word, a fill, or a fault
 
 The arrays cover the first 512 MB of virtual space (131,072 pages, 1.5 MB
-a CPU): memory, and the user window above it (section 11); an address
-above that always walks, and C4IX makes none. A fill writes all three arrays from one PTE, so a page that is
+a CPU): memory, and the user window above it (section 11); to 1 GB, or to
+2 GB on a 64-bit machine past 768 MB of memory. On the 64-bit engine a
+page above them is cached in a table of its own (plan-bigva B2): 4-way,
+16,384 sets (65,536 pages), 1 MB a CPU, made on the first such page. Its
+entries are tagged with a generation of the space's ASID (MMU_ASID), so a
+switch keeps them; a flush of a space or of all of them hands out new
+generations and touches no entry. It is seen only on the slow path, where
+an access misses the arrays and the windows. On the 32-bit engines an
+address above the arrays always walks, and C4IX makes none. A fill writes all three arrays from one PTE, so a page that is
 read and written is walked once. Every fill is logged, so a flush puts
 back -1 only where it wrote, not over all 131,072 entries: a context switch
 costs the pages the outgoing task touched, typically tens.
@@ -340,11 +366,22 @@ draws what other programs made: the desktop shows a window's 8-bit canvas
 by handing the display the program's framebuffer and palette (GUI_BLIT8),
 which the display checks against the desktop's space (section 11). So a
 task may map memory of a task it started, or one its tasks did -- the
-window's shell's program -- read-only into its own space, at the same
-address (user addresses are the machine's, so it is free there). The
-region is pinned, so it stays where it is, and leaves the borrower's
-space when its owner frees it; a small block's chunk is what is lent.
-The desktop borrows a canvas's memory before it draws it.
+window's shell's program -- read-only into its own space, at a view
+address of its own, which `umapfrom` returns for the first byte (each
+space hands out its own addresses, so the lender's is likely the
+borrower's own memory). All the regions the bytes are in get one view, a
+run of the borrower's addresses handed out for it and nobody's region
+(`MMU_VRES` in its books), and asking again for memory already lent to it
+returns the same view: the desktop asks at each draw. Since every program
+may have memory at ADDR, `umapfrom_pid` (SYS_MAPFROM's third argument)
+says whose: the program PID, or one PID started -- the desktop a window's
+program, the Terminal its shell's -- where `umapfrom` takes any the
+borrower started, and either needs just one to have the bytes. Some of the regions
+lent already and some not, or lent with views apart, is -1. The region is
+pinned, so it stays where it is, and leaves the borrower's space, the
+view's addresses its books' again, when its owner frees it; a small
+block's chunk is what is lent. The desktop borrows a canvas's memory
+before it draws it.
 
 A vfork child runs in its parent's space, with its own stack mapped into
 it, because it is using the parent's memory until it execs; then it gets
@@ -442,7 +479,7 @@ and a walk reads them with plain loads.
     holds every IPI until its CPU takes a trap, then delivers it before
     the handler's first instruction (c4m.js `ipiAtTrap`).
 - The parallel engine's other CPUs ask CPU 0 for device work. The ask
-  carries the asker's PTBR and the kernel's map (par.js `K.PTBR`,
+  carries the asker's PTBR and its UDIR (par.js `K.PTBR`,
   `K.UDIR`), so CPU 0 checks and translates what the device is given
   against the asker's space, as the asker's own CPU would, and a refusal
   goes back to be raised there (`DMA_FAULT`).
@@ -452,28 +489,79 @@ and a walk reads them with plain loads.
 **User addresses** (stage 6, 7). User mode's addresses are a window
 (UWIN) above memory, and none is physical. It runs from its base to 1 GB,
 256 MB at the least (plan-bigva B1: 768 MB under 256 MB of memory, 512 MB
-under 512 MB; before, always 256 MB), and one program's data may be half
-of it, 256 MB at the least (`--data-max MB` at boot says otherwise). It
+under 512 MB; before, always 256 MB) -- on a 64-bit machine that walks
+three levels of tables (MMU_LEVELS, plan-procspace P5), to 512 GB, at any
+memory size, with each space's end there (MMU_VTOP), a 32-bit program's at
+2 GB -- and one program's data may be half of it, 256 MB at the least
+(`--data-max MB` at boot says otherwise). It
 starts at 0x10000000 where
 memory fits below 256 MB, else from the next 256 MB boundary past its end
 (`mmu_wbase`: 512 MB of memory, 0x20000000; 1 GB, 0x40000000), up to
 memory of 1792 MB, the window ending by 0x80000000, since an address is
 an int and the kernel tells a user address by its being at or above the
 window (on the 64-bit word, 768 MB, the end at 1 GB, which two levels of
-tables cover). An allocator of its own hands them out a run of pages
+tables cover; with three, any memory, where 32-bit programs are refused if
+the window starts at 2 GB or more: `--all-memory` past 1792 MB). An allocator of its own hands them out a run of pages
 at a time (`mmu_valloc`), so a region keeps its user address while its
-memory moves. Every task's pages are at their own user addresses in the
-task's space, and at the same ones in **the kernel's map** (`mmu_kdir`,
-UDIR), which maps every user address there is: kernel mode, which runs
-untranslated, reaches a user address through it (libjs's user window,
-`c4m.js kpa`) as readily as its own. The loop's inline loads and stores
+memory moves. Its books are a space's (`struct vspace`, plan-procspace
+P1, P4): each page's region, in leaves of 16 pages under mid blocks of
+4 MB (with how many of their pages are handed out) under tops of 256 MB,
+in blocks of 64 tops (16 GB) under a root of 32 (512 GB: plan-procspace P5),
+each made as a page under it is first used and kept until the space goes
+(`vroot`; the window's zone all made at boot), where the next search starts
+(`vnext`) and the space's pages (`npages`): a few hundred bytes to a few
+KB for a process. Each process has its own (`MMU_VS(t)`, made with its
+directory), with its regions in them, a fork's copies among them, and
+hands out its own addresses: two spaces may each have a page at one
+address, and only the owner's books say whose a region at a user address
+is (plan-procspace P4). A region keeps the books it is in (`urgn.vs`), and
+the books their directory (`vspace.dir`). Every task's pages are at their
+own user addresses in the task's space, and named there alone (its home,
+below). Below every space's own addresses is **the zone**, a quarter of
+the window (of what is below 2 GB, where the window starts there: a
+32-bit program's end), 64 MB at least and 1 GB at most (`MMU_ZPAGES`; its
+books, made whole at boot, are 2.1 MB at the most at 64 bits), at the same addresses in
+every space and handed out by the window's books (`mmu_win`) alone: a
+shared map's object, a library's `-fpic` code (moved there once the
+loader knows it is, `umalloc_tozone`), the slot pages, and lent memory
+its owner gave up (`mmu_lent_keep`, moved to an address of the zone's).
+Their pages' home is the zone's map (`mmu_zdir`, a directory of its own;
+until plan-procspace P4 the kernel's map, `mmu_kdir`, mapped every user
+address there was). What the kernel makes for a task that is not a user
+task yet -- a program being loaded, its stack, its arguments -- is made in
+the space it is going to have: `task_spawn_priv` and execve make that
+space first (`mmu_space_new`), the kernel's allocations go into it while
+the program loads (`mmu_load_into`: their addresses from its books, their
+home its map), and the task takes it (`mmu_space_take`). An execve's new
+image is in a new space; the old one goes whole, with the stack the
+handler stood on, at the CPU's next trap (`mmu_retired`), or once the
+last region in it has gone (a thread's stack whose task is not reaped). Kernel mode, which
+runs untranslated, reaches a user address through the directory in each
+CPU's **UDIR** register (0x534; libjs's user window, `c4m.js kpa`) as
+readily as its own: since plan-procspace P3 that is the running task's own
+directory, written at each switch beside PTBR (`mmu_switch`), and for a
+kernel task, or a task whose space could not be made, the zone's map.
+What the kernel reaches that may not be the running task's it reaches by
+frame: mmap's own reads and writes of a shared map's object, or of a page
+it made for itself (PROT_NONE), from whoever writes the file (`mm_wb`,
+`mm_fill`, `mm_put`, through `mmu_kva`); another task's memory
+(`uspace_read`, `uspace_write`) by its home -- or, for a page out on swap,
+through that page's own space in UDIR for that moment (`mmu_kreach`,
+`mmu_kreach_end`). Before P3 UDIR was always the kernel's map, the same
+on every CPU; now a device that
+kernel mode hands a user address goes by the UDIR of the CPU at it (libjs:
+`arena.js kudir`, the machine at the devices, or the asker's that par.js
+passes; c4pc: the asking CPU's own machine, par.c), not by one all CPUs
+share -- which was the last one written, another CPU's task's space, and
+a file read on CPU 1 landed nowhere (test-c4ix-smp, the root archive).
+The loop's inline loads and stores
 stop at the window; `ld32` and the rest, `cstring` and the block opcodes
 take it. So a pointer a task passes in a syscall is one the kernel follows
 as it always did, and nothing in its syscalls changed; and an address the
 map does not have is a bug in the kernel, which halts the machine there
 ("libjs: the kernel used user address ..., which nothing is at").
-A fork's copies are the one exception: they share their parent's
-addresses, and the host finds the running task's copy (below, "fork").
+A fork's copies share their parent's addresses, each in its own space
+(below, "fork").
 
 The kernel's own handles on user memory stay physical addresses -- what
 the loader writes an image through, what `ufree` frees -- and what it hands
@@ -483,7 +571,8 @@ constructors, destructors, libraries' data and slots; argv and the
 environment's pointers; the forged frame, which `mmu_adopt` rewrites; the
 entry page; a vfork child's stack; what `umem_alloc` gives. A region is
 found by either (`mmu_rgn`). Memory too big for a window above it keeps
-the identity map, and no swap. On the 64-bit word that is memory past
+the identity map, and no swap; with three levels of tables there is none
+(plan-procspace P5). On the 64-bit word with two levels that is memory past
 768 MB, and there user memory stays below 1 GB, as far as two levels of
 tables reach: a block the heap would give past it is refused (malloc
 then returns 0), the tables are never asked for an address past it, and
@@ -505,9 +594,15 @@ page fault it would have taken itself, with FK_DMA in FINFO:
 
 -- an IOMMU's check. Given by the kernel, an address is found the way the
 kernel finds it (the window). The display's ring keeps the space that
-attached it, for the frames the host drains on its own. A page a device
+attached it, for the frames the host drains on its own, and the host drops
+the ring when its page in that space is not the one it was: the kernel,
+which cannot tell whose space a ring is in (every space has its own
+addresses, and every user task may attach one), detaches it at a region's
+release only where the ring is in the zone (plan-procspace P4). A page a device
 is given the address of is **pinned**: the host sets PTE_PIN (0x200) in
-the kernel's map, and swap leaves it alone, so the rings and a
+the entry of the space it walked -- the task's own for its access, and
+kernel mode's (UDIR, the running task's) for the kernel's -- which is the
+page's home (plan-procspace P3, P4), and swap leaves it alone, so the rings and a
 framebuffer's run never move under the devices that hold them. A copy a
 device makes there and then, a page at a time (`arena.dmaRead`,
 `dmaWrite`: a drive's buffers, BLIT8's picture), pins nothing, and nor
@@ -530,9 +625,9 @@ already (docs/c4ix-design.md, "The root archive, read where it is kept":
 devices.js `SWAP_ADDR`, `SWAP_CMD`: a page to a numbered slot, up to 256
 MB, memory beyond the arena, forgotten with the machine; on threads in
 shared memory, which every CPU reaches itself, libjs/sswap.js), and their
-frames are free. A page put out stays in the kernel's map, not present,
-its slot in the entry (`PTE_SWAP`, 0x400): libjs's window reads and
-writes the host's copy there, so the kernel finds the page's bytes even
+frames are free. A page put out stays in its space, not present, its
+slot in the entry (`PTE_SWAP`, 0x400): libjs's window reads and writes
+the host's copy there, so the kernel finds the page's bytes even
 if it follows a pointer into it that it never checked. A device given
 such a page by the kernel (a drive's read into a task's buffer) copies
 to and from the host's copy too (arena.js `dmaSwapped`). Until
@@ -692,9 +787,10 @@ has nothing to swap against. Now:
     table pages whose pages are all free again is freed: kept, the blocks
     forty programs' tables took -- from the middle of the heap, where
     frames had filled the rest -- cut its free memory into pieces after
-    they had gone. The kernel's map's tables, which are never freed, come
-    from blocks of their own (`mmu_kpage`), most of them taken at boot: a
-    128th of memory, 64 tables in 32 MB, the whole window.
+    they had gone. The zone's map's tables (the kernel's map's, until
+    plan-procspace P4), which are never freed, come from blocks of their
+    own (`mmu_kpage`), most of them taken at boot: a 128th of memory, 64
+    tables in 32 MB, the whole window.
   - *Compaction* (`mmu_compact`, when a task is done). A block of single
     frames goes back to the heap only with its last frame, and a page
     coming back takes whichever frame is free: the desktop's and the
@@ -829,7 +925,7 @@ has nothing to swap against. Now:
     objects can move (`c->moves`, so far `urgn`), a live object is copied to a free
     one lower down, the arena's first, and `mmu_rmove` tells everything that names
     it: the owner's region list and cached pointers (`t->urgns`, `t->uchunk`,
-    `t->uslab`), `mmu_vpg`, `mmu_pg`, `mmu_lastin` and `mmu_runr`. At most 256 are
+    `t->uslab`), its space's `vpg` (`struct vspace`), `mmu_pg`, `mmu_lastin` and `mmu_runr`. At most 256 are
     moved at a time, and enough stay free that the next allocations do not take a
     slab straight back. The free list is rebuilt lowest first, so what comes next
     is low too. Nothing here costs `sl4b_alloc` or `sl4b_free` anything.
@@ -922,9 +1018,11 @@ has nothing to swap against. Now:
     a program its memory without a fault. They go back last now. The test
     did not separate this one out: it failed with this fixed alone, and
     passes with both.
-- **The clock** (`mmu_clock`) is a hand that goes round the window's
-  pages. A page used since the hand last passed (PTE_A, set as the MMU
-  fills a translation) has its bit cleared and its translation forgotten,
+- **The clock** (`mmu_clock`) is a hand that goes round memory's frames
+  (plan-procspace P3; before, the window's pages), each in use the page
+  the reverse map says it is (below, "A page's home"). A page used since
+  the hand last passed (PTE_A, set in its space's entry as the MMU fills a
+  translation) has its bit cleared and its translation forgotten,
   so that a use sets it again, and is passed over; the first page not
   used since goes. Any task's -- an idle one's, one another CPU is running
   (which forgets it first, by IPI), and **the asking task's own**: one
@@ -1011,6 +1109,50 @@ of their pages once they are gone. With CPUS=2 the holders spin, and the
 log has pages going from a task another CPU was running, which forgot
 them first.
 
+### A page's home, and the reverse map (plan-procspace P3, P4)
+
+What says where a page of a region is, is its home (`mmu_home`): the
+entry of the space the region is mapped in, its owner's -- a fork's
+copy's is its child's -- or, for what no one space has (a shared map's
+object, a library's code, a region nobody owns any more), the zone's
+map's (`mmu_zdir`), and for a region made for a task that is not its yet,
+the map of the space it is made in (`MMU_NDIR`); a small block's slab's
+page is its chunk's.
+The entry has its frame, mapped; or, out on swap or never touched, not
+present with its slot (`PTE_SWAP`, and `PTE_ZERO` for a page never
+touched); or, not present and no slot, the frame of a page that is not to
+be mapped (a stack's guard page, a map's page that is PROT_NONE, a page
+taken out of its space while it moves); and `PTE_PIN` where a device has
+used it. A region made for a task is nobody's until it is given
+(`mmu_give`, `mmu_rmap`): its tables in the owner's space are made first
+(no memory for them, and it is not given), its frames or, for a lazy
+block, its slots then move into them -- made in the owner's space already,
+as almost every region is, they are there, and only its flags change --
+and it is in its owner's books.
+Swap, the faults, the moves and the frees all go by the home: whether a
+page is out (`mmu_isout`), the slot it comes back from (`mmu_pagein`),
+whether it was never touched (`mmu_bringin`), whether a device holds it,
+an mmap page's state (`mmu_mapstate`, `mmu_mapsplit`), what goes back with
+a region (`mmu_frames_release`, `mmu_mapdrop`: a region leaving its space
+keeps its entries not present, naming its frames and slots, until the
+CPUs running the space have forgotten them, `mmu_unmapkeep`).
+
+Kernel mode reaches the running task's memory through its own directory
+(UDIR, above), so the engine finds a page of it that is out by the slot
+in the task's own entry (`kswap`), and a device's use pins that entry
+(`kernel_phys`, and the entry of the space a device walked: `dma_phys`,
+`mmu.js dmaPhys`). A shared map's object page is pinned in whichever view
+a device used it through, so swap and compaction look at every view's
+entry before they take it (`mmu_objunmap`). (Until plan-procspace P4 the
+kernel's map had every page's state too, the same word, and
+`mmu_homecheck` compared the two.)
+
+A frame's page is named by the reverse map: its user address
+(`mmu_fva`) and the books its region is in (`mmu_fvs`), which `mmu_frgn`
+turns into the region. The clock goes round memory's frames by it, and
+compaction finds the page of each frame of a block it empties
+(`mmu_movable`, `mmu_empty`, `mmu_wholeof`), whichever space it is in.
+
 ### fork: copies at the same addresses
 
 `fork()` (`SYS_FORK` 273, `sched_fork`, `task_fork`, `mmu_fork`) gives the
@@ -1032,30 +1174,25 @@ the parent has out on swap comes in first. A page it never touched
 (`PTE_ZERO`) is zeros in the child and stays untouched in the parent.
 While it is copied the parent's pages stay where they are (`TF_NOPAGE`).
 
-So an address that was one region's is now two or more: the parent's and
-its copies, in a ring (`urgn.alias`). Each copy is mapped in its own
-task's space alone. Its frames are named only there (`urgn.kd`, `MMU_KD`);
-a stack's guard frame is named in an entry that is not present. The
-kernel's map keeps one of them, at first the parent's, and marks those
-pages `PTE_ALIAS` (0x100). The host's walk of the kernel's map
-(`arena.js kernelPhys`, c4pc's `kernel_phys`) takes the frame the running
-task's own directory has at such a page. That directory is a register of
-each CPU's, **TDIR** (0x538), which `mmu_switch` writes: the task's
-directory for a user task, 0 for a kernel task. So a syscall that follows
-the child's pointer reaches the child's copy, and the parent's reaches
-the parent's. (par.js passes the asker's TDIR with its UDIR; the pin bit
-stays in the kernel's map's entry.) The kernel finds the region at such
-an address in the task's own list (`mmu_rgn_in`, `mmu_mine`).
-
-Pages that share an address neither move nor go out (`MMU_RCAN` leaves
-alias regions out, and swap's and compaction's steps each check the bit).
-The clock and the movers go by the kernel's map, which names only one of
-them. When one of them is freed (`mmu_release`, `mmu_unalias`), its
-frames go back. If it was the kernel map's, the map takes the next copy's
-frames, each entry written before the old frame goes, since another CPU
-may be reaching it. The last one left is an ordinary region again.
-Blocks are freed by their task (`utfree`), since the parent's and the
-child's stacks, images and environments share an address.
+Each copy is a region of the child's, in the child's books and mapped
+and named in the child's space alone, at the parent's addresses
+(plan-procspace P4): a syscall that follows the child's pointer reaches
+the child's copy through its own space (UDIR), and swap, the movers and
+the frees go by its home like any other region's. A region and its copies
+count how many of them there are (`urgn.fk`), and while there are more
+than one, neither the copy's pages nor the parent's go out or move
+(`mmu_forked`, in `mmu_canout` and `mmu_canmove`), as before: a
+child that ends soon -- most do, at an exec -- had its pages and its
+parent's moved up the heap at every other task's end (forktest on threads:
+41 blocks moved where 3 had been, and the heap's use not flat). Blocks are freed by their task
+(`utfree`), by its books. (Until P4 the copies were a ring, `urgn.alias`;
+the kernel's map had one of them and marked their pages `PTE_ALIAS`
+(0x100), and the host took the running task's own frame there from each
+CPU's **TDIR** register (0x538). The engines still have TDIR and the
+bit; C4IX writes neither.) Memory
+lent to another task (`SYS_MAPFROM`) is found by the borrower's
+descendants' books, and refused where two of them have it (a fork's
+copies) or the borrower has something of its own there.
 
 A vfork child, a thread, or a task with threads gets ENOSYS, and so does
 every task without the MMU, where there is one heap and no second copy
@@ -1082,8 +1219,8 @@ the heap or the stack).
 c4pc, the ISO, the page):
 
 - **A page at a time.** A map is a region of its own (`urgn.map`,
-  `mmu_mapregion`): user addresses, no memory, and in the kernel's map an
-  empty entry for each page, neither present nor out. A fault on one, or a
+  `mmu_mapregion`): user addresses, no memory, and in its home an empty
+  entry for each page, neither present nor out. A fault on one, or a
   syscall's pointer into it (`mmu_fetch`), asks mmap.c what the page is to
   the task that touched it (`mm_pgflags`: its PROT as the entry's bits, or
   none: a hole) and has a frame filled for it (`mm_pgfill`: zeros, or the
@@ -1116,7 +1253,7 @@ c4pc, the ISO, the page):
   of it at the object's addresses. So two maps of the same range of a file
   are at the same address, in one process or two, and another process's
   map of the file there too: Linux's are at different addresses. The
-  object's frames are in the kernel's map once, and each task's space has
+  object's frames are in the zone's map once, and each task's space has
   them as it touches them, with its own view's PROT. So every process sees
   every other's stores at once, a fork's child has views of its parent's
   objects (not copies), and `read()`, `write()`, `ftruncate`, `fsync` and
@@ -1129,15 +1266,19 @@ c4pc, the ISO, the page):
   free (`mmu_objgrow`; a new object leaves 16 MB of the window's next
   addresses alone after it, `MMU_OBJGAP`, so that there usually are); where
   they are another's, or another object of the file is in the way, the
-  map is ENOMEM, and so is one the window has no addresses for -- the
-  window is every task's memory and swap together, 256 MB.
+  map is ENOMEM, and so is one the zone has no addresses for: objects are
+  made in the zone (plan-procspace P4), 64 MB to 1 GB.
 - **MAP_FIXED with MAP_SHARED** makes the object at the addresses asked
-  for: at free window addresses, or over the caller's own private maps,
-  which go (a region split where the range starts and ends,
-  `mmu_mapsplit`: a shared file mapped into part of a PROT_NONE
-  reservation). At the file's pages' own address it is a view of them.
-  EINVAL where the file's pages are at another address already, where the
-  addresses are another's, or where a fork's copies share them.
+  for: at free addresses, or over the caller's own private maps, which go
+  (a region split where the range starts and ends, `mmu_mapsplit`: a
+  shared file mapped into part of a PROT_NONE reservation). At the file's
+  pages' own address it is a view of them. Past the zone those addresses
+  are the caller's own: the object takes them in the window's books (no
+  other such object may have them) and in each viewing space's books
+  (`mmu_viewat`), so that the space hands none of them out while it views
+  it; another space that has memory of its own there cannot view it
+  (ENOMEM). EINVAL where the file's pages are at another address already,
+  where the addresses are another's, or where a fork's copies share them.
 - **An object's pages go out and move** as a task's do, with every space
   that has one told. The object keeps a list of its views (each task's
   pieces of it, `mblk.views`, kept as views are made and go, with the
@@ -1188,7 +1329,7 @@ c4pc, the ISO, the page):
   machine's swap small enough to see it (`make test-c4ix-mmapswap`).
 - **A device's touch** of a map's page that is not there (a blit from a
   mapped buffer) is a fault like the task's: the page is made, or brought
-  back, in the kernel's map.
+  back, and mapped in the task's space, which the device walks.
 
 **Without the MMU, or with no window**, a map is made at the call: a block
 of the task's memory, whole pages from a page, filled when it is made --
@@ -1498,15 +1639,10 @@ compare costs depends on the machine and the V8 that runs it.
 
 ## 13. Left undone
 
-- **Every task's addresses are apart**, from one window of 256 MB,
-  rather than each task having the same ones (0x00400000 on Linux). A
-  user address is unique in the machine, which is what keeps the
-  kernel's map one map: the kernel follows any task's pointer, a vfork
-  child's or a borrowed canvas's, without asking whose it is. The same
-  addresses in every task would make each such access name its space,
-  and a wrong one would read another task's memory where it now halts.
-  fork's copies alone share addresses, and the host takes the running
-  task's (TDIR, "fork" above). A fork copies everything at the call;
+- **A program's addresses are not the same each time it runs**
+  (0x00400000 on Linux): each space hands out its own, from past the
+  zone, in the order the program and its loader ask for them. A fork
+  copies everything at the call;
   copy-on-write would make it cheap, if a fork-heavy program shows the
   need. Busybox's httpd built with the MMU, forking for each connection,
   serves about 85 times as many requests as the build that re-executes

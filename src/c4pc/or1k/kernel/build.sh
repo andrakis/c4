@@ -4,7 +4,8 @@
 # Builds mainline Linux 5.8 (kernel.org's linux-5.8.tar.xz, checked against
 # SHA256SUMS here) the way jor1k's or1k-toolchain Makefile does (its target
 # "linux", August 2020): defconfig, four seds, this folder's CONFIG_LINUX,
-# or1ksim.dts and opencores-kbd.c, and its four patches. See README.md.
+# or1ksim.dts and opencores-kbd.c, and its four patches; then c4pc.config's
+# lines after CONFIG_LINUX's (SysV IPC). See README.md.
 #
 #   LINUX_TAR  linux-5.8.tar.xz
 #   TOOLCHAIN  the or1k-linux-musl gcc 4.9.1 toolchain: its folder (with
@@ -69,6 +70,7 @@ sed -i -e "s/depends on ARCH_LPC32XX/#/g" drivers/rtc/Kconfig
 sed -i -e "s/default 100 if HZ_100/default 50 if HZ_100/g" kernel/Kconfig.hz
 sed -i -e "s/pr_notice(\"random:/\/\//g" drivers/char/random.c
 cp "$K/CONFIG_LINUX" .config
+cat "$K/c4pc.config" >> .config   # c4pc's own lines after the recipe's (README.md)
 cp "$K/or1ksim.dts" arch/openrisc/boot/dts/
 cp "$K/opencores-kbd.c" drivers/input/keyboard/
 # jor1k's Makefile restores mm/fault.c after the first two (git checkout); the

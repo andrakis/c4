@@ -16,7 +16,7 @@
 # (built and named plainly as vfsload.c4r, not the c4ix-NAME.c4r
 # convention every other user program follows), not a typical app.
 # c4m is c4m.c built for C4IX (build-images.sh), not a src/c4ix/user program
-BIN_ALL = hello uhello echo wc cat sh ps bench cycles ls mkdir top spin pin nice fmt gui desktop tar gunzip crc32 splash b4ke cc c4m persist dmesg free mount umount df cp mkfs chmod shutdown reboot c4si setup ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd c4exporter cedb threadtest busybox busybox-mmu dropbearmulti sftp-server fetch vm vmd detach pkg ln touch sntp mkfifo fstrim c4configure console sudo session hvweb
+BIN_ALL = hello uhello echo wc cat sh ps bench cycles ls mkdir top spin pin nice fmt gui desktop tar gunzip crc32 splash b4ke cc c4m persist dmesg free mount umount df cp mkfs chmod shutdown reboot c4si setup ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd c4exporter cedb threadtest busybox busybox-mmu dropbearmulti sftp-server fetch vm vmd detach pkg ln touch sntp mkfifo fstrim c4configure console sudo session packages hvweb
 # The toolchain (docs/c4ix-desktop.md, part three): C4KE programs, which
 # run here through the compatibility layer, and write what they build
 # through its OP_VFS_PUT. In /bin only, under their own names.
@@ -32,7 +32,7 @@ TOOLS = c4cc c4rlink c4rdump cpp c4sp c4th c4sc
 # setuid program (docs/c4ix-users.md, U4): its names are in /bin, and in
 # /usr/busybox/bin. USERS' names are in /bin too: C4IX has none of its own.
 USERS = addgroup adduser chpasswd delgroup deluser false groups id login true whoami
-BUSYBOX = addgroup adduser cat chgrp chmod chown chpasswd clear cp cryptpw delgroup deluser echo false flock ftpd ftpget ftpput grep groups head httpd hush id less ln login ls mkdir mkfifo mv nc nslookup pgrep pidof ping pkill ps readlink realpath reset rm seq stat stty tail tcpsvd telnet timeout touch true udpsvd uname uptime wc wget whoami
+BUSYBOX = addgroup adduser cat chgrp chmod chown chpasswd clear cp cryptpw delgroup deluser echo false flock ftpd ftpget ftpput grep groups head httpd hush id less ln login ls mkdir mkfifo mv nc nslookup pgrep pidof ping pkill ps readlink realpath reset rm seq stat stty tail tcpsvd telnet timeout touch true udpsvd uname uptime wc wget whoami base64 bunzip2 bzcat bzip2 cal cksum cpio dd du expand factor fold gunzip gzip hexdump kill killall link logname md5sum nl nohup nproc paste patch printenv pwd rev sha1sum sha256sum sha512sum shuf split strings sum tac test time truncate tsort tty unexpand unlink unxz unzip usleep watch which xxd xzcat yes zcat
 # ... and busybox-mmu's alone: ash, which forks, and the tools a
 # ./configure script runs (docs/busybox-port.md). With
 # PATH=/usr/busybox/mmu/bin:$PATH first, configure finds them before
@@ -51,8 +51,11 @@ BUSYBOX_MMU = ar ash awk basename cmp comm cut diff dirname egrep env expr fgrep
 # are for what a program runs (xargs rm, find -exec). Since 2026-12-27 the
 # re-vendored Busybox's too: timeout, seq, less (more is a script that
 # runs it), uptime, and reset and clear for a terminal left in a mess
-# (stty is Busybox's too, for reset, but /bin/stty stays C4IX's)
-USR_BIN = chgrp chown cryptpw flock ftpget ftpput grep head mv pgrep pidof pkill readlink realpath rm stat tail telnet wget timeout seq less uptime reset clear
+# (stty is Busybox's too, for reset, but /bin/stty stays C4IX's). Since
+# 2026-12-31 (plan-shtools, the user's three groups) the small text and
+# file tools, the sums, and the archives and patch a build reaches for;
+# pwd, kill and test are in /bin (below), gunzip stays C4IX's /bin/gunzip
+USR_BIN = chgrp chown cryptpw flock ftpget ftpput grep head mv pgrep pidof pkill readlink realpath rm stat tail telnet wget timeout seq less uptime reset clear base64 bunzip2 bzcat bzip2 cal cksum cpio dd du expand factor fold gzip hexdump killall link logname md5sum nl nohup nproc paste patch printenv rev sha1sum sha256sum sha512sum shuf split strings sum tac time truncate tsort tty unexpand unlink unxz unzip usleep watch which xxd xzcat yes zcat
 USR_BIN_MMU = ar awk basename cmp comm cut diff dirname egrep env expr fgrep find mktemp od printf rmdir sed sleep sort tee tr uniq xargs
 # Unpacked over / after everything above, by c4ix-persist (which then
 # lays the last session's saved changes over it): in the background
@@ -97,6 +100,13 @@ DEV_ARCHIVES = c4ix-root.tgz c4ix-dev.tar
 		# uname, Busybox's (both builds): C4IX, c4m32 or c4m64, the kernel's
 		# version (/proc/version), what configure's config.guess asks
 		uname: ilink(/bin/busybox)
+		# pwd, kill and test as programs (plan-shtools): c4ix-sh's are builtins,
+		# which what a program runs cannot be (perl's `pwd`, Cwd's /bin/pwd,
+		# find -exec test, xargs kill)
+		pwd: ilink(/bin/busybox)
+		kill: ilink(/bin/busybox)
+		test: ilink(/bin/busybox)
+		[: ilink(/bin/busybox)
 		# c99 is cc driven as gcc and POSIX's c99 are, against libc
 		# (src/c4ix/user/cc.c): the compiler configure scripts are given
 		c99: ilink(/bin/cc)

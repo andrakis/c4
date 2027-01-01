@@ -104,11 +104,13 @@ the world's), and the walks then reach 2 GB, not 1 GB. So the window fits
 above up to 1.75 GB of memory, as at 32 bits. The register reads back with
 a mark (0x100), so a kernel on an older c4pc, whose page 0 is memory there,
 sees it is not walked so and keeps the 1 GB rules. A kernel from before it
-never writes it, and runs as it always did. Past 1.75 GB there is no room
-for a window, so c4pc lays out a 64-bit machine with an MMU in its first
-1.75 GB, and says so at boot. `--all-memory` keeps all of it, with user
-addresses physical: no fork, swap or mmap. The third page-table level
-(plan-bigva B2, B3) will put the window higher.
+never writes it, and runs as it always did. A third level (`MMU_LEVELS` 3,
+plan-bigva B2, which C4IX uses since plan-procspace P5) reaches 512 GB, and
+the window is above memory at any size, to 512 GB. A 32-bit program's
+addresses end at 2 GB, though, so c4pc lays out a 64-bit machine with an
+MMU in its first 1.75 GB, and says so at boot. `--all-memory` keeps all of
+it, with a window from past memory: fork, swap and mmap, but no 32-bit
+programs.
 
 **What differs from libjs.** No mailbox, downloads or General MIDI
 synth, so INFO says so and C4IX does without; on several CPUs at once,

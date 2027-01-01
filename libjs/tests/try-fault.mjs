@@ -53,7 +53,9 @@ const pte = (d, v) => { if (!d) return null; const p = i32[(d >> 2) + ((v >>> 22
 dump = msg => {
   console.log(msg, 'sim', vm.dev.simMs());
   const va = parseInt(/0x([0-9a-f]+) \(/.exec(msg)[1], 16) & ~4095;
-  const uoff = g('mmu_uoff'), vpg = g('mmu_vpg'), kdir = g('mmu_kdir');
+  // the window's books: mmu_win, a struct vspace (vpg, vbits, vnext, npages: plan-procspace P1)
+  const win = sym('mmu_win') >> 2;
+  const uoff = g('mmu_uoff'), vpg = i32[win], kdir = g('mmu_kdir');
   const idx = (va - uoff) >> 12;
   const r = i32[(vpg >> 2) + idx];
   const rw = k => i32[(r >> 2) + k];
@@ -82,8 +84,8 @@ dump = msg => {
     if (nm === 'c4sc') console.log('   its dir:', JSON.stringify(pte(i32[(t >> 2) + off], va)));
     t = i32[(t >> 2) + 4];
   }
-  const vb = g('mmu_vbits');
-  console.log('vbit', (i32[(vb >> 2) + (idx >> 5)] >>> (idx & 31)) & 1, 'vnext', g('mmu_vnext'), 'idx', idx);
+  const vb = i32[win + 1];
+  console.log('vbit', (i32[(vb >> 2) + (idx >> 5)] >>> (idx & 31)) & 1, 'vnext', i32[win + 2], 'idx', idx);
   for (let k = -3; k <= 3; k++) console.log(' idx', idx + k, 'region', hx(i32[(vpg >> 2) + idx + k]), 'kdir', JSON.stringify(pte(kdir, uoff + (idx + k) * 4096)));
   const kn = i32[sym('klog_n') >> 2], kr = sym('klog_ring');
   let kl = ''; for (let k = Math.max(0, kn - 2500); k < kn; k++) kl += String.fromCharCode(u8[kr + (k & 65535)]);

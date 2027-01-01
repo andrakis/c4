@@ -76,6 +76,7 @@ extern "C" {
 #define BUFSIZ 1024
 #define FILENAME_MAX 1024   // PATH_MAX
 #define L_tmpnam 20         // tmpnam's names: tmp<pid>.<n>
+#define L_ctermid 9         // ctermid's name, /dev/tty
 #define TMP_MAX 10000
 #define PATH_MAX 1024       // a path's longest, its 0 too: the kernel's (c4ix.h; plan-longnames M3)
 #define NAME_MAX 255        // a file name's longest, ext2's and Linux's (the kernel's VN_NAME_MAX, its 0 too)
@@ -440,6 +441,7 @@ int  ttyname_r(int fd, char *buf, int n);
 // the login's name: $LOGNAME, which login and sshd set, else the user's
 // (users.c), else 0
 char *getlogin();
+int   getlogin_r(char *buf, size_t n);   // 0, or ERANGE / the errno
 // the machine's name (netdb.c; netdb.h has them too): unistd.h's, as POSIX has it
 int  gethostname(char *name, size_t len);
 int  sethostname(const char *name, size_t len);
@@ -951,6 +953,7 @@ FILE *freopen(const char *path, const char *mode, FILE *f);
 FILE *fdopen(int fd, const char *mode);
 #endif
 FILE *tmpfile();                        // "w+", a file nobody can name, gone at its last close (posix.c)
+char *ctermid(char *s);                 // the controlling terminal's name, /dev/tty, in S or its own buffer (posix.c)
 // CMD run by /bin/sh -c, its output to read ("r") or its input to write ("w"),
 // and waited for: pclose gives its status as waitpid does (posix.c)
 #ifndef __c4_gcc__

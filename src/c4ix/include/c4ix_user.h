@@ -60,7 +60,7 @@ struct winsize { unsigned short ws_row; unsigned short ws_col; unsigned short ws
 #ifndef __C4IX_DISPLAY_H
 #define __C4IX_DISPLAY_H 1
 enum { DISP_TAKE = 0, DISP_STATE = 1, DISP_YIELD = 2, DISP_GIVE = 3, DISP_PARKED = 5, DISP_RESUME = 6,
-       DISP_YIELDS = 1 };
+       DISP_INFO = 7, DISP_NOTE = 8, DISP_RECLAIM = 9, DISP_YIELDS = 1 };
 int  udisplay(int op, int flags);
 int  udisplay_take(int flags);
 void udisplay_give();
@@ -171,11 +171,17 @@ int  uroot(char *me, char *what);
 // all three ids, root's way back checked gone (plan-nonroot.md NR1). 0, or -1
 int  udropto(char *name);
 // N bytes at ADDR, a program's this task started (or one they started),
-// readable here too, at the same address: under the MMU each task's memory
-// is its own, and the desktop draws a window's framebuffer from the
-// program's (umapfrom, docs/c4ix-mmu.md 9). 0, or -1 if it is not one's.
-// Without the MMU there is nothing to do, and it says 0.
-int  umapfrom(long addr, int n);
+// readable here too: under the MMU each task's memory is its own, and the
+// desktop draws a window's framebuffer from the program's (umapfrom,
+// docs/c4ix-mmu.md 9). The address here of ADDR's byte -- not ADDR itself:
+// each space has addresses of its own (plan-procspace P4, Q8b) -- or -1 if
+// it is not one's. Without the MMU there is nothing to do: ADDR. Every
+// program may have something at ADDR, so umapfrom_pid says whose: task PID
+// (one this task started, or one they started) or one PID started; the
+// bytes must be one program's there. -1 too where PID is not one this task
+// started, or has gone. umapfrom: any, where just one has them.
+long umapfrom(long addr, int n);
+long umapfrom_pid(int pid, long addr, int n);
 // Give task pid -- one this task started, or one they started -- this
 // task's descriptor fd as its descriptor to, as udup2 would there: what to
 // was is closed. The desktop gives a program run in the background from a

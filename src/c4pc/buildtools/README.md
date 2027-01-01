@@ -14,7 +14,7 @@ inside C4IX by its own `./configure` and make: helios
 
 | file | what |
 |---|---|
-| `built.sh NAME [DEP...]` | `make NAME-built`: ports/NAME's files onto an ext2 disk with the release's times (`mtimes.py`), each DEP's staged tree too (m4 for flex and bison), `c4/build.sh` in a 32-bit C4IX (`c4pc-host --mmu`), and the stage back to `.c4pc/built/NAME/ix32`, the log to `.c4pc/built/NAME/build32.log`. `pkgs/NAME.txt` takes the stage (mkpkg's `tree:`). For trying fixes: `BUILT_CACHE=1` (configure from the last run's config.cache), `BUILT_REUSE=1` (the last run's disk, objects and all, configured already: a failed build keeps it), `BUILT_K=1` (make -k: every unit that fails, in one run) |
+| `built.sh NAME [DEP...]` | `make NAME-built`: ports/NAME's files onto an ext2 disk with the release's times (`mtimes.py`), each DEP's staged tree too (m4 for flex and bison), `c4/build.sh` in a 32-bit C4IX (`c4pc-host --mmu`), and the stage back to `.c4pc/built/NAME/ix32`, the log to `.c4pc/built/NAME/build32.log`. `pkgs/NAME.txt` takes the stage (mkpkg's `tree:`). For trying fixes: `BUILT_CACHE=1` (configure from the last run's config.cache), `BUILT_REUSE=1` (the last run's disk, objects and all, configured already: a failed build keeps it), `BUILT_K=1` (make -k: every unit that fails, in one run); `BUILT_KEEP=1` keeps a successful build's disk too (its build tree, for the port's own tests) |
 | `mtimes.py SRC TREE` | each file of TREE whose git blob is still the release's gets the release's time, the rest the last commit's. git keeps no times, and pdpmake takes a target as new as a prerequisite as out of date, so without the release's order make remakes aclocal.m4, configure, the Makefile.ins and the manuals with tools C4IX has not |
 
 The build takes long: GNU m4's configure (677 checks) about 27 minutes,
@@ -58,3 +58,22 @@ What the first build found, and was mended:
   a gcc new enough, and has none) and as an extern array (c4lc can't parse
   a function returning a pointer to an array), and c4/build.sh making the
   generated headers (BUILT_SOURCES) before `make src/bison`.
+
+`BUILT_PRECOMPILE=1` (plan-perl §3, for a port's development builds): the
+port's `c4/precompile.sh` runs first, on the host, in the disk's copy of
+its tree, with `c99-host` first on PATH as `c99`. That's C4IX's c99
+compiler as it runs on the host (c4sc-host32 with cc.c's predefines and
+flags), so the objects are the ones C4IX's `c99 -c` would write. C4IX's
+make finds them up to date, then links and does everything else. For
+perl that's minutes rather than the two hours its core units take to
+compile in the machine. A package's build never uses it.
+
+`BUILT_RECORD=1` then `BUILT_REUSE=1 BUILT_REPLAY=1` (plan-perl P4, for
+development builds): for a port whose compiles need its own programs run
+first, as perl's extensions need miniperl's xsubpp. The first session runs
+with `c99-record` as `c99`: each compile is written down in
+`/c4record.txt` and leaves an empty object, and its make fails at the first
+link (so `BUILT_K=1` with it). `replay.py` then runs those compiles on the
+host with `c99-host` in a copy of the disk's tree, and writes the objects
+onto the disk newer than everything the session made. The second session
+finds them up to date, links and goes on. A package's build never uses it.

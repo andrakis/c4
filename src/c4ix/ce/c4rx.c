@@ -25,6 +25,8 @@ static int rd32(char *b) {
     return v;
 }
 
+int (*c4rx_prep)(struct ce_be *be, int func, int *im);
+
 static int hasop(int op) { return op < 0 || (op < CE_NOPS && ce_opmask[op] == '1'); }
 
 // a word's high 32 bits: a 64-bit image's own, a 32-bit image's LO's sign
@@ -151,6 +153,7 @@ int c4rx_decode(struct ce_be *be, int func, struct c4rx *x, int names) {
     }
     free(buf);
     if (!names || filler) return 0;
+    if (c4rx_prep && c4rx_prep(be, func, x->im) < 0) return -1;
 
     // the function's references, in the order of the instructions they are on
     lo = lower(be, CE_REFS, x->im[IM_REF0], x->im[IM_REF0] + x->im[IM_NREF], RF_FROM, func);

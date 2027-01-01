@@ -76,6 +76,18 @@ on SH_IS_NONE BUSYBOX FEATURE_INSTALLER NOMMU NO_DEBUG_LIB FEATURE_BUFFERS_USE_M
    ID WHOAMI GROUPS LOGIN ADDUSER DELUSER ADDGROUP DELGROUP CHPASSWD UNAME \
    TIMEOUT SEQ LESS UPTIME RESET CLEAR STTY
 settle
+# plan-shtools (2026-12-31, the user's three groups): pwd, kill and test
+# (with [ and [[) as programs, which c4ix-sh has only as builtins that a
+# program cannot run (perl's `pwd`, find -exec test, xargs kill); the
+# small text and file tools; and the archives and patch a build reaches
+# for. Busybox has no join or pathchk. gunzip stays C4IX's /bin/gunzip:
+# Busybox's is off PATH, zcat on it (src/c4bb/fs/c4ix.vfs.txt)
+on PWD KILL KILLALL TEST TEST1 TEST2 \
+   DD DU CKSUM SUM MD5SUM SHA1SUM SHA256SUM SHA512SUM BASE64 NOHUP TTY YES NPROC PRINTENV WHICH TIME \
+   TRUNCATE LINK UNLINK TAC REV FOLD PASTE NL EXPAND UNEXPAND SPLIT STRINGS HEXDUMP XXD WATCH CAL \
+   FACTOR TSORT USLEEP LOGNAME SHUF \
+   GZIP GUNZIP ZCAT BZIP2 BUNZIP2 BZCAT UNXZ XZCAT UNZIP CPIO PATCH
+settle
 # allnoconfig leaves every feature off: the ones worth having
 on FEATURE_FANCY_PING NC_SERVER NC_EXTRA FEATURE_PS_WIDE \
    FEATURE_TELNET_TTYPE FEATURE_TELNET_WIDTH \
@@ -89,6 +101,15 @@ on FEATURE_FANCY_PING NC_SERVER NC_EXTRA FEATURE_PS_WIDE \
    FEATURE_ADDUSER_TO_GROUP FEATURE_DEL_USER_FROM_GROUP FEATURE_CHECK_NAMES FEATURE_NOLOGIN \
    FEATURE_LESS_FLAGS FEATURE_LESS_WINCH FEATURE_LESS_REGEXP FEATURE_LESS_RAW FEATURE_LESS_TRUNCATE \
    FEATURE_LESS_LINENUMS FEATURE_LESS_ENV FEATURE_LESS_DASHCMD
+settle
+# ... and plan-shtools' tools' (dd's bs= and status=, sums' -c, test's 64
+# bits, du -k by default, split's sizes, gzip's -d, cpio's -o and -p,
+# unzip's methods)
+on FEATURE_TEST_64 FEATURE_DD_SIGNAL_HANDLING FEATURE_DD_IBS_OBS FEATURE_DD_STATUS \
+   FEATURE_DU_DEFAULT_BLOCKSIZE_1K FEATURE_MD5_SHA1_SUM_CHECK FEATURE_SPLIT_FANCY \
+   FEATURE_GZIP_LONG_OPTIONS FEATURE_GZIP_DECOMPRESS FEATURE_GUNZIP_LONG_OPTIONS \
+   FEATURE_CPIO_O FEATURE_CPIO_P FEATURE_UNZIP_CDF FEATURE_UNZIP_BZIP2 FEATURE_UNZIP_LZMA FEATURE_UNZIP_XZ \
+   FEATURE_SHOW_SCRIPT
 settle
 # what is left out: https, httpd's auth, Busybox's own crypt and its own
 # passwd and group files (libc's are used), CGI, proxy, gzip, IPv6, the big

@@ -30,9 +30,9 @@ static int num(char *s) {
 }
 
 static int usage() {
-    uprintf("usage: nice [-n N] COMMAND [ARGS...]   run COMMAND at priority N (10 if not given)\n");
-    uprintf("       nice -p PID [N]                 show or change a task's\n");
-    uprintf("N: -10, the most favoured, to 10; 0 for most\n");
+    ufprintf(STDERR, "usage: nice [-n N] COMMAND [ARGS...]   run COMMAND at priority N (10 if not given)\n");
+    ufprintf(STDERR, "       nice -p PID [N]                 show or change a task's\n");
+    ufprintf(STDERR, "N: -10, the most favoured, to 10; 0 for most\n");
     return 2;
 }
 
@@ -83,8 +83,8 @@ int main(int argc, char **argv) {
         if (argv[2][k] || pid <= 0) return usage();
         n = argc == 4 ? num(argv[3]) : UNICE_ASK;
         if (argc == 4 && n == 99) return usage();
-        if ((old = unice(pid, n)) == UNICE_NONE) { uprintf("nice: no task %d of a program's\n", pid); return 1; }
-        if (old == UNICE_PERM) { uprintf("nice: task %d: only root may favour a task, or renice another user's\n", pid); return 1; }
+        if ((old = unice(pid, n)) == UNICE_NONE) { ufprintf(STDERR, "nice: no task %d of a program's\n", pid); return 1; }
+        if (old == UNICE_PERM) { ufprintf(STDERR, "nice: task %d: only root may favour a task, or renice another user's\n", pid); return 1; }
         uprintf("nice: %d is at %d\n", pid, argc == 4 ? n : old);
         return 0;
     }
@@ -99,11 +99,11 @@ int main(int argc, char **argv) {
         i = 2;
     }
     if (i >= argc) return usage();
-    if (unice(0, n) == UNICE_PERM) uprintf("nice: only root may favour a task: it runs at 0\n");
+    if (unice(0, n) == UNICE_PERM) ufprintf(STDERR, "nice: only root may favour a task: it runs at 0\n");
     if ((pid = run(argv[i], argc - i, argv + i)) < 0) {
-        if (pid == SPAWN_NOMEM) uprintf("nice: out of memory starting %s\n", argv[i]);
-        else if (pid == SPAWN_NOENT) uprintf("nice: cannot find %s\n", argv[i]);
-        else uprintf("nice: cannot load %s\n", argv[i]);
+        if (pid == SPAWN_NOMEM) ufprintf(STDERR, "nice: out of memory starting %s\n", argv[i]);
+        else if (pid == SPAWN_NOENT) ufprintf(STDERR, "nice: cannot find %s\n", argv[i]);
+        else ufprintf(STDERR, "nice: cannot load %s\n", argv[i]);
         return 127;
     }
     return uwait(pid);

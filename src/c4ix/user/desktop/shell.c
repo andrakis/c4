@@ -135,8 +135,12 @@ static int cfg_num(char *s, int *v) {
 // it at `doas /bin/sh -c :` on a pty of doas's own, its controlling terminal:
 // doas reads a password from /dev/tty alone, which no pipe can be. Persist
 // (doas.conf's) then lets the real `doas -n PROG` through without asking
-// (its timestamp is the desktop's: doas's parent's). The password is in the
-// desktop's memory only while it is typed.
+// (its timestamp is the desktop's: doas's parent's). The real runs are on a
+// pty of their own too (desk_admin_spawn: the Packages window's changes,
+// the installer's c4si), where the password is typed again when doas asks:
+// without persist, the installer keeps it while its window is open; the
+// Packages window while its changes run. Otherwise it is in the desktop's
+// memory only while it is typed.
 long __c4ix_sys(int num, long a, long b, long c);
 enum { DA_TTY = 281, DA_PTN = 5, DA_LOCK = 6, DA_SETSID = 13, DA_NONBLOCK = 2048, DA_KILL = 9, DA_SECS = 30 };
 // 1 if S has W in it
@@ -151,13 +155,12 @@ static int da_has(char *s, char *w) {
     }
     return 0;
 }
-// /bin/doas with AV (N words, AV[0] "doas", AV[N] 0) on a pty of its own; PW
-// (or 0) typed there once it asks ("... password:"). Its status, or -1
-static int doas_run(char **av, int n, char *pw) {
-    char pts[24], buf[128], seen[64];
-    int m, s, pid;
-    long st[2];
-    int k, i, ns, sent, t0, done;
+// /bin/doas with AV (N words, AV[0] "doas", AV[N] 0) started on a pty of its
+// own, its controlling terminal: its pid, the pty's master (non-blocking)
+// in *MFD; -1 if it could not be
+static int da_spawn(char **av, int *mfd) {
+    char pts[24];
+    int m, s, pid, k, i;
     // the pty: /dev/ptmx, unlocked, its slave /dev/pts/N
     if ((m = uopen("/dev/ptmx", O_RDWR | DA_NONBLOCK)) < 0) return 0 - 1;
     if (__c4ix_sys(DA_TTY, DA_LOCK, m, 0) < 0 || (k = __c4ix_sys(DA_TTY, DA_PTN, m, 0)) < 0) { uclose(m); return 0 - 1; }
@@ -181,7 +184,26 @@ static int doas_run(char **av, int n, char *pw) {
         uexit(127);
     }
     if (pid < 0) { uclose(m); return 0 - 1; }
-    ns = 0; sent = 0; done = 0; st[0] = 0 - 1; st[1] = 0;
+    *mfd = m;
+    return pid;
+}
+// ... for the Packages window (pkgq.c, plan-pkggui P4): doas, and the
+// program it runs, on a pty, read as they write; the password typed by
+// the caller when doas asks for it
+int desk_admin_spawn(char **av, int *mfd) { return da_spawn(av, mfd); }
+
+// the last bytes doas_run's doas wrote (its complaint, where it had one)
+static char da_said[64];
+// /bin/doas with AV (N words, AV[0] "doas", AV[N] 0) on a pty of its own; PW
+// (or 0) typed there once it asks ("... password:"). Its status, or -1
+static int doas_run(char **av, int n, char *pw) {
+    char buf[128], seen[64];
+    int m, s, pid;
+    long st[2];
+    int k, i, ns, sent, t0, done;
+    da_said[0] = 0;
+    if ((pid = da_spawn(av, &m)) < 0) return 0 - 1;
+    ns = 0; sent = 0; done = 0; st[0] = 0 - 1; st[1] = 0; seen[0] = 0;
     t0 = wk_now();
     while (!done) {
         if (uwaitpid(pid, st, UWNOHANG) == pid) done = 1;
@@ -202,6 +224,7 @@ static int doas_run(char **av, int n, char *pw) {
         if (!done && wk_now() - t0 > DA_SECS * 1000) { ukill(pid, DA_KILL); uwaitpid(pid, st, 0); st[0] = 0 - 1; done = 1; }
         if (!done) umsleep(20);
     }
+    if (!pw) ui_cpy(da_said, seen);
     memset(buf, 0, 128);
     memset(seen, 0, 64);
     uclose(m);
@@ -213,6 +236,16 @@ int desk_admin_now() {
     if (!ugeteuid()) return 1;
     av[0] = "doas"; av[1] = "-n"; av[2] = "/bin/sh"; av[3] = "-c"; av[4] = ":"; av[5] = 0;
     return doas_run(av, 5, 0) == 0;
+}
+// what this desktop's user may do as the administrator, asked of doas
+// quietly (-n): 2 now (root's desktop, a nopass rule, or persist's
+// timestamp), 1 with a password, 0 never (doas.conf has no rule for them)
+int desk_admin_may() {
+    char *av[6];
+    if (!ugeteuid()) return 2;
+    av[0] = "doas"; av[1] = "-n"; av[2] = "/bin/sh"; av[3] = "-c"; av[4] = ":"; av[5] = 0;
+    if (doas_run(av, 5, 0) == 0) return 2;
+    return da_has(da_said, "not permitted") ? 0 : 1;
 }
 static char admin_pw[130];
 static int admin_then;                 // what to do once the administrator has answered
@@ -234,10 +267,17 @@ static void admin_answer(int yes) {
     if (!yes) { memset(admin_pw, 0, 130); return; }
     av[0] = "doas"; av[1] = "/bin/sh"; av[2] = "-c"; av[3] = ":"; av[4] = 0;
     rc = doas_run(av, 4, admin_pw);
+    if (rc != 0) {
+        memset(admin_pw, 0, 130);
+        wk_msgbox(0, 0, "Administrator", "Wrong password, or you may not act as the administrator (/etc/doas.conf: the wheel group).", WK_OK);
+        return;
+    }
+    // persist's timestamp lets the installer's doas -n through; where doas
+    // asks each time (no persist in /etc/doas.conf), the installer types
+    // the password on its pty, kept while its window is open (installer.c)
+    if (!desk_admin_now()) installer_pw(admin_pw);
     memset(admin_pw, 0, 130);
-    if (rc == 0 && desk_admin_now()) { admin_do(admin_then); return; }
-    if (rc == 0) wk_msgbox(0, 0, "Administrator", "The password was right, but doas asks for it each time here (no persist in /etc/doas.conf): run it from a Terminal with doas.", WK_OK);
-    else wk_msgbox(0, 0, "Administrator", "Wrong password, or you may not act as the administrator (/etc/doas.conf: the wheel group).", WK_OK);
+    admin_do(admin_then);
 }
 // Install C4IX (UP: Upgrade), wherever it is asked for: as the administrator
 void desk_admin_install(int up) {
@@ -659,7 +699,7 @@ enum { M_GO, M_GAMES, M_ACC, M_GROUPS, N_MENUS = 32, N_GAMES = 192, APPS_MAX = 8
 struct go_item { char *label; int kind; int opens; char *cmd; int menu; };
 static struct go_item start_items[] = {
     { "Terminal", K_TERM }, { "Files", K_FILES }, { "Text Editor", K_NOTE }, { "IDE", K_EDIT },
-    { "Calculator", K_CALC }, { "System Monitor", K_TASKS }, { "Machines", K_VMS }, { "Networks", K_NETS }, { "Settings", K_SETTINGS },
+    { "Calculator", K_CALC }, { "System Monitor", K_TASKS }, { "Packages", K_PKGS }, { "Machines", K_VMS }, { "Networks", K_NETS }, { "Settings", K_SETTINGS },
     { "About C4IX", K_ABOUT }, { "-", 0 },
     { "Accessories", 0, M_ACC }, { "Games", 0, M_GAMES }, { "Install C4IX...", GO_CMD, 0, "setup" }, { "Upgrade C4IX...", GO_CMD, 0, "setup -u" },
     { "Run...", GO_RUN }, { "-", 0 },
@@ -1054,6 +1094,13 @@ static void start_pick(struct go_item *it) {
         if (ui_eq(it->cmd, "setup") || ui_eq(it->cmd, "setup -u")) { desk_admin_install(it->cmd[5] != 0); return; }
         run_command(it->cmd);
     }
+}
+
+// Shut Down or Restart (CMD "shutdown", "reboot") asked for by a window (the
+// Packages window's new kernel): as Go's rows do it
+void desk_power(char *cmd) {
+    if (installer_before_power(cmd) || machines_before_power(cmd)) return;
+    run_command(cmd);
 }
 
 // A press: as a move first (a touch has none before it), then a row that
@@ -1720,7 +1767,7 @@ static int greeter_main() {
 int main(int argc, char **argv) {
     long *region;
     int k, busy, secs, clock_min, last_tick, last_draw, input, start_ms, second_draw;
-    int last_input, last_frame, aside, ev[4];
+    int last_input, last_frame, aside, aside_at, aside_seen, ev[4];
     int inst, inst_up, inst_dry;
     char *inst_keys, *inst_repo, *inst_ca;
 
@@ -1819,7 +1866,7 @@ int main(int argc, char **argv) {
     clock_min = 0 - 1; last_tick = 0; last_draw = 0;
     start_ms = now_ms(); second_draw = 0;
     last_input = __time(); last_frame = 0;
-    aside = 0;
+    aside = 0; aside_at = 0; aside_seen = 0;
     while (running) {
         busy = 0; input = 0;
         // A game asks for the whole display (wolf3d, include/display.h): give
@@ -1831,15 +1878,34 @@ int main(int argc, char **argv) {
         // here): it has the display again, and the desktop stands aside as below
         if (!aside && resume_id) { k = resume_id; resume_id = 0; at_on = 0; if (udisplay(DISP_RESUME, k)) aside = 1; }
         if (!aside && udisplay(DISP_STATE, 0) == 1 && udisplay(DISP_YIELD, 0)) aside = 1;
+        // Standing aside, on the kernel's log with who has the display, and
+        // when it comes back (dmesg). A watchdog: aside for 10 s with nobody
+        // having the display, or a task that is gone (it died without the
+        // kernel handing the display back), and the desktop takes it back,
+        // said on the log too -- rather than drawing nothing for ever, as the
+        // control on Cyron did twice (vm0-frozen-1229, -1231)
+        if (aside && !desk_aside) { aside_at = __time(); aside_seen = aside_at; udisplay(DISP_NOTE, 1); }
         desk_aside = aside;
         if (aside) {
             if (udisplay(DISP_STATE, 0) == 2) {
-                wk_tick();
-                app_tick();                // (their presents read at once: nothing is shown)
-                uevwait(100, 0, 1);
-                continue;
+                k = 1;
+                if (__time() - aside_seen >= 1000) {
+                    aside_seen = __time();
+                    if (__time() - aside_at >= 10000 && (!udisplay(DISP_INFO, 0) || !udisplay(DISP_INFO, 5))) {
+                        printf("desktop: aside %d s, and no live task has the display (holder %d): taking it back\n",
+                               (__time() - aside_at) / 1000, udisplay(DISP_INFO, 0));
+                        if (udisplay(DISP_RECLAIM, 0) == 1) k = 0;
+                    }
+                }
+                if (k) {
+                    wk_tick();
+                    app_tick();                // (their presents read at once: nothing is shown)
+                    uevwait(100, 0, 1);
+                    continue;
+                }
             }
-            aside = 0;
+            aside = 0; desk_aside = 0;
+            udisplay(DISP_NOTE, 0);
             gui_attach(region, ring, wk.sw, wk.sh);
             gui_events(EVENTS);
             gui_cursor(saver_active() ? GUI_PTR_NONE : GUI_PTR_ARROW);

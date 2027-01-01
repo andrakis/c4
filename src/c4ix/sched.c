@@ -28,6 +28,9 @@
 // deadline -- but no longer than IDLE_NAP_LONG, so a Ctrl-C, or a host
 // whose sleep does not end early for one, is still seen promptly.
 enum { IDLE_NAP_MIN = 100, IDLE_NAP_MAX = 20000, IDLE_NAP_LONG = 100000 };
+// a guest's tasks (tr_tick): the record's sizes, its call, the hypervisor's window
+enum { TR_HEAD = 64, TR_ENTRY = 128, TR_MAXT = 128, TR_EVERY = 1000, TR_C_TASKS = 52, TR_I_HVG = 0x800000,
+       TR_HV_CMD = 0x574, TR_UNSET = 0 - 1234567890 };
 
 // The context the machine booted in, which waits for the end once the
 // scheduler runs (sched_run), and the task that runs when nothing else
@@ -406,7 +409,37 @@ static void sched_wakeup(struct task *n) {
 // for each request on a kept HTTP connection (hload -k). The nap begun on
 // CPU 0 itself is the shorter for it (sched_sleep_due).
 static void sched_pollkick() {
-    if (sched_napto && pl_head && cpu_self->id) { sched_napto = 0; __c4_ipi(0); }
+    if (sched_napto && pl_head) { sched_napto = 0; if (cpu_self->id) __c4_ipi(0); }
+}
+
+// ... and the pollers it made ready are woken at once (plan-pgaccel, pollwake).
+// A task asleep in SYS_POLL was looked at only by the scheduler's look each
+// ms (sched_tick), and its CPU told only after that look: a reply across CPUs
+// waited for the next ms, and the one after it for the next. PostgreSQL's
+// backend on one CPU and its client on the other, each in poll between
+// messages, took twice the time of both on one CPU at 2 CPUs (db32: 283 s
+// against 144), and a psql read of 10 MB of blobs 70 s against 11. Here
+// each poller is asked what it asks (sys_pollready) and woken if it has
+// come, and an idle CPU that may run it is told now (smp_kick). Its evgen is
+// left as it was: a poller this look finds not ready yet (a change said
+// before its state is all in place, tcp_finin's) is looked at again the next
+// ms, as before. Only SYS_POLL's: SYS_EVWAIT's sleepers still wait for the
+// look, as their rings are written by the host and nothing here says so.
+static void smp_kick(int now);
+static void sched_pollwake() {
+    struct task *n, *x;
+    int woke;
+    woke = 0;
+    n = pl_head;
+    while (n) {
+        x = n->qnext;
+        if (n->state == TS_SLEEPING && (n->ev_wait & 4) && sys_pollready(n, 1)) {
+            sched_wakeup(n);
+            woke = 1;
+        }
+        n = x;
+    }
+    if (woke && smp_ncpu > 1 && (smp_idlemask & ~(1 << cpu_self->id))) smp_kick(__time());
 }
 
 // Data has come to a pipe, or its last writer has gone; or room has, or its
@@ -415,8 +448,11 @@ static void sched_pollkick() {
 // ... and to a socket, or it changed (net.c): SYS_EVWAIT's sleepers look
 // again. Its readers are on the poll queue, looked at each ms.
 void sched_netgen() {
+    sched_lock();
     ++sched_pipegen;
+    if (pl_head) sched_pollwake();
     sched_pollkick();
+    sched_unlock();
 }
 
 // SYS_POLL is about to look at T's fds: what changes after, its sleep sees
@@ -428,6 +464,7 @@ void sched_pipewake(struct vnode *vn) {
     sched_lock();
     ++sched_pipegen;
     while (vn->waiters) sched_wakeup((struct task *)vn->waiters);
+    if (pl_head) sched_pollwake();
     sched_pollkick();
     sched_unlock();
 }
@@ -545,6 +582,9 @@ static void sched_loadcalc(int now) {
     if (now - sched_loadms >= LOAD_EVERY) sched_loadms = now;
 }
 
+static void tr_tick(int now);
+static int tr_on, tr_lastms;
+
 // Each ms of the machine's clock, by whoever has the lock first
 static void sched_tick(int now) {
     struct task *n, *x;
@@ -568,6 +608,8 @@ static void sched_tick(int now) {
     }
     // Alt+Tab, while a game has the display over the desktop (sys.c)
     if (disp_armed) sys_display_tick();
+    // a guest's tasks for VM 0's vmtop, once a second while it asks (below)
+    if (tr_on != 2 && now - tr_lastms >= TR_EVERY) tr_tick(now);
     // the watch: a walk of the whole table, for what should never be
     if (now - sched_watchms < SCHED_WATCH_MS) return;
     sched_watchms = now;
@@ -897,6 +939,106 @@ int sched_cpustat(struct cpustat *h, struct cpustat_task *r, int max) {
     return n;
 }
 
+// ---- a guest's tasks for VM 0 (docs/c4pc-vmtop.md, plan-vmtop V2) ----
+//
+// Under c4pc's hypervisor (or libjs's), a guest's kernel puts a record of
+// its tasks into its own slot of the hypervisor's (C_TASKS 52) while VM
+// 0's vmtop or `vm tasks` asks for them, so that they are seen however
+// stuck its programs are. Once a second (sched_tick): while not wanted, one
+// call asks whether VM 0 wants them; while wanted, the record is made from
+// the task list, as sched_cpustat's, and put, which answers whether it is
+// still wanted. Unwatched, a guest pays the ask a second. A machine that is
+// no guest, or a hypervisor without records or the call (the record's
+// answer not written), never looks again. The record is little-endian,
+// byte by byte, the same at both words; the hypervisor checks and cleans it
+static char tr_buf[TR_HEAD + TR_MAXT * TR_ENTRY];
+static int tr_rec[6];                  // a call record: hvcall.h's, in a word each
+static int tr_wanted;
+static void tr_p32(char *p, int v) { p[0] = v & 255; p[1] = (v >> 8) & 255; p[2] = (v >> 16) & 255; p[3] = (v >> 24) & 255; }
+static void tr_p64(char *p, long long v) { tr_p32(p, (int)(v & 0xffffffff)); tr_p32(p + 4, (int)((v >> 32) & 0xffffffff)); }
+// A0, A1 to C_TASKS in one store: its answer, or TR_UNSET
+static int tr_call(int a0, int a1) {
+    tr_rec[0] = TR_C_TASKS; tr_rec[1] = a0; tr_rec[2] = a1; tr_rec[3] = 0; tr_rec[4] = 0; tr_rec[5] = TR_UNSET;
+    *(int *)TR_HV_CMD = ((int)tr_rec >> 2) | (1 << 31);
+    return tr_rec[5];
+}
+// N bytes of S at P, NUL-padded
+static void tr_text(char *p, char *s, int n) {
+    int k;
+    k = 0;
+    while (k < n - 1 && s[k]) { p[k] = s[k]; ++k; }
+    while (k < n) { p[k] = 0; ++k; }
+}
+// /proc/N/status's State letter (vfs.c proc_state's)
+static int tr_state(struct task *t) {
+    if (t->state == TS_RUNNING || t->state == TS_READY) return 'R';
+    if (t->state == TS_ZOMBIE) return 'Z';
+    if (t->state == TS_VFORK) return 'D';
+    return 'S';
+}
+// the record of the tasks now: its bytes
+static int tr_make(int now) {
+    struct task *t;
+    char *e;
+    int n, total, k;
+    k = 0;
+    while (k < TR_HEAD) { tr_buf[k] = 0; ++k; }
+    n = 0; total = 0;
+    t = task_head;
+    while (t) {
+        if (n < TR_MAXT) {
+            e = tr_buf + TR_HEAD + n * TR_ENTRY;
+            tr_p32(e, t->id);
+            tr_p32(e + 4, t->parent);
+            tr_p32(e + 8, ((t->tflags & TF_THREAD) && t->vfparent) ? ((struct task *)t->vfparent)->id : t->id);
+            e[12] = tr_state(t); e[13] = 0; e[14] = 0; e[15] = 0;
+            tr_p32(e + 16, t->ruid);
+            tr_p32(e + 20, t->nice);
+            tr_p32(e + 24, task_cpu(t));
+            tr_p32(e + 28, task_mem(t) / 1024);
+            tr_p32(e + 32, t->born);
+            tr_p32(e + 36, t->nsyscalls);
+            tr_p64(e + 40, t->ucycles + t->uacc);
+            tr_p64(e + 48, t->kcycles + t->kacc);
+            tr_text(e + 56, t->name, 16);
+            tr_text(e + 72, t->cmdline ? (char *)t->cmdline : t->name, 56);
+            ++n;
+        }
+        ++total;
+        t = t->next;
+    }
+    tr_buf[0] = 'T'; tr_buf[1] = 'S'; tr_buf[2] = 'K'; tr_buf[3] = '1';
+    tr_buf[4] = TR_HEAD; tr_buf[6] = TR_ENTRY & 255;
+    tr_p32(tr_buf + 8, n);
+    tr_p32(tr_buf + 12, total);
+    tr_p32(tr_buf + 16, now);
+    tr_p32(tr_buf + 20, acct_napms);
+    tr_p32(tr_buf + 24, smp_ncpu > 1 ? smp_ncpu : 1);
+    tr_p32(tr_buf + 28, klog_cpms);
+    if (host_has(C4IX_I_C4MJS)) {
+        tr_p32(tr_buf + 32, (*(int *)C4IX_HEAP_END - *(int *)C4IX_HEAP_BASE) / 1024);
+        tr_p32(tr_buf + 36, *(int *)C4IX_HEAP_USED / 1024);
+    }
+    tr_p64(tr_buf + 40, acct_gone_user);
+    tr_p64(tr_buf + 48, acct_gone_kernel);
+    tr_p32(tr_buf + 56, idle_task ? idle_task->id : 0 - 1);
+    return TR_HEAD + n * TR_ENTRY;
+}
+// once a second, under the lock (sched_tick)
+static void tr_tick(int now) {
+    int r;
+    tr_lastms = now;
+    if (!tr_on) tr_on = (__c4_info() & TR_I_HVG) ? 1 : 2;
+    if (tr_on != 1) return;
+    if (!tr_wanted) {
+        if ((r = tr_call(0, 0)) == TR_UNSET) { tr_on = 2; return; }
+        tr_wanted = r == 1;
+    }
+    if (!tr_wanted) return;
+    if ((r = tr_call((int)tr_buf, tr_make(now))) == TR_UNSET) { tr_on = 2; return; }
+    tr_wanted = r == 1;
+}
+
 // ---- /proc/stat and /proc/loadavg (vfs.c; docs/c4ix-metrics.md) ----
 //
 // /proc/stat, a line each:
@@ -1122,10 +1264,14 @@ static int sched_pipesready(struct task *t) {
 
 // Has the ring an event -- or is it gone, freed by another thread of the
 // task's while it slept? Then it wakes, to find that out for itself.
+// The ring's words are T's, read in T's space whoever looks (plan-procspace
+// P2): one that cannot be read wakes it too
 static int sched_ringready(struct task *t) {
-    int *ring;
-    ring = (int *)t->ev_ring;
-    return ring && (!mmu_still_has(t, t->ev_ring, 3 * sizeof(int)) || ring[1] != ring[2]);
+    int w[2];
+    if (!t->ev_ring) return 0;
+    if (!mmu_still_has(t, t->ev_ring, 3 * sizeof(int))) return 1;
+    if (!uspace_read(t, t->ev_ring + sizeof(int), (char *)w, 2 * sizeof(int))) return 1;
+    return w[0] != w[1];
 }
 
 int sched_events(struct task *t) {
@@ -1233,7 +1379,9 @@ static void task_group_end(struct task *l, int code) {
 // would (smp.c smp_op: CAS's word at sp[2], what it expects at sp[1],
 // the new value at sp[0]; XCHG's and FADD's word at sp[1], the value at
 // sp[0]); the word as it was. A thread library uses them unasked
-// (docs/c4ix-threads.md).
+// (docs/c4ix-threads.md). c4pc and libjs run them themselves on one CPU
+// now (smp.c smp_atomic, plan-pgaccel A1), so this is for engines that
+// still trap: c4bb's board, and the engines from before.
 // A 32-bit program's words, 4 bytes each, sign-extended; and one stored (plan-compat32)
 static int sched_rd4(int a) {
     char *p;
@@ -1330,7 +1478,9 @@ void task_zombify(struct task *t, int code) {
     // while the writer is a zombie -- `cmd | cat` in a shell that waits
     // for both after, forktest's pipes. Only from its own context (exit,
     // its own fault or signal): one killed while it runs on another CPU
-    // may be in a syscall on one of them, and closes them when released.
+    // may be in a syscall on one of them, and one asleep in a syscall is
+    // on its own stack still: theirs close once no CPU is on it (task_shed,
+    // at the next safe point), not when they are reaped.
     // ... and its maps written back to their files now, from its memory, as
     // Linux's are at exit (mmap.c): the parent's read after its wait has them.
     // (A leader a thread's death takes: the thread is in its memory too.)
@@ -1675,6 +1825,8 @@ static void sched_trap(int interval, int trap, int param, int mode, int a, int b
     // the stack an execve left, which its handler was standing on
     // (by its task: a fork's copies share its address, utfree)
     if (sched_stale_stack) { utfree(task_get(sched_stale_owner), sched_stale_stack); sched_stale_stack = 0; }
+    // ... and under the MMU, with the rest of its old space (mmu.c)
+    if (mmu_on) mmu_retired();
     // a thread's that took its program over by execve: its old leader's
     // memory can go now (sys.c sys_exec_takeover)
     if (sched_stale_leader) { --sched_stale_leader->nthreads; sched_stale_leader = 0; }
@@ -2405,11 +2557,13 @@ int sched_fork(int bp) {
 // compat layer copies it and then patches the copy in here. Only
 // valid while the task is still SV_FRAME; once it has run, argv is
 // wherever its own frame put it.
+// The frame is T's, written in its space whoever spawns it (plan-procspace
+// P2): before mmu_adopt, at its memory's address; after, at its user one
 void sched_forge_argv(struct task *t, int argv) {
-    int *x;
+    int v[1];
     if (!t || t->sv != SV_FRAME) return;
-    x = (int *)t->sv_sp;
-    x[3] = mmu_uva(argv);
+    v[0] = mmu_uva(argv);
+    uspace_write(t, t->sv_sp + 3 * sizeof(int), (char *)v, sizeof(int));
 }
 
 // ---- lifecycle ----

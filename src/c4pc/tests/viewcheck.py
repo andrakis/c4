@@ -51,6 +51,11 @@ try:
 except OSError as e: bad(f'a.ppm: {e}')
 if frames[1] > frames[0]: ok(f'the view was drawn again as a changed ({frames[0]} -> {frames[1]})')
 else: bad(f'viewframes did not grow ({frames[0]} -> {frames[1]})')
+# the control's rings (c4pc-dispwatch): commands and words, events and words, rising
+rings = [tuple(int(v) for v in m.groups()) for m in re.finditer(r'\nring (\d+) (\d+) (\d+) (\d+)', text)]
+if len(rings) >= 2 and rings[-1][0] > rings[0][0] and rings[-1][1] > rings[0][1] and rings[-1][1] >= 3 * rings[-1][0] and rings[-1][3] >= 3 * rings[-1][2]:
+    ok(f"INFO 0's ring: commands and words rising ({rings[0][0]} in {rings[0][1]} words -> {rings[-1][0]} in {rings[-1][1]}), events {rings[-1][2]} in {rings[-1][3]}")
+else: bad(f"INFO 0's ring lines: {rings}")
 
 # Full Screen: the bar's amber foot, row 29, and its dark face
 try:

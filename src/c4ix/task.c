@@ -801,9 +801,21 @@ void task_lend(struct task *t, int va, int n) {
 // space too (mmu_release) -- the display's next read of them faulted and
 // the desktop was killed (2026-12-27, test-desktop after net &). Such a
 // task's memory goes when it is reaped, as all of it did before.
+//
+// Its descriptors go here too, whoever killed it: one that dies in its own
+// context has closed them already (task_zombify), but one killed by another
+// task, asleep, kept them until it was reaped -- and a zombie whose parent
+// waits the POSIX way, and is itself a zombie its own parent has yet to
+// reap, is reaped by nobody (task_parent_is_user). perl's test.pl forks a
+// watchdog, kills it and never waits for it; the zombie held the write end
+// of TEST's pipe to the test, and TEST, which reaps the test only after the
+// pipe's end of file, waited for ever (plan-perl P5, op/sub.t). POSIX's
+// _exit closes them at death.
 static int task_shed(struct task *t) {
-    if (t->state != TS_ZOMBIE || (t->tflags & (TF_THREAD | TF_SHED | TF_LENT)) || t->nthreads) return 1;
+    if (t->state != TS_ZOMBIE || (t->tflags & (TF_THREAD | TF_SHED)) || t->nthreads) return 1;
     if (task_busy(t)) return 0;
+    fd_closeall(t);
+    if (t->tflags & TF_LENT) return 1;
     ck_task_free(t);
     task_drop_image(t);
     if (t->stack) { utfree(t, t->stack); t->stack = 0; }

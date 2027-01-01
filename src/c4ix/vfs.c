@@ -97,6 +97,7 @@ static int vfs_nameeq(char *a, char *b) {
 static int vn_grow(struct vnode *vn, int need);
 static void vn_detach(struct vnode *vn);
 static void vn_free_file(struct vnode *vn);
+static void vn_orphan_gone(struct vnode *vn);
 
 // The errnos the VFS says, negated (libc.h's numbers, which are Linux's):
 // a rename's, a walk's (vfs_walk3), a symbolic link's
@@ -1285,8 +1286,14 @@ static void vn_release(struct vnode *vn) {
     // RAM files and directories outlive their descriptors: they ARE
     // the filesystem. A disk's file kept nameless for a name the disk has
     // (vn_unlink_mem) goes at its last close, written back already
-    // (file_unref): that name, listed, makes a vnode of its own
-    if (vn->type == VN_RAMFILE) { if (!vn->parent && vn->e2ix && !vn->held && !vn->e2dirty) vn_free_file(vn); return; }
+    // (file_unref): that name, listed, makes a vnode of its own. One with
+    // no name left anywhere (an orphan: vn_unlink_mem) goes, its disk's
+    // inode with it, unless its bytes are still held
+    if (vn->type == VN_RAMFILE) {
+        if (vn->orphan) { if (!vn->held) vn_orphan_gone(vn); return; }
+        if (!vn->parent && vn->e2ix && !vn->held && !vn->e2dirty) vn_free_file(vn);
+        return;
+    }
     if (vn->type == VN_PROC) return;
     if (vn->type == VN_DIR) return;
     if (vn->type == VN_CONSOLE) return;
@@ -1536,6 +1543,8 @@ static void e2_ixforget(struct e2fs *fs) {
             nx = vn->e2ixnext;
             if (vn->e2 == fs) {
                 e2_ixdel(vn);
+                // an orphan's inode freed now: its unmount did not wait for it
+                if (vn->orphan) ext2_orphan_drop(fs, vn->e2ino);
                 if (!vn->parent) vn_free_file(vn);
             }
             vn = nx;
@@ -1647,6 +1656,9 @@ static void e2_dirlist(struct vnode *dir) {
 // a disk's file written back: its bytes the disk's again, and a cache
 static int e2_flush(struct vnode *vn) {
     if (!vn->e2 || !vn->e2dirty || vn->type != VN_RAMFILE || vn->lazy) return 0;
+    // an orphan's bytes are nobody's after it closes: RAM keeps what changed
+    // (not backed, so not dropped) till then, and the disk is not written
+    if (vn->orphan) return 0;
     if (ext2_write(vn->e2, vn->e2ino, vn->data, vn->size) < 0) {
         klog("ext2: %s: could not be written back to the disk\n", vn->name);
         return 0 - 1;
@@ -2074,6 +2086,7 @@ void vn_stat(struct vnode *vn, int *out, int n) {
     st[ST_NLINK] = 1 + vn->nlinks;
     // a disk's file: its names on the disk, listed or not
     if (vn->type == VN_RAMFILE && vn->e2 && (i = e2_names(vn)) > 0) st[ST_NLINK] = i;
+    if (vn->orphan) st[ST_NLINK] = 0;      // open with no name (fstat)
     st[ST_MODE] = vn->type == VN_DIR ? 16877 : vn->type == VN_RAMFILE ? (st[ST_PROG] ? 33261 : 33188)
                 : vn->type == VN_SYMLINK ? 41471 : vn->spair ? 49590
                 : vn->type == VN_PIPE || vn->type == VN_FIFO ? 4534 : 8630;   // S_IFDIR|0755, S_IFREG|0755 or 0644, S_IFLNK|0777, S_IFIFO|0666, S_IFCHR|0666
@@ -2883,8 +2896,9 @@ void vfs_unhold(struct vnode *vn) {
     if (!vn) return;
     sched_lock();
     --vn->held;
-    // a disk's file kept nameless only for this (vn_unlink_mem): it goes
-    if (!vn->held && !vn->refs && !vn->parent && vn->e2ix && !vn->e2dirty) vn_free_file(vn);
+    // an orphan, or a disk's file kept nameless only for this (vn_unlink_mem): it goes
+    if (!vn->held && !vn->refs && vn->orphan) vn_orphan_gone(vn);
+    else if (!vn->held && !vn->refs && !vn->parent && vn->e2ix && !vn->e2dirty) vn_free_file(vn);
     sched_unlock();
 }
 
@@ -2920,8 +2934,10 @@ char *vfs_fname(int i) {
     return vn->name;
 }
 
-// Take an entry out of its directory. A directory must be empty, and a
-// file must not be open. A removed file's storage is freed; a removed
+// Take an entry out of its directory. A directory must be empty and not
+// open. A file's last name may go while it is open: the file stays, an
+// orphan with no name, till its last close (POSIX's unlink; a rename over
+// it the same). A removed file's storage is freed; a removed
 // directory's vnode is not, because some task may still have it as its
 // working directory -- it lives on, detached, and costs one small struct.
 //
@@ -2932,7 +2948,7 @@ char *vfs_fname(int i) {
 // never notice.
 
 // May VN's entry go (an unlink, or a rename over it): 0, or an errno. A
-// directory must be empty and not open, a file's last name not open. A
+// directory must be empty and not open; a file's may go open (vn_orphaning). A
 // disk's mount point is unmounted, not removed, and a RAM entry in a
 // disk's directory (/tmp and /proc on a disk's /) is not the disk's to
 // remove.
@@ -2941,11 +2957,35 @@ static int vn_unlinkable(struct vnode *vn) {
     if (vn->type == VN_DIR) { vfs_dirfill(vn); if (vn->child) return VE_NOTEMPTY; }
     if (vn->type != VN_DIR && vn->type != VN_RAMFILE && vn->type != VN_LINK && vn->type != VN_SYMLINK && vn->type != VN_FIFO) return VE_PERM;
     if (vn->e2 != vn->parent->e2 || (vn->e2 && vn->e2ino == 2)) return VE_BUSY;
-    // (a disk's file open by this name, with another the disk has that no
-    // directory has listed yet: it may go, the file kept nameless for it)
-    if ((vn->type == VN_DIR || (vn->type == VN_RAMFILE && !vn->nlinks)) && vn->refs > 0 &&
-        !(vn->type == VN_RAMFILE && vn->e2ix && e2_names(vn) > 1)) return VE_BUSY;
+    if (vn->type == VN_DIR && vn->refs > 0) return VE_BUSY;
     return 0;
+}
+
+// is VN, a file, in use: open, or its bytes held in place (vfs_getdata)
+static int vn_inuse(struct vnode *vn) { return vn->refs > 0 || vn->held; }
+// would its entry's going leave VN an orphan: a file's last name, in use.
+// (A disk's file with another name the disk has, in a directory nobody
+// has listed yet, is kept nameless for that name instead: e2_keep_nameless)
+static int vn_orphaning(struct vnode *vn) {
+    return vn->type == VN_RAMFILE && !vn->nlinks && vn_inuse(vn) && !(vn->e2 && e2_names(vn) > 1);
+}
+// VN nameless, in use: kept till its last close, in the disk's index
+// where it has one, so that an unmount waits for it (e2_ixbusy)
+static void vn_orphan(struct vnode *vn) {
+    vn->parent = 0;
+    vn->next = 0;
+    vn->orphan = 1;
+    if (vn->e2) e2_ixadd(vn);
+}
+// an orphan's last close: its disk's inode freed -- what waits to be
+// written to it first, as its blocks may be the next file's -- then it
+static void vn_orphan_gone(struct vnode *vn) {
+    if (vn->e2) {
+        wb_flush_vn(vn);
+        ext2_orphan_drop(vn->e2, vn->e2ino);
+        ext2_commit(vn->e2);
+    }
+    vn_free_file(vn);
 }
 
 // VN's entry out of the tree, the disk's done already (vn_unlinkable said yes)
@@ -2990,6 +3030,8 @@ static void vn_unlink_mem(struct vnode *vn) {
         // a disk's file with a name the disk has and no directory has
         // listed: kept, nameless, while open, for that name (e2_dirlist)
         if (e2_keep_nameless(vn)) { vn->parent = 0; vn->next = 0; return; }
+        // open or held with no name left: an orphan (POSIX's unlink)
+        if (vn_inuse(vn)) { vn_orphan(vn); return; }
         vn_free_file(vn);
     } else if (vn->type == VN_DIR) {
         // an empty directory goes too, unless a task is still in it: its cwd
@@ -3020,11 +3062,12 @@ int vfs_unlink(char *path) {
     sched_lock();
     if (!(vn = vfs_walk3(path, 0, 0, 0, &e))) { sched_unlock(); return 0 - e; }
     if ((vn->parent && (e = vfs_maydel(vn->parent, vn))) || (e = vn_unlinkable(vn))) { sched_unlock(); return 0 - e; }
-    // an entry on a disk goes from the disk first (an open file there
-    // stays, as the VFS's does)
+    // an entry on a disk goes from the disk first; a file open with no
+    // other name keeps its inode, an orphan (ext2_orphan), as RAM keeps it
     if (vn->parent->e2) {
         wb_flush_vn(vn_res(vn));     // what waits for it, before its inode goes
-        if (ext2_unlink(vn->parent->e2, vn->parent->e2ino, vn->name) < 0) { sched_unlock(); return -1; }
+        if ((vn_orphaning(vn) ? ext2_orphan(vn->parent->e2, vn->parent->e2ino, vn->name)
+                              : ext2_unlink(vn->parent->e2, vn->parent->e2ino, vn->name)) < 0) { sched_unlock(); return -1; }
         ext2_commit(vn->parent->e2);
         // the file's last name: what RAM has of it is no longer the disk's
         if (vn->type == VN_RAMFILE && !vn->nlinks && !e2_names(vn)) vn->e2dirty = 0;
@@ -3112,8 +3155,8 @@ int vfs_rename(char *path, char *newpath) {
         if (vn->type == VN_DIR) { if (t->type != VN_DIR) r = VE_NOTDIR; }
         else if (t->type == VN_DIR) r = VE_ISDIR;
         if (!r) r = vfs_maydel(d, t);           // a sticky directory's entry, its owner's
+        // (open, or its bytes held: kept, an orphan, till its last close)
         if (!r) r = vn_unlinkable(t);
-        if (!r && vn_res(t)->held) r = VE_BUSY;  // its bytes in use where they are
         if (r) { sched_unlock(); return 0 - r; }
     }
     // the new name's block, when it needs one, got before anything moves
@@ -3122,7 +3165,7 @@ int vfs_rename(char *path, char *newpath) {
     if (fs) {
         // the disk's first: it moves a directory's ".." and the link counts
         if (t) wb_flush_vn(vn_res(t));
-        if (ext2_rename(fs, vn->parent->e2ino, vn->name, d->e2ino, name) < 0) {
+        if (ext2_rename2(fs, vn->parent->e2ino, vn->name, d->e2ino, name, t && vn_orphaning(t)) < 0) {
             ext2_commit(fs);
             if (pre) free(pre);
             sched_unlock();

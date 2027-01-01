@@ -1,0 +1,14 @@
+#!/bin/sh
+# c4q LOG CMD... -- run a c4sc-host compile (the Makefile's C4IX rules) with its stdout in LOG.
+# c4sc-host writes its ";;" chatter and its errors on stdout. Where CMD works, LOG goes and
+# nothing is said, as when the rules sent stdout to /dev/null. Where it fails, the lines that
+# say why (not the chatter) go to stderr, and c4q exits with CMD's status, so make stops.
+# CMD's stderr goes where it went.
+log=$1; shift
+if "$@" > "$log"; then rm -f "$log"; exit 0; else st=$?; fi
+# the source: the argument before the last (c4sc-host compile ... IN OUT)
+n=$#; i=0; src=
+for a in "$@"; do i=$((i + 1)); [ $i = $((n - 1)) ] && src=$a; done
+echo "c4q: c4sc-host did not compile $src (its output: $log):" >&2
+grep -v '^;;' "$log" | tail -8 >&2
+exit $st

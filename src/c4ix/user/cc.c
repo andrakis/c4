@@ -214,19 +214,47 @@ static int run(char *prog, int argc, char **argv) {
 // compiler, as it had before there was a ceiling). Swap is not counted. Without it the arena,
 // which grows to four times what is live, grew into swap until a plain
 // malloc failed: perl's regcomp.c, 6 to 8 million cells live, in a 256 MB
-// machine and in a 512 MB one (plan-perl P6, 2027-01-01). 0 when
-// /proc/meminfo has no "free".
+// machine and in a 512 MB one (plan-perl P6, 2027-01-01). And no more
+// than half the addresses a process has (spacekb): the arena's blocks, its
+// strings and the file it reads must all fit in them. 0 when /proc/meminfo
+// has no "free".
 static char capnum[16];
+
+// The addresses a process has, in KB: /proc/meminfo's "space" where the
+// kernel gives it; else, at 32 bits under the MMU (a "frames" line), what
+// mmu_init makes of the heap (HEAP KB): a window from the next 256 MB past
+// memory to 1 GB, 256 MB at least, less the zone every space shares, a
+// quarter of it and 64 MB at least (plan-procspace P4); -1 where there is
+// no such limit (no MMU, user addresses physical, or 64 bits without the
+// line). Since each process had a space of its own, c4sc's arena, sized
+// by free memory alone, ran out of addresses before memory in a 512 MB
+// machine (384 MB each): perl's regcomp.c, sv.c and POSIX.c stopped "out
+// of memory copying string" and "file:read: cannot open file" (plan-perl,
+// 2027-01-02), and passed in a 256 MB one, whose window is bigger
+static int spacekb(int space, int heap, int frames) {
+    int base, win, zone;
+    if (space >= 0) return space;
+    if (frames < 0 || heap < 0 || sizeof(long) != 4) return 0 - 1;
+    if (heap > 1835008) return 0 - 1;        // past 0x70000000: no window
+    base = (heap + 262143) / 262144 * 262144;
+    if (base < 262144) base = 262144;
+    win = 1048576 - base;
+    if (win < 262144) win = 262144;
+    zone = win / 4;
+    if (zone < 65536) zone = 65536;
+    return win - zone;
+}
+
 static char *cellcap() {
     char b[1024], *p, *name;
-    int fd, n, got, v, fr, ca;
+    int fd, n, got, v, fr, ca, sp, hp, fm;
     long c;
     if ((fd = uopen("/proc/meminfo", O_RD)) < 0) return 0;
     got = 0;
     while (got < 1023 && (n = uread(fd, b + got, 1023 - got)) > 0) got = got + n;
     uclose(fd);
     b[got] = 0;
-    fr = ca = 0 - 1;
+    fr = ca = sp = hp = fm = 0 - 1;
     p = b;
     while (*p) {
         name = p;
@@ -239,6 +267,9 @@ static char *cellcap() {
         if (*p) ++p;
         if (!ustrcmp(name, "free")) fr = v;
         else if (!ustrcmp(name, "cached")) ca = v;
+        else if (!ustrcmp(name, "space")) sp = v;
+        else if (!ustrcmp(name, "heap")) hp = v;
+        else if (!ustrcmp(name, "frames")) fm = v;
     }
     if (fr < 0) return 0;
     // Free memory only, and a quarter of it left to the compiler's own
@@ -248,6 +279,9 @@ static char *cellcap() {
     // re_exec.c stopped "out of memory copying string" in a 512 MB
     // machine after six units had filled the cache (plan-perl P6, B)
     fr = fr - fr / 4;    // KB
+    // and half the addresses, the other half the strings', the buffers'
+    // and the program's
+    if ((sp = spacekb(sp, hp, fm)) >= 0 && sp / 2 < fr) fr = sp / 2;
     // cells of four of c4sc's words, the machine's (sizeof(long): cc may be
     // LP64, c4sc is not); at least the arena's first block, 400000, and
     // at most what an int says

@@ -711,7 +711,7 @@ int main(int argc, char **argv) {
         else if (!ustrcmp(argv[k], "-n") && k + 1 < argc) { ++k; iters = atoi_(argv[k]); }
         else if (!ustrcmp(argv[k], "-d") && k + 1 < argc) { ++k; delay = atoi_(argv[k]) * 1000; }
         else if (argv[k][0] >= '0' && argv[k][0] <= '9') iters = atoi_(argv[k]);
-        else { uprintf("usage: top [-b] [-d seconds] [-n screens] [screens]\n"); return 1; }
+        else { ufprintf(STDERR, "usage: top [-b] [-d seconds] [-n screens] [screens]\n"); return 1; }
         ++k;
     }
     if (delay < 100) delay = 100;
@@ -719,7 +719,7 @@ int main(int argc, char **argv) {
     env_cols = env_num("COLUMNS", 0);
     t_size();
     fb = (char *)ualloc(ROWS_MAX * (COLS_MAX + 16) + 64);   // lines, erases, colours: any size it may become
-    if (!fb) { uprintf("top: out of memory\n"); return 1; }
+    if (!fb) { ufprintf(STDERR, "top: out of memory\n"); return 1; }
     tty_raw(1);
 
     // a baseline first, or the first screen would be totals since boot

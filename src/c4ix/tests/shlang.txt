@@ -148,6 +148,18 @@ status 2
 sh: line 0: syntax error: unexpected "fi"
 sh: line 0: syntax error: unexpected ")"
 sh: line 0: syntax error: unexpected "echo" (expecting "do")
+== ls: a path not there
+status 1
+stdout-end
+ls: /tmp/fl/nope: no such file or directory
+status 1
+stdout-end
+/tmp/fl/a.c
+status 1
+/tmp/fl/a.c
+status 0
+status 0
+fallback ran
 == in the background
 group
 subshell

@@ -9,6 +9,6 @@
 #include "c4ix_user.h"
 
 int main(int argc, char **argv) {
-    uprintf("cycles: userland reached at %d cycles\n", __c4_cycles());
+    uprintf("cycles: userland reached at %ld cycles\n", __c4_cycles());
     return 0;
 }

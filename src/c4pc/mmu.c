@@ -350,13 +350,14 @@ void mmu_rethrow(mmu *u) { fault(u); }
 /* off, as at power-on and when a CPU is started (smp.c) */
 void mmu_reset(mmu *u) { reset(u); }
 
-/* plan-bigva: a 64-bit C4IX puts its user window above memory, under the 2 GB
- * its two-page directories let two levels reach (MMU_DIRPAGES; src/c4ix/mmu.c
- * mmu_wbase). With more than 1.75 GB there is no room for one, and its user
- * addresses are physical: no fork, swap or mmap. So a 64-bit machine with an
- * MMU is laid out in its first 1.75 GB, and says so, until the third level
- * (plan-bigva B2, B3) puts the window higher. --all-memory (c4pc-host, c4pc's
- * arguments) keeps all of it. Once, outside c4pcw64.elf's 32-bit copy */
+/* plan-bigva: a 64-bit C4IX puts its user window above memory. With three
+ * levels (MMU_LEVELS, plan-procspace P5) it is there at any memory size, to
+ * 512 GB, but a 32-bit program's addresses end at 2 GB (they are ints), and
+ * the window must start below that for it (src/c4ix/mmu.c mmu_wbase); with
+ * two-page directories (MMU_DIRPAGES) the window must end by 2 GB. So a
+ * 64-bit machine with an MMU is laid out in its first 1.75 GB, and says so
+ * (plan-procspace Q5). --all-memory (c4pc-host, c4pc's arguments) keeps all
+ * of it: no 32-bit programs then. Once, outside c4pcw64.elf's 32-bit copy */
 #ifndef C4PC_WSECOND
 int mmu_all_memory;
 #endif
@@ -374,8 +375,8 @@ static void fit_window(machine *m) {
   if (mmu_all_memory || m->size <= MMU_FIT) return;
   machine_emits(m, "c4pc: the 64-bit C4IX uses 1792 MB of this machine's ");
   machine_emits(m, mb_str(b, m->size >> 20));
-  machine_emits(m, " MB, so that its user window fits under the 2 GB its page tables reach "
-                   "(fork, swap and mmap need it); --all-memory keeps all of it, with no window\n");
+  machine_emits(m, " MB, so that its user window starts under 2 GB, where 32-bit programs' "
+                   "addresses end; --all-memory keeps all of it, with no 32-bit programs\n");
   m->size = MMU_FIT;
   m->stack_top = MMU_FIT - ARGS_RESERVE;
 }

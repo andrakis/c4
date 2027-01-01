@@ -88,7 +88,9 @@ the program's SIGINT.
 
 **The clock.** C4IX's date, uptime, naps and timeouts follow the
 machine's TIME. c4pc-host's is the host's real clock by default (`--clock
-wall`, as `--net` always has it), its naps waited out on that clock.
+wall`, as `--net` always has it), its naps waited out on that clock: a
+run by hand, `./c4pc-host ... c4ix32.c4r`, is on the real clock, and
+`make`'s runs are on the cycle clock (below).
 `--clock cycles` is cli.js's: the cycle count at `-hz` MHz plus what was
 napped, the same every run. `-hz` or `--events` with no `--clock` choose
 it, and so does `C4PC_CLOCK=cycles`, which the Makefile exports, so the
@@ -97,6 +99,11 @@ clock at 20 MHz was the only one: on an engine going 160-400 M
 instructions a second, the guest's clock ran 8-20 times fast. It dated
 files days ahead, and guest timeouts fired early (`make
 test-c4pc-guestclock`).
+This is c4pc-host's alone. c4pc on a PC (pc/pc.c) was on the real
+clock already when paced (at the keyboard; `--no-realtime` gives the
+cycles' one), and so is every hypervisor guest under it (pc/hv.c sets
+each guest's `wall`, and moves it on by a pause); c4pc-host has no
+hypervisor.
 
 **The MMU.** `--mmu` (c4pc-host's flag, and c4pc.elf's on its command
 line) fits mmu.c, as cli.js's does; INFO then has C4I_MMU, and C4IX turns

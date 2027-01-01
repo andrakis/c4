@@ -8,6 +8,7 @@
 //   pgw_query(&c, "SELECT ...")                        0, or -1: rows in c.nr, fields in c.nf
 //   pgw_val(&c, row, field)                            the value, NUL-ended; 0 for NULL
 //   pgw_copyin(&c, "COPY t FROM STDIN"); pgw_copydata(&c, b, n) ...; pgw_copyend(&c)
+//   pgw_copyfail(&c, "why")                          a COPY begun given up: -1, the server's error
 //   pgw_close(&c)
 //
 // After a failure, c.fd is -1 if the connection ended (open it again), and
@@ -36,6 +37,9 @@ char *pgw_name(struct pgw *c, int field);
 int pgw_copyin(struct pgw *c, char *sql);
 int pgw_copydata(struct pgw *c, char *b, int n);
 int pgw_copyend(struct pgw *c);
+// a COPY begun given up (CopyFail, WHY the server's to say): -1, c.err the server's error, the
+// connection still there and ready for a query (in a transaction, a ROLLBACK next)
+int pgw_copyfail(struct pgw *c, char *why);
 void pgw_close(struct pgw *c);
 void pgw_free(struct pgw *c);
 // S as a string literal, E'...', into OUT (MAX bytes): its length, or -1 if it will not fit

@@ -185,6 +185,18 @@ echo status $?
 sh -c 'echo a; fi'
 sh -c 'echo )'
 sh -c 'for x in 1 2; echo $x; done'
+echo '== ls: a path not there'
+# said on stderr, stdout left clean, and ls ends with 1 (as BusyBox's does):
+# a script's `ls FILE > /dev/null 2>&1 || ...` must see the file is not there
+ls /tmp/fl/nope > /tmp/ls1 2> /tmp/ls2; echo status $?
+cat /tmp/ls1; echo stdout-end
+cat /tmp/ls2
+ls -l /tmp/fl/nope > /tmp/ls1 2> /dev/null; echo status $?
+cat /tmp/ls1; echo stdout-end
+ls /tmp/fl/a.c /tmp/fl/nope 2> /dev/null; echo status $?
+ls /tmp/fl/a.c; echo status $?
+ls -l /tmp/fl/a.c > /dev/null; echo status $?
+ls /tmp/fl/nope > /dev/null 2>&1 || echo fallback ran
 echo '== in the background'
 { { echo group > /tmp/bg1; } & wait; } > /dev/null; cat /tmp/bg1
 { (echo subshell > /tmp/bg2) & wait; } > /dev/null; cat /tmp/bg2

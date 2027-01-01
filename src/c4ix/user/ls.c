@@ -11,11 +11,16 @@
 // symbolic link the path it holds (NAME -> TARGET). A symbolic
 // link named on the line is listed as the directory or file it names, as
 // ls does, unless -l: then it is the link.
+//
+// A PATH that cannot be looked at is said on stderr, and ls ends with 1
+// (BusyBox's ls's status, the ls beside it in C4IX; GNU's says 2), so
+// `ls FILE > /dev/null 2>&1 || ...` sees a file not there.
 
 #include "c4ix_user.h"
 #include "c4ix_pw.h"
 
 static int longf;
+static int bad;               // a PATH not looked at: ls ends with 1
 static int now;              // the date, for -l's: 0 with none
 static char *mons[12] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
 
@@ -57,11 +62,17 @@ static void modestr(int mode, char *s) {
     s[10] = 0;
 }
 
+// PATH not looked at, R the -errno why: said on stderr, and counted
+static void nopath(char *path, int r) {
+    ufprintf(STDERR, "ls: %s: %s\n", path, r == 0 - 13 ? "permission denied" : "no such file or directory");
+    bad = 1;
+}
+
 // a line of ls -l for PATH, shown as NAME
 static void ls_long(char *path, char *name) {
     char m[12], t[C4IX_PATH_MAX], d[24];
-    int st[ST_WORDS], n;
-    if (ulstat2(path, st, ST_WORDS) < 0) { uprintf("ls: %s: no such file or directory\n", path); return; }
+    int st[ST_WORDS], n, r;
+    if ((r = ulstat2(path, st, ST_WORDS)) < 0) { nopath(path, r); return; }
     modestr(st[ST_MODE], m);
     datestr(st[ST_WTIME], d);
     uprintf("%s %3d %-5s ", m, st[ST_NLINK], pw_nameof(st[ST_UID], 0));
@@ -101,20 +112,21 @@ static int listed_inside(char *p) {
 }
 
 int main(int argc, char **argv) {
-    int k, st[4], many, a, ts[2];
+    int k, st[4], many, a, ts[2], r;
 
     a = 1;
     longf = 0;
+    bad = 0;
     now = uclock(0, ts) < 0 ? 0 : ts[0];
     while (a < argc && argv[a][0] == '-' && argv[a][1]) {
         if (!ustrcmp(argv[a], "-l")) longf = 1;
         else { ufprintf(STDERR, "usage: ls [-l] [PATH...]\n"); return 1; }
         ++a;
     }
-    if (argc - a < 1) { ls_dir(".", 0); return 0; }
+    if (argc - a < 1) { ls_dir(".", 0); return bad; }
     k = a;
     while (k < argc) {
-        if (ulstat2(argv[k], st, 1) < 0) uprintf("ls: %s: no such file or directory\n", argv[k]);
+        if ((r = ulstat2(argv[k], st, 1)) < 0) nopath(argv[k], r);
         else if (!listed_inside(argv[k])) {
             if (longf) ls_long(argv[k], argv[k]);
             else uprintf("%s\n", argv[k]);
@@ -130,5 +142,5 @@ int main(int argc, char **argv) {
         }
         ++k;
     }
-    return 0;
+    return bad;
 }

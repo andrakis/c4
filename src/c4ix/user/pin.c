@@ -57,9 +57,9 @@ static void show(int pid, int mask) {
 }
 
 static int usage() {
-    uprintf("usage: pin CPUS COMMAND [ARGS...]   run COMMAND on those CPUs\n");
-    uprintf("       pin -p PID [CPUS]            show or change a task's CPUs\n");
-    uprintf("CPUS: 0,2 or 1-3, as top numbers them, or any\n");
+    ufprintf(STDERR, "usage: pin CPUS COMMAND [ARGS...]   run COMMAND on those CPUs\n");
+    ufprintf(STDERR, "       pin -p PID [CPUS]            show or change a task's CPUs\n");
+    ufprintf(STDERR, "CPUS: 0,2 or 1-3, as top numbers them, or any\n");
     return 2;
 }
 
@@ -109,17 +109,17 @@ int main(int argc, char **argv) {
         if (argv[2][old] || pid <= 0) return usage();
         mask = argc == 4 ? cpus(argv[3]) : 0 - 1;
         if (argc == 4 && mask < 0) return usage();
-        if ((old = uaffinity(pid, mask)) == 0 - 2) { uprintf("pin: task %d is another user's\n", pid); return 1; }
-        if (old < 0) { uprintf("pin: no task %d of a program's\n", pid); return 1; }
+        if ((old = uaffinity(pid, mask)) == 0 - 2) { ufprintf(STDERR, "pin: task %d is another user's\n", pid); return 1; }
+        if (old < 0) { ufprintf(STDERR, "pin: no task %d of a program's\n", pid); return 1; }
         show(pid, argc == 4 ? mask : old);
         return 0;
     }
     if (argc < 3 || (mask = cpus(argv[1])) < 0) return usage();
     uaffinity(0, mask);
     if ((pid = run(argv[2], argc - 2, argv + 2)) < 0) {
-        if (pid == SPAWN_NOMEM) uprintf("pin: out of memory starting %s\n", argv[2]);
-        else if (pid == SPAWN_NOENT) uprintf("pin: cannot find %s\n", argv[2]);
-        else uprintf("pin: cannot load %s\n", argv[2]);
+        if (pid == SPAWN_NOMEM) ufprintf(STDERR, "pin: out of memory starting %s\n", argv[2]);
+        else if (pid == SPAWN_NOENT) ufprintf(STDERR, "pin: cannot find %s\n", argv[2]);
+        else ufprintf(STDERR, "pin: cannot load %s\n", argv[2]);
         return 127;
     }
     code = uwait(pid);

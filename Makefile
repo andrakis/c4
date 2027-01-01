@@ -5112,6 +5112,27 @@ PHONY += bison-built
 test-c4ix-bison: c4pc-host c4bb-images
 	bash $(C4PC_TESTS)/test-c4ix-bison.sh
 PHONY += test-c4ix-bison
+# perl 5.40 the same way (helios ~/gate/plans/plan-perl.md): its Configure
+# -S from the fork's c4/config.sh-ix32 and its whole make inside C4IX, the
+# release build pkgs/perl.txt takes (hours). perl-built-dev is the
+# development build, the same perl: its core objects precompiled on the
+# host (BUILT_PRECOMPILE), then a session that writes its extensions'
+# compiles down (BUILT_RECORD; its make stops at the first link, so the
+# first pass fails by design) and one that links, the compiles replayed on
+# the host (BUILT_REPLAY): about two hours. test-c4ix-perl holds the perl
+# either made to the host's perl 5.40 on PostgreSQL's build scripts and a
+# dozen small programs (src/c4pc/tests/test-c4ix-perl.sh)
+PERL_BUILT = BUILT_MB=1024 BUILT_MEM=256 bash $(C4PC_SRC)/buildtools/built.sh perl
+perl-built: c4pc-host c4bb-images
+	BUILT_TIMEOUT=39600 $(PERL_BUILT)
+PHONY += perl-built
+perl-built-dev: c4pc-host c4bb-images
+	-BUILT_TIMEOUT=10800 BUILT_PRECOMPILE=1 BUILT_RECORD=1 BUILT_K=1 $(PERL_BUILT)
+	BUILT_KEEP=1 BUILT_REUSE=1 BUILT_REPLAY=1 $(PERL_BUILT)
+PHONY += perl-built-dev
+test-c4ix-perl: c4pc-host c4bb-images
+	bash $(C4PC_TESTS)/test-c4ix-perl.sh
+PHONY += test-c4ix-perl
 # configure step 4 (test-c4ix-configure.sh, which test-c4pc runs too):
 # uname, config.guess and config.sub saying c4m32/c4m64-unknown-c4ix, and
 # c4configure putting them in a package and running its configure under ash

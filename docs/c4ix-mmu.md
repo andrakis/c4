@@ -45,7 +45,8 @@ space of its own, and hands out its own addresses. The model, in short
 - **fork** copies every region into the child's own space at the same
   addresses; a region and its copies count how many there are, and while
   there are more than one their pages neither go out nor move (P4).
-  Copy-on-write is plan-procspace P7.
+  Most of it is copy-on-write (P7): the child maps the parent's frames,
+  read-only, and a store takes a copy of its own.
 - **Lending** (`umapfrom`, `umapfrom_pid`) maps another program's pages
   read-only at addresses of the borrower's own (P4, Q8b).
 - **Swap, compaction and the devices** go by a page's home and a reverse
@@ -1185,13 +1186,34 @@ compaction finds the page of each frame of a block it empties
 
 ### fork: copies at the same addresses
 
+**Copy-on-write** (plan-procspace P7). Most of a fork's copy is the
+parent's frames, not copies of them (`mmu_cowcopy`): a heap's blocks, an
+image's data, its arguments, and code nobody has made writable. Each such
+frame is mapped in both spaces read-only, counted (`mmu_fref`: how many
+regions hold it past the first), and where the region may be written,
+marked `PTE_COW` (0x100, the bit the engines knew as `PTE_ALIAS`, which
+they look at only with `MMU_TDIR` set). A store to one -- the task's own,
+a device's, or the kernel's for it (`uaccess` for writing, `uspace_copy`)
+-- takes a copy first (`mmu_cow`): the copy is made while the frame is
+nobody's to write, and the last holder of a frame has it to write. A page
+never touched is a slot of the child's own (`PTE_ZERO`). What must be one
+run of frames or may not move is copied at the call, as below: a stack, a
+C4KE program's code (which it may write), a chunk of small blocks (its
+slabs name frames), a private map, a block a device has pinned or another
+task borrows. While a fork's copies live their pages neither go out nor
+move (`mmu_forked`), so a shared frame's reverse map may name any holder;
+one that names a space whose copy has gone is emptied (`mmu_fputv`), and
+that frame stays where it is until its region goes. PostgreSQL's idle
+connections, each a fork of the postmaster, came to 4.3 MB each where they
+were 37.4 (pgk5.sh, 32-bit, -m 512: the server alone 44 MB where it was
+205). What follows is the copy the rest is.
+
 `fork()` (`SYS_FORK` 273, `sched_fork`, `task_fork`, `mmu_fork`) gives the
 child a copy of all of its parent's memory at the parent's addresses: its
 image (code too, since C4DOS's programs and C4KE's may write theirs), its
 stack, arguments and environment, its libraries' data and slots, and every
 block it has allocated, small and big. Only the shared libraries' code is
-the same frames in both. The copy is made at the call: there is no
-copy-on-write. Each region's copy is one run of frames where the heap has
+the same frames in both. The copy is made at the call. Each region's copy is one run of frames where the heap has
 one (`mmu_mhigh`, as `mmu_raw` takes them), else a frame a page. Code and
 stacks are one run or nothing: an opcode and its operand are read with one
 offset (5), so for them room is made as for a program's image (`mmu_raw`:
@@ -1671,14 +1693,9 @@ compare costs depends on the machine and the V8 that runs it.
 
 - **A program's addresses are not the same each time it runs**
   (0x00400000 on Linux): each space hands out its own, from past the
-  zone, in the order the program and its loader ask for them. A fork
-  copies everything at the call;
-  copy-on-write would make it cheap, if a fork-heavy program shows the
-  need. Busybox's httpd built with the MMU, forking for each connection,
-  serves about 85 times as many requests as the build that re-executes
-  itself (docs/busybox-port.md section 9), copies and all.
-  The window is all tasks' together: 256 MB of user memory at once,
-  swap included.
+  zone, in the order the program and its loader ask for them. A fork's
+  copy is copy-on-write (P7) but for stacks, chunks of small blocks,
+  private maps and pinned or lent blocks, which are copied at the call.
 - **A device that needs one run of memory** -- the display's event ring,
   and the framebuffer's flip -- is given a page that has been out and
   come back elsewhere only if it is next to the rest. Such memory is

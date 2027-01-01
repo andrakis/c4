@@ -1360,7 +1360,7 @@ static struct urgn *mmu_region(int n, int kind) {
     }
     klock_take(mmu_ulock);
     // (made for a task, not yet its: the space it will be adopted into)
-    r->vs = MMU_VS(0);
+    r->vs = &mmu_win;
     if (mmu_uoff && !(r->va = mmu_valloc(r->vs, np))) {
         klock_drop(mmu_ulock);
         free((char *)raw);
@@ -1412,7 +1412,7 @@ static struct urgn *mmu_lazy(int n) {
     r->npages = np;
     r->lazy = 1;
     klock_take(mmu_ulock);
-    r->vs = MMU_VS(0);
+    r->vs = &mmu_win;
     if (!(r->va = mmu_valloc(r->vs, np))) { klock_drop(mmu_ulock); sl4b_free(mmu_rcache, (char *)r); return 0; }
     mmu_setvpg(r->vs, r->va, np, (int)r);
     klock_drop(mmu_ulock);

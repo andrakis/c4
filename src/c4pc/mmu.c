@@ -424,6 +424,22 @@ mmu *mmu_new(machine *m) {
   reset(u);
   return u;
 }
+/* M's MMU and its tables given back (a hypervisor's guest, halted, whose
+ * machine is kept for its counts: pc/hv.c release). Each start makes an
+ * MMU of its own, 4-9 MB of tables a CPU; kept, they leaked at every stop
+ * and walled off the arena's hole beside them */
+void mmu_free(machine *m) {
+  mmu *u = m->mmu;
+  if (!u) return;
+  m->mmu = 0;
+  if (m->dma_ctx == u) m->dma_ctx = 0;   /* (a syscall's, over by a halt: never left, but never dangling) */
+  xfree(u->rd); xfree(u->wr); xfree(u->ex); xfree(u->nx); xfree(u->log);
+#if HAS_STLB
+  xfree(u->agen);
+  xfree(u->stlb);
+#endif
+  xfree(u);
+}
 
 void mmu_forget(mmu *u) { flush(u); }
 #if HAS_STLB

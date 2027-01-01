@@ -658,6 +658,89 @@ itself, the machine's name unless it says otherwise; a bridged machine's
 DHCP lease asks by the hostname, and is renewed at once when it changes,
 so the LAN's list follows.
 
+### The trace (2027-01-01)
+
+What the hypervisor does for each `vm` command, and each step of a
+guest's life, is a line of its trace (`src/c4pc/pc/hvt.h`). It was made
+after Cyron's PC stopped twice during a `vm up` with nothing said where
+anyone could read it.
+
+```
+vm trace                  # its lines (the last 64 KB), then its level
+vm trace 2                # 0 none, 1 kept (the default), 2 kept and on COM1 too,
+                          # 3 also the commands polled (vm list, hvweb, vmtop)
+vm trace clear            # emptied
+```
+
+c4pc's `--hv-trace N` sets the level at boot. A line reads:
+
+```
+hvt 35 155996 c0 start vm2 r: 768 MB, its arena 1024 MB, cpus 1, from its archive; heap: low free 2647 MB, largest 1611 MB; high free 255 MB, largest 255 MB
+```
+
+That is its number, the real clock's ms, the processor it was done on,
+and what happened:
+
+- **Each command:** its name and number, who asked (a guest's kernel says
+  `from vmN`), A0-A3, the machine A0 names and its state, the answer, and
+  how long it took.
+- **A start, step by step:**
+  - the memory asked for and its arena's size (a power of two: 768 MB is
+    a 1 GB arena), with the heap: the free memory below 4 GB and its
+    largest block, and above;
+  - the arena's address, the engine, the drives, the disk, swap and CD;
+  - the MMU, and the processor, or the processors of its own (with the
+    placement and each pool processor's count);
+  - the image booted, and its arguments;
+  - `par_start_on` for a guest of several CPUs;
+  - running, then its first slice on its processor.
+- **The rest of its life:** a stop (SIGTERM or at once), the halt, its
+  memory given back (the heap after), delete, moves.
+- **The PC stopping** (a CPU exception, `plat_fatal`): the reason and the
+  heap, then the trace's last 64 lines, on COM1 whatever the level.
+  Nothing else of a stopped PC can be read: Hyper-V's screen is drawn by
+  processor 0's loop, which has stopped.
+- **A stall:** processor 0's loop standing for 10 s. Its tick writes one
+  line: each processor's loop count (`z`: asleep in a `hlt`), who holds
+  the device lock, the command being done and for how long, and the heap.
+  It also writes the last lines. A `cli; hlt` halt says nothing; a wait
+  that never ends says this.
+
+On Hyper-V, COM1 can go to a named pipe (`Set-VMComPort NAME 1 -Path
+\\.\pipe\c4-con`, with the VM off), and `tools/hvlog.mjs` on the host keeps
+what comes through in a file a day, each line with the host's time. It
+only reads the pipe, never writes to it, and it connects again after a
+restart. A stopped PC's last lines are then in the file.
+
+The ring is plain memory (`hvt_ring`, `hvt_len`), which the debugger can
+read. A line is written to COM1 polled, with no interrupt. The polled
+commands are only counted below level 3, and nothing is traced per slice,
+so a line costs a few hundred instructions. An idle hypervisor makes none.
+
+**What it found.** The `vm up` that stopped Cyron's PC was the
+hypervisor's own "out of host memory":
+
+- A guest's arena is one block of the heap. After its halt, the arena's
+  hole was walled in by what its start had left beside it: its machine,
+  and its MMU's tables, which no halt gave back.
+- Anything started or taken meanwhile could land in the hole, first fit,
+  because the block freed last is the first the list offers. That meant a
+  smaller guest's arena, or the small things of the next `vm up` itself.
+- `pc_room` asked only for the free memory all told, so it said yes, and
+  `machine_new` stopped the PC when no one block held the arena.
+  `test-c4pc-hvtrace` starts a 64 MB guest in the room a 768 MB one left,
+  then the 768 MB one again, as Cyron's day of starts and stops did.
+
+Since then:
+
+- `start` takes the arena first, before anything else.
+- `pc_room` asks for the largest block.
+- The heap fits small blocks outside the big free ones, and the rest best
+  fit.
+- A halt gives back the MMU's tables.
+- A guest that does not fit is refused ("no room for vmN's memory"), and
+  the PC goes on.
+
 ## Machines
 
 The control C4IX's desktop (only where the hypervisor is: its own colour

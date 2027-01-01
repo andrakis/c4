@@ -138,6 +138,16 @@
 //                                      them for VM 0 (C_TASKS: docs/c4pc-vmtop.md):
 //                                      id, parent, user id, state, CPU, KB, CPU
 //                                      seconds, name, command line; how old they are
+//   vm trace [0|1|2|3|clear]           the hypervisor's trace: what it did for
+//                                      each vm command and each step of a
+//                                      guest's start, halt and stop, a line
+//                                      each with its time (ms) and processor
+//                                      (its last 64 KB). With a level: 0 none,
+//                                      1 kept (the default), 2 kept and
+//                                      written to COM1 as it happens, 3 also
+//                                      the commands polled (vm list, hvweb,
+//                                      vmtop). c4pc's --hv-trace N at boot
+//                                      (docs/c4pc-hypervisor.md "The trace")
 //   vm log [NAME]                      c4pc's log: what it and the guests said;
 //                                      with NAME, that machine's console alone,
 //                                      as the hypervisor keeps it (its last
@@ -194,7 +204,7 @@ enum { C_NAME = 1, C_MB = 2, C_ARGS = 3, C_NEW = 4, C_START = 5, C_STOP = 6, C_A
        C_HOSTSYS = 29, C_RENAME = 31, C_INPUT = 33, C_VIEWREQ = 35, C_BOOTDEV = 36, C_OR1KMAP = 37,
        C_SPARSE = 39, C_ALLOC_ASK = 40, C_ALLOC_DONE = 41, C_SPHELD = 42, C_SPRESET = 43, C_SPGEN = 44,
        C_TRIMON = 45, C_PUNCH_ASK = 46, C_PUNCH_DONE = 47, C_SETUP = 48,
-       C_HOME = 49, C_HOMEGET = 50, C_HOMEGEN = 51, C_TASKS = 52 };   // (38: C_SCREEN, hvweb's; 45-47 plan-trim)
+       C_HOME = 49, C_HOMEGET = 50, C_HOMEGEN = 51, C_TASKS = 52, C_TRACE = 53 };   // (38: C_SCREEN, hvweb's; 45-47 plan-trim)
 enum { NET_NONE = 255 };
 enum { S_RUN = 2, S_PAUSE = 4 };
 enum { DISK_COUNT = 0x188, N_SYS = 5, N_IMG = 11, LOGW = 32768 };
@@ -1829,6 +1839,29 @@ static int create(char *name, int mb, int dmb, char *system, int cpus, int autos
 // c4pc's log, as much of it as it keeps; or machine NAME's console, its
 // last bytes as the hypervisor keeps them for vm ssh and Machines (C_LOG,
 // A2 = ID + 1; 0 or control: VM 0's own), ended with a newline if it is not
+// the trace (C_TRACE): shown, or its level set, or emptied
+static int trace(int argc, char **argv) {
+    char *b;
+    int n, lv;
+    if (argc == 3) {
+        if (!ustrcmp(argv[2], "clear")) { if (hv(C_TRACE, -3, 0, 0, 0) < 0) return 1; uprintf("vm: trace emptied\n"); return 0; }
+        if (!ustrcmp(argv[2], "fatal")) { hv(C_TRACE, -9, 0, 0, 0); ufprintf(STDERR, "vm: trace fatal: refused (c4pc not started --hv-trace-test)\n"); return 1; }
+        if (argv[2][0] < '0' || argv[2][0] > '3' || argv[2][1]) return usage();
+        lv = hv(C_TRACE, argv[2][0] - '0', 0, 0, 0);
+        if (lv < 0) { ufprintf(STDERR, "vm: no trace (an older c4pc?)\n"); return 1; }
+        uprintf("vm: trace level %c (was %d)\n", argv[2][0], lv);
+        return 0;
+    }
+    if (argc != 2) return usage();
+    if (!(b = (char *)ualloc(65536 + 1))) return 1;
+    lv = hv(C_TRACE, -2, 0, 0, 0);
+    if (lv < 0) { ufprintf(STDERR, "vm: no trace (an older c4pc?)\n"); return 1; }
+    n = hv(C_TRACE, -1, (int)b, 65536, 0);
+    if (n > 0) write(STDOUT, b, n);
+    uprintf("vm: trace level %d; %d polled commands not kept\n", lv, hv(C_TRACE, -4, 0, 0, 0));
+    return 0;
+}
+
 static int show_log(char *name) {
     char *b;
     int n, id;
@@ -2243,7 +2276,7 @@ static int usage_to(int fd) {
     ufprintf(fd, "          net [ID nat|none|NETWORK | ID lan [A.B.C.D/N[,GW[,DNS]]]] |\n");
     ufprintf(fd, "          network [add NAME A.B.C.D/N [outside|hostonly] | set NAME [A.B.C.D/N] [outside|hostonly] | del NAME] |\n");
     ufprintf(fd, "          mkdisk FILE MB [--sparse] | create NAME MB [DISK_MB] [c4ix|c4ix-text|c4ke|c4dos|ISO] [cpus=N] [swap=MB] [net=NET] [bits=32|64] [autostart] [--full] |\n");
-    ufprintf(fd, "          images | mkswap NAME MB | up NAME | helper NAME | autostart | log [NAME] | games [--dos] |\n");
+    ufprintf(fd, "          images | mkswap NAME MB | up NAME | helper NAME | autostart | log [NAME] | trace [0|1|2|3|clear] | games [--dos] |\n");
     ufprintf(fd, "          ssh NAME on [-s] | ssh NAME off | ssh NAME key | ssh NAME add | ssh NAME]\n");
     return 2;
 }
@@ -2960,6 +2993,7 @@ int main(int argc, char **argv) {
     if (!ustrcmp(cmd, "detach")) { hv(C_DETACH, 0, 0, 0, 0); return 0; }
     if (!ustrcmp(cmd, "autostart")) return autostart();
     if (!ustrcmp(cmd, "log")) return argc == 2 ? show_log(0) : argc == 3 ? show_log(argv[2]) : usage();
+    if (!ustrcmp(cmd, "trace")) return trace(argc, argv);
     if (!ustrcmp(cmd, "up")) return argc == 3 ? up(argv[2]) : usage();
     if (!ustrcmp(cmd, "helper")) return argc == 3 ? helper_cmd(argv[2]) : usage();
     if (!ustrcmp(cmd, "new")) {

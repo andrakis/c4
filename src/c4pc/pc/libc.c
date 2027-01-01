@@ -104,12 +104,21 @@ static void munlock(void);
 /* LO..HI, more memory (pc.c: above 4 GB, mapped), under 2 GB */
 void pc_malloc_add(void *lo, void *hi) { mlock(); region(lo, hi); munlock(); }
 
+/* A small block (under SMALL) first fit among the free ones under BIG;
+ * else, and for the rest, the best fit: the smallest free block that holds
+ * it. Until 2027-01-01 every block was first fit, and a guest's arena's
+ * hole, free again after its halt, was nibbled by the small things taken
+ * meanwhile (the list's head is the block freed last), so that the next
+ * arena of its size no longer fitted there (pc/hv.c start, pc_room) */
+enum { SMALL = 16u << 20, BIG = 128u << 20 };
 static void *malloc_(size_t n, int h) {
   if (n > 0x7fffff00u) return 0;
   u32 need = ((u32)n + HDR + FTR + 15) & ~15u;
   if (need < MINB) need = MINB;
-  for (fb *b = free_head[h]; b; b = b->next) {
-    if (b->size < need) continue;
+  fb *b = 0;
+  if (need < SMALL) for (b = free_head[h]; b; b = b->next) if (b->size >= need && b->size < BIG) break;
+  if (!b) { fb *best = 0; for (fb *c = free_head[h]; c; c = c->next) if (c->size >= need && (!best || c->size < best->size)) best = c; b = best; }
+  if (b) {
     list_del(b);
     u32 rest = b->size - need;
     if (rest >= MINB) {
@@ -150,24 +159,55 @@ void *malloc(size_t n) { mlock(); void *p = malloc_(n, 0); munlock(); return p; 
 void free(void *p) { mlock(); free_(p); munlock(); }
 /* above 4 GB where there is room, else below */
 void *malloc_high(size_t n) { mlock(); void *p = malloc_(n, 1); if (!p) p = malloc_(n, 0); munlock(); return p; }
-/* a machine's arena (engine.c machine_new): zeroed, above 4 GB first */
+/* a machine's arena (engine.c machine_new): zeroed, above 4 GB first.
+ * With pc_arena_soft set (pc/hv.c's start of a guest) none is 0, for the
+ * start to refuse: a guest that does not fit never stops the PC */
+int pc_arena_soft;
+/* an arena taken ahead, first, before anything small (pc/hv.c start: its
+ * drives, its machine), and handed to the next xmalloc_arena of its size */
+static void *ahead; static size_t ahead_n;
+int pc_arena_ahead(size_t n) {
+  if (ahead) { free(ahead); ahead = 0; }
+  if (!(ahead = malloc_high(n))) return 0;
+  ahead_n = n;
+  return 1;
+}
+void pc_arena_drop(void) { if (ahead) { free(ahead); ahead = 0; } }
 void *xmalloc_arena(size_t n) {
-  void *p = malloc_high(n ? n : 1);
+  void *p = 0;
+  if (ahead && ahead_n == (n ? n : 1)) { p = ahead; ahead = 0; }
+  if (!p) p = malloc_high(n ? n : 1);
+  if (!p && pc_arena_soft) return 0;
   if (!p) plat_fatal("c4pc: out of host memory");
   memset(p, 0, n);
   return p;
 }
-/* the largest block free above 4 GB */
-u32 pc_heap_high_largest(void) {
+/* the largest block free above 4 GB (H 1) or below it (H 0), payload bytes */
+static u32 largest(int h) {
   u32 big = 0;
   mlock();
-  for (fb *b = free_head[1]; b; b = b->next) if (b->size > big) big = b->size;
+  for (fb *b = free_head[h]; b; b = b->next) if (b->size > big) big = b->size;
   munlock();
   return big > HDR + FTR ? big - HDR - FTR : 0;
 }
-/* room for an arena of BYTES, SPARE more left below 4 GB for c4pc: 1 */
+u32 pc_heap_high_largest(void) { return largest(1); }
+u32 pc_heap_low_largest(void) { return largest(0); }
+/* ... without the lock, a bounded walk: the PC stopping, or the tick (hv.c's
+ * trace), when the lock may be held by a processor that never lets go */
+u32 pc_heap_largest_nolock(int h) {
+  u32 big = 0, n = 0;
+  for (fb *b = free_head[h]; b && n < 100000; b = b->next, n++) if (b->size > big) big = b->size;
+  return big > HDR + FTR ? big - HDR - FTR : 0;
+}
+/* room for an arena of BYTES, SPARE more left below 4 GB for c4pc: 1.
+ * One block must hold it: until 2027-01-01 the free memory below 4 GB all
+ * told was asked, and a hypervisor whose guests had started and stopped
+ * all day had that in holes none of which held the arena -- machine_new's
+ * then stopped the PC ("out of host memory"). start() takes the arena
+ * itself next, before anything else (pc_arena_ahead) */
 int pc_room(u32 bytes, u32 spare) {
-  return pc_heap_high_largest() >= bytes || (uint64_t)pc_heap_free_bytes >= (uint64_t)bytes + spare;
+  if (pc_heap_high_largest() >= bytes) return 1;
+  return pc_heap_low_largest() >= bytes && (uint64_t)pc_heap_free_bytes >= (uint64_t)bytes + spare;
 }
 void *calloc(size_t n, size_t k) {
   size_t t = n * k;

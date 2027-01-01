@@ -28,6 +28,7 @@
 #include "hvor1k.h"
 #include "../version.h"                 /* c4pc's version: its first line */
 #include "mb2.h"                        /* multiboot2's information as v1's (UEFI's GRUB, W10.1) */
+#include "hvt.h"                        /* the hypervisor's trace (hv.c) */
 const char *sb16_init(snd *s);
 void sb16_poll(void);
 const char *hda_init(snd *s);
@@ -74,6 +75,10 @@ static void com1_init(void) {
   if (have_com1) outb(0x3F9, 0x01);  /* an interrupt when a byte comes in */
 }
 static u8 com1_lsr(void) { u8 l = inb(0x3FD); if (l != 0xff && (l & 2)) com1_overruns++; return l; }
+/* a byte out, the transmitter's room waited for (a while at most), nothing read */
+static void com1_wait_put(int c) { for (int n = 0; n < 100000; n++) if (inb(0x3FD) & 0x20) break; outb(0x3F8, (u8)c); }
+static int com1_bol_raw(void);
+static void com1_bol_set(int b);
 static void com1_rx(void);
 static void com1_put(int c) {
   if (!have_com1) return;
@@ -84,6 +89,21 @@ static void com1_put(int c) {
   outb(0x3F8, (u8)c);
 }
 
+/* S's N bytes to COM1 as they are, polled, taking no lock and keeping no
+ * books but the line's start: the hypervisor's trace (hvt.h), which must
+ * get out from a processor whose PC is stopping, or from the tick, when
+ * any lock may be held for good. A line of it that begins where the
+ * console left one unended starts on a line of its own */
+void pc_com1_raw(const char *s, int n) {
+  if (!have_com1) return;
+  for (int k = 0; k < n; k++) {
+    int c = (u8)s[k];
+    if (k == 0 && !com1_bol_raw()) { com1_wait_put('\r'); com1_wait_put('\n'); }
+    if (c == '\n') com1_wait_put('\r');
+    com1_wait_put(c);
+  }
+  if (n) com1_bol_set(s[n - 1] == '\n');
+}
 /* ---- the debugger's line: COM2 (--debug com2; plan-debugger.md D7) ----
  * dbg.c's wire, at 115200, a byte an interrupt (IRQ 3) into a ring that
  * CPU 0 reads between runs. No FIFO: the client's first packet may be
@@ -172,6 +192,8 @@ static void con_put(int c) { if (eng_lock_fn) eng_lock_fn(1); con_put_(c); if (e
  * c4pc's own next byte (the hypervisor's, a guest's line) begins a line;
  * and whether a key was echoed since VM 0's last byte (a line being typed) */
 static int com1_bol = 1, vga_bol = 1, own_bol = 1, typed;
+static int com1_bol_raw(void) { return com1_bol; }
+static void com1_bol_set(int b) { com1_bol = b; }
 static int echoing;                     /* the byte a key's echo: VM 0's line's, as its own output */
 static void con_put_(int c) {
   if (c != '\r' && !log_skip) {
@@ -270,7 +292,7 @@ static void power_off(int status) {
   outw(0x4004, 0x3400);              /* VirtualBox's */
   for (;;) __asm__ volatile("cli; hlt");
 }
-void plat_fatal(const char *msg) { con_puts(msg); con_puts("\n"); power_off(70); for (;;) ; }
+void plat_fatal(const char *msg) { hvt_fatal(msg); con_puts(msg); con_puts("\n"); power_off(70); for (;;) ; }
 
 /* ---- the clock: the TSC where it keeps time, else the PIT's ticks ----
  * The PIT's channel 0 interrupts at 1 kHz (cpu_init), and counting them
@@ -924,6 +946,8 @@ void isr(struct regs *r) {
     static const char *names[] = { "divide error", "debug", "NMI", "breakpoint", "overflow", "bound", "invalid opcode",
       "no FPU", "double fault", "FPU segment", "bad TSS", "no segment", "stack fault", "general protection",
       "page fault", "?", "x87 error", "alignment", "machine check", "SIMD" };
+    { hvl l; hvt_begin(&l, "c4pc: CPU exception "); hvt_n(&l, (i64)r->vec); hvt_s(&l, " ("); hvt_s(&l, r->vec < 20 ? names[r->vec] : "?");
+      hvt_s(&l, ") at eip "); hvt_x(&l, (uint64_t)r->eip); hvt_s(&l, ", error "); hvt_x(&l, (uint64_t)r->err); l.b[l.n] = 0; hvt_fatal(l.b + 4); }
     con_puts("\nc4pc: CPU exception ");
     con_dec(r->vec); con_puts(" ("); con_puts(r->vec < 20 ? names[r->vec] : "?");
     con_puts(") at eip "); con_hex((u32)r->eip); con_puts(", error "); con_hex((u32)r->err);
@@ -938,7 +962,7 @@ void isr(struct regs *r) {
   if (r->vec == 32 && apic_ticks) {
     extern void ap_tick(void), pc_lock_sample(void); extern void lapic_eoi(void);
     extern int hvkbd_on, hvkbd_poll(void);
-    ticks++; pc_lock_sample(); ap_tick();
+    ticks++; pc_lock_sample(); ap_tick(); hvt_tick();
     if (hvkbd_on) hvkbd_poll();            /* Hyper-V's synthetic keyboard (W10.5) */
     { extern int hvmouse_on, hvmouse_poll(void); if (hvmouse_on) hvmouse_poll(); }   /* ... and mouse */
     if (have_com1) com1_rx();
@@ -948,7 +972,7 @@ void isr(struct regs *r) {
   /* Hyper-V's SINT2 (VMBus, pc/hyperv.c): auto-EOI, and its messages are polled */
   if (r->vec == 241) return;
   u32 irq = (u32)r->vec - 32;
-  if (irq == 0) { extern void ap_tick(void), pc_lock_sample(void); extern int hvkbd_on, hvkbd_poll(void); ticks++; pc_lock_sample(); ap_tick(); if (hvkbd_on) hvkbd_poll(); { extern int hvmouse_on, hvmouse_poll(void); if (hvmouse_on) hvmouse_poll(); } }
+  if (irq == 0) { extern void ap_tick(void), pc_lock_sample(void); extern int hvkbd_on, hvkbd_poll(void); ticks++; pc_lock_sample(); ap_tick(); hvt_tick(); if (hvkbd_on) hvkbd_poll(); { extern int hvmouse_on, hvmouse_poll(void); if (hvmouse_on) hvmouse_poll(); } }
   else if (irq == 1) kbd_irq();
   else if (irq == 12) { u8 st = inb(0x64); if (st & 1) { u8 b = inb(0x60); if (st & 0x20) mouse_byte(b); } }
   else if (irq == 4) com1_rx();
@@ -1301,6 +1325,8 @@ void pc_main(u32 magic, struct mb_info *mb) {
     else if (!strcmp(args[a], "--as-libjs")) world_as_libjs = 1; /* WHOST says libjs (dev.c): a C4IX session libjs's byte for byte */
     else if (!strcmp(args[a], "--hv")) hv = 1;                  /* the hypervisor: this machine VM 0 (hv.c) */
     else if (!strcmp(args[a], "--hv-nommu")) hv_nommu = 1;      /* ... and VM 0 without the MMU: for tests (below) */
+    else if (!strcmp(args[a], "--hv-trace") && a + 1 < nargs && args[a + 1][0] >= '0' && args[a + 1][0] <= '3') hvt_level = args[++a][0] - '0';   /* the trace's level (hvt.h) */
+    else if (!strcmp(args[a], "--hv-trace-test")) { extern int hvt_test; hvt_test = 1; }   /* vm trace fatal may stop the PC: test-c4pc-hvtrace */
     else if (!strcmp(args[a], "--or1k")) or1k_solo = 1;         /* (hidden) Linux on OpenRISC, the modules' or1k-* */
     else if (!strcmp(args[a], "--no-nic")) no_nic = 1;          /* the PC's network card left alone (e1000.c) */
     else if (!strcmp(args[a], "--nic-ip") && a + 1 < nargs) nic_parse(args[++a]);   /* A.B.C.D/N,GW,DNS: not DHCP's */

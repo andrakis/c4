@@ -103,11 +103,15 @@ int pc_lock_report(char *out, int max) {
   return n;
 }
 int pc_lock_depth(void) { int me = plat_self(); return __atomic_load_n(&dl_owner, __ATOMIC_ACQUIRE) == me ? dl_depth[me] : 0; }
+/* who holds it now, -1 none (hv.c's stall watch, from the tick: no lock taken) */
+int pc_lock_owner(void) { return __atomic_load_n(&dl_owner, __ATOMIC_RELAXED); }
 static int ncpu = 1;
 static volatile int apic_id[MAXCPU];
 static volatile int up[MAXCPU];
 static void (*volatile fn_of[MAXCPU])(int);
 static volatile int sleeping[MAXCPU];
+/* whether processor K waits in a hlt now (hv.c's stall watch) */
+int pc_cpu_sleeping(int k) { return k >= 0 && k < MAXCPU && sleeping[k]; }
 static volatile i32 deadline[MAXCPU];        /* plat_now_ms's, 0: none */
 static double idle_us[MAXCPU];               /* each one's time waiting (HOST's pidleN) */
 /* processor k's time waiting, ms (0 is pc.c's own) */
@@ -280,21 +284,26 @@ void plat_kick(int k, volatile int *kick) {
  * ends it, and the NMI it is in holds off another until an iret it
  * never does. Then INIT puts them in wait-for-SIPI, as a reset leaves
  * them. How many answered; ncpu - 1 is every one */
-static volatile int parking, parked;
+static volatile int parking, parked, parker;
 int ap_parking(void) { return parking; }
+int ap_parker(void) { return parker; }       /* the one parking the others (the rest park: processor 0 too) */
 void ap_park_here(void) {
   __atomic_add_fetch(&parked, 1, __ATOMIC_SEQ_CST);
   for (;;) __asm__ volatile("cli; hlt");
 }
 int ap_park_all(void) {
   if (ncpu < 2 || !lapic) return 0;
+  parker = plat_self();
   __atomic_store_n(&parking, 1, __ATOMIC_SEQ_CST);
   send(0, 0x000C4400);                            /* NMI, to all but this one */
   for (u32 n = 0; n < 200000 && __atomic_load_n(&parked, __ATOMIC_SEQ_CST) < ncpu - 1; n++) {
     __asm__ volatile("inb $0x80, %%al" : : : "eax");   /* ~1 us each: no clock needed, interrupts off */
   }
   int got = __atomic_load_n(&parked, __ATOMIC_SEQ_CST);
-  send(0, 0x000C4500);                            /* INIT, to all but this one */
+  /* INIT, to all but this one: wait-for-SIPI, as a reset leaves them. Not
+   * from another than processor 0, which INIT would send to its firmware:
+   * parked by the NMI, in cli; hlt, is enough then */
+  if (parker == 0) send(0, 0x000C4500);
   for (u32 n = 0; n < 10000; n++) __asm__ volatile("inb $0x80, %%al" : : : "eax");
   return got;
 }

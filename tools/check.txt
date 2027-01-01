@@ -240,6 +240,8 @@ test-c4ix-configure  in     of=test-c4pc
 test-c4ix-m4         hand   needs make m4-built first (GNU m4 built inside C4IX, 45 min: plan-buildtools.md T1); then minutes, against the host's m4 1.4.21, bison 3.8.2 and flex 2.6.4
 test-c4ix-flex       hand   needs make flex-built first (flex built inside C4IX, after make m4-built: plan-buildtools.md T2); then minutes, against the host's flex 2.6.4 and m4 1.4.21
 test-c4ix-bison      hand   needs make bison-built first (GNU Bison built inside C4IX, after make m4-built: plan-buildtools.md T3); then minutes, against bison 3.8.2 built by gcc and the host's m4 1.4.21
+test-c4ix-perl-cc    hand   needs make perl-cc-kit first (a 512 MB C4IX session of under an hour, then each unit on the host: .c4pc/perl-cc); then about 30 minutes: regcomp.c, sv.c, toke.c, av.c, POSIX.c and Encode's byte_t.c compiled inside C4IX, each object byte for byte the host's (plan-perl P6)
+test-c4ix-perl       hand   needs make perl-built (perl 5.40 built inside C4IX, hours) or make perl-built-dev (2 h) first: plan-perl.md; then 2 minutes, against the host's perl 5.40 on PostgreSQL's genbki.pl, Gen_fmgrtab.pl and ecpg's parse.pl (ports/postgres) and 13 small programs
 test-c4ix-bsdbuild   full   needs=games,e2fsprogs,m32,python   c99 -lncurses with ncurses's headers (plan-bsdbuild)
 test-c4ix-usrbin     in     of=test-c4pc
 test-c4ix-sigign     in     of=test-c4pc
@@ -321,6 +323,8 @@ test-c4pc-ssh6       full   needs=kvm,python,ssh with=ports
 test-c4pc-sftp       full   needs=kvm,python,ssh with=ports
 test-c4pc-place      full   needs=kvm,python with=ports
 test-c4pc-mixed      full   needs=kvm,python with=ports  32- and 64-bit machines together in c4pcw64.elf's hypervisor (plan-mixedword): a 32-bit and a 64-bit C4IX, their consoles, a disk, the switch; about 4 minutes
+test-c4pc-hvtrace    full   needs=kvm,python with=ports  the hypervisor's trace (vm trace, --hv-trace): each step of a start on COM1 and in the ring, the levels, a fatal stop's dump and its halt screen over an attached guest (a screendump); a guest started in the room another's halt left, then the other again (Cyron's stopped PC, 2027-01-01); about 8 minutes
+test-c4pc-hvsoft     full   needs=kvm,python with=ports  a request the hypervisor cannot meet fails alone (pc/soft.h): no room for a guest, a start's allocations failing one by one, a failed command's books put back, a guest's turn failing (no memory, a CPU exception in c4pc); VM 0 and a running guest answer after each; a stop of c4pc's own painting its halt screen (a screendump); about 8 minutes
 test-c4pc-vmorder    full   needs=kvm,python with=ports  the machines' start order at boot (vm order) and forwards kept by name (vm forward --keep), following a machine to its new slot; about 2 minutes
 test-c4pc-doshome    full   needs=kvm,e2fsprogs,python  a C4DOS guest's home drive, B: (vm up and vm home): written in one boot, typed in the next, home.tar on VM 0's disk read back; about 2 minutes
 test-c4pc-compat     full   needs=kvm,python,e2fsprogs,games with=ports  32-bit programs on the 64-bit C4IX in QEMU (plan-compat32): pkg takes the ix32 doom and netsurf with lib32; Doom in a window and on the full display, its sound; NetSurf's window; about 5 minutes

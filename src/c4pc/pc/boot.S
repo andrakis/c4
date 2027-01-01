@@ -56,8 +56,10 @@ c4_setjmp:
         mov %ecx, 20(%eax)
         xor %eax, %eax
         ret
-        .globl c4_longjmp
-c4_longjmp:
+/* (c4_longjmp itself is pc/hv.c's: it leaves the hypervisor's soft sections
+ * it jumps past, then comes here) */
+        .globl c4_longjmp_raw
+c4_longjmp_raw:
         mov 4(%esp), %edx
         mov 8(%esp), %eax
         test %eax, %eax

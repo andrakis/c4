@@ -66,7 +66,7 @@ static void sig_run(int sig) {
 // EINTR, which read takes from __libc_io_errno (net.c), through this. A
 // poll (or select) a handler cut short, SA_RESTART or not, as POSIX has it:
 // poll and select take it (net.c, poll_cut).
-enum { SIG_SYS_READ = 201, SIG_SYS_POLL = 267 };   // c4ix.h's SYS_READ, SYS_POLL
+enum { SIG_SYS_READ = 201, SIG_SYS_POLL = 267, SIG_SYS_WAITPID = 234 };   // c4ix.h's SYS_READ, SYS_POLL, SYS_WAITPID
 static long sig_opcd;                // OPCD, the opcode a syscall is
 static int sig_eintr;
 int __libc_eintr() { int e; e = sig_eintr; sig_eintr = 0; return e; }
@@ -80,9 +80,11 @@ int __libc_eintr() { int e; e = sig_eintr; sig_eintr = 0; return e; }
 // syscall's number at *SP. That is SA_RESTART. Without it, as sigaction
 // gives a handler unless asked (Busybox's bb_ask_noecho: Ctrl-C at
 // passwd's prompt), the read ends instead: past the OPCD, -1 in A, and
-// EINTR for read to find. Only reads, and polls: what a person waits in.
-// A poll ends so whenever a handler ran: neatvi's SIGWINCH handler puts a
-// redraw in its own input, and waits for its poll to end.
+// EINTR for read to find. Only reads, and polls: what a person waits in;
+// and waitpid, which perl's system() waits in for its child while an
+// alarm's handler dies out of it (perl's handlers have no SA_RESTART:
+// t/op/alarm.t). A poll ends so whenever a handler ran: neatvi's SIGWINCH
+// handler puts a redraw in its own input, and waits for its poll to end.
 static void sig_tramp(int interval, int type, int sig, int mode, long a, long *bp, long *sp, long *pc) {
     int restart, handled;
     if (sig < 1 || sig >= NSIG) return;
@@ -92,7 +94,7 @@ static void sig_tramp(int interval, int type, int sig, int mode, long a, long *b
     sig_run(sig);
     if (!handled || !pc || !sp) return;
     if (!sig_opcd) sig_opcd = __opcode("OPCD");
-    if (*pc == sig_opcd && (*sp == SIG_SYS_POLL || (!restart && *sp == SIG_SYS_READ))) {
+    if (*pc == sig_opcd && (*sp == SIG_SYS_POLL || (!restart && (*sp == SIG_SYS_READ || *sp == SIG_SYS_WAITPID)))) {
         pc = pc + 1;
         a = 0 - 1;
         sig_eintr = 1;
@@ -370,17 +372,29 @@ int kill(int pid, int sig) {
 }
 int raise(int sig) { return kill(getpid(), sig); }
 
-// The parent's id, from the task list
+// The parent's id, from the task list. A task whose parent has ended (gone,
+// or a zombie: it has exited) is the kernel's, task 1, which reaps it
+// (task_reap_orphans), as a Unix orphan is init's: 1, as POSIX has it
+// (perl's t/op/getppid.t); so too one started with none (init's, -1)
+enum { TI_ZOMBIE = 3 };              // c4ix.h's TS_ZOMBIE, a record's out[2]
 int getppid() {
     long out[64];
-    int i, me;
+    int i, me, p, alive;
     me = getpid();
+    p = 0 - 1;
     i = 0;
     while (__c4ix_sys(KS_TASKINFO, i, (long)out, 0) > 0) {
-        if (out[0] == me) return out[1];
+        if (out[0] == me) { p = (int)out[1]; break; }
         ++i;
     }
-    return 0;
+    if (p <= 0) return p == 0 ? 0 : 1;
+    alive = 0;
+    i = 0;
+    while (__c4ix_sys(KS_TASKINFO, i, (long)out, 0) > 0) {
+        if (out[0] == p) { alive = out[2] != TI_ZOMBIE; break; }
+        ++i;
+    }
+    return alive ? p : 1;
 }
 
 // ---- alarm and setitimer: the kernel's SYS_ALARM, in milliseconds ----
@@ -2073,10 +2087,52 @@ int getrusage(int who, struct rusage *u) {
     u->ru_stime.tv_sec = st / 100; u->ru_stime.tv_usec = st % 100 * 10000;
     return 0;
 }
-// the clock since boot, in CLK_TCK's hundredths; no task's own times
+// the cycles in a machine ms, /proc/stat's cpms (sched.c), once the
+// kernel has measured it; 0 before
+static long tm_cpms;
+static long tm_rate() {
+    char buf[1024], *p;
+    int fd, n;
+    long v;
+    if (tm_cpms > 0) return tm_cpms;
+    if ((fd = open("/proc/stat", O_RDONLY)) < 0) return 0;
+    n = read(fd, buf, sizeof(buf) - 1);
+    close(fd);
+    if (n <= 0) return 0;
+    buf[n] = 0;
+    p = buf;
+    while (*p && strncmp(p, "cpms ", 5)) { while (*p && *p != '\n') ++p; if (*p) ++p; }
+    if (!*p) return 0;
+    p = p + 5; v = 0;
+    while (*p >= '0' && *p <= '9') v = v * 10 + (*p++ - '0');
+    tm_cpms = v;
+    return v;
+}
+// the caller's own times, in CLK_TCK's ticks, from its task's record
+// (SYS_TASKINFO, as getppid finds it): its cycles, all as user time (the
+// record has their sum). Its children's the kernel does not keep: 0.
+static void tm_own(struct tms *t) {
+    long out[64];
+    long long c;
+    long r;
+    int i, me;
+    if ((r = tm_rate()) <= 0) return;
+    me = getpid();
+    i = 0;
+    while (__c4ix_sys(KS_TASKINFO, i, (long)out, 0) > 0) {
+        if (out[0] == me) {
+            c = (long long)out[7] * 1000000000 + out[6];
+            t->tms_utime = (clock_t)(c / ((long long)r * (1000 / CLK_TCK)));
+            return;
+        }
+        ++i;
+    }
+}
+// the clock since boot, in CLK_TCK's hundredths, and the caller's own
+// times (tm_own)
 clock_t times(struct tms *t) {
     struct timeval tv;
-    if (t) { t->tms_utime = 0; t->tms_stime = 0; t->tms_cutime = 0; t->tms_cstime = 0; }
+    if (t) { t->tms_utime = 0; t->tms_stime = 0; t->tms_cutime = 0; t->tms_cstime = 0; tm_own(t); }
     gettimeofday(&tv, 0);
     return (tv.tv_sec % 20000000) * 100 + tv.tv_usec / 10000;   // (wrapping inside an int)
 }

@@ -6,5 +6,8 @@
 #include "in.h"
 
 enum { TCP_NODELAY = 1, TCP_MAXSEG = 2 };
+// (macros of themselves where libc does what they ask: sys/socket.h)
+#define TCP_NODELAY TCP_NODELAY
+#define TCP_MAXSEG TCP_MAXSEG
 
 #endif

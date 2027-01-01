@@ -4,7 +4,19 @@
  *   c4pc-host [-m MB] [-c cycles] [-s] [-d dir] [-w dir] [-i] [-hz MHz]
  *             [--fpu|--no-fpu] [--mmu|--no-mmu] [--net udp:LPORT:[HOST:]PPORT
  *             [--net-id N]] [--net lan:IFACE[=A.B.C.D/N[,GW[,DNS]]]
- *             [--net-id N] [--net-name NAME]] program.c4r [args...]
+ *             [--net-id N] [--net-name NAME]] [--clock wall|cycles]
+ *             program.c4r [args...]
+ *
+ * The machine's clock (TIME, and from it C4IX's date, uptime, naps and
+ * timeouts): --clock wall is the host's real clock, its naps waited out
+ * on it; --clock cycles is the cycle count at -hz MHz plus what was
+ * napped, the same every run (cli.js's). With no --clock: cycles if -hz
+ * or --events is given (a scripted run, the same every time), else
+ * $C4PC_CLOCK's choice if it names one (the Makefile's is cycles, so the
+ * tests' runs do not change), else wall. --net is always wall. Until
+ * 2027-01 it was always cycles at 20 MHz: an engine going 160-400 M
+ * instructions a second made the guest's clock run 8-20 times fast
+ * (files dated days ahead, timeouts fired early).
  *
  * Piped stdin without -i is fed to the keyboard as it comes, with end of
  * input at its end (piped_in); what is there at the start goes in before
@@ -433,7 +445,7 @@ static int run_events(machine *m) {
  * (text_hook, above) */
 
 static void usage(void) {
-  fprintf(stderr, "usage: c4pc-host --version\n       c4pc-host [-m MB] [-c cycles] [-s] [-d dir] [-w dir] [-i] [-hz MHz] [--no-fpu] [--mmu [--swap MB] [--all-memory] [--dma-transit N]] [--cpus N [-q N] [--parallel]] [--cdrom FILE.iso] [--disk FILE.img] [--tar FILE.tar] [--no-accel] [--no-osaccel] [--debug PORT [--debug-wait]] [--wav FILE] [--gui WxH [--events FILE] [--shot FILE.png] [--texts FILE] [--fonts DIR|FILE.tar|none]] [--c4m] [--as-libjs] [--net udp:LPORT:[HOST:]PPORT [--net-id N]] [--net lan:IFACE[=A.B.C.D/N[,GW[,DNS]]] [--net-id N] [--net-name NAME]] [--vt FILE | --vt-live FILE] program.c4r [args...]\n");
+  fprintf(stderr, "usage: c4pc-host --version\n       c4pc-host [-m MB] [-c cycles] [-s] [-d dir] [-w dir] [-i] [-hz MHz] [--clock wall|cycles] [--no-fpu] [--mmu [--swap MB] [--all-memory] [--dma-transit N]] [--cpus N [-q N] [--parallel]] [--cdrom FILE.iso] [--disk FILE.img] [--tar FILE.tar] [--no-accel] [--no-osaccel] [--debug PORT [--debug-wait]] [--wav FILE] [--gui WxH [--events FILE] [--shot FILE.png] [--texts FILE] [--fonts DIR|FILE.tar|none]] [--c4m] [--as-libjs] [--net udp:LPORT:[HOST:]PPORT [--net-id N]] [--net lan:IFACE[=A.B.C.D/N[,GW[,DNS]]] [--net-id N] [--net-name NAME]] [--vt FILE | --vt-live FILE] program.c4r [args...]\n");
   exit(1);
 }
 
@@ -796,6 +808,7 @@ int main(int argc, char **argv) {
   u32 mb = 32; int swapmb = -1; double maxc = -1, mhz = 20; int cpus = 0, quantum = 0, parallel = 0, stats = 0, inter = 0, nofpu = 0, mmu_on = 0, noaccel = 0, noosaccel = 0, gw = 0, gh = 0, c4m_info = 0, dbg_port = -1, dbg_wait = 0;
   const char *shot = 0, *wav = 0, *fonts = 0;
   int modes = 0;
+  int clock_sel = -1, hz_given = 0, events_given = 0;   /* --clock: 1 wall, 0 cycles; -1 not given */
   const char *net = 0, *net_name = "c4ix"; int net_id = 1;
   drive *drives[16]; int nd = 0;
   const char *cds[4]; int ncd = 0;
@@ -819,7 +832,13 @@ int main(int argc, char **argv) {
       drives[nd++] = d;
     }
     else if (!strcmp(f, "-i")) inter = 1;
-    else if (!strcmp(f, "-hz") && i + 1 < argc) mhz = atof(argv[++i]);
+    else if (!strcmp(f, "-hz") && i + 1 < argc) { mhz = atof(argv[++i]); hz_given = 1; }
+    else if (!strcmp(f, "--clock") && i + 1 < argc) {   /* the machine's clock: the host's, or the cycles' (top of file) */
+      const char *c = argv[++i];
+      if (!strcmp(c, "wall")) clock_sel = 1;
+      else if (!strcmp(c, "cycles")) clock_sel = 0;
+      else { fprintf(stderr, "c4pc-host: --clock %s: not wall or cycles\n", c); return 1; }
+    }
     else if (!strcmp(f, "--no-fpu")) nofpu = 1;
     else if (!strcmp(f, "--blk-selftest")) {             /* dev.c's queue, several in flight, against a disk in memory: and out */
       extern int blk_selftest(int, u32, u32 *);
@@ -869,6 +888,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(f, "--events") && i + 1 < argc) {
       extern void (*gui_text_hook)(int, int, const char *, int);
       load_events(argv[++i]);
+      events_given = 1;
       gui_text_hook = text_hook;        /* for wait and clicktext */
     }
     else if (!strcmp(f, "--shot") && i + 1 < argc) shot = argv[++i];    /* the display as a PNG at the end */
@@ -957,6 +977,14 @@ int main(int argc, char **argv) {
     net_attach(m, net_id, nm);
     m->dv->wall = 1; m->dv->wall_base = plat_now_ms();
   }
+  /* the clock, as the top of the file says: --clock, else cycles for -hz
+   * or --events, else $C4PC_CLOCK, else the real clock */
+  if (clock_sel < 0 && (hz_given || events_given)) clock_sel = 0;
+  if (clock_sel < 0) {
+    const char *e = getenv("C4PC_CLOCK");
+    clock_sel = e && !strcmp(e, "cycles") ? 0 : 1;
+  }
+  if (clock_sel == 1 && !net) { m->dv->wall = 1; m->dv->wall_base = plat_now_ms(); }
   if (gw > 0 && gh > 0) m->gui = gui_new(m, gw, gh);
   if (m->gui && getenv("C4PC_FRAMES")) {
     extern void (*gui_frame_hook)(gui *);
@@ -1080,6 +1108,28 @@ int main(int argc, char **argv) {
       if (w > 100) w = 100;
       if (w > 0 && !net_waiting(m)) { struct pollfd nf = { net_fd, POLLIN, 0 }; poll(&nf, 1, (int)w); }
       net_drain();
+      continue;
+    }
+    /* --clock wall with no card: the same, the rest of the nap on the real
+     * clock (what -i and piped stdin waited above is gone from it already),
+     * until it ends or the PIT is due, ended early by a key at -i, a
+     * SIGTERM or the debugger; a display is drawn every 10 ms of it. The
+     * nap's USLP is over when the machine runs again, so a program that
+     * naps once (a bare one) must not run before its time: waiting 100 ms
+     * and no more, as --net does for C4IX, which naps again, cut a bare
+     * program's 1 s to 100 ms. Without a wait at all the machine wakes,
+     * finds its nap not over, and naps again, a CPU's worth spent on it */
+    if (m->dv->wall && r == STOP_SLEEP && !m->halted) {
+      for (;;) {
+        i64 now = guest_now_ms(m), w = m->dv->wall_base + m->dv->nap_until - now;
+        if (m->pit_ms && m->pit_next - now < w) w = m->pit_next - now;
+        if (w <= 0 || kbd_pending(m) || host_terms != terms_seen) break;
+        if (w > (m->gui ? 10 : 100)) w = m->gui ? 10 : 100;
+        struct pollfd kf = { inter && !m->rx_eof ? 0 : -1, POLLIN, 0 };
+        if (poll(&kf, 1, (int)w) > 0 && (kf.revents & (POLLIN | POLLHUP))) { keys_in(m); break; }
+        if (m->gui) { gui_tick(m->gui); if (gev_at < ngev && gevs[gev_at].ms <= machine_sim_ms(m)) break; }   /* an event due: the loop's run_events takes it */
+        if (dsrv) { dbg_poll(0); if (dbg_pause_req(dsrv)) break; }
+      }
       continue;
     }
     if (r == STOP_INPUT) {

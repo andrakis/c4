@@ -625,6 +625,57 @@ void screen_text_pixels(const u16 *cells, int cur, u32 *out) {
   }
 }
 
+/* ---- the PC stopping: why, painted on the screen (pc.c pc_halt_show) ----
+ * The user (2027-01-01): a halt "should be left clearly indicated on the
+ * machine display, so we can see why". A stopping PC may be anywhere -- in
+ * the allocator, holding any lock, a guest on the screen -- so this takes
+ * nothing: no memory, no lock, no font code (whose glyphs are cached in
+ * memory it allocates). Its letters are made once at boot
+ * (screen_halt_font), 8 x 16 from the face c4pc draws in, one bit a pixel,
+ * and painted straight into the framebuffer */
+enum { HG_W = 8, HG_H = 16 };
+static u8 hglyph[95][HG_H];            /* ' ' to '~', a byte a row, bit 7 the left */
+static int hglyph_ok;
+void screen_halt_font(void) {
+  static u32 cell[HG_W * HG_H];
+  int size16 = HG_W * 16 * 2048 / 1233;
+  while (size16 > 64 && font_advance(0, size16, 'M') > HG_W * 64) size16 -= 4;
+  int base = (HG_H - size16 / 16) / 2 + font_top(0, size16);
+  for (int c = 32; c < 127; c++) {
+    memset(cell, 0, sizeof cell);        /* (cp437_cell draws onto what is there: its background first) */
+    cp437_cell(cell, HG_W, HG_W, HG_H, c, 0xffffff, 0, size16, base);
+    for (int y = 0; y < HG_H; y++) {
+      u8 b = 0;
+      for (int x = 0; x < HG_W; x++) if ((cell[y * HG_W + x] & 0xff) >= 0x70) b |= (u8)(0x80 >> x);
+      hglyph[c - 32][y] = b;
+    }
+  }
+  hglyph_ok = 1;
+}
+/* TEXT (lines, '\n' between) on the whole screen, white on dark red, its
+ * first line yellow: 1 if there is a framebuffer to paint, else 0 (pc.c
+ * paints the VGA's text instead) */
+int screen_halt_paint(const char *text) {
+  if (!fb || sw <= 0 || sh <= 0) return 0;
+  int k = sw >= 1800 && sh >= 1000 ? 2 : 1;
+  u32 bg = pix(0x6e0000), fg = pix(0xffffff), hi = pix(0xffff55);
+  for (int y = 0; y < sh; y++) for (int x = 0; x < sw; x++) put(x, y, bg);
+  int x0 = HG_W * k, x = x0, y = HG_H * k / 2, line = 0;
+  for (const char *t = text; *t && y + HG_H * k <= sh; t++) {
+    if (*t == '\n') { x = x0; y += (HG_H + 2) * k; line++; continue; }
+    if (x + HG_W * k > sw - HG_W * k) continue;          /* past the right edge: cut */
+    int c = (u8)*t; if (c < 32 || c > 126) c = '?';
+    const u8 *g = hglyph[c - 32];
+    u32 col = line == 0 ? hi : fg;
+    if (hglyph_ok)
+      for (int gy = 0; gy < HG_H; gy++) for (int gx = 0; gx < HG_W; gx++)
+        if (g[gy] & (0x80 >> gx)) for (int dy = 0; dy < k; dy++) for (int dx = 0; dx < k; dx++) put(x + gx * k + dx, y + gy * k + dy, col);
+    x += HG_W * k;
+  }
+  if (drv == DRV_SVGA) { nrect = 0; sv_update(0, 0, sw, sh); sv_doorbell(); }
+  return 1;
+}
+
 /* the pointer: an arrow, 1 black and 2 white */
 static const char *ARROW[] = {
   "1", "11", "121", "1221", "12221", "122221", "1222221", "12222221", "122222221", "1222222221",

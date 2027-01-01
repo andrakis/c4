@@ -33,6 +33,14 @@ enum { SOCK_STREAM = 1, SOCK_DGRAM = 2, SOCK_RAW = 3,
        SOCK_RDM = 4, SOCK_SEQPACKET = 5, // Linux numbers; socket() refuses them
        SOCK_NONBLOCK = 2048,            // C4IX's O_NONBLOCK, as Linux's is its own
        SOCK_CLOEXEC = 524288 };
+// (macros of themselves where libc does what they ask, for a program that
+// asks #ifdef: Perl's Socket; not SO_BINDTODEVICE and the like, or Busybox
+// would take a path it has no struct ifreq for)
+#define SOCK_STREAM SOCK_STREAM
+#define SOCK_DGRAM SOCK_DGRAM
+#define SOCK_RAW SOCK_RAW
+#define SOCK_NONBLOCK SOCK_NONBLOCK
+#define SOCK_CLOEXEC SOCK_CLOEXEC
 // a socket's options (setsockopt, getsockopt): those not noted are kept
 // and read back, and change nothing
 enum { SOL_SOCKET = 1,
@@ -43,11 +51,39 @@ enum { SOL_SOCKET = 1,
        SO_RCVTIMEO = 20,                // honoured: recv, recvfrom, accept
        SO_SNDTIMEO = 21,                // honoured: send, sendto, connect
        SO_ACCEPTCONN = 30 };
+#define SOL_SOCKET SOL_SOCKET
+#define SO_DEBUG SO_DEBUG
+#define SO_REUSEADDR SO_REUSEADDR
+#define SO_TYPE SO_TYPE
+#define SO_ERROR SO_ERROR
+#define SO_DONTROUTE SO_DONTROUTE
+#define SO_BROADCAST SO_BROADCAST
+#define SO_SNDBUF SO_SNDBUF
+#define SO_RCVBUF SO_RCVBUF
+#define SO_KEEPALIVE SO_KEEPALIVE
+#define SO_OOBINLINE SO_OOBINLINE
+#define SO_LINGER SO_LINGER
+#define SO_REUSEPORT SO_REUSEPORT
+#define SO_RCVLOWAT SO_RCVLOWAT
+#define SO_SNDLOWAT SO_SNDLOWAT
+#define SO_RCVTIMEO SO_RCVTIMEO
+#define SO_SNDTIMEO SO_SNDTIMEO
+#define SO_ACCEPTCONN SO_ACCEPTCONN
 enum { MSG_OOB = 1, MSG_PEEK = 2,       // MSG_PEEK: EOPNOTSUPP
        MSG_DONTROUTE = 4, MSG_TRUNC = 32, MSG_DONTWAIT = 64, MSG_EOR = 128,
        MSG_WAITALL = 256, MSG_NOSIGNAL = 16384 };
+#define MSG_OOB MSG_OOB
+#define MSG_PEEK MSG_PEEK
+#define MSG_TRUNC MSG_TRUNC
+#define MSG_DONTWAIT MSG_DONTWAIT
+#define MSG_WAITALL MSG_WAITALL
+#define MSG_NOSIGNAL MSG_NOSIGNAL
 enum { SHUT_RD = 0, SHUT_WR = 1, SHUT_RDWR = 2 };
+#define SHUT_RD SHUT_RD
+#define SHUT_WR SHUT_WR
+#define SHUT_RDWR SHUT_RDWR
 enum { SOMAXCONN = 32 };                // the kernel's BACKLOG
+#define SOMAXCONN SOMAXCONN
 
 // sa_data is as long as struct sockaddr_in needs: 14 at 32 bits, 22 at 64
 struct sockaddr {

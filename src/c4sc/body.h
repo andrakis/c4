@@ -507,6 +507,15 @@ static int sc_run (int argc, char **argv) {
 		while (*in >= '0' && *in <= '9') cells = cells * 10 + (*in++ - '0');
 		--argc; ++argv;
 	}
+	// -C N: the arena grows to N cells at most (gc_collect); C4IX's cc
+	// gives it from the memory the machine has free
+	if (argc > 1 && !memcmp(*argv, "-C", 3)) {
+		--argc; ++argv;
+		gc_cells_max = 0;
+		in = *argv;
+		while (*in >= '0' && *in <= '9') gc_cells_max = gc_cells_max * 10 + (*in++ - '0');
+		--argc; ++argv;
+	}
 	if (argc > 0 && !memcmp(*argv, "tokens", 7)) { tokens = 1; --argc; ++argv; }
 	else if (argc > 0 && !memcmp(*argv, "compile", 8)) { comp = 1; --argc; ++argv; }
 	else if (argc > 0 && !memcmp(*argv, "pptok", 6)) { pptok = 1; --argc; ++argv; }

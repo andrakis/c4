@@ -1141,8 +1141,6 @@ int machine_run(machine *m, i64 max_cycles) {
 
 /* ---------------------------------------------------------------- */
 machine *machine_new(u32 arena_bytes, drive **drives, int ndrives, double mhz) {
-  machine *m = xmalloc(sizeof *m);
-  m->dv = m;
   /* the memory asked for, in whole pages (1 MB at least, 2 GB at most),
    * is the machine's: its size. What holds it is a power of two, so that
    * wmask keeps every word index inside it; the part past the size is
@@ -1151,8 +1149,17 @@ machine *machine_new(u32 arena_bytes, drive **drives, int ndrives, double mhz) {
   u32 size = arena_bytes < (1u << 20) ? 1u << 20 : arena_bytes > (1u << 31) ? 1u << 31 : (arena_bytes + 4095) & ~4095u;
   u32 held = 1u << 20;
   while (held < size) held <<= 1;
+  /* the arena first, before anything small: a small block taken first is
+   * cut from the free block at the list's head, which after a guest's
+   * halt is often its arena's hole -- the same arena again then no longer
+   * fits there (pc/libc.c pc_room). None (the bare PC's hypervisor, asking
+   * softly: pc/hv.c start) is no machine */
+  u8 *arena = xmalloc_arena(held);
+  if (!arena) return 0;
+  machine *m = xmalloc(sizeof *m);
+  m->dv = m;
   m->size = size;
-  m->u8 = xmalloc_arena(held);
+  m->u8 = arena;
   m->w = (word *)m->u8;
   m->wmask = (held >> WSH) - 1;
 #if WB == 8 || defined(C4PC_WSECOND)

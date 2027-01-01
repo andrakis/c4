@@ -16,7 +16,7 @@ const struct engops eng_ops = {
   machine_new, machine_boot, machine_run, mmu_new, smp_new,
   par_start_on, par_aps, par_pause, par_wait0, par_ap_take, par_after, par_shutdown,
   machine_clock, kernel_phys, eo_kernel_pte, mmu_dma_check, mmu_dma_space, eo_mmu_ptbr,
-  eo_dbg_wacc, eo_dbg_wrange,
+  eo_dbg_wacc, eo_dbg_wrange, mmu_free,
 };
 
 /* where this copy lays out what the other copy's code and the devices read

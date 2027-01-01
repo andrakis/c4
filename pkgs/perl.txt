@@ -1,0 +1,19 @@
+from: ports/perl
+tree: .c4pc/built/perl
+skip: c4/* usr/bin/perl5.40.5
+package: perl
+arch: ix32
+files: *
+version: 5.40.5
+group: tools
+summary: Perl 5.40, the language and its library
+description: Perl 5.40.5 as /usr/bin/perl, with its library in /usr/lib/perl5
+ (the pure-perl modules, and as static extensions in perl itself: POSIX,
+ Fcntl, Socket, IO, Encode with its byte and EBCDIC tables, PerlIO's
+ encoding and via layers, List::Util, Data::Dumper, Storable, Digest::MD5
+ and SHA, Time::HiRes, Unicode::Normalize, B and the rest of plan-perl's
+ list) and its tools (perldoc, prove, cpan, h2xs, xsubpp ...). 32-bit, with
+ 32-bit integers. Built inside C4IX by its own Configure and make (make
+ perl-built, plan-perl.md); the fork andrakis/c4-perl is its source.
+licence: Artistic-1.0-Perl OR GPL-1.0-or-later
+publish: no

@@ -54,7 +54,7 @@ description: Busybox's tools beside C4IX's own: grep, head, tail, mv, rm,
  server the FTP component runs; with the MMU, ash (/bin/ash), install
  (/bin/install, as on Linux) and the tools a ./configure script runs (sed,
  awk, sort, find and the rest), on PATH in /usr/bin.
-paths: /bin/busybox /bin/busybox-mmu /usr/busybox/ /usr/bin/ /bin/ash /bin/ksh /bin/install /bin/uname /bin/addgroup /bin/adduser /bin/chpasswd /bin/delgroup /bin/deluser /bin/false /bin/groups /bin/id /bin/login /bin/true /bin/whoami
+paths: /bin/busybox /bin/busybox-mmu /usr/busybox/ /usr/bin/ /bin/ash /bin/ksh /bin/install /bin/uname /bin/pwd /bin/kill /bin/test /bin/[ /bin/addgroup /bin/adduser /bin/chpasswd /bin/delgroup /bin/deluser /bin/false /bin/groups /bin/id /bin/login /bin/true /bin/whoami
 
 name: desktop
 group: desktop

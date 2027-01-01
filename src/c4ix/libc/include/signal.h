@@ -94,7 +94,10 @@ typedef struct __c4ix_siginfo {
 #define SA_RESETHAND 0x80000000L
 #define SA_ONESHOT SA_RESETHAND
 #define SA_NOMASK SA_NODEFER
-enum { SIG_BLOCK = 0, SIG_UNBLOCK = 1, SIG_SETMASK = 2 };
+// #defines, not an enum: perl's POSIX gives each only #ifdef it
+#define SIG_BLOCK 0
+#define SIG_UNBLOCK 1
+#define SIG_SETMASK 2
 
 sighandler_t signal(int sig, sighandler_t h);
 int sigaction(int sig, const struct sigaction *act, struct sigaction *old);

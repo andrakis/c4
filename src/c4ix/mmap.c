@@ -106,6 +106,8 @@ static void mm_vdel(struct umap *m) {
     while (*pp && *pp != m) pp = &(*pp)->vnext;
     if (*pp) *pp = m->vnext;
     m->vnext = 0;
+    // (its addresses its space's to hand out again, if they were the object's there)
+    if (m->vtask) mmu_viewat(m->vtask, m->addr, m->len, 0);
 }
 
 // T's N bytes at P there for the kernel to read, or write (W): under the
@@ -447,7 +449,14 @@ static int mm_view(struct task *r, struct vnode *vn, c4off off, int n, int prot,
     m = (struct umap *)r->umaps;
     while (m && !(m->b == o && m->off == off && m->len == n && m->prot == prot && (m->flags & UM_RDWR) == (rdwr ? UM_RDWR : 0))) m = m->next;
     if (m) { ++m->dup; return m->addr; }
-    if (!(m = (struct umap *)vfs_malloc(sizeof(struct umap)))) { if (!o->refs) mm_ofree(o); return 0 - E_NOMEM; }
+    // its addresses in R's space: an object made MAP_FIXED at a space's own
+    // (mmu_viewat), where R has nothing of its own
+    if (!mmu_viewat(r, o->base + (int)(off - o->off0), n, 1)) { if (!o->refs) mm_ofree(o); return 0 - E_NOMEM; }
+    if (!(m = (struct umap *)vfs_malloc(sizeof(struct umap)))) {
+        mmu_viewat(r, o->base + (int)(off - o->off0), n, 0);
+        if (!o->refs) mm_ofree(o);
+        return 0 - E_NOMEM;
+    }
     memset((char *)m, 0, sizeof(struct umap));
     m->addr = o->base + (int)(off - o->off0);
     m->len = n;
@@ -831,6 +840,8 @@ int mm_fork(struct task *p, struct task *c) {
         // the block's copy: one per block, shared by its pieces as P's are
         x = (struct umap *)c->umaps;
         while (x && x->b->raw != m->b->raw) x = x->next;
+        // (a view of an object made at a space's own addresses: C's too, mmu_viewat)
+        if (m->b->obj && !mmu_viewat(c, m->addr, m->len, 1)) { free((char *)n); return 0; }
         if (m->b->obj) { b = m->b; ++b->refs; }
         else if (x) { b = x->b; ++b->refs; }
         else {

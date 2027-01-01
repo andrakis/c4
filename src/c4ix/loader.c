@@ -464,6 +464,8 @@ static int mod_read32(int fd, struct vnode *vn, char *path, struct c4r_mod *m, i
     m->codelen = codelen;
     m->memsz = memsz;
     mod_symwalk(m);                // m->pic, its index, its needed libraries
+    // -fpic, its code is every space's: at the same address in each (mmu.c)
+    if (m->pic && !(code = (char *)umalloc_tozone((int)code, codelen * 4 + 4))) { free(buf); return loader_nomem(path, codelen * 4); }
     if (!(data = (char *)umalloc(memsz + 8))) { ufree((int)code); free(buf); return loader_nomem(path, memsz); }
     memset(data, 0, memsz + 8);
     memcpy(data, m->dtmpl, datalen);
@@ -739,6 +741,14 @@ static int mod_read(char *path, struct c4r_mod *m) {
     m->datalen = datalen;
     m->memsz = memsz;
     mod_symwalk(m);                // m->pic, its index, its needed libraries
+    // -fpic, its code is every space's: at the same address in each (mmu.c)
+    if (m->pic && !(code = (int *)umalloc_tozone((int)code, codelen * sizeof(int) + sizeof(int)))) {
+        ufree((int)data);
+        free(buf);
+        m->code = 0; m->data = 0; m->buf = 0;
+        return loader_nomem(path, codelen * sizeof(int));
+    }
+    m->code = code;
 
     // relocate the code; under -fpic a code word that points into the
     // data holds the OFFSET, since __c4_dbase supplies the base. And the
@@ -1644,15 +1654,22 @@ struct task *task_spawn_priv(char *path, int argc, int argv, int privs) {
     struct c4r_image img;
     struct task *t;
     char *name;
-    int i, uva, xm, xu, xg;
+    int i, uva, xm, xu, xg, vs, ol;
 
     // /proc/self/exe: the spawner's own image (sys_exe)
     if ((name = sys_exe(path))) path = name;
+    // a user task's space first: what is made for it -- its image, stack
+    // and arguments -- is made there, at addresses of its own (mmu.c)
+    vs = mmu_on && privs == PRIV_USER ? mmu_space_new() : 0;
+    ol = vs ? mmu_load_into(vs) : 0;
     uva = loader_uva;
     loader_uva = mmu_on && privs == PRIV_USER;
     i = c4r_load(path, &img);
     loader_uva = uva;
-    if (!i) return 0;
+    if (!i) {
+        if (vs) { mmu_load_into(ol); mmu_space_take(0, vs); }
+        return 0;
+    }
     xm = loader_xmode; xu = loader_xuid; xg = loader_xgid;
     // The task is named for the program, not the path it was found by:
     // ps says "spin" whether the shell ran /bin/spin or a host image.
@@ -1667,6 +1684,7 @@ struct task *task_spawn_priv(char *path, int argc, int argv, int privs) {
     if (!(t = task_create(name, img.entry, argc, argv))) {
         sched_unlock();
         c4r_unload(&img);
+        if (vs) { mmu_load_into(ol); mmu_space_take(0, vs); }
         // no memory for its task or its stack
         kprintf("c4ix: out of memory starting %s\n", path);
         loader_err = SPAWN_NOMEM;
@@ -1689,7 +1707,10 @@ struct task *task_spawn_priv(char *path, int argc, int argv, int privs) {
     // Under the MMU: argv in its own memory (init's is the kernel's), what
     // was loaded for it mapped for it, and a page to start in
     if (mmu_on && privs == PRIV_USER) {
+        // (its space its own first: argv is made there, and adopted)
+        mmu_space_take(t, vs);
         if (ck_argv_copy(t, argc, (char **)argv) && t->argv_vec) sched_forge_argv(t, t->argv_vec);
+        mmu_load_into(ol);
         mmu_adopt(t);
         // with no memory for the page it starts in, it would start at its
         // image's kernel address: it goes at once, saying why

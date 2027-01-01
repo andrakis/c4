@@ -1791,6 +1791,8 @@ static void sched_trap(int interval, int trap, int param, int mode, int a, int b
     // the stack an execve left, which its handler was standing on
     // (by its task: a fork's copies share its address, utfree)
     if (sched_stale_stack) { utfree(task_get(sched_stale_owner), sched_stale_stack); sched_stale_stack = 0; }
+    // ... and under the MMU, with the rest of its old space (mmu.c)
+    if (mmu_on) mmu_retired();
     // a thread's that took its program over by execve: its old leader's
     // memory can go now (sys.c sys_exec_takeover)
     if (sched_stale_leader) { --sched_stale_leader->nthreads; sched_stale_leader = 0; }

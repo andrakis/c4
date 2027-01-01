@@ -142,6 +142,12 @@ else
 $(error C4LC64 is "compiled" (the default) or "interp", not "$(C4LC64)")
 endif
 export C4LC32 C4LC64
+# c4pc-host's clock in make's runs (src/c4pc/host.c, --clock): the cycle
+# count at -hz MHz, the same every run, as the tests have always had it.
+# c4pc-host's own default is the real clock; buildtools/built.sh asks for
+# the real clock itself. C4PC_CLOCK=wall make ... for a run on the real one
+C4PC_CLOCK ?= cycles
+export C4PC_CLOCK
 SRCS      := src
 INCLUDE   := include
 C4CC_SRCS := $(SRCS)/c4cc/c4cc.c $(SRCS)/c4cc/asm-c4r.c
@@ -5555,6 +5561,10 @@ PHONY += test-c4pc-compat
 test-c4pc-clock: c4pc.elf c4pc.iso c4pc-host c4sc-host32 c4rlink32
 	bash $(C4PC_TESTS)/test-c4pc-clock.sh
 PHONY += test-c4pc-clock
+# c4pc-host's clock: the real one by default, the cycle clock on asking (host.c --clock)
+test-c4pc-guestclock: c4bb-images c4pc-host c4cc32 c4sc-host32 c4rlink32 .c4pc/lib/libc4ix.c4s
+	bash $(C4PC_TESTS)/test-c4pc-guestclock.sh < /dev/null
+PHONY += test-c4pc-guestclock
 # Machines' view of a machine (docs/c4pc-hypervisor.md, "Machines' view"):
 # VM 0's desktop in QEMU with KVM, a text guest's and a desktop guest's
 # screens in the view (screendumps, src/c4pc/tests/viewcheck.py), keys typed on

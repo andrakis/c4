@@ -119,7 +119,9 @@ fi
 } > $W/in.txt
 t0=$(date +%s)
 echo "built: $N inside 32-bit C4IX ($(git -C $P log -1 --format=%h) of ports/$N${*:+, with $*})"
-timeout ${BUILT_TIMEOUT:-7200} ./c4pc-host --mmu -m ${BUILT_MEM:-256} -d $IMAGES/disk --disk $W/disk.img $IMAGES/c4ix32.c4r \
+# the real clock (host.c --clock), even from make: files dated as the host dates them, so
+# BUILT_REUSE judges them right, and the guest's timeouts agree with the host's
+timeout ${BUILT_TIMEOUT:-7200} ./c4pc-host --clock ${BUILT_CLOCK:-wall} --mmu -m ${BUILT_MEM:-256} -d $IMAGES/disk --disk $W/disk.img $IMAGES/c4ix32.c4r \
   < $W/in.txt 2>&1 | tr -d '\r' > $W/session.txt
 rc=$(grep -a -o 'BUILT-EXIT [0-9]*' $W/session.txt | tail -1 | cut -d' ' -f2)
 echo "built: session $(( $(date +%s) - t0 )) s, build.sh's status ${rc:-none}"

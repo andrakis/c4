@@ -226,11 +226,12 @@ pre: $(C4) $(C4M) $(C4CC) $(C4RDUMP) $(C4RLINK) $(C4RS) $(BIN_D) $(BENCHS)
 	cp $(SRCS)/bench/*.c4r .
 	cp $(SRCS)/tests/*.c4r .
 
-# Three of the copies pre makes are named by tests (test-c4rstrip,
-# test-srcmap, test-c4lc; test_basic by test-c4fc and test-c4lc, whose
-# C4KE runs it from here): without a rule of their own, a tree that has
-# not run pre has no way to make them.
-hello.c4r factorial.c4r test_basic.c4r: %.c4r: $(TESTS)/%.c4r
+# Four of the copies pre makes are named by tests (test-c4rstrip,
+# test-srcmap, test-c4lc, test-c4sp; test_basic by test-c4fc and
+# test-c4lc, whose C4KE runs it from here; test_float by test-c4sp):
+# without a rule of their own, a tree that has not run pre has no way to
+# make them.
+hello.c4r factorial.c4r test_basic.c4r test_float.c4r: %.c4r: $(TESTS)/%.c4r
 	cp $< $@
 
 # Standard targets
@@ -2623,7 +2624,7 @@ c4sp.c4r: $(LC64_BIN) $(C4LC_LISP) $(C4SP_SRCS)
 #     there for the one deliberate divergence);
 #  3. the c4r build under c4m must agree with the native build.
 # seval gets a larger arena until the M2 collector lands.
-test-c4sp: c4sp c4sp.c4r c4m $(C4KE_C4R)
+test-c4sp: c4sp c4sp.c4r c4m $(C4KE_C4R) hello.c4r test_float.c4r
 	for f in src/c4sp/lisp/*.lisp; do \
 		./c4sp -p $$f > .c4sp_rt1 || exit 1; \
 		./c4sp -p .c4sp_rt1 > .c4sp_rt2 || exit 1; \
@@ -2689,7 +2690,7 @@ test-c4sp-deep: c4sp.c4r c4m
 # stacktrace demo filtered out). Then optimize the compiler itself and
 # require an identical -S listing (modulo the absolute pool addresses the
 # listing prints, which differ between any two runs).
-test-c4sp-opt: c4sp c4sp.c4r c4m $(C4KE_C4R)
+test-c4sp-opt: c4sp c4sp.c4r c4m $(C4KE_C4R) factorial.c4r $(C4R_C4CC) $(C4CC)
 	./c4sp src/c4sp/lisp/c4opt-run.lisp factorial.c4r .c4sp_opt.c4r
 	./c4m load-c4r.c -- $(C4KE_C4R) factorial.c4r 2>&1 | grep -v "^c4ke\|^lc4r\|stacktrace\|Have a nice" > .c4sp_opt_a
 	./c4m load-c4r.c -- $(C4KE_C4R) .c4sp_opt.c4r 2>&1 | grep -v "^c4ke\|^lc4r\|stacktrace\|Have a nice" > .c4sp_opt_b
@@ -5842,7 +5843,16 @@ prof-c4ix: c4bb-images
 test-minroot: disk-pkgs
 	bash libjs/tests/test-minroot.sh
 .PHONY: test-minroot
-test-c4ix-rebuild: c4bb-images
+# C4IXs BUILD.B4K files name the modules the hosts build does, in its
+# order (tools/check-b4k.py): test-c4ix-rebuild would find a difference
+# only after half an hour, and the merge gate does not run it, so
+# test-c4ix, which it does run, checks the lists first. appwin.c and
+# wkapp.c reached the Makefile and build-images.sh but not BUILD.B4K
+# (2027-01-02).
+check-b4k:
+	python3 -I tools/check-b4k.py
+PHONY += check-b4k
+test-c4ix-rebuild: check-b4k c4bb-images
 	bash libjs/tests/test-rebuild.sh
 
 # libc4ix as a shared library: the same image, loaded at run time by
@@ -5980,7 +5990,7 @@ C4IX_MASK := sed -E -e 's/[0-9]+ cycles/N cycles/g' -e 's/info 0x[0-9a-f]+/info 
 # "C4IX under plain c4" means c4 -> c4m -> C4IX, which is what
 # test-c4ix-c4 below runs. In that chain C4IX sees a c4m host and
 # behaves identically, so it compares against the same pin.
-test-c4ix: c4m c4ix.c4r $(C4IX_PROGS) $(C4CC) $(TESTS)/test_ralc.c $(TESTS)/test_ixputs.c test-c4ix-sh
+test-c4ix: check-b4k c4m c4ix.c4r $(C4IX_PROGS) $(C4CC) $(TESTS)/test_ralc.c $(TESTS)/test_ixputs.c test-c4ix-sh
 	$(C4M) load-c4r.c -- c4ix.c4r $(C4IX_ARGS) | $(C4IX_MASK) | cmp - $(C4IX_SRC)/tests/x5-c4m.txt
 	@# a C4KE program's realloc, which traps to the kernel (sys.c)
 	$(C4CC) -o .c4ix_ralc.c4r $(U0) $(TESTS)/test_ralc.c

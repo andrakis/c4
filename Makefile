@@ -3889,7 +3889,7 @@ C4PC_SRC  := src/c4pc
 C4PC_TESTS := $(C4PC_SRC)/tests
 C4PC_MODS := engine engops dbg mmu smp par accel cxcrypt cxpub dev cdrom gui font heap fmt fpu drive util inflate snd opl net nat dhcp \
 	games/blood games/doom games/duke3d games/quake games/rott games/sbk games/sw games/tyrian games/wolf3d
-C4PC_HDRS := $(C4PC_SRC)/version.h .c4pc/c4pc-commit $(C4PC_SRC)/pc/mb2.h $(C4PC_SRC)/c4pc.h $(C4PC_SRC)/clib.h $(C4PC_SRC)/font.h $(C4PC_SRC)/c4f.h $(C4PC_SRC)/c4f.c $(C4PC_SRC)/accel.h $(C4PC_SRC)/snd.h $(C4PC_SRC)/pc/vterm.h $(C4PC_SRC)/pc/tiles.h $(C4PC_SRC)/pc/hvt.h $(C4PC_SRC)/pc/hyperv.h $(C4PC_SRC)/pc/vmbus.h
+C4PC_HDRS := $(C4PC_SRC)/version.h .c4pc/c4pc-commit $(C4PC_SRC)/pc/mb2.h $(C4PC_SRC)/c4pc.h $(C4PC_SRC)/clib.h $(C4PC_SRC)/font.h $(C4PC_SRC)/c4f.h $(C4PC_SRC)/c4f.c $(C4PC_SRC)/accel.h $(C4PC_SRC)/snd.h $(C4PC_SRC)/pc/vterm.h $(C4PC_SRC)/pc/tiles.h $(C4PC_SRC)/pc/hvt.h $(C4PC_SRC)/pc/soft.h $(C4PC_SRC)/pc/hyperv.h $(C4PC_SRC)/pc/vmbus.h
 # The display's fallback face (font.c: the one it draws in when it was given
 # none), compiled in: DejaVu Sans Mono, 0-255, as a .c4f in a C array. Its
 # faces are .c4f files (plan-fonts): ports/fonts makes them (.fonts/c4pc,
@@ -5532,6 +5532,11 @@ PHONY += test-c4pc-mixed
 test-c4pc-hvtrace: c4pcw64.elf c4pc.iso .c4pc/disk64.tar
 	bash $(C4PC_TESTS)/test-c4pc-hvtrace.sh < /dev/null
 PHONY += test-c4pc-hvtrace
+# a request the hypervisor cannot meet fails alone (pc/soft.h): a start, a command, a guest's
+# turn each made to fail; VM 0 and a running guest answer after every one, in QEMU/KVM
+test-c4pc-hvsoft: c4pcw64.elf c4pc.iso .c4pc/disk64.tar
+	bash $(C4PC_TESTS)/test-c4pc-hvsoft.sh < /dev/null
+PHONY += test-c4pc-hvsoft
 # the order machines start in at boot (vm order) and forwards kept by name (vm forward --keep), in QEMU/KVM
 test-c4pc-vmorder: c4pcw64.elf c4pc.iso .c4pc/disk64.tar
 	bash $(C4PC_TESTS)/test-c4pc-vmorder.sh

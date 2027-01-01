@@ -31,6 +31,7 @@
 #include "hvor1k.h"
 #include "tiles.h"
 #include "hvt.h"
+#include "soft.h"
 
 extern u32 pc_heap_free_bytes;
 int pc_room(u32 bytes, u32 spare);      /* pc/libc.c: above 4 GB, or below with SPARE left */
@@ -146,6 +147,7 @@ static void outn(i64 v) { char b[24]; int k = 0; uint64_t x = v < 0 ? (uint64_t)
  * debugger reads hvt_ring and hvt_len by name, as a dump can */
 volatile int hvt_level = 1;
 int hvt_test;                           /* --hv-trace-test: vm trace fatal stops the PC (test-c4pc-hvtrace) */
+static i64 hvt_fatal_at;               /* ... in a while: when (vm trace fatal SECONDS) */
 enum { HVT_RING = 65536 };
 char hvt_ring[HVT_RING];
 volatile u32 hvt_len;                  /* bytes written all told: the ring holds the last HVT_RING */
@@ -199,7 +201,7 @@ void hvt_end(hvl *l) {
    * console's (con_put's under it too); the PC stopping writes without */
   if (hvt_level >= 2) { lk(1); pc_com1_raw(l->b, l->n); lk(-1); }
 }
-void hvt_say(const char *ev, const char *s) { if (hvt_level <= 0) return; hvl l; hvt_begin(&l, ev); hvt_s(&l, s); hvt_end(&l); }
+void hvt_say(const char *ev, const char *s) { if (hvt_level <= 0) return; hvl l; hvt_begin(&l, ev); hvt_s(&l, " "); hvt_s(&l, s); hvt_end(&l); }
 static void raw_s(const char *s) { int n = 0; while (s[n]) n++; pc_com1_raw(s, n); }
 /* the ring's last LINES lines, raw to COM1 (the PC stopping, a stall) */
 static void hvt_dump(int lines) {
@@ -212,6 +214,24 @@ static void hvt_dump(int lines) {
   for (; k < end; k++) { b[bn++] = hvt_ring[k % HVT_RING]; if (b[bn - 1] == '\n' || bn == (int)sizeof b) { pc_com1_raw(b, bn); bn = 0; } }
   if (bn) pc_com1_raw(b, bn);
   raw_s("hvt: (end of the trace)\n");
+}
+/* the ring's last LINES lines into OUT (MAX bytes at most), each as "  SEQ
+ * MS cK ..." cut at 120 characters: the stopped PC's screen (pc.c
+ * pc_halt_show). No lock: the ring is plain memory. How many bytes */
+int hvt_tail(char *out, int max, int lines) {
+  u32 end = hvt_len, have = end < HVT_RING ? end : HVT_RING, from = end - have, k = end;
+  int n = 0, seen = 0;
+  while (k > from && seen <= lines) { k--; if (hvt_ring[k % HVT_RING] == '\n') seen++; }
+  if (seen > lines) k++;
+  if (k == end) { const char *no = "  (no trace lines: vm trace 0, or nothing done yet)\n"; while (*no && n < max - 1) out[n++] = *no++; return n; }
+  int col = 0;
+  for (; k < end && n < max - 2; k++) {
+    char c = hvt_ring[k % HVT_RING];
+    if (col == 0) { out[n++] = ' '; out[n++] = ' '; col = 2; if (k + 4 < end && hvt_ring[k % HVT_RING] == 'h' && hvt_ring[(k + 3) % HVT_RING] == ' ') { k += 3; continue; } }
+    if (c == '\n') { out[n++] = '\n'; col = 0; continue; }
+    if (col < 120 && n < max - 2) { out[n++] = c; col++; }
+  }
+  return n;
 }
 /* what stops the PC: its reason through the trace, whatever its level,
  * then the last lines and the heap on COM1 -- the only place a halted PC
@@ -270,6 +290,95 @@ static int polled(i32 c, int me) {
 static void hvt_vm(hvl *l, const char *ev, int id) {
   hvt_begin(l, ev); hvt_s(l, " vm"); hvt_n(l, id);
   if (id >= 0 && id < HV_MAX) { hvt_s(l, " "); hvt_s(l, id ? vms[id].name : "control"); }
+}
+
+/* ---- failing softly (soft.h) ----
+ * Each processor's innermost section; plat_fatal (pc.c) jumps to it */
+static soft *soft_cur[32];
+static int soft_me(void) { int k = plat_self(); return k >= 0 && k < 32 ? k : 0; }
+void soft_push(soft *x, int kind, int id, int log_on) {
+  int k = soft_me();
+  x->kind = kind; x->id = id; x->lock = eng_lock_mark(); x->log_on = log_on; x->over = 0; x->dead = 0; x->why = 0; x->n = 0;
+  x->prev = soft_cur[k]; soft_cur[k] = x;
+}
+void soft_pop(soft *x) {
+  for (soft **q = &soft_cur[soft_me()]; *q; q = &(*q)->prev) if (*q == x) { *q = x->prev; return; }
+}
+void soft_undo(soft *x) {
+  for (u32 i = 0; i < x->n; i++) if (x->log[i]) { void *b = x->log[i]; x->log[i] = 0; free(b); }
+  x->n = 0;
+  soft_pop(x);
+}
+static void soft_jump(soft *x, const char *why) {
+  soft_cur[soft_me()] = x;             /* (the failed ones inside it: gone, their blocks left) */
+  x->dead = 1; x->why = why;
+  c4_longjmp(x->jb, 1);
+}
+/* Every long jump (the MMU's faults, the accelerators', these): the
+ * sections on its way out, deeper than where it lands, are left. The
+ * engine leaves a command by one when the command's answer page faults
+ * (answer_buf), and a section left on the chain would be a dead frame's */
+void c4_longjmp_raw(c4_jmp_buf b, int v) __attribute__((noreturn));
+void c4_longjmp(c4_jmp_buf b, int v) {
+  uintptr_t to = (uintptr_t)b[sizeof(void *) == 8 ? 6 : 4];     /* its stack (pc/boot64.S, boot.S c4_setjmp) */
+  soft **q = &soft_cur[soft_me()];
+  while (*q && (uintptr_t)*q < to) *q = (*q)->prev;
+  c4_longjmp_raw(b, v);
+}
+void soft_fail(const char *why) {
+  soft *x = soft_cur[soft_me()];
+  while (x && x->dead) x = x->prev;
+  if (x) soft_jump(x, why);
+}
+int soft_fail_slice(const char *why) {
+  soft *x = soft_cur[soft_me()];
+  while (x && (x->dead || x->kind != SOFT_SLICE)) x = x->prev;
+  if (!x) return 0;
+  soft_jump(x, why);
+  return 1;
+}
+void soft_took(void *b) {
+  soft *x = soft_cur[soft_me()];
+  if (!x || !x->log_on || x->dead) return;
+  if (x->n < SOFT_LOG) x->log[x->n++] = b; else x->over = 1;
+}
+void soft_gave(void *b) {
+  for (soft *x = soft_cur[soft_me()]; x; x = x->prev)
+    if (x->log_on) for (u32 i = x->n; i-- > 0;) if (x->log[i] == b) { x->log[i] = x->log[--x->n]; x->log[x->n] = 0; return; }
+}
+/* vm trace fail KIND N [ID] (--hv-trace-test): the Nth allocation from now
+ * in a section of KIND (and ID: the command's number, the guest's id)
+ * fails, as if there were no memory; vm trace fault ID: guest ID's next
+ * turn runs an undefined instruction (a CPU exception in c4pc) */
+static volatile int inj_kind, inj_id, inj_fault;
+static volatile i32 inj_n;
+int soft_inject(void) {
+  if (!inj_n) return 0;
+  soft *x = soft_cur[soft_me()];
+  if (!x || x->dead || x->kind != inj_kind || (inj_id && x->id != inj_id)) return 0;
+  if (__atomic_sub_fetch(&inj_n, 1, __ATOMIC_SEQ_CST) != 0) return 0;
+  hvt_say("inject:", "an allocation fails on purpose (vm trace fail)");
+  return 1;
+}
+static const char *SOFT_KIND[] = { "?", "command", "start", "turn" };
+/* what a failed section says, on the serial line and in the trace */
+static void soft_said(soft *x, const char *what, const char *then) {
+  hv_out("c4pc: hv: "); hv_out(what); hv_out(": "); hv_out(x->why ? x->why : "?"); hv_out("; "); hv_out(then); hv_out(" (the PC goes on)\n");
+  hvl l; hvt_begin(&l, "soft: "); hvt_s(&l, SOFT_KIND[x->kind]); hvt_s(&l, " "); hvt_s(&l, what); hvt_s(&l, ": "); hvt_s(&l, x->why ? x->why : "?");
+  hvt_s(&l, "; "); hvt_s(&l, then); if (x->over) hvt_s(&l, "; (some of what it took left: too many to give back)"); hvt_heap(&l); hvt_end(&l);
+}
+/* guest V's turn failed (SOFT_SLICE): it is stopped, as `vm stop -f` stops
+ * it; hv_run finishes it (its memory given back) */
+static void slice_failed(vm *v, soft *x) {
+  eng_lock_back(x->lock);
+  __asm__ volatile("sti");             /* (from a CPU exception's handler: interrupts off) */
+  char what[48] = "vm"; int n = 2; int id = (int)(v - vms);
+  what[n++] = (char)('0' + id % 10); what[n++] = ' ';
+  for (const char *q = v->name; *q && n < 46; q++) what[n++] = *q;
+  what[n] = 0;
+  if (v->m) { v->m->halted = 1; v->m->status = 70; }
+  soft_said(x, what, "it is stopped, status 70");
+  soft_pop(x);
 }
 
 static int vm_of(machine *m) { int id = m->dv->hv_id; return id >= 0 && id < HV_MAX ? id : 0; }
@@ -1137,12 +1246,41 @@ static int start(int id) {
   while (need < (v->mb << 20) && need < (1u << 31)) need <<= 1;
   { hvl l; hvt_vm(&l, "start", id); hvt_s(&l, ": "); hvt_n(&l, v->mb); hvt_s(&l, " MB, its arena "); hvt_mb(&l, need);
     hvt_s(&l, ", cpus "); hvt_n(&l, v->cpus); hvt_s(&l, v->bootdisk ? ", from its disk" : ", from its archive"); hvt_heap(&l); hvt_end(&l); }
+  /* from here on in a section of its own (soft.h): anything it cannot
+   * take undoes what it took and attached, and the start answers -2 */
+  soft x;
+  machine *volatile mv = 0;
+  volatile int netted = 0, claimed = 0;
+  if (SOFT_TRY(&x, SOFT_START, id, 1)) {
+    eng_lock_back(x.lock);
+    pc_arena_soft = 0;
+    if (claimed) unclaim(id);
+    machine *fm = mv;
+    if (fm) {
+      if (netted) net_detach(fm);
+      if (fm->gui) { extern void gui_release(gui *g); gui_release(fm->gui); fm->gui = 0; }
+      if (fm->snd) { snd_free(fm->snd); fm->snd = 0; }
+    }
+    v->drives[0] = 0; if (!v->home) v->drives[1] = 0; v->drives[2] = 0;
+    /* the arena taken ahead and not yet taken by its machine: given back
+     * first (free takes it off the log), never twice */
+    extern void pc_arena_drop(void);
+    pc_arena_drop();
+    soft_undo(&x);                       /* (the arena, its machine, its tables, its drives) */
+    char what[48] = "the start of vm"; int n = 15;
+    what[n++] = (char)('0' + id % 10); what[n++] = ' ';
+    for (const char *q = v->name; *q && n < 46; q++) what[n++] = *q;
+    what[n] = 0;
+    soft_said(&x, what, "it is not started (-2), what it took given back");
+    return -2;
+  }
   /* its arena first, before its drives and its machine take anything:
    * the hole a halted guest's arena left is often just its size */
   extern int pc_arena_ahead(size_t); extern void pc_arena_drop(void);
   if (pc_heap_free_bytes < (16u << 20) || !pc_room(need, 48u << 20) || !pc_arena_ahead(need)) {
     hv_out("c4pc: hv: no room for vm"); outn(id); hv_out("'s memory\n");
     hvl l; hvt_vm(&l, "start", id); hvt_s(&l, ": no room for its arena"); hvt_heap(&l); hvt_end(&l);
+    soft_pop(&x);
     return -2;
   }
   v->drives[0] = drive_new(0);
@@ -1164,8 +1302,11 @@ static int start(int id) {
   if (!m) {
     hv_out("c4pc: hv: no room for vm"); outn(id); hv_out("'s memory (no one block of it free)\n");
     hvl l; hvt_vm(&l, "start", id); hvt_s(&l, ": its arena not taken"); hvt_heap(&l); hvt_end(&l);
+    v->drives[0] = 0; if (!v->home) v->drives[1] = 0; v->drives[2] = 0;
+    soft_undo(&x);
     return -2;
   }
+  mv = m;
   { hvl l; hvt_vm(&l, "start", id); hvt_s(&l, ": arena at "); hvt_x(&l, (uint64_t)(uintptr_t)m->u8); hvt_s(&l, ", "); hvt_n(&l, e->wbits); hvt_s(&l, "-bit engine");
     hvt_s(&l, ", drives "); hvt_n(&l, nd); if (v->disk) { hvt_s(&l, ", disk "); hvt_mb(&l, (uint64_t)v->disk->sectors * 512); }
     if (v->swap) { hvt_s(&l, ", swap "); hvt_mb(&l, (uint64_t)v->swap->sectors * 512); } if (v->cd || v->pc_cd) hvt_s(&l, ", a CD");
@@ -1187,6 +1328,7 @@ static int start(int id) {
   if (v->cpus > 1) {
     e->smp_new(m, v->cpus, 0);
     if (pool_hi > pool_lo) gotp = claim(id, v->cpus, procs);
+    claimed = gotp;
   }
   /* its processor; its CPUs, in turns there, hold their accelerators'
    * writes in that processor's place (accel.h acc_k), apart from VM 0's */
@@ -1203,6 +1345,7 @@ static int start(int id) {
   v->vt.reply = vt_answer; v->vt.ctx = v;
   m->dv->hv_rd = hv_rd; m->dv->hv_wr = hv_wr; m->dv->hv_id = id;
   net_attach(m, id, v->name);           /* its network card, on the switch (net.c) */
+  netted = 1;
   v->host[0] = 0;                       /* it has not said what it calls itself */
   dhcp_rename(id, v->name);
   m->wall = 1; m->wall_base = plat_now_ms();
@@ -1224,10 +1367,12 @@ static int start(int id) {
   argv[argc] = 0;
   { hvl l; hvt_vm(&l, "start", id); hvt_s(&l, ": booting its image, "); hvt_mb(&l, v->img_len); hvt_s(&l, ", args"); for (int k = 1; k < argc; k++) { hvt_s(&l, " "); hvt_s(&l, argv[k]); } hvt_end(&l); }
   if (e->machine_boot(m, v->img, v->img_len, argc, argv)) {
+    soft_pop(&x);                       /* (what it took: release's, below) */
     unclaim(id); hv_out("c4pc: hv: vm"); outn(id); hv_out(" did not boot\n"); hvt_say("start", "did not boot");
     { machine *was = v->m; v->m = m; release(v); v->m = was; }   /* its arena given back (until 2027-01-01 kept for good) */
     return -3;
   }
+  soft_pop(&x);                         /* started: what it took is the guest's */
   v->par = 0;
   if (gotp) {
     /* its CPUs past 0 started on theirs, waiting for C4IX to start them */
@@ -1970,14 +2115,58 @@ static i32 command_x(machine *m, i32 c, const i32 *args);
 static i32 command(machine *m, i32 c) { return command_a(m, c, win(m)); }
 /* each command through the trace: what was asked, by whom, the answer
  * and how long it took (the polled ones counted, below level 3) */
+/* how a command that failed is undone: 2, the hypervisor's books (vms[],
+ * the machine being made) put back as they were and what it took given
+ * back -- it changes nothing else; 1, what it took given back -- it changes
+ * nothing; 0, what it took left (it may have linked it in elsewhere: the
+ * switch's, a disk's queue), the books as they are. Each answers -2 */
+static int undo_how(i32 c) {
+  switch (c) {
+    case C_NAME: case C_MB: case C_ARGS: case C_NEW: case C_SETUP: case C_DISK: case C_SWAP: case C_CDROM:
+    case C_BOOTMAP: case C_OR1KMAP: case C_HOME: return 2;
+    case C_STATE: case C_INFO: case C_THUMB: case C_LOG: case C_HOST: case C_NETINFO: case C_HOMEGET: case C_VIEW: return 1;
+  }
+  return 0;
+}
+static vm undo_vms[HV_MAX];
+static char undo_name[32], undo_args[256];
+static u32 undo_mb; static int undo_mmu, undo_cpus, undo_kind;
 static i32 command_a(machine *m, i32 c, const i32 *args) {
   int me = vm_of(m);
-  if (hvt_level <= 0 || (hvt_level < 3 && polled(c, me))) { if (hvt_level > 0) hvt_polled++; return command_x(m, c, args); }
+  int traced = hvt_level > 0 && !(hvt_level < 3 && polled(c, me));
+  if (hvt_level > 0 && !traced) hvt_polled++;
   i64 t0 = plat_now_ms();
   i32 a0 = args[0], a1 = args[1], a2 = args[2], a3 = args[3];
-  hvt_in_at = t0; hvt_in_id = a0; hvt_in_cmd = c;
-  i32 r = command_x(m, c, args);
+  if (traced) { hvt_in_at = t0; hvt_in_id = a0; hvt_in_cmd = c; }
+  int how = undo_how(c);
+  if (how == 2) {
+    memcpy(undo_vms, vms, sizeof vms); memcpy(undo_name, pend_name, sizeof undo_name); memcpy(undo_args, pend_args, sizeof undo_args);
+    undo_mb = pend_mb; undo_mmu = pend_mmu; undo_cpus = pend_cpus; undo_kind = pend_kind;
+  }
+  soft x; i32 r;
+  if (SOFT_TRY(&x, SOFT_CMD, c, how > 0)) {
+    eng_lock_back(x.lock);
+    if (how == 2) {
+      /* only the slots it could have changed: one free then (a machine
+       * being made), and A0's when it was not running -- a running guest's
+       * is another processor's to change meanwhile */
+      for (int j = 1; j < HV_MAX; j++)
+        if (undo_vms[j].state == S_FREE || (j == a0 && undo_vms[j].state != S_RUN && undo_vms[j].state != S_PAUSE)) memcpy(&vms[j], &undo_vms[j], sizeof vms[j]);
+      memcpy(pend_name, undo_name, sizeof undo_name); memcpy(pend_args, undo_args, sizeof undo_args);
+      pend_mb = undo_mb; pend_mmu = undo_mmu; pend_cpus = undo_cpus; pend_kind = undo_kind;
+    }
+    if (how) soft_undo(&x); else soft_pop(&x);
+    char what[40] = "the command "; int n = 12;
+    for (const char *q = c > 0 && c <= C_TRACE ? CMD_NAME[c] : "?"; *q && n < 38; q++) what[n++] = *q;
+    what[n] = 0;
+    soft_said(&x, what, how == 2 ? "refused (-2), the books as they were" : how ? "refused (-2)" : "refused (-2), what it took left");
+    r = -2;
+  } else {
+    r = command_x(m, c, args);
+    soft_pop(&x);
+  }
   hvt_in_cmd = 0;
+  if (!traced) return r;
   hvl l; hvt_begin(&l, "cmd ");
   hvt_s(&l, c > 0 && c <= C_TRACE ? CMD_NAME[c] : "?"); hvt_s(&l, "("); hvt_n(&l, c); hvt_s(&l, ")");
   if (me) { hvt_s(&l, " from vm"); hvt_n(&l, me); }
@@ -2075,7 +2264,10 @@ static i32 command_x(machine *m, i32 c, const i32 *args) {
     if (a[0] == -2) return hvt_level;
     if (a[0] == -3) { hvt_len = 0; hvt_polled = 0; return 0; }
     if (a[0] == -4) return (i32)hvt_polled;
-    if (a[0] == -9 && hvt_test) plat_fatal("c4pc: hv: stopped by vm trace fatal (--hv-trace-test)");
+    if (a[0] == -9 && hvt_test && a[1] > 0) { hvt_fatal_at = plat_now_ms() + (i64)a[1] * 1000; return 0; }   /* in A1 s (hv_run: a guest may be attached by then) */
+    if (a[0] == -9 && hvt_test) { extern void plat_fatal_hard(const char *); plat_fatal_hard("c4pc: hv: stopped by vm trace fatal (--hv-trace-test)"); }
+    if (a[0] == -10 && hvt_test && a[1] >= SOFT_CMD && a[1] <= SOFT_SLICE && a[2] > 0) { inj_kind = a[1]; inj_id = a[3]; inj_n = a[2]; return 0; }
+    if (a[0] == -11 && hvt_test && a[1] > 0 && a[1] < HV_MAX) { inj_fault = a[1]; return 0; }
     if (a[0] != -1 || a[2] <= 0) return -1;
     u32 end = hvt_len, have = end < HVT_RING ? end : HVT_RING, n = (u32)a[2] < have ? (u32)a[2] : have;
     static char out[HVT_RING];
@@ -2827,7 +3019,19 @@ void pc_audio(void);                    /* pc.c: the card under VM 0's, polled *
 static void guest_ap(int k) {
   for (;;) {
     /* a CPU of a guest's of several, given to this processor: run until its end */
-    if (ap_take(k)) { hvl l; hvt_begin(&l, "a guest's CPU ended its run on processor "); hvt_n(&l, k); hvt_end(&l); continue; }
+    {
+      soft x; int took;
+      if (SOFT_TRY(&x, SOFT_SLICE, 0, 0)) {
+        /* a CPU of a guest of several, on its own processor here: that guest stopped */
+        vm *g = 0;
+        for (int id = 1; id < HV_MAX && !g; id++) if (vms[id].par) for (int j = 1; j < vms[id].cpus && j < 8; j++) if (vms[id].procs[j] == k) g = &vms[id];
+        if (g) slice_failed(g, &x); else { eng_lock_back(x.lock); __asm__ volatile("sti"); soft_said(&x, "a guest's CPU", "no guest of this processor's found"); soft_pop(&x); }
+        continue;
+      }
+      took = ap_take(k);
+      soft_pop(&x);
+      if (took) { hvl l; hvt_begin(&l, "a guest's CPU ended its run on processor "); hvt_n(&l, k); hvt_end(&l); continue; }
+    }
     hvt_beat(k);
     int seen = __atomic_load_n(&ap_kick[k], __ATOMIC_SEQ_CST), ran = 0;
     i64 now = plat_now_ms(), soon = now + 100;
@@ -2850,18 +3054,24 @@ static void guest_ap(int k) {
       if (!slice_take(v, k, 0)) continue;
       if (v->slept_at) { v->idle_ms += now - v->slept_at; v->slept_at = 0; }
       if (v->hvt_first) { v->hvt_first = 0; hvl l; hvt_vm(&l, "first slice", id); hvt_s(&l, " on processor "); hvt_n(&l, k); hvt_end(&l); }
-      int r = m->halted ? STOP_HALT : E(v)->machine_run(m, (i64)m->cycles_per_ms * 4);
-      ran = 1;
-      /* its CPU 0 of several on processors of their own: napping or parked
-       * while the others run, it waits here answering them (par.c, as pc.c's
-       * loop does for VM 0's) */
-      int again = 0;
-      if (v->par && r != STOP_HALT && !m->halted) {
-        i32 st = 0;
-        int pk = E(v)->par_after(m->smp, r, &st);
-        if (pk == 2) { m->halted = 1; m->status = st; r = STOP_HALT; }
-        else if (pk == 1) again = 1;
+      int r, again = 0;
+      soft x;
+      if (SOFT_TRY(&x, SOFT_SLICE, id, 0)) { slice_failed(v, &x); r = STOP_HALT; }
+      else {
+        if (inj_fault == id) { inj_fault = 0; __asm__ volatile("ud2"); }
+        r = m->halted ? STOP_HALT : E(v)->machine_run(m, (i64)m->cycles_per_ms * 4);
+        /* its CPU 0 of several on processors of their own: napping or parked
+         * while the others run, it waits here answering them (par.c, as pc.c's
+         * loop does for VM 0's) */
+        if (v->par && r != STOP_HALT && !m->halted) {
+          i32 st = 0;
+          int pk = E(v)->par_after(m->smp, r, &st);
+          if (pk == 2) { m->halted = 1; m->status = st; r = STOP_HALT; }
+          else if (pk == 1) again = 1;
+        }
+        soft_pop(&x);
       }
+      ran = 1;
       lk(1);
       if (m->gui) gui_tick(m->gui);
       if (r == STOP_HALT || m->halted) v->fin = 1;           /* hv_run finishes it */
@@ -3047,6 +3257,7 @@ static void sp_tick(void) {
 static int hv_run_(void) {
   int busy = 0;
   hvt_beat(0);
+  if (hvt_fatal_at && plat_now_ms() >= hvt_fatal_at) { extern void plat_fatal_hard(const char *); hvt_fatal_at = 0; plat_fatal_hard("c4pc: hv: stopped by vm trace fatal (--hv-trace-test)"); }
   i64 now = plat_now_ms();
   report();
   sp_tick();
@@ -3079,7 +3290,15 @@ static int hv_run_(void) {
     if (m->halted) r = STOP_HALT;
     else {
       if (v->hvt_first) { v->hvt_first = 0; hvl l; hvt_vm(&l, "first slice", id); hvt_s(&l, " on processor 0"); hvt_end(&l); }
-      int d = eng_lock_mark(); eng_lock_back(0); r = E(v)->machine_run(m, (i64)m->cycles_per_ms * 4); while (eng_lock_mark() < d) lk(1);
+      int d = eng_lock_mark(); eng_lock_back(0);
+      soft x;
+      if (SOFT_TRY(&x, SOFT_SLICE, id, 0)) { slice_failed(v, &x); r = STOP_HALT; }
+      else {
+        if (inj_fault == id) { inj_fault = 0; __asm__ volatile("ud2"); }
+        r = E(v)->machine_run(m, (i64)m->cycles_per_ms * 4);
+        soft_pop(&x);
+      }
+      while (eng_lock_mark() < d) lk(1);
     }
     busy = 1;
     pc_audio();                     /* the card kept fed between guests' slices */

@@ -284,21 +284,26 @@ void plat_kick(int k, volatile int *kick) {
  * ends it, and the NMI it is in holds off another until an iret it
  * never does. Then INIT puts them in wait-for-SIPI, as a reset leaves
  * them. How many answered; ncpu - 1 is every one */
-static volatile int parking, parked;
+static volatile int parking, parked, parker;
 int ap_parking(void) { return parking; }
+int ap_parker(void) { return parker; }       /* the one parking the others (the rest park: processor 0 too) */
 void ap_park_here(void) {
   __atomic_add_fetch(&parked, 1, __ATOMIC_SEQ_CST);
   for (;;) __asm__ volatile("cli; hlt");
 }
 int ap_park_all(void) {
   if (ncpu < 2 || !lapic) return 0;
+  parker = plat_self();
   __atomic_store_n(&parking, 1, __ATOMIC_SEQ_CST);
   send(0, 0x000C4400);                            /* NMI, to all but this one */
   for (u32 n = 0; n < 200000 && __atomic_load_n(&parked, __ATOMIC_SEQ_CST) < ncpu - 1; n++) {
     __asm__ volatile("inb $0x80, %%al" : : : "eax");   /* ~1 us each: no clock needed, interrupts off */
   }
   int got = __atomic_load_n(&parked, __ATOMIC_SEQ_CST);
-  send(0, 0x000C4500);                            /* INIT, to all but this one */
+  /* INIT, to all but this one: wait-for-SIPI, as a reset leaves them. Not
+   * from another than processor 0, which INIT would send to its firmware:
+   * parked by the NMI, in cli; hlt, is enough then */
+  if (parker == 0) send(0, 0x000C4500);
   for (u32 n = 0; n < 10000; n++) __asm__ volatile("inb $0x80, %%al" : : : "eax");
   return got;
 }

@@ -155,10 +155,14 @@ static void free_(void *p) {
 /* the processors share it (ap.c, par.c): a lock */
 static void mlock(void) { while (__atomic_exchange_n(&mlk, 1, __ATOMIC_ACQUIRE)) while (__atomic_load_n(&mlk, __ATOMIC_RELAXED)) __builtin_ia32_pause(); }
 static void munlock(void) { __atomic_store_n(&mlk, 0, __ATOMIC_RELEASE); }
-void *malloc(size_t n) { mlock(); void *p = malloc_(n, 0); munlock(); return p; }
-void free(void *p) { mlock(); free_(p); munlock(); }
+/* each block taken or given back is told to the hypervisor's sections
+ * (pc/soft.h): a failed request gives back what it took; and a test may
+ * make one fail (soft_inject) */
+#include "soft.h"
+void *malloc(size_t n) { if (soft_inject()) return 0; mlock(); void *p = malloc_(n, 0); munlock(); if (p) soft_took(p); return p; }
+void free(void *p) { if (!p) return; soft_gave(p); mlock(); free_(p); munlock(); }
 /* above 4 GB where there is room, else below */
-void *malloc_high(size_t n) { mlock(); void *p = malloc_(n, 1); if (!p) p = malloc_(n, 0); munlock(); return p; }
+void *malloc_high(size_t n) { if (soft_inject()) return 0; mlock(); void *p = malloc_(n, 1); if (!p) p = malloc_(n, 0); munlock(); if (p) soft_took(p); return p; }
 /* a machine's arena (engine.c machine_new): zeroed, above 4 GB first.
  * With pc_arena_soft set (pc/hv.c's start of a guest) none is 0, for the
  * start to refuse: a guest that does not fit never stops the PC */

@@ -741,6 +741,99 @@ Since then:
 - A guest that does not fit is refused ("no room for vmN's memory"), and
   the PC goes on.
 
+### Failing softly (2027-01-01)
+
+A request the hypervisor cannot meet fails alone, and the PC goes on. The
+user asked for it after Cyron's stop: "a `vm up` that couldn't be satisfied
+should have returned an error and kept everything else running".
+`src/c4pc/pc/soft.h` has the mechanism.
+
+All of c4pc's own ways out ended the same way before: `xmalloc`, `xrealloc`
+and `xmalloc_arena` with no memory, an MMU fault nothing catches, all
+`plat_fatal`, and a CPU exception in c4pc (`isr`). Each stopped every
+processor. Now the hypervisor's work runs in a *section* of its
+processor's, and these jump back to the innermost section instead:
+
+| section | what | when it fails |
+|---|---|---|
+| command | every hv command (`vm`, hvweb's, a guest kernel's: `command_a`) | it answers -2 (`vm`: "no: not memory enough for it now, and nothing else changed") |
+| start | a guest's start, from its arena to its first slice (`start`) | what it attached is detached (the switch's port, its claimed processors, its display, its sound), what it took is given back, and it answers -2 (`vm up`: "did not start: not memory enough") |
+| turn | a guest's turn on a processor (`hv_run`, `guest_ap`, a CPU of its own) | that guest is stopped, status 70, as `vm stop -f` stops it; its memory is given back at its halt |
+
+- **A CPU exception in c4pc** (an engine bug) during a guest's turn stops
+  that guest. It does not stop the PC.
+- **A command's undo** depends on what the command touches:
+  - If it only touches the hypervisor's own books (NAME, MB, ARGS, NEW,
+    SETUP, DISK, SWAP, CDROM, BOOTMAP, OR1KMAP, HOME), those books are put
+    back as they were, for the slots it could change: a free one, and A0's
+    when that guest isn't running. What it took is given back.
+  - The read-only ones (STATE, INFO, THUMB, LOG, HOST, NETINFO, HOMEGET,
+    VIEW) give back what they took.
+  - Any other command leaves what it took in place: it may have linked it
+    in elsewhere, such as the switch's tables. That is a leak, never a block
+    freed while something still points at it.
+- **The engine's own long jumps** (an MMU fault, the accelerators') leave every section
+  they jump past: `c4_longjmp` is pc/hv.c's, round boot64.S's `c4_longjmp_raw`.
+- **The section's log:** it keeps up to 512 blocks. Past that, a failed
+  section leaves the rest.
+- **What the trace says:** each failure is a `soft:` line with what failed,
+  why and the heap, and c4pc's log has it too.
+
+**Where the PC still stops, and why:**
+
+- **c4pc's boot:**
+  - not started by a multiboot loader;
+  - too little memory;
+  - no program;
+  - VM 0's image does not boot;
+  - `--hv` without `--mmu`;
+  - VM 0's own arena.
+  There is no hypervisor yet, and nothing to hand an error to.
+- **VM 0's own machine,** outside any command: an allocation its devices
+  need (its files, its display, a syscall's) with no memory left, or an
+  MMU fault with nothing to catch it. VM 0 is the control. Leaving its
+  instruction half done would corrupt it, and without it nothing can be
+  asked of the hypervisor at all. The guests' own devices, and everything
+  VM 0 asks of the hypervisor, fail softly.
+- **A double fault, an NMI, a machine check:** the processor itself.
+- **A CPU exception in c4pc outside a guest's turn:** c4pc's own state
+  can't be trusted then.
+- **VM 0 ending** (shutdown, reboot), and `vm trace fatal` (a test's, with
+  `--hv-trace-test` only).
+
+**A stop shows its reason on the screen.** The user: 'if it chooses that
+it must, that should be left clearly indicated on the machine display, so
+we can see why'. Each stop of c4pc's own (statuses 70 to 77: plat_fatal,
+a CPU exception, a boot refused) paints a dark red panel over the whole
+display, however the display is being used: the text console, the
+desktop, or a guest attached. It shows:
+
+- what failed;
+- when, by the PC's clock, and how long after c4pc started;
+- the hypervisor trace's last 30 lines: what it was doing.
+
+How it paints:
+
+- Straight into the framebuffer, or the VGA's text without one
+  (pc.c `pc_halt_show`, screen.c `screen_halt_paint`).
+- It takes no lock and no memory: its 8 x 16 letters are made at boot
+  from the face c4pc draws in.
+- It paints once before the other processors are parked and once after.
+  Processor 0 is parked too, so its loop can't paint over the panel.
+
+Then the PC stays stopped with the panel on screen. It doesn't power off,
+because a powered-off VM, as on QEMU, VirtualBox and VMware, takes its
+reason with it (`--halt-off`: off all the same). COM1 has the same, and
+the trace.
+
+VM 0's own end, asked for (shutdown, reboot, its program's exit
+status), powers off as before.
+
+`vm trace fail command|start|turn N [ID]` and `vm trace fault ID` (with
+`--hv-trace-test`) make one fail on purpose. test-c4pc-hvsoft does each,
+and checks VM 0 and a running guest after every one.
+
+
 ## Machines
 
 The control C4IX's desktop (only where the hypervisor is: its own colour

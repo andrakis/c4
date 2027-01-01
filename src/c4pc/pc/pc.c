@@ -256,7 +256,69 @@ extern int acpi_irq;
 void acpi_off(void);
 void acpi_reset(void);
 enum { STATUS_REBOOT = 82 };          /* C4IX_EXIT_REBOOT: reboot, shutdown -r */
+/* ---- c4pc stopping for a failure of its own: why, on the screen ----
+ * The user (2027-01-01): "C4PC should not simply halt under most
+ * circumstances. And if it chooses that it must, that should be left
+ * clearly indicated on the machine display, so we can see why." Cyron's
+ * PC stopped twice with its reason on COM1 alone, where nothing listened.
+ * So a stop of c4pc's own (70-77: plat_fatal, a CPU exception, its boot
+ * refused) paints what failed, when, and the trace's last lines over the
+ * whole screen -- straight into the framebuffer or the VGA's text, with no
+ * lock and no memory taken (screen.c screen_halt_paint) -- and then stays
+ * stopped, the screen as it is, rather than powering off and taking the
+ * reason with it (--halt-off: off all the same, after). VM 0's own end,
+ * asked for, powers off as before */
+static int halt_off;
+static char halt_text[8192];
+static u8 h_cmos(int r) { outb(0x70, (u8)r); return inb(0x71); }
+static int h_bcd(int v, int b) { return b & 4 ? v : (v & 15) + (v >> 4) * 10; }
+static void ht_s(int *n, const char *s) { while (*s && *n < (int)sizeof halt_text - 2) halt_text[(*n)++] = *s++; }
+static void ht_n(int *n, i64 v, int w) { char t[24]; int k = 0; uint64_t x = v < 0 ? 0 : (uint64_t)v; do t[k++] = (char)('0' + x % 10); while (x /= 10); while (k < w) t[k++] = '0'; while (k) { char c[2] = { t[--k], 0 }; ht_s(n, c); } }
+/* the reason: WHY, or the last line c4pc said (a boot's refusal says itself so) */
+static void last_said(char *out, int max) {
+  u32 end = pclog_n, have = end < PCLOG ? end : PCLOG, k = end;
+  while (k > end - have && (pclog[(k - 1) % PCLOG] == '\n' || pclog[(k - 1) % PCLOG] == ' ')) k--;
+  u32 e = k;
+  while (k > end - have && pclog[(k - 1) % PCLOG] != '\n') k--;
+  int n = 0;
+  for (; k < e && n < max - 1; k++) out[n++] = pclog[k % PCLOG];
+  out[n] = 0;
+}
+static char halt_said[200];            /* the reason, taken once: as the stop began (power_off) */
+void pc_halt_show(const char *why, int status) {
+  extern int hvt_tail(char *out, int max, int lines);
+  extern int screen_halt_paint(const char *text);
+  if (!why || !*why) { if (!halt_said[0]) last_said(halt_said, sizeof halt_said); why = halt_said; }
+  int n = 0;
+  ht_s(&n, "C4PC HAS STOPPED  (status "); ht_n(&n, status, 1); ht_s(&n, ")\n\n");
+  ht_s(&n, "What failed:  "); ht_s(&n, why); ht_s(&n, "\n");
+  int b = h_cmos(0x0B), yr = h_bcd(h_cmos(9), b), mo = h_bcd(h_cmos(8), b), dy = h_bcd(h_cmos(7), b), hh = h_bcd(h_cmos(4) & 0x7f, b), mi = h_bcd(h_cmos(2), b), se = h_bcd(h_cmos(0), b);
+  i64 up = plat_now_ms() / 1000;
+  ht_s(&n, "When:         "); ht_n(&n, 2000 + yr, 4); ht_s(&n, "-"); ht_n(&n, mo, 2); ht_s(&n, "-"); ht_n(&n, dy, 2); ht_s(&n, " "); ht_n(&n, hh, 2); ht_s(&n, ":"); ht_n(&n, mi, 2); ht_s(&n, ":"); ht_n(&n, se, 2);
+  ht_s(&n, " by the PC's clock, "); ht_n(&n, up / 3600, 1); ht_s(&n, " h "); ht_n(&n, up / 60 % 60, 2); ht_s(&n, " min "); ht_n(&n, up % 60, 2); ht_s(&n, " s after c4pc started\n\n");
+  ht_s(&n, "What it was doing (the hypervisor's trace, its last lines; vm trace):\n");
+  n += hvt_tail(halt_text + n, (int)sizeof halt_text - n - 400, 30);
+  ht_s(&n, "\nThe same is on COM1. Nothing runs now: turn the machine off and on to start it again.\n");
+  halt_text[n] = 0;
+  if (screen_halt_paint(halt_text)) return;
+  /* no framebuffer: the VGA's text, 80 x 25, white on red */
+  volatile uint16_t *v = (volatile uint16_t *)0xB8000;
+  int r = 0, c = 0;
+  for (int i = 0; i < 2000; i++) v[i] = 0x4F20;
+  for (const char *t = halt_text; *t && r < 25; t++) {
+    if (*t == '\n') { r++; c = 0; continue; }
+    if (c < 80) v[r * 80 + c] = (uint16_t)((r == 0 ? 0x4E00 : 0x4F00) | (u8)*t);
+    c++;
+  }
+}
 static void power_off(int status) {
+  /* a stop of c4pc's own: its reason on the screen first (above) */
+  int failed = status >= 70 && status <= 77;
+  if (failed) {
+    pc_halt_show(0, status);
+    /* ... and on COM1, as it is on the screen */
+    pc_com1_raw("hvt: on the screen:\n", 20); pc_com1_raw(halt_text, (int)strlen(halt_text)); pc_com1_raw("hvt: (end of the screen)\n", 25);
+  }
   /* the sound card's DMA stopped first: VMware's ES1371 hung the VM when
    * reset with it running */
   if (audio_stop) { void (*f)(void) = audio_stop; audio_stop = 0; f(); }
@@ -275,11 +337,22 @@ static void power_off(int status) {
     extern int ap_park_all(void), ap_count(void);
     int n = ap_count();
     extern int plat_self(void);
-    if (n > 1 && plat_self() == 0) {        /* (from another processor's fault: as it was) */
+    /* from any processor (processor 0 parked too, where another one
+     * stops: its loop would paint over the reason) */
+    if (n > 1 && (plat_self() == 0 || failed)) {
       __asm__ volatile("cli");
       int got = ap_park_all();
       eng_lock_fn = 0;                   /* a parked one may have held it: con_puts takes it no more */
       con_puts("c4pc: "); con_dec(got); con_puts(" of "); con_dec(n - 1); con_puts(" other processors parked\n");
+    }
+  }
+  /* ... and again, now that nothing else draws: stopped, the screen kept */
+  if (failed) {
+    pc_halt_show(0, status);
+    if (!halt_off) {
+      eng_lock_fn = 0;
+      con_puts("c4pc: stopped; what failed is on the screen (--halt-off: off instead)\n");
+      for (;;) __asm__ volatile("cli; hlt");
     }
   }
   __asm__ volatile("cli");
@@ -292,7 +365,11 @@ static void power_off(int status) {
   outw(0x4004, 0x3400);              /* VirtualBox's */
   for (;;) __asm__ volatile("cli; hlt");
 }
-void plat_fatal(const char *msg) { hvt_fatal(msg); con_puts(msg); con_puts("\n"); power_off(70); for (;;) ; }
+/* the PC stops: what c4pc cannot go on from (its own boot, VM 0's own
+ * machine, a test's vm trace fatal). Elsewhere -- an hv command, a guest's
+ * start or turn -- plat_fatal fails that alone (pc/soft.h) */
+void plat_fatal_hard(const char *msg) { hvt_fatal(msg); con_puts(msg); con_puts("\n"); power_off(70); for (;;) ; }
+void plat_fatal(const char *msg) { extern void soft_fail(const char *); soft_fail(msg); plat_fatal_hard(msg); }
 
 /* ---- the clock: the TSC where it keeps time, else the PIT's ticks ----
  * The PIT's channel 0 interrupts at 1 kHz (cpu_init), and counting them
@@ -941,13 +1018,25 @@ static void pic_eoi(u32 irq) { if (irq >= 8) outb(0xA0, 0x20); outb(0x20, 0x20);
 
 void isr(struct regs *r) {
   /* the PC stopping: another processor's NMI is its park (ap.c ap_park_all) */
-  if (r->vec == 2) { extern int ap_parking(void), plat_self(void); extern void ap_park_here(void); if (ap_parking()) { if (plat_self()) ap_park_here(); return; } }
+  if (r->vec == 2) { extern int ap_parking(void), ap_parker(void), plat_self(void); extern void ap_park_here(void); if (ap_parking()) { if (plat_self() != ap_parker()) ap_park_here(); return; } }
   if (r->vec < 32) {
     static const char *names[] = { "divide error", "debug", "NMI", "breakpoint", "overflow", "bound", "invalid opcode",
       "no FPU", "double fault", "FPU segment", "bad TSS", "no segment", "stack fault", "general protection",
       "page fault", "?", "x87 error", "alignment", "machine check", "SIMD" };
     { hvl l; hvt_begin(&l, "c4pc: CPU exception "); hvt_n(&l, (i64)r->vec); hvt_s(&l, " ("); hvt_s(&l, r->vec < 20 ? names[r->vec] : "?");
-      hvt_s(&l, ") at eip "); hvt_x(&l, (uint64_t)r->eip); hvt_s(&l, ", error "); hvt_x(&l, (uint64_t)r->err); l.b[l.n] = 0; hvt_fatal(l.b + 4); }
+      hvt_s(&l, ") at eip "); hvt_x(&l, (uint64_t)r->eip); hvt_s(&l, ", error "); hvt_x(&l, (uint64_t)r->err); l.b[l.n] = 0;
+      const char *why = l.b; for (int sp = 0; *why && sp < 4; why++) if (*why == ' ') sp++;   /* past "hvt SEQ MS cK " */
+      /* in a guest's turn (pc/soft.h): that guest stopped, the PC goes on.
+       * Not a double fault, an NMI or a machine check: the processor's own */
+      if (r->vec != 2 && r->vec != 8 && r->vec != 18) {
+        extern int soft_fail_slice(const char *); extern int plat_self(void);
+        static char keep[32][128];           /* (the message outlives this frame: the jump leaves it) */
+        int k = plat_self() & 31, n = 0;
+        while (why[n] && n < 127) { keep[k][n] = why[n]; n++; }
+        keep[k][n] = 0;
+        soft_fail_slice(keep[k]);
+      }
+      hvt_fatal(why); }
     con_puts("\nc4pc: CPU exception ");
     con_dec(r->vec); con_puts(" ("); con_puts(r->vec < 20 ? names[r->vec] : "?");
     con_puts(") at eip "); con_hex((u32)r->eip); con_puts(", error "); con_hex((u32)r->err);
@@ -1327,6 +1416,7 @@ void pc_main(u32 magic, struct mb_info *mb) {
     else if (!strcmp(args[a], "--hv-nommu")) hv_nommu = 1;      /* ... and VM 0 without the MMU: for tests (below) */
     else if (!strcmp(args[a], "--hv-trace") && a + 1 < nargs && args[a + 1][0] >= '0' && args[a + 1][0] <= '3') hvt_level = args[++a][0] - '0';   /* the trace's level (hvt.h) */
     else if (!strcmp(args[a], "--hv-trace-test")) { extern int hvt_test; hvt_test = 1; }   /* vm trace fatal may stop the PC: test-c4pc-hvtrace */
+    else if (!strcmp(args[a], "--halt-off")) halt_off = 1;       /* a stop of c4pc's own powers off after its reason is painted */
     else if (!strcmp(args[a], "--or1k")) or1k_solo = 1;         /* (hidden) Linux on OpenRISC, the modules' or1k-* */
     else if (!strcmp(args[a], "--no-nic")) no_nic = 1;          /* the PC's network card left alone (e1000.c) */
     else if (!strcmp(args[a], "--nic-ip") && a + 1 < nargs) nic_parse(args[++a]);   /* A.B.C.D/N,GW,DNS: not DHCP's */
@@ -1593,6 +1683,7 @@ void pc_main(u32 magic, struct mb_info *mb) {
   /* the display: the SVGA, the BGA or GRUB's framebuffer (screen.c), at
    * --gui's size or GRUB's */
   if (screen_init(mb, gui_w, gui_h, nosvga)) {
+    { extern void screen_halt_font(void); screen_halt_font(); }   /* the letters a stop paints its reason in */
     int w, h; screen_size(&w, &h);
     { extern void screen_describe(void); screen_describe(); }
     if (wc) { extern const char *screen_wc(void); con_puts("c4pc: the framebuffer: "); con_puts(screen_wc()); con_puts("\n"); }

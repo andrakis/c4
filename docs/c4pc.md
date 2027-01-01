@@ -86,6 +86,18 @@ between runs, a pipe as well as a terminal (C4IX polls its keyboard and
 never stops the machine for input), cooked as cli.js cooks them, Ctrl-C
 the program's SIGINT.
 
+**The clock.** C4IX's date, uptime, naps and timeouts follow the
+machine's TIME. c4pc-host's is the host's real clock by default (`--clock
+wall`, as `--net` always has it), its naps waited out on that clock.
+`--clock cycles` is cli.js's: the cycle count at `-hz` MHz plus what was
+napped, the same every run. `-hz` or `--events` with no `--clock` choose
+it, and so does `C4PC_CLOCK=cycles`, which the Makefile exports, so the
+tests' runs are the same as they always were. Until 2027-01 the cycle
+clock at 20 MHz was the only one: on an engine going 160-400 M
+instructions a second, the guest's clock ran 8-20 times fast. It dated
+files days ahead, and guest timeouts fired early (`make
+test-c4pc-guestclock`).
+
 **The MMU.** `--mmu` (c4pc-host's flag, and c4pc.elf's on its command
 line) fits mmu.c, as cli.js's does; INFO then has C4I_MMU, and C4IX turns
 it on. Without it C4IX runs as libjs runs it with `--no-mmu`, the default

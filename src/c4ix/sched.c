@@ -409,7 +409,37 @@ static void sched_wakeup(struct task *n) {
 // for each request on a kept HTTP connection (hload -k). The nap begun on
 // CPU 0 itself is the shorter for it (sched_sleep_due).
 static void sched_pollkick() {
-    if (sched_napto && pl_head && cpu_self->id) { sched_napto = 0; __c4_ipi(0); }
+    if (sched_napto && pl_head) { sched_napto = 0; if (cpu_self->id) __c4_ipi(0); }
+}
+
+// ... and the pollers it made ready are woken at once (plan-pgaccel, pollwake).
+// A task asleep in SYS_POLL was looked at only by the scheduler's look each
+// ms (sched_tick), and its CPU told only after that look: a reply across CPUs
+// waited for the next ms, and the one after it for the next. PostgreSQL's
+// backend on one CPU and its client on the other, each in poll between
+// messages, took twice the time of both on one CPU at 2 CPUs (db32: 283 s
+// against 144), and a psql read of 10 MB of blobs 70 s against 11. Here
+// each poller is asked what it asks (sys_pollready) and woken if it has
+// come, and an idle CPU that may run it is told now (smp_kick). Its evgen is
+// left as it was: a poller this look finds not ready yet (a change said
+// before its state is all in place, tcp_finin's) is looked at again the next
+// ms, as before. Only SYS_POLL's: SYS_EVWAIT's sleepers still wait for the
+// look, as their rings are written by the host and nothing here says so.
+static void smp_kick(int now);
+static void sched_pollwake() {
+    struct task *n, *x;
+    int woke;
+    woke = 0;
+    n = pl_head;
+    while (n) {
+        x = n->qnext;
+        if (n->state == TS_SLEEPING && (n->ev_wait & 4) && sys_pollready(n, 1)) {
+            sched_wakeup(n);
+            woke = 1;
+        }
+        n = x;
+    }
+    if (woke && smp_ncpu > 1 && (smp_idlemask & ~(1 << cpu_self->id))) smp_kick(__time());
 }
 
 // Data has come to a pipe, or its last writer has gone; or room has, or its
@@ -418,8 +448,11 @@ static void sched_pollkick() {
 // ... and to a socket, or it changed (net.c): SYS_EVWAIT's sleepers look
 // again. Its readers are on the poll queue, looked at each ms.
 void sched_netgen() {
+    sched_lock();
     ++sched_pipegen;
+    if (pl_head) sched_pollwake();
     sched_pollkick();
+    sched_unlock();
 }
 
 // SYS_POLL is about to look at T's fds: what changes after, its sleep sees
@@ -431,6 +464,7 @@ void sched_pipewake(struct vnode *vn) {
     sched_lock();
     ++sched_pipegen;
     while (vn->waiters) sched_wakeup((struct task *)vn->waiters);
+    if (pl_head) sched_pollwake();
     sched_pollkick();
     sched_unlock();
 }

@@ -558,7 +558,16 @@ loader knows it is, `umalloc_tozone`), the slot pages, and lent memory
 its owner gave up (`mmu_lent_keep`, moved to an address of the zone's).
 Their pages' home is the zone's map (`mmu_zdir`, a directory of its own;
 until plan-procspace P4 the kernel's map, `mmu_kdir`, mapped every user
-address there was). What the kernel makes for a task that is not a user
+address there was). A space's books count its own pages handed out
+(`vspace.used`, from `lo` to `top`), and `/proc/meminfo` says, of the
+reading process's space, the KB of addresses left and of the longest run
+of them (`space` and `spacerun`, `mmu_room`; the run's search passes a
+table not made, and a mid block none or all of whose pages are handed
+out, at once). A program that sizes its memory by what is free needs
+them where it has fewer addresses than memory: a 32-bit C4IX of 512 MB
+has 384 MB past the zone, and perl's cc gave c4sc a `-C` of three
+quarters of what was free, 375 MB, which stopped for want of addresses
+as its heap grew. What the kernel makes for a task that is not a user
 task yet -- a program being loaded, its stack, its arguments -- is made in
 the space it is going to have: `task_spawn_priv` and execve make that
 space first (`mmu_space_new`), the kernel's allocations go into it while

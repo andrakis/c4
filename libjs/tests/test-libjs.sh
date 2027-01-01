@@ -196,6 +196,8 @@ mjs libjs/tests/test-c4ix-movable.mjs || fail=1   # images, stacks and small blo
 PARALLEL=0 mjs libjs/tests/test-c4ix-movable.mjs || fail=1   # ... on simulated CPUs
 mjs libjs/tests/test-c4ix-pipewake.mjs || fail=1   # a reader woken by a writer on another CPU, on threads
 PARALLEL=0 mjs libjs/tests/test-c4ix-pipewake.mjs || fail=1   # ... on simulated CPUs
+mjs libjs/tests/test-c4ix-pollwake.mjs || fail=1   # a poller woken at once by a writer on another CPU, on threads
+PARALLEL=0 mjs libjs/tests/test-c4ix-pollwake.mjs || fail=1   # ... on simulated CPUs
 mjs libjs/tests/test-c4ix-tidy.mjs || fail=1   # the kernel's own memory given back and moved once tasks have gone, on threads
 PARALLEL=0 mjs libjs/tests/test-c4ix-tidy.mjs || fail=1   # ... on simulated CPUs
 MMU=0 mjs libjs/tests/test-c4ix-tidy.mjs || fail=1   # ... and without the MMU

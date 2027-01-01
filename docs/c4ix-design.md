@@ -1622,7 +1622,7 @@ waiting.
 |---|---|---|
 | `Q_READY` | ready, oldest first; a task goes on the tail as it is preempted or woken | a CPU taking the first it may run (`sched_mine`) |
 | `Q_SLEEP` | asleep on the clock, soonest first | one compare with the head says if anyone is due |
-| `Q_POLL` | waiting for what the host writes with no event: a window's ring (`SYS_EVWAIT`), the console | looked at each ms (`sched_tick`) |
+| `Q_POLL` | waiting for what the host writes with no event: a window's ring (`SYS_EVWAIT`), the console; and in `poll` (`SYS_POLL`) | looked at each ms (`sched_tick`); a `SYS_POLL` sleeper also by a pipe's or a socket's change (`sched_pollwake`) |
 | `Q_PIPE` | blocked reading a pipe, on that pipe's own list (`vn->waiters`) | a write, or the last writer's close (`sched_pipewake`) |
 
 - **Every change of state goes through `task_state`**, under the lock. The only other
@@ -1832,6 +1832,40 @@ measured from its first frames to its last):
 
 `innerbench -Tln 40` took 175.2 s against 174.2, the same: nothing there waits in
 `SYS_EVWAIT`.
+
+#### A poller woken at once (2027-01-01)
+
+A task asleep in `SYS_POLL` sits on `Q_POLL` (above), and only the scheduler's look each ms
+(`sched_tick`, `sched_evpoll`) asked whether what it polls for had come. Only then was the CPU that
+was to run it told, and only CPU 0's nap was ever ended for it (`sched_pollkick`). So each end of a
+conversation in `poll` waited for the next ms for each message: 2 ms a round trip, on one CPU or
+across two. PostgreSQL's backend and its client are both in `poll` between messages. In the db32
+guest at 2 CPUs the code engine's quick list took 283 s against 144 at one, and a psql read of
+10 MB of blobs 70 s against 11, with the two on different CPUs.
+
+Now a pipe's write or close (`sched_pipewake`) and any change to a socket (`sched_netgen`) also
+walk `Q_POLL` (`sched_pollwake`). Each `SYS_POLL` sleeper is asked what it asks (`sys_pollready`),
+woken if it has come, and an idle CPU that may run it is told at once (`smp_kick`). `sched_pollkick`
+ends CPU 0's nap whichever CPU made the change. A poller's count (`t->evgen`) is left as it was, so
+one this walk finds not ready yet is looked at again next ms, as before. That is the case with
+`tcp_finin`, which says a change before its state is all in place. `SYS_EVWAIT`'s sleepers still
+wait for the look, since the host writes their rings and nothing in the kernel says so.
+
+`test-c4ix-pollwake` runs a stream of 2 MB and 500 one-byte round trips over a pipe and over TCP on
+127.0.0.1, with both ends in `upoll`, on CPU 0 and then from CPU 0 to CPU 1, on threads and on
+simulated CPUs:
+
+| 500 round trips | 32f8da93 | after |
+|---|---:|---:|
+| a pipe, on CPU 0 | 2.07-2.08 ms each | 0.12 ms |
+| a pipe, CPU 0 to CPU 1 | 2.24-2.26 ms | 0.29-0.42 ms |
+| TCP, on CPU 0 | 2.02 ms | 0.15-0.19 ms |
+| TCP, CPU 0 to CPU 1 | 2.30-2.44 ms | 0.50-0.55 ms |
+
+It asks that a round trip take under 1.5 ms, and that every byte arrive with no poll running out
+its time. A stream is kept going by a full pipe, not by the wake, and took the same time before and
+after. (TCP on 127.0.0.1 streams slowly in both, on one CPU or two: 2 MB in 12 to 13 s of machine
+time. That is not the wake and is not changed here.)
 
 #### What a task's exit cost the next one
 

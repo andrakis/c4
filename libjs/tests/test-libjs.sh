@@ -395,7 +395,7 @@ if echo "$out" | grep -qE "c4ix/user: 2 ran, [0-9]+ up to date, 0 failed"; then
 else bad "an edited source remakes only its object and its program"; echo "$out" | grep -E 'c4ix/user' | head -4; fi
 a=$(echo "$out" | grep -oE '^[0-9a-f]{8} [0-9]+ /build/lib/libc4ix.c4l' | cut -d' ' -f1,2)
 b=$(python3 -I libjs/tests/c4r-body.py $IMAGES/libc4ix32.c4l)
-if [ -n "$a" ] && [ "$a" = "$b" ] && echo "$out" | grep -qF "c4ix/lib: 13 ran, 0 up to date, 0 failed" &&
+if [ -n "$a" ] && [ "$a" = "$b" ] && echo "$out" | grep -qF "c4ix/lib: 14 ran, 0 up to date, 0 failed" &&
    echo "$out" | grep -qF "c4ix/lib: 0 ran, 13 up to date, 0 failed"; then
     ok "b4ke rebuilds libc4ix inside C4IX, byte for byte"
 else bad "b4ke rebuilds libc4ix inside C4IX, byte for byte"; echo "$out" | grep -E 'b4ke|crc32' | head -8; fi

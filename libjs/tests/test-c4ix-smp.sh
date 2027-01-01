@@ -190,7 +190,7 @@ a=$(echo "$out" | grep -oE '^[0-9a-f]{8} [0-9]+ /build/lib/libc4ix.c4l' | cut -d
 b=$(python3 -I libjs/tests/c4r-body.py $IMAGES/libc4ix32.c4l)
 c=$(echo "$out" | grep -oE '^[0-9a-f]{8} [0-9]+ /build/lib/libarc.c4l' | cut -d' ' -f1,2)
 d=$(python3 -I libjs/tests/c4r-body.py $IMAGES/libarc32.c4l)
-if echo "$out" | grep -qF "c4ix/lib: 13 ran, 0 up to date, 0 failed" && [ -n "$a" ] && [ "$a" = "$b" ] && [ -n "$c" ] && [ "$c" = "$d" ]; then
+if echo "$out" | grep -qF "c4ix/lib: 14 ran, 0 up to date, 0 failed" && [ -n "$a" ] && [ "$a" = "$b" ] && [ -n "$c" ] && [ "$c" = "$d" ]; then
     ok "b4ke -j rebuilds the libraries, byte for byte"
 else bad "b4ke -j rebuilds the libraries, byte for byte"; echo "$out" | grep -E 'b4ke|crc|failed' | head -8; fi
 

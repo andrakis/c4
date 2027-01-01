@@ -97,6 +97,9 @@ int  gc_last_live;    // cells found live by the last collect
 // for marked cells.
 enum { GC_WL_MAX = 16384 };
 char *gc_marks;       // one bit per cell: cell k is bit k & 7 of byte k >> 3
+// The most cells the arena grows to, 0 for no limit (c4sc's -C, which
+// C4IX's cc sets from the memory the machine has free: gc_collect)
+int   gc_cells_max;
 int  *gc_worklist;    // GC_WL_MAX cells whose children are still to visit
 int   gc_wl_top;
 int   gc_wl_over;     // a marked cell did not fit on the worklist
@@ -121,39 +124,39 @@ int gc_marksfor (int n) {
 }
 
 // Add a block, thread its cells onto the free list, and resize the mark
-// bits. Returns 0 on success. The bits carry nothing between collections,
-// so they are simply rebuilt rather than copied.
+// bits. Returns 0 on success, and 1 with the arena as it was -- its own
+// mark state among it -- when there is not the memory for both. The bits
+// carry nothing between collections, so they are simply made anew rather
+// than copied.
 //
-// They are given back BEFORE the block is asked for, and made again
-// after it. On a machine whose memory is all there is -- a C4IX task in a
-// 64 MB machine -- holding the old ones across the block's malloc is
-// what made the new ones fail, when the mark state was five bytes a cell
-// (desktop/wm.c, compiled by c4sc inside C4IX's own rebuild).
-//
-// Without its mark state the collector cannot run at all, and it would
-// mark through a null pointer -- with no MMU that is the kernel's own low
-// memory, and the machine panics a moment later. So failing to make it
-// is the end of the run, said plainly, not a return code.
+// The new bits are asked for first, and the old ones kept until the block
+// is had too. They were once given back BEFORE the block was asked for,
+// and made again after it: on a machine whose memory is all there is -- a
+// C4IX task in a 64 MB machine -- holding the old ones across the block's
+// malloc was what made the new ones fail, when the mark state was five
+// bytes a cell (desktop/wm.c, compiled by c4sc inside C4IX's own rebuild).
+// At a bit a cell they are a 128th of the arena, and giving them back
+// first had the opposite fault: where the block could not be had either,
+// the old bits could not always be had again, and a grow that fails,
+// meant to leave a run that collects more often, was the end of it --
+// perl's regcomp.c inside a 256 MB C4IX, its arena at 27 million cells
+// ("c4sp: cannot allocate gc mark state", plan-perl P6, 2027-01-01).
 int gc_addblock (int n) {
 	int *c, *base;
+	char *old;
 	int  i;
 
 	if (gc_nblocks >= GC_MAXBLOCKS) return 1;
 	if (n < 256) n = 256;
-	if (gc_marks) free(gc_marks);
-	gc_marks = 0;
-	// The block, and the mark state for the arena with it. Without room
-	// for both the arena stays as it was -- with its own mark state, or
-	// the run cannot go on -- and the caller may ask for less (gc_collect).
+	old = gc_marks;
+	if (!gc_marksfor(gc_ncells + n)) { gc_marks = old; return 1; }
 	base = (int *)malloc(n * CELL__Sz * sizeof(int));
-	if (!base || !gc_marksfor(gc_ncells + n)) {
-		if (base) free((char *)base);
-		if (gc_ncells && !gc_marksfor(gc_ncells)) {
-			printf("c4sp: cannot allocate gc mark state for %d cells\n", gc_ncells);
-			exit(1);
-		}
+	if (!base) {
+		free(gc_marks);
+		gc_marks = old;
 		return 1;
 	}
+	if (old) free(old);
 	memset(base, 0, n * CELL__Sz * sizeof(int));
 
 	gc_block[gc_nblocks]       = (int)base;
@@ -479,6 +482,14 @@ void gc_collect () {
 	if (gc_free_count < gc_last_live * 3) {
 		i = gc_last_live * 4 - gc_ncells;
 		if (i < gc_ncells) i = gc_ncells;
+		// No further than -C. Under C4IX's MMU with swap a block is had
+		// before its memory is (mmu_lazy), so malloc says yes, and the
+		// arena grew into swap until the program's own strings could not
+		// be had: perl's core units, 6 to 8 million cells live as their
+		// headers are read, doubled to 51 million, 800 MB, and regcomp.c
+		// inside a 512 MB machine stopped "string:alloc: out of memory"
+		// (plan-perl P6). At the limit the run collects more often.
+		if (gc_cells_max && i > gc_cells_max - gc_ncells) i = gc_cells_max - gc_ncells;
 		// Where memory will not give that much -- c4sc inside C4IX's 64 MB
 		// machine -- half as much, and so on: more collections, but the run
 		// goes on, and stops only when not a cell is free.

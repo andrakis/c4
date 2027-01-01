@@ -240,6 +240,8 @@ test-c4ix-configure  in     of=test-c4pc
 test-c4ix-m4         hand   needs make m4-built first (GNU m4 built inside C4IX, 45 min: plan-buildtools.md T1); then minutes, against the host's m4 1.4.21, bison 3.8.2 and flex 2.6.4
 test-c4ix-flex       hand   needs make flex-built first (flex built inside C4IX, after make m4-built: plan-buildtools.md T2); then minutes, against the host's flex 2.6.4 and m4 1.4.21
 test-c4ix-bison      hand   needs make bison-built first (GNU Bison built inside C4IX, after make m4-built: plan-buildtools.md T3); then minutes, against bison 3.8.2 built by gcc and the host's m4 1.4.21
+test-c4ix-perl-cc    hand   needs make perl-cc-kit first (a 512 MB C4IX session of under an hour, then each unit on the host: .c4pc/perl-cc); then about 30 minutes: regcomp.c, sv.c, toke.c, av.c, POSIX.c and Encode's byte_t.c compiled inside C4IX, each object byte for byte the host's (plan-perl P6)
+test-c4ix-perl       hand   needs make perl-built (perl 5.40 built inside C4IX, hours) or make perl-built-dev (2 h) first: plan-perl.md; then 2 minutes, against the host's perl 5.40 on PostgreSQL's genbki.pl, Gen_fmgrtab.pl and ecpg's parse.pl (ports/postgres) and 13 small programs
 test-c4ix-bsdbuild   full   needs=games,e2fsprogs,m32,python   c99 -lncurses with ncurses's headers (plan-bsdbuild)
 test-c4ix-usrbin     in     of=test-c4pc
 test-c4ix-sigign     in     of=test-c4pc

@@ -20,7 +20,9 @@ int *__c4ix_errno() {
 }
 #define errno (*__c4ix_errno())
 
-static char *err_text[120];
+// Linux's numbers up to ENOTRECOVERABLE (131)
+#define ERR_N 132
+static char *err_text[ERR_N];
 static int err_ready;
 
 char *strerror(int e) {
@@ -90,8 +92,31 @@ char *strerror(int e) {
         err_text[ENOBUFS] = "No buffer space available";
         err_text[ESHUTDOWN] = "Cannot send after transport endpoint shutdown";
         err_text[EHOSTDOWN] = "Host is down";
+        // ... and the rest libc.h names, glibc's words (Perl's tests print
+        // $! of an EBUSY: the kernel's refusal of an open file's unlink)
+        err_text[ENOTBLK] = "Block device required";
+        err_text[EBUSY] = "Device or resource busy";
+        err_text[EDEADLK] = "Resource deadlock avoided";
+        err_text[EIDRM] = "Identifier removed";
+        err_text[ENOSTR] = "Device not a stream";
+        err_text[ENODATA] = "No data available";
+        err_text[ETIME] = "Timer expired";
+        err_text[ENOSR] = "Out of streams resources";
+        err_text[ENOLINK] = "Link has been severed";
+        err_text[EPROTO] = "Protocol error";
+        err_text[EMULTIHOP] = "Multihop attempted";
+        err_text[EBADMSG] = "Bad message";
+        err_text[EPROTOTYPE] = "Protocol wrong type for socket";
+        err_text[ENETDOWN] = "Network is down";
+        err_text[ENETRESET] = "Network dropped connection on reset";
+        err_text[ETOOMANYREFS] = "Too many references: cannot splice";
+        err_text[ESTALE] = "Stale file handle";
+        err_text[EDQUOT] = "Disk quota exceeded";
+        err_text[ECANCELED] = "Operation canceled";
+        err_text[EOWNERDEAD] = "Owner died";
+        err_text[ENOTRECOVERABLE] = "State not recoverable";
     }
-    if (e >= 0 && e < 120 && err_text[e]) return err_text[e];
+    if (e >= 0 && e < ERR_N && err_text[e]) return err_text[e];
     return "Unknown error";
 }
 int strerror_r(int e, char *buf, size_t n) {
@@ -302,11 +327,15 @@ int fork() {
     return r;
 }
 
-// The kernel's exit code and signal, as POSIX encodes them in a status
+// The kernel's exit code and signal, as POSIX encodes them in a status.
+// EINTR when a handler without SA_RESTART cut the wait short (posix.c,
+// sig_tramp)
+int __libc_eintr();
 int waitpid(int pid, int *status, int options) {
     int r; long st[2];
     st[0] = 0; st[1] = 0;
-    if ((r = uwaitpid(pid, st, options & WNOHANG)) < 0) return fail(ECHILD);
+    __libc_eintr();
+    if ((r = uwaitpid(pid, st, options & WNOHANG)) < 0) return fail(__libc_eintr() ? EINTR : ECHILD);
     if (r > 0 && status) *status = st[1] ? st[1] & 127 : (st[0] & 255) << 8;
     return r;
 }
@@ -560,8 +589,16 @@ DIR *opendir(char *path) {
     d->fd = -1;
     buf = 0;
     if (!(d->ent = (struct dirent *)malloc(sizeof(struct dirent))) || !(buf = malloc(RD2_BUF))) { closedir(d); errno = ENOMEM; return 0; }
-    strncpy(d->path, path, PATH_MAX - 1);
-    d->path[PATH_MAX - 1] = 0;
+    // a relative PATH with the working directory before it: dirfd, asked
+    // for after a chdir, opens this directory, not one of the same name
+    // where the caller is by then (perl's chdir(DIRHANDLE), op/chdir.t)
+    if (path[0] != '/' && ugetcwd(d->path, PATH_MAX) >= 0 && strlen(d->path) + strlen(path) + 2 <= PATH_MAX) {
+        if (strcmp(d->path, "/")) strcat(d->path, "/");
+        strcat(d->path, path);
+    } else {
+        strncpy(d->path, path, PATH_MAX - 1);
+        d->path[PATH_MAX - 1] = 0;
+    }
     if (dir_dot(d, ".") < 0 || dir_dot(d, "..") < 0) { free(buf); closedir(d); errno = ENOMEM; return 0; }
     k = 0;                             // the kernel's entries, numbered from 0
     while ((r = ureaddir2(d->path, k, buf, RD2_BUF)) > 0) {
@@ -636,7 +673,7 @@ int closedir(DIR *d) {
 }
 
 // a descriptor of D's directory, opened the first time it is asked for
-// (fchdir and fstat take it), closed with D
+// (fchdir and fstat take it), by the whole path opendir kept; closed with D
 int dirfd(DIR *d) {
     if (d->fd < 0) d->fd = open(d->path, O_RDONLY | O_DIRECTORY);
     return d->fd;

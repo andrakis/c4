@@ -59,6 +59,13 @@ termx: ITIMER_REAL 0, TCSANOW 0, TCOON 1
 termx: on a file, tcflow -1 ENOTTY, tcsendbreak -1
 termx: a bad action -1 EINVAL
 termx: ctermid /dev/tty /dev/tty
+perlx: SIG_BLOCK 0, SIG_UNBLOCK 1, SIG_SETMASK 2
+perlx: dirfd after a chdir: the directory opened
+perlx: times: user time counted
+perlx: strerror(EBUSY) Device or resource busy, strerror(ECANCELED) Operation canceled
+perlx: socket #defines: SOCK_STREAM 1, SO_REUSEADDR 2, IPPROTO_TCP 6, TCP_NODELAY 1
+waitpid: an alarm without SA_RESTART: handler ran 1, waitpid -1 EINTR, then the child 1 status 3
+waitpid: with SA_RESTART: handler ran 1, waitpid the child 1 status 3
 va_arg: 1 131 then -5000000000 7
 va_end: 1(2,15000) 2(3,15000) 3(4,15000) 4(5,15000) 5(6,15000) 6(0,15000)
  many: a b c d e f g h i j k l m n o p q r s t u v w x y z A B C D E F G H I J K L M N

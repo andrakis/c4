@@ -5124,6 +5124,41 @@ PHONY += bison-built
 test-c4ix-bison: c4pc-host c4bb-images
 	bash $(C4PC_TESTS)/test-c4ix-bison.sh
 PHONY += test-c4ix-bison
+# perl 5.40 the same way (helios ~/gate/plans/plan-perl.md): its Configure
+# -S from the fork's c4/config.sh-ix32 and its make inside C4IX.
+# perl-built-dev is the build pkgs/perl.txt takes: everything inside C4IX
+# but the compiles, which the host makes with C4IX's own compiler (c99-host:
+# c4sc-host32, what C4IX's c99 runs as c4sc.c4r): its core objects
+# precompiled (BUILT_PRECOMPILE), then a session that writes its
+# extensions' compiles down (BUILT_RECORD; its make stops at the first
+# link, so the first pass fails by design) and one that links, the compiles
+# replayed on the host (BUILT_REPLAY). There is no build with every compile
+# inside C4IX: each of perl's ~95 units takes minutes there (c4lc is
+# interpreted, and reads perl.h's 6 to 8 million cells anew for every
+# unit), some eleven hours in all. test-c4ix-perl-cc shows the shortcut
+# makes the same objects instead: six units (regcomp.c, the biggest, and
+# the kinds there are) compiled inside C4IX, byte for byte the host's, from
+# the kit perl-cc-kit makes (a session that builds the static extensions
+# only, their compiles written down, then each unit compiled on the host:
+# .c4pc/perl-cc). buildtools/perlcc.py check -p K/N does all the units in
+# pieces, as run once for the release (plan-perl P6). test-c4ix-perl holds the
+# perl perl-built-dev made to the host's perl 5.40 on PostgreSQL's build
+# scripts and a dozen small programs (src/c4pc/tests/test-c4ix-perl.sh)
+PERL_BUILT = BUILT_MB=1024 bash $(C4PC_SRC)/buildtools/built.sh perl
+perl-built-dev: c4pc-host c4bb-images
+	-BUILT_TIMEOUT=10800 BUILT_MEM=256 BUILT_PRECOMPILE=1 BUILT_RECORD=1 BUILT_K=1 $(PERL_BUILT)
+	BUILT_MEM=256 BUILT_KEEP=1 BUILT_REUSE=1 BUILT_REPLAY=1 $(PERL_BUILT)
+PHONY += perl-built-dev
+perl-cc-kit: c4pc-host c4bb-images c4sc-host32
+	BUILT_TIMEOUT=4800 BUILT_MEM=512 BUILT_PRECOMPILE=1 BUILT_RECORD=1 BUILT_XSONLY=1 $(PERL_BUILT)
+	python3 -I $(C4PC_SRC)/buildtools/perlcc.py kit
+PHONY += perl-cc-kit
+test-c4ix-perl-cc: c4pc-host c4bb-images
+	python3 -I $(C4PC_SRC)/buildtools/perlcc.py check -u regcomp.c,sv.c,toke.c,av.c,POSIX.c,byte_t.c -t 50
+PHONY += test-c4ix-perl-cc
+test-c4ix-perl: c4pc-host c4bb-images
+	bash $(C4PC_TESTS)/test-c4ix-perl.sh
+PHONY += test-c4ix-perl
 # configure step 4 (test-c4ix-configure.sh, which test-c4pc runs too):
 # uname, config.guess and config.sub saying c4m32/c4m64-unknown-c4ix, and
 # c4configure putting them in a package and running its configure under ash

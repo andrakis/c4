@@ -204,15 +204,56 @@ static int run(char *prog, int argc, char **argv) {
     return code;
 }
 
+// c4sc's -C: the most cells its arena may grow to, as a number, or 0 for
+// none. It is what memory has free as c4sc starts, the files' cache with
+// it (the cache gives way), less 32 MB for the rest: c4sc's own strings
+// and tables, make, the shell. Swap is not counted. Without it the arena,
+// which grows to four times what is live, grew into swap until a plain
+// malloc failed: perl's regcomp.c, 6 to 8 million cells live, in a 256 MB
+// machine and in a 512 MB one (plan-perl P6, 2027-01-01). 0 when
+// /proc/meminfo has no "free".
+static char capnum[16];
+static char *cellcap() {
+    char b[1024], *p, *name;
+    int fd, n, got, v, fr, ca;
+    if ((fd = uopen("/proc/meminfo", O_RD)) < 0) return 0;
+    got = 0;
+    while (got < 1023 && (n = uread(fd, b + got, 1023 - got)) > 0) got = got + n;
+    uclose(fd);
+    b[got] = 0;
+    fr = ca = 0 - 1;
+    p = b;
+    while (*p) {
+        name = p;
+        while (*p && *p != ' ') ++p;
+        if (!*p) break;
+        *p = 0; ++p;
+        v = 0;
+        while (*p >= '0' && *p <= '9') { v = v * 10 + *p - '0'; ++p; }
+        while (*p && *p != '\n') ++p;
+        if (*p) ++p;
+        if (!ustrcmp(name, "free")) fr = v;
+        else if (!ustrcmp(name, "cached")) ca = v;
+    }
+    if (fr < 0) return 0;
+    if (ca > 0) fr = fr + ca;
+    fr = fr - 32768;                            // KB
+    // cells of four words; at least the arena's first block, 400000
+    v = fr / (4 * (int)sizeof(int)) * 1024;
+    if (v < 400000) v = 400000;
+    return uitoa(v, capnum);
+}
+
 // c4sc compile ... src out, -c for an object.
 static int compile(char *src, char *out, int obj) {
-    char **av;
+    char **av, *cap;
     int n, i;
-    av = (char **)ualloc((nflags + 18) * sizeof(char *));
+    av = (char **)ualloc((nflags + 20) * sizeof(char *));
     n = 0;
     av[n] = "c4sc"; ++n;
     av[n] = "-c"; ++n;                // c4sp's heap, in cells: c4sc's, not cc's -c
     av[n] = "400000"; ++n;
+    if ((cap = cellcap())) { av[n] = "-C"; ++n; av[n] = cap; ++n; }
     av[n] = "compile"; ++n;
     av[n] = "-P"; ++n;
     i = 0;
@@ -359,10 +400,12 @@ static void gflag2(char *f, char *v) { gfl[gnfl] = f; gfl[gnfl + 1] = v; gnfl = 
 // c4sc's arguments for MODE (compile or cpp) on SRC, into av; their count
 static int gargs(char **av, char *mode, char *src, char *out, int obj) {
     int n, i, st[4];
+    char *cap;
     n = 0;
     av[n] = "c4sc"; ++n;
     av[n] = "-c"; ++n;                // c4sp's heap, in cells (not c99's -c)
     av[n] = "400000"; ++n;
+    if ((cap = cellcap())) { av[n] = "-C"; ++n; av[n] = cap; ++n; }
     av[n] = mode; ++n;
     if (same(mode, "compile")) { av[n] = "-P"; ++n; }
     av[n] = "-conforming"; ++n;

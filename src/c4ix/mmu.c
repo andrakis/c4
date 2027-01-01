@@ -665,17 +665,26 @@ static int mmu_vtaken(struct vspace *vs, int i) {
 }
 #define MMU_VTAKEN(vs, i) mmu_vtaken(vs, i)
 
-// NP free pages in a run, next-fit from where the last search ended: their
-// address, or 0. A mid block's run of pages none of which is handed out, or
-// all of which are, is passed at once.
-static int mmu_valloc(struct vspace *vs, int np) {
+// A space's pages below 4 GB, where its end is past that: what it hands out
+// first. A device register is 32 bits wide (docs/c4pc-64.md), and a program
+// hands the display its ring and its canvases by their addresses: with each
+// 64-bit space to 512 GB (plan-procspace P5), a long-running desktop's
+// next-fit went on up past 4 GB, and a big map went at its very top. Past
+// them only where those are full (plan-procspace P6)
+#define MMU_VLOW(vs) (sizeof(int) == 8 && mmu_uoff < MMU_REACH64 * 4 && (vs)->top > ((MMU_REACH64 * 4 - mmu_uoff) >> 12) ? \
+    (MMU_REACH64 * 4 - mmu_uoff) >> 12 : (vs)->top)
+
+// NP free pages in a run below page LIM, next-fit from where the last search
+// ended: their address, or 0. A mid block's run of pages none of which is
+// handed out, or all of which are, is passed at once.
+static int mmu_vallocl(struct vspace *vs, int np, int lim) {
     int i, run, start, n, k, u;
     while (1) {
         i = vs->vnext; run = 0; start = i; n = 0; k = 0 - 1;
-        if (i < vs->lo || i >= vs->top) { i = vs->lo; start = i; }
-        while (n < vs->top + np) {
-            if (i >= vs->top) { i = vs->lo; run = 0; start = i; }
-            if (!(i % MMU_VMPAGES) && i + MMU_VMPAGES <= vs->top && ((u = MMU_VUSED(vs, i)) == 0 || u == MMU_VMPAGES)) {
+        if (i < vs->lo || i >= lim) { i = vs->lo; start = i; }
+        while (n < lim + np) {
+            if (i >= lim) { i = vs->lo; run = 0; start = i; }
+            if (!(i % MMU_VMPAGES) && i + MMU_VMPAGES <= lim && ((u = MMU_VUSED(vs, i)) == 0 || u == MMU_VMPAGES)) {
                 if (u) { run = 0; start = i + MMU_VMPAGES; }
                 else if (run + MMU_VMPAGES >= np) { k = start; break; }
                 else run = run + MMU_VMPAGES;
@@ -697,6 +706,12 @@ static int mmu_valloc(struct vspace *vs, int np) {
     }
     return 0;
 }
+// ... below 4 GB first (MMU_VLOW), then anywhere
+static int mmu_valloc(struct vspace *vs, int np) {
+    int a, low;
+    if ((a = mmu_vallocl(vs, np, low = MMU_VLOW(vs))) || low == vs->top) return a;
+    return mmu_vallocl(vs, np, vs->top);
+}
 
 // ... from the space's top down: the highest NP free pages in a run, taken.
 // A task's big map goes there (mmu_mapnew), so that the small regions
@@ -705,10 +720,12 @@ static int mmu_valloc(struct vspace *vs, int np) {
 // region next-fit, a program started after a big map was made sat past it,
 // and once the map went the window's room was in two pieces: after a 128 MB
 // map, a 380 MB one no longer fitted a 512 MB window
+// (the top of the pages below 4 GB first, MMU_VLOW, then of all of them)
 static int mmu_valloc_top(struct vspace *vs, int np) {
-    int i, run, k, u;
+    int i, run, k, u, lim;
+    lim = MMU_VLOW(vs);
     while (1) {
-        i = vs->top - 1; run = 0; k = 0 - 1;
+        i = lim - 1; run = 0; k = 0 - 1;
         while (i >= vs->lo) {
             // (a mid block's run of pages, none or all of them taken, at once)
             if (i % MMU_VMPAGES == MMU_VMPAGES - 1 && ((u = MMU_VUSED(vs, i)) == 0 || u == MMU_VMPAGES)) {
@@ -722,6 +739,7 @@ static int mmu_valloc_top(struct vspace *vs, int np) {
             else if (++run == np) { k = i; break; }
             --i;
         }
+        if (k < 0 && lim < vs->top) { lim = vs->top; continue; }
         if (k < 0) return 0;
         if ((u = mmu_vtabs(vs, k, np)) < 0) return 0;
         if (!u) continue;

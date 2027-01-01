@@ -5,7 +5,8 @@
 # compiled two ways (ce-corpus.sh lc lcO, builds 1 and 2 of a set) and four of the 64-bit
 # disk's programs (build 3). Every table of every build checked against the store, row for
 # row (tools/ce/ce-pgcheck.mjs: a count and an MD5 each, the images', patch tables' and
-# sources' bytes too); a load of a build there refused; build 2 dropped (its rows gone, the
+# sources' bytes too), after a load that fails in the middle of a COPY first (a store with its
+# images cut short: the COPY given up, no protocol error, nothing kept); a load of a build there refused; build 2 dropped (its rows gone, the
 # blobs and texts only it used gone, those builds 1 and 3 share kept); a drop of a build not
 # there refused; build 2 loaded again, every check as before. Then (plan-cepg P3) cedb
 # -b pg answering ce-dbtest.mjs's quick list (CE_ALL=1 the whole list), every answer
@@ -82,6 +83,11 @@ node tools/ce/ce-pgcheck.mjs $W/disk/db --sql $W/disk/check.sql --want $W/want13
 node tools/ce/ce-pgcheck.mjs $W/disk/db --sql $W/check2.sql --want $W/want2.txt --part 4096 --gone 2 1 2 3 > /dev/null || { bad "ce-pgcheck --gone"; exit 1; }
 cmp -s $W/disk/check.sql $W/check2.sql || { bad "the check's SQL differs with --gone"; exit 1; }
 echo "1 2 3" > $W/disk/builds.txt; echo 2 > $W/disk/drop.txt
+# a store whose images are cut to half their size: its build 3's load fails in the middle of
+# the blobs' COPY ("image 0 cannot be read"), first, and gives the COPY up (CopyFail) before it
+# rolls back, so that PostgreSQL keeps the connection (no "protocol synchronization was lost")
+cp -r $W/disk/db $W/disk/dbbad
+find $W/disk/dbbad -path '*/img/*.c4r' | while read f; do truncate -s $(( $(stat -c %s "$f") / 2 )) "$f"; done
 # the requests cedb answers there, both ways
 Q=--quick; [ "${CE_ALL:-}" = 1 ] && Q=
 node tools/ce/ce-dbtest.mjs --requests $W/disk/req.txt $W/disk/db $Q > /dev/null || { bad "ce-dbtest --requests"; exit 1; }
@@ -96,6 +102,7 @@ timeout -k 5 ${CE_PG_TIMEOUT:-3600} $HOST --mmu -m $MEM -d $ROOT --disk $W/disk.
 echo "  ---   $HOST ${PIPESTATUS[0]}, $(( $(date +%s) - t0 )) s"
 grep -E '^(PG|CE) ' $W/out.txt | grep -v '^CE load [0-9]: ' | sed 's/^/        /'
 for s in initdb start createdb; do grep -q "^PG $s rc=0" $W/out.txt || bad "postgres: $s"; done
+grep -q '^CE bad rc=1 cannot=1 lost=0 copyfail=1 rolled=0$' $W/out.txt && ok "a load failing in the middle of a COPY (an image cut short): the COPY given up, no protocol error, nothing kept" || bad "the failing load: $(grep '^CE bad' $W/out.txt)"
 for b in 1 2 3; do grep -q "^CE load $b rc=0" $W/out.txt && ok "cedb load $b ($(grep "^CE load $b rc=0" $W/out.txt | sed 's/.* rc=0 //'))" || { bad "cedb load $b"; grep "^CE load $b: " $W/out.txt | tail -4; }; done
 for k in 1 2 3; do
   w=$W/want13.txt; [ $k = 2 ] && w=$W/want2.txt

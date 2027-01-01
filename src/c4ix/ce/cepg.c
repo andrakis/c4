@@ -79,7 +79,7 @@ int cepg_schema(struct pgw *c, int what) {
 
 // ---- COPY lines, made in a buffer and sent 32 KB at a time ----
 static char *cb;
-static int cn, cfail;
+static int cn, cfail, cin;                // CIN: a COPY begun and not ended (failed() gives it up)
 enum { CB = 32768 };
 static void cflush(struct pgw *c) {
     if (cn && !cfail && pgw_copydata(c, cb, cn) < 0) cfail = 1;
@@ -110,7 +110,7 @@ static int cbegin(struct pgw *c, char *sql, int nf, int allowbin) {
     ustrcpy(q, sql);
     if (cbin) ustrcat(q, " (FORMAT binary)");
     if (pgw_copyin(c, q) < 0) return -1;
-    cn = 0; cfail = 0;
+    cn = 0; cfail = 0; cin = 1;
     if (cbin) { cput(c, "PGCOPY\n\377\r\n\0", 11); b32(c, 0); b32(c, 0); }
     return 0;
 }
@@ -118,7 +118,9 @@ static int cbegin(struct pgw *c, char *sql, int nf, int allowbin) {
 static int cend(struct pgw *c) {
     if (cbin) b16(c, -1);
     cflush(c);
-    return cfail || pgw_copyend(c) < 0 ? -1 : 0;
+    if (cfail) return -1;                 // (cin still set: failed() gives the COPY up)
+    cin = 0;
+    return pgw_copyend(c) < 0 ? -1 : 0;
 }
 // a number, signed, then the column's end (a tab, or the line's newline)
 static void cnum(struct pgw *c, int v, int end) {
@@ -176,9 +178,14 @@ static int say_(int quiet, char *a, char *b) {
 }
 static char sb[1100];
 static char num[24];
-// the database's error, said; the transaction rolled back if the connection is still there
+// the database's error (if any), said; a COPY begun given up (CopyFail: a query in its
+// middle would end the connection), and the transaction rolled back, if the connection is
+// still there
 static int failed(struct pgw *c, char *what) {
-    ufprintf(STDERR, "cedb: %s: %s\n", what, c->err);
+    if (c->err[0]) ufprintf(STDERR, "cedb: %s: %s\n", what, c->err);
+    else ufprintf(STDERR, "cedb: %s\n", what);
+    if (cin && c->fd >= 0) pgw_copyfail(c, what);
+    cin = 0;
     if (c->fd >= 0) pgw_query(c, "ROLLBACK");
     return -1;
 }
@@ -227,11 +234,12 @@ static int nextid(struct pgw *c, char *seq) {
     if (pgw_query(c, q) < 0 || c->nr != 1) return -1;
     return uatoi(pgw_val(c, 0, 0));
 }
-// a CRC-32 (IEEE) of N bytes, for a patch table's key (an image's is its record's)
-static int crc32_(char *s, int n) {
-    int c, k, j, m;
+// a CRC-32 (IEEE), for a patch table's key (an image's is its record's), a piece at a
+// time: crc_on(crc_on(crc_on(-1 ...), S, N) ..., crc_end of it
+static int crc_on(int c, char *s, int n) {
+    int k, j, m;
     m = ((1 << 16) << 16) - 1;
-    c = m;
+    c = c & m;
     k = 0;
     while (k < n) {
         c = (c ^ (s[k] & 255)) & m;
@@ -239,6 +247,11 @@ static int crc32_(char *s, int n) {
         while (j < 8) { if (c & 1) c = ((c >> 1) & 0x7fffffff) ^ (0xedb8 << 16 | 0x8320); else c = (c >> 1) & 0x7fffffff; c = c & m; ++j; }
         ++k;
     }
+    return c;
+}
+static int crc_end(int c) {
+    int m;
+    m = ((1 << 16) << 16) - 1;
     c = (c ^ m) & m;
     if (c & (1 << 31)) c = c | (-1 << 31);
     return c;
@@ -260,52 +273,69 @@ static void sortints(int *a, int n) {
     }
 }
 
+static int ptbytes(struct ce_be *be, int *r, int at, char *buf, int n);
 // blob ID (KIND, CRC, SIZE bytes) into the COPY of ce_blobparts begun, a row a part of
-// cepg_part bytes (one row, empty, for an empty blob): its bytes PB's, or (PB 0) image K's
-// read through BE into BUF (32 KB at a time). 0, or -2 (the image cannot be read)
-static int putparts(struct ce_be *be, struct pgw *c, int id, int kind, int crc, int size, int k, char *pb, char *buf) {
+// cepg_part bytes (one row, empty, for an empty blob): its bytes the patch table of the
+// image whose record is PR, or (PR 0) image K's, made or read through BE into BUF (32 KB
+// at a time). 0, or -2 (the image cannot be read)
+static int putparts(struct ce_be *be, struct pgw *c, int id, int kind, int crc, int size, int k, int *pr, char *buf) {
     int part, at, n, j, t;
     part = 0; at = 0;
     do {
         n = size - at < cepg_part ? size - at : cepg_part;
         cnum(c, id, '\t'); cnum(c, part, '\t'); cnum(c, cepg_part, '\t'); cnum(c, kind, '\t'); cnum(c, crc, '\t'); cnum(c, size, '\t');
         cbbegin(c, n);
-        if (pb) chex(c, pb + at, n);
-        else {
-            j = 0;
-            while (j < n) {
-                t = be->image(k, at + j, buf, n - j < 32768 ? n - j : 32768);
-                if (t <= 0) return -2;
-                chex(c, buf, t);
-                j = j + t;
-            }
+        j = 0;
+        while (j < n) {
+            t = n - j < 32768 ? n - j : 32768;
+            t = pr ? ptbytes(be, pr, at + j, buf, t) : be->image(k, at + j, buf, t);
+            if (t <= 0) return -2;
+            chex(c, buf, t);
+            j = j + t;
         }
         cbend(c);
         at = at + n; ++part;
     } while (at < size);
     return 0;
 }
-// image K's patch table (its run of patch.rec, 3 u32s each: addr, type, val, little-endian)
-// into a buffer of its own: its bytes (*N of them), or 0
-static char *patchtab(struct ce_be *be, int *r, int *nb) {
-    char *pb;
-    int n, j, w, t, p[CE_MAXFIELDS];
-    n = r[IM_NPATCH];
-    if (!(pb = (char *)malloc(n * 12 + 4))) return 0;
-    j = 0;
-    while (j < n) {
+// the patch table of the image whose record is R (its run of patch.rec, 3 u32s each: addr,
+// type, val, little-endian; r[IM_NPATCH] * 12 bytes): N bytes of it from byte AT (a record's
+// middle, at a part's edge) into BUF, made from the records as they are asked for. How many.
+// (Never the whole table in one block: 32-bit cedb on db32 failed to get one, 2.9 MB for
+// build 1's biggest, in the middle of a load with most of the guest's memory free, "cedb:
+// memory" -- likely the one 256 MB user window every task shares, PostgreSQL's too)
+static int ptbytes(struct ce_be *be, int *r, int at, char *buf, int n) {
+    char t[12];
+    int j, o, k, w, v, got, p[CE_MAXFIELDS];
+    if (n > r[IM_NPATCH] * 12 - at) n = r[IM_NPATCH] * 12 - at;
+    got = 0;
+    j = at / 12; o = at - j * 12;
+    while (got < n) {
         be->rec(CE_PATCHES, r[IM_PATCH0] + j, p);
         w = 0;
         while (w < 3) {
-            t = p[PT_ADDR + w];
-            pb[12 * j + 4 * w] = t & 255; pb[12 * j + 4 * w + 1] = (t >> 8) & 255;
-            pb[12 * j + 4 * w + 2] = (t >> 16) & 255; pb[12 * j + 4 * w + 3] = (t >> 24) & 255;
+            v = p[PT_ADDR + w];
+            t[4 * w] = v & 255; t[4 * w + 1] = (v >> 8) & 255; t[4 * w + 2] = (v >> 16) & 255; t[4 * w + 3] = (v >> 24) & 255;
             ++w;
         }
-        ++j;
+        k = 12 - o < n - got ? 12 - o : n - got;
+        memcpy(buf + got, t + o, k);
+        got = got + k; o = 0; ++j;
     }
-    *nb = n * 12;
-    return pb;
+    return got;
+}
+// ... and its CRC-32, made the same way into BUF (32 KB at a time)
+static int ptcrc(struct ce_be *be, int *r, char *buf) {
+    int crc, at, n, t;
+    n = r[IM_NPATCH] * 12;
+    crc = -1;
+    at = 0;
+    while (at < n) {
+        t = ptbytes(be, r, at, buf, n - at < 32768 ? n - at : 32768);
+        crc = crc_on(crc, buf, t);
+        at = at + t;
+    }
+    return crc_end(crc);
 }
 // N new ids from SEQ, in one query, into IDS: 0, or -1
 static int newids(struct pgw *c, char *seq, int n, int *ids) {
@@ -330,11 +360,12 @@ static int tf[7] = { IF_N, FN_N, SY_N, RW_N, RF_N, 4, NM_N };
 int cepg_load(struct ce_be *be, struct pgw *c, int build, int quiet) {
     int n, k, j, t, f, r[CE_MAXFIELDS], x, pos, nn, *imblob, *impatch, *ftext, nim, nfi, id, crc, a, b, nl, *hs, later;
     int nb, *bk, *bkind, *bcrc, *bsize, *bid, nt, *tk, *tid;
-    char *info, *buf, *pb;
+    char *info, *buf;
     if (be->use(build) < 0) { ufprintf(STDERR, "cedb: build %d: %s\n", build, ce_err); return -1; }
     info = (char *)malloc(4096);
     cb = (char *)malloc(CB);
     if (!info || !cb) { ufprintf(STDERR, "cedb: no memory\n"); return -1; }
+    cin = 0;
     if (be->info(build, info, 4096) < 0) { ufprintf(STDERR, "cedb: build %d: no build.txt\n", build); return -1; }
     // the tables in the load's own transaction: a table it makes, with wal_level minimal,
     // is filled with no WAL
@@ -369,7 +400,7 @@ int cepg_load(struct ce_be *be, struct pgw *c, int build, int quiet) {
     bcrc = (int *)malloc((2 * nim + 1) * sizeof(int)); bsize = (int *)malloc((2 * nim + 1) * sizeof(int));
     bid = (int *)malloc((2 * nim + 1) * sizeof(int));
     tk = (int *)malloc((nfi + 1) * sizeof(int)); tid = (int *)malloc((nfi + 1) * sizeof(int));
-    if (!imblob || !impatch || !ftext || !buf || !bk || !bkind || !bcrc || !bsize || !bid || !tk || !tid) { ufprintf(STDERR, "cedb: no memory\n"); return failed(c, "memory"); }
+    if (!imblob || !impatch || !ftext || !buf || !bk || !bkind || !bcrc || !bsize || !bid || !tk || !tid) return failed(c, "no memory");
 
     // each image, and its patch table, as a blob (or the one there already): first which are
     // new (a key of its own, -2 and below, until the ids come), then their ids in one query,
@@ -383,9 +414,8 @@ int cepg_load(struct ce_be *be, struct pgw *c, int build, int quiet) {
             bk[nb] = k; bkind[nb] = 0; bcrc[nb] = r[IM_CRC]; bsize[nb] = r[IM_SIZE]; ++nb;
         }
         imblob[k] = id;
-        if (!(pb = patchtab(be, r, &n))) return failed(c, "memory");
-        crc = crc32_(pb, n);
-        free(pb);
+        n = r[IM_NPATCH] * 12;
+        crc = ptcrc(be, r, buf);
         if ((id = haveblob(1, crc, n)) == -1) {
             id = -2 - nb; addkey(1, crc, n, id);
             bk[nb] = k; bkind[nb] = 1; bcrc[nb] = crc; bsize[nb] = n; ++nb;
@@ -401,11 +431,7 @@ int cepg_load(struct ce_be *be, struct pgw *c, int build, int quiet) {
             be->rec(CE_IMAGES, bk[j], r);
             if (bkind[j] == 0) {
                 if (putparts(be, c, bid[j], 0, bcrc[j], bsize[j], bk[j], 0, buf) < 0) { ufprintf(STDERR, "cedb: image %d cannot be read\n", bk[j]); return failed(c, "an image"); }
-            } else {
-                if (!(pb = patchtab(be, r, &n))) return failed(c, "memory");
-                putparts(be, c, bid[j], 1, bcrc[j], bsize[j], 0, pb, buf);
-                free(pb);
-            }
+            } else putparts(be, c, bid[j], 1, bcrc[j], bsize[j], 0, r, buf);
             ++j;
         }
         if (cend(c) < 0) return failed(c, "ce_blobparts");
@@ -526,7 +552,7 @@ int cepg_load(struct ce_be *be, struct pgw *c, int build, int quiet) {
 
     // the strings references name by handle, each once
     nn = be->count(CE_REFS);
-    if (!(hs = (int *)malloc((nn + 1) * sizeof(int)))) return failed(c, "memory");
+    if (!(hs = (int *)malloc((nn + 1) * sizeof(int)))) return failed(c, "no memory");
     n = 0;
     k = 0;
     while (k < nn) {

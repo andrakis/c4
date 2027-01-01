@@ -2,6 +2,8 @@
 # ce-pg-run.sh -- run by C4IX's ash as root from test-ce-pg's disk (plan-cepg): PostgreSQL
 # from /mnt/a/pg (bin, share, lib), started as the port's own test starts it
 # (ports/postgres/c4/tests/pg-run.sh); a role cedb and an SQL_ASCII database ce; then
+# (if there is /mnt/a/dbbad, a store with its images cut short) a load from it that fails
+# in the middle of a COPY, its tables rolled back (rolled=0: not even ce_builds); then
 # cedb (/mnt/a/cedb.c4r) loading the store /mnt/a/db's builds (/mnt/a/builds.txt), each
 # timed, and /mnt/a/check.sql's lines (ce-pgcheck.mjs) after each step:
 #   check1: every build loaded;  a load of a build there refused;
@@ -30,6 +32,14 @@ echo "PG createdb rc=$?"
 check() { P "psql -h 127.0.0.1 -U cedb -d ce -X -At -f /mnt/a/check.sql" 2>&1 | sed "s/^CHK /CHK $1 /"; }
 # the images' and patch tables' parts (/mnt/a/part.txt: small, so that every blob has several)
 PART=$(cat /mnt/a/part.txt)
+# a load that fails in the middle of the blobs' COPY (/mnt/a/dbbad: the images cut short)
+if [ -d /mnt/a/dbbad ]; then
+  /mnt/a/cedb.c4r load 3 -D /mnt/a/dbbad --part $PART > /mnt/a/pglog/bad.out 2>&1
+  rc=$?
+  n=$(P "psql -h 127.0.0.1 -U cedb -d ce -X -At -c \"select count(*) from pg_tables where tablename = 'ce_builds'\"")
+  echo "CE bad rc=$rc cannot=$(grep -c 'cannot be read' /mnt/a/pglog/bad.out) lost=$(grep -c 'protocol synchronization' /mnt/a/pglog/pg.log) copyfail=$(grep -c 'COPY from stdin failed' /mnt/a/pglog/pg.log) rolled=$n"
+  sed 's/^/CE bad: /' /mnt/a/pglog/bad.out | tail -4
+fi
 for b in $(cat /mnt/a/builds.txt); do
   t0=$(date +%s)
   /mnt/a/cedb.c4r load $b -D /mnt/a/db --part $PART > /mnt/a/pglog/load$b.out 2>&1
